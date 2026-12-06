@@ -286,9 +286,10 @@ async def test_withholding_salary_leg_and_check_grid_echo_the_service(
     auth_client, world, frozen_today
 ):
     body = await get_withholding(auth_client)
-    # Checks land on ceil(365 x i / 24); i=11 is day 168 (Jun 17), i=12 is day 183 (Jul 2).
-    assert (body["checks_elapsed"], body["checks_total"]) == (11, 24)
-    assert body["salary"] == {"ytd": "30855.00", "projected": "67320.00"}  # 11 and 24 x 2805
+    # Checks land on the real paydays (the 15th and month-end, moved back to a business day):
+    # Jun 30 is the 12th, on or before Jul 1, and Jul 15 the 13th.
+    assert (body["checks_elapsed"], body["checks_total"]) == (12, 24)
+    assert body["salary"] == {"ytd": "33660.00", "projected": "67320.00"}  # 12 and 24 x 2805
 
 
 async def test_withholding_prices_past_vests_from_bars_and_the_future_from_the_quote(
@@ -303,8 +304,9 @@ async def test_withholding_prices_past_vests_from_bars_and_the_future_from_the_q
     assert body["vest"]["income_projected"] == "85000.00"  # 50000 + 35000
     assert body["vest"]["supplemental_ytd"] == "16115.00"  # 50000 x (0.22 + 0.1023)
     assert body["vest"]["supplemental_projected"] == "27395.50"  # 85000 x 0.3223
-    # Marginal FICA on top of 110000 of salary gross: 725 medicare + 3100 ss + 550 sdi.
-    assert body["vest"]["fica_ytd"] == "4375.00"
+    # Marginal FICA on top of 120000 of salary gross (12 paydays): 725 medicare + 550 sdi, and
+    # ss only up to the 168600 cap, (168600 - 120000) x 0.062 = 3013.20.
+    assert body["vest"]["fica_ytd"] == "4288.20"
     # Projected: full-year gross 240000 has already eaten the SS cap, so the vest leg's SS
     # marginal is 0 — 1232.50 medicare + 935 sdi only.
     assert body["vest"]["fica_projected"] == "2167.50"
@@ -327,7 +329,8 @@ async def test_withholding_totals_sum_their_legs_and_balance_against_the_liabili
         + Decimal(vest["supplemental_projected"])
         + Decimal(vest["fica_projected"])
     )
-    assert body["total"] == {"ytd": "51345.00", "projected": "96883.00"}
+    # 33660 + 16115 + 4288.20 and 67320 + 27395.50 + 2167.50.
+    assert body["total"] == {"ytd": "54063.20", "projected": "96883.00"}
     # Positive = will owe. 115753.20 - 96883.00.
     assert Decimal(body["balance_projected"]) == Decimal(body["liability_total"]) - Decimal(
         body["total"]["projected"]
@@ -369,15 +372,15 @@ async def test_withholding_splits_the_legs_and_the_liability_by_jurisdiction(
     body = await get_withholding(auth_client)
     split = body["jurisdictions"]
 
-    # Withheld: salary 11 x 1870 / 24 x 1870 federal and 11 x 561 / 24 x 561 state, plus the
+    # Withheld: salary 12 x 1870 / 24 x 1870 federal and 12 x 561 / 24 x 561 state, plus the
     # vests at 22% and 10.23% of 50000 (ytd) and 85000 (projected).
-    assert split["federal"]["withheld_ytd"] == "31570.00"
+    assert split["federal"]["withheld_ytd"] == "33440.00"  # 22440 + 11000
     assert split["federal"]["withheld_projected"] == "63580.00"
-    assert split["state"]["withheld_ytd"] == "11286.00"
+    assert split["state"]["withheld_ytd"] == "11847.00"  # 6732 + 5115
     assert split["state"]["withheld_projected"] == "22159.50"
     # Payroll is the REMAINDER of the all-in total — the FICA the profile's own rate carries
     # plus the vests' marginal FICA — so the three legs add back to the combined figures.
-    assert split["payroll"]["withheld_ytd"] == "8489.00"
+    assert split["payroll"]["withheld_ytd"] == "8776.20"  # 12 x 374 + 4288.20
     assert split["payroll"]["withheld_projected"] == "11143.50"
     for column in ("ytd", "projected"):
         assert sum(
@@ -393,12 +396,13 @@ async def test_withholding_splits_the_legs_and_the_liability_by_jurisdiction(
         Decimal(split[name]["liability"]) for name in ("federal", "state", "payroll")
     ) == Decimal(body["liability_total"])
 
-    # Balances, and the remedy each one implies over the 13 checks still to come.
+    # Balances, and the remedy each one implies over the 12 checks still to come (Jul 15 …
+    # Dec 31).
     assert split["federal"]["balance"] == "-3580.00"  # over-withheld federally
     assert split["state"]["balance"] == "7840.50"
     assert split["payroll"]["balance"] == "14609.70"
     assert split["federal"]["remedy_per_check"] == "0.00"  # a refund needs no remedy
-    assert split["state"]["remedy_per_check"] == "603.12"  # 7840.50 / 13
+    assert split["state"]["remedy_per_check"] == "653.38"  # 7840.50 / 12 = 653.375, half up
     # FICA is not a W-4 line, so the payroll tile never asks anyone to change a form.
     assert split["payroll"]["remedy_per_check"] is None
     assert split["payroll"]["safe_harbor"] is None
@@ -495,13 +499,15 @@ async def test_bonus_input_adds_a_withholding_leg_to_the_combined_total(
     # as well as adding its withholding leg. Before the totals were computed it reached the
     # engine only if the user applied a chip, and this line read 115753.20.
     assert body["liability_total"] == "124528.20"
-    # 22% federal + 6.6% CA = 14300, plus marginal FICA over the 110000 of salary gross
-    # behind today (50000 x 0.0875 = 4375, the SS cap still ahead) = 18675; the PROJECTION
-    # stacks the same bonus on a full year's 240000, where only medicare + SDI are left.
+    # 22% federal + 6.6% CA = 14300, plus marginal FICA over the 120000 of salary gross
+    # behind today (725 + (168600 - 120000) x 0.062 + 550 = 4288.20, the SS cap biting) =
+    # 18588.20; the PROJECTION stacks the same bonus on a full year's 240000, where only
+    # medicare + SDI are left (1275, so 15575).
     # The bonus sits UNDER the vests in the FICA walk, so the vest leg's own marginal
-    # shrinks to what the wage base has left: 725 + 533.20 + 550.
-    assert body["vest"]["fica_ytd"] == "1808.20"
-    assert body["total"] == {"ytd": "67453.20", "projected": "112458.00"}
+    # shrinks to what the wage base has left — no SS at all past 120000 + 50000: 725 + 550.
+    assert body["vest"]["fica_ytd"] == "1275.00"
+    # 33660 + 16115 + 1275 + 18588.20 and 67320 + 27395.50 + 2167.50 + 15575.
+    assert body["total"] == {"ytd": "69638.20", "projected": "112458.00"}
 
 
 async def test_entered_bonus_withholding_replaces_the_modelled_leg(
@@ -512,9 +518,9 @@ async def test_entered_bonus_withholding_replaces_the_modelled_leg(
     await db.commit()
     body = await get_withholding(auth_client)
 
-    # The entered actual is the whole leg, in both columns: 30855 + 16115 + 1808.20 + 20000
+    # The entered actual is the whole leg, in both columns: 33660 + 16115 + 1275 + 20000
     # and 67320 + 27395.50 + 2167.50 + 20000.
-    assert body["total"] == {"ytd": "68778.20", "projected": "116883.00"}
+    assert body["total"] == {"ytd": "71050.00", "projected": "116883.00"}
 
 
 async def test_only_the_primarys_bonus_is_modelled(auth_client, db, married_world, frozen_today):
@@ -528,10 +534,12 @@ async def test_only_the_primarys_bonus_is_modelled(auth_client, db, married_worl
     await db.commit()
     body = await get_withholding(auth_client)
 
-    # 30855 salary + 24000 of the partner's entered withholding + a bonus leg on 50000
-    # ALONE: 22% + 6.6% = 14300 plus 4375 of marginal FICA over 110000 of salary gross.
-    # Summing the household's 80000 would have made the leg 28553.20 and the total 83408.20.
-    assert body["total"]["ytd"] == "73530.00"
+    # 33660 salary + 24000 of the partner's entered withholding + a bonus leg on 50000
+    # ALONE: 22% + 6.6% = 14300 plus 4288.20 of marginal FICA over 120000 of salary gross
+    # (725 + 48600 x 0.062 + 550, the SS cap biting) = 18588.20. Summing the household's
+    # 80000 would have made the leg 17600 + 5280 + (1160 + 3013.20 + 880) = 27933.20 and the
+    # total 85593.20.
+    assert body["total"]["ytd"] == "76248.20"
 
 
 async def test_a_bonus_withholding_row_that_is_only_the_partners_does_not_zero_the_leg(
@@ -539,7 +547,8 @@ async def test_a_bonus_withholding_row_that_is_only_the_partners_does_not_zero_t
 ):
     # Every stored dollar of the override is the partner's, so the PRIMARY has entered
     # nothing — and a computed 0 would replace their modelled leg with "nothing was withheld
-    # on your bonus" (63855.00 here, or 54855.00 if their 9000 were adopted outright).
+    # on your bonus" (33660 + 24000 = 57660.00 here, or 66660.00 if their 9000 were adopted
+    # outright).
     me_id, partner_id = married_world
     db.add(TaxInput(year=YEAR, key="w2_bonuses", value=Decimal("50000.0000"), person_id=me_id))
     db.add(
@@ -553,7 +562,7 @@ async def test_a_bonus_withholding_row_that_is_only_the_partners_does_not_zero_t
     await db.commit()
     body = await get_withholding(auth_client)
 
-    assert body["total"]["ytd"] == "73530.00"  # the model, not the partner's row
+    assert body["total"]["ytd"] == "76248.20"  # the model, not the partner's row
 
 
 async def test_supplemental_wages_past_a_million_warn_and_withhold_at_37_percent(
@@ -640,7 +649,8 @@ async def test_withholding_without_an_employer_ticker_drops_the_whole_vest_leg(
         "fica_ytd": "0.00",
         "fica_projected": "0.00",
     }
-    assert body["total"] == body["salary"] == {"ytd": "30855.00", "projected": "67320.00"}
+    # 12 and 24 x 2805.
+    assert body["total"] == body["salary"] == {"ytd": "33660.00", "projected": "67320.00"}
 
 
 async def test_withholding_without_paycheck_profiles_zeroes_the_salary_leg(
@@ -1023,8 +1033,8 @@ async def test_withholding_reports_the_partner_leg_from_their_own_input_rows(
     assert body["partner_withheld_fed"] == "18000.00"
     assert body["partner_withheld_state"] == "6000.00"
     # The primary's side is UNCHANGED — the same simulation the single fixture pins.
-    assert body["salary"] == {"ytd": "30855.00", "projected": "67320.00"}
-    assert body["checks_elapsed"] == 11
+    assert body["salary"] == {"ytd": "33660.00", "projected": "67320.00"}
+    assert body["checks_elapsed"] == 12
     assert PARTNER_MISSING not in body["warnings"]
 
 
@@ -1045,7 +1055,7 @@ async def test_partner_wage_base_is_computed_from_components(
     # 150000 of salary wages (20 x 180000/24... entered as 24 x 150000/24) + 40000 of RSUs.
     assert body["partner_wages"] == "190000.00"
     # The primary's simulated side is untouched: their column has no RSU row.
-    assert body["salary"] == {"ytd": "30855.00", "projected": "67320.00"}
+    assert body["salary"] == {"ytd": "33660.00", "projected": "67320.00"}
 
 
 async def test_withholding_total_is_simulated_primary_plus_entered_partner(
@@ -1056,7 +1066,7 @@ async def test_withholding_total_is_simulated_primary_plus_entered_partner(
     assert partner_total == Decimal("24000.00")
     # Entered, not simulated: the partner's figures are a running snapshot of the same kind
     # as their W-2 wages, so they count once in EACH leg (no vests in this world).
-    assert body["total"]["ytd"] == "54855.00"  # 30855.00 + 24000.00
+    assert body["total"]["ytd"] == "57660.00"  # 33660.00 + 24000.00
     assert body["total"]["projected"] == "91320.00"  # 67320.00 + 24000.00
     assert Decimal(body["balance_projected"]) == Decimal(body["liability_total"]) - Decimal(
         body["total"]["projected"]
@@ -1191,7 +1201,7 @@ async def test_withholding_single_year_carries_the_new_fields_as_silence(
     assert body["additional_medicare_gap"] == "0.00"
     assert body["brackets_missing_for_status"] == []
     assert body["liability_total"] == "115753.20"
-    assert body["total"] == {"ytd": "51345.00", "projected": "96883.00"}
+    assert body["total"] == {"ytd": "54063.20", "projected": "96883.00"}  # 33660 + 16115 + 4288.20
     assert body["warnings"] == []
 
 
@@ -1313,16 +1323,16 @@ async def test_withholding_simulates_the_partner_when_they_have_a_profile(
 
     assert body["partner_source"] == "simulated"
     assert body["partner_salary"] == {
-        "ytd": "13750.00",  # 11 of 24 checks x 1250.00
+        "ytd": "15000.00",  # 12 of 24 paydays (Jan 15 … Jun 30) x 1250.00
         "projected": "30000.00",
-        "checks_elapsed": 11,
+        "checks_elapsed": 12,
         "checks_total": 24,
     }
     # The primary's leg is untouched — a partner profile must never land in their bucket.
-    assert body["salary"] == {"ytd": "30855.00", "projected": "67320.00"}
+    assert body["salary"] == {"ytd": "33660.00", "projected": "67320.00"}
     # Simulated on BOTH sides now, so the two legs no longer agree between ytd and
-    # projected the way an entered snapshot does: 30855 + 13750 and 67320 + 30000.
-    assert body["total"]["ytd"] == "44605.00"
+    # projected the way an entered snapshot does: 33660 + 15000 and 67320 + 30000.
+    assert body["total"]["ytd"] == "48660.00"
     assert body["total"]["projected"] == "97320.00"
     # The gap is wage arithmetic and does not move.
     assert body["additional_medicare_gap"] == "900.00"
@@ -1350,9 +1360,9 @@ async def test_withholding_publishes_each_legs_counted_check_facts(
         "role": "primary",
         "person_id": me_id,
         "name": "Me",
-        "checks_elapsed": 11,
+        "checks_elapsed": 12,  # Jan 15 … Jun 30
         "checks_total": 24,
-        "first_check": "2026-01-16",
+        "first_check": "2026-01-15",
         "starts_on": None,
         "gross_projected": "240000.00",
         "trad_401k_projected": "12000.00",  # 24 x 500
@@ -1360,22 +1370,23 @@ async def test_withholding_publishes_each_legs_counted_check_facts(
         "hsa_projected": "2400.00",  # 24 x 100
         "early_checks_note": None,
     }
-    # The partner starts Mar 1: Mar 2 … Jun 17 have landed, 21 checks count at all.
+    # The partner starts Mar 1: Mar 13 … Jun 30 (8) have landed, and 20 checks count at all
+    # (Mar 13 … Dec 31) — Jan 15, Jan 30, Feb 13 and Feb 27 are fenced.
     assert (partner["role"], partner["person_id"], partner["name"]) == (
         "partner",
         partner_id,
         "Partner",
     )
-    assert (partner["checks_elapsed"], partner["checks_total"]) == (8, 21)
-    assert (partner["first_check"], partner["starts_on"]) == ("2026-03-02", "2026-03-01")
-    assert partner["gross_projected"] == "131250.00"  # 21 x 6250
+    assert (partner["checks_elapsed"], partner["checks_total"]) == (8, 20)
+    assert (partner["first_check"], partner["starts_on"]) == ("2026-03-13", "2026-03-01")
+    assert partner["gross_projected"] == "125000.00"  # 20 x 6250
     assert partner["early_checks_note"] == (
         "Partner's checks on or before Mar 1, the first paycheck profile's start, count as $0 "
         "— add a profile for an earlier job or salary to include them"
     )
     assert partner["early_checks_note"] in body["warnings"]
-    assert body["partner_salary"]["checks_total"] == 21
-    assert body["partner_salary"]["projected"] == "26250.00"  # 21 x 1250, not 24 x 1250
+    assert body["partner_salary"]["checks_total"] == 20
+    assert body["partner_salary"]["projected"] == "25000.00"  # 20 x 1250, not 24 x 1250
 
 
 async def test_a_single_year_publishes_one_grid_and_no_partner(auth_client, world, frozen_today):
@@ -1416,7 +1427,7 @@ async def test_a_partner_profile_on_a_separate_return_is_not_simulated(
     assert body["partner_source"] == "entered"
     assert body["partner_salary"] is None
     assert body["partner_wages"] is None
-    assert body["salary"] == {"ytd": "30855.00", "projected": "67320.00"}
+    assert body["salary"] == {"ytd": "33660.00", "projected": "67320.00"}
 
 
 async def test_withholding_without_a_partner_profile_is_the_entered_fallback(
@@ -1427,7 +1438,7 @@ async def test_withholding_without_a_partner_profile_is_the_entered_fallback(
     body = await get_withholding(auth_client)
     assert body["partner_source"] == "entered"
     assert body["partner_salary"] is None
-    assert body["total"]["ytd"] == "54855.00"
+    assert body["total"]["ytd"] == "57660.00"  # 33660 + 24000
     assert body["total"]["projected"] == "91320.00"
 
 
@@ -1449,7 +1460,7 @@ async def test_withholding_fica_legs_walk_the_primarys_own_tables(
 
     The year's default Disability table steepens above 130000 — an employer Voluntary Plan
     shape nobody else's payroll uses — while the primary is on a flat statutory 1.3%. The
-    vest leg's marginal SDI is theirs: 650 on 50000 of vest income, not the default's 1720.
+    vest leg's marginal SDI is theirs: 650 on 50000 of vest income, not the default's 2110.
     """
     primary = (await db.execute(select(Person).where(Person.is_primary))).scalar_one()
     db.add(
@@ -1476,9 +1487,10 @@ async def test_withholding_fica_legs_walk_the_primarys_own_tables(
     await db.commit()
 
     body = await get_withholding(auth_client)
-    # 725 medicare + 3100 ss, unchanged, plus 50000 x .013 of SDI over the 110000 of salary
-    # gross — where the default table would have charged 20000 x .011 + 30000 x .05.
-    assert body["vest"]["fica_ytd"] == "4475.00"
+    # 725 medicare + 3013.20 ss ((168600 - 120000) x 0.062), unchanged, plus 50000 x .013 of
+    # SDI over the 120000 of salary gross — where the default table would have charged
+    # 10000 x .011 + 40000 x .05 = 2110.
+    assert body["vest"]["fica_ytd"] == "4388.20"
 
 
 # --- the reconciliation (2026-09-23 spec §W3): your typed inputs against your records --------
@@ -1541,7 +1553,7 @@ async def test_the_reconciliation_lines_each_typed_input_up_with_its_record(
     assert salary["facts"]["typed_checkpoint"] is None
     assert (salary["facts"]["projected_checks"], salary["facts"]["projected_from"]) == (
         24,
-        "2026-01-16",
+        "2026-01-15",  # the year's first real payday
     )
     assert (rows["trad_401k"]["typed"], rows["trad_401k"]["projected"]) == (None, "12000.00")
     assert rows["trad_401k"]["facts"]["capped_at"] is None
@@ -1659,11 +1671,11 @@ async def test_the_rsu_apply_target_is_a_put_row_the_inputs_endpoint_takes_as_is
 async def test_a_mid_year_raise_blends_the_401k_share_across_both_profiles(
     auth_client, db, definitions, frozen_today
 ):
-    """§W3's mid-year raise (code-quality M4). Frozen at Jul 1: the 11 grid checks before it
-    are the Jan 2025 profile's (10,000 gross, 10 % traditional), the 13 from Jul 2 the raise's
-    (12,000 gross, 5 % traditional + 5 % Roth). 18,800 traditional + 7,800 Roth over a 24,500
-    limit: the traditional share of the CAP is the year's blend, 18,800 / 26,600 — not today's
-    profile's 1/2 (12,250) and not the first one's all-traditional 24,500."""
+    """§W3's mid-year raise (code-quality M4). Frozen at Jul 1: the 12 paydays before it (Jan 15
+    … Jun 30) are the Jan 2025 profile's (10,000 gross, 10 % traditional), the 12 from Jul 15
+    the raise's (12,000 gross, 5 % traditional + 5 % Roth). 19,200 traditional + 7,200 Roth
+    over a 24,500 limit: the traditional share of the CAP is the year's blend, 19,200 / 26,400
+    — not today's profile's 1/2 (12,250) and not the first one's all-traditional 24,500."""
     await seed_tax_year(db, YEAR, "600000.0000")
     await seed_profile(db, trad_401k_pct=Decimal("0.100000000"))
     await seed_profile(
@@ -1676,13 +1688,14 @@ async def test_a_mid_year_raise_blends_the_401k_share_across_both_profiles(
     db.add(ContributionLimit(year=YEAR, key="limit_401k_elective", value=Decimal("24500")))
     await db.commit()
     rows = rows_of(await get_withholding(auth_client))
-    # 11 x 10,000 + 13 x 12,000: each check at the profile in force on its date.
-    assert rows["salary"]["projected"] == "266000.00"
+    # 12 x 10,000 + 12 x 12,000: each check at the profile in force on its date.
+    assert rows["salary"]["projected"] == "264000.00"
     salary_facts = rows["salary"]["facts"]
-    assert (salary_facts["projected_checks"], salary_facts["projected_from"]) == (24, "2026-01-16")
-    # 24,500 x 18,800 / 26,600 = 17,315.789… — the blended traditional share of the cap.
+    assert (salary_facts["projected_checks"], salary_facts["projected_from"]) == (24, "2026-01-15")
+    # 12 x 1,000 + 12 x 600 = 19,200 traditional, 12 x 600 = 7,200 Roth:
+    # 24,500 x 19,200 / 26,400 = 17,818.18… — the blended traditional share of the cap.
     assert (rows["trad_401k"]["projected"], rows["trad_401k"]["facts"]["capped_at"]) == (
-        "17315.79",
+        "17818.18",
         "24500.00",
     )
 
@@ -1692,9 +1705,10 @@ async def test_a_future_start_judges_the_hsa_cap_on_the_first_profile_to_start(
 ):
     """§W3's future-start profile (code-quality M4). Frozen at Jul 1, nothing is in force yet:
     `_in_force_today` falls back to the EARLIEST profile — the Sep 1 family one — for the HSA's
-    coverage and deposit, not the later self-only one. 3 checks at the Sep 1 profile + 5 at the
-    Nov 1 one, 1,000 each = 8,000, over the family room of 8,750 less its 1,000 deposit: capped
-    at 7,750 (the self-only room would have been 4,400 − 2,000 = 2,400)."""
+    coverage and deposit, not the later self-only one. 4 paydays at the Sep 1 profile (Sep 15 …
+    Oct 30) + 4 at the Nov 1 one (Nov 13 … Dec 31), 1,000 each = 8,000, over the family room of
+    8,750 less its 1,000 deposit: capped at 7,750 (the self-only room would have been 4,400 −
+    2,000 = 2,400)."""
     await seed_tax_year(db, YEAR, "600000.0000")
     await seed_profile(
         db,
@@ -1719,8 +1733,8 @@ async def test_a_future_start_judges_the_hsa_cap_on_the_first_profile_to_start(
     await db.commit()
     hsa = rows_of(await get_withholding(auth_client))["hsa"]
     assert (hsa["projected"], hsa["facts"]["capped_at"]) == ("7750.00", "7750.00")
-    # The grid counts from the first check after the start (§W1): Sep 16 onward, 8 checks.
-    assert (hsa["facts"]["projected_checks"], hsa["facts"]["projected_from"]) == (8, "2026-09-16")
+    # The grid counts from the first check after the start (§W1): Sep 15 onward, 8 checks.
+    assert (hsa["facts"]["projected_checks"], hsa["facts"]["projected_from"]) == (8, "2026-09-15")
 
 
 async def test_two_earners_each_get_their_own_rows_and_the_partners_effect_is_a_save(
@@ -1750,14 +1764,15 @@ async def test_two_earners_each_get_their_own_rows_and_the_partners_effect_is_a_
     ]
     partner = rows[-1]
     assert partner["person_name"] == "Partner"
-    # 21 checks from Mar 2 at 6,250 — the start date zeroes Jan 16 … Feb 15 (§W1).
-    assert (partner["typed"], partner["projected"]) == ("75000.00", "131250.00")
-    assert partner["facts"]["projected_from"] == "2026-03-02"
+    # 20 checks from Mar 13 at 6,250 — the start date zeroes Jan 15 … Feb 27 (§W1).
+    assert (partner["typed"], partner["projected"]) == ("75000.00", "125000.00")
+    assert partner["facts"]["projected_from"] == "2026-03-13"
 
     before = (await auth_client.get(f"{YEARS}/{YEAR}/summary")).json()["totals"]["total_tax"]
+    # Saving the projection: the checkpoint takes the difference, 125000 - 75000.
     resp = await auth_client.put(
         f"{YEARS}/{YEAR}/inputs",
-        json={"rows": [{"key": "w2_salary_checkpoint", "person_id": partner_id, "value": "56250"}]},
+        json={"rows": [{"key": "w2_salary_checkpoint", "person_id": partner_id, "value": "50000"}]},
     )
     assert resp.status_code == 200, resp.text
     after = (await auth_client.get(f"{YEARS}/{YEAR}/summary")).json()["totals"]["total_tax"]
