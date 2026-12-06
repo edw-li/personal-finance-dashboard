@@ -106,16 +106,17 @@ async def test_an_owner_scoped_reorder_keeps_hidden_rows_in_their_slots(auth_cli
         txn(sec["VOO"], acct["Theirs"], "sell", 40, "2", "100"),
         txn(sec["NVDA"], acct["Mine"], "buy", 50, "1", "100"),
     )
-    # My scope shows Mine + Ours: t1, t3, t5 in slots 0, 2, 4. Sam's t2 and t4 are hidden.
-    resp = await auth_client.put(f"{ORDER}?owner={me.id}", json={"ids": [t5, t1, t3]})
+    # Owner scopes are EXCLUSIVE (e2d337fa): my scope is Mine only, so t1 and t5 sit in
+    # slots 0 and 4, and Sam's t2 and t4 and the joint t3 are hidden.
+    resp = await auth_client.put(f"{ORDER}?owner={me.id}", json={"ids": [t5, t1]})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert [t["id"] for t in body["transactions"]] == [t5, t1, t3]  # the visible rows only
+    assert [t["id"] for t in body["transactions"]] == [t5, t1]  # the visible rows only
     assert body["changed_positions"] == []
-    # The visible rows filled slots 0, 2, 4 in their new order; t2 and t4 never moved.
-    assert await replay_order(db) == [(t5, 10), (t2, 20), (t1, 30), (t4, 40), (t3, 50)]
+    # The visible rows swapped slots 0 and 4; t2, t3 and t4 never moved.
+    assert await replay_order(db) == [(t5, 10), (t2, 20), (t3, 30), (t4, 40), (t1, 50)]
     scoped = (await auth_client.get(f"{TRANSACTIONS}?owner={me.id}")).json()
-    assert [t["id"] for t in scoped] == [t5, t1, t3]
+    assert [t["id"] for t in scoped] == [t5, t1]
 
 
 async def test_a_sell_moved_above_its_buy_reports_the_new_figures_and_warning(auth_client, db):
