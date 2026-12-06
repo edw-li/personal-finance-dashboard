@@ -14,6 +14,7 @@ from app.models import (
     PaycheckProfile,
     Person,
     RsuGrant,
+    VestDateException,
 )
 
 
@@ -98,13 +99,14 @@ async def test_paycheck_profiles_are_unique_per_person_not_per_date(db):
 async def test_comp_event_and_period_and_setting(db):
     db.add(
         CompEvent(
+            label="2025 focal",
             focal_year=2025,
-            current_base=Decimal("151000"),
-            new_base=Decimal("162000"),
-            unvested_rsus=Decimal("2152"),
-            unvested_price=Decimal("129.565056"),
-            refresh_rsus=Decimal("502"),
-            grant_price=Decimal("129.59"),
+            current_base=Decimal("120000"),
+            new_base=Decimal("126000"),
+            unvested_rsus=Decimal("1500"),
+            unvested_value=Decimal("187654.321"),
+            refresh_rsus=Decimal("400"),
+            grant_price=Decimal("118.25"),
         )
     )
     db.add(
@@ -122,8 +124,8 @@ async def test_comp_event_and_period_and_setting(db):
     setting = await db.get(AppSetting, "swr_pct")
     assert setting.value == {"value": 0.04}
     ev = (await db.execute(select(CompEvent))).scalar_one()
-    # Numeric(14,4): the sheet's 6-dp unvested price rounds to 4 dp — documented and pinned
-    assert ev.unvested_price == Decimal("129.5651")
+    # Numeric(14,2): the stated unvested value is money — a third decimal rounds to cents.
+    assert ev.unvested_value == Decimal("187654.32")
 
 
 async def test_rsu_grant_roundtrip(db):
@@ -199,10 +201,83 @@ async def test_espp_offering_subscription_price_must_be_positive(db):
     await db.rollback()
 
 
-async def test_focal_year_unique(db):
-    db.add(CompEvent(focal_year=2025, current_base=Decimal("1")))
+async def test_focal_year_repeats_and_label_is_the_unique_key(db):
+    # An accelerated focal can land in the same calendar year as that year's standard focal
+    # (2026-12-06 spec §4.1): focal_year is no longer a key — label is.
+    db.add(CompEvent(label="FY31 Focal", focal_year=2030, current_base=Decimal("1")))
+    db.add(CompEvent(label="FY32 Accelerated Focal", focal_year=2030, current_base=Decimal("2")))
     await db.commit()
-    db.add(CompEvent(focal_year=2025, current_base=Decimal("2")))
+    db.add(CompEvent(label="FY31 Focal", focal_year=2031, current_base=Decimal("3")))
+    with pytest.raises(IntegrityError):
+        await db.commit()
+    await db.rollback()
+
+
+async def test_comp_event_defaults(db):
+    event = CompEvent(label="FY31 Focal", focal_year=2030, current_base=Decimal("1"))
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+    assert (event.cycle, event.split_factor) == ("standard", 1)
+    assert event.unvested_value is None and event.stated_annual_pay is None
+
+
+async def test_rsu_grant_new_columns_and_award_id_unique(db):
+    grant = RsuGrant(
+        kind="special",
+        label="A special",
+        shares=40,
+        grant_price=Decimal("50"),
+        first_vest_date=date(2031, 3, 19),
+        cliff_pct=Decimal("0.125"),
+        award_id="A-1",
+    )
+    db.add(grant)
+    await db.commit()
+    await db.refresh(grant)
+    assert grant.step_pct == Decimal("0.0625")  # Python default; server_default matches
+    assert grant.comp_event_id is None and grant.grant_date is None and grant.grant_value is None
+    db.add(
+        RsuGrant(
+            kind="refresh",
+            label="Another",
+            shares=1,
+            grant_price=Decimal("1"),
+            first_vest_date=date(2031, 3, 19),
+            cliff_pct=Decimal("0.0625"),
+            award_id="A-1",
+        )
+    )
+    with pytest.raises(IntegrityError):
+        await db.commit()
+    await db.rollback()
+
+
+async def test_deleting_a_review_nulls_its_grants_link(db):
+    event = CompEvent(label="FY31 Focal", focal_year=2030, current_base=Decimal("1"))
+    db.add(event)
+    await db.flush()
+    grant = RsuGrant(
+        kind="refresh",
+        label="FY31 grant",
+        shares=10,
+        grant_price=Decimal("5"),
+        first_vest_date=date(2030, 6, 19),
+        cliff_pct=Decimal("0.0625"),
+        comp_event_id=event.id,
+    )
+    db.add(grant)
+    await db.commit()
+    await db.delete(event)
+    await db.commit()
+    await db.refresh(grant)
+    assert grant.comp_event_id is None  # ON DELETE SET NULL
+
+
+async def test_vest_date_exception_scheduled_date_unique(db):
+    db.add(VestDateException(scheduled_date=date(2031, 3, 19), actual_date=date(2031, 3, 18)))
+    await db.commit()
+    db.add(VestDateException(scheduled_date=date(2031, 3, 19), actual_date=date(2031, 3, 20)))
     with pytest.raises(IntegrityError):
         await db.commit()
     await db.rollback()

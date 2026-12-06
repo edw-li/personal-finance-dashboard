@@ -14,6 +14,7 @@ from app.models.comp import (
     EsppPeriod,
     PaycheckProfile,
     RsuGrant,
+    VestDateException,
 )
 from app.models.credit_cards import (
     CREDIT_RESET_CADENCES,
@@ -104,4 +105,5 @@ __all__ = [
     "TaxYear",
     "User",
     "UserPreference",
+    "VestDateException",
 ]
