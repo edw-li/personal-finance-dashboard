@@ -1,4 +1,5 @@
-import { api, apiDeleteLogged, apiReadOnly } from './client'
+import { api, apiDeleteLogged, apiLogged, apiReadOnly } from './client'
+import type { Logged } from './client'
 import type {
   PaycheckBreakdownOut,
   PaycheckPreviewIn,
@@ -17,6 +18,15 @@ export function fetchProfiles(): Promise<PaycheckProfileListItem[]> {
 // effective_date is the natural key: a duplicate is a 409.
 export function createProfile(body: PaycheckProfileCreate): Promise<PaycheckProfileOut> {
   return api<PaycheckProfileOut>('/paycheck/profiles', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+// createProfile plus the change batch it recorded (contract C2): the comp review follow-up chip
+// creates a profile from outside the Paycheck page, so its toast needs the batch for an Undo.
+export function createProfileLogged(body: PaycheckProfileCreate): Promise<Logged<PaycheckProfileOut>> {
+  return apiLogged<PaycheckProfileOut>('/paycheck/profiles', {
     method: 'POST',
     body: JSON.stringify(body),
   })
