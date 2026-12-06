@@ -15,10 +15,14 @@ The second half of the file is /rsu-grants (2026-08-21 spec §3): grant PARAMETE
 `rsu_vesting`'s schedule out. No vest row is ever stored, so every echo recomputes — and
 the vested/unvested split is judged on the product clock, read at the route.
 
-The third is /vesting-schedule (spec §4), the whole Comp card set in one computed payload.
+Then /vest-date-exceptions (2026-12-06 spec §2.4): the company-wide grid days that moved. Every
+caller of `rsu_vesting.schedule` loads that map once per request and passes it in.
+
+The last is /vesting-schedule (spec §4), the whole Comp card set in one computed payload.
 It is a pure READ over stored rows, so it degrades where the CRUD half raises: an unpriced
 vest, an unconfigured ticker, even a hand-edited grant `_validated_grant` would refuse all
-come back 200 with a warning.
+come back 200 with a warning. A past vest is worth the prior trading day's close — the
+employer's taxable FMV (2026-12-06 spec §2.5).
 
 Every write is change-logged (2026-09-25 polish spec §6.1): one ChangeBatch per request, an
 Activity label, and the X-Change-Batch header, so the Activity card — and the page's own
@@ -27,7 +31,7 @@ new row took the same focal year or grant label refuses with the replay sentence
 index is the conflict, and an undo never overwrites the newer row.
 """
 
-from bisect import bisect_right
+from collections.abc import Mapping
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import groupby
@@ -44,7 +48,7 @@ from app.api.deps import get_current_user
 # precedent — the employer ticker is one setting, not one per feature).
 from app.api.espp import _espp_quote
 from app.database import get_db
-from app.models import CompEvent, PriceHistory, RsuGrant, Security
+from app.models import CompEvent, PriceHistory, RsuGrant, Security, VestDateException
 from app.schemas.comp import (
     CompEventIn,
     CompEventOut,
@@ -54,6 +58,9 @@ from app.schemas.comp import (
     RsuGrantOut,
     RsuGrantUpdate,
     SeedCandidateOut,
+    VestDateExceptionIn,
+    VestDateExceptionOut,
+    VestDateExceptionUpdate,
     VestDayOut,
     VestingScheduleOut,
     VestingTilesOut,
@@ -70,6 +77,7 @@ from app.services.money import (
     quantize_price,
     require_reasonable_date,
 )
+from app.services.vest_exceptions import load_vest_exceptions
 
 router = APIRouter(prefix="/comp", tags=["comp"], dependencies=[Depends(get_current_user)])
 
@@ -196,8 +204,8 @@ def _merged(provided: dict, key: str, current):
     """PATCH merge for a NOT NULL column: absent keeps it, and an explicit null reads as
     a no-op request rather than an error (portfolio.py's update_security posture). Only the
     NOT NULL columns go through this — an event's focal_year/current_base, a grant's
-    kind/label/shares/grant_price/first_vest_date/cliff_pct/vest_quantum. Every other column
-    is nullable, so its null is taken literally."""
+    kind/label/shares/grant_price/first_vest_date/cliff_pct/vest_quantum, a vest-date
+    exception's two dates. Every other column is nullable, so its null is taken literally."""
     value = provided.get(key, current)
     return current if value is None else value
 
@@ -352,10 +360,13 @@ def _validated_grant(
     }
 
 
-def _grant_out(grant: RsuGrant, today: date) -> RsuGrantOut:
+def _grant_out(
+    grant: RsuGrant, today: date, exceptions: Mapping[date, date] | None = None
+) -> RsuGrantOut:
     """Vest rows are never stored — every echo recomputes the schedule. `today` is a
-    PARAMETER (espp_calc's posture): the route owns the clock, this stays pure."""
-    events = rsu_vesting.schedule(grant)
+    PARAMETER (espp_calc's posture): the route owns the clock, this stays pure; so is the
+    company's vest-date exception map, which the route loads once per request."""
+    events = rsu_vesting.schedule(grant, exceptions)
     vested = sum(shares for vest_date, shares in events if vest_date <= today)
     return RsuGrantOut(
         id=grant.id,
@@ -368,7 +379,8 @@ def _grant_out(grant: RsuGrant, today: date) -> RsuGrantOut:
         cliff_pct=grant.cliff_pct,
         vest_quantum=grant.vest_quantum,
         notes=grant.notes,
-        vest_count=len(events),
+        # The grant's TERM, not its non-empty tranches: schedule() drops zero-share quarters.
+        vest_count=rsu_vesting.vest_count(grant.cliff_pct, grant.step_pct),
         vested_shares=vested,
         unvested_shares=grant.shares - vested,
     )
@@ -397,7 +409,8 @@ async def list_grants(db: AsyncSession = Depends(get_db)) -> list[RsuGrantOut]:
     # One clock for the whole page: the product-zone day, never the container's UTC
     # day (services/clock.py; the prod container runs UTC).
     today = clock.product_today()
-    return [_grant_out(grant, today) for grant in rows]
+    exceptions = await load_vest_exceptions(db)
+    return [_grant_out(grant, today, exceptions) for grant in rows]
 
 
 @router.post("/rsu-grants", response_model=RsuGrantOut, status_code=201)
@@ -427,7 +440,7 @@ async def create_grant(
     batch.record_insert(grant)
     batch.label = f"Added RSU grant {grant.label}"
     response.headers.update(batch_header(await batch.commit()))
-    return _grant_out(grant, clock.product_today())
+    return _grant_out(grant, clock.product_today(), await load_vest_exceptions(db))
 
 
 @router.patch("/rsu-grants/{grant_id}", response_model=RsuGrantOut)
@@ -462,7 +475,7 @@ async def update_grant(
     batch.record_update(grant, before)
     batch.label = f"Edited RSU grant {grant.label}"
     response.headers.update(batch_header(await batch.commit()))
-    return _grant_out(grant, clock.product_today())
+    return _grant_out(grant, clock.product_today(), await load_vest_exceptions(db))
 
 
 @router.delete("/rsu-grants/{grant_id}", status_code=204)
@@ -475,6 +488,145 @@ async def delete_grant(
     batch.record_delete(grant)
     batch.label = f"Deleted RSU grant {grant.label}"
     await db.delete(grant)
+    return Response(status_code=204, headers=batch_header(await batch.commit()))
+
+
+# --- company vest-date exceptions (2026-12-06 spec §2.4): one row moves EVERY grant's tranche
+# on a grid day the company moved. Small, logged CRUD — the schedule reads the map on every GET.
+
+EXCEPTION_WINDOW_DAYS = 45
+NOT_A_GRID_DATE = (
+    "Scheduled date must be a company vest date — the 3rd Wednesday, or the 2nd in December"
+)
+
+
+def _validated_exception(scheduled_date: date, actual_date: date) -> None:
+    """The WHOLE row (`_validated_grant`'s posture): a PATCH hands over the merged pair. A
+    scheduled day off the grid could never match a computed tranche — the row would silently
+    move nothing — so it is refused rather than stored."""
+    require_reasonable_date(scheduled_date, "scheduled_date")
+    require_reasonable_date(actual_date, "actual_date")
+    if scheduled_date != rsu_vesting.vest_grid_date(scheduled_date.year, scheduled_date.month):
+        raise HTTPException(status_code=422, detail=NOT_A_GRID_DATE)
+    if actual_date == scheduled_date:
+        raise HTTPException(
+            status_code=422, detail="Actual date must differ from the scheduled date"
+        )
+    if abs((actual_date - scheduled_date).days) > EXCEPTION_WINDOW_DAYS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Actual date must be within {EXCEPTION_WINDOW_DAYS} days of the scheduled date",
+        )
+
+
+def _exception_out(exception: VestDateException) -> VestDateExceptionOut:
+    return VestDateExceptionOut(
+        id=exception.id,
+        scheduled_date=exception.scheduled_date,
+        actual_date=exception.actual_date,
+        note=exception.note,
+    )
+
+
+async def _get_exception(db: AsyncSession, exception_id: int) -> VestDateException:
+    exception = await db.get(VestDateException, exception_id)
+    if exception is None:
+        raise HTTPException(status_code=404, detail="vest-date exception not found")
+    return exception
+
+
+async def _require_free_scheduled_date(db: AsyncSession, scheduled_date: date) -> None:
+    taken = (
+        (
+            await db.execute(
+                select(VestDateException).where(VestDateException.scheduled_date == scheduled_date)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if taken is not None:
+        raise HTTPException(
+            status_code=409, detail=f"an exception for {scheduled_date} already exists"
+        )
+
+
+@router.get("/vest-date-exceptions", response_model=list[VestDateExceptionOut])
+async def list_vest_date_exceptions(
+    db: AsyncSession = Depends(get_db),
+) -> list[VestDateExceptionOut]:
+    # scheduled_date is unique, so the order needs no tiebreak.
+    rows = (
+        await db.execute(select(VestDateException).order_by(VestDateException.scheduled_date))
+    ).scalars()
+    return [_exception_out(row) for row in rows]
+
+
+@router.post("/vest-date-exceptions", response_model=VestDateExceptionOut, status_code=201)
+async def create_vest_date_exception(
+    body: VestDateExceptionIn,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    batch: ChangeBatch = Depends(change_batch),
+) -> VestDateExceptionOut:
+    _validated_exception(body.scheduled_date, body.actual_date)
+    # scheduled_date is the natural key. Plain check-then-409, `_require_free_label`'s
+    # accepted race for a single-user app.
+    await _require_free_scheduled_date(db, body.scheduled_date)
+    exception = VestDateException(
+        scheduled_date=body.scheduled_date, actual_date=body.actual_date, note=body.note
+    )
+    db.add(exception)
+    await db.flush()
+    batch.record_insert(exception)
+    batch.label = (
+        f"Added the vest-date exception {exception.scheduled_date} → {exception.actual_date}"
+    )
+    response.headers.update(batch_header(await batch.commit()))
+    return _exception_out(exception)
+
+
+@router.patch("/vest-date-exceptions/{exception_id}", response_model=VestDateExceptionOut)
+async def update_vest_date_exception(
+    exception_id: IdPath,
+    body: VestDateExceptionUpdate,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    batch: ChangeBatch = Depends(change_batch),
+) -> VestDateExceptionOut:
+    exception = await _get_exception(db, exception_id)
+    provided = body.model_dump(exclude_unset=True)
+    scheduled_date = _merged(provided, "scheduled_date", exception.scheduled_date)
+    actual_date = _merged(provided, "actual_date", exception.actual_date)
+    _validated_exception(scheduled_date, actual_date)
+    if scheduled_date != exception.scheduled_date:
+        await _require_free_scheduled_date(db, scheduled_date)
+    # Every raise is behind us — mutate only now (see update_event).
+    before = row_image(exception)
+    exception.scheduled_date = scheduled_date
+    exception.actual_date = actual_date
+    if "note" in provided:
+        exception.note = provided["note"]  # nullable: a null really clears it
+    batch.record_update(exception, before)
+    batch.label = (
+        f"Edited the vest-date exception {exception.scheduled_date} → {exception.actual_date}"
+    )
+    response.headers.update(batch_header(await batch.commit()))
+    return _exception_out(exception)
+
+
+@router.delete("/vest-date-exceptions/{exception_id}", status_code=204)
+async def delete_vest_date_exception(
+    exception_id: IdPath,
+    db: AsyncSession = Depends(get_db),
+    batch: ChangeBatch = Depends(change_batch),
+) -> Response:
+    exception = await _get_exception(db, exception_id)
+    batch.record_delete(exception)
+    batch.label = (
+        f"Deleted the vest-date exception {exception.scheduled_date} → {exception.actual_date}"
+    )
+    await db.delete(exception)
     return Response(status_code=204, headers=batch_header(await batch.commit()))
 
 
@@ -518,15 +670,7 @@ async def _employer_bars(db: AsyncSession, ticker: str | None) -> tuple[list[dat
     return [row[0] for row in rows], [row[1] for row in rows]
 
 
-def _close_on_or_before(days: list[date], closes: list[Decimal], day: date) -> Decimal | None:
-    """The newest stored close dated ON OR BEFORE `day` — a later bar is information the vest
-    did not have. bisect_right lands one past the last qualifying bar, so index-1 IS that bar;
-    -1 means the history starts after `day` and there is nothing to price it with."""
-    index = bisect_right(days, day) - 1
-    return closes[index] if index >= 0 else None
-
-
-def _unvested_shares(grants: list[RsuGrant], today: date) -> int:
+def _unvested_shares(grants: list[RsuGrant], today: date, exceptions: Mapping[date, date]) -> int:
     """Shares not yet vested as of `today`, summed across every SCHEDULABLE grant — the one
     definition behind both the /vesting-schedule tile and net-worth's suggestion chips.
 
@@ -536,7 +680,7 @@ def _unvested_shares(grants: list[RsuGrant], today: date) -> int:
     total = 0
     for grant in grants:
         try:
-            vest_events = rsu_vesting.schedule(grant)
+            vest_events = rsu_vesting.schedule(grant, exceptions)
         except (ValueError, OverflowError):
             continue
         total += sum(shares for vest_date, shares in vest_events if vest_date > today)
@@ -558,14 +702,18 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
         ).scalars()
     )
     bar_days, bar_closes = await _employer_bars(db, ticker)
+    # ONE exception map for the whole payload: the grant echoes, the vest rows and the
+    # unvested tile must all see the same moved days.
+    exceptions = await load_vest_exceptions(db)
+    moved_from = {actual: scheduled for scheduled, actual in exceptions.items()}
 
     grant_rows: list[RsuGrantOut] = []
     vests: list[VestOut] = []
     unpriced: set[date] = set()
     for grant in grants:
         try:
-            vest_events = rsu_vesting.schedule(grant)
-            grant_rows.append(_grant_out(grant, today))
+            vest_events = rsu_vesting.schedule(grant, exceptions)
+            grant_rows.append(_grant_out(grant, today, exceptions))
         except (ValueError, OverflowError) as exc:
             # `rsu_vesting`'s precondition is enforced by the WRITER, so only a hand-edited row
             # reaches this branch — and spec §4 promises the page still answers. Name the grant
@@ -575,9 +723,12 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
             continue
         for vest_date, shares in vest_events:
             is_past = vest_date <= today
-            # A past vest is worth what the stock was worth THEN; a future one is left unpriced
-            # here and valued at the latest quote by the tiles, never off a stale bar.
-            fmv = _close_on_or_before(bar_days, bar_closes, vest_date) if is_past else None
+            # A past vest is worth the prior trading day's close — the employer's taxable FMV
+            # (2026-12-06 spec §2.5), so a vest dated today is priced at yesterday's known close.
+            # A future one is left unpriced here and valued at the latest quote by the tiles,
+            # never off a stale bar.
+            priced = rsu_vesting.prior_close(bar_days, bar_closes, vest_date) if is_past else None
+            fmv = priced[1] if priced else None
             if is_past and fmv is None:
                 unpriced.add(vest_date)
             vests.append(
@@ -587,10 +738,12 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
                     label=grant.label,
                     shares=shares,
                     fmv=fmv,
-                    # Zero-share tranches are real vest events (a tiny grant floors most of
-                    # them to nothing) and stay in the list: priced, they are worth 0.00.
+                    fmv_date=priced[0] if priced else None,
+                    # `schedule()` drops zero-share tranches (spec §2.3): every row here
+                    # deposits shares.
                     value=_vest_value(fmv, shares),
                     is_past=is_past,
+                    moved_from=moved_from.get(vest_date),
                 )
             )
     # Chronological across grants, with the same id tiebreak the grant list uses.
@@ -606,7 +759,7 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
 
     # The table's rows: one per DATE (2026-08-21 revision — four grants share every quarter,
     # so the per-tranche list quadrupled visually while saying one date four times). Every
-    # past tranche on a day priced at the SAME `_close_on_or_before(day)`, so the day's fmv
+    # past tranche on a day priced at the SAME `prior_close(day)`, so the day's fmv
     # is that one close and the day's value is close x summed shares — the better figure,
     # though it can sit up to half a cent per tranche off the SUM of the individually
     # quantized tranche values (4dp closes, 2dp rows). A future day's value is the latest
@@ -627,6 +780,8 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
                 fmv=day_fmv,
                 value=_vest_value(day_fmv, day_shares),
                 value_is_estimate=not is_past and day_fmv is not None,
+                # One date, one company vest day: every tranche on it moved together.
+                moved_from=group[0].moved_from,
             )
         )
 
@@ -636,7 +791,7 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
     # chips serve this same number, and ONE definition is what keeps the chip and this tile
     # from ever disagreeing. It reschedules the grants a second time — pure arithmetic over a
     # handful of rows, no extra query — which is the cheap half of that trade.
-    unvested_shares = _unvested_shares(grants, today)
+    unvested_shares = _unvested_shares(grants, today, exceptions)
     # DAY-scoped, matching the grouped table (2026-08-21 revision review): with overlapping
     # grants every quarter carries several tranches, and a tile that named one tranche's
     # shares beside a badged row summing four of them would disagree with itself.

@@ -1,5 +1,5 @@
 """The projection's result cache and its worker thread (2026-09-23 spec §R9): an identical request
-is answered from the serialized bytes of the first, a write to any of the sixteen tables the
+is answered from the serialized bytes of the first, a write to any of the seventeen tables the
 route reads — or a new day, or any knob — builds again, a 422 or a 404 is never kept, and the
 Monte Carlo runs off the event loop one at a time — even when a request is cancelled mid-run."""
 
@@ -34,6 +34,7 @@ from app.models import (
     RsuGrant,
     Security,
     SpendingCategory,
+    VestDateException,
 )
 from app.models.month_review import MonthReview, MonthReviewAdoption
 from app.services import clock, read_cache
@@ -92,6 +93,9 @@ async def seed_everything(db) -> dict[str, int]:
             ),
             AppSetting(key="espp_ticker", value={"value": "NVDA"}),
             AppSetting(key="plan_until_year", value={"value": today.year + 20}),
+            # A real grid day (2090-03-15 is March's 3rd Wednesday), far past every seeded vest:
+            # a row to touch, not a moved tranche.
+            VestDateException(scheduled_date=date(2090, 3, 15), actual_date=date(2090, 3, 14)),
         ]
     )
     for delta, amount in ((-1, "6000.00"), (-2, "4000.00")):
@@ -148,6 +152,7 @@ TOUCH = {
         db, update(CategoryBudget).values(amount=Decimal("2100.00"))
     ),
     "rsu_grants": lambda db: _run(db, update(RsuGrant).values(notes="refreshed")),
+    "vest_date_exceptions": lambda db: _run(db, update(VestDateException).values(note="moved")),
     "securities": lambda db: _run(db, update(Security).values(name="NVIDIA Corp")),
     "latest_prices": lambda db: _run(db, update(LatestPrice).values(price=Decimal("101.0000"))),
 }
@@ -181,7 +186,7 @@ def tables_read(engine):
 
 
 def test_the_touch_matrix_covers_every_projection_table():
-    assert len(read_cache.PROJECTION_TABLES) == 16
+    assert len(read_cache.PROJECTION_TABLES) == 17
     assert set(TOUCH) == set(read_cache.PROJECTION_TABLES)
 
 

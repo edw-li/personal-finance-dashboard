@@ -58,6 +58,7 @@ from app.models import (
     TaxBracket,
     TaxInput,
     TaxYear,
+    VestDateException,
 )
 from app.models.month_review import MonthReview, MonthReviewAdoption
 from app.services import clock
@@ -94,8 +95,9 @@ MONTH_SAVINGS_TABLES: tuple[str, ...] = tuple(
 )
 
 # Every table the withholding GET reads (2026-09-23 spec §W12) — the engine feed, the profiles
-# and grants, the employer's quote and bars, the year's limits and the sold ESPP lots of the
-# reconciliation. Pinned by the SQL-capture tests in test_withholding_cache.py.
+# and grants (with the company's vest-date exceptions, which re-date their tranches), the
+# employer's quote and bars, the year's limits and the sold ESPP lots of the reconciliation.
+# Pinned by the SQL-capture tests in test_withholding_cache.py.
 WITHHOLDING_TABLES: tuple[str, ...] = tuple(
     model.__tablename__
     for model in (
@@ -106,6 +108,7 @@ WITHHOLDING_TABLES: tuple[str, ...] = tuple(
         PaycheckProfile,
         ContributionLimit,
         RsuGrant,
+        VestDateException,
         Security,
         LatestPrice,
         AppSetting,
@@ -398,8 +401,9 @@ async def cached_month_savings(db: AsyncSession) -> list[MonthSavings]:
 
 # Every table GET /projection reads — the review book's and the savings' tables, plus the
 # people and their limits, the settings (SWR, ticker, plan-until year), the budgets and the
-# grants with their quote. Pinned by the SQL-capture test in test_projection_cache.py, so a
-# new read cannot slip past the fingerprint and serve a stale success rate.
+# grants (with the company's vest-date exceptions) and their quote. Pinned by the SQL-capture
+# test in test_projection_cache.py, so a new read cannot slip past the fingerprint and serve a
+# stale success rate.
 PROJECTION_TABLES: tuple[str, ...] = tuple(
     model.__tablename__
     for model in (
@@ -417,6 +421,7 @@ PROJECTION_TABLES: tuple[str, ...] = tuple(
         AppSetting,
         CategoryBudget,
         RsuGrant,
+        VestDateException,
         Security,
         LatestPrice,
     )

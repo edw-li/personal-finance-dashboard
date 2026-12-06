@@ -121,6 +121,30 @@ class RsuGrantOut(BaseModel):
     unvested_shares: int
 
 
+# --- company vest-date exceptions (2026-12-06 spec §2.4): a grid day the company moved.
+
+
+class VestDateExceptionIn(BaseModel):
+    scheduled_date: date
+    actual_date: date
+    # max_length matches the String(200) column (RsuGrantIn.label's precedent).
+    note: str | None = Field(default=None, max_length=200)
+
+
+class VestDateExceptionUpdate(BaseModel):
+    # scheduled_date/actual_date are NOT NULL: explicit null is the house no-op; note clears.
+    scheduled_date: date | None = None
+    actual_date: date | None = None
+    note: str | None = Field(default=None, max_length=200)
+
+
+class VestDateExceptionOut(BaseModel):
+    id: int
+    scheduled_date: date
+    actual_date: date
+    note: str | None
+
+
 # --- GET /comp/vesting-schedule: one payload for the whole Comp card set (spec §4).
 
 
@@ -132,9 +156,16 @@ class VestOut(BaseModel):
     grant_id: int
     label: str
     shares: int
-    fmv: Decimal | None  # stored close on-or-before the vest date; null when none
+    # The last stored close strictly BEFORE the vest date — the prior trading day's, the
+    # employer's taxable FMV (2026-12-06 spec §2.5); null when there is none, or in the future.
+    fmv: Decimal | None
+    # The day of the close `fmv` used, so the UI can say "Dec 8 close"; null with `fmv`.
+    fmv_date: date | None
     value: Decimal | None  # fmv x shares, 2dp; null when fmv is
     is_past: bool
+    # The company grid day a vest-date exception moved this vest FROM (spec §2.4); null when
+    # the vest sits on its own grid day.
+    moved_from: date | None
 
 
 class VestDayOut(BaseModel):
@@ -155,6 +186,8 @@ class VestDayOut(BaseModel):
     # `value_is_estimate` is how the UI knows to say so.
     value: Decimal | None
     value_is_estimate: bool
+    # The grid day an exception moved this date from (every tranche on a moved day shares it).
+    moved_from: date | None
 
 
 class NextVestOut(BaseModel):

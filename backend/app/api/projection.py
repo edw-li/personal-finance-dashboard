@@ -116,6 +116,7 @@ from app.services.read_cache import (
 )
 from app.services.savings import payroll_monthly
 from app.services.snapshot_state import SnapshotState, current_and_previous, load_snapshot_states
+from app.services.vest_exceptions import load_vest_exceptions
 
 router = APIRouter(
     prefix="/projection", tags=["projection"], dependencies=[Depends(get_current_user)]
@@ -599,11 +600,12 @@ async def _scheduled_vests(
 ) -> _Vests:
     """Scheduled RSU vests as lumps (2026-09-23 spec §R4) — on unless the knob is False.
 
-    Per grant, `rsu_vesting.schedule` (a grant it refuses is skipped with the Comp page's own
-    warning). A tranche is kept when it is dated after `cut` — the starting balance's date,
-    so a vest already in that balance is never counted twice — before the primary's
-    retirement month (grants carry no owner; the withholding tracker already treats them as
-    the primary's, and unvested shares are forfeited on leaving), and on the axis. Its value
+    Per grant, `rsu_vesting.schedule` through the company's vest-date exceptions (a grant it
+    refuses is skipped with the Comp page's own warning). A tranche is kept when it is dated
+    after `cut` — the starting balance's date, so a vest already in that balance is never
+    counted twice — before the primary's retirement month (grants carry no owner; the
+    withholding tracker already treats them as the primary's, and unvested shares are
+    forfeited on leaving), and on the axis. Its value
     is shares × the latest employer quote, after the calendar's sell-to-cover
     (`after_sell_to_cover`, the one owner of ≈ 32.23 %), flat in today's dollars, at its
     month index (0 — and anything between the base and t0 — folds onto 1). No ticker or no
@@ -640,9 +642,12 @@ async def _scheduled_vests(
     lumps: dict[int, Decimal] = {}
     by_year: dict[int, tuple[Decimal, Decimal]] = {}
     next_12_months = ZERO
+    # The company's moved vest days, once per build — after the early returns above, which
+    # schedule nothing and so need no map.
+    exceptions = await load_vest_exceptions(db)
     for grant in grants:
         try:
-            tranches = rsu_vesting.schedule(grant)
+            tranches = rsu_vesting.schedule(grant, exceptions)
         except (ValueError, OverflowError) as exc:
             warnings.append(f"{grant.label}: stored grant cannot be scheduled — {exc}")
             continue

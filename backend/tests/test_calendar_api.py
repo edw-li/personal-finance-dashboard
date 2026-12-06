@@ -1194,10 +1194,10 @@ async def test_one_roster_read_and_one_schedule_call_per_grant_per_get(
         roster_reads += 1
         return await real_load_people(db_)
 
-    def counting_schedule(grant):
+    def counting_schedule(grant, exceptions=None):
         nonlocal schedule_calls
         schedule_calls += 1
-        return real_schedule(grant)
+        return real_schedule(grant, exceptions)
 
     monkeypatch.setattr(calendar_api, "load_people", counting_load_people)
     monkeypatch.setattr(rsu_vesting, "schedule", counting_schedule)

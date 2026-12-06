@@ -27,6 +27,9 @@ LOGGED: dict[str, set[str]] = {
         "create_grant",
         "update_grant",
         "delete_grant",
+        "create_vest_date_exception",
+        "update_vest_date_exception",
+        "delete_vest_date_exception",
     },
     "credit_cards.py": {
         "create_reward_category",

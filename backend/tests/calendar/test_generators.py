@@ -1,6 +1,6 @@
 """One pure module per family, driven by literals (2026-09-03 calendar spec §6 table).
-Date facts: 2026-03-18 / 06-17 / 09-16 / 12-16 are third Wednesdays; Aug 15 2026 is a
-Saturday (payday → Fri 14th); Aug 31 2026 is a Monday."""
+Date facts: 2026-03-18 / 06-17 / 09-16 / 12-16 are third Wednesdays (December's vest day is the
+2nd, 12-09); Aug 15 2026 is a Saturday (payday → Fri 14th); Aug 31 2026 is a Monday."""
 
 from datetime import date
 from decimal import Decimal
@@ -24,10 +24,13 @@ Q3 = Window(date(2026, 8, 1), date(2026, 10, 31))
 
 
 def grant(label="2025 offer", shares=400, cliff="0.25", first_vest=date(2026, 3, 18)):
+    # Every vest column the engine reads — step_pct included, with no getattr fallback in the
+    # engine (2026-12-06 spec §2.2).
     return SimpleNamespace(
         label=label,
         shares=shares,
         cliff_pct=Decimal(cliff),
+        step_pct=Decimal("0.0625"),
         first_vest_date=first_vest,
         vest_quantum=1,
     )

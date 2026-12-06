@@ -70,6 +70,7 @@ from app.models import (
     TaxInputDefinition,
     TaxYear,
     UserPreference,
+    VestDateException,
 )
 from app.services.assistant_models import KEY_SETTING
 
@@ -107,6 +108,9 @@ EXPORTED_TABLES: tuple[tuple[type, str], ...] = (
     (PaycheckProfile, "paycheck_profiles"),
     (CompEvent, "comp_events"),
     (RsuGrant, "rsu_grants"),
+    # No foreign keys either way, so it can sit beside the grants it re-dates (restore inserts
+    # in Base.metadata's FK order regardless — restore._exported_in_fk_order).
+    (VestDateException, "vest_date_exceptions"),
     (CreditCard, "credit_cards"),
     (CardCredit, "card_credits"),
     (RewardCategory, "reward_categories"),

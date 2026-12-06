@@ -20,6 +20,7 @@ def grant(label, shares):
         label=label,
         shares=shares,
         cliff_pct=Decimal("0.25"),
+        step_pct=Decimal("0.0625"),
         first_vest_date=date(2026, 3, 18),
         vest_quantum=1,
     )

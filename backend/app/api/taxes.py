@@ -31,11 +31,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 # Cross-router borrows, on app_settings.py's precedent (it imports portfolio.py's
 # _normalize_ticker): the espp router owns the espp_ticker -> securities -> latest_prices soft
-# link, the comp router owns the employer close history and the on-or-before lookup the vest
-# calendar reads, and the paycheck router owns THE divide-by-zero rule for a stored profile.
-# Every one of them is one concept with one owner — a second copy here could only drift.
+# link, the comp router owns the employer close history the vest calendar reads (priced through
+# rsu_vesting.prior_close, the one vest-value rule), and the paycheck router owns THE
+# divide-by-zero rule for a stored profile. Every one of them is one concept with one owner — a
+# second copy here could only drift.
 from app.api.app_settings import read_espp_discount
-from app.api.comp import _close_on_or_before, _employer_bars
+from app.api.comp import _employer_bars
 from app.api.deps import get_current_user
 from app.api.espp import _espp_quote
 from app.api.paycheck import (
@@ -153,6 +154,7 @@ from app.services.tax_whatif import (
     classify_sale,
     decompose_espp,
 )
+from app.services.vest_exceptions import load_vest_exceptions
 from app.tax_keys import (
     COUNT,
     DERIVED_COMPONENTS,
@@ -2293,11 +2295,13 @@ async def withholding_estimate(
         elif owner is None or primary is None or owner == primary.id:
             primary_profiles.append(profile)
 
-    # Vests: past ones are worth what the stock was worth THEN (the newest stored close on or
-    # before the vest), future ones ride the latest quote — comp.py's vest calendar makes the
-    # same two calls, and shares the helpers so the two pages cannot price a vest differently.
+    # Vests: past ones are worth the prior trading day's close — the employer's taxable FMV
+    # (2026-12-06 spec §2.5) — future ones ride the latest quote. comp.py's vest calendar makes
+    # the same calls with the same company vest-date exceptions, and shares the helpers so the
+    # two pages cannot date or price a vest differently.
     ticker, latest_price, _quoted_at = await _espp_quote(db)
     bar_days, bar_closes = await _employer_bars(db, ticker)
+    exceptions = await load_vest_exceptions(db)
     grants = list(
         (
             await db.execute(select(RsuGrant).order_by(RsuGrant.first_vest_date, RsuGrant.id))
@@ -2309,7 +2313,7 @@ async def withholding_estimate(
     missing_quote = False
     for grant in grants:
         try:
-            vest_events = rsu_vesting.schedule(grant)
+            vest_events = rsu_vesting.schedule(grant, exceptions)
         except (ValueError, OverflowError) as exc:
             # A hand-edited row only — the writer enforces rsu_vesting's precondition. Name it
             # and drop it (the vest calendar's posture), because the card still has to answer.
@@ -2319,7 +2323,8 @@ async def withholding_estimate(
             if vest_date.year != year:
                 continue  # a prior year's withholding is history; a later one is not this card
             if vest_date <= today:
-                close = _close_on_or_before(bar_days, bar_closes, vest_date)
+                priced = rsu_vesting.prior_close(bar_days, bar_closes, vest_date)
+                close = priced[1] if priced else None
                 if close is None:
                     # EXCLUDED, not valued at 0: the vest happened and its income is real —
                     # a confident zero would understate the bill without saying so.

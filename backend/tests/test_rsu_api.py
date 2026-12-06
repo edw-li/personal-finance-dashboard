@@ -76,8 +76,9 @@ async def test_create_grant_echoes_stored_columns_at_scale_and_the_vest_split(au
 
 async def test_create_grant_splits_vested_on_the_scheduler_day(auth_client, frozen_today):
     created = await create_grant(auth_client)
-    # Exactly two vests sit behind 2025-01-02 — 2024-09-18: 175 and 2024-12-18: 43 — and the
-    # third (2025-03-19) does not. 175 + 43 = 218, leaving 700 - 218 = 482.
+    # Exactly two vests sit behind 2025-01-02 — 2024-09-18: 175 and 2024-12-11 (December's grid
+    # day is the 2nd Wednesday): 43 — and the third (2025-03-19) does not. 175 + 43 = 218,
+    # leaving 700 - 218 = 482.
     assert created["vested_shares"] == 218
     assert created["unvested_shares"] == 482
 
@@ -331,7 +332,7 @@ async def test_rsu_grant_endpoints_require_auth(client):
 async def test_grant_vest_quantum_ten_reproduces_the_broker_split(auth_client, frozen_today):
     """The user's real offer grant end to end (spec §8.2): 2100 shares vesting in whole TENS.
     By the frozen 2025-01-02, the broker-verified tranches are 520 (2024-09-18 cliff) + 130
-    (2024-12-18) = 650 vested / 1450 unvested — the split the dashboard previously missed
+    (2024-12-11) = 650 vested / 1450 unvested — the split the dashboard previously missed
     by three shares under single-share flooring."""
     created = await create_grant(auth_client, shares=2100, vest_quantum=10)
     assert created["vest_quantum"] == 10
@@ -379,9 +380,11 @@ async def employer_ticker(db):
 
 @pytest.fixture
 async def priced_employer(db, employer_ticker):
-    """NVDA with a latest quote and history bars STRADDLING the pinned grant's vest dates:
-    2024-09-17/20 around the 09-18 cliff, 2025-03-18/21 around the 03-19 vest, and exact bars
-    on 2024-12-18 and 2025-06-18."""
+    """NVDA with a latest quote and history bars around the pinned grant's vest dates. A past
+    vest is worth the last bar strictly BEFORE it (2026-12-06 spec §2.5): 2024-09-17/20 around
+    the 09-18 cliff, 2025-03-18/21 around the 03-19 vest, a 2024-12-18 bar AFTER the 12-11
+    December vest (information that vest did not have), and a bar ON 2025-06-18 — the vest
+    day's own close, which that vest must not use."""
     security = Security(ticker="NVDA", name="NVIDIA", holding_type="stock")
     db.add(security)
     await db.flush()
@@ -419,7 +422,7 @@ async def seed_focal_event(db, focal_year: int, **fields) -> CompEvent:
     return event
 
 
-async def test_schedule_resolves_fmv_from_the_newest_bar_on_or_before_each_past_vest(
+async def test_schedule_resolves_fmv_from_the_newest_bar_before_each_past_vest(
     auth_client, priced_employer, frozen_schedule_today
 ):
     await create_grant(auth_client)
@@ -432,25 +435,33 @@ async def test_schedule_resolves_fmv_from_the_newest_bar_on_or_before_each_past_
     assert datetime.fromisoformat(body["quoted_at"]) == datetime(2025, 6, 30, 20, 15, tzinfo=UTC)
     assert len(body["vests"]) == 13  # every vest, past and future
 
-    # 2024-09-18 sits BETWEEN the 09-17 and 09-20 bars: the older one wins (a bar dated after
-    # the vest is information the vest did not have). 120.0000 x 175 = 21000.00.
+    # 2024-09-18 sits BETWEEN the 09-17 and 09-20 bars: the bar BEFORE the vest wins (a bar
+    # dated after the vest is information the vest did not have). 120.0000 x 175 = 21000.00.
     assert body["vests"][0] == {
         "vest_date": "2024-09-18",
         "grant_id": body["grants"][0]["id"],
         "label": "Offer letter",
         "shares": 175,
         "fmv": "120.0000",
+        "fmv_date": "2024-09-17",
         "value": "21000.00",
         "is_past": True,
+        "moved_from": None,
     }
-    # An exact bar on the vest date. 130.5000 x 43 = 5611.50.
-    assert (body["vests"][1]["fmv"], body["vests"][1]["value"]) == ("130.5000", "5611.50")
-    # 2025-03-19 between the 03-18 and 03-21 bars -> the older again. 140 x 44 = 6160.00.
-    assert (body["vests"][2]["fmv"], body["vests"][2]["value"]) == ("140.0000", "6160.00")
-    assert (body["vests"][3]["fmv"], body["vests"][3]["value"]) == ("150.2500", "6611.00")
+
+    def priced(vest: dict) -> tuple:
+        return (vest["vest_date"], vest["fmv"], vest["fmv_date"], vest["value"])
+
+    # December's grid day is the 2nd Wednesday, 2024-12-11. The bar BEFORE the vest is 09-20's
+    # (the 12-18 bar comes after it). 125.0000 x 43 = 5375.00.
+    assert priced(body["vests"][1]) == ("2024-12-11", "125.0000", "2024-09-20", "5375.00")
+    # 2025-03-19 between the 03-18 and 03-21 bars -> the bar BEFORE again. 140 x 44 = 6160.00.
+    assert priced(body["vests"][2]) == ("2025-03-19", "140.0000", "2025-03-18", "6160.00")
+    # 2025-06-18 has a bar ON the vest day — not the taxable FMV, which is the bar BEFORE the
+    # vest: 03-21's. 145.0000 x 44 = 6380.00.
+    assert priced(body["vests"][3]) == ("2025-06-18", "145.0000", "2025-03-21", "6380.00")
     # Future vests are NOT priced off history — the tiles value them at the latest quote.
-    assert body["vests"][4]["vest_date"] == "2025-09-17"
-    assert (body["vests"][4]["fmv"], body["vests"][4]["value"]) == (None, None)
+    assert priced(body["vests"][4]) == ("2025-09-17", None, None, None)
     assert body["vests"][4]["is_past"] is False
 
     assert body["warnings"] == []
@@ -492,18 +503,21 @@ async def test_schedule_groups_vests_into_one_row_per_date(
         "fmv": "120.0000",
         "value": "21000.00",
         "value_is_estimate": False,
+        "moved_from": None,
     }
-    # The shared 2025-06-18 day: 44 (offer) + 20 (refresh) at the one 150.25 close —
-    # 150.25 x 64 = 9616.00, exactly the sum of the tranche values (6611.00 + 3005.00).
+    # The shared 2025-06-18 day: 44 (offer) + 20 (refresh) at the one close, the bar BEFORE the
+    # vest (03-21's 145.00, not the vest day's own 150.25) — 145 x 64 = 9280.00, exactly the sum
+    # of the tranche values (6380.00 + 2900.00).
     shared = next(d for d in days if d["vest_date"] == "2025-06-18")
     assert shared == {
         "vest_date": "2025-06-18",
         "is_past": True,
         "tranche_count": 2,
         "shares": 64,
-        "fmv": "150.2500",
-        "value": "9616.00",
+        "fmv": "145.0000",
+        "value": "9280.00",
         "value_is_estimate": False,
+        "moved_from": None,
     }
     # A future day is an ESTIMATE at the latest quote and says so: 64 x 180 = 11520.00.
     future = next(d for d in days if d["vest_date"] == "2025-09-17")
@@ -515,12 +529,13 @@ async def test_schedule_groups_vests_into_one_row_per_date(
         "fmv": "180.0000",
         "value": "11520.00",
         "value_is_estimate": True,
+        "moved_from": None,
     }
     # The per-grant breakdown is still the flat list the expansion reads from.
     shared_tranches = [v for v in body["vests"] if v["vest_date"] == "2025-06-18"]
     assert [(v["label"], v["shares"], v["value"]) for v in shared_tranches] == [
-        ("Offer letter", 44, "6611.00"),
-        ("2025 focal", 20, "3005.00"),
+        ("Offer letter", 44, "6380.00"),
+        ("2025 focal", 20, "2900.00"),
     ]
     # The Next-vest tile is DAY-scoped to match the badged row (revision review I2): the
     # first future day's summed shares, not one tranche's — 64 x 180 = 11520.00.
@@ -574,6 +589,7 @@ async def test_schedule_warns_once_per_date_for_past_vests_with_no_stored_bar(
         "fmv": None,
         "value": None,
         "value_is_estimate": False,
+        "moved_from": None,
     }
 
 
@@ -589,20 +605,22 @@ async def test_schedule_tiles_price_the_future_at_the_latest_quote(
     assert tiles["unvested_value"] == "70920.00"  # 180.0000 x 394
     # Only the 2025 vests already behind the frozen day: 2025-03-19 (44) and 2025-06-18 (44).
     assert tiles["vested_this_year_shares"] == 88
-    assert tiles["vested_this_year_income"] == "12771.00"  # 6160.00 + 6611.00, at each FMV
+    # Each at the bar BEFORE its vest: 140 x 44 = 6160.00 (03-18) + 145 x 44 = 6380.00 (03-21).
+    assert tiles["vested_this_year_income"] == "12540.00"
 
 
 async def test_schedule_vested_this_year_income_sums_only_the_priced_vests(
     auth_client, db, employer_ticker, frozen_schedule_today
 ):
     # One bar, covering the June vest but not the March one: the SHARES tile counts both, the
-    # INCOME tile can only sum what has an FMV behind it.
+    # INCOME tile can only sum what has an FMV behind it. The bar sits on 2025-06-17, the
+    # trading day BEFORE the 06-18 vest — a vest is worth the prior close, never its own day's.
     security = Security(ticker="NVDA", name="NVIDIA", holding_type="stock")
     db.add(security)
     await db.flush()
     db.add(
         PriceHistory(
-            security_id=security.id, price_date=date(2025, 6, 18), close=Decimal("150.2500")
+            security_id=security.id, price_date=date(2025, 6, 17), close=Decimal("150.2500")
         )
     )
     await db.commit()
@@ -800,16 +818,28 @@ async def test_schedule_skips_a_hand_edited_vest_quantum_instead_of_failing(
     assert {v["grant_id"] for v in body["vests"]} == {good["id"]}
 
 
-async def test_schedule_emits_the_zero_share_tranches_of_a_tiny_grant(
+async def test_schedule_omits_the_zero_share_tranches_of_a_tiny_grant(
     auth_client, priced_employer, frozen_schedule_today
 ):
-    # 5 shares over 16 vests floors most tranches to nothing. Those rows are REAL vest events
-    # — the calendar renders them — so they stay in `vests[]` rather than being filtered out.
+    # 5 shares over 16 vests floors most tranches to nothing: the cumulative floor of 5 x n/16
+    # ticks only at k = 3, 6, 9, 12 (0-indexed) and the final true-up at k = 15. A zero-share
+    # tranche is not a vest (2026-12-06 spec §2.3), so `vests[]` carries just those five — on
+    # the grid from 2024-09-18, with December's day the 2nd Wednesday (k = 9).
     await create_grant(auth_client, label="Tiny refresh", shares=5, cliff_pct="0.0625")
     body = (await auth_client.get(SCHEDULE)).json()
 
-    assert len(body["vests"]) == 16
-    assert [v["shares"] for v in body["vests"]] == [0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
-    # A priced zero-share vest is worth 0.00, not null: the FMV is known, the tranche is empty.
-    assert (body["vests"][0]["fmv"], body["vests"][0]["value"]) == ("120.0000", "0.00")
-    assert (body["vests"][3]["fmv"], body["vests"][3]["value"]) == ("150.2500", "150.25")
+    assert [(v["vest_date"], v["shares"]) for v in body["vests"]] == [
+        ("2025-06-18", 1),
+        ("2026-03-18", 1),
+        ("2026-12-09", 1),
+        ("2027-09-15", 1),
+        ("2028-06-21", 1),
+    ]
+    # The grant still describes its whole term: 16 grid dates, one share vested by 2025-06-30.
+    grant = body["grants"][0]
+    assert (grant["vest_count"], grant["vested_shares"], grant["unvested_shares"]) == (16, 1, 4)
+    # The first REAL vest is the priced one: the bar BEFORE 2025-06-18 is 03-21's.
+    # 145.0000 x 1 = 145.00.
+    first = body["vests"][0]
+    assert (first["fmv"], first["fmv_date"], first["value"]) == ("145.0000", "2025-03-21", "145.00")
+    assert all(v["fmv"] is None for v in body["vests"][1:])  # the rest are still ahead
