@@ -20,7 +20,6 @@ import ToastProvider from '../components/ToastProvider'
 
 vi.mock('../api/comp', () => ({
   fetchEvents: vi.fn(),
-  createEvent: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
   fetchVestingSchedule: vi.fn(),
@@ -29,9 +28,8 @@ vi.mock('../api/comp', () => ({
   deleteRsuGrant: vi.fn(),
 }))
 // echarts needs a real canvas and is NEVER rendered in jsdom (house law). What the
-// trajectory actually draws is pinned against the same golden events in
-// src/components/comp/compChartOptions.test.ts; this file only asks whether a chart is on
-// screen and which years drew it. The async factory + dynamic import keeps the JSX runtime
+// trajectory actually draws is pinned in src/components/comp/compChartOptions.test.ts; this
+// file only asks whether a chart is on screen and which reviews drew it. The async factory + dynamic import keeps the JSX runtime
 // out of vi.mock's hoisted scope (TaxesPage.test.tsx's marker).
 vi.mock('../components/EChart', async () => {
   const { createElement } = await import('react')
@@ -56,7 +54,6 @@ vi.mock('../components/EChart', async () => {
   }
 })
 import {
-  createEvent,
   createRsuGrant,
   deleteEvent,
   deleteRsuGrant,
@@ -66,68 +63,54 @@ import {
   updateRsuGrant,
 } from '../api/comp'
 
-// --- fixtures -------------------------------------------------------------------------
-// The plan's pinned Focal History table (2024-2027) on the wire. 2026 is the real row
-// (1822 x 183.2508, 610.0524 x 129.5651); 2024's and 2025's share counts are INVENTED to
-// reproduce the plan's pinned products to the cent — the plan pins the products, not the
-// operands behind them.
+// --- fixtures ---------------------------------------------------------------------------
+// Three invented comp reviews (the repository is public), a year apart. The reviews table's own
+// columns, checks and forms are pinned in src/components/comp/CompReviewsPanel.test.tsx against
+// richer rows; this file asks only what the PAGE does with the feed. FY31's note is the string
+// the tests below wait on — nothing on the grants card carries it.
 
-function event(over: Partial<CompEventOut> & Pick<CompEventOut, 'id' | 'focal_year'>): CompEventOut {
-  return {
-    ...compReview({ id: over.id }),
-    unvested_price: null,
-    ...over,
-  }
-}
-
-const event2024 = event({
+const REVIEW_FY30 = compReview({
   id: 1,
-  focal_year: 2024,
-  current_base: '145000.00',
-  new_base: '151000.00',
-  unvested_rsus: '2000.0000',
-  unvested_price: '112.0750',
-  refresh_rsus: '300.0000',
-  grant_price: '119.7600',
-  base_delta: '6000.00',
-  base_delta_pct: '0.041379',
-  unvested_equity: '224150.00',
-  equity_delta: '35928.00',
-  equity_delta_pct: '0.160286',
-  tc_before: '369150.00',
-  tc_after: '411078.00',
+  label: 'FY30 Focal',
+  focal_year: 2029,
+  base_effective_date: '2029-03-01',
+  current_base: '90000.00',
+  new_base: '100000.00',
+  unvested_value: '30000.00',
+  unvested_equity: '30000.00',
+  annual_pay: '100000.00',
+  tc_before: '90000.00',
+  tc_after: '130000.00',
 })
 
-const event2026 = event({
+const REVIEW_FY31 = compReview({
   id: 3,
-  focal_year: 2026,
-  current_base: '162000.00',
-  new_base: '188930.00',
-  unvested_rsus: '1822.0000',
-  unvested_price: '183.2508',
-  refresh_rsus: '610.0524',
-  grant_price: '129.5651',
-  notes: 'FY26 refresh',
-  base_delta: '26930.00',
-  base_delta_pct: '0.166235',
-  unvested_equity: '333882.96',
-  equity_delta: '79041.50',
-  equity_delta_pct: '0.236734',
-  tc_before: '495882.96',
-  tc_after: '601854.46',
+  label: 'FY31 Focal',
+  focal_year: 2030,
+  base_effective_date: '2030-03-01',
+  current_base: '100000.00',
+  new_base: '110000.00',
+  unvested_value: '40000.00',
+  unvested_equity: '40000.00',
+  annual_pay: '110000.00',
+  notes: 'raise letter',
+  tc_before: '100000.00',
+  tc_after: '150000.00',
 })
 
-// No raise and no grant on the books yet: every computed column is null and TC is the
-// base alone.
-const event2027 = event({
+// No raise and no equity stated yet: total comp is the base alone.
+const REVIEW_FY32 = compReview({
   id: 4,
-  focal_year: 2027,
-  current_base: '188930.00',
-  tc_before: '188930.00',
-  tc_after: '188930.00',
+  label: 'FY32 Focal',
+  focal_year: 2031,
+  base_effective_date: '2031-03-01',
+  current_base: '110000.00',
+  annual_pay: '110000.00',
+  tc_before: '110000.00',
+  tc_after: '110000.00',
 })
 
-const EVENTS = [event2024, event2026, event2027]
+const EVENTS = [REVIEW_FY30, REVIEW_FY31, REVIEW_FY32]
 
 // The vesting feed is INDEPENDENT of the events feed, and its default here is the empty
 // payload: with no grants the schedule card is one sentence and no chart, so every test above
@@ -260,11 +243,6 @@ const field = (label: string) => screen.getByLabelText(label) as HTMLInputElemen
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } })
 
-function fillNewEvent() {
-  type('Focal year', '2028')
-  type('Current base', '188930')
-}
-
 /**
  * The stat tile a label names — the figures inside it are read scoped to it. Scoped to the
  * kpi-row first: "Unvested" is also a COLUMN of the grants table on the same page.
@@ -289,17 +267,6 @@ vi.mock('../api/lifecycle', () => ({ undoBatch: vi.fn().mockResolvedValue({}) })
 
 const confirmSpy = vi.spyOn(window, 'confirm')
 
-it('focuses a newly created comp event after its list reloads', async () => {
-  vi.mocked(fetchEvents).mockResolvedValueOnce([])
-  render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-  await screen.findByLabelText('Focal year')
-  fillNewEvent()
-  fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-  const edit = await screen.findByRole('button', { name: 'Edit the 2027 comp event' })
-  await waitFor(() => expect(document.activeElement).toBe(edit))
-  expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
-})
-
 it('focuses a newly created grant after its schedule reloads', async () => {
   vi.mocked(fetchVestingSchedule).mockResolvedValueOnce(EMPTY_SCHEDULE).mockResolvedValueOnce(SCHEDULE)
   render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
@@ -309,18 +276,6 @@ it('focuses a newly created grant after its schedule reloads', async () => {
   const edit = await screen.findByRole('button', { name: 'Edit the FY24 new hire grant' })
   await waitFor(() => expect(document.activeElement).toBe(edit))
   expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
-})
-
-it('focuses the invalid focal year beside the event validation error', async () => {
-  render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-  await screen.findByLabelText('Focal year')
-  fillNewEvent()
-  type('Focal year', '1800')
-  const add = screen.getByRole('button', { name: 'Add event' })
-  add.focus()
-  fireEvent.click(add)
-  await waitFor(() => expect(document.activeElement).toBe(field('Focal year')))
-  expect(createEvent).not.toHaveBeenCalled()
 })
 
 it.each([['Shares', '1.5'], ['Price at grant', '0'], ['Grant focal year', '1800'], ['Vest rounding', '0']])(
@@ -337,42 +292,13 @@ it.each([['Shares', '1.5'], ['Price at grant', '0'], ['Grant focal year', '1800'
   },
 )
 
-it('reveals a comp event editor and returns Escape to its row', async () => {
-  render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-  const edit = await screen.findByRole('button', { name: 'Edit the 2027 comp event' })
-  fireEvent.click(edit)
-  await waitFor(() => expect(document.activeElement).toBe(field('Focal year')))
-  expect(edit.closest('tr')?.getAttribute('aria-current')).toBe('true')
-  fireEvent.keyDown(field('Focal year'), { key: 'Escape' })
-  expect(document.activeElement).toBe(edit)
-})
-
-it('restores an event batch and its original row after the reload', async () => {
-  vi.mocked(fetchEvents).mockResolvedValueOnce(EVENTS).mockResolvedValueOnce([event2024, event2027]).mockResolvedValueOnce(EVENTS)
-  render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
-  const remove = await screen.findByRole('button', { name: 'Delete the 2026 comp event' })
-  remove.focus()
-  fireEvent.click(remove)
-  await screen.findByText('Deleted the 2026 comp event')
-  expect(screen.queryByRole('button', { name: 'Edit the 2026 comp event' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-  await screen.findByText('Restored the 2026 comp event')
-  const row = screen.getByRole('button', { name: 'Edit the 2026 comp event' }).closest('tr')!
-  expect(row.getAttribute('data-comp-event-id')).toBe('3')
-  expect(row.contains(document.activeElement)).toBe(true)
-  expect(row.hasAttribute('data-flash')).toBe(true)
-  expect(undoBatch).toHaveBeenCalledWith('event-batch')
-  expect(createEvent).not.toHaveBeenCalled()
-})
-
 beforeEach(() => {
   clearSnapshots()
   // Appearance (theme, Chart patterns) and the persisted legends ride localStorage — a
   // leak from one test would redraw the next one (NetWorthPage.test.tsx hygiene).
   localStorage.clear()
   vi.mocked(fetchEvents).mockResolvedValue(EVENTS)
-  vi.mocked(createEvent).mockResolvedValue(event2027)
-  vi.mocked(updateEvent).mockResolvedValue(event2026)
+  vi.mocked(updateEvent).mockResolvedValue(REVIEW_FY31)
   vi.mocked(deleteEvent).mockResolvedValue({ batchId: 'event-batch' })
   vi.mocked(fetchVestingSchedule).mockResolvedValue(EMPTY_SCHEDULE)
   vi.mocked(createRsuGrant).mockResolvedValue(GRANT_NEW_HIRE)
@@ -386,56 +312,18 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-describe('CompPage — events table', () => {
-  it('renders the stored and computed columns from the server, nothing re-derived', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-
-    // Entered first — the default set (2026-09-13 polish spec §7): the typed columns and the note.
-    expect(await screen.findByText('FY26 refresh')).toBeTruthy()
-    expect(screen.getByText('1,822')).toBeTruthy() // unvested RSUs
-    expect(screen.getByText('$183.25')).toBeTruthy() // unvested price
-    expect(screen.queryByText('$601,854.46')).toBeNull() // tc_after waits for Computed or All
-
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    expect(screen.getByText('$601,854.46')).toBeTruthy() // 2026 tc_after
-    expect(screen.getByText('$495,882.96')).toBeTruthy() // 2026 tc_before
-    expect(screen.getByText('$333,882.96')).toBeTruthy() // unvested equity
-    expect(screen.getByText('$79,041.50')).toBeTruthy() // equity delta
-    expect(screen.getByText('$26,930.00')).toBeTruthy() // base delta
-    expect(screen.getByText('+16.6%')).toBeTruthy() // base delta pct
-    expect(screen.getByText('+23.7%')).toBeTruthy() // equity delta pct
-
-    // ...and 2024's own row, so the table is not showing one event twice.
-    expect(screen.getByText('$411,078.00')).toBeTruthy()
-    expect(screen.getByText('$224,150.00')).toBeTruthy()
-  })
-
-  it('renders "—" for every null computed column of a bare year', async () => {
-    vi.mocked(fetchEvents).mockResolvedValue([event2027])
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-
-    // Entered: new_base, unvested_rsus, unvested_price, refresh_rsus, grant_price, notes.
-    expect(await screen.findAllByText('$188,930.00')).toHaveLength(1) // the base alone
-    expect(screen.getAllByText('—')).toHaveLength(6)
-
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    // tc_before / tc_after are never null, so they still carry figures.
-    expect(screen.getAllByText('$188,930.00')).toHaveLength(3) // base + both TCs
-    // ...plus base_delta, base_delta_pct, unvested_equity, equity_delta, equity_delta_pct.
-    expect(screen.getAllByText('—')).toHaveLength(11)
-  })
-
-  it('draws the trajectory from the years the server sent, under its own label', async () => {
+describe('CompPage — comp reviews', () => {
+  it('draws one bar per review the server sent, by effective month, under its own label', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
 
     const chart = await screen.findByTestId('echart')
-    expect(chart.getAttribute('data-categories')).toBe('2024,2026,2027')
+    expect(chart.getAttribute('data-categories')).toBe('Mar 2029,Mar 2030,Mar 2031')
     // TC here is a proxy (the sheet has no TC column), and the heading is where that is
     // said — Plan 5 §Task 9 names this exact sentence.
     expect(screen.getByText('Base + unvested equity value')).toBeTruthy()
   })
 
-  it('offers an empty state instead of a chart when there are no events', async () => {
+  it('offers an empty state instead of a chart when there are no reviews', async () => {
     vi.mocked(fetchEvents).mockResolvedValue([])
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
 
@@ -443,359 +331,13 @@ describe('CompPage — events table', () => {
     expect(screen.queryByTestId('echart')).toBeNull()
   })
 
-  it('shows the entered columns by default and reveals the computed ones on demand', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-    const headers = () => [...document.querySelectorAll('.comp-scroll thead th')].map((th) => th.textContent)
-
-    // Entered = what a reader typed, plus the note: nine columns fit 1440 without a scroll.
-    expect(headers()).toEqual([
-      'Year', 'Current base', 'New base', 'Unvested RSUs', 'Unvested price', 'Refresh RSUs',
-      'Grant price', 'Notes', '',
-    ])
-    fireEvent.click(screen.getByRole('button', { name: 'Computed' }))
-    // Computed = the server's: base and equity deltas, unvested equity, total comp.
-    expect(headers()).toEqual([
-      'Year', 'Base delta', 'Base delta %', 'Unvested equity', 'Equity delta', 'Equity delta %',
-      'TC before', 'TC after', '',
-    ])
-    expect(screen.queryByText('FY26 refresh')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'All' }))
-    expect(headers()).toHaveLength(16)
-    // Year and the action cell frame the scroller whichever set is showing (spec §7).
-    expect(document.querySelector('.comp-scroll thead th.col-identity')?.textContent).toBe('Year')
-    expect(document.querySelector('.comp-scroll tbody td.col-identity')?.textContent).toBe('2024')
-    expect(document.querySelector('.comp-scroll tbody td.row-actions')).toBeTruthy()
-  })
-
   it('offers a Manage door under an empty trajectory, and it switches the view', async () => {
     vi.mocked(fetchEvents).mockResolvedValue([])
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
     await screen.findByText('No comp reviews yet — record one in Manage.')
     fireEvent.click(screen.getByRole('button', { name: 'Record a comp review in Manage' }))
-    expect(await screen.findByRole('heading', { name: 'Focal history' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Comp reviews' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Manage' }).getAttribute('aria-selected')).toBe('true')
-  })
-})
-
-describe('CompPage — writes', () => {
-  it('posts a new event with every nullable column present', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    fillNewEvent()
-    type('Unvested RSUs', '1900')
-    type('Unvested price', '190.0000')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    await waitFor(() => expect(vi.mocked(createEvent)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(createEvent).mock.calls[0][0]).toEqual({
-      focal_year: 2028,
-      current_base: '188930',
-      new_base: null,
-      unvested_rsus: '1900',
-      unvested_price: '190.0000',
-      refresh_rsus: null,
-      grant_price: null,
-      notes: null,
-    })
-    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
-  })
-
-  it('puts the caret back on the focal year after a save', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    fillNewEvent()
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    await waitFor(() => expect(vi.mocked(createEvent)).toHaveBeenCalledTimes(1))
-    // Spec §5.1: the emptied form's first box takes the caret, so the next focal year is
-    // typed rather than clicked into — without it focus strands on Add event.
-    await waitFor(() => expect(document.activeElement).toBe(field('Focal year')))
-    expect(field('Focal year').value).toBe('')
-  })
-
-  it('never resurrects the pre-reset text when the caret was still in a money box', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    type('Focal year', '2028')
-    // A REAL focus, not fireEvent.focus: only this moves jsdom's activeElement, and the
-    // caret's position at the moment the save lands is the whole subject here. This form
-    // carries no data-entry-scope, so Enter is the browser's implicit submit and leaves the
-    // caret exactly here — and jsdom's click does not move focus either, so the click below
-    // models that Enter faithfully.
-    act(() => field('Current base').focus())
-    type('Current base', '$188,930')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    await waitFor(() => expect(vi.mocked(createEvent)).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(document.activeElement).toBe(field('Focal year')))
-    // The focus transfer BLURS this box synchronously, and its onBlur commit closes over the
-    // pre-reset "$188,930" — canonicalizing it into an enqueued write. Focusing after the
-    // reset would let that write land on top of the emptied form and resurrect the row that
-    // was just saved, in the one column this panel requires: the next Add event would ship a
-    // base the user never typed for it, looking for all the world like carry-forward.
-    expect(field('Current base').value).toBe('')
-  })
-
-  it('PATCHes the FULL row, and a blanked column travels as an explicit null', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the 2026 comp event' }))
-    // The boxes seed from the row, verbatim — these are the server's own quantized strings.
-    // The two Numeric(12,2) bases are kind="money" and show the blurred money echo of that
-    // seed (display rule §3.3); the Numeric(14,4) price is kind="plain" by the scale rule,
-    // so it shows all four decimals as stored rather than a rounded "$183.25".
-    expect(field('Current base').value).toBe('$162,000.00')
-    expect(field('New base').value).toBe('$188,930.00')
-    expect(field('Unvested price').value).toBe('183.2508')
-    // The notes box is free text and stays a plain input.
-    expect(field('Notes').value).toBe('FY26 refresh')
-
-    // The raise that never happened: clearing new_base has to CLEAR the column, which on
-    // this router (and only this one) is what an explicit null does.
-    type('New base', '')
-    fireEvent.click(screen.getByRole('button', { name: 'Save event' }))
-
-    await waitFor(() => expect(vi.mocked(updateEvent)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(updateEvent).mock.calls[0][0]).toBe(3)
-    const body = vi.mocked(updateEvent).mock.calls[0][1]
-    // Present-and-null, never omitted: an omitted key is a no-op on PATCH, so a delta body
-    // would leave the raise standing.
-    expect(Object.keys(body)).toContain('new_base')
-    expect(body).toEqual({
-      focal_year: 2026,
-      current_base: '162000.00',
-      new_base: null,
-      unvested_rsus: '1822.0000',
-      unvested_price: '183.2508',
-      refresh_rsus: '610.0524',
-      grant_price: '129.5651',
-      notes: 'FY26 refresh',
-    })
-  })
-
-  it('clears the notes with an explicit null too', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the 2026 comp event' }))
-    type('Notes', '')
-    fireEvent.click(screen.getByRole('button', { name: 'Save event' }))
-
-    await waitFor(() => expect(vi.mocked(updateEvent)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(updateEvent).mock.calls[0][1].notes).toBeNull()
-  })
-
-  it('canonicalizes a grouped base at the wire boundary, with no blur', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    type('Focal year', '2028')
-    type('Current base', '$188,930')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    await waitFor(() => expect(vi.mocked(createEvent)).toHaveBeenCalledTimes(1))
-    // Typed and clicked, never blurred: the belt in submit(), not AmountInput's blur
-    // commit, is what strips the grouping comma a Decimal column would reject.
-    expect(vi.mocked(createEvent).mock.calls[0][0].current_base).toBe('188930')
-  })
-
-  it('EVALUATES an =-expression typed into the money base — the other half of the split', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    type('Focal year', '2028')
-    type('Current base', '=188000+930')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    await waitFor(() => expect(vi.mocked(createEvent)).toHaveBeenCalledTimes(1))
-    // The deliberate OTHER side of the kind-scale split, pinned so the two halves cannot be
-    // "harmonized" into one: current_base and new_base are Numeric(12,2), so their boxes are
-    // kind="money" and their belt (submit's `blankMoney`, and the current_base line beside
-    // it) keeps expressions ON — the 2dp evaluator is exactly right for a 2dp column, and a
-    // raise typed as a sum is the reason the feature exists. Flip that belt to
-    // { expressions: false } and this body carries the literal '=188000+930' instead.
-    expect(vi.mocked(createEvent).mock.calls[0][0].current_base).toBe('188930.00')
-  })
-
-  it('ships an =-expression typed into a COUNT box verbatim — the belt never evaluates it', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    fillNewEvent()
-    type('Unvested RSUs', '=2*100')
-    type('Unvested price', '190.0000')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    await waitFor(() => expect(vi.mocked(createEvent)).toHaveBeenCalledTimes(1))
-    // The { expressions: false } contract (TransactionsPanel's pin): unvested_rsus is a 4dp
-    // count rendered as kind="shares", and the evaluator quantizes to 2dp — "=1/8" would
-    // commit 0.13 where 0.125 was meant. The text therefore travels VERBATIM, deliberately
-    // NOT '200'. The panel still submits it because only the two NOT NULL columns are
-    // gated here, so this garbage 422s server-side exactly as 'abc' typed into the same box
-    // does today; the server error is the backstop, and no client-side evaluation is
-    // allowed to invent a number the cell itself marks invalid.
-    expect(vi.mocked(createEvent).mock.calls[0][0].unvested_rsus).toBe('=2*100')
-    // ...while the plain-kind price box beside it ships its canonical text unchanged
-    // (blankFine is expressionless too).
-    expect(vi.mocked(createEvent).mock.calls[0][0].unvested_price).toBe('190.0000')
-  })
-
-  it('deletes an event instantly without a native confirm', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    expect(confirmSpy).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the 2026 comp event' }))
-    await waitFor(() => expect(vi.mocked(deleteEvent)).toHaveBeenCalledWith(3))
-    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
-  })
-
-  it('requires the two NOT NULL columns before spending a request', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    type('Focal year', '2028')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    expect(await screen.findByText('Focal year and current base are required')).toBeTruthy()
-    expect(vi.mocked(createEvent)).not.toHaveBeenCalled()
-  })
-
-  it('answers a mistyped focal year in the server’s own sentence', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    type('Focal year', '20268')
-    type('Current base', '188930')
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    expect(await screen.findByText('focal_year must be between 1990 and 2100')).toBeTruthy()
-    expect(vi.mocked(createEvent)).not.toHaveBeenCalled()
-  })
-
-  it('renders a 409 verbatim and keeps the typed row', async () => {
-    vi.mocked(createEvent).mockRejectedValue(
-      new ApiError('a comp event for 2028 already exists', 409),
-    )
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    fillNewEvent()
-    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
-
-    expect(await screen.findByText('a comp event for 2028 already exists')).toBeTruthy()
-    // The typed row survives the 409 — shown as the blurred money echo of the '188930' in
-    // state (display rule §3.3).
-    expect(field('Current base').value).toBe('$188,930.00')
-    expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('CompPage — orphaned equity operands', () => {
-  it('names the operand left without its partner, without blocking the save', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    // The stored row has BOTH sides, so clearing one is this edit's own doing.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the 2026 comp event' }))
-    type('Unvested price', '')
-
-    // Surfaced as the box is cleared, BEFORE any save: the server accepts the row and
-    // silently stops computing the product, so this is the only place it can be said.
-    expect(
-      screen.getByText(
-        'Unvested RSUs is set but unvested price is blank — unvested equity will be cleared, not computed.',
-      ),
-    ).toBeTruthy()
-
-    // Advisory, not a gate: half a pair is a legal row.
-    fireEvent.click(screen.getByRole('button', { name: 'Save event' }))
-    await waitFor(() => expect(vi.mocked(updateEvent)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(updateEvent).mock.calls[0][1].unvested_rsus).toBe('1822.0000')
-    expect(vi.mocked(updateEvent).mock.calls[0][1].unvested_price).toBeNull()
-  })
-
-  it('names the other side of each pair too', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    // Both pairs are whole on the stored 2026 row, so either box cleared is a change.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the 2026 comp event' }))
-    type('Unvested RSUs', '')
-    expect(
-      screen.getByText(
-        'Unvested price is set but unvested RSUs is blank — unvested equity will be cleared, not computed.',
-      ),
-    ).toBeTruthy()
-
-    type('Grant price', '')
-    expect(
-      screen.getByText(
-        'Refresh RSUs is set but grant price is blank — the equity delta will be cleared, not computed.',
-      ),
-    ).toBeTruthy()
-  })
-
-  it('says nothing when a pair is whole, or gone entirely', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    // Both filled (the row as stored).
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the 2026 comp event' }))
-    expect(screen.queryByText(/will be cleared, not computed/)).toBeNull()
-
-    // Both blank: the equity is being removed on purpose, and there is no orphan to name.
-    type('Unvested RSUs', '')
-    type('Unvested price', '')
-    expect(screen.queryByText(/unvested equity will be cleared/)).toBeNull()
-
-    // And the untouched second pair never spoke at all.
-    expect(screen.queryByText(/equity delta will be cleared/)).toBeNull()
-  })
-
-  it('says nothing when the row was ALREADY half-paired before it was opened', async () => {
-    // A grant whose price is not known yet is a legal, ordinary row: the table already
-    // shows the empty column, and greeting every open of it with a warning about a state
-    // this edit did not create is how a sentence stops being read.
-    const halfPaired = event({
-      id: 7, focal_year: 2025, current_base: '162000.00',
-      unvested_rsus: '2152.0000', tc_before: '162000.00', tc_after: '162000.00',
-    })
-    vi.mocked(fetchEvents).mockResolvedValue([halfPaired])
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByRole('button', { name: 'Edit the 2025 comp event' })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the 2025 comp event' }))
-    expect(screen.queryByText(/will be cleared, not computed/)).toBeNull()
-
-    // ...and the moment THIS edit moves the pair to a different half, it speaks.
-    type('Unvested RSUs', '')
-    type('Unvested price', '190.0000')
-    expect(
-      screen.getByText(
-        'Unvested price is set but unvested RSUs is blank — unvested equity will be cleared, not computed.',
-      ),
-    ).toBeTruthy()
-  })
-
-  it('names a half-filled pair typed into a NEW row, where there is nothing stored', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-
-    // Nothing is being edited, so the pair's stored state is "neither" — one side filled
-    // is a change, and the product the user is expecting will not be computed.
-    fillNewEvent()
-    type('Refresh RSUs', '610.0524')
-    expect(
-      screen.getByText(
-        'Refresh RSUs is set but grant price is blank — the equity delta will be cleared, not computed.',
-      ),
-    ).toBeTruthy()
   })
 })
 
@@ -804,40 +346,41 @@ describe('CompPage — loading', () => {
     vi.mocked(fetchEvents).mockRejectedValueOnce(new ApiError('comp unavailable', 503))
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
 
-    expect(await screen.findByText("Couldn't load the comp events — the server had a problem (HTTP 503)")).toBeTruthy()
+    expect(await screen.findByText("Couldn't load the comp reviews — the server had a problem (HTTP 503)")).toBeTruthy()
     // One banner for the page needs no disambiguating label (motion spec §9).
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('FY26 refresh')).toBeTruthy()
-    expect(screen.queryByText("Couldn't load the comp events — the server had a problem (HTTP 503)")).toBeNull()
+    expect(await screen.findByText('raise letter')).toBeTruthy()
+    expect(screen.queryByText("Couldn't load the comp reviews — the server had a problem (HTTP 503)")).toBeNull()
   })
 
-  it('keeps the table (and the typed row) when a RELOAD fails, and says so', async () => {
+  it('keeps the table (and a half-typed edit) when a RELOAD fails, and says so', async () => {
     vi.mocked(fetchEvents)
       .mockResolvedValueOnce(EVENTS)
       .mockRejectedValueOnce(new ApiError('comp unavailable', 503))
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
+    await screen.findByText('raise letter')
 
-    type('Notes', 'half-typed event')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the 2027 comp event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('Review notes', 'half-typed edit')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
     await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
 
     expect(
       await screen.findByText(
-        "Couldn't load the comp events — the server had a problem (HTTP 503). Showing earlier data for the comp events.",
+        "Couldn't load the comp reviews — the server had a problem (HTTP 503). Showing earlier data for the comp reviews.",
       ),
     ).toBeTruthy()
-    expect(screen.getByText('FY26 refresh')).toBeTruthy()
-    expect(field('Notes').value).toBe('half-typed event')
+    expect(screen.getByText('raise letter')).toBeTruthy()
+    expect(field('Review notes').value).toBe('half-typed edit')
   })
 
   it('dims the chart card as well as the table while a reload is in flight', async () => {
     const slow = deferred<CompEventOut[]>()
     vi.mocked(fetchEvents).mockResolvedValueOnce(EVENTS).mockReturnValueOnce(slow.promise)
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
+    await screen.findByText('raise letter')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the 2027 comp event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
     await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
 
     fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
@@ -858,18 +401,18 @@ describe('CompPage — loading', () => {
     )
   })
 
-  it('keeps event actions quiet until the changed list has arrived', async () => {
+  it('keeps review actions quiet until the changed list has arrived', async () => {
     const slow = deferred<CompEventOut[]>()
     vi.mocked(fetchEvents).mockResolvedValueOnce(EVENTS).mockReturnValueOnce(slow.promise)
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('FY26 refresh')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the 2024 comp event' }))
+    await screen.findByText('raise letter')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY30 Focal review' }))
     await waitFor(() => expect(fetchEvents).toHaveBeenCalledTimes(2))
-    const remove = screen.getByRole('button', { name: 'Delete the 2027 comp event' })
+    const remove = screen.getByRole('button', { name: 'Delete the FY32 Focal review' })
     expect(remove.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(remove)
     expect(deleteEvent).toHaveBeenCalledTimes(1)
-    await act(async () => slow.resolve([event2026, event2027]))
+    await act(async () => slow.resolve([REVIEW_FY31, REVIEW_FY32]))
     await waitFor(() => expect(remove.getAttribute('aria-disabled')).not.toBe('true'))
   })
 })
@@ -912,7 +455,7 @@ describe('CompPage — vesting schedule', () => {
   it('keeps the vest tiles off Manage and above the chart on Summary (2026-09-13 polish spec §12)', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByRole('heading', { name: 'Focal history' })
+    await screen.findByRole('heading', { name: 'Comp reviews' })
     // The tiles have no bearing on the two forms, so Manage does not draw the strip.
     expect(screen.queryByText('Next vest')).toBeNull()
 
@@ -962,7 +505,7 @@ describe('CompPage — vesting schedule', () => {
     const charts = await screen.findAllByTestId('echart')
     expect(charts).toHaveLength(2)
     // The trajectory is unchanged and still first — the vesting calendar is the second card.
-    expect(charts[0].getAttribute('data-categories')).toBe('2024,2026,2027')
+    expect(charts[0].getAttribute('data-categories')).toBe('Mar 2029,Mar 2030,Mar 2031')
     const dates = charts[1].getAttribute('data-categories') ?? ''
     expect(dates).toContain('Nov 20, 2024')
     // Five tranches, four distinct days: the last two share one bar.
@@ -1020,14 +563,15 @@ describe('CompPage — vesting schedule', () => {
   it('keeps comp records in Manage and preserves a draft through Vesting', async () => {
     render(<MemoryRouter initialEntries={['/comp']}><CompPage /></MemoryRouter>)
     await screen.findByLabelText(/Stacked bar chart of base salary/)
-    expect(screen.queryByRole('heading', { name: 'Focal history' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Comp reviews' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
-    await screen.findByRole('heading', { name: 'Focal history' })
-    type('Notes', 'draft comp change')
+    await screen.findByRole('heading', { name: 'Comp reviews' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('Review notes', 'draft comp change')
     fireEvent.click(screen.getByRole('tab', { name: 'Vesting' }))
     await screen.findByRole('heading', { name: 'Vesting schedule' })
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
-    expect(field('Notes').value).toBe('draft comp change')
+    expect(field('Review notes').value).toBe('draft comp change')
   })
 
   it('renders the drift warnings and the payload’s own warnings', async () => {
@@ -1373,7 +917,7 @@ describe('CompPage — the two feeds are independent', () => {
     // One reason behind both, so it is said once — above the tiles it disclaims.
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(
-      "Couldn't load the vesting schedule and the comp events — the server had a problem " +
+      "Couldn't load the vesting schedule and the comp reviews — the server had a problem " +
         '(HTTP 503) Retry',
     )
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -1392,7 +936,7 @@ describe('CompPage — the two feeds are independent', () => {
       await screen.findByText("Couldn't load the vesting schedule — the server had a problem (HTTP 503)"),
     ).toBeTruthy()
     // The other feed answered: a 503 on one entity must not blank the other.
-    expect(await screen.findByText('FY26 refresh')).toBeTruthy()
+    expect(await screen.findByText('raise letter')).toBeTruthy()
     // Nothing stale behind a FIRST-load failure, so no stale cue.
     expect(screen.queryByText(/Showing earlier data/)).toBeNull()
 
@@ -1427,15 +971,14 @@ describe('CompPage — the two feeds are independent', () => {
     )
   })
 
-  it('reloads BOTH feeds after a comp event write', async () => {
+  it('reloads BOTH feeds after a comp review write', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    // A grant carries the same label as the 2026 event's note, so the gate is the row's action.
-    await screen.findByRole('button', { name: 'Delete the 2026 comp event' })
+    await screen.findByRole('button', { name: 'Delete the FY31 Focal review' })
 
-    // A focal year is what the seed chips and the drift sentences are built from, so an
-    // event write moves the schedule card even though it touches no grant.
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the 2027 comp event' }))
+    // A review is what the seed chips and the drift sentences are built from, so a review
+    // write moves the schedule card even though it touches no grant.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
     await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(2))
   })
@@ -1453,7 +996,7 @@ describe('CompPage — the two feeds are independent', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY26 refresh grant' }))
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(2))
     // A different panel can refresh the same schedule while the grant reload waits.
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the 2024 comp event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY30 Focal review' }))
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(3))
 
     // The grant AND its tranches: a deleted grant takes its vest rows with it.
@@ -1462,8 +1005,8 @@ describe('CompPage — the two feeds are independent', () => {
       grants: [GRANT_NEW_HIRE],
       vests: VESTS.filter((vest) => vest.grant_id === GRANT_NEW_HIRE.id),
     })
-    // Asked for by its row action, not by its label: "FY26 refresh" is also the 2026 comp
-    // event's NOTE, three cards down.
+    // Asked for by its row action, not by its label: the label is also the seed chip's and
+    // the drift note's words on the same card.
     const refreshRow = () =>
       screen.queryByRole('button', { name: 'Edit the FY26 refresh grant' })
     await waitFor(() => expect(refreshRow()).toBeNull())
@@ -1482,9 +1025,9 @@ describe('CompPage — snapshot cache (2026-08-27 spec §1)', () => {
     // Never-resolving fetch: whatever is on screen came from the seed alone.
     vi.mocked(fetchEvents).mockReturnValue(new Promise(() => {}))
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    expect(screen.getByText('FY26 refresh')).toBeTruthy() // 2026's note
+    expect(screen.getByText('raise letter')).toBeTruthy() // FY31's note
     fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
-    expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('2024,2026,2027')
+    expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('Mar 2029,Mar 2030,Mar 2031')
     // A cached paint renders its chart still, and the revalidation still went out.
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('false')
     expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(1)
@@ -1503,11 +1046,11 @@ describe('CompPage — snapshot cache (2026-08-27 spec §1)', () => {
 
   it('a changed revalidation payload updates the table and re-arms the chart', async () => {
     setSnapshot('comp:events', EVENTS)
-    vi.mocked(fetchEvents).mockResolvedValue([event2024, event2026])
+    vi.mocked(fetchEvents).mockResolvedValue([REVIEW_FY30, REVIEW_FY31])
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
-    expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('2024,2026,2027')
+    expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('Mar 2029,Mar 2030,Mar 2031')
     await waitFor(() =>
-      expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('2024,2026'),
+      expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('Mar 2029,Mar 2030'),
     )
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('true')
   })

@@ -15,6 +15,7 @@ import { axisTooltip } from '../../charts/tooltip'
 import type { CompEventOut } from '../../types/api'
 import type { ExportTable } from '../../utils/download'
 import { formatMonth } from '../../utils/format'
+import { sortReviews } from './reviewFormat'
 
 // Base and unvested equity are two KINDS of money, not two positions in an order, so they
 // wear identity hues rather than a sequential ramp (the ramp in taxChartOptions encodes
@@ -39,21 +40,12 @@ export const TC_LABELS = ['Base', 'Unvested equity (as stated)', 'Total comp'] a
 // (the sheet has no TC column), and saying which proxy is the whole honesty of the chart.
 export const TC_CHART_LABEL = 'Base + unvested equity value'
 
-// Undated reviews sort as January 1 of their focal year: before that year's first dated one,
-// which is where a review the statement gave no date for most plausibly sat.
-const orderKey = (e: CompEventOut) => e.base_effective_date ?? `${e.focal_year}-01-01`
-
 /** The chart's rows — one computation for the option and the CSV. */
 function trajectoryRows(events: CompEventOut[]) {
   // One row per REVIEW, not per year: two reviews can share a calendar year (an accelerated
   // focal in December beside March's standard one), so the year stopped being a key. The
-  // router orders the feed too, but the chart owns its own x-axis order rather than trusting
-  // it (trendOption's reasoning); ISO dates order as strings, and id breaks a same-day tie.
-  const ordered = [...events].sort((a, b) => {
-    const [ka, kb] = [orderKey(a), orderKey(b)]
-    return ka < kb ? -1 : ka > kb ? 1 : a.id - b.id
-  })
-  return ordered.map((e) => {
+  // order is the reviews table's own (sortReviews): effective date, then id.
+  return sortReviews(events).map((e) => {
     const base = Number(e.new_base ?? e.current_base)
     const total = Number(e.tc_after)
     return {

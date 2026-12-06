@@ -60,6 +60,21 @@ export function presetFor(cliff: string, step: string): PresetId {
   return 'custom'
 }
 
+// Undated reviews sort as January 1 of their focal year: before that year's first dated one,
+// which is where a review its statement gave no date for most plausibly sat.
+const orderKey = (review: CompEventOut) => review.base_effective_date ?? `${review.focal_year}-01-01`
+
+/** Reviews in the order they took effect — the reviews table's rows and the total-comp chart's
+ *  bars, one rule for both. The router orders the feed too, but each view owns its own order
+ *  rather than trusting it (trendOption's reasoning); ISO dates order as strings, and id breaks a
+ *  same-day tie. A sorted COPY: the feed is the page's and is never reordered under it. */
+export function sortReviews(reviews: readonly CompEventOut[]): CompEventOut[] {
+  return [...reviews].sort((a, b) => {
+    const [ka, kb] = [orderKey(a), orderKey(b)]
+    return ka < kb ? -1 : ka > kb ? 1 : a.id - b.id
+  })
+}
+
 /** "A", "A and B", "A, B and C". */
 function andList(words: readonly string[]): string {
   if (words.length <= 1) return words.join('')

@@ -165,7 +165,7 @@ export const INCOME_CARDS: GuideCard[] = [
     id: 'page-comp',
     title: 'Comp',
     purpose:
-      'RSU grants and the vesting schedule they generate, focal-year history and the total-comp trajectory — one set for the household, not per person.',
+      'RSU grants and the vesting schedule they generate, comp reviews and the total-comp trajectory — one set for the household, not per person.',
     to: '/comp',
     views: ['Summary', 'Vesting', 'Manage'],
     keywords: ['comp', 'rsu', 'grant', 'vest', 'vesting', 'equity', 'focal', 'total comp'],
@@ -188,7 +188,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Seed a grant from a focal year',
         where: 'Comp → Manage → RSU grants',
         steps: [
-          'A focal year holding **Refresh RSUs** and a **Grant price**, with no grant yet, offers a chip naming both.',
+          'A comp review stating its focal RSUs and a **Conversion price**, with no linked grant yet, offers a chip naming both.',
           'Press it — the form fills and nothing is saved. Check the boxes, then press **Add grant**.',
         ],
         to: '/comp?section=manage',
@@ -197,16 +197,15 @@ export const INCOME_CARDS: GuideCard[] = [
       },
       {
         id: 'comp-focal-add',
-        title: 'Record a focal year',
-        where: 'Comp → Manage → Focal history',
+        title: 'Record a comp review',
+        where: 'Comp → Manage → Comp reviews',
         steps: [
-          'Fill **Focal year** and **Current base** — the two the form will not save without.',
-          'Add **New base**, **Unvested RSUs**, **Unvested price**, **Refresh RSUs** and **Grant price** as the letter gives them.',
-          'Press **Add event**; a stored row is then changed with **Edit** and **Save event**.',
+          'Press **Record a comp review** and copy the statement top to bottom — **Review name** and **Current base** are the two it will not save without.',
+          'Add **New base**, **Effective**, **Grant date**, **Conversion price** and the **Statement totals** as the statement gives them.',
+          'Press **Save review**; a stored row is then changed with **Edit**.',
         ],
         to: '/comp?section=manage',
-        watch: ['One row per focal year — a second row for a year already recorded is refused.'],
-        keywords: ['focal', 'annual review', 'base salary', 'comp event', 'focal information'],
+        keywords: ['focal', 'annual review', 'base salary', 'comp review', 'statement', 'focal information'],
       },
       {
         id: 'comp-vesting-read',
@@ -236,7 +235,7 @@ export const INCOME_CARDS: GuideCard[] = [
       {
         id: 'comp-columns',
         title: 'Show entered or computed columns',
-        where: 'Comp → Manage → Focal history',
+        where: 'Comp → Manage → Comp reviews',
         steps: ['Pick **Entered**, **Computed** or **All** under **Columns** — a view choice, and not saved.'],
         to: '/comp?section=manage',
       },
@@ -244,15 +243,15 @@ export const INCOME_CARDS: GuideCard[] = [
         id: 'comp-tc-read',
         title: 'Read the total-comp chart',
         where: 'Comp → Summary',
-        steps: ['One bar per focal year, drawn from **Focal history** — a year with no row has no bar.'],
+        steps: ['One bar per review, drawn from **Comp reviews**: the base under the unvested value its statement gives, and the total as a line.'],
         to: '/comp',
       },
     ],
     watch: [
-      'Comp is not per person — there is no owner chip, and grants and focal history are one household set.',
+      'Comp is not per person — there is no owner chip, and grants and comp reviews are one household set.',
       'A grant whose shares or price no longer match its focal row raises a drift note — the schedule follows the grant.',
       'With no employer ticker in Settings → Planning → Plan assumptions, every future vest is unvalued.',
-      'Deleting a focal row or grant offers Undo in its toast and in Settings → Data → Activity.',
+      'Deleting a comp review or grant offers Undo in its toast and in Settings → Data → Activity.',
     ],
   },
   {

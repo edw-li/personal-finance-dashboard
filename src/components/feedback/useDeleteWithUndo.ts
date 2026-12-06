@@ -10,6 +10,10 @@ import './feedback.css'
 export interface DeleteWithUndoOptions {
   /** "security VOO" → toast "Deleted security VOO" */
   name: string
+  /** What the delete left standing, said once on the Deleted toast — "its grants stay" →
+   *  "Deleted … — its grants stay". Not on the Restored toast: once the row is back there is
+   *  nothing left behind to reassure about. */
+  consequence?: string
   /** Takes data-leaving (fade/collapse) while the request runs. */
   row?: HTMLElement | null
   request: () => Promise<{ batchId: string | null }>
@@ -142,6 +146,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
   return useCallback(
     async (options: DeleteWithUndoOptions): Promise<boolean> => {
       const { name, request } = options
+      const deleted = `Deleted ${name}${options.consequence ? ` — ${options.consequence}` : ''}`
       const row = options.row ?? null
       if (row !== null && leaving.has(row)) return false
       // Which of the row's controls asked, so the caret can land on the same one — in the row an Undo
@@ -186,7 +191,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
       // Only a caret that fell with the row moves to the neighbour: one the user put elsewhere stays.
       handBack(true)
       if (batchId === null) {
-        toast.success(`Deleted ${name}`)
+        toast.success(deleted)
         return true
       }
       const batch = batchId
@@ -210,7 +215,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
         } else if (returnFocus()) handBack(false)
         toast.success(`Restored ${name}`)
       }
-      toast.success(`Deleted ${name}`, { action: { label: 'Undo', onAction: undo } })
+      toast.success(deleted, { action: { label: 'Undo', onAction: undo } })
       return true
     },
     [toast, afterCommit],

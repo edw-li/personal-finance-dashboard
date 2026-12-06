@@ -12,6 +12,7 @@ import {
   presetFor,
   reviewCheckSummary,
   rsuCheckText,
+  sortReviews,
   unvestedCheckText,
 } from './reviewFormat'
 
@@ -52,6 +53,20 @@ describe('labels', () => {
     expect(cycleBadge('standard')).toBeNull()
     expect(cycleBadge('accelerated')).toBe('Accelerated')
     expect(cycleBadge('off_cycle')).toBe('Off-cycle')
+  })
+})
+
+describe('sortReviews', () => {
+  it('orders by effective date, an undated review as January 1 of its focal year, same-day ties by id', () => {
+    const dec = compReview({ id: 1, focal_year: 2030, base_effective_date: '2030-12-01' })
+    const marLate = compReview({ id: 5, focal_year: 2030, base_effective_date: '2030-03-01' })
+    const marEarly = compReview({ id: 2, focal_year: 2030, base_effective_date: '2030-03-01' })
+    const undated = compReview({ id: 9, focal_year: 2030 })
+    const before = compReview({ id: 3, focal_year: 2029, base_effective_date: '2029-12-31' })
+    const feed = [dec, marLate, undated, before, marEarly]
+    expect(sortReviews(feed).map((r) => r.id)).toEqual([3, 9, 2, 5, 1])
+    // A copy: the feed itself is never reordered under its owner.
+    expect(feed.map((r) => r.id)).toEqual([1, 5, 9, 3, 2])
   })
 })
 

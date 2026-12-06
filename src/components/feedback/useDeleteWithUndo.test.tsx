@@ -55,7 +55,15 @@ const deletes = (id: number, batchId: string | null = 'b-1') => async () => {
 
 /** A list the way a wave-2 panel is one: rows keyed by id, each with Edit and Delete, reloading from
  *  `stored`. `withFocusAfter: false` leaves the caret's destination to the hook. */
-function List({ keepRows = false, withFocusAfter = true }: { keepRows?: boolean; withFocusAfter?: boolean }) {
+function List({
+  keepRows = false,
+  withFocusAfter = true,
+  consequence,
+}: {
+  keepRows?: boolean
+  withFocusAfter?: boolean
+  consequence?: string
+}) {
   const [rows, setRows] = useState<Security[]>(stored)
   const remove = useDeleteWithUndo()
   const reload = async () => {
@@ -76,6 +84,7 @@ function List({ keepRows = false, withFocusAfter = true }: { keepRows?: boolean;
                 results.push(
                   remove({
                     name: `security ${row.ticker}`,
+                    consequence,
                     row: event.currentTarget.closest('li'),
                     request,
                     onDeleted: reload,
@@ -97,10 +106,14 @@ function List({ keepRows = false, withFocusAfter = true }: { keepRows?: boolean;
   )
 }
 
-const renderList = ({ keepRows = false, withFocusAfter = true } = {}) =>
+const renderList = ({
+  keepRows = false,
+  withFocusAfter = true,
+  consequence,
+}: { keepRows?: boolean; withFocusAfter?: boolean; consequence?: string } = {}) =>
   render(
     <ToastProvider>
-      <List keepRows={keepRows} withFocusAfter={withFocusAfter} />
+      <List keepRows={keepRows} withFocusAfter={withFocusAfter} consequence={consequence} />
     </ToastProvider>,
   )
 
@@ -243,6 +256,20 @@ describe('useDeleteWithUndo', () => {
     expect(row(1)).toBeNull()
     expect(reloadGate).toHaveBeenCalledTimes(1) // onDeleted only; onRestored never ran
     expect(polite()).not.toContain('Restored')
+  })
+
+  it('says what the delete left standing on the Deleted toast only — the Restored one names the row alone', async () => {
+    request.mockImplementationOnce(deletes(1))
+    vi.mocked(undoBatch).mockImplementationOnce(async () => {
+      stored = [...ALL]
+      return BATCH
+    })
+    renderList({ consequence: 'its lots stay' })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete VOO' }))
+    await waitFor(() => expect(polite()).toContain('Deleted security VOO — its lots stay'))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(polite()).toContain('Restored security VOO'))
+    expect(polite()).not.toContain('Restored security VOO — its lots stay')
   })
 
   it('offers no Undo when nothing was recorded', async () => {
