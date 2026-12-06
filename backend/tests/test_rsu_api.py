@@ -136,8 +136,8 @@ async def test_grant_label_is_capped_at_the_column_width(auth_client):
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"kind": "bogus"}, "kind must be 'new_hire' or 'refresh'"),
-        ({"kind": ""}, "kind must be 'new_hire' or 'refresh'"),
+        ({"kind": "bogus"}, "kind must be 'new_hire', 'refresh' or 'special'"),
+        ({"kind": ""}, "kind must be 'new_hire', 'refresh' or 'special'"),
         ({"label": "   "}, "label must not be blank"),
         ({"focal_year": 1800}, "focal_year must be between 1990 and 2100"),
         ({"focal_year": 2101}, "focal_year must be between 1990 and 2100"),
@@ -843,3 +843,195 @@ async def test_schedule_omits_the_zero_share_tranches_of_a_tiny_grant(
     first = body["vests"][0]
     assert (first["fmv"], first["fmv_date"], first["value"]) == ("145.0000", "2025-03-21", "145.00")
     assert all(v["fmv"] is None for v in body["vests"][1:])  # the rest are still ahead
+
+
+# --- statement facts on grants (2026-12-06 spec §3): the special kind, a per-grant step, the
+# grant date / value / award ID off the statement, the review link, and two computed echoes.
+
+
+async def test_special_two_year_grant_with_statement_facts(auth_client, frozen_today):
+    created = await create_grant(
+        auth_client,
+        kind="special",
+        label="A special",
+        shares=45,
+        grant_price="125.0000",
+        cliff_pct="0.125",
+        step_pct="0.125",
+        first_vest_date="2025-03-19",
+        grant_date="2024-12-11",
+        grant_value="5600",
+        award_id="  X-123  ",
+    )
+    assert created["kind"] == "special"
+    assert created["step_pct"] == "0.1250"
+    assert created["vest_count"] == 8
+    assert created["grant_date"] == "2024-12-11"
+    assert created["grant_value"] == "5600.00"
+    assert created["award_id"] == "X-123"  # trimmed
+    assert created["value_at_grant"] == "5600.00"  # the stated value wins over shares x price
+    assert created["pending"] is False  # granted before the pinned day
+    assert created["comp_event_id"] is None
+
+
+async def test_pending_while_the_grant_date_is_ahead(auth_client, frozen_today):
+    created = await create_grant(
+        auth_client,
+        label="Future",
+        grant_date="2025-02-01",
+        first_vest_date="2025-06-18",
+        kind="refresh",
+        cliff_pct="0.0625",
+    )
+    assert created["pending"] is True
+    assert created["value_at_grant"] == "31584.00"  # 700 x 45.12 when no value is stated
+
+
+@pytest.mark.parametrize(
+    ("overrides", "detail"),
+    [
+        ({"kind": "bonus"}, "kind must be 'new_hire', 'refresh' or 'special'"),
+        ({"step_pct": "0"}, "step_pct must be in (0, 1]"),
+        (
+            {"cliff_pct": "0.0625", "step_pct": "0.125"},
+            "cliff_pct must leave a whole number of 12.5% quarterly vests",
+        ),
+        ({"grant_date": "2024-09-19"}, "first_vest_date must be on or after grant_date"),
+        ({"grant_value": "-1"}, "grant_value must be >= 0"),
+        ({"comp_event_id": 999}, "comp_event_id does not name a comp review"),
+    ],
+)
+async def test_grant_validation_new_fields(auth_client, overrides, detail):
+    resp = await auth_client.post(GRANTS, json=grant_payload(**overrides))
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == detail
+
+
+async def test_award_id_is_unique_across_grants(auth_client):
+    await create_grant(auth_client, award_id="X-1")
+    dup = await auth_client.post(GRANTS, json=grant_payload(label="Other", award_id="X-1"))
+    assert dup.status_code == 409
+    assert dup.json()["detail"] == "award ID 'X-1' is already on another grant"
+
+
+async def test_blank_award_id_stores_null(auth_client):
+    created = await create_grant(auth_client, award_id="   ")
+    assert created["award_id"] is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "detail"),
+    [
+        ({"step_pct": "1.5"}, "step_pct must be in (0, 1]"),
+        # The default 25% cliff leaves 75%, which 10% steps cannot finish: the sentence names
+        # the grant's own step.
+        ({"step_pct": "0.1"}, "cliff_pct must leave a whole number of 10% quarterly vests"),
+        # 1 + 0.9999 / 0.0001 = 10,000 vests: a typo, not a plan.
+        ({"cliff_pct": "0.0001", "step_pct": "0.0001"}, "a grant may have at most 64 vests"),
+        # Bounded quantizes: Numeric(7,4) keeps 3 integer digits, Numeric(14,2) twelve.
+        ({"step_pct": "1e26"}, "step_pct: |value| must be below 10^3"),
+        ({"grant_value": "1e20"}, "grant_value: |value| must be below 10^12"),
+        # "-0.001" rounds to -0.00, which compares == 0: the raw sign is checked too.
+        ({"grant_value": "-0.001"}, "grant_value must be >= 0"),
+        (
+            {"grant_date": "1026-12-09"},
+            "grant_date: date must be between 1900-01-01 and 2100-12-31",
+        ),
+    ],
+)
+async def test_grant_validation_fences_the_new_fields(auth_client, overrides, detail):
+    resp = await auth_client.post(GRANTS, json=grant_payload(**overrides))
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == detail
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"award_id": "x" * 41}, {"comp_event_id": 0}, {"comp_event_id": 2**31}],
+)
+async def test_grant_schema_fences_the_award_id_width_and_the_review_id(auth_client, overrides):
+    # award_id is String(40); comp_event_id is an int4 FK. Both are refused by the schema
+    # before a too-long string or an out-of-range id could reach asyncpg as a 500.
+    resp = await auth_client.post(GRANTS, json=grant_payload(**overrides))
+    assert resp.status_code == 422, resp.text
+
+
+async def test_a_grant_links_to_an_existing_review_and_patch_nulls_clear_the_new_facts(
+    auth_client, db, frozen_today
+):
+    review = CompEvent(label="2025 focal", focal_year=2025, current_base=Decimal("100000.00"))
+    db.add(review)
+    await db.commit()
+    created = await create_grant(
+        auth_client,
+        kind="special",
+        cliff_pct="0.125",
+        step_pct="0.125",
+        first_vest_date="2025-03-19",
+        grant_date="2024-12-11",
+        grant_value="5600",
+        award_id="X-9",
+        comp_event_id=review.id,
+    )
+    assert created["comp_event_id"] == review.id
+
+    resp = await auth_client.patch(
+        f"{GRANTS}/{created['id']}",
+        json={
+            "step_pct": None,
+            "grant_date": None,
+            "grant_value": None,
+            "award_id": None,
+            "comp_event_id": None,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # step_pct is NOT NULL: its explicit null is the house no-op, so the 8-vest term stands.
+    assert (body["step_pct"], body["vest_count"]) == ("0.1250", 8)
+    # The four nullable facts really clear.
+    assert (body["grant_date"], body["grant_value"], body["award_id"], body["comp_event_id"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    # No stated value left, so the echo falls back to shares x price: 700 x 45.12.
+    assert body["value_at_grant"] == "31584.00"
+    assert body["pending"] is False  # no grant date, nothing to wait for
+
+
+async def test_patch_grant_validates_the_new_facts_on_the_merged_row(auth_client):
+    created = await create_grant(auth_client, grant_date="2024-09-01")
+    # Moving the first vest before the stored grant date fails on the MERGED pair.
+    early = await auth_client.patch(
+        f"{GRANTS}/{created['id']}", json={"first_vest_date": "2024-08-21"}
+    )
+    assert early.status_code == 422
+    assert early.json()["detail"] == "first_vest_date must be on or after grant_date"
+    # A step the stored 25% cliff cannot finish with is refused the same way.
+    uneven = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"step_pct": "0.1"})
+    assert uneven.status_code == 422
+    assert uneven.json()["detail"] == "cliff_pct must leave a whole number of 10% quarterly vests"
+    # A step it can finish with re-counts the term: 1 cliff vest + 0.75 / 0.125 = 7.
+    even = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"step_pct": "0.125"})
+    assert even.status_code == 200, even.text
+    assert (even.json()["step_pct"], even.json()["vest_count"]) == ("0.1250", 7)
+    # The review link is checked on PATCH too.
+    orphan = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"comp_event_id": 999})
+    assert orphan.status_code == 422
+    assert orphan.json()["detail"] == "comp_event_id does not name a comp review"
+
+
+async def test_patch_award_id_keeps_its_own_and_refuses_another_grants(auth_client):
+    first = await create_grant(auth_client, award_id="X-1")
+    second = await create_grant(auth_client, label="Other", award_id="X-2")
+    # Re-sending its own award ID is not a conflict (the check excludes the row itself).
+    kept = await auth_client.patch(
+        f"{GRANTS}/{first['id']}", json={"award_id": "X-1", "shares": 800}
+    )
+    assert kept.status_code == 200, kept.text
+    # Another grant's ID is, judged on the TRIMMED value that would be stored.
+    clash = await auth_client.patch(f"{GRANTS}/{second['id']}", json={"award_id": " X-1 "})
+    assert clash.status_code == 409
+    assert clash.json()["detail"] == "award ID 'X-1' is already on another grant"

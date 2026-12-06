@@ -10,7 +10,8 @@ On PATCH an explicit null on one of the nullable columns really CLEARS it — th
 deliberate difference from the espp lots table, where every null is a no-op.
 
 The RSU grant shapes at the bottom follow the same split, with a different NOT NULL set:
-only `focal_year` and `notes` are nullable there. Their vest columns are never stored —
+only `focal_year`, `notes` and the four statement facts (grant date, grant value, award ID and
+the review link — 2026-12-06 spec §3) are nullable there. Their vest columns are never stored —
 `rsu_vesting` recomputes the schedule on every read (2026-08-21 spec §3).
 
 The vesting-schedule payload after them is READ-ONLY and computed end to end: nothing in it
@@ -85,13 +86,23 @@ class RsuGrantIn(BaseModel):
     # this, the final vest trues up. 1 (the default, so pre-§8.2 clients keep working) is
     # plain whole-share flooring; the user's real offer grant vests in tens.
     vest_quantum: int = 1
+    # The grant's own quarterly step (2026-12-06 spec §2.2): 6.25% unless the statement says
+    # otherwise — a 2-year special grant steps 12.5%.
+    step_pct: Decimal = Decimal("0.0625")
+    # Statement facts (spec §3): the equity effective date, the target value, the broker's
+    # award ID, and the comp review the grant came from. max_length matches the String(40)
+    # column and the id bounds the int4 FK, so neither can reach asyncpg as a 500.
+    grant_date: date | None = None
+    grant_value: Decimal | None = None
+    award_id: str | None = Field(default=None, max_length=40)
+    comp_event_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
     notes: str | None = None
 
 
 class RsuGrantUpdate(BaseModel):
-    # kind/label/shares/grant_price/first_vest_date/cliff_pct/vest_quantum are NOT NULL:
-    # explicit null is the house no-op on those. focal_year and notes are nullable: their
-    # null really CLEARS.
+    # kind/label/shares/grant_price/first_vest_date/cliff_pct/vest_quantum/step_pct are NOT
+    # NULL: explicit null is the house no-op on those. focal_year, notes and the four statement
+    # facts are nullable: their null really CLEARS.
     kind: str | None = None
     label: str | None = Field(default=None, min_length=1, max_length=60)
     focal_year: int | None = None
@@ -100,6 +111,11 @@ class RsuGrantUpdate(BaseModel):
     first_vest_date: date | None = None
     cliff_pct: Decimal | None = None
     vest_quantum: int | None = None
+    step_pct: Decimal | None = None
+    grant_date: date | None = None
+    grant_value: Decimal | None = None
+    award_id: str | None = Field(default=None, max_length=40)
+    comp_event_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
     notes: str | None = None
 
 
@@ -113,12 +129,23 @@ class RsuGrantOut(BaseModel):
     first_vest_date: date
     cliff_pct: Decimal
     vest_quantum: int
+    step_pct: Decimal
+    grant_date: date | None
+    grant_value: Decimal | None
+    award_id: str | None
+    comp_event_id: int | None
     notes: str | None
     # --- computed (rsu_vesting); the vested split is judged on the product-zone day the
     # ROUTE reads, never a clock inside the helper.
-    vest_count: int
+    vest_count: int  # the grant's term: grid dates, zero-share quarters included
     vested_shares: int
     unvested_shares: int
+    # The statement has committed the grant but its grant date is still ahead (spec §3). It
+    # vests in the schedule all the same — the statement commits it.
+    pending: bool
+    # grant_value, or else shares x grant_price at 2dp. Never null for a stored grant; typed
+    # nullable anyway, for the GET-degrade law.
+    value_at_grant: Decimal | None
 
 
 # --- company vest-date exceptions (2026-12-06 spec §2.4): a grid day the company moved.

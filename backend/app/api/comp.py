@@ -98,12 +98,15 @@ RSU_FIELDS = ("unvested_rsus", "refresh_rsus")
 PRICE_FIELDS = ("unvested_price", "grant_price")
 
 # --- rsu_grants
-GRANT_KINDS = ("new_hire", "refresh")
+# `refresh` is the stored value the UI calls "Focal"; `special` is an out-of-cycle grant,
+# often on a 2-year 12.5% step (2026-12-06 spec §3).
+GRANT_KINDS = ("new_hire", "refresh", "special")
 # rsu_grants.shares is a whole-share int4; this is the modelling fence, well under 2^31.
 GRANT_SHARES_MAX = 10**8
-# rsu_grants.cliff_pct is Numeric(7,4): three integer digits. The (0, 1] rule below is the
-# real one — this bound exists so the quantize itself cannot trap (money.py's note: pydantic
-# hands "1e26" through, and Decimal.quantize() raises InvalidOperation on it, i.e. a 500).
+# rsu_grants.cliff_pct and step_pct are Numeric(7,4): three integer digits. The (0, 1] rules
+# below are the real ones — this bound exists so the quantize itself cannot trap (money.py's
+# note: pydantic hands "1e26" through, and Decimal.quantize() raises InvalidOperation on it,
+# i.e. a 500).
 CLIFF_MAX_ABS = Decimal(10) ** 3
 # Real-world vest quanta are 1 (refresh grants) and 10 (the offer grant, broker-verified);
 # anything past this is a typo fence, not a plan.
@@ -292,8 +295,9 @@ async def delete_event(
 
 
 # --- RSU grants: stored parameters in, computed vest schedule out (2026-08-21 spec §3).
-# Only `focal_year` and `notes` are nullable here, so the null split lands differently from
-# the events table above: those two clear, every other column takes the house no-op.
+# Only `focal_year`, `notes` and the four statement facts (grant date, grant value, award ID,
+# review link — 2026-12-06 spec §3) are nullable here, so the null split lands differently from
+# the events table above: those clear, every other column takes the house no-op.
 
 
 def _validated_grant(
@@ -305,11 +309,18 @@ def _validated_grant(
     first_vest_date: date,
     cliff_pct: Decimal,
     vest_quantum: int,
+    step_pct: Decimal,
+    grant_date: date | None,
+    grant_value: Decimal | None,
+    award_id: str | None,
 ) -> dict:
     """One grant's stored columns, validated as a WHOLE row (`_validated_event`'s posture) so
-    a PATCH gets the same rules as a POST, and raising before anything is returned."""
+    a PATCH gets the same rules as a POST, and raising before anything is returned. The review
+    link is checked by the route (`_require_review`): it needs the database."""
     if kind not in GRANT_KINDS:
-        raise HTTPException(status_code=422, detail="kind must be 'new_hire' or 'refresh'")
+        raise HTTPException(
+            status_code=422, detail="kind must be 'new_hire', 'refresh' or 'special'"
+        )
     clean_label = label.strip()
     if not clean_label:
         raise HTTPException(status_code=422, detail="label must not be blank")
@@ -327,19 +338,45 @@ def _validated_grant(
     # check — "0.00001" is signed positive and still quantizes away to nothing.
     if grant_price <= 0 or price <= 0:
         raise HTTPException(status_code=422, detail="grant_price must be positive")
-    # The century fence is load-bearing, not decorative: `vest_dates` walks 15 quarters past
-    # the first vest, and a mistyped 9999 lands in year 10003 — unrepresentable as a date.
+    # The century fence is load-bearing, not decorative: `vest_dates` walks up to 63 quarters
+    # past the first vest, and a mistyped 9999 lands past year 10000 — unrepresentable as a date.
     require_reasonable_date(first_vest_date, "first_vest_date")
     quantized_cliff = quantize_price(cliff_pct, "cliff_pct", max_abs=CLIFF_MAX_ABS)
     if not 0 < quantized_cliff <= 1:
         raise HTTPException(status_code=422, detail="cliff_pct must be in (0, 1]")
+    quantized_step = quantize_price(step_pct, "step_pct", max_abs=CLIFF_MAX_ABS)
+    if not 0 < quantized_step <= 1:
+        raise HTTPException(status_code=422, detail="step_pct must be in (0, 1]")
     try:
-        rsu_vesting.vest_count(quantized_cliff)
+        count = rsu_vesting.vest_count(quantized_cliff, quantized_step)
     except ValueError:
         raise HTTPException(
             status_code=422,
-            detail="cliff_pct must leave a whole number of 6.25% quarterly vests",
+            detail=(
+                "cliff_pct must leave a whole number of "
+                f"{rsu_vesting.step_label(quantized_step)}% quarterly vests"
+            ),
         ) from None
+    if count > rsu_vesting.MAX_VESTS:
+        raise HTTPException(
+            status_code=422, detail=f"a grant may have at most {rsu_vesting.MAX_VESTS} vests"
+        )
+    # The statement facts (spec §3). A grant cannot vest before it is granted.
+    if grant_date is not None:
+        require_reasonable_date(grant_date, "grant_date")
+        if first_vest_date < grant_date:
+            raise HTTPException(
+                status_code=422, detail="first_vest_date must be on or after grant_date"
+            )
+    value = None
+    if grant_value is not None:
+        value = quantize_money(grant_value, "grant_value") + ZERO
+        # Both sides, `_non_negative_4dp`'s posture: "-0.001" quantizes to -0.00, which
+        # compares == 0.
+        if grant_value < 0 or value < 0:
+            raise HTTPException(status_code=422, detail="grant_value must be >= 0")
+    # Trimmed, and blank is null: the award ID only exists once the broker shows the grant.
+    clean_award = (award_id or "").strip() or None
     # A quantum past the fence would be a typo, not a plan (real values: 1, or the offer
     # grant's 10). No divisibility rule — the final vest trues up whatever remainder the
     # flooring leaves (rsu_vesting.vest_shares' note).
@@ -357,6 +394,10 @@ def _validated_grant(
         "first_vest_date": first_vest_date,
         "cliff_pct": quantized_cliff,
         "vest_quantum": vest_quantum,
+        "step_pct": quantized_step,
+        "grant_date": grant_date,
+        "grant_value": value,
+        "award_id": clean_award,
     }
 
 
@@ -378,11 +419,27 @@ def _grant_out(
         first_vest_date=grant.first_vest_date,
         cliff_pct=grant.cliff_pct,
         vest_quantum=grant.vest_quantum,
+        step_pct=grant.step_pct,
+        grant_date=grant.grant_date,
+        grant_value=grant.grant_value,
+        award_id=grant.award_id,
+        comp_event_id=grant.comp_event_id,
         notes=grant.notes,
         # The grant's TERM, not its non-empty tranches: schedule() drops zero-share quarters.
         vest_count=rsu_vesting.vest_count(grant.cliff_pct, grant.step_pct),
         vested_shares=vested,
         unvested_shares=grant.shares - vested,
+        # Committed by the statement, granted later (spec §3) — it still vests in the schedule.
+        pending=grant.grant_date is not None and grant.grant_date > today,
+        # The statement's target value when it is stated, else what the shares cost at grant.
+        value_at_grant=(
+            grant.grant_value
+            if grant.grant_value is not None
+            else (Decimal(grant.shares) * grant.grant_price).quantize(
+                MONEY_QUANTUM, rounding=ROUND_HALF_UP
+            )
+            + ZERO
+        ),
     )
 
 
@@ -397,6 +454,28 @@ async def _require_free_label(db: AsyncSession, label: str) -> None:
     taken = (await db.execute(select(RsuGrant).where(RsuGrant.label == label))).scalars().first()
     if taken is not None:
         raise HTTPException(status_code=409, detail=f"a grant labeled {label!r} already exists")
+
+
+async def _require_free_award_id(
+    db: AsyncSession, award_id: str | None, exclude_id: int | None = None
+) -> None:
+    """award_id is unique (Postgres allows many NULLs). The same check-then-409 as the label,
+    on the TRIMMED value; a PATCH excludes its own row, so re-sending its own ID is no conflict."""
+    if award_id is None:
+        return
+    query = select(RsuGrant).where(RsuGrant.award_id == award_id)
+    if exclude_id is not None:
+        query = query.where(RsuGrant.id != exclude_id)
+    if (await db.execute(query)).scalars().first() is not None:
+        raise HTTPException(
+            status_code=409, detail=f"award ID {award_id!r} is already on another grant"
+        )
+
+
+async def _require_review(db: AsyncSession, comp_event_id: int | None) -> None:
+    """The review link must name a stored comp review — a 422, not the FK's IntegrityError."""
+    if comp_event_id is not None and await db.get(CompEvent, comp_event_id) is None:
+        raise HTTPException(status_code=422, detail="comp_event_id does not name a comp review")
 
 
 @router.get("/rsu-grants", response_model=list[RsuGrantOut])
@@ -429,12 +508,19 @@ async def create_grant(
         first_vest_date=body.first_vest_date,
         cliff_pct=body.cliff_pct,
         vest_quantum=body.vest_quantum,
+        step_pct=body.step_pct,
+        grant_date=body.grant_date,
+        grant_value=body.grant_value,
+        award_id=body.award_id,
     )
+    await _require_review(db, body.comp_event_id)
     # The TRIMMED label, i.e. the value that would be stored: checking the raw one would let a
     # padded duplicate past the pre-select and onto the unique index as a 500. Plain
-    # check-then-409, `_require_free_focal_year`'s accepted race for a single-user app.
+    # check-then-409, `_require_free_focal_year`'s accepted race for a single-user app. The
+    # award ID likewise.
     await _require_free_label(db, fields["label"])
-    grant = RsuGrant(notes=body.notes, **fields)
+    await _require_free_award_id(db, fields["award_id"])
+    grant = RsuGrant(notes=body.notes, comp_event_id=body.comp_event_id, **fields)
     db.add(grant)
     await db.flush()
     batch.record_insert(grant)
@@ -463,13 +549,22 @@ async def update_grant(
         first_vest_date=_merged(provided, "first_vest_date", grant.first_vest_date),
         cliff_pct=_merged(provided, "cliff_pct", grant.cliff_pct),
         vest_quantum=_merged(provided, "vest_quantum", grant.vest_quantum),
+        step_pct=_merged(provided, "step_pct", grant.step_pct),
+        # NOT `_merged`: the statement facts are nullable, so an explicit null clears them.
+        grant_date=provided.get("grant_date", grant.grant_date),
+        grant_value=provided.get("grant_value", grant.grant_value),
+        award_id=provided.get("award_id", grant.award_id),
     )
+    comp_event_id = provided.get("comp_event_id", grant.comp_event_id)
+    await _require_review(db, comp_event_id)
     if fields["label"] != grant.label:
         await _require_free_label(db, fields["label"])
+    await _require_free_award_id(db, fields["award_id"], exclude_id=grant.id)
     # Every raise is behind us — mutate only now (see update_event).
     before = row_image(grant)
     for name, value in fields.items():
         setattr(grant, name, value)
+    grant.comp_event_id = comp_event_id
     if "notes" in provided:
         grant.notes = provided["notes"]
     batch.record_update(grant, before)
