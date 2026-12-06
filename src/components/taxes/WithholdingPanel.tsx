@@ -578,11 +578,12 @@ export default function WithholdingPanel({
     // and an even grid is direction-neutral.
     methodNotes.push(
       <p className="drill-hint" key="assumptions">
-        Checks are estimated on an even calendar grid, and vest FICA stacks on top of salary
-        rather than by date — an approximation that tends to err toward owing more. Future
-        vests are valued at the latest quote. Supplemental rates: 22% federal, rising to 37%
-        above $1,000,000 of vests and bonuses in a year; California 10.23% on vests and 6.6%
-        on bonuses.
+        Checks are priced on your 24 real paydays (the 15th and month-end, moved back to a
+        business day), or on an even calendar grid for any other pay cadence. Vest FICA stacks
+        on top of salary rather than by date — an approximation that tends to err toward owing
+        more. Future vests are valued at the latest quote. Supplemental rates: 22% federal,
+        rising to 37% above $1,000,000 of vests and bonuses in a year; California 10.23% on
+        vests and 6.6% on bonuses.
       </p>,
     )
     // Advisory, never an error banner: the estimate CAME BACK — these are the honest asterisks
