@@ -2167,8 +2167,8 @@ async def test_salary_chip_offers_the_profile_in_force_in_that_tax_year(
             json={"effective_date": effective, "annual_salary": salary},
         )
         assert resp.status_code == 201, resp.text
-    await put_inputs(auth_client, 2025, {})
-    await put_inputs(auth_client, 2026, {})
+    for year in (2024, 2025, 2026):
+        await put_inputs(auth_client, year, {})
 
     async def salary_chip(year: int) -> str | None:
         body = (await auth_client.get(f"{YEARS}/{year}/inputs")).json()
@@ -2176,6 +2176,9 @@ async def test_salary_chip_offers_the_profile_in_force_in_that_tax_year(
 
     # A past year: the profile in force on its Dec 31, never today's.
     assert await salary_chip(2025) == "100000.0000"
+    # A past year that ended before the first profile has no salary on file: no chip, not
+    # the paycheck page's "earliest future profile" fallback.
+    assert await salary_chip(2024) is None
     # The current year: the profile in force today.
     assert await salary_chip(2026) == "150000.0000"
 
