@@ -14,6 +14,7 @@ import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { DECALS_KEY } from '../components/useChartDecals'
 import { TC_CHART_LABEL } from '../components/comp/compChartOptions'
 import CompPage from './CompPage'
+import { compReview } from '../testing/compFixtures'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import ToastProvider from '../components/ToastProvider'
 
@@ -73,20 +74,8 @@ import {
 
 function event(over: Partial<CompEventOut> & Pick<CompEventOut, 'id' | 'focal_year'>): CompEventOut {
   return {
-    current_base: '0.00',
-    new_base: null,
-    unvested_rsus: null,
+    ...compReview({ id: over.id }),
     unvested_price: null,
-    refresh_rsus: null,
-    grant_price: null,
-    notes: null,
-    base_delta: null,
-    base_delta_pct: null,
-    unvested_equity: null,
-    equity_delta: null,
-    equity_delta_pct: null,
-    tc_before: '0.00',
-    tc_after: '0.00',
     ...over,
   }
 }
@@ -450,7 +439,7 @@ describe('CompPage — events table', () => {
     vi.mocked(fetchEvents).mockResolvedValue([])
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
 
-    expect(await screen.findByText('No comp events yet — add one in Manage.')).toBeTruthy()
+    expect(await screen.findByText('No comp reviews yet — record one in Manage.')).toBeTruthy()
     expect(screen.queryByTestId('echart')).toBeNull()
   })
 
@@ -482,8 +471,8 @@ describe('CompPage — events table', () => {
   it('offers a Manage door under an empty trajectory, and it switches the view', async () => {
     vi.mocked(fetchEvents).mockResolvedValue([])
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
-    await screen.findByText('No comp events yet — add one in Manage.')
-    fireEvent.click(screen.getByRole('button', { name: 'Add a comp event in Manage' }))
+    await screen.findByText('No comp reviews yet — record one in Manage.')
+    fireEvent.click(screen.getByRole('button', { name: 'Record a comp review in Manage' }))
     expect(await screen.findByRole('heading', { name: 'Focal history' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Manage' }).getAttribute('aria-selected')).toBe('true')
   })
@@ -938,7 +927,7 @@ describe('CompPage — vesting schedule', () => {
     // while the body is still the card's own “Loading…” status, so awaiting the title raced
     // both feeds — green alone, red once the full suite loaded the box (2026-09-04). The two
     // charts come from two different fetches, so each is awaited on its own name.
-    expect(await screen.findByLabelText(/Stacked bar chart of base salary and unvested equity value/)).toBeTruthy()
+    expect(await screen.findByLabelText(/Stacked bar chart of base salary and the stated unvested equity value per comp review/)).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Vesting' }))
     expect(await screen.findByLabelText(/Stacked bar chart of vest value per vest date/)).toBeTruthy()
     expect(screen.getByText(TC_CHART_LABEL)).toBeTruthy()

@@ -676,10 +676,10 @@ export default function CompPage() {
 
           <ChartCard
             title={TC_CHART_LABEL}
-            hint="Base salary stacked under the value of unvested equity, including the year's refresh — this app's total-comp proxy; the line is the server's own total."
-            ariaLabel="Stacked bar chart of base salary and unvested equity value per focal year, with total comp as a line"
+            hint="Base salary stacked under the unvested equity value each review statement gives — this app's total-comp proxy; the line is the server's own total."
+            ariaLabel="Stacked bar chart of base salary and the stated unvested equity value per comp review, with total comp as a line"
             option={trajectory}
-            empty="No comp events yet — add one in Manage."
+            empty="No comp reviews yet — record one in Manage."
             exportName="total-comp"
             csv={events === null ? undefined : () => tcTrajectoryCsv(events)}
             height={320}
@@ -692,13 +692,14 @@ export default function CompPage() {
               events !== null && events.length === 0 ? (
                 // The empty sentence names Manage; this is the door (2026-09-13 polish spec §14).
                 <button type="button" className="button" onClick={() => views.setSection('manage')}>
-                  Add a comp event in Manage
+                  Record a comp review in Manage
                 </button>
               ) : (
                 <p className="drill-hint">
-                  Total comp as this app defines it: the base the year landed on, stacked under
-                  the value of the unvested equity behind it (the sheet has no TC column — this is
-                  the proxy, and the line is the server&apos;s own total).
+                  Total comp as this app defines it: the base each review landed on, stacked under
+                  the unvested equity value its statement gives, which already includes that
+                  review&apos;s new grants (the sheet has no TC column — this is the proxy, and the
+                  line is the server&apos;s own total).
                 </p>
               )
             }

@@ -14,6 +14,7 @@ import { INK } from '../../charts/theme'
 import { axisTooltip } from '../../charts/tooltip'
 import type { CompEventOut } from '../../types/api'
 import type { ExportTable } from '../../utils/download'
+import { formatMonth } from '../../utils/format'
 
 // Base and unvested equity are two KINDS of money, not two positions in an order, so they
 // wear identity hues rather than a sequential ramp (the ramp in taxChartOptions encodes
@@ -26,45 +27,66 @@ export const TC_COLORS = [ENTITY.salary, ENTITY.rsu] as const
 
 // Series names, in series order: the two stack segments then the line over them.
 //
-// The second one is deliberately NOT "Unvested equity": that is a COLUMN of the table on
-// the same page, and it holds `unvested_equity` alone, while this segment is
-// `tc_after - base` — the same equity PLUS the year's refresh grant (2026: $412,924.46 in
-// the legend against $333,882.96 in the column). Two different figures may not answer to
-// one name on one screen, so the segment says which one it is.
-export const TC_LABELS = ['Base', 'Equity value (incl. refresh)', 'Total comp'] as const
+// The middle one names its source. A review statement's "total unvested" value already holds
+// the grants the review made (2026-12-06 spec §4.2), and tc_after is the base plus exactly that
+// figure, so the segment IS the statement's number — the same one the reviews table prints as
+// unvested equity. "(as stated)" says it was read off the document, not priced here. (Until
+// 2026-12 the segment was "incl. refresh": it added the review's refresh on top of a figure that
+// already held it, and counted the new grant twice.)
+export const TC_LABELS = ['Base', 'Unvested equity (as stated)', 'Total comp'] as const
 
 // The one sentence the chart is titled with, wherever it is mounted: TC here is a proxy
 // (the sheet has no TC column), and saying which proxy is the whole honesty of the chart.
 export const TC_CHART_LABEL = 'Base + unvested equity value'
 
+// Undated reviews sort as January 1 of their focal year: before that year's first dated one,
+// which is where a review the statement gave no date for most plausibly sat.
+const orderKey = (e: CompEventOut) => e.base_effective_date ?? `${e.focal_year}-01-01`
+
 /** The chart's rows — one computation for the option and the CSV. */
 function trajectoryRows(events: CompEventOut[]) {
-  // The router already orders by focal_year, but the chart owns its own x-axis order
-  // rather than trusting it (trendOption's reasoning).
-  const ordered = [...events].sort((a, b) => a.focal_year - b.focal_year)
+  // One row per REVIEW, not per year: two reviews can share a calendar year (an accelerated
+  // focal in December beside March's standard one), so the year stopped being a key. The
+  // router orders the feed too, but the chart owns its own x-axis order rather than trusting
+  // it (trendOption's reasoning); ISO dates order as strings, and id breaks a same-day tie.
+  const ordered = [...events].sort((a, b) => {
+    const [ka, kb] = [orderKey(a), orderKey(b)]
+    return ka < kb ? -1 : ka > kb ? 1 : a.id - b.id
+  })
   return ordered.map((e) => {
     const base = Number(e.new_base ?? e.current_base)
     const total = Number(e.tc_after)
-    // Display-only rounding: the subtraction is float arithmetic (601854.46 - 188930 =
-    // 412924.45999999996) and a stack segment is chart GEOMETRY, not a reported figure.
-    return { year: e.focal_year, base, total, equity: roundTo(total - base, 2) }
+    return {
+      label: e.label,
+      effective: e.base_effective_date,
+      // The month the review took effect names its bar ("Mar 2030"); one recorded without a
+      // date falls back to its focal year rather than to a month nobody stated.
+      category: e.base_effective_date === null ? String(e.focal_year) : formatMonth(e.base_effective_date),
+      base,
+      total,
+      // Display-only rounding: the subtraction is float arithmetic (150000.46 - 110000 =
+      // 40000.45999999999) and a stack segment is chart GEOMETRY, not a reported figure.
+      equity: roundTo(total - base, 2),
+    }
   })
 }
 
 /**
- * One stacked bar per focal year — base at the floor, the unvested equity value above it —
- * with the server's `tc_after` drawn as a line across the tops.
+ * One stacked bar per comp review — base at the floor, the statement's unvested value above
+ * it — with the server's `tc_after` drawn as a line across the tops. The axis names the month
+ * a review took effect; the tooltip's head adds the review's own name, because two bars can
+ * sit in one year and the month alone does not say which review a bar is.
  *
  * The floor is `new_base ?? current_base`, which is the SAME selection `tc_after` was
  * built from (see CompEventOut's note): taking `current_base` instead would report a
- * year's raise as extra equity, because the difference has to land somewhere.
+ * raise as extra equity, because the difference has to land somewhere.
  *
- * Equity is `tc_after - base` rather than `unvested_equity + equity_delta` re-added here:
- * the server owns the total (global rule 9), so the stack is the total minus its own floor
- * and it closes on the line by construction. It is therefore BOTH equity figures together,
- * which is what TC_LABELS[1] has to say out loud — the table's "Unvested equity" column is
- * only the first of them. A year with no equity columns at all charts base-only, with a
- * zero segment — `tc_after` is never null, so nothing can go missing.
+ * Equity is `tc_after - base` rather than `unvested_equity` read directly: the server owns the
+ * total (global rule 9), so the stack is the total minus its own floor and it closes on the
+ * line by construction. Since 2026-12 that difference IS the stated unvested value — the
+ * statement's figure already holds the review's grants, so nothing is added on top. A review
+ * with no stated value charts base-only, with a zero segment — `tc_after` is never null, so
+ * nothing can go missing.
  *
  * Returns null for an empty feed — the caller renders an empty note, the house pattern for
  * a builder with nothing to draw (taxChartOptions' `trendOption`).
@@ -88,15 +110,17 @@ export function tcTrajectoryOption(
   return {
     grid: grid(),
     legend: legendFor(3, selected),
-    // The two segments sum to the line, so a Total row would print the line twice.
+    // The two segments sum to the line, so a Total row would print the line twice. The head
+    // reads "Dec 2030 — FY32 Accelerated Focal": the month is the axis, the name is the bar.
     tooltip: axisTooltip({
       unit: 'money',
       groups: [TC_LABELS[0], TC_LABELS[1]],
       totalLabel: false,
       pointer: 'shadow',
+      headNote: (index) => rows[index]?.label ?? null,
     }),
     xAxis: monthAxis(
-      rows.map((r) => String(r.year)),
+      rows.map((r) => r.category),
       { gap: true },
     ),
     yAxis: moneyAxis(),
@@ -128,12 +152,14 @@ export function tcTrajectoryOption(
   }
 }
 
-/** The trajectory as a table (F12): one row per focal year, the stack and its total. */
+/** The trajectory as a table (F12): one row per review, the stack and its total. An undated
+ *  review's Effective cell is blank — a guessed January 1 would read as a stated date. */
 export function tcTrajectoryCsv(events: CompEventOut[]): ExportTable {
   return {
-    headers: ['Focal year', ...TC_LABELS],
+    headers: ['Review', 'Effective', ...TC_LABELS],
     rows: trajectoryRows(events).map((r) => [
-      r.year,
+      r.label,
+      r.effective ?? '',
       r.base.toFixed(2),
       r.equity.toFixed(2),
       r.total.toFixed(2),
