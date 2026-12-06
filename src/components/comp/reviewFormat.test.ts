@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest'
+import { compReview } from '../../testing/compFixtures'
+import type { RsuCheckOut, UnvestedCheckOut } from '../../types/api'
+import {
+  CYCLE_LABELS,
+  CYCLES,
+  KIND_LABELS,
+  KINDS,
+  VESTING_PRESETS,
+  annualPayText,
+  cycleBadge,
+  presetFor,
+  reviewCheckSummary,
+  rsuCheckText,
+  unvestedCheckText,
+} from './reviewFormat'
+
+// Every figure here is invented (the repository is public).
+
+describe('vesting presets', () => {
+  it('maps cliff/step pairs to the named presets and anything else to custom', () => {
+    expect(presetFor('0.0625', '0.0625')).toBe('quarterly_4y')
+    expect(presetFor('0.2500', '0.0625')).toBe('cliff_1y')
+    expect(presetFor('0.125', '0.1250')).toBe('quarterly_2y')
+    expect(presetFor('0.1', '0.05')).toBe('custom')
+    expect(VESTING_PRESETS.quarterly_2y).toEqual({ label: '2 years, quarterly', cliff: '0.125', step: '0.125' })
+  })
+
+  it('names each preset in words', () => {
+    expect(Object.values(VESTING_PRESETS).map((p) => p.label)).toEqual([
+      '4 years, quarterly',
+      '1-year cliff, then quarterly',
+      '2 years, quarterly',
+    ])
+  })
+})
+
+describe('labels', () => {
+  it('names kinds the way the statements do', () => {
+    expect(KIND_LABELS).toEqual({ new_hire: 'New hire', refresh: 'Focal', special: 'Special' })
+    // Focal first: it is the kind nearly every review carries.
+    expect(KINDS).toEqual(['refresh', 'special', 'new_hire'])
+  })
+
+  it('names the review cycles, and badges only the unusual ones', () => {
+    expect(CYCLE_LABELS).toEqual({
+      standard: 'Standard focal',
+      accelerated: 'Accelerated focal',
+      off_cycle: 'Off-cycle',
+    })
+    expect(CYCLES).toEqual(['standard', 'accelerated', 'off_cycle'])
+    expect(cycleBadge('standard')).toBeNull()
+    expect(cycleBadge('accelerated')).toBe('Accelerated')
+    expect(cycleBadge('off_cycle')).toBe('Off-cycle')
+  })
+})
+
+describe('check sentences — never colour-only', () => {
+  const rsu = (over: Partial<RsuCheckOut>): RsuCheckOut => ({
+    grant_id: 1,
+    label: 'G',
+    expected_shares: 406,
+    shares: 406,
+    status: 'match',
+    ...over,
+  })
+
+  it('says matches / differs by in words for a grant’s RSU count', () => {
+    expect(rsuCheckText(rsu({}))).toBe('406 RSUs — matches')
+    expect(rsuCheckText(rsu({ shares: 400, status: 'differs' }))).toBe(
+      'Statement math says 406 RSUs; this grant holds 400 — differs by 6',
+    )
+    // Over or under, the gap is a size.
+    expect(rsuCheckText(rsu({ shares: 410, status: 'differs' }))).toBe(
+      'Statement math says 406 RSUs; this grant holds 410 — differs by 4',
+    )
+    expect(rsuCheckText(rsu({ expected_shares: 12000, shares: 12000 }))).toBe('12,000 RSUs — matches')
+  })
+
+  it('says the annual pay matches, or what the statement says and by how much it differs', () => {
+    expect(annualPayText('130000.00', 'match')).toBe('$130,000 — matches the statement')
+    expect(annualPayText('130000.00', 'differs', '131000.00')).toBe(
+      '$130,000 — the statement says $131,000 (differs by $1,000)',
+    )
+    // Nothing stated: the figure alone, no claim either way.
+    expect(annualPayText('130000.00', null)).toBe('$130,000')
+  })
+
+  const unvested = (over: Partial<UnvestedCheckOut>): UnvestedCheckOut => ({
+    as_of: '2030-12-20',
+    stated_shares: 455,
+    dashboard_shares: 455,
+    difference: 0,
+    status: 'match',
+    by_grant: [],
+    undated_grants: [],
+    ...over,
+  })
+
+  it('summarises the unvested check', () => {
+    expect(unvestedCheckText(unvested({}))).toBe('455 sh unvested on Dec 20, 2030 — matches')
+    expect(unvestedCheckText(unvested({ dashboard_shares: 460, difference: 5, status: 'differs' }))).toBe(
+      'Dashboard 460 sh vs statement 455 sh on Dec 20, 2030 — differs by 5',
+    )
+    expect(unvestedCheckText(unvested({ dashboard_shares: 450, difference: -5, status: 'differs' }))).toBe(
+      'Dashboard 450 sh vs statement 455 sh on Dec 20, 2030 — differs by 5',
+    )
+  })
+
+  it('names the grants an incomplete check is waiting on', () => {
+    const incomplete = (undated: string[]) =>
+      unvestedCheckText(unvested({ dashboard_shares: 0, difference: -455, status: 'incomplete', undated_grants: undated }))
+    expect(incomplete(['A'])).toBe('Add a grant date to A to check this')
+    expect(incomplete(['A', 'B'])).toBe('Add grant dates to A and B to check this')
+    expect(incomplete(['A', 'B', 'C'])).toBe('Add grant dates to A, B and C to check this')
+  })
+})
+
+describe('reviewCheckSummary — one table cell for every check of a review', () => {
+  const matchingRsu: RsuCheckOut = { grant_id: 1, label: 'FY31 Focal', expected_shares: 406, shares: 406, status: 'match' }
+  const matchingUnvested: UnvestedCheckOut = {
+    as_of: '2030-03-01',
+    stated_shares: 900,
+    dashboard_shares: 900,
+    difference: 0,
+    status: 'match',
+    by_grant: [],
+    undated_grants: [],
+  }
+  const matching = compReview({
+    id: 1,
+    annual_pay: '130000.00',
+    stated_annual_pay: '130000.00',
+    annual_pay_status: 'match',
+    rsu_checks: [matchingRsu],
+    unvested_check: matchingUnvested,
+  })
+
+  it('says Matches only when every stated check matches', () => {
+    expect(reviewCheckSummary(matching)).toEqual({ tone: 'ok', text: '✓ Matches' })
+    // One check is enough to vouch for: a review stating only its annual pay.
+    expect(
+      reviewCheckSummary(compReview({ id: 2, annual_pay: '1.00', stated_annual_pay: '1.00', annual_pay_status: 'match' })),
+    ).toEqual({ tone: 'ok', text: '✓ Matches' })
+  })
+
+  it('names the first difference in the statement’s reading order: grants, annual pay, unvested', () => {
+    const rsuOff = { ...matchingRsu, shares: 400, status: 'differs' as const }
+    const payOff = {
+      annual_pay: '130000.00',
+      stated_annual_pay: '131000.00',
+      annual_pay_status: 'differs' as const,
+    }
+    const unvestedOff = { ...matchingUnvested, dashboard_shares: 905, difference: 5, status: 'differs' as const }
+
+    expect(reviewCheckSummary({ ...matching, rsu_checks: [matchingRsu, rsuOff] })).toEqual({
+      tone: 'warn',
+      text: '△ RSU count differs by 6 — see grants',
+    })
+    expect(reviewCheckSummary({ ...matching, ...payOff })).toEqual({
+      tone: 'warn',
+      text: '△ Annual pay differs by $1,000',
+    })
+    expect(reviewCheckSummary({ ...matching, unvested_check: unvestedOff })).toEqual({
+      tone: 'warn',
+      text: '△ Unvested differs by 5 sh — see grants',
+    })
+    // Two at once: the grant comes first, as it does on the statement.
+    expect(reviewCheckSummary({ ...matching, ...payOff, rsu_checks: [rsuOff], unvested_check: unvestedOff })).toEqual({
+      tone: 'warn',
+      text: '△ RSU count differs by 6 — see grants',
+    })
+  })
+
+  it('asks for grant dates when the unvested check is incomplete, unless something already differs', () => {
+    const incomplete = { ...matchingUnvested, status: 'incomplete' as const, undated_grants: ['FY31 Focal'] }
+    expect(reviewCheckSummary({ ...matching, unvested_check: incomplete })).toEqual({
+      tone: 'incomplete',
+      text: 'Add grant dates',
+    })
+    expect(
+      reviewCheckSummary({
+        ...matching,
+        unvested_check: incomplete,
+        stated_annual_pay: '131000.00',
+        annual_pay_status: 'differs',
+      }),
+    ).toEqual({ tone: 'warn', text: '△ Annual pay differs by $1,000' })
+  })
+
+  it('claims nothing for a review that states nothing to check', () => {
+    expect(reviewCheckSummary(compReview({ id: 3 }))).toEqual({ tone: 'none', text: '—' })
+  })
+})
