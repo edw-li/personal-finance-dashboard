@@ -329,14 +329,14 @@ async def test_rsu_grant_endpoints_require_auth(client):
     assert (await client.get(SCHEDULE)).status_code == 401
 
 
-async def test_grant_vest_quantum_ten_reproduces_the_broker_split(auth_client, frozen_today):
-    """The user's real offer grant end to end (spec §8.2): 2100 shares vesting in whole TENS.
-    By the frozen 2025-01-02, the broker-verified tranches are 520 (2024-09-18 cliff) + 130
-    (2024-12-11) = 650 vested / 1450 unvested — the split the dashboard previously missed
-    by three shares under single-share flooring."""
-    created = await create_grant(auth_client, shares=2100, vest_quantum=10)
+async def test_grant_vest_quantum_ten_floors_the_split_to_whole_tens(auth_client, frozen_today):
+    """A grant vesting in whole TENS end to end (spec §8.2), on invented figures: 1300 shares.
+    By the frozen 2025-01-02 two tranches are behind — 320 at the 2024-09-18 cliff (1300 x 25%
+    = 325, floored to tens) + 80 on 2024-12-11 (1300 x 31.25% = 406.25 -> 400, less the 320) =
+    400 vested / 900 unvested, where single-share flooring would say 325 + 81 = 406."""
+    created = await create_grant(auth_client, shares=1300, vest_quantum=10)
     assert created["vest_quantum"] == 10
-    assert (created["vested_shares"], created["unvested_shares"]) == (650, 1450)
+    assert (created["vested_shares"], created["unvested_shares"]) == (400, 900)
 
     # Omitted on create -> the default 1 (pre-§8.2 clients keep working unchanged).
     plain = await create_grant(auth_client, label="Plain grant")
