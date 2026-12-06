@@ -2075,11 +2075,14 @@ async def test_computed_totals_are_per_column(auth_client, db, household, defini
 
 
 async def test_annual_salary_suggests_each_persons_in_force_profile(
-    auth_client, db, household, definitions
+    auth_client, db, household, definitions, monkeypatch
 ):
     """The head of the derived-W2 chain has no sheet formula — but a person with a
     paycheck profile has already told the app their salary, so the Taxes page offers it
     instead of asking twice (spec §4.1). One profile in force PER PERSON."""
+    # Frozen inside 2026: the chip reads a PAST year's Dec 31 (2026-12-06 spec §6), so on
+    # the real clock in 2027 the "30 days ago" raise below would fall after 2026 ended.
+    monkeypatch.setattr("app.services.clock.product_today", lambda: date(2026, 9, 23))
     me, partner = household
     today = clock.product_today()
     db.add_all(
@@ -2149,6 +2152,32 @@ async def test_annual_salary_has_no_suggestion_without_a_profile(
     assert suggested[("annual_salary", me.id)] == "188930.0000"
     # Nothing is invented for a person the app has no paycheck for.
     assert suggested[("annual_salary", partner.id)] is None
+
+
+async def test_salary_chip_offers_the_profile_in_force_in_that_tax_year(
+    auth_client, household, definitions, monkeypatch
+):
+    """A past year's chip is the salary that year ENDED on — the profile in force on its
+    Dec 31 — never today's: a 2025 return viewed in December 2026 must not be offered the
+    March 2026 raise (2026-12-06 spec §6). The current year's chip is still today's."""
+    monkeypatch.setattr("app.services.clock.product_today", lambda: date(2026, 12, 6))
+    for effective, salary in (("2025-01-01", "100000"), ("2026-03-01", "150000")):
+        resp = await auth_client.post(
+            "/api/v1/paycheck/profiles",
+            json={"effective_date": effective, "annual_salary": salary},
+        )
+        assert resp.status_code == 201, resp.text
+    await put_inputs(auth_client, 2025, {})
+    await put_inputs(auth_client, 2026, {})
+
+    async def salary_chip(year: int) -> str | None:
+        body = (await auth_client.get(f"{YEARS}/{year}/inputs")).json()
+        return items_by_key(body)["annual_salary"]["suggested"]
+
+    # A past year: the profile in force on its Dec 31, never today's.
+    assert await salary_chip(2025) == "100000.0000"
+    # The current year: the profile in force today.
+    assert await salary_chip(2026) == "150000.0000"
 
 
 async def test_put_inputs_rejects_person_on_a_household_key(auth_client, household, definitions):
