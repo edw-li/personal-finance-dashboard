@@ -544,7 +544,7 @@ describe('WithholdingPanel', () => {
     // wrong for anyone whose vests and bonuses pass a million.
     expect(
       await screen.findByText(
-        /Checks are priced on your 24 real paydays \(the 15th and month-end, moved back to a business day\), or on an even calendar grid for any other pay cadence\. Vest FICA stacks on top of salary rather than by date — an approximation that tends to err toward owing more\. Future vests are valued at the latest quote\. Supplemental rates: 22% federal, rising to 37% above \$1,000,000 of vests and bonuses in a year; California 10\.23% on vests and 6\.6% on bonuses\./,
+        /Semi-monthly checks are priced on the real paydays \(the 15th and the last day of the month, moved back to a business day\); other pay cadences use an even calendar grid\. Vest FICA stacks on top of salary rather than by date — an approximation that tends to err toward owing more\. Future vests are valued at the latest quote\. Supplemental rates: 22% federal, rising to 37% above \$1,000,000 of vests and bonuses in a year; California 10\.23% on vests and 6\.6% on bonuses\./,
       ),
     ).toBeTruthy()
   })
@@ -965,7 +965,7 @@ describe('WithholdingPanel', () => {
     const details = summary.closest('details') as HTMLDetailsElement
     expect(details.classList.contains('disclosure')).toBe(true)
     expect(details.contains(screen.getByText(/Safe harbor \(approx\.\)/))).toBe(true)
-    expect(details.contains(screen.getByText(/Checks are priced on your 24 real paydays/))).toBe(true)
+    expect(details.contains(screen.getByText(/Semi-monthly checks are priced on the real paydays/))).toBe(true)
     // The server fragment is printed as a sentence: capital first letter, terminal period (§14).
     expect(
       details.contains(

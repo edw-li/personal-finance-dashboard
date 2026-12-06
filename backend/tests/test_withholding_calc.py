@@ -188,7 +188,7 @@ def test_no_profiles_degrades_with_warning():
 # --- extra pins (self-review): grid edges, cadence choice, the early-checks fallback ---
 
 
-def test_check_dates_leap_year_and_biweekly_still_end_dec_31():
+def test_check_dates_leap_year_and_biweekly_grids():
     leap = check_dates(2028, 24)
     assert len(leap) == 24
     assert leap[0] == date(2028, 1, 14)  # Jan 15 2028 is a Saturday -> Fri

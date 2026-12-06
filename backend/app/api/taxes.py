@@ -708,12 +708,12 @@ def _breakdown_for(feed: EngineFeed) -> TaxBreakdown:
 def _salary_as_of(year: int, today: date) -> date:
     """The day whose paycheck profile a tax year's salary chip reads: a PAST year's
     Dec 31 (the salary that year ended on), otherwise today — the current year's chip
-    is "what you earn now", and a future year has nothing better than today's profile."""
+    is "what you earn now", and a future year's starts from the same profile."""
     return date(year, 12, 31) if year < today.year else today
 
 
 async def _profile_salaries(
-    db: AsyncSession, columns: list[int | None], as_of: date, *, in_force_only: bool = False
+    db: AsyncSession, columns: list[int | None], as_of: date, *, year_end: date
 ) -> dict[int, Decimal]:
     """Each person column's annual salary from THEIR paycheck profile in force on `as_of`,
     or no entry at all for a person who has none.
@@ -725,16 +725,17 @@ async def _profile_salaries(
     (`_salary_as_of` picks the day per tax year). One query per person on a household of
     two or three.
 
-    `in_force_only` (a PAST tax year): that router falls back to a person's earliest FUTURE
-    profile, which is right for "the check that is coming" but not for a year that ended
-    before their first profile — that year has no salary on file, so it gets no chip.
+    `year_end` is the tax year's Dec 31. That router falls back to a person's earliest
+    FUTURE profile, which is right for "the check that is coming" but not when that profile
+    starts after the tax year ends: the year has no salary on file, so it gets no chip. For
+    a past year `as_of` IS `year_end`, so only an in-force profile survives.
     """
     salaries: dict[int, Decimal] = {}
     for column in columns:
         if column is None:
             continue  # the roster-less column: no person, so no profile can exist
         profile = await _default_profile(db, column, as_of)
-        if profile is None or (in_force_only and profile.effective_date > as_of):
+        if profile is None or profile.effective_date > year_end:
             continue
         salaries[column] = profile.annual_salary.quantize(
             SUGGESTION_QUANTUM, rounding=ROUND_HALF_UP
@@ -799,9 +800,8 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     # year's Dec 31, else today — 2026-12-06 spec §6); a column whose person has none
     # keeps an empty suggestion. Applying it now moves the two computed lines below it on
     # the next preview, which is the chain doing what it says.
-    today = clock.product_today()
-    as_of = _salary_as_of(year, today)
-    salaries = await _profile_salaries(db, columns, as_of, in_force_only=year < today.year)
+    as_of = _salary_as_of(year, clock.product_today())
+    salaries = await _profile_salaries(db, columns, as_of, year_end=date(year, 12, 31))
     for column, salary in salaries.items():
         suggestions[column][ANNUAL_SALARY_KEY] = salary
     # Household keys, so the same value in every column (a household row renders from the

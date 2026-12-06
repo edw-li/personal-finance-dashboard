@@ -2129,14 +2129,17 @@ async def test_annual_salary_suggests_each_persons_in_force_profile(
 
 
 async def test_annual_salary_has_no_suggestion_without_a_profile(
-    auth_client, db, household, definitions
+    auth_client, db, household, definitions, monkeypatch
 ):
+    # Frozen inside 2026, like the sister test above: the chip reads a PAST year's Dec 31,
+    # so on the real clock in 2027 the "30 days ago" profile would start after 2026 ended.
+    monkeypatch.setattr("app.services.clock.product_today", lambda: date(2026, 9, 23))
     me, partner = household
     db.add(
         PaycheckProfile(
             person_id=me.id,
             effective_date=clock.product_today() - timedelta(days=30),
-            annual_salary=Decimal("188930.00"),
+            annual_salary=Decimal("123456.00"),
         )
     )
     await db.commit()
@@ -2149,7 +2152,7 @@ async def test_annual_salary_has_no_suggestion_without_a_profile(
         for section in body["sections"]
         for item in section["items"]
     }
-    assert suggested[("annual_salary", me.id)] == "188930.0000"
+    assert suggested[("annual_salary", me.id)] == "123456.0000"
     # Nothing is invented for a person the app has no paycheck for.
     assert suggested[("annual_salary", partner.id)] is None
 
@@ -2181,6 +2184,37 @@ async def test_salary_chip_offers_the_profile_in_force_in_that_tax_year(
     assert await salary_chip(2024) is None
     # The current year: the profile in force today.
     assert await salary_chip(2026) == "150000.0000"
+
+
+async def test_salary_chip_skips_a_profile_that_starts_after_the_tax_year(
+    auth_client, household, definitions, monkeypatch
+):
+    """The paycheck page falls back to a person's earliest FUTURE profile ("the check that
+    is coming"), but a profile that starts after a tax year ends is not that year's salary:
+    a partner whose job starts next January gets no chip for this year, and next year's
+    chip is that job's salary."""
+    monkeypatch.setattr("app.services.clock.product_today", lambda: date(2026, 12, 6))
+    _me, partner = household
+    resp = await auth_client.post(
+        "/api/v1/paycheck/profiles",
+        json={"person_id": partner.id, "effective_date": "2027-01-01", "annual_salary": "90000"},
+    )
+    assert resp.status_code == 201, resp.text
+    for year in (2026, 2027):
+        await put_inputs(auth_client, year, {})
+    await set_status(auth_client, 2026, "married_joint")
+    await set_status(auth_client, 2027, "married_joint")
+
+    async def partner_chip(year: int) -> str | None:
+        body = (await auth_client.get(f"{YEARS}/{year}/inputs")).json()
+        return {
+            (item["key"], item["person_id"]): item["suggested"]
+            for section in body["sections"]
+            for item in section["items"]
+        }[("annual_salary", partner.id)]
+
+    assert await partner_chip(2026) is None
+    assert await partner_chip(2027) == "90000.0000"
 
 
 async def test_put_inputs_rejects_person_on_a_household_key(auth_client, household, definitions):
