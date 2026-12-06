@@ -3,16 +3,18 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import { compReview, rsuGrant } from '../../testing/compFixtures'
-import type { CompEventOut, RsuGrantOut } from '../../types/api'
+import type { CompEventOut, ReviewPreviewOut, RsuGrantOut } from '../../types/api'
 import ToastProvider from '../ToastProvider'
 import CompReviewsPanel from './CompReviewsPanel'
 
 vi.mock('../../api/comp', () => ({
   deleteEvent: vi.fn(),
   updateEvent: vi.fn(),
+  previewReview: vi.fn(),
+  createReview: vi.fn(),
 }))
 vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn() }))
-import { deleteEvent, updateEvent } from '../../api/comp'
+import { createReview, deleteEvent, previewReview, updateEvent } from '../../api/comp'
 import { undoBatch } from '../../api/lifecycle'
 
 // --- fixtures (every figure invented — the repository is public) ----------------------
@@ -119,6 +121,42 @@ const GRANTS: RsuGrantOut[] = [
   rsuGrant({ id: 23, kind: 'special', label: 'FY32 Special Grant', shares: 50, value_at_grant: '6000.00', comp_event_id: 2 }),
 ]
 
+// What the live checks answer while the panel's own tests type into the statement form: no
+// grant, nothing stated — the checks are the form's tests' business, not these.
+const QUIET_PREVIEW: ReviewPreviewOut = {
+  review: {
+    base_delta: null,
+    base_delta_pct: null,
+    unvested_equity: null,
+    unvested_before: null,
+    equity_delta: null,
+    equity_delta_pct: null,
+    annual_pay: '125000.00',
+    annual_pay_status: null,
+    tc_before: '125000.00',
+    tc_after: '125000.00',
+  },
+  grants: [],
+  unvested_check: null,
+  problems: [],
+}
+
+// FY33: a standard focal recorded from its statement — 125,000 and one focal grant of $20,000
+// at a $125 conversion price (160 RSUs).
+const NEW_REVIEW = compReview({
+  id: 5,
+  label: 'FY33 Focal',
+  focal_year: 2031,
+  base_effective_date: '2031-03-01',
+  grant_date: '2031-03-10',
+  current_base: '125000.00',
+  grant_price: '125.0000',
+  refresh_rsus: '160.0000',
+  annual_pay: '145000.00',
+  grant_ids: [24],
+})
+const NEW_GRANT = rsuGrant({ id: 24, label: 'FY33 Focal Grant', shares: 160, comp_event_id: 5 })
+
 // --- harness --------------------------------------------------------------------------
 // The page's shape: the panel gets a replaced feed after every write, read from `stored`.
 
@@ -163,7 +201,10 @@ beforeEach(() => {
   vi.mocked(updateEvent).mockReset()
   vi.mocked(deleteEvent).mockReset()
   vi.mocked(undoBatch).mockReset()
+  vi.mocked(createReview).mockReset()
+  vi.mocked(previewReview).mockReset()
   vi.mocked(updateEvent).mockResolvedValue(MARCH)
+  vi.mocked(previewReview).mockResolvedValue(QUIET_PREVIEW)
   // jsdom has no scrollIntoView; the reveal helpers reach for it.
   Element.prototype.scrollIntoView = vi.fn()
 })
@@ -478,5 +519,116 @@ describe('CompReviewsPanel — deleting a review', () => {
     stored = [MARCH]
     await act(async () => finish({ batchId: null }))
     await waitFor(() => expect(other.getAttribute('aria-disabled')).not.toBe('true'))
+  })
+})
+
+describe('CompReviewsPanel — recording a review from its statement', () => {
+  const add = () => screen.getByRole('button', { name: /^Record a comp review/ })
+
+  /** The statement's required boxes and one focal grant, as a user copies them. */
+  function fillNewReview() {
+    type('Review name', 'FY33 Focal')
+    type('Current base', '125000')
+    type('Effective', '2031-03-01')
+    type('Grant date', '2031-03-10')
+    type('Conversion price', '125')
+    type('Grant name', 'FY33 Focal Grant')
+    type('RSUs', '160')
+    type('Target value', '20000')
+  }
+
+  it('opens the form in place; closing keeps what was typed, and Discard draft lets it go', async () => {
+    renderPanel()
+    fireEvent.click(add())
+    expect(add().getAttribute('aria-expanded')).toBe('true')
+    await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+    type('Review name', 'FY33 Focal')
+
+    // Escape closes it and hands the caret back to the button that opened it.
+    fireEvent.keyDown(field('Review name'), { key: 'Escape' })
+    expect(screen.queryByLabelText('Review name')).toBeNull()
+    expect(document.activeElement).toBe(add())
+    expect(add().textContent).toBe('Record a comp review · draft kept')
+
+    // An edit takes the card's one form slot; the statement's draft waits for it.
+    fireEvent.click(add())
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    expect(screen.getByRole('heading', { name: 'Edit FY31 Focal' })).toBeTruthy()
+    fireEvent.click(add())
+    expect(field('Review name').value).toBe('FY33 Focal')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }))
+    expect(field('Review name').value).toBe('')
+    expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull()
+    fireEvent.click(add())
+    expect(add().textContent).toBe('Record a comp review')
+  })
+
+  it('saves the review with its grants, says so with an Undo, and puts the caret on the new row', async () => {
+    vi.mocked(createReview).mockImplementationOnce(async () => {
+      stored = [DECEMBER, MARCH, NEW_REVIEW]
+      return { data: { event: NEW_REVIEW, grants: [NEW_GRANT] }, batchId: 'review-batch-5' }
+    })
+    renderPanel()
+    fireEvent.click(add())
+    fillNewReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+
+    await waitFor(() => expect(polite()).toContain('Saved FY33 Focal — 1 grant'))
+    expect(vi.mocked(createReview).mock.calls[0][0]).toMatchObject({
+      label: 'FY33 Focal',
+      refresh_rsus: '160',
+      grants: [{ label: 'FY33 Focal Grant', shares: 160, grant_value: '20000' }],
+    })
+    const edit = await screen.findByRole('button', { name: 'Edit the FY33 Focal review' })
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(row(5).hasAttribute('data-flash')).toBe(true)
+    expect(screen.queryByLabelText('Review name')).toBeNull()
+    // The draft was spent on the save: nothing is kept for next time.
+    expect(add().textContent).toBe('Record a comp review')
+  })
+
+  it('Undo takes the review and its grants back out in one step', async () => {
+    vi.mocked(createReview).mockImplementationOnce(async () => {
+      stored = [DECEMBER, MARCH, NEW_REVIEW]
+      return { data: { event: NEW_REVIEW, grants: [NEW_GRANT] }, batchId: 'review-batch-5' }
+    })
+    vi.mocked(undoBatch).mockImplementationOnce(async () => {
+      stored = [DECEMBER, MARCH]
+      return {} as never
+    })
+    renderPanel()
+    fireEvent.click(add())
+    fillNewReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    await screen.findByRole('button', { name: 'Edit the FY33 Focal review' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(polite()).toContain('Undone — the comp review "FY33 Focal" and its grant are gone'))
+    expect(undoBatch).toHaveBeenCalledWith('review-batch-5')
+    expect(row(5)).toBeNull()
+    expect(document.activeElement).toBe(add())
+  })
+
+  it('lets a money box’s blur land in the draft it belongs to, never in the next one', async () => {
+    vi.mocked(createReview).mockImplementationOnce(async () => {
+      stored = [DECEMBER, MARCH, NEW_REVIEW]
+      return { data: { event: NEW_REVIEW, grants: [] }, batchId: 'review-batch-5' }
+    })
+    renderPanel()
+    fireEvent.click(add())
+    type('Review name', 'FY33 Focal')
+    type('Current base', '125000')
+    type('Effective', '2031-03-01')
+    // The caret stays in a money box whose blur will rewrite it ("$145,000" → "145000"), and
+    // Enter submits from there: the save must move the caret out BEFORE it clears the draft.
+    field('Annual pay').focus()
+    type('Annual pay', '$145,000')
+    fireEvent.submit(field('Annual pay').closest('form') as HTMLFormElement)
+
+    await waitFor(() => expect(polite()).toContain('Saved FY33 Focal — 0 grants'))
+    fireEvent.click(add())
+    expect(field('Annual pay').value).toBe('')
+    expect(field('Review name').value).toBe('')
   })
 })

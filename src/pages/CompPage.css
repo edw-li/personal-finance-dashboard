@@ -350,3 +350,68 @@
   gap: 0.35rem;
   font-size: 0.85rem;
 }
+
+/* The statement's grants: one bordered row per grant, stacked, each its own small grid — four
+   boxes a line where there is room, so a row reads like the statement's grant table. */
+.comp-review-form .comp-grants {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.comp-review-form .comp-grant-row {
+  padding: 0.65rem 0.75rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+@media (min-width: 1200px) {
+  .comp-review-form .comp-grant-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.comp-review-form .comp-grant-row legend {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.comp-grant-actions {
+  display: flex;
+  justify-content: flex-end;
+  grid-column: 1 / -1;
+}
+
+/* The live checks. "Checking…" sits above the announced region, never inside it. */
+.comp-checks-box {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+}
+
+.comp-checks-box .hint {
+  margin: 0;
+}
+
+.comp-checks {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.comp-checks .comp-detail-line {
+  margin: 0;
+}
+
+.comp-problems-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+/* The header button's note that a closed statement form still holds what was typed. */
+.comp-draft-kept {
+  color: var(--muted);
+  font-weight: 400;
+}

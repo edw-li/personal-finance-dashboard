@@ -3,8 +3,19 @@
 // posture — and turned into a request body only here, so the rules that matter (which column is
 // money, which keeps four decimals, what a blank box means) are pure and tested on their own and
 // the form component only renders.
-import type { CompEventCreate, CompEventOut, CompEventUpdate, ReviewCycle } from '../../types/api'
+import type {
+  CompEventCreate,
+  CompEventOut,
+  CompEventUpdate,
+  GrantKind,
+  ReviewCycle,
+  ReviewGrantIn,
+  ReviewIn,
+} from '../../types/api'
 import { canonicalAmount } from '../../utils/amount'
+import { isPlainDecimal, shiftPoint } from '../../utils/percent'
+import { VESTING_PRESETS } from './reviewFormat'
+import type { PresetId } from './reviewFormat'
 
 export interface ReviewDraft {
   label: string
@@ -154,10 +165,194 @@ export function validateReview(draft: ReviewDraft): DraftProblem | null {
       field: draft.label.trim() === '' ? 'comp-review-label' : 'comp-review-current-base',
     }
   }
+  return validateSplit(draft)
+}
+
+function validateSplit(draft: ReviewDraft): DraftProblem | null {
   if (draft.pre_split) {
     const factor = draft.split_factor.trim()
     if (!/^\d+$/.test(factor) || Number(factor) < 1 || Number(factor) > SPLIT_MAX) {
       return { message: `Split factor must be a whole number from 1 to ${SPLIT_MAX}`, field: 'comp-review-split' }
+    }
+  }
+  return null
+}
+
+// ── A new review and its grants ─────────────────────────────────────────────────────────
+
+/** One grant row of a new review: what the statement's grant table says, in its own units. */
+export interface GrantRowDraft {
+  /** React's key for the row — stable while rows above it come and go; never sent. */
+  key: number
+  label: string
+  kind: GrantKind
+  /** Statement units, a whole number. */
+  rsus: string
+  /** The statement's target value of the grant, in dollars. */
+  target_value: string
+  preset: PresetId
+  /** Percent text ("6.25"), read only while the preset is custom. */
+  cliff: string
+  step: string
+  /** Blank = take the server's suggestion (spec §5.3) — the box shows it, marked as such. */
+  first_vest: string
+  award_id: string
+}
+
+export interface CreateDraft {
+  review: ReviewDraft
+  grants: GrantRowDraft[]
+}
+
+/** A spare row: a focal grant on the 4-year quarterly shape, the statements' common case. A
+ *  special keeps whatever preset it is given — specials vary — and its row says to check. */
+export function grantRow(key: number): GrantRowDraft {
+  return {
+    key,
+    label: '',
+    kind: 'refresh',
+    rsus: '',
+    target_value: '',
+    preset: 'quarterly_4y',
+    cliff: '',
+    step: '',
+    first_vest: '',
+    award_id: '',
+  }
+}
+
+export const EMPTY_CREATE: CreateDraft = { review: EMPTY_DRAFT, grants: [grantRow(0)] }
+
+/** The router's own fence (ReviewIn.grants max_length): the form stops offering rows there. */
+export const MAX_GRANTS = 10
+
+// What the user TYPES in a row. The kind and the vesting have defaults, so changing either on
+// an otherwise empty row is not a grant — and not a draft worth keeping.
+const blankRow = (row: GrantRowDraft) =>
+  [row.label, row.rsus, row.target_value, row.first_vest, row.award_id].every((text) => text.trim() === '')
+
+/** Nothing typed anywhere: the panel keeps no draft for a form left like this. */
+export function isUntouched(draft: CreateDraft): boolean {
+  return JSON.stringify(draft.review) === JSON.stringify(EMPTY_DRAFT) && draft.grants.every(blankRow)
+}
+
+/** A row's RSUs as the whole number the router's `shares: int` takes, or null. shiftPoint by
+ *  zero places is "keep every digit, drop trailing zeros" (AmountInput's count echo), so "406.0"
+ *  is 406 while "12.5" is refused — string math, no float ever sees the count. */
+function wholeShares(text: string): number | null {
+  const canonical = canonicalAmount(text, { expressions: false })
+  const whole = isPlainDecimal(canonical) ? shiftPoint(canonical, 0) : canonical
+  return /^\d+$/.test(whole) && Number(whole) >= 1 ? Number(whole) : null
+}
+
+/** A percent box as the fraction the column stores ("6.25" → "0.0625"), digit for digit; null
+ *  for text that is not a plain decimal (percent.ts: the server is no backstop for "1e1"). */
+function fraction(text: string): string | null {
+  return isPlainDecimal(text) ? shiftPoint(text, -2) : null
+}
+
+/** A row's cliff and step: the preset's own strings, or the custom boxes converted. */
+function vestingOf(row: GrantRowDraft): { cliff_pct: string; step_pct: string } | null {
+  if (row.preset !== 'custom') {
+    const preset = VESTING_PRESETS[row.preset]
+    return { cliff_pct: preset.cliff, step_pct: preset.step }
+  }
+  const [cliff, step] = [fraction(row.cliff), fraction(row.step)]
+  return cliff === null || step === null ? null : { cliff_pct: cliff, step_pct: step }
+}
+
+/** A row as the router takes it, or null while it is blank or only half typed. */
+function grantIn(row: GrantRowDraft): ReviewGrantIn | null {
+  const shares = wholeShares(row.rsus)
+  const vesting = vestingOf(row)
+  if (row.label.trim() === '' || shares === null || vesting === null) return null
+  return {
+    label: row.label.trim(),
+    kind: row.kind,
+    shares,
+    grant_value: money(row.target_value),
+    first_vest_date: date(row.first_vest),
+    ...vesting,
+    award_id: row.award_id.trim() || null,
+  }
+}
+
+/**
+ * The ONE body both the live checks and the save send (the server's own rule, spec §5: the
+ * preview shows exactly what Save will store). Complete rows only — a half-typed row is left out
+ * of the checks rather than guessed at, and refused at save (validateCreate). `rows` names the
+ * row each sent grant came from, so an answer lands beside the boxes it is about.
+ *
+ * `focal_year` is absent, not null: the server derives it from the effective date, which a new
+ * review is required to have. `refresh_rsus` is the focal RSUs, specials excluded (spec §4.1) —
+ * the server does not derive it from the grants, and the drift note compares against it.
+ */
+export function createRequest(draft: CreateDraft): { body: ReviewIn; rows: number[] } {
+  const sent = draft.grants.flatMap((row) => {
+    const grant = grantIn(row)
+    return grant === null ? [] : [{ key: row.key, grant }]
+  })
+  const focal = sent.filter(({ grant }) => grant.kind !== 'special')
+  return {
+    body: {
+      ...reviewFields(draft.review),
+      refresh_rsus: focal.length === 0 ? null : String(focal.reduce((sum, { grant }) => sum + grant.shares, 0)),
+      grants: sent.map(({ grant }) => grant),
+    },
+    rows: sent.map(({ key }) => key),
+  }
+}
+
+// The boxes a new review cannot be checked or saved without, by id, in the form's order.
+const REQUIRED: { field: string; name: string; filled: (review: ReviewDraft) => boolean }[] = [
+  { field: 'comp-review-label', name: 'review name', filled: (r) => r.label.trim() !== '' },
+  { field: 'comp-review-current-base', name: 'current base', filled: (r) => r.current_base.trim() !== '' },
+  { field: 'comp-review-effective', name: 'effective date', filled: (r) => r.base_effective_date !== '' },
+]
+const EQUITY_TERMS: typeof REQUIRED = [
+  { field: 'comp-review-grant-date', name: 'grant date', filled: (r) => r.grant_date !== '' },
+  { field: 'comp-review-price', name: 'conversion price', filled: (r) => r.grant_price.trim() !== '' },
+]
+
+/**
+ * What the live checks still wait for, in the form's order — empty once they can run. The name
+ * is on the list although the server would default it: a defaulted "2030 focal" can collide
+ * with a migrated review of that name, and a conflict the user never typed is noise. The equity
+ * terms join once a grant is filled in, the server's own 422 asked here in words instead.
+ */
+export function checksWaitFor(draft: CreateDraft): string[] {
+  const needed = createRequest(draft).rows.length > 0 ? [...REQUIRED, ...EQUITY_TERMS] : REQUIRED
+  return needed.filter((box) => !box.filled(draft.review)).map((box) => box.name)
+}
+
+/**
+ * What a save refuses before a request is spent, in the statement's reading order: the review's
+ * required boxes, the split factor, the equity terms a review with grants needs (the server's
+ * sentence, one wording for one rule), then each typed grant row by its number.
+ */
+export function validateCreate(draft: CreateDraft): DraftProblem | null {
+  const missing = REQUIRED.find((box) => !box.filled(draft.review))
+  if (missing !== undefined) {
+    return { message: 'Review name, current base and effective date are required', field: missing.field }
+  }
+  const split = validateSplit(draft.review)
+  if (split !== null) return split
+  const typed = draft.grants.map((row, index) => ({ row, index })).filter(({ row }) => !blankRow(row))
+  const terms = EQUITY_TERMS.find((box) => !box.filled(draft.review))
+  if (typed.length > 0 && terms !== undefined) {
+    return { message: 'A review with grants needs its conversion price and grant date', field: terms.field }
+  }
+  for (const { row, index } of typed) {
+    const n = index + 1
+    if (row.label.trim() === '') return { message: `Grant ${n} needs a name`, field: `comp-review-grant-label-${index}` }
+    if (wholeShares(row.rsus) === null) {
+      return { message: `Grant ${n}'s RSUs must be a whole number of at least 1`, field: `comp-review-grant-rsus-${index}` }
+    }
+    if (row.preset === 'custom' && vestingOf(row) === null) {
+      return {
+        message: `Grant ${n}'s cliff and step must be plain percents, like 6.25`,
+        field: fraction(row.cliff) === null ? `comp-review-grant-cliff-${index}` : `comp-review-grant-step-${index}`,
+      }
     }
   }
   return null

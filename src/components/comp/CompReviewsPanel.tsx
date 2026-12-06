@@ -5,12 +5,17 @@ import { useRecordFeedback } from '../portfolio/useRecordFeedback'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { deleteEvent } from '../../api/comp'
+import { undoBatch } from '../../api/lifecycle'
 import InfoHint from '../InfoHint'
+import { useToast } from '../ToastProvider'
 import Segmented from '../shell/Segmented'
 import { useScrollEdges } from '../useScrollEdges'
-import type { CompEventOut, RsuGrantOut } from '../../types/api'
+import type { CompEventOut, ReviewCreatedOut, RsuGrantOut } from '../../types/api'
 import { formatCurrencyWhole, formatDate, formatPct, formatShares } from '../../utils/format'
 import CompReviewForm from './CompReviewForm'
+import { EMPTY_CREATE, isUntouched } from './reviewDraft'
+import type { CreateDraft } from './reviewDraft'
+import Verdict from './Verdict'
 import {
   KIND_LABELS,
   annualPayText,
@@ -49,16 +54,6 @@ interface ReviewColumn {
   numeric: boolean
   render: (review: CompEventOut, context: RowContext) => ReactNode
   title?: (review: CompEventOut) => string | undefined
-}
-
-/** A verdict glyph beside its words. Hidden from assistive tech: the words already say
- *  "matches" or "differs by", and a screen reader reading "check mark" first adds nothing. */
-function Verdict({ ok }: { ok: boolean }) {
-  return (
-    <span className={ok ? 'comp-glyph comp-glyph-ok' : 'comp-glyph comp-glyph-warn'} aria-hidden="true">
-      {ok ? '✓' : '△'}
-    </span>
-  )
 }
 
 /** The stated unvested total as the statement gives it, in today's shares: the statement's
@@ -246,6 +241,13 @@ export default function CompReviewsPanel({
   const [editingId, setEditingId] = useState<number | null>(null)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
+  // The statement form's draft lives HERE, not in the form: closing the form (its toggle, Cancel,
+  // Escape, or an Edit taking the slot) keeps what was typed — the focal-history form never threw
+  // a half-typed row away either. Only a save or Discard draft spends it.
+  const [createDraft, setCreateDraft] = useState<CreateDraft>(EMPTY_CREATE)
+  const draftKept = !creating && !isUntouched(createDraft)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const toast = useToast()
   // Single-flight across the panel (SecuritiesPanel's busy flag): a delete in flight, or a
   // form's save — a row's Edit must not swap the form out from under its own request.
   const [busy, setBusy] = useState(false)
@@ -287,6 +289,46 @@ export default function CompReviewsPanel({
     setEditingId(null)
   }
 
+  const closeCreate = () => {
+    if (saving) return
+    // The caret goes back to the button that opened the form, and goes FIRST: a money box's blur
+    // commits into the kept draft while the form is still there to commit it.
+    addRef.current?.focus()
+    setCreating(false)
+  }
+
+  const createSaved = (created: ReviewCreatedOut, batchId: string | null) => {
+    const { label } = created.event
+    const n = created.grants.length
+    // Focus out of the form BEFORE the draft is cleared: the focused box's blur commit is queued
+    // ahead of the reset, so it lands in the draft being spent rather than the next one.
+    addRef.current?.focus({ preventScroll: true })
+    setCreateDraft(EMPTY_CREATE)
+    setCreating(false)
+    // Once the reloaded list has the row: reveal it, flash it, caret on its Edit.
+    feedback.saved(null, created.event.id, true)
+    const gone = n === 0 ? 'is gone' : n === 1 ? 'and its grant are gone' : `and its ${n} grants are gone`
+    toast.success(
+      `Saved ${label} — ${n} ${n === 1 ? 'grant' : 'grants'}`,
+      // One batch holds the review and every grant (spec §5.2), so one Undo takes them all. A null
+      // batch means nothing was recorded, and there is nothing to undo.
+      batchId === null
+        ? undefined
+        : {
+            action: {
+              label: 'Undo',
+              onAction: () =>
+                undoBatch(batchId).then(async () => {
+                  await current.current.onChanged()
+                  addRef.current?.focus()
+                  toast.success(`Undone — the comp review "${label}" ${gone}`)
+                }),
+            },
+          },
+    )
+    return current.current.onChanged()
+  }
+
   const editSaved = (reviewId: number) => {
     // Focus before closing: an AmountInput blur must commit into the form it belongs to.
     feedback.focusRow(reviewId)
@@ -325,6 +367,7 @@ export default function CompReviewsPanel({
         {/* Quiet, never natively disabled, while a save or delete is in flight: opening the
             statement form closes an edit, and an edit must not vanish under its own request. */}
         <BusyButton
+          ref={addRef}
           id="comp-review-add"
           type="button"
           className="button"
@@ -336,6 +379,7 @@ export default function CompReviewsPanel({
           }}
         >
           Record a comp review
+          {draftKept && <span className="comp-draft-kept"> · draft kept</span>}
         </BusyButton>
       </div>
       <p className="drill-hint">
@@ -345,9 +389,14 @@ export default function CompReviewsPanel({
         total from the schedule on the statement&apos;s date. Open a row for its grants.
       </p>
       {creating && (
-        <p className="hint" data-testid="comp-review-form-pending">
-          The statement form opens here.
-        </p>
+        <CompReviewForm
+          mode="create"
+          draft={createDraft}
+          onDraftChange={setCreateDraft}
+          onCreated={createSaved}
+          onCancel={closeCreate}
+          onSavingChange={setSaving}
+        />
       )}
       {editing !== undefined && (
         <CompReviewForm

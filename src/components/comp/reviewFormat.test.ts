@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { compReview } from '../../testing/compFixtures'
-import type { RsuCheckOut, UnvestedCheckOut } from '../../types/api'
+import type { ReviewGrantPreviewOut, RsuCheckOut, UnvestedCheckOut } from '../../types/api'
 import {
   CYCLE_LABELS,
   CYCLES,
@@ -8,8 +8,11 @@ import {
   KINDS,
   VESTING_PRESETS,
   annualPayText,
+  checksWaitText,
   cycleBadge,
   presetFor,
+  previewGrantText,
+  previewVestText,
   reviewCheckSummary,
   rsuCheckText,
   sortReviews,
@@ -205,5 +208,46 @@ describe('reviewCheckSummary — one table cell for every check of a review', ()
 
   it('claims nothing for a review that states nothing to check', () => {
     expect(reviewCheckSummary(compReview({ id: 3 }))).toEqual({ tone: 'none', text: '—' })
+  })
+})
+
+describe('the statement form’s live check sentences', () => {
+  // A pre-split statement: 4 statement RSUs at a $900 conversion price are 40 shares today at
+  // $90, vesting in tens. ceil(3500 / 900) = 4.
+  const PREVIEWED: ReviewGrantPreviewOut = {
+    label: 'FY26 Grant',
+    kind: 'refresh',
+    shares: 40,
+    grant_price: '90.0000',
+    vest_quantum: 10,
+    first_vest_date: '2024-09-18',
+    suggested_first_vest_date: '2024-09-18',
+    expected_shares: 40,
+    shares_status: 'match',
+    vest_count: 16,
+    vests: [],
+  }
+
+  it('answers in the statement’s own units, the ones just typed', () => {
+    expect(previewGrantText(PREVIEWED, 10)).toBe('FY26 Grant: 4 RSUs — matches')
+    expect(previewGrantText({ ...PREVIEWED, shares: 50, shares_status: 'differs' }, 10)).toBe(
+      'FY26 Grant: Statement math says 4 RSUs; this grant holds 5 — differs by 1',
+    )
+  })
+
+  it('makes no claim for a grant without a target value', () => {
+    expect(previewGrantText({ ...PREVIEWED, expected_shares: null, shares_status: null }, 10)).toBe('FY26 Grant: 4 RSUs')
+  })
+
+  it('says where the grant starts vesting and for how many dates', () => {
+    expect(previewVestText(PREVIEWED)).toBe('First vest Sep 18, 2024 · 16 vests')
+    expect(previewVestText({ ...PREVIEWED, vest_count: 1 })).toBe('First vest Sep 18, 2024 · 1 vest')
+  })
+
+  it('names what the checks wait for, in the form’s order', () => {
+    expect(checksWaitText(['review name', 'current base', 'effective date'])).toBe(
+      'Checks start when the review name, current base and effective date are filled.',
+    )
+    expect(checksWaitText(['conversion price'])).toBe('Checks start when the conversion price is filled.')
   })
 })

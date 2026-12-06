@@ -4,14 +4,43 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { revealEditor, useEscapeCancel } from '../feedback/reveal'
 import { useSaveState } from '../feedback/useSaveState'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import { updateEvent } from '../../api/comp'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { flushSync } from 'react-dom'
+import { ApiError, errorDetail } from '../../api/client'
+import { createReview, previewReview, updateEvent } from '../../api/comp'
 import AmountInput from '../AmountInput'
+import Disclosure from '../Disclosure'
 import { FeedBanner } from '../shell/Feed'
-import type { CompEventOut, ReviewCycle } from '../../types/api'
-import { CYCLE_LABELS, CYCLES } from './reviewFormat'
-import { draftFromReview, reviewUpdateBody, validateReview } from './reviewDraft'
-import type { ReviewDraft } from './reviewDraft'
+import type { CompEventOut, GrantKind, ReviewCreatedOut, ReviewCycle, ReviewIn, ReviewPreviewOut } from '../../types/api'
+import { formatShares } from '../../utils/format'
+import { shiftPoint } from '../../utils/percent'
+import {
+  CYCLE_LABELS,
+  CYCLES,
+  KIND_LABELS,
+  KINDS,
+  VESTING_PRESETS,
+  annualPayText,
+  checksWaitText,
+  previewGrantText,
+  previewVestText,
+  unvestedCheckText,
+} from './reviewFormat'
+import type { PresetId } from './reviewFormat'
+import {
+  EMPTY_CREATE,
+  MAX_GRANTS,
+  checksWaitFor,
+  createRequest,
+  draftFromReview,
+  grantRow,
+  isUntouched,
+  reviewUpdateBody,
+  validateCreate,
+  validateReview,
+} from './reviewDraft'
+import type { CreateDraft, GrantRowDraft, ReviewDraft } from './reviewDraft'
+import Verdict from './Verdict'
 
 /** One box: a visible label tied to its control by id, and an optional hint the control is
  *  described by (aria-describedby) — said after the name, never folded into it. */
@@ -41,81 +70,33 @@ function Field({
   )
 }
 
-interface EditProps {
-  mode: 'edit'
-  review: CompEventOut
-  /** After the server accepted the edit; the panel reloads and puts the caret back on the row. */
-  onSaved: (reviewId: number) => void | Promise<void>
-  /** Escape or Cancel: the edit is dropped. */
-  onCancel: () => void
-  /** The panel's row actions stand still while a save is in flight. */
-  onSavingChange?: (saving: boolean) => void
-}
+const describedBy = (id: string) => `${id}-hint`
+
+type SetField = <K extends keyof ReviewDraft>(field: K) => (value: ReviewDraft[K]) => void
 
 /**
- * The comp review form, laid out in a Total Pay statement's own reading order so it copies top to
- * bottom (2026-12-06 spec §8.2): the statement's name and cycle, the base, the equity terms, the
- * statement's totals, then a note. Edit mode holds the review's own fields — a grant is edited on
- * the RSU grants card, where it is the vesting truth.
- *
- * It owns its draft: the panel keys it by the review being edited, and a reload that replaces the
- * feed does not remount it, so a half-typed edit survives a refresh (EventsPanel's rule).
+ * The review's own boxes in a Total Pay statement's reading order (2026-12-06 spec §8.2), so the
+ * form copies top to bottom: the statement's name and cycle, the base, the equity terms, then —
+ * where a new review has them — its grants, the statement's totals, the live checks, and a note.
+ * Both modes render this one layout; the slots are what differ.
  */
-export default function CompReviewForm(props: EditProps) {
-  const { review, onSaved, onCancel, onSavingChange } = props
-  const [initial] = useState(() => draftFromReview(review))
-  const [draft, setDraft] = useState<ReviewDraft>(initial)
-  const [error, setError] = useState<string | null>(null)
-  const saveState = useSaveState({ dirty: JSON.stringify(draft) !== JSON.stringify(initial) })
-  const saving = saveState.status === 'saving'
-  const formRef = useRef<HTMLFormElement>(null)
+function ReviewBoxes({
+  draft,
+  set,
+  focalRsus,
+  grants,
+  checks,
+}: {
+  draft: ReviewDraft
+  set: SetField
+  /** Edit only: the stored review's focal RSUs. A new review sums its grant rows instead. */
+  focalRsus: boolean
+  grants?: ReactNode
+  checks?: ReactNode
+}) {
   const unitsName = useId()
-  useEscapeCancel(formRef, onCancel, !saving)
-
-  // Opening the form puts the caret in its first box and brings the form into view — the
-  // panel's Edit click mounts it, so mount IS the open. A DOM call, no setState.
-  useEffect(() => {
-    revealEditor(formRef.current, '#comp-review-label')
-  }, [])
-
-  const set = <K extends keyof ReviewDraft>(field: K) => (value: ReviewDraft[K]) =>
-    setDraft((current) => ({ ...current, [field]: value }))
-
-  const submit = () => {
-    if (saving) return
-    const problem = validateReview(draft)
-    if (problem !== null) {
-      setError(problem.message)
-      revealEditor(formRef.current, `#${problem.field}`)
-      return
-    }
-    setError(null)
-    const body = reviewUpdateBody(draft, review)
-    onSavingChange?.(true)
-    void saveState
-      .run(() => updateEvent(review.id, body).then(() => onSaved(review.id)))
-      .finally(() => onSavingChange?.(false))
-  }
-
-  const describedBy = (id: string) => `${id}-hint`
-
   return (
-    <form
-      ref={formRef}
-      className="comp-review-form"
-      aria-labelledby="comp-review-form-title"
-      onChangeCapture={() => {
-        setError(null)
-        saveState.clearError()
-      }}
-      onSubmit={(event) => {
-        event.preventDefault()
-        submit()
-      }}
-    >
-      <h3 id="comp-review-form-title" className="comp-review-form-title">
-        Edit {review.label}
-      </h3>
+    <>
       <fieldset>
         <legend>Statement</legend>
         <Field id="comp-review-label" label="Review name">
@@ -123,6 +104,7 @@ export default function CompReviewForm(props: EditProps) {
             id="comp-review-label"
             className="field-input comp-text"
             placeholder="e.g. FY30 Focal"
+            maxLength={60}
             value={draft.label}
             onChange={(e) => set('label')(e.target.value)}
           />
@@ -146,6 +128,7 @@ export default function CompReviewForm(props: EditProps) {
             id="comp-review-level"
             className="field-input comp-text"
             placeholder="Optional"
+            maxLength={60}
             value={draft.level}
             onChange={(e) => set('level')(e.target.value)}
           />
@@ -199,15 +182,17 @@ export default function CompReviewForm(props: EditProps) {
             onValueChange={set('grant_price')}
           />
         </Field>
-        <Field id="comp-review-refresh-rsus" label="Focal RSUs" hint="The focal grant's RSUs as the statement lists them">
-          <AmountInput
-            id="comp-review-refresh-rsus"
-            kind="shares"
-            aria-describedby={describedBy('comp-review-refresh-rsus')}
-            value={draft.refresh_rsus}
-            onValueChange={set('refresh_rsus')}
-          />
-        </Field>
+        {focalRsus && (
+          <Field id="comp-review-refresh-rsus" label="Focal RSUs" hint="The focal grant's RSUs as the statement lists them">
+            <AmountInput
+              id="comp-review-refresh-rsus"
+              kind="shares"
+              aria-describedby={describedBy('comp-review-refresh-rsus')}
+              value={draft.refresh_rsus}
+              onValueChange={set('refresh_rsus')}
+            />
+          </Field>
+        )}
         <fieldset className="comp-units">
           <legend>Share units</legend>
           <label>
@@ -246,6 +231,7 @@ export default function CompReviewForm(props: EditProps) {
           </Field>
         )}
       </fieldset>
+      {grants}
       <fieldset>
         <legend>Statement totals</legend>
         <Field id="comp-review-annual-pay" label="Annual pay">
@@ -272,6 +258,7 @@ export default function CompReviewForm(props: EditProps) {
           />
         </Field>
       </fieldset>
+      {checks}
       <Field id="comp-review-notes" label="Review notes" wide>
         <input
           id="comp-review-notes"
@@ -280,6 +267,79 @@ export default function CompReviewForm(props: EditProps) {
           onChange={(e) => set('notes')(e.target.value)}
         />
       </Field>
+    </>
+  )
+}
+
+// ── Edit ────────────────────────────────────────────────────────────────────────────────
+
+interface EditProps {
+  mode: 'edit'
+  review: CompEventOut
+  /** After the server accepted the edit; the panel reloads and puts the caret back on the row. */
+  onSaved: (reviewId: number) => void | Promise<void>
+  /** Escape or Cancel: the edit is dropped. */
+  onCancel: () => void
+  /** The panel's row actions stand still while a save is in flight. */
+  onSavingChange?: (saving: boolean) => void
+}
+
+/**
+ * A stored review's own fields — a grant is edited on the RSU grants card, where it is the
+ * vesting truth. It owns its draft: the panel keys it by the review being edited, and a reload
+ * that replaces the feed does not remount it, so a half-typed edit survives a refresh.
+ */
+function EditReviewForm({ review, onSaved, onCancel, onSavingChange }: EditProps) {
+  const [initial] = useState(() => draftFromReview(review))
+  const [draft, setDraft] = useState<ReviewDraft>(initial)
+  const [error, setError] = useState<string | null>(null)
+  const saveState = useSaveState({ dirty: JSON.stringify(draft) !== JSON.stringify(initial) })
+  const saving = saveState.status === 'saving'
+  const formRef = useRef<HTMLFormElement>(null)
+  useEscapeCancel(formRef, onCancel, !saving)
+
+  // Opening the form puts the caret in its first box and brings the form into view — the
+  // panel's Edit click mounts it, so mount IS the open. A DOM call, no setState.
+  useEffect(() => {
+    revealEditor(formRef.current, '#comp-review-label')
+  }, [])
+
+  const set: SetField = (field) => (value) => setDraft((current) => ({ ...current, [field]: value }))
+
+  const submit = () => {
+    if (saving) return
+    const problem = validateReview(draft)
+    if (problem !== null) {
+      setError(problem.message)
+      revealEditor(formRef.current, `#${problem.field}`)
+      return
+    }
+    setError(null)
+    const body = reviewUpdateBody(draft, review)
+    onSavingChange?.(true)
+    void saveState
+      .run(() => updateEvent(review.id, body).then(() => onSaved(review.id)))
+      .finally(() => onSavingChange?.(false))
+  }
+
+  return (
+    <form
+      ref={formRef}
+      className="comp-review-form"
+      aria-labelledby="comp-review-form-title"
+      onChangeCapture={() => {
+        setError(null)
+        saveState.clearError()
+      }}
+      onSubmit={(event) => {
+        event.preventDefault()
+        submit()
+      }}
+    >
+      <h3 id="comp-review-form-title" className="comp-review-form-title">
+        Edit {review.label}
+      </h3>
+      <ReviewBoxes draft={draft} set={set} focalRsus />
       <div className="comp-form-actions">
         <SaveButton type="submit" className="button button-primary" state={saveState}>
           Save review
@@ -292,4 +352,448 @@ export default function CompReviewForm(props: EditProps) {
       </div>
     </form>
   )
+}
+
+// ── Create: the live checks ─────────────────────────────────────────────────────────────
+
+/** How long typing has to pause before the checks run (spec §8.2). */
+export const PREVIEW_DELAY_MS = 400
+
+/** One answer from the preview, tagged with the request it answers — a later keystroke makes it
+ *  stale, and the form shows it only as "the last checks" until the next one lands. */
+type PreviewResult =
+  | { key: string; kind: 'ready'; out: ReviewPreviewOut; body: ReviewIn; rows: number[] }
+  /** The router refused the body (a 422): its own sentence, which blocks the save too. */
+  | { key: string; kind: 'refused'; detail: string }
+  /** No answer at all (offline, a 5xx): said, but never in the user's way — checks are advice. */
+  | { key: string; kind: 'failed'; detail: string }
+
+/**
+ * The live checks: the debounced, last-request-wins preview of what Save would store. `key` is
+ * the request itself, serialized — the body and the rows it came from — so the effect restarts
+ * exactly when what would be sent changes, and never on a re-render that changed nothing.
+ *
+ * Every keystroke aborts the request before it (spec §8.2): the answer that lands is the answer
+ * to what is on screen. previewReview honours the signal at its boundary, and the guard below
+ * repeats it for an answer that settles after its abort.
+ */
+function usePreview(key: string | null): { result: PreviewResult | null; checking: boolean } {
+  const [result, setResult] = useState<PreviewResult | null>(null)
+  useEffect(() => {
+    if (key === null) return
+    const { body, rows } = JSON.parse(key) as { body: ReviewIn; rows: number[] }
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      previewReview(body, controller.signal).then(
+        (out) => {
+          if (!controller.signal.aborted) setResult({ key, kind: 'ready', out, body, rows })
+        },
+        (err: unknown) => {
+          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
+          const detail = errorDetail(err)
+          setResult(err instanceof ApiError && err.status === 422 ? { key, kind: 'refused', detail } : { key, kind: 'failed', detail })
+        },
+      )
+    }, PREVIEW_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [key])
+  return { result, checking: key !== null && result?.key !== key }
+}
+
+/** What would block the save, as a list the Checks box reads out. */
+function Problems({ items }: { items: readonly string[] }) {
+  return (
+    <div className="comp-problems">
+      <p className="comp-problems-title">Save waits until this is fixed:</p>
+      <ul className="comp-detail-list">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** The Checks box's answer: each grant's RSUs against the statement's math, the annual pay, the
+ *  unvested total and its breakdown, and anything that would block the save — in words. */
+function CheckLines({ result }: { result: PreviewResult }) {
+  if (result.kind === 'refused') return <Problems items={[result.detail]} />
+  if (result.kind === 'failed') return <p className="hint">Couldn&apos;t check — {result.detail}</p>
+  const { out, body } = result
+  const split = body.split_factor ?? 1
+  const unvested = out.unvested_check
+  return (
+    <>
+      {out.grants.length > 0 && (
+        <ul className="comp-detail-list comp-check-lines">
+          {out.grants.map((grant, index) => (
+            <li key={index}>
+              {grant.shares_status !== null && <Verdict ok={grant.shares_status === 'match'} />}
+              {previewGrantText(grant, split)}
+              <span className="sub">{previewVestText(grant)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="comp-detail-line">
+        {out.review.annual_pay_status !== null && <Verdict ok={out.review.annual_pay_status === 'match'} />}
+        Annual pay: {annualPayText(out.review.annual_pay, out.review.annual_pay_status, body.stated_annual_pay)}
+      </p>
+      {unvested !== null && (
+        <>
+          <p className="comp-detail-line">
+            {unvested.status !== 'incomplete' && <Verdict ok={unvested.status === 'match'} />}
+            {unvestedCheckText(unvested)}
+          </p>
+          {unvested.by_grant.length > 0 && (
+            <Disclosure summary="By grant">
+              <ul className="comp-detail-list">
+                {unvested.by_grant.map((part) => (
+                  <li key={part.grant_id}>{`${part.label}: ${formatShares(part.unvested_shares)} sh unvested`}</li>
+                ))}
+              </ul>
+            </Disclosure>
+          )}
+        </>
+      )}
+      {out.problems.length > 0 && <Problems items={out.problems} />}
+    </>
+  )
+}
+
+// ── Create: the grant rows ──────────────────────────────────────────────────────────────
+
+const PRESET_OPTIONS = [
+  ...Object.entries(VESTING_PRESETS).map(([id, preset]) => ({ id: id as PresetId, label: preset.label })),
+  { id: 'custom' as const, label: 'Custom' },
+]
+
+/** One grant the statement lists: its name and kind, the RSUs and target value as printed, how
+ *  it vests, its first vest (the server's suggestion until the user types one) and the broker's
+ *  award ID once it exists. Ids carry the row's position — the guide and the caret name boxes
+ *  by them. */
+function GrantRow({
+  row,
+  index,
+  suggestion,
+  onChange,
+  onRemove,
+}: {
+  row: GrantRowDraft
+  index: number
+  /** The preview's suggested first vest for this row, once a check has run. */
+  suggestion: string | null
+  onChange: (patch: Partial<GrantRowDraft>) => void
+  onRemove: (() => void) | null
+}) {
+  const id = (box: string) => `comp-review-grant-${box}-${index}`
+  const suggested = row.first_vest === '' && suggestion !== null
+  const choosePreset = (preset: PresetId) => {
+    // Custom starts from the shape it leaves, in the percents its boxes speak ("6.25").
+    if (preset === 'custom' && row.preset !== 'custom') {
+      const from = VESTING_PRESETS[row.preset]
+      onChange({ preset, cliff: shiftPoint(from.cliff, 2), step: shiftPoint(from.step, 2) })
+    } else {
+      onChange({ preset })
+    }
+  }
+  return (
+    <fieldset className="comp-grant-row">
+      <legend>Grant {index + 1}</legend>
+      <Field id={id('label')} label="Grant name">
+        <input
+          id={id('label')}
+          className="field-input comp-text"
+          maxLength={60}
+          value={row.label}
+          onChange={(e) => onChange({ label: e.target.value })}
+        />
+      </Field>
+      <Field id={id('kind')} label="Kind">
+        <select
+          id={id('kind')}
+          className="field-input comp-text"
+          value={row.kind}
+          onChange={(e) => onChange({ kind: e.target.value as GrantKind })}
+        >
+          {KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {KIND_LABELS[kind]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field id={id('rsus')} label="RSUs">
+        <AmountInput id={id('rsus')} kind="shares" value={row.rsus} onValueChange={(rsus) => onChange({ rsus })} />
+      </Field>
+      <Field id={id('value')} label="Target value">
+        <AmountInput id={id('value')} value={row.target_value} onValueChange={(target_value) => onChange({ target_value })} />
+      </Field>
+      {/* The kind implies no schedule (spec §2.2): a special keeps the shape it has, and its row
+          says where the real one is printed. */}
+      <Field id={id('vesting')} label="Vesting" hint={row.kind === 'special' ? "Check the statement's vesting line" : undefined}>
+        <select
+          id={id('vesting')}
+          className="field-input comp-text"
+          aria-describedby={row.kind === 'special' ? describedBy(id('vesting')) : undefined}
+          value={row.preset}
+          onChange={(e) => choosePreset(e.target.value as PresetId)}
+        >
+          {PRESET_OPTIONS.map((preset) => (
+            <option key={preset.id} value={preset.id}>
+              {preset.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {row.preset === 'custom' && (
+        <>
+          <Field id={id('cliff')} label="Cliff %" hint="The first vest's share">
+            <AmountInput
+              id={id('cliff')}
+              kind="percent"
+              aria-describedby={describedBy(id('cliff'))}
+              value={row.cliff}
+              onValueChange={(cliff) => onChange({ cliff })}
+            />
+          </Field>
+          <Field id={id('step')} label="Step %" hint="Each later quarter's share">
+            <AmountInput
+              id={id('step')}
+              kind="percent"
+              aria-describedby={describedBy(id('step'))}
+              value={row.step}
+              onValueChange={(step) => onChange({ step })}
+            />
+          </Field>
+        </>
+      )}
+      {/* Blank means "take the suggestion": the box shows it, marked, and the body sends null so
+          the server suggests at save from the same inputs. A typed date is the user's and is
+          sent; clearing the box hands the date back to the suggestion. */}
+      <Field id={id('first-vest')} label="First vest" hint={suggested ? '(suggested)' : undefined}>
+        <input
+          id={id('first-vest')}
+          className="field-input"
+          type="date"
+          aria-describedby={suggested ? describedBy(id('first-vest')) : undefined}
+          value={row.first_vest || (suggestion ?? '')}
+          onChange={(e) => onChange({ first_vest: e.target.value })}
+        />
+      </Field>
+      <Field id={id('award')} label="Award ID" hint="Add it when it appears at your broker">
+        <input
+          id={id('award')}
+          className="field-input comp-text"
+          maxLength={40}
+          aria-describedby={describedBy(id('award'))}
+          value={row.award_id}
+          onChange={(e) => onChange({ award_id: e.target.value })}
+        />
+      </Field>
+      {onRemove !== null && (
+        <div className="comp-grant-actions">
+          <button type="button" className="button" aria-label={`Remove grant ${index + 1}`} onClick={onRemove}>
+            Remove
+          </button>
+        </div>
+      )}
+    </fieldset>
+  )
+}
+
+// ── Create ──────────────────────────────────────────────────────────────────────────────
+
+interface CreateProps {
+  mode: 'create'
+  /** The panel's draft. It outlives the form — closing keeps what was typed — so the form
+   *  writes through this rather than owning a copy. */
+  draft: CreateDraft
+  onDraftChange: Dispatch<SetStateAction<CreateDraft>>
+  /** The server stored the review and its grants in one batch — the batch is the Undo. */
+  onCreated: (created: ReviewCreatedOut, batchId: string | null) => void | Promise<void>
+  /** Escape or Cancel: the form closes; the draft stays the panel's. */
+  onCancel: () => void
+  onSavingChange?: (saving: boolean) => void
+}
+
+/**
+ * A new review, recorded from its statement in one step (spec §5.2, §8.2): the review, its grants
+ * and the statement's totals, checked live against the statement's own arithmetic before a single
+ * row is written, then saved as one undoable batch.
+ */
+function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingChange }: CreateProps) {
+  const [error, setError] = useState<string | null>(null)
+  const saveState = useSaveState({ dirty: !isUntouched(draft) })
+  const saving = saveState.status === 'saving'
+  const formRef = useRef<HTMLFormElement>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  useEscapeCancel(formRef, onCancel, !saving)
+
+  useEffect(() => {
+    revealEditor(formRef.current, '#comp-review-label')
+  }, [])
+
+  // Every write goes through the panel's setter as an UPDATER: an AmountInput's blur commit can
+  // land in the same tick as another change, and a spread of this render's `draft` would drop
+  // one of the two.
+  const set: SetField = (field) => (value) =>
+    onDraftChange((current) => ({ ...current, review: { ...current.review, [field]: value } }))
+  const setRow = (key: number) => (patch: Partial<GrantRowDraft>) =>
+    onDraftChange((current) => ({
+      ...current,
+      grants: current.grants.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    }))
+  const addRow = () => {
+    // Flushed, so the new row's first box exists to take the caret.
+    flushSync(() =>
+      onDraftChange((current) => ({
+        ...current,
+        grants: [...current.grants, grantRow(Math.max(...current.grants.map((row) => row.key)) + 1)],
+      })),
+    )
+    revealEditor(formRef.current, `#comp-review-grant-label-${draft.grants.length}`)
+  }
+  const removeRow = (key: number) => {
+    // Flushed too: at the ten-row cap the Add button only renders once a row has gone, and the
+    // caret must land on it rather than fall to <body> with the Remove button that held it.
+    flushSync(() =>
+      onDraftChange((current) => ({ ...current, grants: current.grants.filter((row) => row.key !== key) })),
+    )
+    addRef.current?.focus()
+  }
+  const discard = () => {
+    onDraftChange(EMPTY_CREATE)
+    setError(null)
+    saveState.clearError()
+    revealEditor(formRef.current, '#comp-review-label')
+  }
+
+  const waitsFor = checksWaitFor(draft)
+  const key = waitsFor.length === 0 ? JSON.stringify(createRequest(draft)) : null
+  const { result, checking } = usePreview(key)
+  // Only the answer to what is on screen can block: a stale one is about text already changed,
+  // and the server's own 409 stands behind a save that beats its check.
+  const blocked =
+    result !== null &&
+    result.key === key &&
+    (result.kind === 'refused' || (result.kind === 'ready' && result.out.problems.length > 0))
+  const suggestionFor = (rowKey: number): string | null => {
+    if (result?.kind !== 'ready') return null
+    const index = result.rows.indexOf(rowKey)
+    return index === -1 ? null : (result.out.grants[index]?.suggested_first_vest_date ?? null)
+  }
+
+  const submit = () => {
+    if (saving) return
+    const problem = validateCreate(draft)
+    if (problem !== null) {
+      setError(problem.message)
+      revealEditor(formRef.current, `#${problem.field}`)
+      return
+    }
+    // The Checks box already says why; the quiet Save swallowed the click, this is the belt.
+    if (blocked) return
+    setError(null)
+    const { body } = createRequest(draft)
+    onSavingChange?.(true)
+    void saveState
+      .run(() => createReview(body).then(({ data, batchId }) => onCreated(data, batchId)))
+      .finally(() => onSavingChange?.(false))
+  }
+
+  const grants = (
+    <fieldset className="comp-grants">
+      <legend>Grants</legend>
+      {draft.grants.map((row, index) => (
+        <GrantRow
+          key={row.key}
+          row={row}
+          index={index}
+          suggestion={suggestionFor(row.key)}
+          onChange={setRow(row.key)}
+          onRemove={index === 0 ? null : () => removeRow(row.key)}
+        />
+      ))}
+      {draft.grants.length < MAX_GRANTS && (
+        <div className="comp-grant-actions">
+          <button ref={addRef} type="button" className="button" aria-label="Add grant to this review" onClick={addRow}>
+            Add grant
+          </button>
+        </div>
+      )}
+    </fieldset>
+  )
+
+  // "Checking…" sits outside the announced region: a screen reader hears the checks when they
+  // land, not a status word on every pause in typing.
+  const checks = (
+    <section className="comp-checks-box" aria-labelledby="comp-review-checks-title">
+      <h4 id="comp-review-checks-title" className="comp-detail-title">
+        Checks
+      </h4>
+      {waitsFor.length > 0 ? (
+        <p className="hint">{checksWaitText(waitsFor)}</p>
+      ) : (
+        checking && <p className="hint comp-checking">Checking…</p>
+      )}
+      <div id="comp-review-checks" className="comp-checks" aria-live="polite">
+        {waitsFor.length === 0 && result !== null && <CheckLines result={result} />}
+      </div>
+    </section>
+  )
+
+  return (
+    <form
+      ref={formRef}
+      className="comp-review-form"
+      aria-labelledby="comp-review-form-title"
+      onChangeCapture={() => {
+        setError(null)
+        saveState.clearError()
+      }}
+      onSubmit={(event) => {
+        event.preventDefault()
+        submit()
+      }}
+    >
+      <h3 id="comp-review-form-title" className="comp-review-form-title">
+        Record a comp review
+      </h3>
+      <ReviewBoxes draft={draft.review} set={set} focalRsus={false} grants={grants} checks={checks} />
+      <div className="comp-form-actions">
+        <SaveButton
+          type="submit"
+          className="button button-primary"
+          state={saveState}
+          aria-disabled={blocked ? true : undefined}
+          title={blocked ? 'Fix what the checks list first' : undefined}
+        >
+          Save review
+        </SaveButton>
+        <SaveStatus state={saveState} />
+        <FeedBanner error={error} />
+        <BusyButton type="button" className="button" aria-label="Cancel the new comp review" inert={saving} onClick={onCancel}>
+          Cancel
+        </BusyButton>
+        {!isUntouched(draft) && (
+          <BusyButton type="button" className="button" inert={saving} onClick={discard}>
+            Discard draft
+          </BusyButton>
+        )}
+      </div>
+    </form>
+  )
+}
+
+/**
+ * The comp review form, laid out in a Total Pay statement's own reading order so it copies top to
+ * bottom (2026-12-06 spec §8.2). Create records a new review with its grants and live checks;
+ * edit changes a stored review's own fields.
+ */
+export default function CompReviewForm(props: EditProps | CreateProps) {
+  return props.mode === 'edit' ? <EditReviewForm {...props} /> : <CreateReviewForm {...props} />
 }

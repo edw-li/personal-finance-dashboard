@@ -11,6 +11,7 @@ import type {
   CompEventOut,
   GrantKind,
   ReviewCycle,
+  ReviewGrantPreviewOut,
   RsuCheckOut,
   UnvestedCheckOut,
 } from '../../types/api'
@@ -89,6 +90,30 @@ export function rsuCheckText(check: Pick<RsuCheckOut, 'expected_shares' | 'share
   if (check.status === 'match') return `${expected} RSUs — matches`
   const gap = Math.abs(check.shares - check.expected_shares)
   return `Statement math says ${expected} RSUs; this grant holds ${formatShares(check.shares)} — differs by ${formatShares(gap)}`
+}
+
+/** A grant the statement form is about to save, in the STATEMENT's units: the form is copied
+ *  from the statement, so it answers in the numbers just typed. The preview speaks today's units
+ *  (what Save will store), and today's = statement × split, so the division is exact. Without a
+ *  target value there is no statement math to check, and the line makes no claim. */
+export function previewGrantText(grant: ReviewGrantPreviewOut, split: number): string {
+  if (grant.expected_shares === null || grant.shares_status === null) {
+    return `${grant.label}: ${formatShares(grant.shares / split)} RSUs`
+  }
+  const check = { expected_shares: grant.expected_shares / split, shares: grant.shares / split, status: grant.shares_status }
+  return `${grant.label}: ${rsuCheckText(check)}`
+}
+
+/** Where a previewed grant starts vesting and for how many dates — the term, as the grants card
+ *  counts it. */
+export function previewVestText(grant: ReviewGrantPreviewOut): string {
+  const n = grant.vest_count
+  return `First vest ${formatDate(grant.first_vest_date)} · ${n} ${n === 1 ? 'vest' : 'vests'}`
+}
+
+/** What the live checks still wait for, the boxes named in the form's order. */
+export function checksWaitText(missing: readonly string[]): string {
+  return `Checks start when the ${andList(missing)} ${missing.length === 1 ? 'is' : 'are'} filled.`
 }
 
 /** The review's annual pay (new base + focal grants) against the statement's figure. Whole
