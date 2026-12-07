@@ -897,6 +897,29 @@ async def test_schedule_flags_drift_between_a_review_and_its_linked_focal_grants
     assert (await auth_client.get(SCHEDULE)).json()["drift_warnings"] == []
 
 
+async def test_an_unlinked_focal_grant_never_drifts_from_its_year_s_review(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # Drift compares a review with the grants LINKED to it. An unlinked focal grant of the same
+    # year (one entered before grants could link) retires the seed candidate, but it is never
+    # read as that review's grant: 36 shares against a statement listing 40 is not a drift.
+    review = await seed_review(
+        db, 2026, refresh_rsus=Decimal("40.0000"), grant_price=Decimal("190.0000")
+    )
+    grant = await create_grant(
+        auth_client, label="2026 grant", kind="refresh", focal_year=2026, shares=36
+    )
+    body = (await auth_client.get(SCHEDULE)).json()
+    assert (body["seed_candidates"], body["drift_warnings"]) == ([], [])
+
+    # Linked, the same pair is a drift: the silence above was the missing link, not the counts.
+    linked = await auth_client.patch(f"{GRANTS}/{grant['id']}", json={"comp_event_id": review.id})
+    assert linked.status_code == 200, linked.text
+    assert (await auth_client.get(SCHEDULE)).json()["drift_warnings"] == [
+        "2026 focal: its focal grants hold 36 shares; the statement lists 40"
+    ]
+
+
 async def test_a_review_the_writer_would_refuse_is_named_or_skipped_never_a_500(
     auth_client, db, employer_ticker, frozen_schedule_today
 ):
