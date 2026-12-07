@@ -2214,3 +2214,15 @@ describe('EsppPage — rate checks (2026-12-06 spec §7)', () => {
     expect(screen.queryByText(/couldn.t load|could not load/i)).toBeNull()
   })
 })
+
+describe('EsppPage — purchase cost (2026-12-06 spec §11)', () => {
+  it('heads the lots column Purchase cost, with the 1099-B note', async () => {
+    renderPage('/espp?section=lots')
+    const header = await screen.findByRole('columnheader', { name: /^Purchase cost/ })
+    fireEvent.click(within(header).getByRole('button', { name: /^About What the 1099-B reports/ }))
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      "What the 1099-B reports as basis. Your tax basis adds the sale's ordinary income — Form 8949 adjusts it; Form 3922 records the purchase.",
+    )
+    expect(screen.queryByRole('columnheader', { name: 'Cost basis' })).toBeNull()
+  })
+})

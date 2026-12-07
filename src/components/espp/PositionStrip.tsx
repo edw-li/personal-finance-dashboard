@@ -2,6 +2,7 @@ import { GhostTile, SkeletonTileRow } from '../PageSkeleton'
 import StatTile from '../StatTile'
 import type { EsppHeldTotals, EsppLotsResponse, EsppModelerOut } from '../../types/api'
 import { formatCurrency, formatCurrencyWhole, formatPct, formatShares } from '../../utils/format'
+import { PURCHASE_COST_HINT } from '../../utils/espp'
 import '../panels.css'
 import './espp.css'
 
@@ -65,8 +66,8 @@ export default function PositionStrip({
           lotsFailed ? (
             <>
               <StatTile label="Market value" value="—" hint="Your unsold lots at the current quote." />
-              <StatTile label="Cost basis" value="—" hint="What those lots cost you, after the plan discount." />
-              <StatTile label="Unrealized gain" value="—" hint="Market value less cost basis; the percentage is against cost. Realized gains from sold lots are in the lots table's totals row." />
+              <StatTile label="Purchase cost" value="—" hint={PURCHASE_COST_HINT} />
+              <StatTile label="Unrealized gain" value="—" hint="Market value less purchase cost; the percentage is against cost. Realized gains from sold lots are in the lots table's totals row." />
               <StatTile label="Shares held" value="—" hint="Unsold ESPP shares across every lot." />
             </>
           ) : (
@@ -88,19 +89,19 @@ export default function PositionStrip({
               hint="Your unsold lots at the current quote."
             />
             <StatTile
-              label="Cost basis"
+              label="Purchase cost"
               value={formatCurrency(held.cost_basis)}
               // What a held share cost, the server's own average (spec §4.4).
               delta={held.avg_paid === null ? undefined : `avg ${formatCurrency(held.avg_paid)} / sh`}
               tone="neutral"
-              hint="What those lots cost you, after the plan discount."
+              hint={PURCHASE_COST_HINT}
             />
             <StatTile
               label="Unrealized gain"
               value={formatCurrency(held.gain_amount)}
               delta={held.gain_pct === null ? unpricedNote(lots) : formatPct(held.gain_pct)}
               tone={gainTone(held.gain_amount)}
-              hint="Market value less cost basis; the percentage is against cost. Realized gains from sold lots are in the lots table's totals row."
+              hint="Market value less purchase cost; the percentage is against cost. Realized gains from sold lots are in the lots table's totals row."
             />
             <StatTile
               label="Shares held"

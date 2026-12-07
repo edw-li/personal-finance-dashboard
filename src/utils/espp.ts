@@ -41,6 +41,11 @@ export const ESPP_RATE_RANGE = 'ESPP contributions are 1–25% of eligible pay �
 export const ESPP_RATE_ADVISORY =
   'Raise your rate in open enrollment for the next period; outside it you may lower it once per period. A change never moves your subscription price.'
 
+/** "Purchase cost", not "cost basis" (spec §11): the lots table and the position strip show the
+ *  price paid — the 1099-B's basis, which is not the tax basis. */
+export const PURCHASE_COST_HINT =
+  "What the 1099-B reports as basis. Your tax basis adds the sale's ordinary income — Form 8949 adjusts it; Form 3922 records the purchase."
+
 /** A contribution rate on the HUMAN scale ("7" = 7%) inside the plan's range: 0 (not
  *  participating) or 1–25 (spec §7). The caller has already refused anything that is not a number. */
 export function isPlanRate(percent: string): boolean {

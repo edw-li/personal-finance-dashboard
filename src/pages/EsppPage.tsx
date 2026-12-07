@@ -70,6 +70,7 @@ import { addDays } from '../utils/months'
 import { shiftPoint } from '../utils/percent'
 import {
   ESPP_RATE_RANGE,
+  PURCHASE_COST_HINT,
   anniversary,
   differsByMoreThanHalfCent,
   firstQualifyingDay,
@@ -586,7 +587,10 @@ function LotsPanel({
                 <th className="num">Subscription</th>
                 <th className="num">FMV</th>
                 <th className="num">Paid</th>
-                <th className="num">Cost basis</th>
+                <th className="num">
+                  Purchase cost
+                  <InfoHint text={PURCHASE_COST_HINT} />
+                </th>
                 <th className="num">Price</th>
                 <th className="num">Market value</th>
                 <th className="num">Gain</th>

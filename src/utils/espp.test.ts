@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ACME_WATCH } from '../testing/esppPolicyFixtures'
 import {
   ESPP_RATE_RANGE,
+  PURCHASE_COST_HINT,
   anniversary,
   differsByMoreThanHalfCent,
   firstQualifyingDay,
@@ -61,5 +62,13 @@ describe('the reset-watch banner sentence (spec §5)', () => {
       "ACME $92.10 is below your $104.50 subscription price. If the Feb 27, 2032 purchase closes below it, the plan's reset rule may move you to the next offering — check your plan's price-reset page.",
     )
     expect(resetWatchSentence(null, below).startsWith('The quote $92.10 is below')).toBe(true)
+  })
+})
+
+describe('PURCHASE_COST_HINT (spec §11)', () => {
+  it('says what the column is, and what the tax basis adds', () => {
+    expect(PURCHASE_COST_HINT).toBe(
+      "What the 1099-B reports as basis. Your tax basis adds the sale's ordinary income — Form 8949 adjusts it; Form 3922 records the purchase.",
+    )
   })
 })
