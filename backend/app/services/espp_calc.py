@@ -38,6 +38,10 @@ ANNUAL_LIMIT = Decimal("25000.00")
 MAX_SHARES_PER_PURCHASE = 120_000
 # How far past a day the close lookup searches for the first trading day (spec §3).
 CLOSE_SEARCH_DAYS = 10
+# A period buys at its end: its purchase is the last trading day on or before its end,
+# which a weekend or a holiday can put a few days early (stored Aug 31, bought Fri Aug 29;
+# stored Feb 29, bought Fri Feb 27). A lot matches a stored period only within this window.
+PURCHASE_WINDOW_DAYS = 10
 # "Differs by more than half a cent" (spec §3, §4). Closes are stored at 4 dp and lot
 # prices at 5 dp, so a stored price within this of the close IS that close.
 HALF_CENT = Decimal("0.005")
@@ -397,18 +401,20 @@ def plan_year_rows(
     verbatim with no derived filling — a GET never rejects what is stored.
 
     `lots` are the recorded purchases (any year; only `year`'s are read). A stored period
-    of the year whose dates CONTAIN a lot's purchase date (period_start <= purchase date
-    <= period_end) becomes a RECORDED row: the lot's shares, prices and subscription, the
-    period's contributions and its own stored dates. Containment, not equality: a period
-    stored with its calendar end (Aug 31) still takes the purchase made on the last trading
-    day (Aug 29). A period buys once — in chain order, each takes the latest lot inside it
-    that no earlier period took — and a lot is used once. A half with no stored period
-    takes one recorded row per lot bought in it that no stored period took. A half with
-    neither is derived (illustrative) — unless the year has lots and the half's purchase is
-    already behind `today`: nothing was bought then, so there is nothing to model. Callers
-    that pass no lots (the calendar, the pace walk) get exactly the two rows they always
-    got. A lot without a positive subscription price (the 25k limit divides by it; only a
-    direct write or an imported 0 can store one) is left out with a warning, never a 500.
+    of the year whose PURCHASE WINDOW holds a lot's purchase date — inside its dates and at
+    most 10 days before its end — becomes a RECORDED row: the lot's shares, prices and
+    subscription, the period's contributions and its own stored dates. A window, not
+    equality: a period stored with its calendar end (Aug 31) still takes the purchase made
+    on the last trading day (Aug 29). And not the period's whole span: a mistyped start
+    never lets a period take the other half's purchase. A period buys once — in chain
+    order, each takes the latest lot in its window that no earlier period took — and a lot
+    is used once. A half with no stored period takes one recorded row per lot bought in it
+    that no stored period took. A half with neither is derived (illustrative) — unless the
+    year has lots and the half's purchase is already behind `today`: nothing was bought
+    then, so there is nothing to model. Callers that pass no lots (the calendar, the pace
+    walk) get exactly the two rows they always got. A lot without a positive subscription
+    price (the 25k limit divides by it; only a direct write or an imported 0 can store one)
+    is left out with a warning, never a 500.
     """
     warnings: list[str] = []
     of_year = sorted(
@@ -418,17 +424,16 @@ def plan_year_rows(
     year_lots = [lot for lot in of_year if lot.subscription_price > 0]
     year_rows = [row for row in stored_rows if row.period_end.year == year]
 
-    def inside(row: StoredPeriod, lot: RecordedLot) -> bool:
-        return row.period_start <= lot.purchase_date <= row.period_end
+    def buys(row: StoredPeriod, lot: RecordedLot) -> bool:
+        opens = max(row.period_start, row.period_end - timedelta(days=PURCHASE_WINDOW_DAYS))
+        return opens <= lot.purchase_date <= row.period_end
 
-    # Which lot each stored period of the year bought, by period id. The latest lot inside
-    # is the one nearest the period's end — the purchase an exact end date would name.
+    # Which lot each stored period of the year bought, by period id. The latest lot in the
+    # window is the one nearest the period's end — the purchase an exact end date would name.
     claims: dict[int, RecordedLot] = {}
     taken: set[date] = set()
     for row in year_rows:
-        candidates = [
-            lot for lot in year_lots if lot.purchase_date not in taken and inside(row, lot)
-        ]
+        candidates = [lot for lot in year_lots if lot.purchase_date not in taken and buys(row, lot)]
         if candidates:
             claims[row.id] = candidates[-1]
             taken.add(candidates[-1].purchase_date)
@@ -509,9 +514,9 @@ def plan_year_rows(
         )
 
     def unchained(rows: list[RowPlan]) -> list[RowPlan]:
-        # A lot no row took falls inside none of the year's stored periods, or inside one
-        # that bought a later lot: the chain cannot use it, and silently modeling past it
-        # would be a wrong number.
+        # A lot no row took is in no stored period's purchase window, or in one whose period
+        # bought a later lot: the chain cannot use it, and silently modeling past it would
+        # be a wrong number.
         used = {row.recorded.purchase_date for row in rows if row.recorded is not None}
         for lot in of_year:
             if lot.purchase_date in used:
@@ -523,17 +528,17 @@ def plan_year_rows(
                     "subscription price"
                 )
                 continue
-            holder = next((row for row in year_rows if inside(row, lot)), None)
+            holder = next((row for row in year_rows if buys(row, lot)), None)
             if holder is None:
                 warnings.append(
-                    f"the lot purchased {long_day(lot.purchase_date)} falls inside no stored "
-                    f"period of {year}, so the chain leaves it out — set its period's dates "
-                    "to cover the purchase date"
+                    f"the lot purchased {long_day(lot.purchase_date)} is on no period's "
+                    "purchase date, so the chain leaves it out — set its period's end to "
+                    "the purchase date"
                 )
             else:
                 warnings.append(
                     f"the lot purchased {long_day(lot.purchase_date)} is a second purchase "
-                    f"inside {holder.label}, so the chain leaves it out — a period buys once"
+                    f"for {holder.label}, so the chain leaves it out — a period buys once"
                 )
         return rows
 
@@ -565,8 +570,8 @@ def plan_year_rows(
         if stored_half:
             return [planned(stored_half[0])]
         h1_half = end.month <= 6
-        # A lot the other half's stored period took (containment can reach across the
-        # month split) is that period's purchase, never a second row here.
+        # A lot a stored period took is that period's purchase, never a second row here
+        # (a period ending early in July can take a late-June lot across the month split).
         bought = [
             lot
             for lot in year_lots

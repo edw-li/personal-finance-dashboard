@@ -8,6 +8,7 @@ plan discount. Weekdays the tests rely on: 2030-08-30 Fri, 2030-09-03 Tue, 2031-
 2031-12-08 Mon, 2032-02-27 Fri, 2032-03-01 Mon, 2032-08-31 Tue.
 """
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -430,9 +431,8 @@ def test_a_stored_period_ending_on_a_lot_is_recorded_and_keeps_its_contributions
 
 def test_a_stored_period_ending_on_its_calendar_month_end_still_takes_its_lot():
     # Stored with the calendar end, Sun Aug 31, 2031, while the purchase was the last
-    # trading day, Fri Aug 29. The match is containment (period_start <= purchase date <=
-    # period_end), so the lot is still that period's recorded row; equality would have
-    # dropped a real purchase from the chain.
+    # trading day, Fri Aug 29. A period buys in the 10 days up to its end, so the lot is
+    # still that period's recorded row; equality would have dropped a real purchase.
     stored = [stored_period(8, H2_2031, date(2031, 3, 1), date(2031, 8, 31))]
     rows, warnings = calc.plan_year_rows(
         2031, stored, [FIRST], None, None, lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
@@ -449,7 +449,16 @@ def test_a_stored_period_ending_on_its_calendar_month_end_still_takes_its_lot():
     assert (aug.period_start, aug.period_end) == (date(2031, 3, 1), date(2031, 8, 31))
 
 
-def test_a_lot_inside_no_stored_period_is_left_out_with_a_warning():
+def test_a_period_stored_to_feb_29_takes_the_purchase_of_fri_feb_27():
+    # 2032 is a leap year: a period stored with its calendar end, Sun Feb 29, still takes
+    # the purchase made on the last trading day, Fri Feb 27.
+    lot = replace(LOT_FEB, purchase_date=date(2032, 2, 27))
+    stored = [stored_period(9, "Sep 2031–Feb 2032", date(2031, 9, 1), date(2032, 2, 29))]
+    rows, _ = calc.plan_year_rows(2032, stored, [FIRST], None, None, lots=[lot], today=WATCH_TODAY)
+    assert (rows[0].period_id, rows[0].recorded, rows[0].period_end) == (9, lot, date(2032, 2, 29))
+
+
+def test_a_lot_on_no_periods_purchase_date_is_left_out_with_a_warning():
     # The stored period ends Thu Feb 27, 2031; the lot was bought Fri Feb 28.
     stored = [stored_period(7, H1_2031, date(2030, 9, 1), date(2031, 2, 27))]
     rows, warnings = calc.plan_year_rows(
@@ -457,49 +466,58 @@ def test_a_lot_inside_no_stored_period_is_left_out_with_a_warning():
     )
     assert [(r.period_id, r.recorded) for r in rows] == [(7, None)]
     assert warnings == [
-        "the lot purchased Feb 28, 2031 falls inside no stored period of 2031, so the chain "
-        "leaves it out — set its period's dates to cover the purchase date"
+        "the lot purchased Feb 28, 2031 is on no period's purchase date, so the chain leaves "
+        "it out — set its period's end to the purchase date"
     ]
 
 
-def test_a_second_lot_inside_one_stored_period_is_left_out_with_a_warning():
-    # Fri Jan 31 and Fri Feb 28, 2031 both fall inside the stored Sep 2030–Feb 2031 period.
-    # A period buys once: the later lot is its purchase, and the earlier one says so.
-    january = calc.RecordedLot(
-        purchase_date=date(2031, 1, 31),
-        shares=D("10.0000"),
-        subscription_price=D("40.00000"),
-        purchase_fmv=D("45.00000"),
-        purchase_price=D("34.00000"),
-    )
+def test_a_second_lot_in_one_periods_purchase_window_is_left_out_with_a_warning():
+    # Thu Feb 27 and Fri Feb 28, 2031 both fall in the 10 days up to the stored period's
+    # end. A period buys once: the later lot is its purchase, and the earlier one says so.
+    thursday = replace(LOT_FEB, purchase_date=date(2031, 2, 27), shares=D("10.0000"))
     stored = [stored_period(7, H1_2031, date(2030, 9, 1), date(2031, 2, 28))]
     rows, warnings = calc.plan_year_rows(
-        2031, stored, [FIRST], None, None, lots=[LOT_FEB, january], today=WATCH_TODAY
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB, thursday], today=WATCH_TODAY
     )
     assert [(r.period_id, r.recorded) for r in rows] == [(7, LOT_FEB)]
     assert warnings == [
-        "the lot purchased Jan 31, 2031 is a second purchase inside Sep 2030–Feb 2031, so "
-        "the chain leaves it out — a period buys once"
+        "the lot purchased Feb 27, 2031 is a second purchase for Sep 2030–Feb 2031, so the "
+        "chain leaves it out — a period buys once"
     ]
 
 
-def test_a_lot_inside_a_stored_period_never_also_fills_the_other_half():
-    # Mon Jun 2, 2031 is in a first-half month (1–6), but it falls inside the Mar–Aug
-    # period stored from Mar 1 to Aug 31: that period takes the lot, and the empty
-    # Sep–Feb half must not model the same purchase a second time.
-    june = calc.RecordedLot(
-        purchase_date=date(2031, 6, 2),
-        shares=D("10.0000"),
-        subscription_price=D("40.00000"),
-        purchase_fmv=D("45.00000"),
-        purchase_price=D("34.00000"),
-    )
-    stored = [stored_period(8, H2_2031, date(2031, 3, 1), date(2031, 8, 31))]
+def test_a_period_with_a_mistyped_start_never_takes_the_february_purchase():
+    # "Mar–Aug 2031" stored from Sep 1, 2030 by mistake: its dates hold Fri Feb 28, but a
+    # period buys at its end — in the 10 days to Aug 29 — so the February lot stays the
+    # Sep–Feb half's purchase.
+    stored = [stored_period(8, H2_2031, date(2030, 9, 1), date(2031, 8, 29))]
     rows, warnings = calc.plan_year_rows(
-        2031, stored, [FIRST], None, None, lots=[june], today=WATCH_TODAY
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
     )
     assert warnings == []
-    assert [(r.period_id, r.recorded) for r in rows] == [(8, june)]
+    assert [(r.label, r.period_id, r.recorded) for r in rows] == [
+        (H1_2031, None, LOT_FEB),
+        (H2_2031, 8, None),
+    ]
+
+
+def test_overlapping_periods_never_chain_the_august_lot_before_the_february_one():
+    # Two periods stored over August 2031 (anomalous data, passed through verbatim), the
+    # later-ending one typed from Sep 1, 2030. The first takes the Aug 29 lot; the second's
+    # purchase window (Aug 21–31) holds no other, so the Feb 28 lot is never chained after
+    # August: it is left out, and said so.
+    stored = [
+        stored_period(1, H2_2031, date(2031, 3, 1), date(2031, 8, 29)),
+        stored_period(2, "Sep 2030–Aug 2031", date(2030, 9, 1), date(2031, 8, 31)),
+    ]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
+    )
+    assert [(r.period_id, r.recorded) for r in rows] == [(1, LOT_AUG), (2, None)]
+    assert warnings == [
+        "the lot purchased Feb 28, 2031 is on no period's purchase date, so the chain leaves "
+        "it out — set its period's end to the purchase date"
+    ]
 
 
 def test_two_lots_in_one_half_each_get_a_row_named_by_purchase_day():
