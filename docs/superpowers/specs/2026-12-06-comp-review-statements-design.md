@@ -437,6 +437,9 @@ stored date stays verbatim.
     existing_profile_id: int | null,
                                // that person's profile dated the raise day, whatever its
                                // salary; null when there is none (additive field)
+    existing_salary: decimal | null,
+                               // that profile's annual salary, which an update overwrites;
+                               // null exactly when existing_profile_id is (additive field)
     body: { ...ProfileIn }     // the person's profile in force on the raise date (else their
                                // earliest), copied; effective_date and annual_salary
                                // replaced, notes cleared — ready for POST /paycheck/profiles
@@ -543,7 +546,7 @@ stored date stays verbatim.
   | Chip | Action |
   |---|---|
   | **Add paycheck profile** ($X from <date>), or ✓ "Paycheck profile added" when `exists` | POST, then a toast with Undo |
-  | **Update the <date> profile** ($X), instead of Add, when `existing_profile_id` is set and `exists` is false | PATCH `{annual_salary}`, then a toast with Undo |
+  | **Update the <date> profile** ($A → $X, from `existing_salary`), instead of Add, when `existing_profile_id` is set and `exists` is false | PATCH `{annual_salary}`, then a toast with Undo |
   | **Update ESPP eligible pay**, one chip per period: "<label>: $A → $B" | PATCH, then a toast with Undo |
   | **Review <year> tax inputs** | A link to `/taxes?view=inputs&year=<year>` (whatever route form the Taxes page already accepts) |
 

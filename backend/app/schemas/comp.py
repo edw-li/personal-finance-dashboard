@@ -343,6 +343,9 @@ class PaycheckFollowUpOut(BaseModel):
     # Profiles are unique per person and date, so with one there `body` cannot be POSTed (a
     # 409): the UI updates that profile's annual_salary instead (PATCH /paycheck/profiles/{id}).
     existing_profile_id: int | None
+    # That profile's annual salary — what the update overwrites, so the chip can say "$A -> $B".
+    # Null exactly when existing_profile_id is.
+    existing_salary: Decimal | None
     # The person's profile in force on the raise's effective date (else their earliest), copied
     # with the new date and salary: POST /paycheck/profiles takes it verbatim.
     body: ProfileIn
