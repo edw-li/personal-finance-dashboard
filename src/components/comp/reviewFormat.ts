@@ -40,6 +40,13 @@ export function cycleBadge(cycle: ReviewCycle): string | null {
   return cycle === 'accelerated' ? 'Accelerated' : cycle === 'off_cycle' ? 'Off-cycle' : null
 }
 
+/** A grant named in a sentence — "the FY29 new hire grant" — once: a label that already ends in
+ *  the word (the seed chips suggest "<review> grant", spec §3) is not given a second one. */
+export function grantName(label: string): string {
+  const name = label.trim()
+  return /\bgrant$/i.test(name) ? name : `${name} grant`
+}
+
 // The vesting shapes the statements use (spec §2.2): the cliff is the FIRST vest's fraction and
 // the step every later quarter's. The kind no longer implies one — a special grant can vest over
 // two years while the focal beside it vests over four — so the grant carries its own.
@@ -49,6 +56,13 @@ export const VESTING_PRESETS: Record<Exclude<PresetId, 'custom'>, { label: strin
   cliff_1y: { label: '1-year cliff, then quarterly', cliff: '0.25', step: '0.0625' },
   quarterly_2y: { label: '2 years, quarterly', cliff: '0.125', step: '0.125' },
 }
+
+/** The Vesting select's options — the presets in the statements' words, then Custom — shared by
+ *  the statement form's grant rows and the grants card, so the two read alike. */
+export const PRESET_OPTIONS: { id: PresetId; label: string }[] = [
+  ...Object.entries(VESTING_PRESETS).map(([id, preset]) => ({ id: id as PresetId, label: preset.label })),
+  { id: 'custom', label: 'Custom' },
+]
 
 /** The preset a stored cliff/step pair is, else 'custom'. */
 export function presetFor(cliff: string, step: string): PresetId {

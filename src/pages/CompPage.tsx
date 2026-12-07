@@ -116,11 +116,12 @@ export default function CompPage() {
     return loadSchedule()
   }
 
-  // A comp review moves the schedule card even when it moves no grant: the seed chips are built
-  // from reviews with focal RSUs and no linked grant, the drift notes compare a review with its
-  // grants, and recording a review writes its grants too. So a review write reloads both feeds;
-  // a grant write (below) reloads only its own — grants never touch the reviews feed.
-  const onEventsChanged = () => {
+  // The two feeds move together on every comp write. A review moves the schedule card even when
+  // it moves no grant: the seed chips are built from reviews with focal RSUs and no linked grant,
+  // the drift notes compare a review with its grants, and recording a review writes its grants
+  // too. A grant moves the reviews table just as surely: a review's equity, annual pay and checks
+  // are computed from the grants linked to it.
+  const onCompChanged = () => {
     return Promise.all([reload(), reloadSchedule()]).then(() => {})
   }
 
@@ -222,7 +223,7 @@ export default function CompPage() {
             {/* The grants come from the OTHER feed (null until it lands): the reviews table reads
                 them for its expansion and its special-grant note, never to draw a row. */}
             {(rows) => (
-              <CompReviewsPanel events={rows} grants={schedule?.grants ?? null} onChanged={onEventsChanged} />
+              <CompReviewsPanel events={rows} grants={schedule?.grants ?? null} onChanged={onCompChanged} />
             )}
           </Feed>
           <Feed
@@ -233,10 +234,13 @@ export default function CompPage() {
           >
             {(s) => (
               <>
+                {/* The reviews come from the OTHER feed (null until it lands): the Review
+                    select names them, and a grant saved to one moves its checks. */}
                 <RsuGrantsPanel
                   grants={s.grants}
                   seedCandidates={s.seed_candidates}
-                  onChanged={reloadSchedule}
+                  events={events}
+                  onChanged={onCompChanged}
                 />
 
               </>

@@ -6,10 +6,12 @@ import {
   CYCLES,
   KIND_LABELS,
   KINDS,
+  PRESET_OPTIONS,
   VESTING_PRESETS,
   annualPayText,
   checksWaitText,
   cycleBadge,
+  grantName,
   presetFor,
   previewGrantText,
   previewVestText,
@@ -37,6 +39,15 @@ describe('vesting presets', () => {
       '2 years, quarterly',
     ])
   })
+
+  it('offers the presets, then Custom, as one select — the statement form and the grants card alike', () => {
+    expect(PRESET_OPTIONS).toEqual([
+      { id: 'quarterly_4y', label: '4 years, quarterly' },
+      { id: 'cliff_1y', label: '1-year cliff, then quarterly' },
+      { id: 'quarterly_2y', label: '2 years, quarterly' },
+      { id: 'custom', label: 'Custom' },
+    ])
+  })
 })
 
 describe('labels', () => {
@@ -56,6 +67,15 @@ describe('labels', () => {
     expect(cycleBadge('standard')).toBeNull()
     expect(cycleBadge('accelerated')).toBe('Accelerated')
     expect(cycleBadge('off_cycle')).toBe('Off-cycle')
+  })
+
+  it('names a grant in a sentence once — a label already ending in "grant" gets no second one', () => {
+    expect(grantName('FY29 new hire')).toBe('FY29 new hire grant')
+    // The seed chips suggest "<review> grant" (spec §3), so a seeded grant's label ends in it.
+    expect(grantName('FY32 Focal grant')).toBe('FY32 Focal grant')
+    expect(grantName('Retention Grant')).toBe('Retention Grant')
+    // Only the WORD: a label that merely ends in those letters is still given the noun.
+    expect(grantName('Immigrant')).toBe('Immigrant grant')
   })
 })
 

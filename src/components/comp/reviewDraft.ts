@@ -14,7 +14,7 @@ import type {
 } from '../../types/api'
 import { canonicalAmount } from '../../utils/amount'
 import { isPlainDecimal, shiftPoint } from '../../utils/percent'
-import { VESTING_PRESETS } from './reviewFormat'
+import { VESTING_PRESETS, presetFor } from './reviewFormat'
 import type { PresetId } from './reviewFormat'
 
 export interface ReviewDraft {
@@ -251,14 +251,39 @@ function fraction(text: string): string | null {
   return isPlainDecimal(text) ? shiftPoint(text, -2) : null
 }
 
-/** A row's cliff and step: the preset's own strings, or the custom boxes converted. */
-function vestingOf(row: GrantRowDraft): { cliff_pct: string; step_pct: string } | null {
+/** The vesting boxes a grant form holds: the statement form's rows and the grants card alike. */
+export type VestingDraft = Pick<GrantRowDraft, 'preset' | 'cliff' | 'step'>
+
+/** A grant's cliff and step: the preset's own strings, or the custom boxes converted; null while
+ *  a custom box is not a plain percent. */
+export function vestingOf(row: VestingDraft): { cliff_pct: string; step_pct: string } | null {
   if (row.preset !== 'custom') {
     const preset = VESTING_PRESETS[row.preset]
     return { cliff_pct: preset.cliff, step_pct: preset.step }
   }
   const [cliff, step] = [fraction(row.cliff), fraction(row.step)]
   return cliff === null || step === null ? null : { cliff_pct: cliff, step_pct: step }
+}
+
+/** The three vesting boxes after the Vesting select moves to `preset` — those three only, so a
+ *  caller can spread the result over a newer copy of its row. Custom starts from the shape it
+ *  leaves, in the percents its boxes speak ("6.25"); a named preset needs no boxes and ignores
+ *  theirs. */
+export function withPreset(current: VestingDraft, preset: PresetId): VestingDraft {
+  if (preset === 'custom' && current.preset !== 'custom') {
+    const from = VESTING_PRESETS[current.preset]
+    return { preset, cliff: shiftPoint(from.cliff, 2), step: shiftPoint(from.step, 2) }
+  }
+  return { preset, cliff: current.cliff, step: current.step }
+}
+
+/** A stored grant's cliff and step as the boxes show them: the preset they are by value, or
+ *  Custom in their own percents ("0.3125" → "31.25"), digit for digit both ways. */
+export function vestingDraftOf(cliff: string, step: string): VestingDraft {
+  const preset = presetFor(cliff, step)
+  return preset === 'custom'
+    ? { preset, cliff: shiftPoint(cliff, 2), step: shiftPoint(step, 2) }
+    : { preset, cliff: '', step: '' }
 }
 
 /** A row as the router takes it, or null while it is blank or only half typed. */

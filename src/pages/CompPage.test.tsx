@@ -139,96 +139,145 @@ const EMPTY_SCHEDULE: VestingScheduleOut = {
   warnings: [],
 }
 
+// Three invented grants: a new-hire grant on the 1-year cliff, vesting in tens, with its award
+// ID copied; a focal grant linked to its review, past its grant date with no award ID yet; and a
+// special its statement grants on a day still ahead. SCHEDULE carries the first two — the third
+// joins only the tests about badges.
 const GRANT_NEW_HIRE: RsuGrantOut = {
   id: 11,
   kind: 'new_hire',
-  label: 'FY24 new hire',
-  focal_year: 2024,
-  shares: 1200,
-  grant_price: '112.0750',
-  first_vest_date: '2024-11-20',
-  // The STORED string, at the column's 4dp — deliberately not the '0.25' the client derives,
-  // so an unchanged kind can be shown to send the stored one back.
+  label: 'FY29 new hire',
+  focal_year: 2028,
+  shares: 800,
+  grant_price: '50.1250',
+  first_vest_date: '2029-03-21',
+  // The STORED strings, at the column's 4dp: an edit reads them as a preset by value
+  // ("1-year cliff, then quarterly"), never by comparing text.
   cliff_pct: '0.2500',
+  step_pct: '0.0625',
   vest_quantum: 10,
   notes: null,
+  grant_date: '2028-03-08',
+  grant_value: null,
+  award_id: 'NH-1001',
+  comp_event_id: null,
   vest_count: 13,
-  vested_shares: 450,
-  unvested_shares: 750,
+  vested_shares: 300,
+  unvested_shares: 500,
+  pending: false,
+  // No target value stated, so the server's shares × price.
+  value_at_grant: '40100.00',
 }
 
-const GRANT_REFRESH: RsuGrantOut = {
+const GRANT_FOCAL: RsuGrantOut = {
   id: 12,
   kind: 'refresh',
-  label: 'FY26 refresh',
-  focal_year: 2026,
-  shares: 480,
-  grant_price: '129.5651',
-  first_vest_date: '2026-09-16',
+  // The seed chips' own shape ("<review> grant"): its sentences must not say "grant grant".
+  label: 'FY31 Focal grant',
+  focal_year: 2030,
+  shares: 320,
+  grant_price: '62.5000',
+  first_vest_date: '2030-06-19',
   cliff_pct: '0.0625',
+  step_pct: '0.0625',
   vest_quantum: 1,
-  notes: 'seeded from focal history',
+  notes: 'from the FY31 statement',
+  grant_date: '2030-03-13',
+  grant_value: '20000.00',
+  award_id: null,
+  comp_event_id: 3,
   vest_count: 16,
+  vested_shares: 40,
+  unvested_shares: 280,
+  pending: false,
+  value_at_grant: '20000.00',
+}
+
+const GRANT_SPECIAL: RsuGrantOut = {
+  id: 13,
+  kind: 'special',
+  label: 'FY32 Special',
+  focal_year: 2031,
+  shares: 80,
+  grant_price: '75.0000',
+  first_vest_date: '2031-06-18',
+  cliff_pct: '0.1250',
+  step_pct: '0.1250',
+  vest_quantum: 1,
+  notes: null,
+  grant_date: '2031-03-12',
+  grant_value: '6000.00',
+  award_id: null,
+  comp_event_id: 4,
+  vest_count: 8,
   vested_shares: 0,
-  unvested_shares: 480,
+  unvested_shares: 80,
+  pending: true,
+  value_at_grant: '6000.00',
 }
 
 const VESTS: VestOut[] = [
-  { vest_date: '2024-11-20', grant_id: 11, label: 'FY24 new hire', shares: 300,
-    fmv: '112.0750', value: '33622.50', is_past: true },
+  { vest_date: '2029-03-21', grant_id: 11, label: 'FY29 new hire', shares: 200,
+    fmv: '48.0000', value: '9600.00', fmv_date: '2029-03-20', is_past: true, moved_from: null },
   // The vest with no bar behind it — the payload's warning below names it.
-  { vest_date: '2025-02-19', grant_id: 11, label: 'FY24 new hire', shares: 75,
-    fmv: null, value: null, is_past: true },
-  { vest_date: '2026-02-18', grant_id: 11, label: 'FY24 new hire', shares: 75,
-    fmv: '176.0000', value: '13200.00', is_past: true },
-  { vest_date: '2026-11-18', grant_id: 11, label: 'FY24 new hire', shares: 75,
-    fmv: null, value: null, is_past: false },
-  { vest_date: '2026-11-18', grant_id: 12, label: 'FY26 refresh', shares: 30,
-    fmv: null, value: null, is_past: false },
+  { vest_date: '2029-06-20', grant_id: 11, label: 'FY29 new hire', shares: 50,
+    fmv: null, value: null, fmv_date: null, is_past: true, moved_from: null },
+  { vest_date: '2030-03-20', grant_id: 11, label: 'FY29 new hire', shares: 50,
+    fmv: '56.0000', value: '2800.00', fmv_date: '2030-03-19', is_past: true, moved_from: null },
+  { vest_date: '2030-09-18', grant_id: 11, label: 'FY29 new hire', shares: 50,
+    fmv: null, value: null, fmv_date: null, is_past: false, moved_from: null },
+  { vest_date: '2030-09-18', grant_id: 12, label: 'FY31 Focal grant', shares: 20,
+    fmv: null, value: null, fmv_date: null, is_past: false, moved_from: null },
 ]
 
-// VESTS grouped by date, the way the server does it: the shared 2026-11-18 day sums both
-// grants' tranches and carries the ESTIMATE at the latest quote (105 x 191.44 = 20101.20).
+// VESTS grouped by date, the way the server does it: the shared 2030-09-18 day sums both
+// grants' tranches and carries the ESTIMATE at the latest quote (70 x 60.00 = 4200.00).
 const VEST_DAYS: VestDayOut[] = [
-  { vest_date: '2024-11-20', is_past: true, tranche_count: 1, shares: 300,
-    fmv: '112.0750', value: '33622.50', value_is_estimate: false },
-  { vest_date: '2025-02-19', is_past: true, tranche_count: 1, shares: 75,
-    fmv: null, value: null, value_is_estimate: false },
-  { vest_date: '2026-02-18', is_past: true, tranche_count: 1, shares: 75,
-    fmv: '176.0000', value: '13200.00', value_is_estimate: false },
-  { vest_date: '2026-11-18', is_past: false, tranche_count: 2, shares: 105,
-    fmv: '191.4400', value: '20101.20', value_is_estimate: true },
+  { vest_date: '2029-03-21', is_past: true, tranche_count: 1, shares: 200,
+    fmv: '48.0000', value: '9600.00', value_is_estimate: false, moved_from: null },
+  { vest_date: '2029-06-20', is_past: true, tranche_count: 1, shares: 50,
+    fmv: null, value: null, value_is_estimate: false, moved_from: null },
+  { vest_date: '2030-03-20', is_past: true, tranche_count: 1, shares: 50,
+    fmv: '56.0000', value: '2800.00', value_is_estimate: false, moved_from: null },
+  { vest_date: '2030-09-18', is_past: false, tranche_count: 2, shares: 70,
+    fmv: '60.0000', value: '4200.00', value_is_estimate: true, moved_from: null },
 ]
 
 const SCHEDULE: VestingScheduleOut = {
-  ticker: 'NVDA',
-  latest_price: '191.4400',
-  quoted_at: '2026-08-20',
-  grants: [GRANT_NEW_HIRE, GRANT_REFRESH],
+  ticker: 'ACME',
+  latest_price: '60.0000',
+  quoted_at: '2030-08-21',
+  grants: [GRANT_NEW_HIRE, GRANT_FOCAL],
   vests: VESTS,
   vest_days: VEST_DAYS,
   tiles: {
-    // 105 shares on the shared day, at 191.44.
-    next_vest: { vest_date: '2026-11-18', shares: 105, est_value: '20101.20' },
-    unvested_shares: 1230,
-    unvested_value: '235471.20',
-    vested_this_year_shares: 75,
-    vested_this_year_income: '13200.00',
+    // 70 shares on the shared day, at 60.00.
+    next_vest: { vest_date: '2030-09-18', shares: 70, est_value: '4200.00' },
+    unvested_shares: 780,
+    unvested_value: '46800.00',
+    vested_this_year_shares: 50,
+    vested_this_year_income: '2800.00',
   },
   seed_candidates: [
     {
-      focal_year: 2026,
-      // refresh_rsus at its 4dp scale: the chip has to land 480 in a whole-share box.
-      shares: '480.0000',
-      grant_price: '129.5651',
-      suggested_first_vest_date: '2026-09-16',
-      suggested_label: '2026 focal',
+      // The FY30 review states focal RSUs and a conversion price, and no grant links to it.
+      comp_event_id: 1,
+      review_label: 'FY30 Focal',
+      focal_year: 2029,
+      label: 'FY30 Focal grant',
+      kind: 'refresh',
+      // A pre-split statement, already in today's units: its RSUs × the split at 4dp (the chip
+      // has to land 3600 in a whole-share box), its price ÷ the split, and the split as the
+      // vest rounding.
+      shares: '3600.0000',
+      grant_price: '6.2500',
+      vest_quantum: 10,
+      grant_date: '2029-03-14',
+      first_vest_date: '2029-06-20',
     },
   ],
-  drift_warnings: [
-    '2026: focal history says 610.0524 refresh RSUs but the FY26 refresh grant is 480 shares.',
-  ],
-  warnings: ['no stored close on or before 2025-02-19 — that vest is unpriced.'],
+  drift_warnings: ['FY31 Focal: its focal grants hold 320 shares; the statement lists 400.'],
+  warnings: ['no stored close before 2029-06-20 — that vest is unpriced.'],
 }
 
 // --- helpers --------------------------------------------------------------------------
@@ -260,11 +309,17 @@ const tile = (label: string) =>
 const grantsTable = () =>
   screen.getByText('RSU grants').closest('.card')?.querySelector('table') as HTMLElement
 
+/** One grant's row, found by its Edit action: a grant's label is also the seed chips' and the
+ *  drift note's words on the same card. `name` is the grant as its sentences say it. */
+const grantRow = (name: string) =>
+  screen.getByRole('button', { name: `Edit the ${name}` }).closest('tr') as HTMLElement
+
+/** The four boxes a grant cannot be saved without; every other box keeps its default. */
 function fillNewGrant() {
-  type('Label', 'FY27 new hire')
-  type('Shares', '1200')
-  type('Price at grant', '150.0000')
-  type('First vest', '2027-02-17')
+  type('Label', 'FY33 Focal grant')
+  type('Shares', '240')
+  type('Price at grant', '80.0000')
+  type('First vest', '2032-06-16')
 }
 
 vi.mock('../api/lifecycle', () => ({ undoBatch: vi.fn().mockResolvedValue({}) }))
@@ -277,12 +332,18 @@ it('focuses a newly created grant after its schedule reloads', async () => {
   await screen.findByLabelText('Label')
   fillNewGrant()
   fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
-  const edit = await screen.findByRole('button', { name: 'Edit the FY24 new hire grant' })
+  const edit = await screen.findByRole('button', { name: 'Edit the FY29 new hire grant' })
   await waitFor(() => expect(document.activeElement).toBe(edit))
   expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
 })
 
-it.each([['Shares', '1.5'], ['Price at grant', '0'], ['Grant focal year', '1800'], ['Vest rounding', '0']])(
+it.each([
+  ['Shares', '1.5'],
+  ['Price at grant', '0'],
+  ['Target value', '-5'],
+  ['Grant focal year', '1800'],
+  ['Vest rounding', '0'],
+])(
   'focuses the named invalid grant field: %s', async (label, value) => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByLabelText('Label')
@@ -434,14 +495,14 @@ describe('CompPage — vesting schedule', () => {
 
     // The tile's value is the next vest DATE and its delta the shares and the estimate the
     // server priced them at — none of the three is multiplied out here.
-    expect(within(tile('Next vest')).getByText('Nov 18, 2026')).toBeTruthy()
-    expect(tile('Next vest').querySelector('.stat-delta')?.textContent).toBe('105 sh · $20,101')
-    expect(within(tile('Unvested')).getByText('1,230 sh')).toBeTruthy()
-    expect(within(tile('Unvested')).getByText('$235,471')).toBeTruthy()
-    expect(within(tile('Vested this year')).getByText('75 sh')).toBeTruthy()
-    expect(within(tile('Vested this year')).getByText('$13,200')).toBeTruthy()
+    expect(within(tile('Next vest')).getByText('Sep 18, 2030')).toBeTruthy()
+    expect(tile('Next vest').querySelector('.stat-delta')?.textContent).toBe('70 sh · $4,200')
+    expect(within(tile('Unvested')).getByText('780 sh')).toBeTruthy()
+    expect(within(tile('Unvested')).getByText('$46,800')).toBeTruthy()
+    expect(within(tile('Vested this year')).getByText('50 sh')).toBeTruthy()
+    expect(within(tile('Vested this year')).getByText('$2,800')).toBeTruthy()
     // The quote the future half of the card was priced against, said once.
-    expect(screen.getByText('NVDA · $191.44 · as of Aug 20, 2026')).toBeTruthy()
+    expect(screen.getByText('ACME · $60.00 · as of Aug 21, 2030')).toBeTruthy()
   })
 
   it('leaves a tile’s delta off entirely when the server could not price it', async () => {
@@ -454,7 +515,7 @@ describe('CompPage — vesting schedule', () => {
 
     // The shares still vested; only their value is unknown. An em dash under the count would
     // read as "worth nothing", which is the one thing the null does NOT say.
-    expect(within(tile('Vested this year')).getByText('75 sh')).toBeTruthy()
+    expect(within(tile('Vested this year')).getByText('50 sh')).toBeTruthy()
     expect(within(tile('Vested this year')).queryByText('—')).toBeNull()
   })
 
@@ -482,10 +543,10 @@ describe('CompPage — vesting schedule', () => {
     expect(screen.getByText(TC_CHART_LABEL)).toBeTruthy()
     expect(screen.getByRole('group', { name: 'Export total-comp', hidden: true })).toBeTruthy()
     expect(screen.getByRole('group', { name: 'Export vesting-calendar' })).toBeTruthy()
-    // The strip's unvested half is the SERVER's tile figure verbatim — the same $235,471.20
+    // The strip's unvested half is the SERVER's tile figure verbatim — the same $46,800.00
     // the tile above prints. Re-deriving it from the quote here would disagree with that tile
     // the moment a vest crossed midnight on the server's clock but not the browser's.
-    expect(screen.getByText(/Vested \$[\d,.]+ · Unvested \$235,471\.20 \(est\.\)/)).toBeTruthy()
+    expect(screen.getByText(/Vested \$[\d,.]+ · Unvested \$46,800\.00 \(est\.\)/)).toBeTruthy()
     expect(screen.getByText('Hatched = at today’s quote')).toBeTruthy()
   })
 
@@ -513,9 +574,9 @@ describe('CompPage — vesting schedule', () => {
     // The trajectory is unchanged and still first — the vesting calendar is the second card.
     expect(charts[0].getAttribute('data-categories')).toBe('Mar 2029,Mar 2030,Mar 2031')
     const dates = charts[1].getAttribute('data-categories') ?? ''
-    expect(dates).toContain('Nov 20, 2024')
+    expect(dates).toContain('Mar 21, 2029')
     // Five tranches, four distinct days: the last two share one bar.
-    expect(dates).toContain('Nov 18, 2026')
+    expect(dates).toContain('Sep 18, 2030')
     expect(dates.split(/,(?=[A-Z])/)).toHaveLength(4)
   })
 
@@ -523,7 +584,7 @@ describe('CompPage — vesting schedule', () => {
     render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
     await screen.findByText('Vesting schedule')
 
-    // Four day rows for five tranches (the 2026-11-18 day merges two grants), collapsed by
+    // Four day rows for five tranches (the 2030-09-18 day merges two grants), collapsed by
     // default: no per-grant rows until a date is opened.
     expect(document.querySelectorAll('tr.vest-tranche')).toHaveLength(0)
     // One badge, on the first day that has not happened yet.
@@ -531,11 +592,11 @@ describe('CompPage — vesting schedule', () => {
     // Three past day rows recede.
     expect(document.querySelectorAll('tr.vest-past')).toHaveLength(3)
     // The future day carries the SERVER's estimate at the quote, marked as one in both money
-    // cells — 105 x 191.44, computed server-side, never multiplied out here.
+    // cells — 70 x 60.00, computed server-side, never multiplied out here.
     expect(screen.getAllByText('est.')).toHaveLength(2)
-    expect(screen.getByText('$20,101.20')).toBeTruthy()
+    expect(screen.getByText('$4,200.00')).toBeTruthy()
     // A past day's value is its own close x its summed shares, verbatim.
-    expect(screen.getByText('$33,622.50')).toBeTruthy()
+    expect(screen.getByText('$9,600.00')).toBeTruthy()
     // The scroller that keeps a decade of quarters from swallowing the page (2026-08-21).
     expect(document.querySelector('.vest-scroll')).toBeTruthy()
   })
@@ -548,21 +609,21 @@ describe('CompPage — vesting schedule', () => {
 
     // Opening the shared day reveals its per-grant tranches, in the feed's order — and the
     // toggle says so to the keyboard (aria-expanded flips with the rows).
-    const sharedToggle = screen.getByRole('button', { name: 'Toggle the Nov 18, 2026 tranches' })
+    const sharedToggle = screen.getByRole('button', { name: 'Toggle the Sep 18, 2030 tranches' })
     expect(sharedToggle.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(sharedToggle)
     expect(sharedToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(trancheLabels()).toEqual(['FY24 new hire', 'FY26 refresh'])
+    expect(trancheLabels()).toEqual(['FY29 new hire', 'FY31 Focal grant'])
     // A future tranche row shows the quote as an estimate and leaves its value to the day
     // row above (the server computed that one; this one would be client math).
     expect(document.querySelectorAll('tr.vest-tranche')).toHaveLength(2)
 
     // Opening another date FOLDS the first — one expansion at a time, the user's own design.
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Nov 20, 2024 tranches' }))
-    expect(trancheLabels()).toEqual(['FY24 new hire'])
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Mar 21, 2029 tranches' }))
+    expect(trancheLabels()).toEqual(['FY29 new hire'])
 
     // Re-clicking the open date folds it back to the summary rows alone.
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Nov 20, 2024 tranches' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Mar 21, 2029 tranches' }))
     expect(trancheLabels()).toEqual([])
   })
 
@@ -585,13 +646,9 @@ describe('CompPage — vesting schedule', () => {
     await screen.findByText('Vesting schedule')
 
     expect(
-      screen.getByText(
-        '2026: focal history says 610.0524 refresh RSUs but the FY26 refresh grant is 480 shares.',
-      ),
+      screen.getByText('FY31 Focal: its focal grants hold 320 shares; the statement lists 400.'),
     ).toBeTruthy()
-    expect(
-      screen.getByText('no stored close on or before 2025-02-19 — that vest is unpriced.'),
-    ).toBeTruthy()
+    expect(screen.getByText('no stored close before 2029-06-20 — that vest is unpriced.')).toBeTruthy()
   })
 
   it('offers the empty state, and its warnings, when there are no grants', async () => {
@@ -599,7 +656,7 @@ describe('CompPage — vesting schedule', () => {
       ...EMPTY_SCHEDULE,
       // A grant too broken to schedule is dropped from `grants` with a warning naming it —
       // the empty state is exactly where that sentence is the only evidence it exists.
-      warnings: ['FY24 new hire: stored grant cannot be scheduled — cliff_pct out of range'],
+      warnings: ['FY29 new hire: stored grant cannot be scheduled — cliff_pct out of range'],
     })
     render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
 
@@ -607,7 +664,7 @@ describe('CompPage — vesting schedule', () => {
       await screen.findByText('No grants yet — add one in Manage to see the schedule.'),
     ).toBeTruthy()
     expect(
-      screen.getByText('FY24 new hire: stored grant cannot be scheduled — cliff_pct out of range'),
+      screen.getByText('FY29 new hire: stored grant cannot be scheduled — cliff_pct out of range'),
     ).toBeTruthy()
     // No tiles and no calendar with nothing to put in them — the trajectory alone is left.
     // The page-top strip is gated on the same zero grants (2026-08-31 audit): the panel's
@@ -616,18 +673,23 @@ describe('CompPage — vesting schedule', () => {
     expect(screen.queryAllByTestId('echart')).toHaveLength(0)
   })
 
-  it('renders the grants table with the server’s computed split', async () => {
+  it('renders the grants table with the server’s computed split and the statement facts', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const table = within(grantsTable())
-    expect(table.getByText('New hire')).toBeTruthy() // the kind badge
-    expect(table.getByText('Refresh')).toBeTruthy()
-    expect(table.getByText('$112.08')).toBeTruthy() // grant price, 4dp rendered as money
-    expect(table.getByText('450')).toBeTruthy() // vested_shares — the server's, on its day
-    expect(table.getByText('750')).toBeTruthy() // unvested_shares
-    expect(table.getByText('seeded from focal history')).toBeTruthy()
-    // The offer grant's tens wear a marker in the shares cell; the quantum-1 refresh doesn't.
+    expect(table.getByText('$50.13')).toBeTruthy() // grant price, 4dp rendered as money
+    expect(table.getByText('300')).toBeTruthy() // vested_shares — the server's, on its day
+    expect(table.getByText('500')).toBeTruthy() // unvested_shares
+    expect(table.getByText('from the FY31 statement')).toBeTruthy()
+    // Granted: the grant date, then the value at grant — the statement's target value where it
+    // gave one, else shares × price — both the server's.
+    expect(table.getByText('Mar 8, 2028')).toBeTruthy()
+    expect(table.getByText('· $40,100')).toBeTruthy()
+    expect(table.getByText('· $20,000')).toBeTruthy()
+    // The broker's award ID, once copied.
+    expect(table.getByText('NH-1001')).toBeTruthy()
+    // The tens wear a marker in the shares cell; the single-share grant doesn't.
     expect(table.getByText('×10')).toBeTruthy()
     expect(table.queryByText('×1')).toBeNull()
   })
@@ -647,48 +709,152 @@ describe('CompPage — RSU grant writes', () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
   })
 
-  it('prefills the form from a seed chip and saves nothing', async () => {
+  it('names each kind, and badges a pending grant and one whose award ID is still to copy', async () => {
+    vi.mocked(fetchVestingSchedule).mockResolvedValue({
+      ...SCHEDULE,
+      grants: [GRANT_NEW_HIRE, GRANT_FOCAL, GRANT_SPECIAL],
+    })
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add 2026 focal — 480 sh @ $129.57' }))
+    // The statements' words for the three kinds — "refresh" is only the stored value.
+    const table = within(grantsTable())
+    expect(table.getByText('New hire')).toBeTruthy()
+    expect(table.getByText('Focal')).toBeTruthy()
+    expect(table.getByText('Special')).toBeTruthy()
 
-    expect(field('Label').value).toBe('2026 focal')
-    // refresh_rsus arrives as "480.0000" and the column behind the box is whole shares.
-    expect(field('Shares').value).toBe('480')
-    expect(field('Grant focal year').value).toBe('2026')
+    // Granted by its statement on a day still ahead: in the schedule already, at the broker not
+    // yet — so there is no award ID to copy, and no badge asking for one.
+    const special = within(grantRow('FY32 Special grant'))
+    expect(special.getByText('Pending')).toBeTruthy()
+    expect(special.queryByText('Add award ID')).toBeNull()
+
+    // Granted, and still without the broker's award ID: the badge says what to copy, and where from.
+    const focal = within(grantRow('FY31 Focal grant'))
+    expect(focal.getByText('Add award ID').getAttribute('title')).toBe(
+      'Copy the award ID from your broker once the grant appears there',
+    )
+    expect(focal.queryByText('Pending')).toBeNull()
+
+    // Copied already: neither badge.
+    const newHire = within(grantRow('FY29 new hire grant'))
+    expect(newHire.queryByText('Add award ID')).toBeNull()
+    expect(newHire.queryByText('Pending')).toBeNull()
+  })
+
+  it('prefills the form from a seed chip — its review link and vest rounding too — and saves nothing', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add FY30 Focal grant — 3,600 sh @ $6.25' }))
+
+    expect(field('Label').value).toBe('FY30 Focal grant')
+    expect(field('Kind').value).toBe('refresh')
+    // The review the offer came from: the grant saves linked to it, and its checks then read it.
+    expect(field('Review').value).toBe('1')
+    expect(field('Grant focal year').value).toBe('2029')
+    expect(field('Grant date').value).toBe('2029-03-14')
+    // "3600.0000" arrives at 4dp and the column behind the box is whole shares.
+    expect(field('Shares').value).toBe('3600')
     // The chip writes the seed's own 4dp string, and the box is kind="plain" (Numeric(14,4)
-    // — a money echo would show "$129.57" over it), so all four decimals stand.
-    expect(field('Price at grant').value).toBe('129.5651')
-    expect(field('First vest').value).toBe('2026-09-16')
+    // — a money echo would show "$6.25" over it), so all four decimals stand.
+    expect(field('Price at grant').value).toBe('6.2500')
+    expect(field('Vesting').value).toBe('quarterly_4y')
+    expect(field('First vest').value).toBe('2029-06-20')
+    // A pre-split grant vests in whole pre-split shares: the split is its rounding.
+    expect(field('Vest rounding').value).toBe('10')
     // An offer, not a write: the grant it becomes is the vesting truth for years afterwards.
     expect(vi.mocked(createRsuGrant)).not.toHaveBeenCalled()
   })
 
-  it('derives the cliff from the kind on a new grant', async () => {
+  it('sends the full row on create: its own vesting, the statement facts and the review link', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fillNewGrant()
+    type('Review', '3')
+    type('Grant date', '2032-03-10')
+    type('Target value', '19200')
+    type('Award ID', 'AW-2041')
     fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
 
     await waitFor(() => expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1))
     expect(vi.mocked(createRsuGrant).mock.calls[0][0]).toEqual({
-      kind: 'new_hire',
-      label: 'FY27 new hire',
+      // A new grant opens as a focal grant on the statements' common shape.
+      kind: 'refresh',
+      label: 'FY33 Focal grant',
       focal_year: null,
-      shares: 1200,
-      grant_price: '150.0000',
-      first_vest_date: '2027-02-17',
-      // A quarter held back for a year, then 6.25% a quarter — never a box the user fills.
-      cliff_pct: '0.25',
-      // The rounding box defaults to single shares; the offer grant's tens are typed in.
+      shares: 240,
+      grant_price: '80.0000',
+      first_vest_date: '2032-06-16',
+      cliff_pct: '0.0625',
+      step_pct: '0.0625',
+      // The rounding box defaults to single shares; a pre-split grant's split is typed in.
       vest_quantum: 1,
       notes: null,
+      grant_date: '2032-03-10',
+      grant_value: '19200',
+      award_id: 'AW-2041',
+      comp_event_id: 3,
     })
-    // A grant write moves the schedule and nothing else: the focal history is untouched.
+    // A grant write moves the reviews too — a review's equity and its checks are computed from
+    // the grants linked to it — so both feeds reload.
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
+  })
+
+  it('vests a "2 years, quarterly" grant in eighths — the vesting, not the kind, sets the schedule', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fillNewGrant()
+    type('Kind', 'special')
+    type('Vesting', 'quarterly_2y')
+    fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
+
+    await waitFor(() => expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(createRsuGrant).mock.calls[0][0]).toMatchObject({
+      kind: 'special',
+      cliff_pct: '0.125',
+      step_pct: '0.125',
+    })
+  })
+
+  it('reveals the cliff and step boxes only for a custom vesting, starting from the shape it leaves', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fillNewGrant()
+    expect(screen.queryByLabelText('Cliff %')).toBeNull()
+    type('Vesting', 'cliff_1y')
+    type('Vesting', 'custom')
+    // In the percents the boxes speak, from the 1-year cliff it was just on.
+    expect(field('Cliff %').value).toBe('25%')
+    expect(field('Step %').value).toBe('6.25%')
+    type('Cliff %', '31.25')
+    fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
+
+    await waitFor(() => expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1))
+    // Digit for digit: "31.25" is 0.3125, never a float's 0.31250000000000006.
+    expect(vi.mocked(createRsuGrant).mock.calls[0][0]).toMatchObject({
+      cliff_pct: '0.3125',
+      step_pct: '0.0625',
+    })
+  })
+
+  it('fences a custom percent that is not a plain decimal, where no 422 is behind it', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fillNewGrant()
+    type('Vesting', 'custom')
+    // "1e1" is a legal Decimal server-side: it would be stored as ten percent, unasked.
+    type('Step %', '1e1')
+    fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
+
+    expect(await screen.findByText('Cliff and step must be plain percents, like 6.25')).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(field('Step %')))
+    expect(vi.mocked(createRsuGrant)).not.toHaveBeenCalled()
   })
 
   it('puts the caret back on the LABEL after a save, never on the kind select', async () => {
@@ -701,36 +867,29 @@ describe('CompPage — RSU grant writes', () => {
     await waitFor(() => expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1))
     // The first TYPED field, not the first field (spec §5.1 as applied to this form): the
     // form opens on a <select>, and a refocused select is one accidental wheel-scroll from
-    // silently changing a grant's kind — which is its whole vesting schedule.
+    // silently changing a grant's kind.
     await waitFor(() => expect(document.activeElement).toBe(field('Label')))
     expect(field('Label').value).toBe('')
   })
 
-  it('derives the refresh cliff when the kind says refresh', async () => {
+  it('reads a stored grant’s vesting as its preset on edit, sends the FULL row, and keeps it when the kind changes', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
-    fillNewGrant()
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'refresh' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
-
-    await waitFor(() => expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(createRsuGrant).mock.calls[0][0].cliff_pct).toBe('0.0625')
-  })
-
-  it('keeps the STORED cliff on an edit, and re-derives only when the kind flips', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('RSU grants')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY24 new hire grant' }))
-    // The boxes seed from the row, verbatim — the rounding box included (this row is the
-    // real offer grant, vesting in tens).
-    expect(field('Label').value).toBe('FY24 new hire')
-    expect(field('Shares').value).toBe('1200')
-    // kind="plain" over a Numeric(14,4): the stored string stands as it arrived, and
-    // travels on the PATCH below unchanged.
-    expect(field('Price at grant').value).toBe('112.0750')
-    expect(field('First vest').value).toBe('2024-11-20')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    // The boxes seed from the row, verbatim — the rounding box and the statement facts included.
+    expect(field('Label').value).toBe('FY29 new hire')
+    expect(field('Kind').value).toBe('new_hire')
+    expect(field('Shares').value).toBe('800')
+    // kind="plain" over a Numeric(14,4): the stored string stands as it arrived, and travels
+    // on the PATCH below unchanged.
+    expect(field('Price at grant').value).toBe('50.1250')
+    // '0.2500' / '0.0625' is the 1-year cliff by value.
+    expect(field('Vesting').value).toBe('cliff_1y')
+    expect(screen.queryByLabelText('Cliff %')).toBeNull()
+    expect(field('Grant date').value).toBe('2028-03-08')
+    expect(field('Award ID').value).toBe('NH-1001')
+    expect(field('Review').value).toBe('')
     expect(field('Vest rounding').value).toBe('10')
 
     // The query must retry: this button's own text (Add → Save) flips on the same
@@ -739,50 +898,89 @@ describe('CompPage — RSU grant writes', () => {
     fireEvent.submit((await screen.findByRole('button', { name: 'Save grant' })).closest('form')!)
     await waitFor(() => expect(vi.mocked(updateRsuGrant)).toHaveBeenCalledTimes(1))
     expect(vi.mocked(updateRsuGrant).mock.calls[0][0]).toBe(11)
-    // The column's own 4dp string, NOT the '0.25' this client would derive: an old grant may
-    // carry a cliff the current rule would no longer produce, and an untouched kind is not a
-    // licence to rewrite its schedule.
-    expect(vi.mocked(updateRsuGrant).mock.calls[0][1].cliff_pct).toBe('0.2500')
     // The FULL row on PATCH — the router validates the merged grant.
     expect(vi.mocked(updateRsuGrant).mock.calls[0][1]).toEqual({
       kind: 'new_hire',
-      label: 'FY24 new hire',
-      focal_year: 2024,
-      shares: 1200,
-      grant_price: '112.0750',
-      first_vest_date: '2024-11-20',
-      cliff_pct: '0.2500',
+      label: 'FY29 new hire',
+      focal_year: 2028,
+      shares: 800,
+      grant_price: '50.1250',
+      first_vest_date: '2029-03-21',
+      // The preset's own strings — the same Numeric(7,4) values the row holds.
+      cliff_pct: '0.25',
+      step_pct: '0.0625',
       vest_quantum: 10,
       notes: null,
+      grant_date: '2028-03-08',
+      grant_value: null,
+      award_id: 'NH-1001',
+      comp_event_id: null,
     })
 
-    const editAgain = screen.getByRole('button', { name: 'Edit the FY24 new hire grant' })
+    const editAgain = screen.getByRole('button', { name: 'Edit the FY29 new hire grant' })
     await waitFor(() => expect(editAgain.getAttribute('aria-disabled')).not.toBe('true'))
     fireEvent.click(editAgain)
-    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'refresh' } })
+    type('Kind', 'refresh')
     fireEvent.click(await screen.findByRole('button', { name: 'Save grant' }))
     await waitFor(() => expect(vi.mocked(updateRsuGrant)).toHaveBeenCalledTimes(2))
-    // A new-hire cliff on a refresh grant is the wrong schedule outright.
-    expect(vi.mocked(updateRsuGrant).mock.calls[1][1].cliff_pct).toBe('0.0625')
+    // The kind is descriptive: a grant relabelled Focal keeps the schedule it vests on.
+    expect(vi.mocked(updateRsuGrant).mock.calls[1][1]).toMatchObject({
+      kind: 'refresh',
+      cliff_pct: '0.25',
+      step_pct: '0.0625',
+    })
   })
 
-  it('clears the two nullable columns with an explicit null', async () => {
+  it('opens a stored shape no preset names on Custom, in its own percents', async () => {
+    vi.mocked(fetchVestingSchedule).mockResolvedValue({
+      ...SCHEDULE,
+      grants: [GRANT_NEW_HIRE, { ...GRANT_FOCAL, cliff_pct: '0.3125' }],
+    })
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY26 refresh grant' }))
-    expect(field('Grant notes').value).toBe('seeded from focal history')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal grant' }))
+    expect(field('Vesting').value).toBe('custom')
+    expect(field('Cliff %').value).toBe('31.25%')
+    expect(field('Step %').value).toBe('6.25%')
+  })
+
+  it('clears the nullable columns with an explicit null', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal grant' }))
+    expect(field('Grant notes').value).toBe('from the FY31 statement')
+    expect(field('Review').value).toBe('3')
     type('Grant notes', '')
     type('Grant focal year', '')
+    type('Grant date', '')
+    type('Target value', '')
+    type('Review', '')
     fireEvent.click(screen.getByRole('button', { name: 'Save grant' }))
 
     await waitFor(() => expect(vi.mocked(updateRsuGrant)).toHaveBeenCalledTimes(1))
     const body = vi.mocked(updateRsuGrant).mock.calls[0][1]
-    // Present-and-null, never omitted: focal_year and notes are the two nullable columns
-    // here, and an omitted key is a no-op on PATCH.
-    expect(Object.keys(body)).toContain('focal_year')
-    expect(body.focal_year).toBeNull()
-    expect(body.notes).toBeNull()
+    // Present-and-null, never omitted: these are the nullable columns, and an omitted key is a
+    // no-op on PATCH.
+    for (const key of ['focal_year', 'notes', 'grant_date', 'grant_value', 'comp_event_id'] as const) {
+      expect(Object.keys(body)).toContain(key)
+      expect(body[key]).toBeNull()
+    }
+  })
+
+  it('clears a copied award ID with an explicit null', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    type('Award ID', '   ')
+    fireEvent.click(screen.getByRole('button', { name: 'Save grant' }))
+
+    await waitFor(() => expect(vi.mocked(updateRsuGrant)).toHaveBeenCalledTimes(1))
+    const body = vi.mocked(updateRsuGrant).mock.calls[0][1]
+    expect(Object.keys(body)).toContain('award_id')
+    expect(body.award_id).toBeNull()
   })
 
   it('fences a fractional share count before spending a request', async () => {
@@ -790,7 +988,7 @@ describe('CompPage — RSU grant writes', () => {
     await screen.findByText('RSU grants')
 
     fillNewGrant()
-    type('Shares', '480.6')
+    type('Shares', '240.6')
     fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
 
     expect(await screen.findByText('Shares must be a whole number')).toBeTruthy()
@@ -815,7 +1013,7 @@ describe('CompPage — RSU grant writes', () => {
     await screen.findByText('RSU grants')
 
     fillNewGrant()
-    type('Grant focal year', '20268')
+    type('Grant focal year', '20328')
     fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
 
     expect(await screen.findByText('focal_year must be between 1990 and 2100')).toBeTruthy()
@@ -824,18 +1022,18 @@ describe('CompPage — RSU grant writes', () => {
 
   it('renders a 409 verbatim and keeps the typed row', async () => {
     vi.mocked(createRsuGrant).mockRejectedValue(
-      new ApiError("a grant labeled 'FY27 new hire' already exists", 409),
+      new ApiError("award ID 'AW-2041' is already on another grant", 409),
     )
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fillNewGrant()
+    type('Award ID', 'AW-2041')
     fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
 
-    expect(
-      await screen.findByText("a grant labeled 'FY27 new hire' already exists"),
-    ).toBeTruthy()
-    expect(field('Label').value).toBe('FY27 new hire')
+    expect(await screen.findByText("award ID 'AW-2041' is already on another grant")).toBeTruthy()
+    expect(field('Label').value).toBe('FY33 Focal grant')
+    expect(field('Award ID').value).toBe('AW-2041')
     expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(1)
   })
 
@@ -847,10 +1045,10 @@ describe('CompPage — RSU grant writes', () => {
 
     const chip = () =>
       screen.getByRole('button', {
-        name: 'Add 2026 focal — 480 sh @ $129.57',
+        name: 'Add FY30 Focal grant — 3,600 sh @ $6.25',
       }) as HTMLButtonElement
     const edit = () =>
-      screen.getByRole('button', { name: 'Edit the FY24 new hire grant' }) as HTMLButtonElement
+      screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }) as HTMLButtonElement
     expect(chip().disabled).toBe(false)
 
     fillNewGrant()
@@ -874,16 +1072,17 @@ describe('CompPage — RSU grant writes', () => {
       .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_NEW_HIRE] })
       .mockResolvedValueOnce(SCHEDULE)
     render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
-    const remove = await screen.findByRole('button', { name: 'Delete the FY26 refresh grant' })
+    const remove = await screen.findByRole('button', { name: 'Delete the FY31 Focal grant' })
     remove.focus()
     fireEvent.click(remove)
-    await screen.findByText('Deleted the FY26 refresh grant')
-    expect(screen.queryByRole('button', { name: 'Edit the FY26 refresh grant' })).toBeNull()
+    // Said once: the label already ends in "grant".
+    await screen.findByText('Deleted the FY31 Focal grant')
+    expect(screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await screen.findByText('Restored the FY26 refresh grant')
+    await screen.findByText('Restored the FY31 Focal grant')
     expect(undoBatch).toHaveBeenCalledWith('grant-batch')
     expect(createRsuGrant).not.toHaveBeenCalled()
-    const row = screen.getByRole('button', { name: 'Edit the FY26 refresh grant' }).closest('tr')!
+    const row = grantRow('FY31 Focal grant')
     expect(row.getAttribute('data-grant-id')).toBe('12')
     expect(row.contains(document.activeElement)).toBe(true)
     expect(row.hasAttribute('data-flash')).toBe(true)
@@ -907,7 +1106,7 @@ describe('CompPage — shell frame', () => {
     expect(document.querySelector('.page-header')).toBeNull()
     expect(document.querySelector('.page-frame-header h1')?.textContent).toBe('Comp')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY26 refresh grant' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(2))
 
     // The page's ONE banner prints the house sentence, to the word.
@@ -960,7 +1159,7 @@ describe('CompPage — the two feeds are independent', () => {
     await screen.findByText('RSU grants')
 
     type('Label', 'half-typed grant')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY26 refresh grant' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(2))
 
     expect(await screen.findByText(SCHEDULE_STALE)).toBeTruthy()
@@ -968,7 +1167,7 @@ describe('CompPage — the two feeds are independent', () => {
     // The strip is not drawn on Manage any more (2026-09-13 polish spec §12), so the tiles it
     // disclaims are read on the view that shows them — the banner is the frame's, above both.
     fireEvent.click(screen.getByRole('tab', { name: 'Vesting' }))
-    expect(within(tile('Unvested')).getByText('1,230 sh')).toBeTruthy()
+    expect(within(tile('Unvested')).getByText('780 sh')).toBeTruthy()
     // The stale cue leads the page's most prominent figures (2026-08-31 review round):
     // the banner sits ABOVE the hoisted tiles it disclaims, not below the fold.
     expectInDocumentOrder(
@@ -999,7 +1198,7 @@ describe('CompPage — the two feeds are independent', () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY26 refresh grant' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
     await waitFor(() => expect(vi.mocked(fetchVestingSchedule)).toHaveBeenCalledTimes(2))
     // A different panel can refresh the same schedule while the grant reload waits.
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY30 Focal review' }))
@@ -1014,7 +1213,7 @@ describe('CompPage — the two feeds are independent', () => {
     // Asked for by its row action, not by its label: the label is also the seed chip's and
     // the drift note's words on the same card.
     const refreshRow = () =>
-      screen.queryByRole('button', { name: 'Edit the FY26 refresh grant' })
+      screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })
     await waitFor(() => expect(refreshRow()).toBeNull())
 
     await act(async () => {

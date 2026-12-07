@@ -331,7 +331,8 @@
 }
 
 /* Words, not figures: the monospaced right-aligned .field-input is for the numbers. */
-.comp-review-form .comp-text {
+.comp-review-form .comp-text,
+.comp-form .comp-text {
   text-align: left;
   font-family: inherit;
 }

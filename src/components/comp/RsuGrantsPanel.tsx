@@ -9,12 +9,15 @@ import { useState } from 'react'
 import { createRsuGrant, deleteRsuGrant, updateRsuGrant } from '../../api/comp'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
-import type { RsuGrantCreate, RsuGrantOut, SeedCandidateOut } from '../../types/api'
+import type { CompEventOut, GrantKind, RsuGrantCreate, RsuGrantOut, SeedCandidateOut } from '../../types/api'
 import { canonicalAmount, isAmount } from '../../utils/amount'
-import { formatCurrency, formatDate, formatShares } from '../../utils/format'
+import { formatCurrency, formatCurrencyWhole, formatDate, formatShares } from '../../utils/format'
+import { isPlainDecimal } from '../../utils/percent'
 import { FeedBanner } from '../shell/Feed'
-
-type GrantKind = RsuGrantOut['kind']
+import { money, vestingDraftOf, vestingOf, withPreset } from './reviewDraft'
+import type { VestingDraft } from './reviewDraft'
+import { KIND_LABELS, KINDS, PRESET_OPTIONS, grantName, sortReviews } from './reviewFormat'
+import type { PresetId } from './reviewFormat'
 
 // The router's own fences (app/api/comp.py), quoted so a typo is refused here rather than
 // spending a request on a 422 that says the same thing.
@@ -22,63 +25,63 @@ const YEAR_MIN = 1990
 const YEAR_MAX = 2100
 const SHARES_MAX = 100_000_000
 
-/**
- * The cliff each kind vests on — spec §6, and the reason there is no cliff box.
- *
- * A new-hire grant holds 25% back for a year and then runs 6.25% quarterly; a refresh starts
- * at 6.25% on its first vest date. Both are properties of the KIND, not decisions the user
- * makes per grant, and the router only accepts a cliff that leaves a whole number of 6.25%
- * quarters — so a free-text box would be a way to fail, not a way to say anything new.
- */
-const CLIFF_BY_KIND: Record<GrantKind, string> = {
-  new_hire: '0.25',
-  refresh: '0.0625',
-}
-
-const KIND_LABELS: Record<GrantKind, string> = {
-  new_hire: 'New hire',
-  refresh: 'Refresh',
-}
-
-const KINDS: GrantKind[] = ['new_hire', 'refresh']
-
-interface GrantFormState {
+interface GrantFormState extends VestingDraft {
   kind: GrantKind
   label: string
+  /** The linked review's id as the select holds it; '' is None. */
+  comp_event_id: string
   focal_year: string
+  grant_date: string
   shares: string
   grant_price: string
+  grant_value: string
   first_vest_date: string
   vest_quantum: string
+  award_id: string
   notes: string
 }
 
-// A grant has to be one kind or the other, and new-hire is the one a first grant usually is.
-// Vest rounding defaults to single shares — the offer grant's tens (spec §8.2) are typed in.
+// A new grant opens as what most grants are: a focal grant on the statements' common 4-year
+// quarterly shape. Vest rounding defaults to single shares — a pre-split grant's split is typed in
+// (or arrives with a seed chip).
 const EMPTY_GRANT: GrantFormState = {
-  kind: 'new_hire', label: '', focal_year: '', shares: '',
-  grant_price: '', first_vest_date: '', vest_quantum: '1', notes: '',
+  kind: 'refresh', label: '', comp_event_id: '', focal_year: '', grant_date: '', shares: '',
+  grant_price: '', grant_value: '', preset: 'quarterly_4y', cliff: '', step: '',
+  first_vest_date: '', vest_quantum: '1', award_id: '', notes: '',
 }
 
 // The router's fence for the vest-rounding box (app/api/comp.py VEST_QUANTUM_MAX).
 const VEST_QUANTUM_MAX = 1000
 
+const AWARD_ID_HINT = 'Copy the award ID from your broker once the grant appears there'
+
 /**
- * The grants table and the one form that doubles as add-row and row editor (EventsPanel's
- * idiom). It owns its form state, and the page hands it a replaced `grants` array rather than
+ * The grants table and the one form that doubles as add-row and row editor (the house
+ * add-or-edit idiom). It owns its form state, and the page hands it a replaced `grants` array rather than
  * remounting it — so a failed reload cannot destroy a half-typed row.
  *
- * Every box's label names the ENTITY it belongs to wherever the focal-history form on the same
- * page uses the same word ("Grant focal year", "Grant notes", "Price at grant"). Two forms on
- * one page whose labels both read "Notes" are two boxes a screen reader cannot tell apart.
+ * A grant carries its own schedule (2026-12-06 spec §2.2, §8.3): the first vest's share and every
+ * later quarter's, picked as a preset or typed as Custom. Its KIND — New hire, Focal or Special —
+ * says what the grant is and implies none of that: a special can vest over two years beside a
+ * focal grant vesting over four. The rest of the boxes are the statement's facts (the grant date,
+ * the target value), the broker's award ID once the grant reaches the broker, and the review the
+ * grant came from, whose checks it then feeds.
+ *
+ * Labels name the grant wherever this card's words would otherwise be the review form's on the
+ * same page ("Grant focal year", "Grant notes", "Price at grant"). The boxes the statement names
+ * itself keep its words — Grant date, Target value, Vesting, Award ID — as the statement form's
+ * grant rows do; those rows sit in their own "Grant N" groups, which is what tells them apart.
  */
 export default function RsuGrantsPanel({
   grants,
   seedCandidates,
+  events,
   onChanged,
 }: {
   grants: RsuGrantOut[]
   seedCandidates: SeedCandidateOut[]
+  /** The comp reviews the Review select offers — the page's other feed, null until it lands. */
+  events: CompEventOut[] | null
   onChanged: () => void | Promise<void>
 }) {
   const [form, setForm] = useState<GrantFormState>(EMPTY_GRANT)
@@ -99,8 +102,16 @@ export default function RsuGrantsPanel({
   }
   useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
 
-  const set = (field: keyof GrantFormState) => (value: string) =>
+  const set = (field: Exclude<keyof GrantFormState, 'kind' | 'preset'>) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
+
+  // The reviews in the order they took effect — the reviews table's own order. A link the list
+  // cannot name yet (the reviews feed still loading, or failed) keeps an option of its own: a
+  // select whose value matches no option SHOWS its first one, and "None" would be a lie about a
+  // grant that is linked.
+  const reviews = events === null ? [] : sortReviews(events)
+  const unnamedLink =
+    form.comp_event_id !== '' && !reviews.some((review) => String(review.id) === form.comp_event_id)
 
   const startEdit = (grant: RsuGrantOut) => {
     setEditingId(grant.id)
@@ -109,11 +120,19 @@ export default function RsuGrantsPanel({
     const next: GrantFormState = {
       kind: grant.kind,
       label: grant.label,
+      comp_event_id: grant.comp_event_id === null ? '' : String(grant.comp_event_id),
       focal_year: grant.focal_year === null ? '' : String(grant.focal_year),
+      grant_date: grant.grant_date ?? '',
       shares: String(grant.shares),
       grant_price: grant.grant_price,
+      grant_value: grant.grant_value ?? '',
+      // The stored pair read as the preset it is BY VALUE ("0.2500" is the 1-year cliff's
+      // "0.25"), or as Custom in its own percents — so a shape no preset names survives an edit
+      // digit for digit.
+      ...vestingDraftOf(grant.cliff_pct, grant.step_pct),
       first_vest_date: grant.first_vest_date,
       vest_quantum: String(grant.vest_quantum),
+      award_id: grant.award_id ?? '',
       notes: grant.notes ?? '',
     }
     setForm(next)
@@ -123,10 +142,11 @@ export default function RsuGrantsPanel({
   }
 
   /**
-   * Prefill from a seed chip — never a POST. The chip is an offer built out of a focal year's
-   * refresh RSUs, and the user still has to look at it: a grant counts WHOLE shares while
-   * refresh_rsus is a 4dp Numeric, so a fractional count arrives in the box truncated, and
-   * the grant it becomes is the vesting truth for years afterwards.
+   * Prefill from a seed chip — never a POST. The chip is an offer built out of a comp review
+   * whose statement lists focal RSUs and a conversion price with no grant linked to it yet, and
+   * the user still has to look at it: a grant counts WHOLE shares while the statement's RSUs are
+   * a 4dp Numeric, so a fractional count arrives in the box truncated, and the grant it becomes
+   * is the vesting truth for years afterwards.
    */
   const prefill = (seed: SeedCandidateOut) => {
     // Any open edit is dropped first: seeding the boxes while a row is being edited would
@@ -136,18 +156,23 @@ export default function RsuGrantsPanel({
     setEditingId(null)
     setError(null)
     setForm({
-      kind: 'refresh',
-      label: seed.suggested_label,
+      ...EMPTY_GRANT,
+      kind: seed.kind,
+      label: seed.label,
+      // The link is the point: saved, the grant feeds that review's checks and the chip goes.
+      comp_event_id: String(seed.comp_event_id),
       focal_year: String(seed.focal_year),
-      // refresh_rsus is a 4dp Numeric ("480.0000"); the column behind the box is whole
-      // shares, so the integer part is what the box takes. A fractional remainder is not
-      // silently rounded up — the fence below catches a zero.
+      grant_date: seed.grant_date ?? '',
+      // Today's units at 4dp ("3600.0000"); the column behind the box is whole shares, so the
+      // integer part is what the box takes. A fractional remainder is not silently rounded
+      // up — the fence below catches a zero.
       shares: String(parseInt(seed.shares, 10)),
       grant_price: seed.grant_price,
-      first_vest_date: seed.suggested_first_vest_date,
-      // Refresh grants vest in single shares (the broker-verified split, spec §8.2).
-      vest_quantum: '1',
-      notes: '',
+      // The statements' common shape; a grant that vests otherwise is one select away.
+      preset: 'quarterly_4y',
+      first_vest_date: seed.first_vest_date,
+      // The review's split factor: a grant made before a split vests in whole pre-split shares.
+      vest_quantum: String(seed.vest_quantum),
     })
   }
 
@@ -161,6 +186,15 @@ export default function RsuGrantsPanel({
       // (TransactionsPanel's Task 14 review M2 lesson).
       setError('Label, shares, price and the first vest date are required')
       feedback.reveal(!label ? '#grant-label' : !shares ? '#grant-shares' : !price ? '#grant-price' : '#grant-first-vest')
+      return
+    }
+    const yearText = form.focal_year.trim()
+    const year = yearText === '' ? null : Number(yearText)
+    if (year !== null && (!Number.isInteger(year) || year < YEAR_MIN || year > YEAR_MAX)) {
+      // The server's own sentence: a year is a year on both sides, so quoting it keeps one
+      // wording for one rule.
+      setError(`focal_year must be between ${YEAR_MIN} and ${YEAR_MAX}`)
+      feedback.reveal('#grant-focal-year')
       return
     }
     if (!/^\d+$/.test(shares)) {
@@ -200,13 +234,26 @@ export default function RsuGrantsPanel({
       feedback.reveal('#grant-price')
       return
     }
-    const yearText = form.focal_year.trim()
-    const year = yearText === '' ? null : Number(yearText)
-    if (year !== null && (!Number.isInteger(year) || year < YEAR_MIN || year > YEAR_MAX)) {
-      // The server's own sentence: a year is a year on both sides, so quoting it keeps one
-      // wording for one rule.
-      setError(`focal_year must be between ${YEAR_MIN} and ${YEAR_MAX}`)
-      feedback.reveal('#grant-focal-year')
+    // The target value is money (Numeric(14,2), kind="money"), so "=" evaluates exactly as the
+    // box does; the same exponent hole as the price is closed by the same gate.
+    const value = money(form.grant_value)
+    if (value !== null && !isAmount(form.grant_value)) {
+      setError('Target value must be a number')
+      feedback.reveal('#comp-grant-value')
+      return
+    }
+    if (value !== null && Number(value) < 0) {
+      setError('grant_value must be >= 0')
+      feedback.reveal('#comp-grant-value')
+      return
+    }
+    const vesting = vestingOf(form)
+    if (vesting === null) {
+      // percent.ts's hole once more: "1e1" is a legal Decimal, stored as ten percent, unasked.
+      // Whether the cliff and step make a whole number of vests is the server's to answer —
+      // its sentence names the step it was given.
+      setError('Cliff and step must be plain percents, like 6.25')
+      feedback.reveal(isPlainDecimal(form.cliff) ? '#comp-grant-step' : '#comp-grant-cliff')
       return
     }
     const quantumText = form.vest_quantum.trim()
@@ -220,18 +267,14 @@ export default function RsuGrantsPanel({
       feedback.reveal('#grant-vest-quantum')
       return
     }
-    // The row as the SERVER has it, looked up in the current feed. A stored cliff is kept
-    // while the kind is unchanged — the column is Numeric(7,4) and an old grant may carry a
-    // cliff this client would no longer derive — and re-derived the moment the kind flips,
-    // because a new-hire cliff on a refresh grant is the wrong schedule.
-    const stored = grants.find((g) => g.id === editingId)
-    const cliff = stored && stored.kind === form.kind ? stored.cliff_pct : CLIFF_BY_KIND[form.kind]
     setBusy(true)
     setError(null)
     // The FULL row on both verbs (Task 4 review M6's binding): the router validates the
     // MERGED grant, so a delta PATCH would 422 on a stored field this form never touched.
-    // focal_year and notes are the two nullable columns, so a blank box travels as an
-    // explicit null — which on PATCH is what CLEARS them.
+    // Every nullable column — focal_year, notes, grant_date, grant_value, award_id and
+    // comp_event_id — travels as an explicit null when its box is blank, which on PATCH is what
+    // CLEARS it. The cliff and step are the preset's own strings ("0.25" for a stored "0.2500" —
+    // the same Numeric(7,4) value) or the custom percents shifted digit for digit.
     const body: RsuGrantCreate = {
       kind: form.kind,
       label,
@@ -242,9 +285,13 @@ export default function RsuGrantsPanel({
       // column. Expressionless, like the gate above and the box itself.
       grant_price: canonical,
       first_vest_date: form.first_vest_date,
-      cliff_pct: cliff,
+      ...vesting,
       vest_quantum: Number(quantumText),
       notes: form.notes.trim() || null,
+      grant_date: form.grant_date || null,
+      grant_value: value,
+      award_id: form.award_id.trim() || null,
+      comp_event_id: form.comp_event_id === '' ? null : Number(form.comp_event_id),
     }
     const request = editingId !== null ? updateRsuGrant(editingId, body) : createRsuGrant(body)
     void saveState.run(() => request.then((saved) => {
@@ -262,7 +309,7 @@ export default function RsuGrantsPanel({
     if (busy) return
     setBusy(true)
     void deleteWithUndo({
-      name: `the ${grant.label} grant`,
+      name: `the ${grantName(grant.label)}`,
       row: feedback.row(grant.id),
       request: () => deleteRsuGrant(grant.id),
       onDeleted: () => {
@@ -287,25 +334,24 @@ export default function RsuGrantsPanel({
       </h2>
       <p className="drill-hint">
         Parameters, not tranches: the schedule below is recomputed on every read from these
-        fields. The cliff comes with the kind — a new hire holds 25% back for a year and then
-        vests 6.25% a quarter, a refresh vests 6.25% a quarter from its first date — so there
-        is no cliff box to get wrong. Vest rounding is the broker&apos;s per-vest share
-        multiple: 1 for refreshes, 10 for the offer letter (each vest floors to it; the final
-        vest trues up). The focal year is only a tag that lines a grant up with its comp
-        event.
+        fields. Each grant carries its own vesting — the first vest&apos;s share, then every later
+        quarter&apos;s — and its kind only says what it is. Vest rounding is the broker&apos;s
+        per-vest share multiple: 1 for single shares, the split factor for a grant made before a
+        stock split (each vest floors to it; the final vest trues up). A grant linked to a comp
+        review feeds that review&apos;s checks.
       </p>
       {seedCandidates.length > 0 && (
         <>
           <p className="drill-hint">
-            Focal years with refresh RSUs but no grant yet. A chip fills the form in and never
-            saves it: a grant counts whole shares, so a fractional refresh count lands in the
-            box truncated, and the grant it becomes is the vesting truth for the next four
-            years. Check the boxes before saving.
+            Comp reviews whose statement lists focal RSUs and a conversion price, with no grant
+            linked yet. A chip fills the form in and never saves it: a grant counts whole shares,
+            so a fractional count lands in the box truncated, and the grant it becomes is the
+            vesting truth for years. Check the boxes before saving.
           </p>
           <div className="chip-row">
             {seedCandidates.map((seed) => (
               <button
-                key={seed.focal_year}
+                key={seed.comp_event_id}
                 type="button"
                 className="button"
                 // Shut mid-save, like every other button on this panel: a save's echo resets
@@ -314,9 +360,7 @@ export default function RsuGrantsPanel({
                 disabled={busy}
                 onClick={() => prefill(seed)}
               >
-                {`Add ${seed.suggested_label} — ${formatShares(seed.shares)} sh @ ${formatCurrency(
-                  seed.grant_price,
-                )}`}
+                {`Add ${seed.label} — ${formatShares(seed.shares)} sh @ ${formatCurrency(seed.grant_price)}`}
               </button>
             ))}
           </div>
@@ -353,10 +397,27 @@ export default function RsuGrantsPanel({
             // skipped), so the save-success path can hand the caret back to it by id —
             // spec §5.1's focus-return.
             id="grant-label"
-            className="field-input"
+            className="field-input comp-text"
             value={form.label}
             onChange={(e) => set('label')(e.target.value)}
           />
+        </label>
+        <label>
+          Review
+          <select
+            id="comp-grant-review"
+            className="field-input"
+            value={form.comp_event_id}
+            onChange={(e) => set('comp_event_id')(e.target.value)}
+          >
+            <option value="">None</option>
+            {reviews.map((review) => (
+              <option key={review.id} value={String(review.id)}>
+                {review.label}
+              </option>
+            ))}
+            {unnamedLink && <option value={form.comp_event_id}>The linked review</option>}
+          </select>
         </label>
         <label>
           Grant focal year
@@ -366,6 +427,16 @@ export default function RsuGrantsPanel({
             inputMode="numeric"
             value={form.focal_year}
             onChange={(e) => set('focal_year')(e.target.value)}
+          />
+        </label>
+        <label>
+          Grant date
+          <input
+            id="comp-grant-date"
+            className="field-input"
+            type="date"
+            value={form.grant_date}
+            onChange={(e) => set('grant_date')(e.target.value)}
           />
         </label>
         <label>
@@ -380,14 +451,46 @@ export default function RsuGrantsPanel({
         </label>
         <label>
           Price at grant
-          {/* The one figure box on this form: select-all on focus, canonical on blur.
-              kind="plain" by the app-wide scale rule — grant_price is a Numeric(14,4), so a
-              "$112.08" money echo over a stored 112.0750 would be a lie, and plain also
-              refuses the 2dp "=" evaluator this column has no use for. Shares, the focal
-              year and the vest rounding are WHOLE-number boxes and stay plain inputs with
-              their own integer gates. */}
+          {/* Select-all on focus, canonical on blur. kind="plain" by the app-wide scale rule —
+              grant_price is a Numeric(14,4), so a "$50.13" money echo over a stored 50.1250
+              would be a lie, and plain also refuses the 2dp "=" evaluator this column has no
+              use for. Shares, the focal year and the vest rounding are WHOLE-number boxes and
+              stay plain inputs with their own integer gates. */}
           <AmountInput id="grant-price" kind="plain" value={form.grant_price} onValueChange={set('grant_price')} />
         </label>
+        <label>
+          Target value
+          {/* The statement's own dollar figure for the grant (Numeric(14,2)); blank, the server
+              values the grant at shares × price. */}
+          <AmountInput id="comp-grant-value" value={form.grant_value} onValueChange={set('grant_value')} />
+        </label>
+        <label>
+          Vesting
+          <select
+            id="comp-grant-vesting"
+            className="field-input"
+            value={form.preset}
+            onChange={(e) => setForm((f) => ({ ...f, ...withPreset(f, e.target.value as PresetId) }))}
+          >
+            {PRESET_OPTIONS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {form.preset === 'custom' && (
+          <>
+            <label>
+              Cliff %
+              <AmountInput id="comp-grant-cliff" kind="percent" value={form.cliff} onValueChange={set('cliff')} />
+            </label>
+            <label>
+              Step %
+              <AmountInput id="comp-grant-step" kind="percent" value={form.step} onValueChange={set('step')} />
+            </label>
+          </>
+        )}
         <label>
           First vest
           <input
@@ -400,15 +503,26 @@ export default function RsuGrantsPanel({
         </label>
         <label>
           Vest rounding
-          {/* Shares-per-vest rounding (spec §8.2): each vest floors the cumulative
-              entitlement to a multiple of this, and the final vest trues up. 1 for the
-              focal refreshes; the offer letter vests in tens — both broker-verified. */}
+          {/* Shares-per-vest rounding (spec §1): each vest floors the cumulative entitlement to
+              a multiple of this, and the final vest trues up. 1 for single shares; a grant made
+              before a stock split vests in whole pre-split shares — the split factor. */}
           <input
             id="grant-vest-quantum"
             className="field-input"
             inputMode="numeric"
             value={form.vest_quantum}
             onChange={(e) => set('vest_quantum')(e.target.value)}
+          />
+        </label>
+        <label>
+          Award ID
+          <input
+            id="comp-grant-award"
+            className="field-input comp-text"
+            // The column's own width (String(40)); blank is null, and the server trims.
+            maxLength={40}
+            value={form.award_id}
+            onChange={(e) => set('award_id')(e.target.value)}
           />
         </label>
         <label className="span-2">
@@ -430,7 +544,7 @@ export default function RsuGrantsPanel({
               type="button"
               className="button"
               aria-label="Cancel the grant edit"
-               onClick={cancelEdit}
+              onClick={cancelEdit}
               inert={busy}
             >
               Cancel
@@ -448,12 +562,14 @@ export default function RsuGrantsPanel({
                 <th>Label</th>
                 <th>Kind</th>
                 <th className="num">Focal year</th>
+                <th>Granted</th>
                 <th className="num">Shares</th>
                 <th className="num">Price</th>
                 <th>First vest</th>
                 <th className="num">Vests</th>
                 <th className="num">Vested</th>
                 <th className="num">Unvested</th>
+                <th>Award</th>
                 <th>Notes</th>
                 <th />
               </tr>
@@ -461,14 +577,39 @@ export default function RsuGrantsPanel({
             <tbody>
               {grants.map((grant) => (
                 <tr key={grant.id} data-grant-id={grant.id} aria-current={editingId === grant.id ? true : undefined} className={grant.id === editingId ? 'is-editing' : undefined}>
-                  <td>{grant.label}</td>
+                  <td>
+                    {grant.label}
+                    {/* The server's own flag, judged against its day: the statement commits the
+                        grant and the schedule counts it already, but the broker has nothing yet. */}
+                    {grant.pending && (
+                      <span className="badge" title={`The grant date, ${formatDate(grant.grant_date)}, is still ahead`}>
+                        Pending
+                      </span>
+                    )}
+                    {/* Granted, and still without the broker's award ID: the badge names what to
+                        copy, and where from. A pending grant has none to copy yet, and an
+                        undated one cannot say it is granted. */}
+                    {grant.award_id === null && !grant.pending && grant.grant_date !== null && (
+                      <span className="badge" title={AWARD_ID_HINT}>
+                        Add award ID
+                      </span>
+                    )}
+                  </td>
                   <td>
                     <span className="badge">{KIND_LABELS[grant.kind]}</span>
                   </td>
                   <td className="num">{grant.focal_year ?? '—'}</td>
+                  {/* The grant date, then the value at grant — the statement's target value
+                      where it gave one, else shares × price — both the server's. */}
+                  <td>
+                    {formatDate(grant.grant_date)}
+                    {grant.value_at_grant !== null && (
+                      <span className="sub"> · {formatCurrencyWhole(grant.value_at_grant)}</span>
+                    )}
+                  </td>
                   {/* The three counts on the right are the SERVER's, judged against its own
                       day — never re-derived here (global rule 9). A non-unit vest rounding
-                      rides the shares cell rather than owning an eleventh column. */}
+                      rides the shares cell rather than owning a column of its own. */}
                   <td className="num">
                     {formatShares(grant.shares)}
                     {grant.vest_quantum !== 1 && (
@@ -480,6 +621,7 @@ export default function RsuGrantsPanel({
                   <td className="num">{grant.vest_count}</td>
                   <td className="num">{formatShares(grant.vested_shares)}</td>
                   <td className="num">{formatShares(grant.unvested_shares)}</td>
+                  <td>{grant.award_id ?? '—'}</td>
                   {/* The cell ellipsises a long note (CompPage.css), so the full text is the
                       hover title — `undefined`, never null, or React would render a literal
                       title="null" on every unnoted row. */}
@@ -490,7 +632,7 @@ export default function RsuGrantsPanel({
                     <BusyButton
                       type="button"
                       className="button"
-                      aria-label={`Edit the ${grant.label} grant`}
+                      aria-label={`Edit the ${grantName(grant.label)}`}
                       // Same reason as the seed chips above and the Delete beside it: this
                       // fills the form from the row, and a save landing a moment later would
                       // reset it out from under the click.
@@ -502,7 +644,7 @@ export default function RsuGrantsPanel({
                     <BusyButton
                       type="button"
                       className="button"
-                      aria-label={`Delete the ${grant.label} grant`}
+                      aria-label={`Delete the ${grantName(grant.label)}`}
                       disabled={busy}
                       data-delete onClick={() => remove(grant)}
                     >

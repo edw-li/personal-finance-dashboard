@@ -13,13 +13,12 @@ import Disclosure from '../Disclosure'
 import { FeedBanner } from '../shell/Feed'
 import type { CompEventOut, GrantKind, ReviewCreatedOut, ReviewCycle, ReviewIn, ReviewPreviewOut } from '../../types/api'
 import { formatShares } from '../../utils/format'
-import { shiftPoint } from '../../utils/percent'
 import {
   CYCLE_LABELS,
   CYCLES,
   KIND_LABELS,
   KINDS,
-  VESTING_PRESETS,
+  PRESET_OPTIONS,
   annualPayText,
   checksWaitText,
   previewGrantText,
@@ -38,6 +37,7 @@ import {
   reviewUpdateBody,
   validateCreate,
   validateReview,
+  withPreset,
 } from './reviewDraft'
 import type { CreateDraft, GrantRowDraft, ReviewDraft } from './reviewDraft'
 import Verdict from './Verdict'
@@ -466,11 +466,6 @@ function CheckLines({ result }: { result: PreviewResult }) {
 
 // ── Create: the grant rows ──────────────────────────────────────────────────────────────
 
-const PRESET_OPTIONS = [
-  ...Object.entries(VESTING_PRESETS).map(([id, preset]) => ({ id: id as PresetId, label: preset.label })),
-  { id: 'custom' as const, label: 'Custom' },
-]
-
 /** One grant the statement lists: its name and kind, the RSUs and target value as printed, how
  *  it vests, its first vest (the server's suggestion until the user types one) and the broker's
  *  award ID once it exists. Ids carry the row's position — the guide and the caret name boxes
@@ -491,15 +486,6 @@ function GrantRow({
 }) {
   const id = (box: string) => `comp-review-grant-${box}-${index}`
   const suggested = row.first_vest === '' && suggestion !== null
-  const choosePreset = (preset: PresetId) => {
-    // Custom starts from the shape it leaves, in the percents its boxes speak ("6.25").
-    if (preset === 'custom' && row.preset !== 'custom') {
-      const from = VESTING_PRESETS[row.preset]
-      onChange({ preset, cliff: shiftPoint(from.cliff, 2), step: shiftPoint(from.step, 2) })
-    } else {
-      onChange({ preset })
-    }
-  }
   return (
     <fieldset className="comp-grant-row">
       <legend>Grant {index + 1}</legend>
@@ -540,7 +526,7 @@ function GrantRow({
           className="field-input comp-text"
           aria-describedby={row.kind === 'special' ? describedBy(id('vesting')) : undefined}
           value={row.preset}
-          onChange={(e) => choosePreset(e.target.value as PresetId)}
+          onChange={(e) => onChange(withPreset(row, e.target.value as PresetId))}
         >
           {PRESET_OPTIONS.map((preset) => (
             <option key={preset.id} value={preset.id}>

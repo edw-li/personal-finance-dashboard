@@ -11,6 +11,9 @@ import {
   reviewUpdateBody,
   validateCreate,
   validateReview,
+  vestingDraftOf,
+  vestingOf,
+  withPreset,
 } from './reviewDraft'
 import type { CreateDraft, ReviewDraft } from './reviewDraft'
 
@@ -314,5 +317,33 @@ describe('isUntouched — whether there is a draft worth keeping', () => {
   it('keeps anything typed, in the review or in a grant', () => {
     expect(isUntouched({ ...EMPTY_CREATE, review: { ...EMPTY_DRAFT, label: 'F' } })).toBe(false)
     expect(isUntouched({ ...EMPTY_CREATE, grants: [{ ...grantRow(0), award_id: 'A' }] })).toBe(false)
+  })
+})
+
+describe('the vesting boxes — the statement form’s rows and the grants card share them', () => {
+  it('opens Custom on the shape it leaves, in the percents its boxes speak', () => {
+    expect(withPreset({ preset: 'cliff_1y', cliff: '', step: '' }, 'custom')).toEqual({
+      preset: 'custom',
+      cliff: '25',
+      step: '6.25',
+    })
+    // Already custom: the typed percents stay; a named preset needs no boxes and ignores them.
+    expect(withPreset({ preset: 'custom', cliff: '30', step: '10' }, 'custom')).toEqual({
+      preset: 'custom',
+      cliff: '30',
+      step: '10',
+    })
+    expect(vestingOf(withPreset({ preset: 'custom', cliff: '30', step: '10' }, 'quarterly_2y'))).toEqual({
+      cliff_pct: '0.125',
+      step_pct: '0.125',
+    })
+  })
+
+  it('reads a stored cliff and step as their preset, or as Custom in their own percents', () => {
+    expect(vestingDraftOf('0.2500', '0.0625')).toEqual({ preset: 'cliff_1y', cliff: '', step: '' })
+    expect(vestingDraftOf('0.3125', '0.0625')).toEqual({ preset: 'custom', cliff: '31.25', step: '6.25' })
+    // …and back, digit for digit.
+    expect(vestingOf(vestingDraftOf('0.3125', '0.0625'))).toEqual({ cliff_pct: '0.3125', step_pct: '0.0625' })
+    expect(vestingOf({ preset: 'custom', cliff: '1e1', step: '6.25' })).toBeNull()
   })
 })
