@@ -570,9 +570,27 @@ def _grant_out(
 ) -> RsuGrantOut:
     """Vest rows are never stored — every echo recomputes the schedule. `today` is a
     PARAMETER (espp_calc's posture): the route owns the clock, this stays pure; so is the
-    company's vest-date exception map, which the route loads once per request."""
-    events = rsu_vesting.schedule(grant, exceptions)
-    vested = sum(shares for vest_date, shares in events if vest_date <= today)
+    company's vest-date exception map, which the route loads once per request.
+
+    Never raises on a stored row: a hand-edited grant the engine refuses (the writer enforces
+    its preconditions, so nothing else reaches it) still echoes — the list must show it for the
+    user to fix or delete it — with the shares that cannot be computed at zero, the term at zero
+    if even that cannot be, and a warning naming why. /vesting-schedule drops such a grant with
+    the same sentence."""
+    warnings: list[str] = []
+    try:
+        events = rsu_vesting.schedule(grant, exceptions)
+    except (ValueError, OverflowError) as exc:
+        events = None
+        warnings.append(f"{grant.label}: stored grant cannot be scheduled — {exc}")
+    try:
+        # The grant's TERM, not its non-empty tranches: schedule() drops zero-share quarters.
+        count = rsu_vesting.vest_count(grant.cliff_pct, grant.step_pct)
+    except ValueError:
+        count = 0
+    vested = (
+        0 if events is None else sum(shares for vest_date, shares in events if vest_date <= today)
+    )
     return RsuGrantOut(
         id=grant.id,
         kind=grant.kind,
@@ -589,10 +607,11 @@ def _grant_out(
         award_id=grant.award_id,
         comp_event_id=grant.comp_event_id,
         notes=grant.notes,
-        # The grant's TERM, not its non-empty tranches: schedule() drops zero-share quarters.
-        vest_count=rsu_vesting.vest_count(grant.cliff_pct, grant.step_pct),
+        vest_count=count,
         vested_shares=vested,
-        unvested_shares=grant.shares - vested,
+        # Zero, not the whole grant, when the schedule is unknown: `_unvested_shares` (the tile
+        # and net worth's chips) counts nothing for such a grant either.
+        unvested_shares=0 if events is None else grant.shares - vested,
         # Committed by the statement, granted later (spec §3) — it still vests in the schedule.
         pending=grant.grant_date is not None and grant.grant_date > today,
         # The statement's target value when it is stated, else what the shares cost at grant.
@@ -604,6 +623,7 @@ def _grant_out(
             )
             + ZERO
         ),
+        warnings=warnings,
     )
 
 

@@ -321,6 +321,50 @@ async def test_grant_get_never_rejects_a_stored_row_the_writer_would_refuse(auth
     assert (body[0]["vested_shares"], body[0]["unvested_shares"]) == (0, 0)
 
 
+async def test_the_grant_list_degrades_on_a_grant_it_cannot_schedule(auth_client, db, frozen_today):
+    """GETs never reject stored data: a hand-edited grant the engine refuses still LISTS — the
+    page has to show it for the user to fix or delete it — with the shares it cannot compute at
+    zero and a warning naming why (the vesting schedule names it the same way)."""
+    await create_grant(auth_client)
+    common = {
+        "kind": "refresh",
+        "shares": 100,
+        "grant_price": Decimal("45.1200"),
+        "first_vest_date": date(2024, 9, 18),
+    }
+    # A 30% cliff leaves 11.2 quarterly steps; a zero quantum would divide. Neither is writable.
+    db.add(RsuGrant(label="hand-edited cliff", cliff_pct=Decimal("0.3000"), **common))
+    db.add(
+        RsuGrant(label="hand-edited quantum", cliff_pct=Decimal("0.0625"), vest_quantum=0, **common)
+    )
+    await db.commit()
+
+    resp = await auth_client.get(GRANTS)
+    assert resp.status_code == 200, resp.text
+    rows = {row["label"]: row for row in resp.json()}
+    # The healthy grant is untouched: its 175 cliff + the 43 of 2024-12-11 by the frozen day.
+    assert (rows["Offer letter"]["vested_shares"], rows["Offer letter"]["warnings"]) == (218, [])
+    cliff = rows["hand-edited cliff"]
+    # No term either: the cliff itself does not divide into steps.
+    assert (cliff["vest_count"], cliff["vested_shares"], cliff["unvested_shares"]) == (0, 0, 0)
+    assert cliff["warnings"] == [
+        "hand-edited cliff: stored grant cannot be scheduled — "
+        "(1 - cliff_pct) must be a whole number of 6.25% steps"
+    ]
+    quantum = rows["hand-edited quantum"]
+    # The term is still known (it reads only the cliff and the step); the shares are not.
+    assert (quantum["vest_count"], quantum["vested_shares"], quantum["unvested_shares"]) == (
+        16,
+        0,
+        0,
+    )
+    assert quantum["warnings"] == [
+        "hand-edited quantum: stored grant cannot be scheduled — "
+        "vest_quantum must be a positive integer"
+    ]
+    assert quantum["value_at_grant"] == "4512.00"  # what does not need the schedule still reads
+
+
 async def test_rsu_grant_endpoints_require_auth(client):
     assert (await client.get(GRANTS)).status_code == 401
     assert (await client.post(GRANTS, json=grant_payload())).status_code == 401

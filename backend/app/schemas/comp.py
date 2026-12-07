@@ -237,6 +237,9 @@ class RsuGrantOut(BaseModel):
     # grant_value, or else shares x grant_price at 2dp. Never null for a stored grant; typed
     # nullable anyway, for the GET-degrade law.
     value_at_grant: Decimal | None
+    # Empty for every grant the writer produced. A hand-edited row the vest engine refuses still
+    # lists (GETs never reject stored data) with zero computed shares and one sentence here.
+    warnings: list[str] = []
 
 
 # --- company vest-date exceptions (2026-12-06 spec §2.4): a grid day the company moved.
