@@ -173,6 +173,17 @@ class EmployerCloses:
                 return candidate, close
         return None
 
+    def last_close_in(self, opens: date, day: date) -> tuple[date, Decimal] | None:
+        """(date, close) of the last stored close from `opens` to `day`, both inclusive —
+        a purchase window's purchase (rule B) — or None."""
+        candidate = day
+        while candidate >= opens:
+            close = self._by_day.get(candidate)
+            if close is not None:
+                return candidate, close
+            candidate -= timedelta(days=1)
+        return None
+
     def grant_close(self, offering_start: date) -> tuple[date, Decimal] | None:
         """(date, close) of an offering's grant — the first trading day on or after its
         stored start, and that day's close (rule A) — or None when the history cannot tell:
@@ -303,14 +314,26 @@ class StoredPeriod:
     contribution_pct: Decimal
 
 
+def last_weekday_on_or_before(day: date) -> date:
+    """The last Mon–Fri on or before `day`: when a period's stored end is a weekend (its
+    calendar end, Sun Aug 31), the purchase was the Friday before it."""
+    while day.weekday() >= 5:  # 5 = Saturday, 6 = Sunday
+        day -= timedelta(days=1)
+    return day
+
+
 def last_weekday_of(year: int, month: int) -> date:
     """The last Mon–Fri of a month — the documented approximation of "last trading day"
     (spec 2026-08-23 §3.2). No NYSE holiday falls on the last weekday of Feb or Aug, and
     the date is derivation/display only."""
-    day = date(year, month, calendar.monthrange(year, month)[1])
-    while day.weekday() >= 5:  # 5 = Saturday, 6 = Sunday
-        day -= timedelta(days=1)
-    return day
+    return last_weekday_on_or_before(date(year, month, calendar.monthrange(year, month)[1]))
+
+
+def purchase_window(period_start: date, period_end: date) -> tuple[date, date]:
+    """The days a period's purchase can fall on, both inclusive: on or before its end, at
+    most 10 days before it, and never before its start. A weekend or a holiday puts the
+    purchase a few days before a stored calendar end; a mistyped start never widens it."""
+    return max(period_start, period_end - timedelta(days=PURCHASE_WINDOW_DAYS)), period_end
 
 
 @dataclass(frozen=True)
@@ -450,8 +473,8 @@ def plan_year_rows(
     year_rows = [row for row in stored_rows if row.period_end.year == year]
 
     def buys(row: StoredPeriod, lot: RecordedLot) -> bool:
-        opens = max(row.period_start, row.period_end - timedelta(days=PURCHASE_WINDOW_DAYS))
-        return opens <= lot.purchase_date <= row.period_end
+        opens, ends = purchase_window(row.period_start, row.period_end)
+        return opens <= lot.purchase_date <= ends
 
     # Which lot each stored period of the year bought, by period id. The latest lot in the
     # window is the one nearest the period's end — the purchase an exact end date would name.
@@ -848,26 +871,29 @@ def price_row_fmvs(
     fallback_source: str,
 ) -> tuple[list[RowPlan], list[str]]:
     """Each row's own purchase FMV (rule B, spec §6): a recorded lot's FMV (already on the
-    row); else the stored close on a purchase date the history has reached; else
-    `fallback` — the typed FMV (`fallback_source` "override") or the latest quote
-    ("quote"). The knob therefore moves only purchases that have not happened. A purchase
-    date the history has reached but holds no close for (a gap, or a stored period ending
-    on a non-trading day) falls back too, and says so."""
+    row); else, once the history reaches the purchase (the last weekday on or before the
+    row's end), the last stored close in its purchase window — so a period stored with its
+    calendar end, Sun Aug 31, prices at Fri Aug 29's close; else `fallback` — the typed FMV
+    (`fallback_source` "override") or the latest quote ("quote"). The knob therefore moves
+    only purchases that have not happened. A purchase the history has reached but holds no
+    close for in its window (a gap) falls back too, and says so."""
     priced: list[RowPlan] = []
     warnings: list[str] = []
     for row in rows:
         if row.recorded is not None:
             priced.append(row)
             continue
-        reached = closes.newest_day is not None and row.period_end <= closes.newest_day
-        close = closes.close_on(row.period_end) if reached else None
-        if close is not None:
-            priced.append(replace(row, purchase_fmv=close, fmv_source="close"))
+        opens, ends = purchase_window(row.period_start, row.period_end)
+        purchase_day = last_weekday_on_or_before(row.period_end)
+        reached = closes.newest_day is not None and purchase_day <= closes.newest_day
+        found = closes.last_close_in(opens, ends) if reached else None
+        if found is not None:
+            priced.append(replace(row, purchase_fmv=found[1], fmv_source="close"))
             continue
         if reached:
             what = "typed FMV" if fallback_source == "override" else "latest quote"
             warnings.append(
-                f"no stored close on {long_day(row.period_end)} for {row.label}; "
+                f"no stored close from {long_day(opens)} to {long_day(ends)} for {row.label}; "
                 f"its FMV is the {what}"
             )
         priced.append(
@@ -1135,11 +1161,14 @@ def purchase_dates(
     lot_dates: Iterable[date], period_ends: Iterable[date], today: date
 ) -> set[date]:
     """Every purchase the reset watch looks at: the recorded lots, the stored periods'
-    purchase dates and the plan calendar's Feb/Aug purchases for this year and next."""
+    purchase dates and the plan calendar's Feb/Aug purchases for this year and next. A
+    period stored with a weekend end (its calendar end, Sun Aug 31) bought on the Friday
+    before it, so on Sat Aug 30 that purchase is behind, never "the Aug 31 purchase"."""
     calendar_days = {
         last_weekday_of(year, month) for year in (today.year, today.year + 1) for month in (2, 8)
     }
-    return set(lot_dates) | set(period_ends) | calendar_days
+    period_days = {last_weekday_on_or_before(day) for day in period_ends}
+    return set(lot_dates) | period_days | calendar_days
 
 
 def reset_watch(

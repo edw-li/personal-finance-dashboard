@@ -660,16 +660,44 @@ def test_price_row_fmvs_takes_the_close_on_a_reached_purchase_date_else_the_fall
     assert unchanged == recorded  # a lot's FMV is the fact
 
 
-def test_price_row_fmvs_says_when_a_reached_purchase_date_has_no_close():
-    # A stored period ending on Sun Aug 31, 2031: inside the stored history (it reaches Sep
-    # 2), but no close is stored for a Sunday.
+def test_price_row_fmvs_prices_a_calendar_end_at_the_last_close_in_its_purchase_window():
+    # A stored period ending on Sun Aug 31, 2031 bought on Fri Aug 29: no close is stored
+    # for a Sunday, so the purchase is the last close in its window — Aug 29's 38.00.
     stored = [stored_period(8, H2_2031, date(2031, 3, 1), date(2031, 8, 31))]
     rows, _ = calc.plan_year_rows(2031, stored, [FIRST], None, None)
     priced, warnings = calc.price_row_fmvs(rows, WATCH_CLOSES, D("36.00"), "quote")
+    assert warnings == []
+    assert (priced[1].purchase_fmv, priced[1].fmv_source) == (D("38.0000"), "close")
+    # On Sat Aug 30 the history ends at Fri Aug 29's close, and that is the purchase too.
+    through_friday = calc.EmployerCloses(
+        [(date(2031, 2, 28), D("52.3000")), (date(2031, 8, 29), D("38.0000"))]
+    )
+    priced, warnings = calc.price_row_fmvs(rows, through_friday, D("36.00"), "quote")
+    assert (priced[1].purchase_fmv, priced[1].fmv_source, warnings) == (D("38.0000"), "close", [])
+
+
+def test_price_row_fmvs_says_when_a_reached_purchase_has_no_close_in_its_window():
+    # The history reaches past the Aug 29, 2031 purchase (Sep 2) but holds no close from
+    # Aug 19 to Aug 29: a gap, so the row takes the quote and says so.
+    gap = calc.EmployerCloses([(date(2031, 2, 28), D("52.3000")), (date(2031, 9, 2), D("37.5000"))])
+    rows, _ = calc.plan_year_rows(2031, [], [FIRST], None, None)
+    priced, warnings = calc.price_row_fmvs(rows, gap, D("36.00"), "quote")
     assert (priced[1].purchase_fmv, priced[1].fmv_source) == (D("36.00"), "quote")
     assert warnings == [
-        "no stored close on Aug 31, 2031 for Mar–Aug 2031; its FMV is the latest quote"
+        "no stored close from Aug 19, 2031 to Aug 29, 2031 for Mar–Aug 2031; its FMV is the "
+        "latest quote"
     ]
+
+
+def test_the_reset_watch_never_names_a_calendar_end_that_already_bought_as_coming():
+    # Sat Aug 30, 2031: the period stored to Sun Aug 31 bought on Fri Aug 29, yesterday. The
+    # next purchase is Feb 27, 2032, never "the Aug 31 purchase".
+    today = date(2031, 8, 30)
+    purchases = calc.purchase_dates([], [date(2031, 8, 31)], today)
+    assert date(2031, 8, 31) not in purchases
+    assert date(2031, 8, 29) in purchases
+    watch = calc.reset_watch([FIRST], purchases, WATCH_CLOSES, D("36.00"), today)
+    assert watch.below_subscription.purchase_date == date(2032, 2, 27)
 
 
 def test_run_modeler_prices_each_row_at_its_own_fmv():
