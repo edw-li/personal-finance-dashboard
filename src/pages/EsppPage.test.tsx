@@ -28,6 +28,7 @@ import {
   ACME_ROW_AUG_2031,
   ACME_ROW_AUG_2032,
   ACME_ROW_FEB_2031,
+  ACME_ROW_FEB_2032,
   HOLIDAY_OFFERING,
 } from '../testing/esppPolicyFixtures'
 
@@ -1347,6 +1348,25 @@ describe('EsppPage — modeler', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
     await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
     expect(vi.mocked(updatePeriod)).toHaveBeenCalledWith(53, expect.objectContaining({ contribution_pct: '0.25' }))
+  })
+
+  it('lets a stored period outside the range go back whole with its own rate unchanged', async () => {
+    // An import left the stored Sep–Feb period at 30% (invented). Like the server, only a rate
+    // that CHANGES meets the plan's range: a new base saves, the stored rate riding along.
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2032,
+      periods: [{ ...ACME_ROW_FEB_2032, contribution_pct: '0.300000000' }, ACME_ROW_AUG_2032],
+    })
+    renderPage('/espp?section=purchase')
+    const range = 'Sep 2031–Feb 2032: ESPP contributions are 1–25% of eligible pay — or 0 to not participate'
+    const base = await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    fireEvent.change(base, { target: { value: '61000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
+    const [id, body] = vi.mocked(updatePeriod).mock.calls[0]
+    expect(id).toBe(53)
+    expect(Number(body.contribution_pct)).toBe(0.3)
+    expect(screen.queryByText(range)).toBeNull()
   })
 
   it.each(['semi-annual base', 'additional payments', 'contribution percent'])('focuses the invalid period cell: %s', async (fieldName) => {

@@ -68,6 +68,7 @@ import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
 import { addDays } from '../utils/months'
 import { shiftPoint } from '../utils/percent'
+import { compareDecimals } from '../sandbox/decimal'
 import {
   ESPP_RATE_RANGE,
   PURCHASE_COST_HINT,
@@ -1295,8 +1296,11 @@ function ModelerCard({
       }
       // The plan's range (2026-12-06 spec §7), on the box's own scale ("7" = 7%) and in the
       // server's 422 words, so the belt and the backstop say one sentence: 0 sits a period out,
-      // else 1–25. A 0.5 typed for half a percent is refused here, not shifted into 0.005.
-      if (!isPlanRate(pct)) {
+      // else 1–25. A 0.5 typed for half a percent is refused here, not shifted into 0.005. Like
+      // the server, only a rate that CHANGES meets it: a stored period an import left outside
+      // the range goes back whole with a new base, its own rate unchanged.
+      const unchanged = row.id !== null && compareDecimals(pct, shiftPoint(row.contribution_pct, 2)) === 0
+      if (!unchanged && !isPlanRate(pct)) {
         setError(`${row.label}: ${ESPP_RATE_RANGE}`)
         focusPeriodField(row.label, 'pct')
         return

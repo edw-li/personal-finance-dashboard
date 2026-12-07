@@ -883,13 +883,26 @@ describe('PaycheckPage — the profile form', () => {
     expect(screen.queryByText('ESPP contributions are 1–25% of eligible pay — or 0 to not participate')).toBeNull()
   })
 
-  it('holds a CHANGED rate to the range on an edit, and every rate on a new profile', async () => {
+  it('lets a new profile carry the rate in force on its date, as a raise copies it', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
 
-    // A new profile carries the latest row's 0.5% over, and a POST meets the range every time.
+    // The form starts from the latest row, 0.5%: on Jul 1, 2026 that IS the rate in force, so
+    // the new profile changes nothing the range could refuse (the server's rule, lane E2).
     type('Effective date', '2026-07-01')
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(createProfile).mock.calls[0][0].espp_pct).toBe('0.005')
+  })
+
+  it('holds a CHANGED rate to the range on an edit and on a new profile', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByLabelText('Effective date')
+
+    // Dated Jun 1, 2025 the same 0.5% is a change: the profile in force then deducts 15%.
+    type('Effective date', '2025-06-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
     expect(
       await screen.findByText('ESPP contributions are 1–25% of eligible pay — or 0 to not participate'),

@@ -652,12 +652,15 @@ function ProfilesPanel({
       }
       // The ESPP plan's own range (2026-12-06 spec §7), in the server's 422 words: 0, or 1–25 on
       // this box's scale. Blank is a real zero here, and zero is "not participating". With the
-      // server's reach, no further: a new profile meets the range every time, an edit only when its
-      // rate CHANGES — a row stored outside it (an import, a save from before the rule) stays
-      // editable, salary and all, while its rate goes back unchanged.
+      // server's reach, no further: a rate meets the range only when it CHANGES — an edit's from
+      // its own row, a new profile's from the profile in force on its date, which a raise copies
+      // whole. A row stored outside it (an import, a save from before the rule) stays editable,
+      // salary and all, and its rate rides into the next profile unchanged.
       if (field === 'espp_pct') {
         const rate = canonicalAmount(text || '0', { expressions: false })
-        const stored = profiles.find((p) => p.id === editingId)?.espp_pct
+        const stored = editingId !== null
+          ? profiles.find((p) => p.id === editingId)?.espp_pct
+          : latestOf(profiles.filter((p) => p.effective_date <= form.effective_date))?.espp_pct
         const unchanged = stored !== undefined && compareDecimals(shiftPoint(rate, -2), stored) === 0
         if (!unchanged && !isPlanRate(rate)) {
           fail(field, ESPP_RATE_RANGE)
