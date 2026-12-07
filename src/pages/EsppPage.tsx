@@ -73,7 +73,6 @@ import {
   PURCHASE_COST_HINT,
   anniversary,
   differsByMoreThanHalfCent,
-  firstQualifyingDay,
   isPlanRate,
 } from '../utils/espp'
 import '../components/panels.css'
@@ -140,8 +139,8 @@ function LotsPanel({
   onChanged,
 }: {
   data: EsppLotsResponse
-  // The prefill source for a new lot's subscription price and qualifying date; empty
-  // until the offerings feed answers (a prefill nobody has data for simply does not run).
+  // The prefill source for a new lot's subscription price; empty until the offerings feed
+  // answers (a prefill nobody has data for simply does not run).
   offerings: EsppOfferingOut[]
   // The lot the anatomy chart is pointing at (spec §5.6), or null.
   highlightId: number | null
@@ -197,25 +196,19 @@ function LotsPanel({
   }
 
   // Prefill-only, untouched-box guard (spec §6.4): typing a purchase date fills the subscription
-  // price from the covering offering and the qualifying date with the FIRST QUALIFYING DAY
-  // (2026-12-06 spec §2) — the day after the later of offering start + 2y and purchase + 1y.
-  // Both editable; edits never clobbered.
+  // price from the covering offering — editable, and an edit is never clobbered. NEVER the
+  // qualifying date (2026-12-06 spec §2): rule H counts from the offering's first TRADING day,
+  // which only the server knows, and a stored start that was not one makes any client guess the
+  // one-day-early date the server refuses. A new lot sends the box blank and the server derives
+  // the first qualifying day; the lot checks read it back as `derived_qualifying_date`.
   const onPurchaseDateChange = (value: string) => {
     setForm((f) => {
       const next = { ...f, purchase_date: value }
       if (editingId === null && value !== '') {
         const covering = coveringOffering(offerings, value)
-        // No covering offering → NO prefill at all, neither box (spec §6.4). purchase + 1y
-        // on its own is only the §423 LOWER bound: without the offering's start + 2y to
-        // measure it against, seeding it would put an optimistically early qualifying date
-        // in a box the user has every reason to accept as computed for them.
-        if (covering !== null) {
-          if (f.subscription_price === '') {
-            next.subscription_price = covering.subscription_price
-          }
-          if (f.qualifying_date === '') {
-            next.qualifying_date = firstQualifyingDay(value, covering.offering_start)
-          }
+        // No covering offering → no prefill (spec §6.4).
+        if (covering !== null && f.subscription_price === '') {
+          next.subscription_price = covering.subscription_price
         }
       }
       return next

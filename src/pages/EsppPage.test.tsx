@@ -841,7 +841,7 @@ describe('EsppPage — lots', () => {
     expect(field('Notes').value).toBe('half-typed lot')
   })
 
-  it('prefills subscription and the FIRST QUALIFYING DAY on purchase-date entry', async () => {
+  it('prefills the subscription price on purchase-date entry, and never the qualifying date', async () => {
     vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
     vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
     renderPage('/espp?section=lots')
@@ -852,25 +852,24 @@ describe('EsppPage — lots', () => {
 
     // The covering offering's price, verbatim at 5dp (kind="plain", no money echo).
     expect(field('Subscription').value).toBe('104.50000')
-    // Rule H: the day AFTER the later of grant + 2y (2032-09-03) and purchase + 1y (2032-08-29).
-    expect(field('Qualifying date').value).toBe('2032-09-04')
+    // Rule H counts from the offering's first TRADING day, which only the server knows: the box
+    // stays blank, and the server derives the first qualifying day (2026-12-06 spec §2).
+    expect(field('Qualifying date').value).toBe('')
 
     // Prefill, not authority: an edited box is never re-written by a second date change.
     type('Subscription', '50')
     type('Purchase date', '2032-02-27')
     expect(field('Subscription').value).toBe('50')
-    expect(field('Qualifying date').value).toBe('2032-09-04')
+    expect(field('Qualifying date').value).toBe('')
   })
 
-  it('prefills NEITHER box when no offering covers the purchase date', async () => {
+  it('prefills nothing when no offering covers the purchase date', async () => {
     renderPage('/espp?section=lots')
     await screen.findByText('$10,720.49')
     await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(1))
 
-    // Before the earliest enrollment (2023-09-01), so nothing covers it — and spec §6.4 is
-    // "no covering offering → no prefill", for the qualifying date too. purchase + 1y alone
-    // is only the §423 LOWER bound, so filling it here would hand the user an optimistically
-    // early date computed as if it were the answer.
+    // Before the earliest enrollment (2023-09-01), so nothing covers it — spec §6.4: no covering
+    // offering, no prefill.
     type('Purchase date', '2023-01-15')
 
     expect(field('Subscription').value).toBe('')
@@ -1685,7 +1684,8 @@ describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () =>
     await screen.findByText('through Sep 3, 2032')
 
     type('Purchase date', '2031-08-29')
-    type('Qualifying date', '') // clear the prefill: blank means "the server derives it"
+    // Never prefilled: blank is "the server derives it", and nobody had to clear a guess.
+    expect(field('Qualifying date').value).toBe('')
     type('Shares', '40')
     type('FMV', '95.60')
     fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))

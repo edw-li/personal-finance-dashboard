@@ -1,29 +1,21 @@
 // ESPP plan rules the page applies BEFORE the server answers (2026-12-06 ESPP policy spec §2, §5,
-// §7): date prefills, the half-cent guard on suggestion chips, the plan's rate range, and the
-// banner sentence. Prefills and guards only — the server re-derives and re-checks everything it
-// stores, and every displayed figure stays the server's. The Purchase model card's reset line is
-// the server's own (it arrives in the modeler's `warnings`), so nothing here composes one.
+// §7): the offering window's end, the half-cent guard on suggestion chips, the plan's rate range
+// and the banner sentence. Guards only — the server re-derives and re-checks everything it stores,
+// and every displayed figure stays the server's. The Purchase model card's reset line is the
+// server's own (it arrives in the modeler's `warnings`), so nothing here composes one. Nor is the
+// first qualifying day here (rule H): it counts from the offering's first TRADING day, which only
+// the server knows, so a new lot sends its box blank and reads the day back off the lot response.
 import { compareDecimals, subtractDecimals } from '../sandbox/decimal'
 import type { EsppResetBelow } from '../types/api'
 import { formatCurrency, formatDate } from './format'
-import { addDays } from './months'
 
-/** The same month and day `years` later; a Feb 29 lands on Feb 28 in a non-leap year (rule H). */
+/** The same month and day `years` later; a Feb 29 lands on Feb 28 in a non-leap year. */
 export function anniversary(iso: string, years: number): string {
   const [y, m, d] = iso.split('-')
   const year = Number(y) + years
   const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
   const day = m === '02' && d === '29' && !leap ? '28' : d
   return `${year}-${m}-${day}`
-}
-
-/** The first day a sale qualifies (rule H): MORE than 2 years after the grant date and more than
- *  1 year after the purchase — the later anniversary, plus one day. The grant date is the covering
- *  offering's start, its first trading day. */
-export function firstQualifyingDay(purchaseDate: string, grantDate: string): string {
-  const byGrant = anniversary(grantDate, 2)
-  const byPurchase = anniversary(purchaseDate, 1)
-  return addDays(byGrant > byPurchase ? byGrant : byPurchase, 1)
 }
 
 /** True when two prices differ by MORE than half a cent: the server's own tolerance for a stored

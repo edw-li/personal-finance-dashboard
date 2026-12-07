@@ -5,27 +5,11 @@ import {
   PURCHASE_COST_HINT,
   anniversary,
   differsByMoreThanHalfCent,
-  firstQualifyingDay,
   isPlanRate,
   resetWatchSentence,
 } from './espp'
 
 const below = ACME_WATCH.below_subscription!
-
-describe('firstQualifyingDay — rule H, the four cases of spec §2', () => {
-  it.each([
-    // max(2032-09-03, 2032-08-29) + 1
-    ['2031-08-29', '2030-09-03', '2032-09-04'],
-    // max(2032-09-03, 2033-02-27) + 1
-    ['2032-02-27', '2030-09-03', '2033-02-28'],
-    // max(2033-09-02, 2033-02-28) + 1 — the Feb 29 purchase's anniversary is Feb 28
-    ['2032-02-29', '2031-09-02', '2033-09-03'],
-    // max(2032-03-01, 2033-02-28) + 1
-    ['2032-02-29', '2030-03-01', '2033-03-01'],
-  ])('purchase %s, grant %s → %s', (purchase, grant, expected) => {
-    expect(firstQualifyingDay(purchase, grant)).toBe(expected)
-  })
-})
 
 describe('anniversary', () => {
   it('lands a Feb 29 on Feb 28 in a non-leap year, and keeps it in a leap year', () => {
