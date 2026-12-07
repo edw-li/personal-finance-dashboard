@@ -26,7 +26,9 @@ Pct9 = Annotated[
 
 class LotIn(BaseModel):
     purchase_date: date
-    qualifying_date: date
+    # Omitted means "the first qualifying day" — the router derives it from the covering
+    # offering (2026-12-06 spec §2); a typed date earlier than that is a 422.
+    qualifying_date: date | None = None
     shares: Decimal
     subscription_price: Decimal
     purchase_fmv: Decimal

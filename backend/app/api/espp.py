@@ -62,6 +62,8 @@ from app.services.espp_calc import (
     OfferingInfo,
     StoredPeriod,
     ceil2,
+    covering_offering,
+    first_qualifying_day,
     last_weekday_of,
     lot_checks,
     lot_metrics,
@@ -210,7 +212,7 @@ async def _offering_infos(db: AsyncSession) -> list[OfferingInfo]:
 
 def _validated_lot(
     purchase_date: date,
-    qualifying_date: date,
+    qualifying_date: date | None,
     shares: Decimal,
     subscription_price: Decimal,
     purchase_fmv: Decimal,
@@ -218,17 +220,46 @@ def _validated_lot(
     sold_date: date | None,
     sold_price: Decimal | None,
     discount: Decimal,
+    offerings: list[OfferingInfo],
+    check_qualifying: bool = True,
 ) -> dict:
     """One lot's stored columns, validated as a WHOLE row (Plan 4 house law) so a PATCH
     can hand over the merged values and get the same cross-field rules as a POST.
 
+    The qualifying date (rule H, 2026-12-06 spec §2): blank derives the first qualifying
+    day from the covering offering; a typed date EARLIER than it is refused, because a
+    sale between the two would be labelled qualifying when it is not; a later one is kept
+    (a broker record that is stricter wins). With no covering offering a typed date only
+    has to be on or after the purchase. `check_qualifying` is False for a PATCH that
+    carries neither date, so a stored early date never blocks an unrelated edit — the
+    lots list warns about it instead.
+
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
     require_reasonable_date(purchase_date, "purchase_date")
+    covering = covering_offering(offerings, purchase_date)
+    first_day = (
+        None if covering is None else first_qualifying_day(purchase_date, covering.offering_start)
+    )
+    if qualifying_date is None:
+        if first_day is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Add the offering this purchase belongs to, or type the qualifying date",
+            )
+        qualifying_date = first_day
     require_reasonable_date(qualifying_date, "qualifying_date")
     if qualifying_date < purchase_date:
         raise HTTPException(
             status_code=422, detail="qualifying_date must be on or after purchase_date"
+        )
+    if check_qualifying and first_day is not None and qualifying_date < first_day:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The first qualifying day is {long_day(first_day)}: more than 2 years after "
+                "the offering's first trading day and more than 1 year after the purchase"
+            ),
         )
     quantity = _positive_shares(shares, "shares")
     subscription = _positive_price(subscription_price, "subscription_price")
@@ -387,6 +418,7 @@ async def create_lot(
         sold_date=body.sold_date,
         sold_price=body.sold_price,
         discount=await read_espp_discount(db),
+        offerings=await _offering_infos(db),
     )
     # purchase_date is the natural key. Plain check-then-409: two concurrent creates of
     # the same date would race into an IntegrityError, an accepted house class for a
@@ -418,6 +450,9 @@ async def update_lot(
 ) -> LotOut:
     lot = await _get_lot(db, lot_id)
     provided = body.model_dump(exclude_unset=True)
+    # Spec §2: the qualifying rule runs only when the body CARRIES a date — an explicit
+    # null is the house no-op, so it carries nothing.
+    dates_sent = any(provided.get(key) is not None for key in ("purchase_date", "qualifying_date"))
     fields = _validated_lot(
         purchase_date=_merged(provided, "purchase_date", lot.purchase_date),
         qualifying_date=_merged(provided, "qualifying_date", lot.qualifying_date),
@@ -433,6 +468,8 @@ async def update_lot(
         sold_date=provided.get("sold_date", lot.sold_date),
         sold_price=provided.get("sold_price", lot.sold_price),
         discount=await read_espp_discount(db),
+        offerings=await _offering_infos(db),
+        check_qualifying=dates_sent,
     )
     if fields["purchase_date"] != lot.purchase_date:
         await _require_free_purchase_date(db, fields["purchase_date"])

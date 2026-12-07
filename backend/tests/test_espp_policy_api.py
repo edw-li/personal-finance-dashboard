@@ -8,6 +8,8 @@ an offering whose first trading day was Tue Sep 3, 2030 at 40.00, purchases on F
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import select
+
 from app.models import EsppLot
 from tests.espp_factories import pin_today, seed_acme
 
@@ -108,3 +110,91 @@ async def test_lot_findings_stay_quiet_without_a_ticker_or_an_offering(auth_clie
     assert body["purchase_price"] == "34.00000"
     assert body["derived_qualifying_date"] is None  # no offering covers the purchase
     assert (body["suggested_fmv"], body["warnings"]) == (None, [])
+
+
+# --- the qualifying date on write (spec §2) ---
+
+
+def lot_body(**overrides) -> dict:
+    body = {
+        "purchase_date": "2031-08-29",
+        "shares": "100",
+        "subscription_price": "40.00",
+        "purchase_fmv": "52.30",
+    }
+    body.update(overrides)
+    return body
+
+
+async def test_create_lot_derives_a_blank_qualifying_date_from_the_covering_offering(auth_client):
+    await add_offering(auth_client)
+    created = await auth_client.post(LOTS, json=lot_body())
+    assert created.status_code == 201, created.text
+    # max(anniv(2030-09-03, 2), anniv(2031-08-29, 1)) + 1 day = max(2032-09-03, 2032-08-29) + 1
+    assert created.json()["qualifying_date"] == "2032-09-04"
+
+    later = await auth_client.post(
+        LOTS, json=lot_body(purchase_date="2031-02-28", qualifying_date="2033-01-14")
+    )
+    assert later.status_code == 201, later.text
+    assert later.json()["qualifying_date"] == "2033-01-14"  # a stricter broker date is kept
+
+
+async def test_create_lot_refuses_a_qualifying_date_before_the_first_qualifying_day(
+    auth_client, db
+):
+    await add_offering(auth_client)
+    early = await auth_client.post(LOTS, json=lot_body(qualifying_date="2032-09-03"))
+    assert early.status_code == 422
+    assert early.json()["detail"] == (
+        "The first qualifying day is Sep 4, 2032: more than 2 years after the offering's "
+        "first trading day and more than 1 year after the purchase"
+    )
+    assert (await db.execute(select(EsppLot))).scalars().all() == []
+
+
+async def test_create_lot_without_an_offering_needs_a_typed_qualifying_date(auth_client):
+    blank = await auth_client.post(LOTS, json=lot_body())
+    assert blank.status_code == 422
+    assert blank.json()["detail"] == (
+        "Add the offering this purchase belongs to, or type the qualifying date"
+    )
+    typed = await auth_client.post(LOTS, json=lot_body(qualifying_date="2032-08-30"))
+    assert typed.status_code == 201, typed.text  # nothing to derive from, so it stands
+
+
+async def test_patch_lot_checks_the_qualifying_date_only_when_the_body_carries_a_date(
+    auth_client, db
+):
+    await add_offering(auth_client)
+    db.add(
+        EsppLot(
+            purchase_date=date(2031, 8, 29),
+            qualifying_date=date(2032, 9, 3),  # stored before the rule: a day early
+            shares=D("100.0000"),
+            subscription_price=D("40.00000"),
+            purchase_fmv=D("52.30000"),
+            purchase_price=D("34.00000"),
+        )
+    )
+    await db.commit()
+    lot_id = (await auth_client.get(LOTS)).json()["lots"][0]["id"]
+
+    # An unrelated edit is never blocked by the stored early date ...
+    notes = await auth_client.patch(f"{LOTS}/{lot_id}", json={"notes": "from the broker"})
+    assert notes.status_code == 200, notes.text
+    # ... and neither is an explicit null, the house no-op ...
+    null = await auth_client.patch(f"{LOTS}/{lot_id}", json={"qualifying_date": None})
+    assert null.status_code == 200, null.text
+    assert null.json()["qualifying_date"] == "2032-09-03"
+    # ... but a body that carries either date is checked.
+    again = await auth_client.patch(f"{LOTS}/{lot_id}", json={"qualifying_date": "2032-09-03"})
+    assert again.status_code == 422
+    assert again.json()["detail"].startswith("The first qualifying day is Sep 4, 2032:")
+    # Aug 28: max(2032-09-03, 2032-08-28) + 1 day is still Sep 4.
+    moved = await auth_client.patch(f"{LOTS}/{lot_id}", json={"purchase_date": "2031-08-28"})
+    assert moved.status_code == 422
+
+    fixed = await auth_client.patch(f"{LOTS}/{lot_id}", json={"qualifying_date": "2032-09-04"})
+    assert fixed.status_code == 200, fixed.text
+    assert fixed.json()["warnings"] == []
