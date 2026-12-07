@@ -674,3 +674,38 @@ async def test_the_qualifying_date_counts_from_the_offerings_first_trading_day(
     assert created.json()["qualifying_date"] == "2032-09-04"
     listed = (await auth_client.get(LOTS)).json()["lots"][0]
     assert (listed["derived_qualifying_date"], listed["warnings"]) == ("2032-09-04", [])
+
+
+async def test_without_an_offering_a_qualifying_date_is_still_more_than_a_year_out(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    # No offering covers Fri Aug 29, 2031: only the purchase leg of the rule applies.
+    early = await auth_client.post(LOTS, json=lot_body(qualifying_date="2032-08-29"))
+    assert early.status_code == 422
+    assert early.json()["detail"] == (
+        "The earliest qualifying day is Aug 30, 2032: more than 1 year after the purchase"
+    )
+    # Stored before the rule: the list warns beside it, and derives nothing.
+    db.add(
+        EsppLot(
+            purchase_date=date(2031, 8, 29),
+            qualifying_date=date(2032, 8, 29),
+            shares=D("100.0000"),
+            subscription_price=D("40.00000"),
+            purchase_fmv=D("52.30000"),
+            purchase_price=D("34.00000"),
+        )
+    )
+    await db.commit()
+    lot = (await auth_client.get(LOTS)).json()["lots"][0]
+    assert (lot["qualifying_date"], lot["derived_qualifying_date"]) == ("2032-08-29", None)
+    assert lot["warnings"] == [
+        "Qualifies no earlier than Aug 30, 2032, not Aug 29, 2032 — the rule is more than 1 "
+        "year after the purchase"
+    ]
+    # An unrelated edit is never blocked by the stored date; one that carries it is checked.
+    notes = await auth_client.patch(f"{LOTS}/{lot['id']}", json={"notes": "from the broker"})
+    assert notes.status_code == 200, notes.text
+    typed = await auth_client.patch(f"{LOTS}/{lot['id']}", json={"qualifying_date": "2032-08-29"})
+    assert typed.status_code == 422

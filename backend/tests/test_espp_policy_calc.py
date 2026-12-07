@@ -206,6 +206,26 @@ def test_lot_checks_stay_quiet_without_an_offering_or_a_close():
     assert check == calc.LotCheck(None, None, [])
 
 
+def test_earliest_qualifying_day_is_the_day_after_the_purchases_first_anniversary():
+    assert calc.earliest_qualifying_day(date(2031, 8, 29)) == date(2032, 8, 30)
+    assert calc.earliest_qualifying_day(date(2032, 2, 29)) == date(2033, 3, 1)  # Feb 28 + 1
+
+
+def test_lot_checks_hold_the_purchase_leg_even_without_an_offering():
+    # No offering to derive the grant leg from, but a sale on the purchase's first
+    # anniversary is still not MORE than 1 year after it.
+    lot = stored_lot(qualifying_date=date(2032, 8, 29))
+    check = calc.lot_checks(lot, [], calc.EmployerCloses(), DISCOUNT)
+    assert check == calc.LotCheck(
+        None,
+        None,
+        [
+            "Qualifies no earlier than Aug 30, 2032, not Aug 29, 2032 — the rule is more than "
+            "1 year after the purchase"
+        ],
+    )
+
+
 # --- offerings against the stored closes (spec §3) ---
 
 # Fri Aug 30, 2030 closes at 39.50; Sat 31, Sun Sep 1 and Labor Day (Mon Sep 2) have no

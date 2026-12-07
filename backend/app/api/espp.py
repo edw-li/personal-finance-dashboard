@@ -81,6 +81,7 @@ from app.services.espp_calc import (
     carry_into_year,
     ceil2,
     covering_offering,
+    earliest_qualifying_day,
     first_qualifying_day,
     grant_date,
     last_weekday_of,
@@ -281,10 +282,11 @@ def _validated_lot(
     day from the covering offering's grant date — its first trading day when the stored
     `closes` reach its start (rule A); a typed date EARLIER than it is refused, because a
     sale between the two would be labelled qualifying when it is not; a later one is kept
-    (a broker record that is stricter wins). With no covering offering a typed date only
-    has to be on or after the purchase. `check_qualifying` is False for a PATCH that
-    carries neither date, so a stored early date never blocks an unrelated edit — the
-    lots list warns about it instead.
+    (a broker record that is stricter wins). With no covering offering there is no grant
+    leg to derive, but a typed date still has to be more than 1 year after the purchase
+    (the rule's purchase leg). `check_qualifying` is False for a PATCH that carries
+    neither date, so a stored early date never blocks an unrelated edit — the lots list
+    warns about it instead.
 
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
@@ -315,6 +317,16 @@ def _validated_lot(
                 "the offering's first trading day and more than 1 year after the purchase"
             ),
         )
+    if check_qualifying and first_day is None:
+        floor = earliest_qualifying_day(purchase_date)
+        if qualifying_date < floor:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"The earliest qualifying day is {long_day(floor)}: more than 1 year after "
+                    "the purchase"
+                ),
+            )
     quantity = _positive_shares(shares, "shares")
     subscription = _positive_price(subscription_price, "subscription_price")
     fmv = _positive_price(purchase_fmv, "purchase_fmv")

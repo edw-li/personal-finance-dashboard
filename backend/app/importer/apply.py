@@ -56,6 +56,7 @@ from app.services.espp_calc import (
     EmployerCloses,
     OfferingInfo,
     covering_offering,
+    earliest_qualifying_day,
     first_qualifying_day,
     grant_date,
 )
@@ -896,11 +897,21 @@ def _first_qualifying_or_sheet(
     the first qualifying day the covering offering derives (from its grant date — its first
     trading day when the stored closes reach its start) — a sale between the two would be
     labelled qualifying when it is not, so the derived day is stored and the report names
-    both. A later or equal sheet date is kept; with no covering offering there is nothing to
-    derive from, so the sheet's date stands."""
+    both. A later or equal sheet date is kept. With no covering offering there is no grant
+    leg to derive, but the purchase leg still holds: a sheet date not MORE than 1 year
+    after the purchase is replaced by the day after its first anniversary, the same way."""
     covering = covering_offering(offerings, lot.purchase_date)
     if covering is None:
-        return lot.qualifying_date
+        floor = earliest_qualifying_day(lot.purchase_date)
+        if lot.qualifying_date >= floor:
+            return lot.qualifying_date
+        report.warnings.append(
+            f"ESPP: lot {lot.purchase_date.isoformat()} qualifying date "
+            f"{lot.qualifying_date.isoformat()} is earlier than its earliest qualifying day "
+            f"{floor.isoformat()} (more than 1 year after the purchase) — stored "
+            f"{floor.isoformat()}"
+        )
+        return floor
     derived = first_qualifying_day(lot.purchase_date, grant_date(covering.offering_start, closes))
     if lot.qualifying_date >= derived:
         return lot.qualifying_date

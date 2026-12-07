@@ -110,7 +110,7 @@ async def seed_real_periods(auth_client) -> None:
 
 async def test_lots_envelope_carries_the_ticker_quote_and_computed_metrics(auth_client, db):
     await seed_acme(db)  # quote 61.20
-    await create_lot(auth_client, purchase_date="2025-02-28", qualifying_date="2026-02-28")
+    await create_lot(auth_client, purchase_date="2025-02-28", qualifying_date="2026-03-01")
     await create_lot(auth_client)  # 2024-02-29 — inserted second, must list FIRST
 
     body = (await auth_client.get(LOTS)).json()
@@ -185,7 +185,7 @@ async def test_lots_envelope_carries_the_anatomy_and_the_position_totals(auth_cl
     await create_lot(
         auth_client,
         purchase_date="2025-08-29",
-        qualifying_date="2026-08-29",
+        qualifying_date="2026-08-30",
         shares="100",
         subscription_price="150",
         purchase_fmv="200",
@@ -261,7 +261,7 @@ async def test_write_verbs_answer_with_the_running_average(auth_client):
     created = await create_lot(
         auth_client,
         purchase_date="2025-08-29",
-        qualifying_date="2026-08-29",
+        qualifying_date="2026-08-30",
         shares="100",
         subscription_price="150",
         purchase_fmv="200",
@@ -367,7 +367,11 @@ async def test_create_lot_defaults_the_purchase_price_to_the_plan_price_rounded_
     assert explicit["purchase_price"] == "41.50000"
 
     lower_sub = await create_lot(
-        auth_client, purchase_date="2025-02-28", subscription_price="100", purchase_fmv="80"
+        auth_client,
+        purchase_date="2025-02-28",
+        qualifying_date="2026-03-01",
+        subscription_price="100",
+        purchase_fmv="80",
     )
     assert lower_sub["purchase_price"] == "68.00000"  # 0.85 x 80, the lower of the two
 
@@ -463,7 +467,7 @@ async def test_patch_lot_validates_the_merged_row(auth_client):
 
     moved = await auth_client.patch(
         f"{LOTS}/{created['id']}",
-        json={"purchase_date": "2026-01-01", "qualifying_date": "2027-01-01"},
+        json={"purchase_date": "2026-01-01", "qualifying_date": "2027-01-02"},
     )
     assert moved.status_code == 200, moved.text
     assert moved.json()["purchase_date"] == "2026-01-01"

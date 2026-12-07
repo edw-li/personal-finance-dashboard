@@ -98,12 +98,20 @@ def anniversary(day: date, years: int) -> date:
         return day.replace(year=day.year + years, day=28)
 
 
+def earliest_qualifying_day(purchase_date: date) -> date:
+    """Rule H's purchase leg alone: more than 1 year after the purchase. Every qualifying
+    date meets it, whether or not an offering is stored to derive the grant leg from."""
+    return anniversary(purchase_date, 1) + timedelta(days=1)
+
+
 def first_qualifying_day(purchase_date: date, grant_date: date) -> date:
     """Rule H: a qualifying disposition is a sale MORE than 2 years after the grant date AND
     more than 1 year after the purchase, so the first qualifying day is the later of the two
     anniversaries plus one day. `grant_date` is the covering offering's grant date — its
     first trading day, see grant_date()."""
-    return max(anniversary(grant_date, 2), anniversary(purchase_date, 1)) + timedelta(days=1)
+    return max(
+        anniversary(grant_date, 2) + timedelta(days=1), earliest_qualifying_day(purchase_date)
+    )
 
 
 def first_of_next_month(day: date) -> date:
@@ -1029,7 +1037,8 @@ def lot_checks(
     """A stored lot against the rules (spec §2, §4). The stored row is the user's record (Form
     3922 is the authority), so each finding is a warning beside it, never a refusal:
       - the first qualifying day from the covering offering's grant date (rules A, H) — a
-        stored date earlier than it would report a disqualifying sale as qualifying;
+        stored date earlier than it would report a disqualifying sale as qualifying; with no
+        covering offering, the purchase leg alone (more than 1 year after the purchase);
       - the purchase-date close (rule B) — when the stored FMV is off by more than half a
         cent, the close is offered as `suggested_fmv`;
       - the plan price ceil2((1 - discount) x min(sub, fmv)) (rule C) — quiet within a cent,
@@ -1046,6 +1055,15 @@ def lot_checks(
             f"Qualifies on {long_day(derived)}, not {long_day(lot.qualifying_date)} — "
             "the rule is more than 1 and 2 years"
         )
+    if derived is None:
+        # Nothing to derive the grant leg from, but the purchase leg needs no offering.
+        floor = earliest_qualifying_day(lot.purchase_date)
+        if lot.qualifying_date < floor:
+            warnings.append(
+                f"Qualifies no earlier than {long_day(floor)}, not "
+                f"{long_day(lot.qualifying_date)} — the rule is more than 1 year after the "
+                "purchase"
+            )
     suggested_fmv = None
     close = closes.close_on(lot.purchase_date)
     if close is not None and abs(lot.purchase_fmv - close) > HALF_CENT:
