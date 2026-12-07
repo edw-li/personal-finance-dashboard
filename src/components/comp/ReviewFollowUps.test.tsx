@@ -27,6 +27,7 @@ const PAYCHECK: PaycheckFollowUpOut = {
   annual_salary: '125000.00',
   exists: false,
   existing_profile_id: null,
+  existing_salary: null,
   body: {
     person_id: 1,
     effective_date: '2030-12-01',
@@ -51,9 +52,9 @@ const ESPP: EsppFollowUpOut = {
 
 const FOLLOW_UPS: ReviewFollowUpsOut = { paycheck: PAYCHECK, espp_periods: [ESPP], tax_year: 2030 }
 
-// Sam already has a profile dated Dec 1, 2030 at another salary: a POST of `body` would 409 on
-// the date, so the step is to move that profile's salary instead.
-const SAME_DAY: PaycheckFollowUpOut = { ...PAYCHECK, existing_profile_id: 9 }
+// Sam already has a profile dated Dec 1, 2030 at another salary (118,000): a POST of `body` would
+// 409 on the date, so the step is to move that profile's salary instead.
+const SAME_DAY: PaycheckFollowUpOut = { ...PAYCHECK, existing_profile_id: 9, existing_salary: '118000.00' }
 
 function renderStrip(eventId = 4, label = 'FY32 Accelerated Focal') {
   return render(
@@ -103,8 +104,9 @@ describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
 
     await waitFor(() => expect(polite()).toContain('Paycheck profile added — review its withholding on Paycheck'))
     expect(createProfileLogged).toHaveBeenCalledWith(PAYCHECK.body)
-    // The words carry it; the ✓ only repeats them, hidden from a screen reader like every verdict.
-    const done = await within(strip()).findByText('Paycheck profile added')
+    // The words carry it — a state, whoever put the profile there; the toast said what was just
+    // done. The ✓ only repeats them, hidden from a screen reader like every verdict.
+    const done = await within(strip()).findByText('Paycheck profile in place — Sam: $125,000 from Dec 1, 2030')
     expect(done.querySelector('[aria-hidden="true"]')?.textContent).toBe('✓')
     expect(within(strip()).getByRole('link', { name: 'Review its withholding on Paycheck' }).getAttribute('href')).toBe('/paycheck')
     expect(screen.queryByRole('button', { name: /^Add paycheck profile/ })).toBeNull()
@@ -122,7 +124,8 @@ describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
     vi.mocked(updateProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'salary-batch' })
     renderStrip()
     const update = await screen.findByRole('button', { name: /^Update paycheck profile/ })
-    expect(update.textContent).toBe('Update paycheck profile · Sam: the Dec 1, 2030 profile to $125,000')
+    // The salary it overwrites first, as the ESPP chip shows its base: nothing changes unseen.
+    expect(update.textContent).toBe('Update paycheck profile · Sam: $118,000 → $125,000 from Dec 1, 2030')
 
     vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: { ...SAME_DAY, exists: true } })
     fireEvent.click(update)
@@ -132,14 +135,15 @@ describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
     // Only the salary moves: the profile keeps the elections it already holds.
     expect(updateProfileLogged).toHaveBeenCalledWith(9, { annual_salary: '125000.00' })
     expect(createProfileLogged).not.toHaveBeenCalled()
-    // The server now finds the date AND the salary: the same done state an added profile reaches.
-    expect(await within(strip()).findByText('Paycheck profile added')).toBeTruthy()
+    // The server now finds the date AND the salary: the same done state an added profile reaches,
+    // with no "from" figure left to show.
+    expect(await within(strip()).findByText('Paycheck profile in place — Sam: $125,000 from Dec 1, 2030')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Update paycheck profile/ })).toBeNull()
 
     vi.mocked(undoBatch).mockResolvedValue({} as never)
     vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: SAME_DAY })
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(polite()).toContain('Undone — the Dec 1, 2030 paycheck profile is back to its earlier salary'))
+    await waitFor(() => expect(polite()).toContain('Undone — the Dec 1, 2030 paycheck profile is back to $118,000'))
     expect(undoBatch).toHaveBeenCalledWith('salary-batch')
     expect(await screen.findByRole('button', { name: /^Update paycheck profile/ })).toBeTruthy()
   })

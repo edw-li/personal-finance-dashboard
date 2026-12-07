@@ -545,7 +545,7 @@ stored date stays verbatim.
 
   | Chip | Action |
   |---|---|
-  | **Add paycheck profile** ($X from <date>), or ✓ "Paycheck profile added" when `exists` | POST, then a toast with Undo |
+  | **Add paycheck profile** ($X from <date>), or ✓ "Paycheck profile in place — <name>: $X from <date>" when `exists` | POST, then a toast with Undo |
   | **Update the <date> profile** ($A → $X, from `existing_salary`), instead of Add, when `existing_profile_id` is set and `exists` is false | PATCH `{annual_salary}`, then a toast with Undo |
   | **Update ESPP eligible pay**, one chip per period: "<label>: $A → $B" | PATCH, then a toast with Undo |
   | **Review <year> tax inputs** | A link to `/taxes?view=inputs&year=<year>` (whatever route form the Taxes page already accepts) |

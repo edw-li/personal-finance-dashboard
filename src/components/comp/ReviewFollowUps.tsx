@@ -86,7 +86,8 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
     )
 
   /** A profile already holds the raise day at another salary — a POST of `body` would 409 on
-   *  the date — so the step is that profile's salary, and nothing else on it moves. */
+   *  the date — so the step is that profile's salary, and nothing else on it moves. Its Undo
+   *  names the salary it restores when the server said which (`existing_salary`). */
   const updateSalary = (paycheck: PaycheckFollowUpOut, profileId: number) =>
     run('paycheck', () => updateProfileLogged(profileId, { annual_salary: paycheck.body.annual_salary }), (batchId) =>
       toast.success(
@@ -99,7 +100,11 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
                 onAction: () =>
                   undoBatch(batchId).then(() => {
                     refresh()
-                    toast.success(`Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is back to its earlier salary`)
+                    toast.success(
+                      `Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is back to ${
+                        paycheck.existing_salary === null ? 'its earlier salary' : formatCurrencyWhole(paycheck.existing_salary)
+                      }`,
+                    )
                   }),
               },
             },
@@ -136,8 +141,16 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
   const { paycheck, espp_periods: periods, tax_year: taxYear } = current.data
   if (paycheck === null && periods.length === 0 && taxYear === null) return null
   // The paycheck step, by what the server found on the raise day: a profile at the new salary
-  // already (done), a profile there at another salary (update it), or none yet (add one).
+  // already (done), a profile there at another salary (update it), or none yet (add one). All
+  // three say the same fact the same way — "Sam: $125,000 from Dec 1, 2030" — and the update
+  // shows the salary it overwrites first, as the ESPP chips do ("$A → $B").
   const sameDay = paycheck?.existing_profile_id ?? null
+  const profileFact =
+    paycheck === null
+      ? ''
+      : `${paycheck.person_name}: ${
+          paycheck.existing_salary === null || paycheck.exists ? '' : `${formatCurrencyWhole(paycheck.existing_salary)} → `
+        }${formatCurrencyWhole(paycheck.annual_salary)} from ${formatDate(paycheck.effective_date)}`
 
   const quiet = (key: string) => busy !== null && busy !== key
   return (
@@ -150,9 +163,11 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
           {paycheck !== null &&
             (paycheck.exists ? (
               <p className="comp-followup-done">
+                {/* A state, not an action: the profile may have been added here, updated here, or
+                    entered on Paycheck long before — the toasts name what was just done. */}
                 <span>
                   <Verdict ok />
-                  Paycheck profile added
+                  {`Paycheck profile in place — ${profileFact}`}
                 </span>{' '}
                 <Link to="/paycheck">Review its withholding on Paycheck</Link>
               </p>
@@ -164,8 +179,7 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
                 inert={quiet('paycheck')}
                 onClick={() => updateSalary(paycheck, sameDay)}
               >
-                Update paycheck profile ·{' '}
-                {`${paycheck.person_name}: the ${formatDate(paycheck.effective_date)} profile to ${formatCurrencyWhole(paycheck.annual_salary)}`}
+                Update paycheck profile · {profileFact}
               </BusyButton>
             ) : (
               <BusyButton
@@ -175,8 +189,7 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
                 inert={quiet('paycheck')}
                 onClick={() => addProfile(paycheck)}
               >
-                Add paycheck profile ·{' '}
-                {`${paycheck.person_name}: ${formatCurrencyWhole(paycheck.annual_salary)} from ${formatDate(paycheck.effective_date)}`}
+                Add paycheck profile · {profileFact}
               </BusyButton>
             ))}
           {periods.map((period) => {

@@ -2206,6 +2206,9 @@ export interface PaycheckFollowUpOut {
   /** That person's profile dated `effective_date`, whatever its salary; null when there is none.
    *  With `exists` false it is the profile to update — a POST of `body` would 409 on the date. */
   existing_profile_id: number | null
+  /** That profile's annual salary — what an update overwrites; null exactly when
+   *  `existing_profile_id` is. */
+  existing_salary: string | null
   /** The person's profile in force on the effective date, copied with the new date and salary —
    *  ready for POST /paycheck/profiles as it stands. */
   body: PaycheckProfileCreate
