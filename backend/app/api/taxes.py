@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.app_settings import read_espp_discount
 from app.api.comp import _employer_bars
 from app.api.deps import get_current_user
-from app.api.espp import _espp_quote
+from app.api.espp import _employer_closes, _espp_quote, _offering_infos
 from app.api.paycheck import (
     MAX_PAY_PERIODS,
     MIN_PAY_PERIODS,
@@ -107,6 +107,13 @@ from app.schemas.taxes import (
 from app.services import clock, rsu_vesting, withholding_calc
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
+from app.services.employer_ticker import read_employer_ticker
+from app.services.espp_calc import (
+    EmployerCloses,
+    OfferingInfo,
+    covering_offering,
+    qualifying_bounds,
+)
 from app.services.limit_check import employer_hsa
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
@@ -2117,6 +2124,7 @@ async def _reconciliation(
     ordinary = long_term = short_term = ZERO
     if sold:
         discount = await read_espp_discount(db)
+        offerings, closes = await _qualifying_inputs(db, await read_employer_ticker(db))
         for lot in sold:
             if lot.sold_price is None:
                 # Only the API pairs a sale date with a price (the column is nullable): a
@@ -2131,7 +2139,7 @@ async def _reconciliation(
             detail = decompose_espp(
                 lot_id=lot.id,
                 purchase_date=lot.purchase_date,
-                qualifying_date=lot.qualifying_date,
+                qualifying_date=_policy_qualifying_date(lot, offerings, closes),
                 shares=lot.shares,
                 subscription_price=lot.subscription_price,
                 purchase_fmv=lot.purchase_fmv,
@@ -2810,6 +2818,33 @@ def _espp_leg_sale_date(value: date, lot: EsppLot) -> date:
     return value
 
 
+def _policy_qualifying_date(
+    lot: EsppLot, offerings: list[OfferingInfo], closes: EmployerCloses
+) -> date:
+    """The day a sale of `lot` first qualifies, as the tax math judges it: the later of the
+    stored qualifying date and the plan rule's (2026-12-06 spec §2, rules A and H). The rule's
+    day is more than 2 years after the covering offering's grant date (its first trading day)
+    and more than 1 year after the purchase — the purchase leg alone without an offering. A
+    stored day earlier than that (a row typed before the writers enforced the rule, or
+    imported) would call a disqualifying sale qualified; a later one is the user's own record
+    and stands. A purchase the rule's anniversaries cannot reach keeps its stored day."""
+    bounds = qualifying_bounds(
+        lot.purchase_date, covering_offering(offerings, lot.purchase_date), closes
+    )
+    if bounds is None:
+        return lot.qualifying_date
+    derived, earliest = bounds
+    return max(lot.qualifying_date, earliest if derived is None else derived)
+
+
+async def _qualifying_inputs(
+    db: AsyncSession, ticker: str | None
+) -> tuple[list[OfferingInfo], EmployerCloses]:
+    """The offerings and the employer's stored closes `_policy_qualifying_date` reads — one
+    read each per request, however many lots the request decomposes."""
+    return await _offering_infos(db), await _employer_closes(db, ticker)
+
+
 @router.post("/what-if", response_model=WhatIfOut)
 async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfOut:
     """Baseline vs scenario through the engine — NOTHING is stored. today is read here
@@ -2909,7 +2944,8 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
         # brokerage fence does across a security: two whole-lot legs would double-count its
         # ordinary income and capital gain into the scenario (branch review I1's ESPP half).
         requested_lot_shares: dict[int, Decimal] = {}
-        _ticker, quote_price, _quoted_at = await _espp_quote(db)
+        ticker, quote_price, _quoted_at = await _espp_quote(db)
+        offerings, closes = await _qualifying_inputs(db, ticker)
         # One read for the whole request: the plan discount is a single plan-wide rate, and
         # every leg's qualified ordinary cap must be priced against the same one.
         espp_discount = await read_espp_discount(db)
@@ -2953,7 +2989,7 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
             detail = decompose_espp(
                 lot_id=lot.id,
                 purchase_date=lot.purchase_date,
-                qualifying_date=lot.qualifying_date,
+                qualifying_date=_policy_qualifying_date(lot, offerings, closes),
                 shares=leg_shares,
                 subscription_price=lot.subscription_price,
                 purchase_fmv=lot.purchase_fmv,

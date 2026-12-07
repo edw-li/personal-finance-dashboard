@@ -20,6 +20,7 @@ from app.api.taxes import COUNT_MESSAGE
 from app.models import (
     ChangeLog,
     EsppLot,
+    EsppOffering,
     LatestPrice,
     PaycheckProfile,
     Person,
@@ -1558,6 +1559,35 @@ async def test_what_if_espp_judges_each_leg_on_its_sale_date(
     assert detail["warnings"] == [
         f"Lot {lot_id} sells on {day} — in 2031; this what-if counts it in 2024's return."
     ]
+
+
+async def test_what_if_espp_judges_a_lot_on_the_plan_rule_not_an_early_stored_day(
+    auth_client, db, definitions
+):
+    """A lot stored with a qualifying day one day early — a row typed before the writers
+    enforced the rule, or imported — is judged on the rule's day (2026-12-06 spec §2, rules A
+    and H): more than 2 years after its offering's grant date. Granted Tue 2029-09-04, bought
+    Thu 2030-02-28, stored as qualifying on Thu 2031-09-04, the grant's anniversary itself.
+    A sale that day is long-term but still disqualified; Fri Sep 5 is the first qualifying
+    day. The stored day alone would have called the Sep 4 sale qualified."""
+    await seeded_2024(auth_client)
+    db.add(EsppOffering(offering_start=date(2029, 9, 4), subscription_price=Decimal("100.00000")))
+    await db.commit()
+    lot_id = await seed_lot(db, purchase_date=date(2030, 2, 28), qualifying_date=date(2031, 9, 4))
+    for sale_date, disposition, ordinary in (
+        ("2031-09-04", "disqualified", "350.00"),
+        ("2031-09-05", "qualified", "150.00"),
+    ):
+        body = await what_if(
+            auth_client,
+            espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000", "sale_date": sale_date}],
+        )
+        [detail] = body["espp_sale_details"]
+        assert (detail["disposition"], detail["term"], detail["ordinary_income"]) == (
+            disposition,
+            "long",
+            ordinary,
+        ), sale_date
 
 
 @pytest.mark.parametrize(
