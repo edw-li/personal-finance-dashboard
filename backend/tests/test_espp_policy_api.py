@@ -15,6 +15,7 @@ from tests.espp_factories import pin_today, seed_acme
 
 LOTS = "/api/v1/espp/lots"
 OFFERINGS = "/api/v1/espp/offerings"
+MODELER = "/api/v1/espp/modeler"
 
 D = Decimal
 TODAY = date(2031, 12, 8)
@@ -239,3 +240,50 @@ async def test_offering_findings_stay_quiet_without_an_employer_ticker(auth_clie
     assert created.status_code == 201, created.text
     assert created.json()["warnings"] == []
     assert (created.json()["suggested_start"], created.json()["suggested_price"]) == (None, None)
+
+
+# --- the price-reset watch (spec §5) ---
+
+# Feb 28, 2031 closed at 52.30; Aug 29, 2031 at 38.00, below the 40.00 subscription price;
+# Mon Sep 1 was Labor Day, so September's first close is Tue Sep 2 at 37.50.
+WATCH_CLOSES = {"2031-02-28": "52.3000", "2031-08-29": "38.0000", "2031-09-02": "37.5000"}
+RESET_LINE = (
+    "ACME $36.00 is below your $40.00 subscription price. If the Feb 27, 2032 purchase "
+    "closes below it, the plan's reset rule may move you to the next offering"
+)
+
+
+async def test_lots_and_modeler_carry_the_reset_watch(auth_client, db, monkeypatch):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000", closes=WATCH_CLOSES)
+    await add_offering(auth_client)
+    watch = {
+        "below_subscription": {
+            "purchase_date": "2032-02-27",  # the next purchase on or after Mon Dec 8, 2031
+            "subscription_price": "40.00000",
+            "quote": "36.0000",
+            "gap_pct": "0.100000",  # (40.00 - 36.00) / 40.00
+        },
+        "suggested_offerings": [
+            {
+                "after_purchase": "2031-08-29",
+                "offering_start": "2031-09-02",
+                "subscription_price": "37.50000",
+            }
+        ],
+    }
+    assert (await auth_client.get(LOTS)).json()["reset_watch"] == watch
+
+    this_year = (await auth_client.get(MODELER)).json()
+    assert this_year["reset_watch"] == watch
+    assert RESET_LINE not in this_year["warnings"]  # 2031 is before the Feb 2032 purchase
+    next_year = (await auth_client.get(MODELER, params={"year": 2032})).json()
+    assert RESET_LINE in next_year["warnings"]
+
+    # Storing the reset offering answers the suggestion and re-prices the next purchase.
+    await add_offering(auth_client, start="2031-09-02", price="37.50")
+    after = (await auth_client.get(LOTS)).json()["reset_watch"]
+    assert after["suggested_offerings"] == []
+    below = after["below_subscription"]
+    # (37.50 - 36.00) / 37.50 = 0.04
+    assert (below["subscription_price"], below["gap_pct"]) == ("37.50000", "0.040000")

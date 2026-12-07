@@ -35,6 +35,7 @@ from app.api.deps import get_current_user
 from app.database import get_db
 from app.models import EsppLot, EsppOffering, EsppPeriod, LatestPrice, PriceHistory, Security
 from app.schemas.espp import (
+    BelowSubscriptionOut,
     HeldTotalsOut,
     LotIn,
     LotOut,
@@ -50,6 +51,8 @@ from app.schemas.espp import (
     PeriodIn,
     PeriodOut,
     PeriodUpdate,
+    ResetSuggestionOut,
+    ResetWatchOut,
     SoldTotalsOut,
 )
 from app.services import clock
@@ -60,6 +63,7 @@ from app.services.espp_calc import (
     EmployerCloses,
     LotCheck,
     OfferingInfo,
+    ResetWatch,
     StoredPeriod,
     ceil2,
     covering_offering,
@@ -70,6 +74,9 @@ from app.services.espp_calc import (
     offering_checks,
     plan_year_rows,
     position_totals,
+    purchase_dates,
+    reset_watch,
+    reset_watch_warning,
     run_modeler,
     running_avg_paid,
 )
@@ -206,6 +213,30 @@ async def _offering_infos(db: AsyncSession) -> list[OfferingInfo]:
         OfferingInfo(offering_start=row.offering_start, subscription_price=row.subscription_price)
         for row in rows
     ]
+
+
+def _reset_watch_out(watch: ResetWatch) -> ResetWatchOut:
+    below = watch.below_subscription
+    return ResetWatchOut(
+        below_subscription=(
+            None
+            if below is None
+            else BelowSubscriptionOut(
+                purchase_date=below.purchase_date,
+                subscription_price=below.subscription_price,
+                quote=below.quote,
+                gap_pct=below.gap_pct,
+            )
+        ),
+        suggested_offerings=[
+            ResetSuggestionOut(
+                after_purchase=item.after_purchase,
+                offering_start=item.offering_start,
+                subscription_price=item.subscription_price,
+            )
+            for item in watch.suggested_offerings
+        ],
+    )
 
 
 # --- lots ---
@@ -388,6 +419,14 @@ async def list_lots(db: AsyncSession = Depends(get_db)) -> LotsOut:
     offerings = await _offering_infos(db)
     closes = await _employer_closes(db, ticker)
     discount = await read_espp_discount(db)
+    period_ends = (await db.execute(select(EsppPeriod.period_end))).scalars().all()
+    watch = reset_watch(
+        offerings,
+        purchase_dates([lot.purchase_date for lot in rows], period_ends, today),
+        closes,
+        current_price,
+        today,
+    )
     return LotsOut(
         espp_ticker=ticker,
         current_price=current_price,
@@ -399,6 +438,7 @@ async def list_lots(db: AsyncSession = Depends(get_db)) -> LotsOut:
         totals=LotTotalsOut(
             held=HeldTotalsOut(**totals["held"]), sold=SoldTotalsOut(**totals["sold"])
         ),
+        reset_watch=_reset_watch_out(watch),
     )
 
 
@@ -761,9 +801,8 @@ async def modeler(
             await db.execute(select(EsppPeriod).order_by(EsppPeriod.period_end, EsppPeriod.id))
         ).scalars()
     )
-    offerings = list(
-        (await db.execute(select(EsppOffering).order_by(EsppOffering.offering_start))).scalars()
-    )
+    offerings = await _offering_infos(db)
+    lot_dates = [lot.purchase_date for lot in await _ordered_lots(db)]
     today = clock.product_today()
     discount = await read_espp_discount(db)
     target_year = year if year is not None else today.year
@@ -812,12 +851,7 @@ async def modeler(
             )
             for row in stored
         ],
-        [
-            OfferingInfo(
-                offering_start=row.offering_start, subscription_price=row.subscription_price
-            )
-            for row in offerings
-        ],
+        offerings,
         latest_price,
         sub_override,
     )
@@ -832,6 +866,16 @@ async def modeler(
         )
 
     result = run_modeler(rows, purchase_fmv=fmv, carry_forward=carry, discount=discount)
+    watch = reset_watch(
+        offerings,
+        purchase_dates(lot_dates, [p.period_end for p in stored], today),
+        await _employer_closes(db, ticker),
+        latest_price,
+        today,
+    )
+    below = watch.below_subscription
+    if below is not None and target_year >= below.purchase_date.year:
+        warnings.append(reset_watch_warning(below, ticker))
 
     # Year chips (spec §5.2): stored years ∪ offering-covered purchase years ∪ now/next.
     years = {row.period_end.year for row in stored} | {today.year, today.year + 1}
@@ -909,4 +953,5 @@ async def modeler(
             total_contribution=result.totals.total_contribution,
             total_refund=result.totals.total_refund,
         ),
+        reset_watch=_reset_watch_out(watch),
     )

@@ -241,3 +241,83 @@ def test_offering_checks_stay_quiet_when_the_closes_cannot_tell():
     # No close from Sep 4 through Sep 14 (Sep 4 + 10 days).
     assert calc.offering_checks(date(2030, 9, 4), D("1.00"), GRANT_CLOSES).warnings == []
     assert calc.offering_checks(date(2030, 9, 3), D("1.00"), calc.EmployerCloses()).warnings == []
+
+
+# --- the price-reset watch (spec §5) ---
+
+WATCH_TODAY = date(2031, 12, 8)  # a Monday
+# Feb 28, 2031 closed at 52.30; Aug 29, 2031 at 38.00, below FIRST's 40.00; Mon Sep 1 was
+# Labor Day, so September's first close is Tue Sep 2 at 37.50.
+WATCH_CLOSES = calc.EmployerCloses(
+    [
+        (date(2031, 2, 28), D("52.3000")),
+        (date(2031, 8, 29), D("38.0000")),
+        (date(2031, 9, 2), D("37.5000")),
+    ]
+)
+
+
+def test_purchase_dates_add_this_and_next_years_calendar_purchases():
+    dates = calc.purchase_dates([date(2030, 8, 30)], [date(2031, 2, 28)], WATCH_TODAY)
+    assert dates == {
+        date(2030, 8, 30),  # the lot
+        date(2031, 2, 28),  # the period end, and Feb 2031's last weekday
+        date(2031, 8, 29),
+        date(2032, 2, 27),
+        date(2032, 8, 31),
+    }
+
+
+def test_reset_watch_flags_the_next_purchase_below_its_subscription_price():
+    purchases = calc.purchase_dates([], [], WATCH_TODAY)
+    watch = calc.reset_watch([FIRST], purchases, WATCH_CLOSES, D("36.00"), WATCH_TODAY)
+    below = watch.below_subscription
+    # The next purchase on or after Dec 8, 2031 is Feb 27, 2032, covered by FIRST at 40.00.
+    assert (below.purchase_date, below.subscription_price, below.quote) == (
+        date(2032, 2, 27),
+        D("40.00"),
+        D("36.00"),
+    )
+    assert str(below.gap_pct) == "0.100000"  # (40.00 - 36.00) / 40.00
+    # Aug 29, 2031 closed at 38.00 < 40.00 and no offering starts by Oct 13: suggest Tue
+    # Sep 2 at its close. Feb 28, 2031 closed above 40.00, so it suggests nothing.
+    assert watch.suggested_offerings == [
+        calc.ResetSuggestion(date(2031, 8, 29), date(2031, 9, 2), D("37.50000"))
+    ]
+    assert str(watch.suggested_offerings[0].subscription_price) == "37.50000"
+
+
+def test_reset_watch_suggests_nothing_once_the_reset_offering_is_stored():
+    reset = calc.OfferingInfo(offering_start=date(2031, 9, 2), subscription_price=D("37.50"))
+    purchases = calc.purchase_dates([], [], WATCH_TODAY)
+    watch = calc.reset_watch([FIRST, reset], purchases, WATCH_CLOSES, D("36.00"), WATCH_TODAY)
+    assert watch.suggested_offerings == []  # Sep 2 is within 45 days after Aug 29
+    # Feb 27, 2032 is now covered by the reset at 37.50: (37.50 - 36.00) / 37.50 = 0.04.
+    assert watch.below_subscription.subscription_price == D("37.50")
+    assert str(watch.below_subscription.gap_pct) == "0.040000"
+
+
+def test_reset_watch_falls_back_to_the_1st_when_no_close_is_stored_for_the_next_month():
+    closes = calc.EmployerCloses([(date(2031, 8, 29), D("38.0000"))])
+    watch = calc.reset_watch([FIRST], {date(2031, 8, 29)}, closes, None, WATCH_TODAY)
+    assert watch.below_subscription is None  # no quote, nothing to compare
+    assert watch.suggested_offerings == [
+        calc.ResetSuggestion(date(2031, 8, 29), date(2031, 9, 1), None)
+    ]
+
+
+def test_reset_watch_stays_quiet_at_the_subscription_price_or_without_an_offering():
+    purchases = calc.purchase_dates([], [], WATCH_TODAY)
+    empty = calc.ResetWatch(None, [])
+    at_price = calc.reset_watch([FIRST], purchases, calc.EmployerCloses(), D("40.00"), WATCH_TODAY)
+    assert at_price == empty  # 40.00 is not below 40.00
+    assert calc.reset_watch([], purchases, WATCH_CLOSES, D("36.00"), WATCH_TODAY) == empty
+
+
+def test_reset_watch_warning_names_the_ticker_the_prices_and_the_purchase():
+    below = calc.BelowSubscription(date(2032, 2, 27), D("40.00000"), D("36.0000"), D("0.100000"))
+    assert calc.reset_watch_warning(below, "ACME") == (
+        "ACME $36.00 is below your $40.00 subscription price. If the Feb 27, 2032 purchase "
+        "closes below it, the plan's reset rule may move you to the next offering"
+    )
+    assert calc.reset_watch_warning(below, None).startswith("The stock $36.00 is below your")

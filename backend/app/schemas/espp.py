@@ -128,6 +128,31 @@ class LotTotalsOut(BaseModel):
     sold: SoldTotalsOut
 
 
+class BelowSubscriptionOut(BaseModel):
+    """The next purchase while the latest quote sits below its subscription price."""
+
+    purchase_date: date
+    subscription_price: Decimal
+    quote: Decimal
+    gap_pct: Decimal  # (subscription - quote) / subscription, 6 dp
+
+
+class ResetSuggestionOut(BaseModel):
+    """A reset offering the stored closes say may be missing — the "Add reset offering"
+    prefill. subscription_price is null when no close is stored for that day yet."""
+
+    after_purchase: date
+    offering_start: date
+    subscription_price: Decimal | None
+
+
+class ResetWatchOut(BaseModel):
+    """The price-reset watch (2026-12-06 spec §5): it suggests, it never assumes."""
+
+    below_subscription: BelowSubscriptionOut | None
+    suggested_offerings: list[ResetSuggestionOut]
+
+
 class LotsOut(BaseModel):
     # The quote the whole table was priced against — null at every break in the link.
     espp_ticker: str | None
@@ -138,6 +163,7 @@ class LotsOut(BaseModel):
     # ratios (`gain_pct`, `avg_paid`) are null there — a division by nothing has no honest
     # figure (spec §3.2).
     totals: LotTotalsOut
+    reset_watch: ResetWatchOut
 
 
 class OfferingIn(BaseModel):
@@ -267,3 +293,4 @@ class ModelerOut(BaseModel):
     warnings: list[str]
     periods: list[ModelerPeriodOut]
     totals: ModelerTotalsOut
+    reset_watch: ResetWatchOut

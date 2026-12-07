@@ -39,6 +39,9 @@ CLOSE_SEARCH_DAYS = 10
 # "Differs by more than half a cent" (spec §3, §4). Closes are stored at 4 dp and lot
 # prices at 5 dp, so a stored price within this of the close IS that close.
 HALF_CENT = Decimal("0.005")
+# An offering stored within this many days after a purchase is that purchase's reset
+# offering already, so the watch suggests nothing for it (spec §5).
+RESET_WINDOW_DAYS = 45
 
 
 def half_up2(value: Decimal) -> Decimal:
@@ -688,3 +691,96 @@ def offering_checks(
             f"{price_text(close)} on {long_day(grant_day)}"
         )
     return OfferingCheck(suggested_start, suggested_price, warnings)
+
+
+@dataclass(frozen=True)
+class BelowSubscription:
+    purchase_date: date
+    subscription_price: Decimal
+    quote: Decimal
+    gap_pct: Decimal  # (subscription - quote) / subscription, 6 dp
+
+
+@dataclass(frozen=True)
+class ResetSuggestion:
+    after_purchase: date
+    offering_start: date
+    subscription_price: Decimal | None
+
+
+@dataclass(frozen=True)
+class ResetWatch:
+    below_subscription: BelowSubscription | None
+    suggested_offerings: list[ResetSuggestion]
+
+
+def purchase_dates(
+    lot_dates: Iterable[date], period_ends: Iterable[date], today: date
+) -> set[date]:
+    """Every purchase the reset watch looks at: the recorded lots, the stored periods'
+    purchase dates and the plan calendar's Feb/Aug purchases for this year and next."""
+    calendar_days = {
+        last_weekday_of(year, month) for year in (today.year, today.year + 1) for month in (2, 8)
+    }
+    return set(lot_dates) | set(period_ends) | calendar_days
+
+
+def reset_watch(
+    offerings: Sequence[OfferingInfo],
+    purchases: Iterable[date],
+    closes: EmployerCloses,
+    quote: Decimal | None,
+    today: date,
+) -> ResetWatch:
+    """Rule K (spec §5): the plan documents only LINK to the price-reset rule, so this
+    watches and suggests — it never assumes a reset.
+      - below_subscription: the next purchase (on or after `today`) and its covering
+        subscription price, when the latest quote is below that price.
+      - suggested_offerings: each past purchase whose stored close was below its covering
+        subscription price, unless an offering already starts within 45 days after it. The
+        suggestion is the first trading day on or after the 1st of the next month (from the
+        closes; else that 1st) at that day's close (else None)."""
+    days = sorted(set(purchases))
+    below = None
+    upcoming = [day for day in days if day >= today]
+    if upcoming and quote is not None and quote > 0:
+        covering = covering_offering(offerings, upcoming[0])
+        if covering is not None and quote < covering.subscription_price:
+            below = BelowSubscription(
+                purchase_date=upcoming[0],
+                subscription_price=covering.subscription_price,
+                quote=quote,
+                gap_pct=_pct6((covering.subscription_price - quote) / covering.subscription_price),
+            )
+    suggestions: list[ResetSuggestion] = []
+    for day in days:
+        if day >= today:
+            continue
+        covering = covering_offering(offerings, day)
+        close = closes.close_on(day)
+        if covering is None or close is None or close >= covering.subscription_price:
+            continue
+        window_end = day + timedelta(days=RESET_WINDOW_DAYS)
+        if any(day < o.offering_start <= window_end for o in offerings):
+            continue
+        first_day = first_of_next_month(day)
+        found = closes.first_close_on_or_after(first_day)
+        suggestions.append(
+            ResetSuggestion(
+                after_purchase=day,
+                offering_start=first_day if found is None else found[0],
+                subscription_price=None if found is None else price5(found[1]),
+            )
+        )
+    return ResetWatch(below, suggestions)
+
+
+def reset_watch_warning(below: BelowSubscription, ticker: str | None) -> str:
+    """The modeler's line for below_subscription — the page banner's text without its
+    pointer to the plan's price-reset page (spec §5)."""
+    return (
+        f"{ticker or 'The stock'} {price_text(below.quote)} is below your "
+        f"{price_text(below.subscription_price)} subscription price. If the "
+        f"{long_day(below.purchase_date)} purchase closes below it, the plan's reset rule may "
+        "move you to the next offering"
+    )

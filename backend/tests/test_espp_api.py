@@ -323,6 +323,7 @@ async def test_lots_list_is_empty_before_anything_is_stored(auth_client):
         "current_price": None,
         "quoted_at": None,
         "lots": [],
+        "reset_watch": {"below_subscription": None, "suggested_offerings": []},
         # All zeros, never absent (2026-09-07 spec §3.2), and at COLUMN scale so the strip's
         # tiles read "0.0000"/"0.00" rather than a bare "0". avg_paid and gain_pct are the
         # two divisions, so they are the only nulls on an empty book.
