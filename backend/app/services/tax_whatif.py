@@ -30,13 +30,15 @@ MONEY_Q = Decimal("0.01")
 def first_anniversary(purchase: date) -> date:
     """The purchase date's first anniversary.
 
-    February 29 has no anniversary in a non-leap year; the decision (2026-09-09 spec 4i) is
-    March 1, which is also where the IRS's "the day after the anniversary" counting lands.
+    February 29 has no anniversary in a non-leap year: there it is February 28 (2026-12-06
+    spec §2, rule H), the anniversary the first-qualifying-day rule counts from too. It was
+    March 1 (2026-09-09 spec 4i). `is_long_term` still wants a sale STRICTLY after it, so a
+    Feb 29 purchase turns long-term on March 1.
     """
     try:
         return purchase.replace(year=purchase.year + 1)
     except ValueError:
-        return date(purchase.year + 1, 3, 1)
+        return date(purchase.year + 1, 2, 28)
 
 
 def is_long_term(purchase: date, sale: date) -> bool:

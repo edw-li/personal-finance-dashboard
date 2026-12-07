@@ -164,14 +164,25 @@ def test_long_term_is_the_anniversary_not_a_day_count():
     assert espp(sale_price="150", purchase_date=bought, today=date(2028, 3, 2)).term == "long"
 
 
-def test_february_29_has_its_anniversary_on_march_1():
-    """A leap-day purchase has no anniversary in a non-leap year; the decision is March 1,
-    so the sale must be March 2 or later to be long-term."""
-    leap_day = date(2028, 2, 29)
-    assert first_anniversary(leap_day) == date(2029, 3, 1)
+def test_february_29_has_its_anniversary_on_february_28():
+    """2026-12-06 spec §2 (rule H): a leap-day purchase's anniversary in a non-leap year is
+    February 28, the same anniversary the first-qualifying-day rule counts from (it was
+    March 1). Long-term still means STRICTLY after it, so the sale must be March 1 or later."""
+    leap_day = date(2028, 2, 29)  # a Tuesday, the last weekday of February 2028
+    assert first_anniversary(leap_day) == date(2029, 2, 28)
     assert not is_long_term(leap_day, date(2029, 2, 28))
-    assert not is_long_term(leap_day, date(2029, 3, 1))
-    assert is_long_term(leap_day, date(2029, 3, 2))
+    assert is_long_term(leap_day, date(2029, 3, 1))
+    # The decomposition reads the same rule. An offering granted Wed 2027-09-01 puts the
+    # first qualifying day at max(2029-09-01, 2029-02-28) + 1 = 2029-09-02, so both sales
+    # below are disqualifying and only the capital term moves.
+    for sale_day, term in ((date(2029, 2, 28), "short"), (date(2029, 3, 1), "long")):
+        detail = espp(
+            sale_price="150",
+            purchase_date=leap_day,
+            qualifying_date=date(2029, 9, 2),
+            today=sale_day,
+        )
+        assert (detail.disposition, detail.term) == ("disqualified", term)
     # And a purchase whose anniversary year IS a leap year keeps its own date.
     assert first_anniversary(date(2027, 2, 28)) == date(2028, 2, 28)
     assert is_long_term(date(2027, 2, 28), date(2028, 2, 29))
