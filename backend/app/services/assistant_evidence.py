@@ -522,6 +522,16 @@ async def contribution_pace_bundle(
             ),
         ]
         if item.soft_limit is not None:
+            # Which price the cap assumed (2026-12-06 spec §8), in the pace row's own two
+            # phrasings, so the answer and the page never describe different caps.
+            soft_definition = (
+                "The entered limit at today's price: the shares it allows at the subscription "
+                "price, each bought at the plan's rounded-up purchase price on the lower of "
+                "the subscription price and today's quote."
+                if item.soft_limit_basis == "quote"
+                else "The entered limit adjusted for the plan discount, which holds while the "
+                "price stays above your subscription price."
+            )
             quantities.extend(
                 [
                     (
@@ -529,7 +539,7 @@ async def contribution_pace_bundle(
                         "Practical ESPP cap",
                         item.soft_limit,
                         "USD",
-                        "The ESPP calculator's entered limit adjusted for the plan discount.",
+                        soft_definition,
                         [],
                     ),
                     (
