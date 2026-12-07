@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.importer.cells import slugify, synthetic_ticker
 from app.importer.parsers import (
     ParsedEspp,
+    ParsedEsppLot,
     ParsedFocalHistory,
     ParsedNetWorth,
     ParsedPaycheck,
@@ -31,6 +32,7 @@ from app.models import (
     AccountBalance,
     CompEvent,
     EsppLot,
+    EsppOffering,
     EsppPeriod,
     LatestPrice,
     MonthlyCashflow,
@@ -48,6 +50,7 @@ from app.models import (
 )
 from app.seed import seed_tax_definitions
 from app.services import clock
+from app.services.espp_calc import OfferingInfo, covering_offering, first_qualifying_day
 from app.services.month_review import day_label
 from app.services.ordering import ORDERED_LISTS, SORT_INDEX_STEP, next_sort_index, order_lock
 from app.services.people import load_people, primary_person
@@ -853,6 +856,29 @@ async def apply_taxes(db: AsyncSession, parsed: ParsedTaxes, report: SheetReport
             report.add_sample(f"tax_brackets[{key[0]}/{key[1]}/{key[2]}]: deleted (row left sheet)")
 
 
+def _first_qualifying_or_sheet(
+    lot: ParsedEsppLot, offerings: list[OfferingInfo], report: SheetReport
+) -> date:
+    """Rule H (2026-12-06 spec §2): the sheet's qualifying date, unless it is EARLIER than
+    the first qualifying day the covering offering derives — a sale between the two would
+    be labelled qualifying when it is not, so the derived day is stored and the report
+    names both. A later or equal sheet date is kept; with no covering offering there is
+    nothing to derive from, so the sheet's date stands."""
+    covering = covering_offering(offerings, lot.purchase_date)
+    if covering is None:
+        return lot.qualifying_date
+    derived = first_qualifying_day(lot.purchase_date, covering.offering_start)
+    if lot.qualifying_date >= derived:
+        return lot.qualifying_date
+    report.warnings.append(
+        f"ESPP: lot {lot.purchase_date.isoformat()} qualifying date "
+        f"{lot.qualifying_date.isoformat()} is earlier than its first qualifying day "
+        f"{derived.isoformat()} (more than 2 years after the offering's first trading day "
+        f"and more than 1 year after the purchase) — stored {derived.isoformat()}"
+    )
+    return derived
+
+
 async def apply_espp(db: AsyncSession, parsed: ParsedEspp, report: SheetReport) -> None:
     lot_counts = report.counts("espp_lots")
     period_counts = report.counts("espp_periods")
@@ -860,9 +886,15 @@ async def apply_espp(db: AsyncSession, parsed: ParsedEspp, report: SheetReport) 
     existing_lots = {
         lot.purchase_date: lot for lot in (await db.execute(select(EsppLot))).scalars()
     }
+    # READ-only: offerings stay dashboard-only (the importer never writes them), but the
+    # covering offering's start is the grant date every qualifying date derives from.
+    offerings = [
+        OfferingInfo(offering_start=row.offering_start, subscription_price=row.subscription_price)
+        for row in (await db.execute(select(EsppOffering))).scalars()
+    ]
     for lot in parsed.lots:
         fields = {
-            "qualifying_date": lot.qualifying_date,
+            "qualifying_date": _first_qualifying_or_sheet(lot, offerings, report),
             "shares": lot.shares,
             "subscription_price": lot.subscription_price,
             "purchase_fmv": lot.purchase_fmv,
