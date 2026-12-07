@@ -144,7 +144,8 @@ def decompose_espp(
     discount: Decimal,
 ) -> EsppSaleDetail:
     """One leg sold on `sale_date` (2026-12-06 spec §9): qualified from the stored first
-    qualifying day on, and a disqualified leg's capital term from its holding since purchase.
+    qualifying day on, once the holding is long-term too, and the capital term always from
+    the holding since purchase.
 
     Rule I: `adjusted_basis` = price x shares + ordinary income, and the capital leg is
     proceeds - adjusted_basis in both branches, so the three figures a leg shows reconcile
@@ -153,7 +154,11 @@ def decompose_espp(
     """
     proceeds = (shares * sale_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
     cost = (shares * purchase_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-    qualified = sale_date >= qualifying_date
+    held_long = is_long_term(purchase_date, sale_date)
+    # Rule H: more than two years past the grant (the stored first qualifying day) AND more
+    # than one past the purchase. The second test holds by construction for a day derived
+    # under the rule; it is what keeps a day stored before it from qualifying a short holding.
+    qualified = sale_date >= qualifying_date and held_long
     warnings: list[str] = []
     if qualified:
         total_gain = (shares * (sale_price - purchase_price)).quantize(
@@ -169,12 +174,10 @@ def decompose_espp(
             # module's raw ZERO: this figure serializes verbatim, and "0" beside a column
             # of "x.xx" strings would be the one odd cell (Tasks 1-2 review note).
             ordinary = ZERO.quantize(MONEY_Q)
-        term = "long"  # a qualified disposition is >= 1y past purchase by definition
     else:
         ordinary = (shares * (purchase_fmv - purchase_price)).quantize(
             MONEY_Q, rounding=ROUND_HALF_UP
         )
-        term = "long" if is_long_term(purchase_date, sale_date) else "short"
     adjusted_basis = cost + ordinary
     return EsppSaleDetail(
         lot_id=lot_id,
@@ -186,7 +189,7 @@ def decompose_espp(
         adjusted_basis=adjusted_basis,
         ordinary_income=ordinary,
         capital_gain=proceeds - adjusted_basis,
-        term=term,
+        term="long" if held_long else "short",
         disposition="qualified" if qualified else "disqualified",
         warnings=warnings,
     )

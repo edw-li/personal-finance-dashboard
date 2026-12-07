@@ -270,6 +270,20 @@ def test_the_three_shown_figures_reconcile_to_the_cent():
         assert leg.proceeds - leg.adjusted_basis == leg.capital_gain
 
 
+def test_a_qualifying_day_stored_too_early_never_qualifies_a_short_holding():
+    """Rule H wants MORE than a year past the purchase as well as more than two past the
+    grant. A stored first qualifying day from before that rule, here the purchase's first
+    anniversary itself, cannot qualify a sale that is not yet long-term: the leg is
+    disqualified, and its term is read from the holding rather than assumed."""
+    anniversary = first_anniversary(PURCHASE)  # 2027-02-28
+    on_it = espp(sale_price="150", qualifying_date=anniversary, today=anniversary)
+    assert (on_it.disposition, on_it.term) == ("disqualified", "short")
+    assert str(on_it.ordinary_income) == "350.00"  # the disqualified bargain element
+    day_after = anniversary + timedelta(days=1)
+    after_it = espp(sale_price="150", qualifying_date=anniversary, today=day_after)
+    assert (after_it.disposition, after_it.term) == ("qualified", "long")
+
+
 # --- key mapping ---
 
 
