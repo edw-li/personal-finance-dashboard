@@ -277,9 +277,11 @@ def _validated_profile(
     """One profile's stored columns, validated as a WHOLE row (Plan 4 house law) so a
     PATCH can hand over the merged values and get the same rules as a POST.
 
-    `stored_espp_pct` is the row's rate on a PATCH: the plan's 1–25 % range is write-only
+    `stored_espp_pct` is the row's rate on a PATCH, and on a POST the rate the person's
+    profile in force on the new date already deducts: the plan's 1–25 % range is write-only
     (2026-12-06 spec §7), so only a rate that changes meets it, and a stored rate outside it,
-    omitted or sent back unchanged, never blocks an edit. The 0–1 fence applies to every row.
+    omitted, sent back unchanged or carried into a new profile, never blocks the write. The
+    0–1 fence applies to every row.
 
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
@@ -380,6 +382,20 @@ async def _require_free_effective_date(
         )
 
 
+async def _espp_pct_in_force(db: AsyncSession, person_id: int, day: date) -> Decimal | None:
+    """The ESPP rate of the person's profile in force on `day` (the latest effective on or
+    before it), or None when none is: a profile dated before the person's first has nothing
+    to carry, so its rate is new and meets the plan's range."""
+    return (
+        await db.execute(
+            select(PaycheckProfile.espp_pct)
+            .where(PaycheckProfile.person_id == person_id, PaycheckProfile.effective_date <= day)
+            .order_by(PaycheckProfile.effective_date.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 def _merged(provided: dict, key: str, current):
     """PATCH merge for a NOT NULL column: absent keeps it, and an explicit null reads as
     a no-op request rather than an error (portfolio.py's update_security posture). Every
@@ -436,6 +452,11 @@ async def create_profile(
         pcts={name: getattr(body, name) for name in PCT_FIELDS},
         optional_pcts={name: getattr(body, name) for name in OPTIONAL_PCT_FIELDS},
         match={name: getattr(body, name) for name in MATCH_FIELDS},
+        # A create has no row of its own: what it carries over is the rate in force on its
+        # date. The comp review's paycheck follow-up copies that profile whole
+        # (api/comp.py's PROFILE_COPY), so a raise must not be refused over a legacy rate
+        # it never touched.
+        stored_espp_pct=await _espp_pct_in_force(db, person_id, body.effective_date),
     )
     # (person_id, effective_date) is the natural key. Plain check-then-409: two concurrent
     # creates of the same pair would race into an IntegrityError, an accepted house class

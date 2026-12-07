@@ -235,13 +235,31 @@ async def test_offering_writes_store_what_was_typed_and_answer_with_the_grant_da
     assert (fixed.json()["suggested_start"], fixed.json()["suggested_price"]) == (None, None)
 
 
-async def test_offering_findings_stay_quiet_without_an_employer_ticker(auth_client):
+async def test_offering_price_findings_stay_quiet_without_an_employer_ticker(auth_client):
+    # No ticker, no closes: nothing to check a subscription price against.
     created = await auth_client.post(
-        OFFERINGS, json={"offering_start": "2030-09-01", "subscription_price": "39.50"}
+        OFFERINGS, json={"offering_start": "2030-09-03", "subscription_price": "39.50"}
     )
     assert created.status_code == 201, created.text
     assert created.json()["warnings"] == []
     assert (created.json()["suggested_start"], created.json()["suggested_price"]) == (None, None)
+
+
+async def test_a_start_on_no_trading_day_moves_by_the_calendar_without_any_close(auth_client):
+    # Sun Sep 1, 2030, then Labor Day: the exchange's calendar knows the grant was Tue Sep 3
+    # without a stored close, so the finding needs no ticker; the price finding does.
+    created = await auth_client.post(
+        OFFERINGS, json={"offering_start": "2030-09-01", "subscription_price": "39.50"}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["warnings"] == [
+        "Sep 1, 2030 was not a trading day — the offering's grant date is its first trading "
+        "day, Sep 3, 2030"
+    ]
+    assert (created.json()["suggested_start"], created.json()["suggested_price"]) == (
+        "2030-09-03",
+        None,
+    )
 
 
 # --- the price-reset watch (spec §5) ---
@@ -719,6 +737,34 @@ async def test_period_rate_is_null_when_no_paycheck_ever_deducts_for_the_espp(
     # rate never entered): there is no rate to compare with, and "Use 0%" must not offer to
     # zero every period.
     await seed_participant(db, (date(2031, 1, 1), "0"))
+    created = await auth_client.post(PERIODS, json=period_body("Sep 2031–Feb 2032", "0.08"))
+    assert created.status_code == 201, created.text
+    assert (created.json()["profile_pct"], created.json()["rate_warning"]) == (None, None)
+    (listed,) = (await auth_client.get(PERIODS)).json()
+    assert (listed["profile_pct"], listed["rate_warning"]) == (None, None)
+
+
+async def test_period_rate_is_null_when_only_someone_elses_future_profile_deducts(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    # The primary's paycheck has never deducted (the rate never entered) and a partner
+    # enrolls next January. Nobody deducts today, so the periods belong to the primary, whose
+    # own rates hold none to compare with: the partner's future 10% must not make the
+    # primary's 0% read "your paycheck deducts 0%", or "Use 0%" would zero the period.
+    await seed_participant(db, (date(2031, 1, 1), "0"))
+    partner = Person(name="Partner")
+    db.add(partner)
+    await db.flush()
+    db.add(
+        PaycheckProfile(
+            person_id=partner.id,
+            effective_date=date(2032, 1, 1),
+            annual_salary=D("104000.00"),  # invented
+            espp_pct=D("0.10"),
+        )
+    )
+    await db.commit()
     created = await auth_client.post(PERIODS, json=period_body("Sep 2031–Feb 2032", "0.08"))
     assert created.status_code == 201, created.text
     assert (created.json()["profile_pct"], created.json()["rate_warning"]) == (None, None)

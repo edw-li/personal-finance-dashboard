@@ -1,9 +1,10 @@
 """US bank-holiday calendar + business-day stepping (2026-08-24 calendar spec §4).
 
-Pure module — no DB, no HTTP, no clock (rsu_vesting's posture). Owns the app's ONLY
+Pure module — no DB, no HTTP, no clock (rsu_vesting's posture). Owns the app's BANK
 holiday logic: the 11 Federal Reserve holidays with the Fed observation rule — a Sunday
 holiday observes the following Monday; a Saturday holiday observes NOTHING (Reserve
-Banks are open the preceding Friday, unlike the federal-workforce rule).
+Banks are open the preceding Friday, unlike the federal-workforce rule). The stock
+market's own calendar, which differs, is services/market_days.py.
 
 Known v1 approximations, accepted by the spec: employer payroll calendars differ from
 Fed holidays, and DC Emancipation Day occasionally moves Tax Day. Both are ignored.
@@ -18,12 +19,12 @@ _SATURDAY = 5
 _SUNDAY = 6
 
 
-def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+def nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
     first_offset = (weekday - date(year, month, 1).weekday()) % 7
     return date(year, month, 1 + first_offset + 7 * (n - 1))
 
 
-def _last_weekday(year: int, month: int, weekday: int) -> date:
+def last_weekday_in_month(year: int, month: int, weekday: int) -> date:
     last = date(year, month, calendar.monthrange(year, month)[1])
     return last - timedelta(days=(last.weekday() - weekday) % 7)
 
@@ -43,12 +44,12 @@ def us_bank_holidays(year: int) -> set[date]:
     observed = {day + timedelta(days=1) if day.weekday() == _SUNDAY else day for day in fixed}
     observed.update(
         (
-            _nth_weekday(year, 1, _MONDAY, 3),  # Martin Luther King Jr. Day
-            _nth_weekday(year, 2, _MONDAY, 3),  # Washington's Birthday
-            _last_weekday(year, 5, _MONDAY),  # Memorial Day
-            _nth_weekday(year, 9, _MONDAY, 1),  # Labor Day
-            _nth_weekday(year, 10, _MONDAY, 2),  # Columbus Day
-            _nth_weekday(year, 11, _THURSDAY, 4),  # Thanksgiving Day
+            nth_weekday(year, 1, _MONDAY, 3),  # Martin Luther King Jr. Day
+            nth_weekday(year, 2, _MONDAY, 3),  # Washington's Birthday
+            last_weekday_in_month(year, 5, _MONDAY),  # Memorial Day
+            nth_weekday(year, 9, _MONDAY, 1),  # Labor Day
+            nth_weekday(year, 10, _MONDAY, 2),  # Columbus Day
+            nth_weekday(year, 11, _THURSDAY, 4),  # Thanksgiving Day
         )
     )
     return observed

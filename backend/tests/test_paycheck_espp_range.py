@@ -130,6 +130,33 @@ async def test_the_pages_full_row_patch_keeps_a_legacy_rate_editable(auth_client
     assert changed.json()["detail"] == ESPP_PCT_MESSAGE
 
 
+async def test_a_new_profile_carries_the_legacy_rate_in_force_on_its_date(auth_client, db, me):
+    """A create has no row of its own, so what it carries over is the rate in force on its
+    date: the comp review's paycheck follow-up copies that profile whole with a raise, and
+    the legacy 30 % rides along. A changed rate outside the range still 422s, and so does a
+    profile dated before the person's first, which has no rate to carry."""
+    await stored_row(db, me, "0.300000000")  # effective Jan 1, 2025
+    raised = await auth_client.post(
+        PROFILES,
+        json=payload(effective_date="2025-03-01", annual_salary="104000", espp_pct="0.300000000"),
+    )
+    assert raised.status_code == 201, raised.text
+    assert (raised.json()["annual_salary"], raised.json()["espp_pct"]) == (
+        "104000.00",
+        "0.300000000",
+    )
+    changed = await auth_client.post(
+        PROFILES, json=payload(effective_date="2025-06-01", espp_pct="0.35")
+    )
+    assert changed.status_code == 422
+    assert changed.json()["detail"] == ESPP_PCT_MESSAGE
+    earlier = await auth_client.post(
+        PROFILES, json=payload(effective_date="2024-06-01", espp_pct="0.30")
+    )
+    assert earlier.status_code == 422
+    assert earlier.json()["detail"] == ESPP_PCT_MESSAGE
+
+
 async def test_the_preview_refuses_the_same_rates_in_the_same_words(auth_client, me):
     created = await auth_client.post(PROFILES, json=payload())
     assert created.status_code == 201, created.text

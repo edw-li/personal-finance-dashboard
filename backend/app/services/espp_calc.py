@@ -27,6 +27,7 @@ from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from app.services.day_labels import long_day
+from app.services.market_days import first_trading_day_on_or_after
 
 ZERO = Decimal("0")
 ONE = Decimal("1")
@@ -119,17 +120,10 @@ def first_of_next_month(day: date) -> date:
 
 
 def first_trading_day_estimate(year: int, month: int) -> date:
-    """The first Mon–Fri of the month, skipping New Year's Day and Labor Day (September's
-    first Monday) — the estimate for a month with no stored closes yet. It only labels a
-    hypothetical offering (spec §5); no figure is priced from it."""
-    day = date(year, month, 1)
-    while (
-        day.weekday() >= 5
-        or (month == 1 and day.day == 1)
-        or (month == 9 and day.weekday() == 0 and day.day <= 7)
-    ):
-        day += timedelta(days=1)
-    return day
+    """The month's first trading day by the exchange's calendar (services/market_days) — the
+    estimate for a month with no stored closes yet. It only labels a hypothetical offering
+    (spec §5); no figure is priced from it."""
+    return first_trading_day_on_or_after(date(year, month, 1))
 
 
 # --- the words a warning prints ---
@@ -184,21 +178,20 @@ class EmployerCloses:
             candidate -= timedelta(days=1)
         return None
 
-    def grant_close(self, offering_start: date) -> tuple[date, Decimal] | None:
-        """(date, close) of an offering's grant — the first trading day on or after its
-        stored start, and that day's close (rule A) — or None when the history cannot tell:
-        it does not reach back to the start, or holds no close in the 10 days after it."""
-        if self.oldest_day is None or self.oldest_day > offering_start:
-            return None
-        return self.first_close_on_or_after(offering_start)
-
 
 def grant_date(offering_start: date, closes: EmployerCloses) -> date:
     """The grant date every qualifying date counts its 2 years from (rules A, H): the
-    offering's first trading day when the stored closes reach its start, else the start as
-    stored. An offering stored on Sun Sep 1 with closes showing Tue Sep 3 granted on Sep 3."""
-    found = closes.grant_close(offering_start)
-    return offering_start if found is None else found[0]
+    offering's first trading day on or after its stored start, by the exchange's calendar
+    (services/market_days) — an offering stored on Sun Sep 1, 2030 was granted on Tue Sep 3,
+    after Labor Day, whether or not any close is stored. A stored close on an earlier day
+    wins, since the market plainly traded then (a closure the calendar does not know of
+    cannot hide a trade). A MISSING close never moves the date: a gap in the history is not
+    a holiday, and counting from the next close would push every qualifying date later."""
+    by_calendar = first_trading_day_on_or_after(offering_start)
+    found = closes.first_close_on_or_after(offering_start)
+    if found is not None and found[0] < by_calendar:
+        return found[0]
+    return by_calendar
 
 
 def running_avg_paid(lots) -> list[Decimal | None]:
@@ -401,8 +394,9 @@ class RowPlan:
     fmv_source: str | None = None
     # A derived row: seeded from the latest stored period, not a fact.
     illustrative: bool = False
-    # The purchase this row IS: a lot recorded inside its dates (plan_year_rows matches by
-    # containment, so a stored period's end may be its calendar end, after the purchase).
+    # The purchase this row IS: a lot recorded in its purchase window (plan_year_rows'
+    # `buys`: inside its dates, at most 10 days before its end), so a stored period's end may
+    # be its calendar end, after the purchase.
     recorded: RecordedLot | None = None
 
     @property
@@ -455,11 +449,12 @@ def plan_year_rows(
     equality: a period stored with its calendar end (Aug 31) still takes the purchase made
     on the last trading day (Aug 29). And not the period's whole span: a mistyped start
     never lets a period take the other half's purchase. A period buys once — in chain
-    order, each takes the latest lot in its window that no earlier period took — and a lot
-    is used once. A half with no stored period takes one recorded row per lot bought in it
-    that no stored period took. A half with neither is derived (illustrative) — unless the
-    year has lots and the half's purchase is already behind `today`: nothing was bought
-    then, so there is nothing to model. Callers that pass no lots (the calendar, the pace
+    order, each takes the latest lot in its window bought after the lot the period before
+    it took, so the chain never runs backwards — and a lot is used once. A half with no
+    stored period takes one recorded row per lot bought in it that no stored period took. A
+    half with neither is derived (illustrative) — unless the year has lots and the half's
+    purchase is already behind `today`: nothing was bought then, so there is nothing to
+    model. Callers that pass no lots (the calendar, the pace
     walk) get exactly the two rows they always got. A lot without a positive subscription
     price (the 25k limit divides by it; only a direct write or an imported 0 can store one)
     is left out with a warning, never a 500.
@@ -478,13 +473,21 @@ def plan_year_rows(
 
     # Which lot each stored period of the year bought, by period id. The latest lot in the
     # window is the one nearest the period's end — the purchase an exact end date would name.
+    # Each claim is later than the one before it: overlapping windows (a mistyped start) must
+    # never chain Feb 28's lot ahead of Feb 27's. A lot left behind says so (`unchained`).
     claims: dict[int, RecordedLot] = {}
     taken: set[date] = set()
+    last_claimed: date | None = None
     for row in year_rows:
-        candidates = [lot for lot in year_lots if lot.purchase_date not in taken and buys(row, lot)]
+        candidates = [
+            lot
+            for lot in year_lots
+            if (last_claimed is None or lot.purchase_date > last_claimed) and buys(row, lot)
+        ]
         if candidates:
             claims[row.id] = candidates[-1]
-            taken.add(candidates[-1].purchase_date)
+            last_claimed = candidates[-1].purchase_date
+            taken.add(last_claimed)
 
     def resolve(label: str, purchase_date: date) -> tuple[Decimal | None, date | None, str]:
         sub, off_start = _resolve_subscription(
@@ -641,10 +644,13 @@ def plan_year_rows(
                 )
                 for lot in bought
             ]
-        if year_lots and today is not None and end < today:
+        if of_year and today is not None and end < today:
             # Nothing to model — but say so: a purchase that happened and was never recorded
-            # would otherwise vanish from the chain without a word.
-            warnings.append(f"No lot is recorded for the {long_day(end)} purchase.")
+            # would otherwise vanish from the chain without a word. A lot of this half that
+            # the chain left out (no positive subscription price, or claimed across the
+            # month split) is recorded, and `unchained` or its row says what became of it.
+            if not any((lot.purchase_date.month <= 6) == h1_half for lot in of_year):
+                warnings.append(f"No lot is recorded for the {long_day(end)} purchase.")
             return []
         return [derived(label, start, end)]
 
@@ -879,7 +885,9 @@ def price_row_fmvs(
     calendar end, Sun Aug 31, prices at Fri Aug 29's close; else `fallback` — the typed FMV
     (`fallback_source` "override") or the latest quote ("quote"). The knob therefore moves
     only purchases that have not happened. A purchase the history has reached but holds no
-    close for in its window (a gap) falls back too, and says so."""
+    close for in its window (a gap) falls back too, and says so. A window whose last close
+    is not the purchase day's (a gap at the purchase itself) still prices at that close —
+    nearer the purchase than today's quote — and names the day it took."""
     priced: list[RowPlan] = []
     warnings: list[str] = []
     for row in rows:
@@ -891,7 +899,13 @@ def price_row_fmvs(
         reached = closes.newest_day is not None and purchase_day <= closes.newest_day
         found = closes.last_close_in(opens, ends) if reached else None
         if found is not None:
-            priced.append(replace(row, purchase_fmv=found[1], fmv_source="close"))
+            day, close = found
+            if day != purchase_day:
+                warnings.append(
+                    f"no stored close on {long_day(purchase_day)} for {row.label}; its FMV is "
+                    f"the {long_day(day)} close"
+                )
+            priced.append(replace(row, purchase_fmv=close, fmv_source="close"))
             continue
         if reached:
             what = "typed FMV" if fallback_source == "override" else "latest quote"
@@ -1134,13 +1148,12 @@ class OfferingCheck:
 def offering_checks(
     offering_start: date, subscription_price: Decimal, closes: EmployerCloses
 ) -> OfferingCheck:
-    """Rule A against the stored closes (spec §3): the grant date is the offering's first
-    trading day and the subscription price is that day's close. Quiet when the history does
-    not reach back to the start, or holds no close in the 10 days after it."""
-    first = closes.grant_close(offering_start)
-    if first is None:
-        return OfferingCheck(None, None, [])
-    grant_day, close = first
+    """Rule A (spec §3): the grant date is the offering's first trading day (grant_date — the
+    exchange's calendar, so a start on a weekend or a holiday moves even with no history),
+    and the subscription price is that day's close: checked against the stored close, and
+    quiet when the history holds none for the grant day."""
+    grant_day = grant_date(offering_start, closes)
+    close = closes.close_on(grant_day)
     warnings: list[str] = []
     suggested_start = None
     if grant_day != offering_start:
@@ -1150,7 +1163,7 @@ def offering_checks(
             f"is its first trading day, {long_day(grant_day)}"
         )
     suggested_price = None
-    if abs(subscription_price - close) > HALF_CENT:
+    if close is not None and abs(subscription_price - close) > HALF_CENT:
         suggested_price = price5(close)
         warnings.append(
             "Subscription price is the close on the grant date: "
@@ -1207,9 +1220,9 @@ def reset_watch(
         subscription price, when the latest quote is below that price.
       - suggested_offerings: each past purchase whose stored close was below its covering
         subscription price, unless an offering already starts within 45 days after it. The
-        suggestion is the first trading day on or after the 1st of the next month (from the
-        closes; else first_trading_day_estimate's weekday that skips Labor Day and New
-        Year's Day) at that day's close (else None)."""
+        suggestion is the first trading day on or after the 1st of the next month
+        (grant_date: the exchange's calendar, so a gap in the history never names a later
+        day) at that day's stored close (else None)."""
     days = sorted(set(purchases))
     below = None
     upcoming = [day for day in days if day >= today]
@@ -1233,16 +1246,13 @@ def reset_watch(
         window_end = day + timedelta(days=RESET_WINDOW_DAYS)
         if any(day < o.offering_start <= window_end for o in offerings):
             continue
-        first_day = first_of_next_month(day)
-        found = closes.first_close_on_or_after(first_day)
-        # No close yet: the estimate skips the weekend and the holiday (Labor Day, New
-        # Year's Day) the 1st can be, so the suggestion never names a non-trading day.
-        estimate = first_trading_day_estimate(first_day.year, first_day.month)
+        start = grant_date(first_of_next_month(day), closes)
+        close_then = closes.close_on(start)
         suggestions.append(
             ResetSuggestion(
                 after_purchase=day,
-                offering_start=estimate if found is None else found[0],
-                subscription_price=None if found is None else price5(found[1]),
+                offering_start=start,
+                subscription_price=None if close_then is None else price5(close_then),
             )
         )
     return ResetWatch(below, suggestions)

@@ -616,18 +616,16 @@ async def _get_period(db: AsyncSession, period_id: int) -> EsppPeriod:
 async def _rate_timeline(db: AsyncSession, today: date) -> list[tuple[date, Decimal]]:
     """The ESPP participant's (effective_date, espp_pct) pairs — the person the stored
     periods belong to (api/paycheck.py's _espp_participants, primary first). Empty when
-    the roster is, and when no paycheck profile of anyone has ever deducted for the ESPP:
-    _espp_participants then falls back to the primary, whose 0% is "rate never entered",
-    not a rate to compare with — "Use 0%" would offer to zero every period."""
+    the roster is, and when that person's own profiles have never deducted for the ESPP:
+    _espp_participants falls back to the primary when no profile in force today deducts,
+    and the primary's 0% is then "rate never entered", not a rate to compare with — "Use
+    0%" would offer to zero every period. It is the chosen person's rates that must hold
+    one, not anyone's: a partner's enrollment dated next January says nothing about the
+    primary's paycheck."""
     # Imported here, not at the top: api/paycheck.py's pace reads this module's quote, and
     # a top-level import each way would make the two routers a circular import.
     from app.api.paycheck import _espp_participants
 
-    ever_enrolled = (
-        await db.execute(select(PaycheckProfile.id).where(PaycheckProfile.espp_pct > 0).limit(1))
-    ).first()
-    if ever_enrolled is None:
-        return []
     participants = await _espp_participants(db, today)
     if not participants:
         return []
@@ -638,7 +636,10 @@ async def _rate_timeline(db: AsyncSession, today: date) -> list[tuple[date, Deci
             )
         )
     ).all()
-    return [(row[0], row[1]) for row in rows]
+    timeline = [(row[0], row[1]) for row in rows]
+    if not any(pct > 0 for _, pct in timeline):
+        return []
+    return timeline
 
 
 def _period_out(period: EsppPeriod, timeline: list[tuple[date, Decimal]], today: date) -> PeriodOut:

@@ -280,16 +280,38 @@ def test_offering_checks_stay_quiet_when_the_closes_cannot_tell():
     assert calc.offering_checks(date(2030, 9, 3), D("1.00"), calc.EmployerCloses()).warnings == []
 
 
-def test_the_grant_date_is_the_first_stored_close_on_or_after_the_offering_start():
-    # Stored Sun Sep 1, 2030: the closes reach back past it (Fri Aug 30), so the grant date
-    # is the first trading day after it, Tue Sep 3 (rule A).
+def test_the_grant_date_is_the_offerings_first_trading_day_by_the_calendar():
+    # Stored Sun Sep 1, 2030, the day before Labor Day: the grant was Tue Sep 3 (rule A),
+    # with the closes or without them.
     assert calc.grant_date(date(2030, 9, 1), GRANT_CLOSES) == date(2030, 9, 3)
+    assert calc.grant_date(date(2030, 9, 1), calc.EmployerCloses()) == date(2030, 9, 3)
     assert calc.grant_date(date(2030, 9, 3), GRANT_CLOSES) == date(2030, 9, 3)
-    # The closes cannot tell — the start is before the oldest close, or no close follows
-    # within 10 days, or there are none — so the stored start stands.
+    # A trading day stands whether or not the history holds its close.
     assert calc.grant_date(date(2030, 8, 29), GRANT_CLOSES) == date(2030, 8, 29)
     assert calc.grant_date(date(2030, 9, 4), GRANT_CLOSES) == date(2030, 9, 4)
-    assert calc.grant_date(date(2030, 9, 1), calc.EmployerCloses()) == date(2030, 9, 1)
+
+
+def test_a_missing_close_on_the_grant_day_never_moves_the_grant_date():
+    # Tue Sep 3, 2030 traded, but the history skips it: the next close (Wed Sep 4) is a gap,
+    # not a holiday, so the first qualifying day still counts from Sep 3 (Sep 4, 2032).
+    gap = calc.EmployerCloses([(date(2030, 8, 30), D("39.5000")), (date(2030, 9, 4), D("40.2000"))])
+    assert calc.grant_date(date(2030, 9, 3), gap) == date(2030, 9, 3)
+    assert calc.first_qualifying_day(date(2031, 8, 29), calc.grant_date(date(2030, 9, 3), gap)) == (
+        date(2032, 9, 4)
+    )
+    # Nor does the offering check call the day "not a trading day", or price it from Sep 4.
+    assert calc.offering_checks(date(2030, 9, 3), D("1.00"), gap) == calc.OfferingCheck(
+        None, None, []
+    )
+
+
+def test_a_close_on_a_day_the_calendar_calls_closed_still_dates_the_grant():
+    # A trade the calendar cannot know of (a stored close on Labor Day, Mon Sep 2, 2030)
+    # plainly happened: it is the grant day.
+    traded = calc.EmployerCloses(
+        [(date(2030, 9, 2), D("39.9000")), (date(2030, 9, 3), D("40.0000"))]
+    )
+    assert calc.grant_date(date(2030, 9, 1), traded) == date(2030, 9, 2)
 
 
 def test_lot_checks_count_the_two_years_from_the_offerings_first_trading_day():
@@ -302,9 +324,9 @@ def test_lot_checks_count_the_two_years_from_the_offerings_first_trading_day():
     assert check.warnings == [
         "Qualifies on Sep 4, 2032, not Sep 2, 2032 — the rule is more than 1 and 2 years"
     ]
-    # Without closes that reach the start, the stored start is the grant date.
+    # No closes at all: the exchange's calendar still dates the grant Tue Sep 3.
     blind = calc.lot_checks(lot, [sunday], calc.EmployerCloses(), DISCOUNT)
-    assert (blind.derived_qualifying_date, blind.warnings) == (date(2032, 9, 2), [])
+    assert (blind.derived_qualifying_date, blind.warnings) == (date(2032, 9, 4), check.warnings)
 
 
 # --- the price-reset watch (spec §5) ---
@@ -367,6 +389,19 @@ def test_reset_watch_estimates_the_first_trading_day_when_no_close_is_stored_for
     assert watch.below_subscription is None  # no quote, nothing to compare
     # No close is stored for September, so the start is estimated: Mon Sep 1, 2031 is Labor
     # Day, so Tue Sep 2 — never the holiday itself.
+    assert watch.suggested_offerings == [
+        calc.ResetSuggestion(date(2031, 8, 29), date(2031, 9, 2), None)
+    ]
+
+
+def test_reset_watch_names_the_first_trading_day_even_when_the_history_skips_it():
+    # September's closes skip Tue Sep 2, 2031 (a gap: Labor Day was Sep 1) and resume Wed
+    # Sep 3. The suggestion is still the first trading day, Sep 2, with no price to offer —
+    # never Sep 3 at its close.
+    closes = calc.EmployerCloses(
+        [(date(2031, 8, 29), D("38.0000")), (date(2031, 9, 3), D("37.0000"))]
+    )
+    watch = calc.reset_watch([FIRST], {date(2031, 8, 29)}, closes, None, WATCH_TODAY)
     assert watch.suggested_offerings == [
         calc.ResetSuggestion(date(2031, 8, 29), date(2031, 9, 2), None)
     ]
@@ -708,6 +743,67 @@ def test_price_row_fmvs_says_when_a_reached_purchase_has_no_close_in_its_window(
         "no stored close from Aug 19, 2031 to Aug 29, 2031 for Mar–Aug 2031; its FMV is the "
         "latest quote"
     ]
+
+
+def test_price_row_fmvs_says_when_the_window_misses_the_purchase_days_own_close():
+    # The history reaches past the Fri Aug 29, 2031 purchase but skips that day: Mon Aug 25's
+    # 40.00 is the last close in the window. Nearer the purchase than the quote, so it
+    # prices the row — and says which day it is, never passing for the purchase's own.
+    stale = calc.EmployerCloses(
+        [
+            (date(2031, 2, 28), D("52.3000")),
+            (date(2031, 8, 25), D("40.0000")),
+            (date(2031, 9, 2), D("37.5000")),
+        ]
+    )
+    rows, _ = calc.plan_year_rows(2031, [], [FIRST], None, None)
+    priced, warnings = calc.price_row_fmvs(rows, stale, D("36.00"), "quote")
+    assert (priced[1].purchase_fmv, priced[1].fmv_source) == (D("40.0000"), "close")
+    assert warnings == [
+        "no stored close on Aug 29, 2031 for Mar–Aug 2031; its FMV is the Aug 25, 2031 close"
+    ]
+
+
+def test_overlapping_windows_never_chain_a_later_lot_before_an_earlier_one():
+    # "Mar–Aug 2031" mistyped as Feb 20–Mar 5, 2031: its purchase window (Feb 23–Mar 5)
+    # overlaps the Sep–Feb period's (Feb 18–28). The Sep–Feb period takes its latest lot, Fri
+    # Feb 28; the mistyped one may only take a lot bought after that, so Thu Feb 27's is
+    # never chained behind Feb 28's — it is left out, and said so.
+    thursday = replace(LOT_FEB, purchase_date=date(2031, 2, 27), shares=D("10.0000"))
+    stored = [
+        stored_period(7, H1_2031, date(2030, 9, 1), date(2031, 2, 28)),
+        stored_period(8, H2_2031, date(2031, 2, 20), date(2031, 3, 5)),
+    ]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB, thursday], today=WATCH_TODAY
+    )
+    assert [(r.period_id, r.recorded) for r in rows] == [(7, LOT_FEB), (8, None)]
+    assert warnings == [
+        "the lot purchased Feb 27, 2031 is a second purchase for Sep 2030–Feb 2031, so the "
+        "chain leaves it out — a period buys once"
+    ]
+
+
+def test_a_lot_left_out_for_its_price_is_still_a_recorded_purchase():
+    # Fri Feb 28, 2031's lot has no positive subscription price, so the chain leaves it out —
+    # but it IS the half's recorded purchase: no "No lot is recorded" beside it, and no
+    # illustrative row for a half that is already behind today.
+    zero = replace(LOT_FEB, subscription_price=D("0.00000"))
+    left_out = (
+        "the lot purchased Feb 28, 2031 has no positive subscription price, so the chain "
+        "leaves it out — correct the lot's subscription price"
+    )
+    rows, warnings = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[zero, LOT_AUG], today=WATCH_TODAY
+    )
+    assert [(r.label, r.recorded) for r in rows] == [(H2_2031, LOT_AUG)]
+    assert warnings == [left_out]
+    # The year's only lot left out: both halves are past, neither is modeled.
+    rows, warnings = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[zero], today=WATCH_TODAY
+    )
+    assert rows == []
+    assert warnings == ["No lot is recorded for the Aug 29, 2031 purchase.", left_out]
 
 
 def test_the_reset_watch_never_names_a_calendar_end_that_already_bought_as_coming():
