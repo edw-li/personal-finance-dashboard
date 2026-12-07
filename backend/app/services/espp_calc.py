@@ -1193,7 +1193,8 @@ def reset_watch(
       - suggested_offerings: each past purchase whose stored close was below its covering
         subscription price, unless an offering already starts within 45 days after it. The
         suggestion is the first trading day on or after the 1st of the next month (from the
-        closes; else that 1st) at that day's close (else None)."""
+        closes; else first_trading_day_estimate's weekday that skips Labor Day and New
+        Year's Day) at that day's close (else None)."""
     days = sorted(set(purchases))
     below = None
     upcoming = [day for day in days if day >= today]
@@ -1219,10 +1220,13 @@ def reset_watch(
             continue
         first_day = first_of_next_month(day)
         found = closes.first_close_on_or_after(first_day)
+        # No close yet: the estimate skips the weekend and the holiday (Labor Day, New
+        # Year's Day) the 1st can be, so the suggestion never names a non-trading day.
+        estimate = first_trading_day_estimate(first_day.year, first_day.month)
         suggestions.append(
             ResetSuggestion(
                 after_purchase=day,
-                offering_start=first_day if found is None else found[0],
+                offering_start=estimate if found is None else found[0],
                 subscription_price=None if found is None else price5(found[1]),
             )
         )

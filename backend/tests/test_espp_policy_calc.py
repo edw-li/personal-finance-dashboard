@@ -345,12 +345,14 @@ def test_reset_watch_suggests_nothing_once_the_reset_offering_is_stored():
     assert str(watch.below_subscription.gap_pct) == "0.040000"
 
 
-def test_reset_watch_falls_back_to_the_1st_when_no_close_is_stored_for_the_next_month():
+def test_reset_watch_estimates_the_first_trading_day_when_no_close_is_stored_for_it():
     closes = calc.EmployerCloses([(date(2031, 8, 29), D("38.0000"))])
     watch = calc.reset_watch([FIRST], {date(2031, 8, 29)}, closes, None, WATCH_TODAY)
     assert watch.below_subscription is None  # no quote, nothing to compare
+    # No close is stored for September, so the start is estimated: Mon Sep 1, 2031 is Labor
+    # Day, so Tue Sep 2 — never the holiday itself.
     assert watch.suggested_offerings == [
-        calc.ResetSuggestion(date(2031, 8, 29), date(2031, 9, 1), None)
+        calc.ResetSuggestion(date(2031, 8, 29), date(2031, 9, 2), None)
     ]
 
 
