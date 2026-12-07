@@ -119,6 +119,13 @@ MATCH_FIELDS = (*MATCH_RATE_FIELDS, *MATCH_BAND_FIELDS)
 # 2, not 1: a 200 % match is a real plan shape, so 1.0 is not the ceiling. The mis-scale
 # guard is still `_validated_pct`'s — a 50 meant as 50 % must never reach the formula.
 MATCH_RATE_MAX = Decimal(2)
+# The plan's contribution range (2026-12-06 spec §7, rule F): 1–25 % of eligible pay, or 0
+# to not participate. 15 % is the maximum DISCOUNT, never the rate's ceiling. Write-only: a
+# stored rate outside it still computes, and only a write that SENDS the rate is checked.
+# The ESPP periods writer (api/espp.py, lane E1) refuses with this same sentence.
+ESPP_PCT_MIN = Decimal("0.01")
+ESPP_PCT_MAX = Decimal("0.25")
+ESPP_PCT_MESSAGE = "ESPP contributions are 1–25% of eligible pay — or 0 to not participate"
 CONTRIBUTIONS_WARNING = "contribution percentages exceed 100%"
 NEGATIVE_NET_WARNING = "net pay is negative"
 # Which HSA cap applies to this person. One tuple, one message — the message names the
@@ -201,6 +208,15 @@ def _validated_pct(value: Decimal, field: str) -> Decimal:
     return quantized
 
 
+def _validated_espp_pct(value: Decimal, field: str) -> Decimal:
+    """`_validated_pct` first, so a 13 meant as 13 % keeps the mis-scale sentence; then the
+    plan's own range."""
+    quantized = _validated_pct(value, field)
+    if quantized != 0 and not ESPP_PCT_MIN <= quantized <= ESPP_PCT_MAX:
+        raise HTTPException(status_code=422, detail=ESPP_PCT_MESSAGE)
+    return quantized
+
+
 def _validated_match_rate(value: Decimal, field: str) -> Decimal:
     """A match rate at the pcts' own 9 dp, bounded at 2 rather than 1: a 200 % match is a
     real plan, while a 50 meant as 50 % is still the Plan 1 mis-scale mistake."""
@@ -245,9 +261,14 @@ def _validated_profile(
     pcts: dict[str, Decimal],
     optional_pcts: dict[str, Decimal | None],
     match: dict[str, Decimal],
+    espp_range: bool = True,
 ) -> dict:
     """One profile's stored columns, validated as a WHOLE row (Plan 4 house law) so a
     PATCH can hand over the merged values and get the same rules as a POST.
+
+    `espp_range` is False on a PATCH that does not send `espp_pct`: the plan's 1–25 % range
+    is write-only (2026-12-06 spec §7), and a stored rate outside it must never block an
+    unrelated edit. The 0–1 fence still applies to every row.
 
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
@@ -268,7 +289,14 @@ def _validated_profile(
             hsa_employer_per_dependent, "hsa_employer_per_dependent"
         ),
         "hsa_dependents": _validated_dependents(hsa_dependents),
-        **{name: _validated_pct(pcts[name], name) for name in PCT_FIELDS},
+        **{
+            name: (
+                _validated_espp_pct(pcts[name], name)
+                if name == "espp_pct" and espp_range
+                else _validated_pct(pcts[name], name)
+            )
+            for name in PCT_FIELDS
+        },
         # None passes THROUGH the fence rather than around it: "nothing entered" is a
         # legal value for these two, and only a value present has a range to be in.
         **{
@@ -447,6 +475,9 @@ async def update_profile(
             for name in OPTIONAL_PCT_FIELDS
         },
         match={name: _merged(provided, name, getattr(profile, name)) for name in MATCH_FIELDS},
+        # Only a rate the body SENDS meets the plan's range (an explicit null is `_merged`'s
+        # no-op, so it is not one).
+        espp_range=provided.get("espp_pct") is not None,
     )
     if fields["effective_date"] != profile.effective_date:
         # The row's OWN owner: a PATCH never moves a profile between people.
@@ -635,7 +666,9 @@ def _scenario_profile(base: PaycheckProfile, overrides: ProfileOverrides) -> Sce
         name: (
             getattr(base, name)
             if getattr(overrides, name) is None
-            else _validated_pct(getattr(overrides, name), name)
+            else (_validated_espp_pct if name == "espp_pct" else _validated_pct)(
+                getattr(overrides, name), name
+            )
         )
         for name in PCT_FIELDS
     }
