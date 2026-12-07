@@ -2136,7 +2136,7 @@ async def _reconciliation(
                 purchase_fmv=lot.purchase_fmv,
                 purchase_price=lot.purchase_price,
                 sale_price=lot.sold_price,
-                today=lot.sold_date,
+                sale_date=lot.sold_date,
                 discount=discount,
             )
             ordinary += detail.ordinary_income
@@ -2775,7 +2775,7 @@ def _scenario_breakdown(feed: EngineFeed, scenario_inputs: dict[str, Decimal]) -
 @router.post("/what-if", response_model=WhatIfOut)
 async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfOut:
     """Baseline vs scenario through the engine — NOTHING is stored. today is read here
-    (paycheck.py's clock posture) for ESPP disposition dating."""
+    (paycheck.py's clock posture) for the ESPP legs' default sale day."""
     year = body.year
     if not YEAR_MIN <= year <= YEAR_MAX:
         raise HTTPException(status_code=422, detail=YEAR_MESSAGE)
@@ -2874,6 +2874,9 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
         # One read for the whole request: the plan discount is a single plan-wide rate, and
         # every leg's qualified ordinary cap must be priced against the same one.
         espp_discount = await read_espp_discount(db)
+        # A leg's default sale day (2026-12-06 spec §9): today in the current year, Jan 1 of a
+        # future one, and never a day already behind us, which is today again for a past year.
+        default_sale_date = max(today, date(year, 1, 1))
         for leg in body.espp_sales:
             if leg.lot_id in seen_lots:
                 raise HTTPException(
@@ -2906,7 +2909,7 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
                     purchase_fmv=lot.purchase_fmv,
                     purchase_price=lot.purchase_price,
                     sale_price=sale_price,
-                    today=today,
+                    sale_date=default_sale_date,
                     discount=espp_discount,
                 )
             )

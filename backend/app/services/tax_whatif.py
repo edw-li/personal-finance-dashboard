@@ -9,7 +9,8 @@ replacements, so an override of a key a sale also touched wins (the response's
 changed_inputs makes that visible); an override OF a computed total is a 422 upstream.
 
 ESPP decomposition restores the sheet's importer-ignored "ESPP Taxation Calculator":
-disposition from the stored qualifying_date, the disqualified bargain element from the
+disposition from the stored qualifying_date, judged on the leg's own sale date (2026-12-06
+spec §9), the disqualified bargain element from the
 purchase-date FMV, and the qualified ordinary income capped by IRC §423(c) — the lesser of the
 actual gain and the plan discount on the OFFERING-date FMV (2026-09-23 spec §W5). The app
 stores that FMV as the lot's subscription price (the undiscounted offering-start close,
@@ -84,8 +85,13 @@ class EsppSaleDetail:
     lot_id: int
     purchase_date: date
     shares: Decimal
+    # The day the leg sells: the disposition and the capital term are judged on it.
+    sale_date: date
     sale_price: Decimal
     proceeds: Decimal
+    # The TAX basis (rule I): the purchase cost plus the ordinary income the sale reports.
+    # The 1099-B reports the cost alone; Form 8949 adjusts it.
+    adjusted_basis: Decimal
     ordinary_income: Decimal
     capital_gain: Decimal
     term: str  # 'long' | 'short'
@@ -134,12 +140,18 @@ def decompose_espp(
     purchase_fmv: Decimal,
     purchase_price: Decimal,
     sale_price: Decimal,
-    today: date,
+    sale_date: date,
     discount: Decimal,
 ) -> EsppSaleDetail:
+    """One leg sold on `sale_date` (2026-12-06 spec §9): qualified from the stored first
+    qualifying day on, and a disqualified leg's capital term from its holding since purchase.
+
+    `adjusted_basis` is the spec's price x shares + ordinary income. Each figure is rounded to
+    the cent on its own, so proceeds - adjusted_basis can sit a cent off `capital_gain`.
+    """
     proceeds = (shares * sale_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
     total_gain = (shares * (sale_price - purchase_price)).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-    qualified = today >= qualifying_date
+    qualified = sale_date >= qualifying_date
     warnings: list[str] = []
     if qualified:
         # §423(c): the discount on the offering-date FMV — which IS the stored subscription
@@ -159,13 +171,16 @@ def decompose_espp(
             MONEY_Q, rounding=ROUND_HALF_UP
         )
         capital = (shares * (sale_price - purchase_fmv)).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-        term = "long" if is_long_term(purchase_date, today) else "short"
+        term = "long" if is_long_term(purchase_date, sale_date) else "short"
+    cost = (shares * purchase_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
     return EsppSaleDetail(
         lot_id=lot_id,
         purchase_date=purchase_date,
         shares=shares,
+        sale_date=sale_date,
         sale_price=sale_price,
         proceeds=proceeds,
+        adjusted_basis=cost + ordinary,
         ordinary_income=ordinary,
         capital_gain=capital,
         term=term,

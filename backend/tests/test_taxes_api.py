@@ -1315,12 +1315,17 @@ async def test_what_if_long_sale_moves_ltcg_and_delta(auth_client, db, definitio
     assert (await auth_client.get(f"{YEARS}/2024/summary")).json() == body["baseline"]
 
 
-async def test_what_if_espp_disqualified_hits_w2_not_fica(auth_client, db, definitions):
+async def test_what_if_espp_disqualified_hits_w2_not_fica(
+    auth_client, db, definitions, monkeypatch
+):
     """A disqualified disposition splits into W-2 ordinary income and a capital leg. The
     ordinary half is W-2 income-tax wages and NOT Medicare / Social Security / SDI wages
     (IRC §3121(a)(22); 2026-09-23 spec §W6 — the sheet's structure charged FICA on it)."""
     await seeded_2024(auth_client)
     lot_id = await seed_lot(db)
+    # The leg names no sale day, so it sells on the default one (2026-12-06 spec §9): read on
+    # Mon 2026-12-07, a 2024 what-if can only sell today.
+    monkeypatch.setattr("app.services.clock.product_today", lambda: date(2026, 12, 7))
 
     body = await what_if(auth_client, espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000"}])
 
@@ -1329,8 +1334,10 @@ async def test_what_if_espp_disqualified_hits_w2_not_fica(auth_client, db, defin
             "lot_id": lot_id,
             "purchase_date": "2020-02-28",
             "shares": "10.0000",
+            "sale_date": "2026-12-07",
             "sale_price": "150.0000",
             "proceeds": "1500.00",
+            "adjusted_basis": "1200.00",  # 10 x 85 = 850.00 + the 350.00 ordinary
             "ordinary_income": "350.00",  # (120 - 85) x 10, the bargain element at purchase
             "capital_gain": "300.00",  # (150 - 120) x 10
             "term": "long",
@@ -1367,6 +1374,29 @@ async def test_what_if_espp_disqualified_hits_w2_not_fica(auth_client, db, defin
     assert body["delta"]["social_security_tax"] == "0.00"
     assert body["delta"]["disability_tax"] == "0.00"
     assert Decimal(body["delta"]["federal_tax"]) > 0
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (date(2024, 6, 14), "2024-06-14"),  # a Friday in the what-if year: today
+        (date(2023, 11, 20), "2024-01-01"),  # a Monday the year before: Jan 1 of the year
+        (date(2026, 12, 7), "2026-12-07"),  # a Monday after it: never a day already behind us
+    ],
+)
+async def test_an_espp_leg_without_a_sale_date_sells_on_the_default_day(
+    auth_client, db, definitions, monkeypatch, today, expected
+):
+    """2026-12-06 spec §9: today when the what-if year is the current one, else Jan 1 of
+    that year, but never earlier than today."""
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db)
+    monkeypatch.setattr("app.services.clock.product_today", lambda: today)
+    body = await what_if(auth_client, espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000"}])
+    [detail] = body["espp_sale_details"]
+    assert detail["sale_date"] == expected
+    # Bought 2020-02-28, qualifying 2099: every default day is a long-held disqualifying sale.
+    assert (detail["disposition"], detail["term"]) == ("disqualified", "long")
 
 
 async def test_sale_summary_with_legs_only_is_the_delta(auth_client, db, definitions):

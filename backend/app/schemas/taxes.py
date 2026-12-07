@@ -385,8 +385,12 @@ class EsppSaleDetailOut(BaseModel):
     lot_id: int
     purchase_date: date
     shares: Decimal
+    sale_date: date  # the day the leg sells: QD/DD and the term are judged on it (spec §9)
     sale_price: Decimal
     proceeds: Decimal
+    # The tax basis: purchase price x shares + the ordinary income (rule I). The 1099-B
+    # reports the purchase cost alone; Form 8949 adjusts it.
+    adjusted_basis: Decimal
     ordinary_income: Decimal
     capital_gain: Decimal
     term: str

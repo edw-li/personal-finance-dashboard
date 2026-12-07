@@ -56,7 +56,7 @@ def espp(
         purchase_fmv=D(purchase_fmv),
         purchase_price=D(purchase_price),
         sale_price=D(sale_price),
-        today=today,
+        sale_date=today,  # the leg's sale day: the disposition and the term are judged on it
         discount=D(discount),
     )
 
@@ -228,6 +228,27 @@ def test_decompose_qualified_loss_has_no_ordinary():
     assert str(detail.capital_gain) == "-50.00"  # (80 - 85) x 10
 
 
+def test_each_leg_carries_its_sale_date_and_adjusted_basis():
+    """2026-12-06 spec §9 (rule I): the tax basis is the purchase cost plus the ordinary
+    income the sale reports, so proceeds less it is the capital leg; and the disposition is
+    judged on the leg's own sale date."""
+    disqualified = espp(sale_price="150")
+    assert disqualified.sale_date == TODAY
+    assert str(disqualified.adjusted_basis) == "1200.00"  # 10 x 85 = 850.00 + 350.00 ordinary
+    # 1500.00 - 1200.00 = 300.00
+    assert disqualified.proceeds - disqualified.adjusted_basis == disqualified.capital_gain
+    qualified = espp(sale_price="150", today=QUALIFYING)
+    assert qualified.sale_date == QUALIFYING
+    assert str(qualified.adjusted_basis) == "1000.00"  # 850.00 + the 150.00 capped ordinary
+    # 1500.00 - 1000.00 = 500.00
+    assert qualified.proceeds - qualified.adjusted_basis == qualified.capital_gain
+    loss = espp(sale_price="80", today=QUALIFYING)
+    assert str(loss.adjusted_basis) == "850.00"  # a qualified loss reports no ordinary income
+    # The day before the first qualifying day is still a disqualifying sale.
+    day_before = espp(sale_price="150", today=QUALIFYING - timedelta(days=1))
+    assert day_before.disposition == "disqualified"
+
+
 # --- key mapping ---
 
 
@@ -254,8 +275,10 @@ def test_apply_scenario_bumps_the_component_and_leaves_the_total_to_the_engine()
         lot_id=7,
         purchase_date=PURCHASE,
         shares=D("10"),
+        sale_date=TODAY,
         sale_price=D("150"),
         proceeds=D("1500.00"),
+        adjusted_basis=D("1200.00"),  # 10 x 85 = 850.00 + the 350.00 ordinary
         ordinary_income=D("350.00"),
         capital_gain=D("300.00"),
         term="short",
