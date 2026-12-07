@@ -67,6 +67,7 @@ from app.services.espp_calc import (
     last_weekday_of,
     lot_checks,
     lot_metrics,
+    offering_checks,
     plan_year_rows,
     position_totals,
     run_modeler,
@@ -634,6 +635,25 @@ async def _get_offering(db: AsyncSession, offering_id: int) -> EsppOffering:
     return offering
 
 
+def _offering_out(offering: EsppOffering, closes: EmployerCloses) -> OfferingOut:
+    check = offering_checks(offering.offering_start, offering.subscription_price, closes)
+    return OfferingOut(
+        id=offering.id,
+        offering_start=offering.offering_start,
+        subscription_price=offering.subscription_price,
+        notes=offering.notes,
+        warnings=check.warnings,
+        suggested_start=check.suggested_start,
+        suggested_price=check.suggested_price,
+    )
+
+
+async def _offering_response(db: AsyncSession, offering: EsppOffering) -> OfferingOut:
+    """Create and update stay permissive (spec §3): a start or price the closes disagree
+    with is stored and warned about in the answer."""
+    return _offering_out(offering, await _employer_closes(db, await read_employer_ticker(db)))
+
+
 async def _require_free_offering_start(db: AsyncSession, start: date) -> None:
     taken = (
         (await db.execute(select(EsppOffering).where(EsppOffering.offering_start == start)))
@@ -647,12 +667,14 @@ async def _require_free_offering_start(db: AsyncSession, start: date) -> None:
 
 
 @router.get("/offerings", response_model=list[OfferingOut])
-async def list_offerings(db: AsyncSession = Depends(get_db)) -> list[EsppOffering]:
+async def list_offerings(db: AsyncSession = Depends(get_db)) -> list[OfferingOut]:
     # Ascending offering_start: display order, and the modeler's first-purchase-year
     # math reads offerings[0] as the earliest (resolution itself is order-free).
-    return list(
-        (await db.execute(select(EsppOffering).order_by(EsppOffering.offering_start))).scalars()
-    )
+    closes = await _employer_closes(db, await read_employer_ticker(db))
+    offerings = (
+        await db.execute(select(EsppOffering).order_by(EsppOffering.offering_start))
+    ).scalars()
+    return [_offering_out(offering, closes) for offering in offerings]
 
 
 @router.post("/offerings", response_model=OfferingOut, status_code=201)
@@ -661,7 +683,7 @@ async def create_offering(
     response: Response,
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
-) -> EsppOffering:
+) -> OfferingOut:
     require_reasonable_date(body.offering_start, "offering_start")
     price = _positive_price(body.subscription_price, "subscription_price")
     await _require_free_offering_start(db, body.offering_start)
@@ -673,7 +695,7 @@ async def create_offering(
     batch.record_insert(offering)
     batch.label = f"Added the offering starting {long_day(offering.offering_start)}"
     response.headers.update(batch_header(await batch.commit()))
-    return offering
+    return await _offering_response(db, offering)
 
 
 @router.patch("/offerings/{offering_id}", response_model=OfferingOut)
@@ -683,7 +705,7 @@ async def update_offering(
     response: Response,
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
-) -> EsppOffering:
+) -> OfferingOut:
     offering = await _get_offering(db, offering_id)
     provided = body.model_dump(exclude_unset=True)
     start = _merged(provided, "offering_start", offering.offering_start)
@@ -701,7 +723,7 @@ async def update_offering(
     batch.record_update(offering, before)
     batch.label = f"Edited the offering starting {long_day(offering.offering_start)}"
     response.headers.update(batch_header(await batch.commit()))
-    return offering
+    return await _offering_response(db, offering)
 
 
 @router.delete("/offerings/{offering_id}", status_code=204)

@@ -161,6 +161,11 @@ class OfferingOut(BaseModel):
     offering_start: date
     subscription_price: Decimal
     notes: str | None
+    # Rule A against the stored closes (2026-12-06 spec §3; espp_calc.offering_checks): the
+    # grant date is the first trading day, the subscription price that day's close.
+    warnings: list[str]
+    suggested_start: date | None
+    suggested_price: Decimal | None
 
 
 class PeriodIn(BaseModel):

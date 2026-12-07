@@ -203,3 +203,41 @@ def test_lot_checks_stay_quiet_without_an_offering_or_a_close():
     lot = stored_lot(qualifying_date=date(2032, 8, 30), purchase_fmv="51.90")
     check = calc.lot_checks(lot, [], calc.EmployerCloses(), DISCOUNT)
     assert check == calc.LotCheck(None, None, [])
+
+
+# --- offerings against the stored closes (spec §3) ---
+
+# Fri Aug 30, 2030 closes at 39.50; Sat 31, Sun Sep 1 and Labor Day (Mon Sep 2) have no
+# close; Tue Sep 3 closes at 40.00.
+GRANT_CLOSES = calc.EmployerCloses(
+    [(date(2030, 8, 30), D("39.5000")), (date(2030, 9, 3), D("40.0000"))]
+)
+
+
+def test_offering_checks_move_a_non_trading_start_to_the_first_trading_day_and_its_close():
+    check = calc.offering_checks(date(2030, 9, 1), D("39.50000"), GRANT_CLOSES)
+    assert (check.suggested_start, check.suggested_price) == (date(2030, 9, 3), D("40.00000"))
+    assert check.warnings == [
+        "Sep 1, 2030 was not a trading day — the offering's grant date is its first trading "
+        "day, Sep 3, 2030",
+        "Subscription price is the close on the grant date: $40.00 on Sep 3, 2030",
+    ]
+
+
+def test_offering_checks_allow_half_a_cent_off_the_close():
+    # |40.005 - 40.00| = 0.005: not MORE than half a cent.
+    quiet = calc.offering_checks(date(2030, 9, 3), D("40.00500"), GRANT_CLOSES)
+    assert quiet == calc.OfferingCheck(None, None, [])
+    off = calc.offering_checks(date(2030, 9, 3), D("40.00600"), GRANT_CLOSES)
+    assert (off.suggested_start, off.suggested_price) == (None, D("40.00000"))
+    assert off.warnings == [
+        "Subscription price is the close on the grant date: $40.00 on Sep 3, 2030"
+    ]
+
+
+def test_offering_checks_stay_quiet_when_the_closes_cannot_tell():
+    # Thu Aug 29, 2030 is before the oldest stored close: nothing to compare against.
+    assert calc.offering_checks(date(2030, 8, 29), D("1.00"), GRANT_CLOSES).warnings == []
+    # No close from Sep 4 through Sep 14 (Sep 4 + 10 days).
+    assert calc.offering_checks(date(2030, 9, 4), D("1.00"), GRANT_CLOSES).warnings == []
+    assert calc.offering_checks(date(2030, 9, 3), D("1.00"), calc.EmployerCloses()).warnings == []

@@ -651,3 +651,40 @@ def lot_checks(
     if abs(lot.purchase_price - plan_price) >= MONEY_QUANTUM:
         warnings.append(f"Purchase price at the plan discount is {price_text(plan_price)}")
     return LotCheck(derived, suggested_fmv, warnings)
+
+
+@dataclass(frozen=True)
+class OfferingCheck:
+    suggested_start: date | None
+    suggested_price: Decimal | None
+    warnings: list[str]
+
+
+def offering_checks(
+    offering_start: date, subscription_price: Decimal, closes: EmployerCloses
+) -> OfferingCheck:
+    """Rule A against the stored closes (spec §3): the grant date is the offering's first
+    trading day and the subscription price is that day's close. Quiet when the history does
+    not reach back to the start, or holds no close in the 10 days after it."""
+    if closes.oldest_day is None or closes.oldest_day > offering_start:
+        return OfferingCheck(None, None, [])
+    first = closes.first_close_on_or_after(offering_start)
+    if first is None:
+        return OfferingCheck(None, None, [])
+    grant_day, close = first
+    warnings: list[str] = []
+    suggested_start = None
+    if grant_day != offering_start:
+        suggested_start = grant_day
+        warnings.append(
+            f"{long_day(offering_start)} was not a trading day — the offering's grant date "
+            f"is its first trading day, {long_day(grant_day)}"
+        )
+    suggested_price = None
+    if abs(subscription_price - close) > HALF_CENT:
+        suggested_price = price5(close)
+        warnings.append(
+            "Subscription price is the close on the grant date: "
+            f"{price_text(close)} on {long_day(grant_day)}"
+        )
+    return OfferingCheck(suggested_start, suggested_price, warnings)

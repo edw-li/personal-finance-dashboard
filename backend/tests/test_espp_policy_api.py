@@ -198,3 +198,44 @@ async def test_patch_lot_checks_the_qualifying_date_only_when_the_body_carries_a
     fixed = await auth_client.patch(f"{LOTS}/{lot_id}", json={"qualifying_date": "2032-09-04"})
     assert fixed.status_code == 200, fixed.text
     assert fixed.json()["warnings"] == []
+
+
+# --- offerings: rule A against the stored closes (spec §3) ---
+
+
+async def test_offering_writes_store_what_was_typed_and_answer_with_the_grant_day_close(
+    auth_client, db
+):
+    # Fri Aug 30, 2030 closes at 39.50; the weekend and Labor Day (Mon Sep 2) have no
+    # close; Tue Sep 3 closes at 40.00.
+    await seed_acme(db, closes={"2030-08-30": "39.5000", "2030-09-03": "40.0000"})
+    created = await auth_client.post(
+        OFFERINGS, json={"offering_start": "2030-09-01", "subscription_price": "39.50"}
+    )
+    assert created.status_code == 201, created.text  # permissive: stored as typed
+    body = created.json()
+    assert (body["offering_start"], body["subscription_price"]) == ("2030-09-01", "39.50000")
+    assert (body["suggested_start"], body["suggested_price"]) == ("2030-09-03", "40.00000")
+    assert body["warnings"] == [
+        "Sep 1, 2030 was not a trading day — the offering's grant date is its first trading "
+        "day, Sep 3, 2030",
+        "Subscription price is the close on the grant date: $40.00 on Sep 3, 2030",
+    ]
+    assert (await auth_client.get(OFFERINGS)).json()[0]["warnings"] == body["warnings"]
+
+    fixed = await auth_client.patch(
+        f"{OFFERINGS}/{body['id']}",
+        json={"offering_start": "2030-09-03", "subscription_price": "40.00"},
+    )
+    assert fixed.status_code == 200, fixed.text
+    assert fixed.json()["warnings"] == []
+    assert (fixed.json()["suggested_start"], fixed.json()["suggested_price"]) == (None, None)
+
+
+async def test_offering_findings_stay_quiet_without_an_employer_ticker(auth_client):
+    created = await auth_client.post(
+        OFFERINGS, json={"offering_start": "2030-09-01", "subscription_price": "39.50"}
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["warnings"] == []
+    assert (created.json()["suggested_start"], created.json()["suggested_price"]) == (None, None)
