@@ -8,6 +8,7 @@ from app.tax_keys import TAX_INPUT_DEFINITIONS
 from tests.workbook_builder import (
     build_workbook,
     default_espp_rows,
+    default_focal_rows,
     default_net_worth_rows,
     default_paycheck_rows,
     default_portfolio_rows,
@@ -426,6 +427,26 @@ def test_parse_focal_full_partial_and_template_rows():
     assert full.unvested_price == Decimal("89.6600")
     assert full.refresh_rsus == Decimal("100.0000")
     assert full.grant_price == Decimal("90.0000")
+
+
+def test_parse_focal_refuses_an_unvested_value_its_column_cannot_hold():
+    from app.importer.parsers import parse_focal_history
+
+    # Each factor fits its own column (8 and 10 integer digits), but their product is stored as
+    # the review's unvested value, a Numeric(14, 2): 20,000,000 x 50,000 = 10^12 cannot fit.
+    rows = default_focal_rows()
+    rows[2][6], rows[2][7] = 20_000_000.0, 50_000.0
+    parsed = parse_focal_history(_sheet("Focal History", focal=rows))
+    assert parsed.issues.errors == [
+        "Focal History!r3c2: unvested value 20000000.0000 x 50000.0000 exceeds "
+        "NUMERIC(12 integer digits) bounds"
+    ]
+    assert [event.focal_year for event in parsed.events] == [2025]
+
+    rows[2][7] = 49_999.99  # 20,000,000 x 49,999.99 = 999,999,800,000.00 fits
+    parsed = parse_focal_history(_sheet("Focal History", focal=rows))
+    assert parsed.issues.errors == []
+    assert parsed.events[0].unvested_value == Decimal("999999800000.00")
 
 
 def test_parse_portfolio_warns_on_nonzero_dividends_only():

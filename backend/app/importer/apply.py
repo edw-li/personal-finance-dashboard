@@ -6,7 +6,7 @@ caller (service.py) owns the transaction: nothing here commits.
 """
 
 from datetime import UTC, date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import NamedTuple
 
 from sqlalchemy import select
@@ -945,18 +945,11 @@ async def apply_focal_history(
         by_year.setdefault(review.focal_year, review)
     labels = {review.label for review in existing}
     for event in parsed.events:
-        value = (
-            None
-            if event.unvested_rsus is None or event.unvested_price is None
-            else (event.unvested_rsus * event.unvested_price).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
-        )
         fields = {
             "current_base": event.current_base,
             "new_base": event.new_base,
             "unvested_rsus": event.unvested_rsus,
-            "unvested_value": value,
+            "unvested_value": event.unvested_value,  # bounds-checked by parse_focal_history
             "refresh_rsus": event.refresh_rsus,
             "grant_price": event.grant_price,
         }
