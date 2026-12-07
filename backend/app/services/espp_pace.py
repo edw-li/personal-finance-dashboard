@@ -70,14 +70,16 @@ def _practical_cap(
     discount on the lower of that price and the purchase-day price, rounded UP to the cent
     (rule C). With both prices known: limit x ceil2((1 - d) x min(sub, quote)) / sub, at
     today's price ('quote'). Without them: limit x (1 - d), which holds while the price stays
-    above the subscription price ('subscription'). `half_up2`, not money.py's bounded
+    above the subscription price ('subscription'). Never above `limit`: the cent rounding
+    makes a tiny (mistyped) subscription price buy shares at more than it, and the quotient
+    would then exceed the limit it comes from. `half_up2`, not money.py's bounded
     quantizer: a pure module must never raise an HTTPException, and a GET must never 500 on
     data that is already stored."""
     if limit is None:
         return None, None
     if subscription_price is not None and quote is not None and min(subscription_price, quote) > 0:
         price = ceil2((ONE - discount) * min(subscription_price, quote))
-        return half_up2(limit * price / subscription_price), "quote"
+        return half_up2(min(limit, limit * price / subscription_price)), "quote"
     return half_up2(limit * (ONE - discount)), "subscription"
 
 

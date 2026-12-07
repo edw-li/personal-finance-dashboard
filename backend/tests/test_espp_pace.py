@@ -307,6 +307,13 @@ def test_the_purchase_price_rounds_up_to_the_cent():
     assert row.soft_limit == D("15962.50")
 
 
+def test_a_tiny_subscription_price_never_lifts_the_cap_above_the_limit():
+    # A mistyped 0.001: ceil2(0.85 x 0.001) charges a whole cent per share, and 25,000 x 0.01
+    # / 0.001 would put the cap at 250,000.00. A cap is never above the limit it comes from.
+    row = capped(subscription_price=D("0.00100"), quote=D("30.0000"))
+    assert (row.soft_limit, row.soft_limit_basis) == (D("25000.00"), "quote")
+
+
 def test_a_missing_limit_prices_no_cap_whatever_the_quote():
     row = capped(limit=None, subscription_price=D("40.00000"), quote=D("30.0000"))
     assert (row.soft_limit, row.soft_limit_basis, row.tone) == (None, None, "ok")
