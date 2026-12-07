@@ -15,6 +15,7 @@ import type {
 import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import EsppPage from './EsppPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import { ACME_LOTS, ACME_OFFERING } from '../testing/esppPolicyFixtures'
 
 // Every request is stubbed. echarts needs a real canvas and is NEVER rendered in jsdom (house
 // law): since the 2026-09-07 visuals this page mounts two ChartCards, and two live echarts
@@ -527,7 +528,7 @@ describe('EsppPage — lots', () => {
     // complement of 15 would quietly lie for anyone on another plan.
     const hint = await screen.findByText(/Leave the purchase price blank/)
     expect(hint.textContent).toContain(
-      'the lower of subscription price and purchase FMV, less the plan discount (Settings → Plan assumptions)',
+      'the lower of subscription price and purchase FMV, less the plan discount, rounded up to the cent (Settings → Plan assumptions)',
     )
     expect(hint.textContent).not.toContain('85%')
   })
@@ -672,7 +673,7 @@ describe('EsppPage — lots', () => {
     expect(vi.mocked(createLot).mock.calls[0][0].subscription_price).toBe('=1/8')
   })
 
-  it('PATCHes the FULL lot row, and clears BOTH sold fields to un-sell one', async () => {
+  it('PATCHes the lot row with its dates only when they change, and clears BOTH sold fields to un-sell one', async () => {
     renderPage('/espp?section=lots')
     await screen.findByText('$10,720.49')
 
@@ -681,12 +682,8 @@ describe('EsppPage — lots', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save lot' }))
 
     await waitFor(() => expect(vi.mocked(updateLot)).toHaveBeenCalledTimes(1))
-    // Every column the form owns travels on every save (the periods panel's binding, and
-    // the same reason: the row is validated MERGED, so a delta can 422 on a field this
-    // form never touched).
+    // Every column the form owns travels on every save except the two dates, which travel only when they changed (2026-12-06 spec §2): the server re-checks the qualifying date whenever a body carries either.
     expect(vi.mocked(updateLot).mock.calls[0][1]).toEqual({
-      purchase_date: '2024-02-29',
-      qualifying_date: '2025-09-01',
       shares: '260.0000',
       subscription_price: '48.50900',
       purchase_fmv: '79.11200',
@@ -713,8 +710,6 @@ describe('EsppPage — lots', () => {
     expect(Object.keys(body)).toContain('sold_date')
     expect(Object.keys(body)).toContain('sold_price')
     expect(body).toEqual({
-      purchase_date: '2024-08-30',
-      qualifying_date: '2025-09-01',
       shares: '255.0000',
       subscription_price: '48.50900',
       purchase_fmv: '79.11200',
@@ -829,24 +824,25 @@ describe('EsppPage — lots', () => {
     expect(field('Notes').value).toBe('half-typed lot')
   })
 
-  it('prefills subscription and qualifying date on purchase-date entry', async () => {
+  it('prefills subscription and the FIRST QUALIFYING DAY on purchase-date entry', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
     renderPage('/espp?section=lots')
-    await screen.findByText('$10,720.49')
-    // The offerings feed is what the prefill reads — wait for it to have landed.
-    await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(1))
+    // The offerings feed is what the prefill reads — wait for its one row to land.
+    await screen.findByText('through Sep 3, 2032')
 
-    type('Purchase date', '2024-02-29')
+    type('Purchase date', '2031-08-29')
 
     // The covering offering's price, verbatim at 5dp (kind="plain", no money echo).
-    expect(field('Subscription').value).toBe('48.50900')
-    // §423: the later of offering start + 2y (2025-09-01) and purchase + 1y (2025-02-28).
-    expect(field('Qualifying date').value).toBe('2025-09-01')
+    expect(field('Subscription').value).toBe('104.50000')
+    // Rule H: the day AFTER the later of grant + 2y (2032-09-03) and purchase + 1y (2032-08-29).
+    expect(field('Qualifying date').value).toBe('2032-09-04')
 
     // Prefill, not authority: an edited box is never re-written by a second date change.
     type('Subscription', '50')
-    type('Purchase date', '2024-03-01')
+    type('Purchase date', '2032-02-27')
     expect(field('Subscription').value).toBe('50')
-    expect(field('Qualifying date').value).toBe('2025-09-01')
+    expect(field('Qualifying date').value).toBe('2032-09-04')
   })
 
   it('prefills NEITHER box when no offering covers the purchase date', async () => {
@@ -1676,5 +1672,108 @@ describe('EsppPage — snapshot cache (2026-08-27 spec §1)', () => {
     fireEvent.click(screen.getByRole('button', { name: '2025' }))
     expect(await screen.findByText(/\$22,222\.22 used/)).toBeTruthy()
     expect(getSnapshot<EsppModelerOut>('espp:modeler:default')).toEqual(cachedDefault)
+  })
+})
+
+describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () => {
+  it('lets a NEW lot leave the qualifying date blank — the POST omits it for the server to derive', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
+    renderPage('/espp?section=lots')
+    await screen.findByText('through Sep 3, 2032')
+
+    type('Purchase date', '2031-08-29')
+    type('Qualifying date', '') // clear the prefill: blank means "the server derives it"
+    type('Shares', '40')
+    type('FMV', '95.60')
+    fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
+
+    await waitFor(() => expect(vi.mocked(createLot)).toHaveBeenCalledTimes(1))
+    const body = vi.mocked(createLot).mock.calls[0][0]
+    expect('qualifying_date' in body).toBe(false)
+    expect(body).toEqual({
+      purchase_date: '2031-08-29',
+      shares: '40',
+      subscription_price: '104.50000',
+      purchase_fmv: '95.60',
+      notes: null,
+    })
+  })
+
+  it('names only the boxes a new lot really needs when it is incomplete', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    await screen.findByRole('button', { name: 'Add lot' })
+    // One box typed: a CLEAN form's Add lot is quiet ("No changes to save") and submits nothing.
+    type('Shares', '40')
+    fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
+    expect(await screen.findByText('Purchase date, shares, subscription and FMV are required')).toBeTruthy()
+    expect(vi.mocked(createLot)).not.toHaveBeenCalled()
+  })
+
+  it('keeps the qualifying date required on an edit, and sends a date only when it changed', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit lot from Aug 29, 2031' }))
+
+    type('Qualifying date', '')
+    fireEvent.click(screen.getByRole('button', { name: 'Save lot' }))
+    expect(
+      await screen.findByText('Purchase date, qualifying date, shares, subscription and FMV are required'),
+    ).toBeTruthy()
+    expect(vi.mocked(updateLot)).not.toHaveBeenCalled()
+
+    type('Qualifying date', '2032-09-04')
+    fireEvent.click(screen.getByRole('button', { name: 'Save lot' }))
+    await waitFor(() => expect(vi.mocked(updateLot)).toHaveBeenCalledTimes(1))
+    // The purchase date did not change, so it stays out of the body.
+    expect(vi.mocked(updateLot).mock.calls[0]).toEqual([
+      31,
+      {
+        qualifying_date: '2032-09-04',
+        shares: '40.0000',
+        subscription_price: '104.50000',
+        purchase_fmv: '95.20000',
+        purchase_price: '80.92000',
+        sold_date: null,
+        sold_price: null,
+        notes: null,
+      },
+    ])
+  })
+
+  it('says what a blank qualifying date resolves to, under its box', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    const note = await screen.findByText(/leave it blank and the server sets the first qualifying day/)
+    expect(note.className).toBe('espp-field-note')
+    expect(note.textContent).toContain(
+      "the day after the later of 2 years from the offering's first trading day and 1 year from the purchase",
+    )
+    // The note sits outside the label, so the box keeps its own accessible name.
+    expect(field('Qualifying date').id).toBe('lot-qualifying-date')
+  })
+
+  it("leaves rule H to the server: a typed early date is sent, and the 422's sentence shows verbatim", async () => {
+    // The server's refusal of a date before the first qualifying day (wording as the API builds it).
+    const refusal =
+      "The first qualifying day is Sep 4, 2032: more than 2 years after the offering's first trading day and more than 1 year after the purchase"
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
+    vi.mocked(createLot).mockRejectedValue(new ApiError(refusal, 422))
+    renderPage('/espp?section=lots')
+    await screen.findByText('through Sep 3, 2032')
+
+    type('Purchase date', '2031-08-29')
+    type('Qualifying date', '2032-09-03') // the bare anniversary: one day early
+    type('Shares', '40')
+    type('FMV', '95.60')
+    fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
+
+    await waitFor(() => expect(vi.mocked(createLot)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(createLot).mock.calls[0][0].qualifying_date).toBe('2032-09-03')
+    expect(await screen.findByText(refusal)).toBeTruthy()
+    // The typed row survives the refusal, so the fix is one box away.
+    expect(field('Qualifying date').value).toBe('2032-09-03')
   })
 })

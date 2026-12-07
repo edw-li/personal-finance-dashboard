@@ -57,6 +57,7 @@ import type {
 import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
 import { shiftPoint } from '../utils/percent'
+import { anniversary, firstQualifyingDay } from '../utils/espp'
 import '../components/panels.css'
 import '../components/espp/espp.css'
 import '../components/espp/charts.css'
@@ -97,16 +98,6 @@ function disposition(lot: EsppLotOut): string {
   const days = lot.days_until_qualified
   if (days === null) return 'Qualifying'
   return `Qualifying in ${days} ${days === 1 ? 'day' : 'days'}`
-}
-
-// ISO date-string year math for prefills (display/entry only — the server re-validates).
-// Feb 29 + n years can land on a non-leap year; clamp to the 28th.
-function addYearsIso(iso: string, years: number): string {
-  const [y, m, d] = iso.split('-')
-  const year = Number(y) + years
-  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
-  const day = m === '02' && d === '29' && !leap ? '28' : d
-  return `${year}-${m}-${day}`
 }
 
 // The covering offering: greatest offering_start <= the date (ISO strings compare as
@@ -181,9 +172,10 @@ function LotsPanel({
     feedback.reveal('#lot-purchase-date')
   }
 
-  // Prefill-only, untouched-box guard (spec §6.4): typing a purchase date fills the
-  // subscription price from the covering offering and the qualifying date from the §423
-  // rule — max(offering start + 2y, purchase + 1y). Both editable; edits never clobbered.
+  // Prefill-only, untouched-box guard (spec §6.4): typing a purchase date fills the subscription
+  // price from the covering offering and the qualifying date with the FIRST QUALIFYING DAY
+  // (2026-12-06 spec §2) — the day after the later of offering start + 2y and purchase + 1y.
+  // Both editable; edits never clobbered.
   const onPurchaseDateChange = (value: string) => {
     setForm((f) => {
       const next = { ...f, purchase_date: value }
@@ -198,9 +190,7 @@ function LotsPanel({
             next.subscription_price = covering.subscription_price
           }
           if (f.qualifying_date === '') {
-            const byPurchase = addYearsIso(value, 1)
-            const byOffering = addYearsIso(covering.offering_start, 2)
-            next.qualifying_date = byOffering > byPurchase ? byOffering : byPurchase
+            next.qualifying_date = firstQualifyingDay(value, covering.offering_start)
           }
         }
       }
@@ -224,15 +214,24 @@ function LotsPanel({
     const shares = canonicalAmount(form.shares.trim(), { expressions: false })
     const subscription = canonicalAmount(form.subscription_price.trim(), { expressions: false })
     const fmv = canonicalAmount(form.purchase_fmv.trim(), { expressions: false })
-    if (!form.purchase_date || !form.qualifying_date || !shares || !subscription || !fmv) {
+    // A NEW lot may leave the qualifying date blank: the server derives the first qualifying day
+    // from the covering offering (2026-12-06 spec §2). An edit keeps the date it has — "blank =
+    // derive" is the create contract only.
+    const needsQualifying = editingId !== null
+    if (!form.purchase_date || (needsQualifying && !form.qualifying_date) || !shares || !subscription || !fmv) {
       // An empty string reaches the API as `""` and 422s as an opaque decimal-parse error
       // (TransactionsPanel's Task 14 review M2 lesson).
-      setError('Purchase date, qualifying date, shares, subscription and FMV are required')
-      feedback.reveal(!form.purchase_date ? '#lot-purchase-date' : !form.qualifying_date ? '#lot-qualifying-date'
-        : !shares ? '#lot-shares' : !subscription ? '#lot-subscription' : '#lot-fmv')
+      setError(
+        needsQualifying
+          ? 'Purchase date, qualifying date, shares, subscription and FMV are required'
+          : 'Purchase date, shares, subscription and FMV are required',
+      )
+      feedback.reveal(!form.purchase_date ? '#lot-purchase-date'
+        : needsQualifying && !form.qualifying_date ? '#lot-qualifying-date'
+          : !shares ? '#lot-shares' : !subscription ? '#lot-subscription' : '#lot-fmv')
       return
     }
-    if (form.qualifying_date < form.purchase_date) {
+    if (form.qualifying_date !== '' && form.qualifying_date < form.purchase_date) {
       // The server's own sentence, and it is already date-phrased — it reads fine on
       // screen. Both boxes are <input type="date">, so these are ISO strings and a string
       // compare IS the date compare (no Date parsing, no timezone to get wrong).
@@ -255,15 +254,19 @@ function LotsPanel({
     setError(null)
     let request: Promise<EsppLotOut>
     if (editingId !== null) {
+      // The two dates travel only when they CHANGED (2026-12-06 spec §2): the server re-checks the
+      // qualifying date whenever a body carries either, so a stored early date must never block an
+      // edit to the shares or the notes. Every other column still travels on every save.
+      const stored = data.lots.find((lot) => lot.id === editingId)
       const body: EsppLotUpdate = {
-        purchase_date: form.purchase_date,
-        qualifying_date: form.qualifying_date,
+        ...(stored?.purchase_date === form.purchase_date ? {} : { purchase_date: form.purchase_date }),
+        ...(stored?.qualifying_date === form.qualifying_date ? {} : { qualifying_date: form.qualifying_date }),
         shares,
         subscription_price: subscription,
         purchase_fmv: fmv,
         // Blank means "derive it". On PATCH that is an explicit null: the one null the
-        // server does NOT treat as a no-op — it re-derives 0.85 x min(sub, fmv) from the
-        // merged row (Task 3 ratification).
+        // server does NOT treat as a no-op — it re-derives the plan-discount price, rounded up
+        // to the cent, from the merged row (Task 3 ratification).
         purchase_price: price === '' ? null : price,
         // Both or neither; both null CLEARS a disposition (nullable columns).
         sold_date: soldDate === '' ? null : soldDate,
@@ -274,12 +277,13 @@ function LotsPanel({
     } else {
       const body: EsppLotCreate = {
         purchase_date: form.purchase_date,
-        qualifying_date: form.qualifying_date,
         shares,
         subscription_price: subscription,
         purchase_fmv: fmv,
         notes,
       }
+      // OMITTED when blank: the server derives the first qualifying day (2026-12-06 spec §2).
+      if (form.qualifying_date !== '') body.qualifying_date = form.qualifying_date
       // OMITTED, not null: `purchase_price: null` would also derive the default, but the
       // create body simply never mentions a column the server owns.
       if (price !== '') body.purchase_price = price
@@ -372,16 +376,25 @@ function LotsPanel({
             onChange={(e) => onPurchaseDateChange(e.target.value)}
           />
         </label>
-        <label>
-          Qualifying date
-          <input
-            id="lot-qualifying-date"
-            className="field-input"
-            type="date"
-            value={form.qualifying_date}
-            onChange={(e) => set('qualifying_date')(e.target.value)}
-          />
-        </label>
+        {/* A box with its own note (the Purchase price field's shape below): the note lives
+            OUTSIDE the label, because a label's text is the box's accessible name. */}
+        <div className="espp-field">
+          <label>
+            Qualifying date
+            <input
+              id="lot-qualifying-date"
+              className="field-input"
+              type="date"
+              value={form.qualifying_date}
+              onChange={(e) => set('qualifying_date')(e.target.value)}
+            />
+          </label>
+          <span className="espp-field-note">
+            On a new lot, leave it blank and the server sets the first qualifying day: the day after
+            the later of 2 years from the offering&apos;s first trading day and 1 year from the
+            purchase.
+          </span>
+        </div>
         {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur. No
             data-entry-scope on this form — it is one lot row, so Enter stays the browser's
             own implicit submit.
@@ -424,8 +437,8 @@ function LotsPanel({
           </label>
           <span className="espp-field-note">
             Leave the purchase price blank and the server derives it from the lower of
-            subscription price and purchase FMV, less the plan discount (Settings → Plan
-            assumptions).
+            subscription price and purchase FMV, less the plan discount, rounded up to the cent
+            (Settings → Plan assumptions).
           </span>
         </div>
         {/* The two boxes that travel together share one note. */}
@@ -744,7 +757,7 @@ function OfferingsPanel({
   const coverage = (offering: EsppOfferingOut, index: number): string => {
     const next = offerings[index + 1]
     if (next) return `→ ${formatDate(next.offering_start)}`
-    return `through ${formatDate(addYearsIso(offering.offering_start, 2))}`
+    return `through ${formatDate(anniversary(offering.offering_start, 2))}`
   }
 
   return (
