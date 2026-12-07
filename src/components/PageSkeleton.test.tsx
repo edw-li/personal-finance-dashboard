@@ -111,6 +111,7 @@ describe('ghost parity (motion spec §7; 2026-09-25 polish spec §4.6)', () => {
     expect(page('PaycheckPage')).toContain('height: FEED_SKELETON.paycheckBreakdown')
     expect(page('CompPage')).toContain('height: FEED_SKELETON.compVesting')
     expect(page('CompPage')).toContain('height: FEED_SKELETON.compEvents')
+    expect(page('CompPage')).toContain('height: FEED_SKELETON.compGrants')
     expect(page('EsppPage')).toContain('height: FEED_SKELETON.esppLots')
     expect(page('EsppPage')).toContain('height: FEED_SKELETON.esppOfferings')
     // All three cards, at the boxes they really occupy — an unghosted third card let the page

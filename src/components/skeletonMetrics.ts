@@ -75,7 +75,16 @@ export const FEED_SKELETON = {
   // VestingTiles is a bare .kpi-row, not a card: the ghost card's own margin is the 1rem the row leaves
   // under its tiles, so the box is the tile alone (counting the 1rem as well stood the ghost 16px tall).
   compVesting: ghostCardBody(STAT_TILE),
-  compEvents: 5 * HINT_LINE + 2 * FORM_ROW + 5 * TABLE_ROW, // 5-line hint, the auto-fit form's two rows, header + 4 focal years
+  // The comp reviews card, measured at 1440 in Edge (2026-12-07, four reviews): 393.9 tall — the head row
+  // (title + Record a comp review) 36, a four-line hint 64, the Columns row 26, the table (header + four
+  // reviews) 202.8 and their gaps — less the chrome SkeletonCard adds. The next-steps strip under the
+  // table is NOT counted: it loads by its own fetch once the reviews land, and may render nothing.
+  // It was 5 × 18 + 2 × 51 + 5 × 33 (the old inline focal form), 23px taller than the card.
+  compEvents: 334,
+  // The RSU grants card on Manage, measured the same way with seven grants: 664 tall (the hint, the
+  // two-row add form, Add grant, the table header + seven rows) less the chrome. It was a bare 280, so
+  // the exceptions card under it jumped 324px when the schedule landed.
+  compGrants: 604,
   esppLots: HINT_LINE + 9 * TABLE_ROW, // hint, the add-row form, table header + 5 rows + the held totals row
   esppOfferings: HINT_LINE + 6 * TABLE_ROW, // hint, add form, header + 3 rows
 } as const

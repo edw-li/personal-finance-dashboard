@@ -231,7 +231,7 @@ export default function CompPage() {
             data={schedule}
             busy={scheduleBusy}
             staleNoun="the schedule"
-            skeleton={{ height: 280, label: 'Loading the vesting schedule…' }}
+            skeleton={{ height: FEED_SKELETON.compGrants, label: 'Loading the vesting schedule…' }}
           >
             {(s) => (
               <>
