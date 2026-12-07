@@ -45,6 +45,7 @@ from app.models import (
     CategoryBudget,
     ContributionLimit,
     EsppLot,
+    EsppOffering,
     LatestPrice,
     MonthlyCashflow,
     MonthlySpending,
@@ -96,7 +97,9 @@ MONTH_SAVINGS_TABLES: tuple[str, ...] = tuple(
 
 # Every table the withholding GET reads (2026-09-23 spec §W12) — the engine feed, the profiles
 # and grants (with the company's vest-date exceptions, which re-date their tranches), the
-# employer's quote and bars, the year's limits and the sold ESPP lots of the reconciliation.
+# employer's quote and bars, the year's limits and the sold ESPP lots of the reconciliation —
+# with the offerings their qualifying days count from (2026-12-06 spec §2: a sold lot is judged
+# on the plan rule's day, so moving an offering can move a sale's disposition).
 # Pinned by the SQL-capture tests in test_withholding_cache.py.
 WITHHOLDING_TABLES: tuple[str, ...] = tuple(
     model.__tablename__
@@ -113,6 +116,7 @@ WITHHOLDING_TABLES: tuple[str, ...] = tuple(
         LatestPrice,
         AppSetting,
         EsppLot,
+        EsppOffering,
         PriceHistory,
     )
 )
