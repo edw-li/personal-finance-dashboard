@@ -746,7 +746,9 @@ async def review_follow_ups(
     """What a recorded raise implies elsewhere (spec §5.4), for the household's primary person —
     comp is household-level and the first earner is the review's subject:
       - `paycheck`: a new profile from the raise's effective date at the new base, copied from the
-        profile in force that day (else the earliest), when the person has a profile at all;
+        profile in force that day (else the earliest), when the person has a profile at all —
+        or, when a profile is already dated that day (`existing_profile_id`), that profile to
+        update instead, since a second one on the date is the paycheck router's 409;
       - `espp_periods`: the periods still open once the raise lands (ending on or after both
         today and its effective date) whose eligible pay it moves by a cent or more;
       - `tax_year`: the year to revisit — tax inputs stay manual (a standing user rule), so only
@@ -775,15 +777,17 @@ async def review_follow_ups(
     if person is not None and profiles:
         in_force = [profile for profile in profiles if profile.effective_date <= effective]
         source = in_force[-1] if in_force else profiles[0]
+        # (person, effective date) is the profiles' natural key: at most one is dated the raise.
+        same_day = next(
+            (profile for profile in profiles if profile.effective_date == effective), None
+        )
         paycheck = PaycheckFollowUpOut(
             person_id=person.id,
             person_name=person.name,
             effective_date=effective,
             annual_salary=new_base,
-            exists=any(
-                profile.effective_date == effective and profile.annual_salary == new_base
-                for profile in profiles
-            ),
+            exists=same_day is not None and same_day.annual_salary == new_base,
+            existing_profile_id=None if same_day is None else same_day.id,
             body=ProfileIn(
                 **{name: getattr(source, name) for name in PROFILE_COPY},
                 person_id=person.id,

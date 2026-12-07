@@ -438,9 +438,11 @@ async def test_follow_ups_copy_the_paycheck_profile_and_rework_espp_eligible_pay
         "annual_salary": "198000.00",
         "notes": None,
     }
-    assert {name: paycheck[name] for name in ("person_name", "exists")} == {
+    # No profile on the raise date yet: the chip is a POST of `body`.
+    assert {name: paycheck[name] for name in ("person_name", "exists", "existing_profile_id")} == {
         "person_name": "Me",
         "exists": False,
+        "existing_profile_id": None,
     }
     assert {name: paycheck[name] for name in replaced if name != "notes"} == {
         name: value for name, value in replaced.items() if name != "notes"
@@ -480,7 +482,10 @@ async def test_follow_ups_copy_the_paycheck_profile_and_rework_espp_eligible_pay
     added = await auth_client.post(PROFILES, json=paycheck["body"])
     assert added.status_code == 201, added.text
     again = (await auth_client.get(f"{EVENTS}/{review['id']}/follow-ups")).json()
-    assert again["paycheck"]["exists"] is True
+    assert (again["paycheck"]["exists"], again["paycheck"]["existing_profile_id"]) == (
+        True,
+        added.json()["id"],
+    )
 
 
 async def test_a_past_raise_offers_only_the_open_espp_periods_and_no_roster_no_paycheck(
@@ -550,7 +555,7 @@ async def test_follow_ups_of_an_unknown_review_are_a_404(auth_client):
 async def test_a_profile_on_the_raise_date_at_another_salary_does_not_record_the_raise(
     auth_client, me
 ):
-    await post_ok(
+    same_day = await post_ok(
         auth_client, PROFILES, {"effective_date": "2030-12-01", "annual_salary": "195000"}
     )
     review = await post_ok(
@@ -564,5 +569,13 @@ async def test_a_profile_on_the_raise_date_at_another_salary_does_not_record_the
         },
     )
     paycheck = (await auth_client.get(f"{EVENTS}/{review['id']}/follow-ups")).json()["paycheck"]
-    # The date matches but the salary does not: the raise is not what that profile records.
-    assert (paycheck["exists"], paycheck["annual_salary"]) == (False, "198000.00")
+    # The date matches but the salary does not: the raise is not what that profile records —
+    # and profiles are unique per person and date, so POSTing `body` would be the paycheck
+    # router's 409. The chip updates that profile instead (PATCH its annual_salary).
+    assert (
+        paycheck["exists"],
+        paycheck["existing_profile_id"],
+        paycheck["annual_salary"],
+    ) == (False, same_day["id"], "198000.00")
+    clash = await auth_client.post(PROFILES, json=paycheck["body"])
+    assert clash.status_code == 409, clash.text

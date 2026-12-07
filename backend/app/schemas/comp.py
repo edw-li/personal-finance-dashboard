@@ -338,6 +338,10 @@ class PaycheckFollowUpOut(BaseModel):
     annual_salary: Decimal
     # A profile of this person already has this date AND this salary.
     exists: bool
+    # This person's profile dated the raise's effective date, whatever its salary, else null.
+    # Profiles are unique per person and date, so with one there `body` cannot be POSTed (a
+    # 409): the UI updates that profile's annual_salary instead (PATCH /paycheck/profiles/{id}).
+    existing_profile_id: int | None
     # The person's profile in force on the raise's effective date (else their earliest), copied
     # with the new date and salary: POST /paycheck/profiles takes it verbatim.
     body: ProfileIn
