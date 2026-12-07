@@ -775,6 +775,21 @@ describe('CompPage — vesting schedule', () => {
     expect(vi.mocked(fetchVestExceptions)).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the vest-date exceptions when the schedule fails to load — they are their own list', async () => {
+    vi.mocked(fetchVestingSchedule).mockRejectedValueOnce(new ApiError('vesting unavailable', 503))
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    expect(
+      await screen.findByText("Couldn't load the vesting schedule — the server had a problem (HTTP 503)"),
+    ).toBeTruthy()
+    expect(
+      await screen.findByText(
+        'None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December.',
+      ),
+    ).toBeTruthy()
+    // The grants card is the schedule's, so it waits for the Retry; the exceptions card is not.
+    expect(screen.queryByRole('form', { name: 'RSU grants' })).toBeNull()
+  })
+
   it('offers a Manage door under an empty schedule, and it switches the view', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValue(EMPTY_SCHEDULE)
     render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)

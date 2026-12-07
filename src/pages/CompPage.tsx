@@ -243,13 +243,14 @@ export default function CompPage() {
                   events={events}
                   onChanged={onCompChanged}
                 />
-                {/* Its own list, its own load. A moved vest day moves every grant's tranche on it
-                    — and the unvested count a review is checked against — so its writes reload
-                    both feeds as well. */}
-                <VestExceptionsPanel onChanged={onCompChanged} />
               </>
             )}
           </Feed>
+          {/* Its own list, its own load — so beside the schedule's feed, not inside it: a schedule
+              that failed to load must not take this card down with it. A moved vest day moves
+              every grant's tranche on it — and the unvested count a review is checked against —
+              so its writes reload both feeds as well. */}
+          <VestExceptionsPanel onChanged={onCompChanged} />
         </LocalSectionPanel>
       </PageFrame>
     </div>
