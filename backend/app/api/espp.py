@@ -616,11 +616,18 @@ async def _get_period(db: AsyncSession, period_id: int) -> EsppPeriod:
 async def _rate_timeline(db: AsyncSession, today: date) -> list[tuple[date, Decimal]]:
     """The ESPP participant's (effective_date, espp_pct) pairs — the person the stored
     periods belong to (api/paycheck.py's _espp_participants, primary first). Empty when
-    the roster is."""
+    the roster is, and when no paycheck profile of anyone has ever deducted for the ESPP:
+    _espp_participants then falls back to the primary, whose 0% is "rate never entered",
+    not a rate to compare with — "Use 0%" would offer to zero every period."""
     # Imported here, not at the top: api/paycheck.py's pace reads this module's quote, and
     # a top-level import each way would make the two routers a circular import.
     from app.api.paycheck import _espp_participants
 
+    ever_enrolled = (
+        await db.execute(select(PaycheckProfile.id).where(PaycheckProfile.espp_pct > 0).limit(1))
+    ).first()
+    if ever_enrolled is None:
+        return []
     participants = await _espp_participants(db, today)
     if not participants:
         return []

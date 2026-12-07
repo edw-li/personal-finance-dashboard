@@ -709,3 +709,18 @@ async def test_without_an_offering_a_qualifying_date_is_still_more_than_a_year_o
     assert notes.status_code == 200, notes.text
     typed = await auth_client.patch(f"{LOTS}/{lot['id']}", json={"qualifying_date": "2032-08-29"})
     assert typed.status_code == 422
+
+
+async def test_period_rate_is_null_when_no_paycheck_ever_deducts_for_the_espp(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    # A primary whose paycheck has never deducted for the ESPP (periods typed by hand, the
+    # rate never entered): there is no rate to compare with, and "Use 0%" must not offer to
+    # zero every period.
+    await seed_participant(db, (date(2031, 1, 1), "0"))
+    created = await auth_client.post(PERIODS, json=period_body("Sep 2031–Feb 2032", "0.08"))
+    assert created.status_code == 201, created.text
+    assert (created.json()["profile_pct"], created.json()["rate_warning"]) == (None, None)
+    (listed,) = (await auth_client.get(PERIODS)).json()
+    assert (listed["profile_pct"], listed["rate_warning"]) == (None, None)
