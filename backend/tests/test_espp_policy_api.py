@@ -655,3 +655,22 @@ async def test_a_lot_without_a_positive_subscription_price_is_left_out_never_a_5
     # The assistant's ESPP section builds the same modeler payload.
     context = await build_context(db, route="/espp", search={}, view={})
     assert context["espp"]["modeler"]["year"] == 2031
+
+
+async def test_the_qualifying_date_counts_from_the_offerings_first_trading_day(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    # The offering is stored on Sun Sep 1, 2030; the closes show its first trading day was
+    # Tue Sep 3 (Labor Day was Mon Sep 2).
+    await seed_acme(db, closes={"2030-08-30": "39.5000", "2030-09-03": "40.0000"})
+    await add_offering(auth_client, start="2030-09-01")
+    # max(anniv(2030-09-03, 2), anniv(2031-08-29, 1)) + 1 day = Sat Sep 4, 2032, not Sep 2.
+    early = await auth_client.post(LOTS, json=lot_body(qualifying_date="2032-09-02"))
+    assert early.status_code == 422
+    assert early.json()["detail"].startswith("The first qualifying day is Sep 4, 2032:")
+    created = await auth_client.post(LOTS, json=lot_body())
+    assert created.status_code == 201, created.text
+    assert created.json()["qualifying_date"] == "2032-09-04"
+    listed = (await auth_client.get(LOTS)).json()["lots"][0]
+    assert (listed["derived_qualifying_date"], listed["warnings"]) == ("2032-09-04", [])

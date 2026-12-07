@@ -82,6 +82,7 @@ from app.services.espp_calc import (
     ceil2,
     covering_offering,
     first_qualifying_day,
+    grant_date,
     last_weekday_of,
     lot_checks,
     lot_metrics,
@@ -270,13 +271,15 @@ def _validated_lot(
     sold_price: Decimal | None,
     discount: Decimal,
     offerings: list[OfferingInfo],
+    closes: EmployerCloses,
     check_qualifying: bool = True,
 ) -> dict:
     """One lot's stored columns, validated as a WHOLE row (Plan 4 house law) so a PATCH
     can hand over the merged values and get the same cross-field rules as a POST.
 
     The qualifying date (rule H, 2026-12-06 spec §2): blank derives the first qualifying
-    day from the covering offering; a typed date EARLIER than it is refused, because a
+    day from the covering offering's grant date — its first trading day when the stored
+    `closes` reach its start (rule A); a typed date EARLIER than it is refused, because a
     sale between the two would be labelled qualifying when it is not; a later one is kept
     (a broker record that is stricter wins). With no covering offering a typed date only
     has to be on or after the purchase. `check_qualifying` is False for a PATCH that
@@ -288,7 +291,9 @@ def _validated_lot(
     require_reasonable_date(purchase_date, "purchase_date")
     covering = covering_offering(offerings, purchase_date)
     first_day = (
-        None if covering is None else first_qualifying_day(purchase_date, covering.offering_start)
+        None
+        if covering is None
+        else first_qualifying_day(purchase_date, grant_date(covering.offering_start, closes))
     )
     if qualifying_date is None:
         if first_day is None:
@@ -477,6 +482,7 @@ async def create_lot(
         sold_price=body.sold_price,
         discount=await read_espp_discount(db),
         offerings=await _offering_infos(db),
+        closes=await _employer_closes(db, await read_employer_ticker(db)),
     )
     # purchase_date is the natural key. Plain check-then-409: two concurrent creates of
     # the same date would race into an IntegrityError, an accepted house class for a
@@ -527,6 +533,7 @@ async def update_lot(
         sold_price=provided.get("sold_price", lot.sold_price),
         discount=await read_espp_discount(db),
         offerings=await _offering_infos(db),
+        closes=await _employer_closes(db, await read_employer_ticker(db)),
         check_qualifying=dates_sent,
     )
     if fields["purchase_date"] != lot.purchase_date:

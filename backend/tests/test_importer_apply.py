@@ -2514,3 +2514,37 @@ async def test_a_final_snapshot_with_no_stored_date_keeps_it_blank(db):
         "Net Worth: May 2024 is stored with no recorded date; the sheet says 2024-05-03 — "
         "the stored date is kept." in report.warnings
     )
+
+
+async def test_apply_espp_counts_the_qualifying_date_from_the_offerings_first_trading_day(db):
+    """Rule A: the grant date is the offering's first trading day. An offering stored on a
+    Sunday whose closes show the first trading day two days later derives from that day."""
+    from app.importer.apply import apply_espp
+    from app.importer.cells import CellIssues
+    from app.importer.parsers import ParsedEspp, ParsedEsppLot
+    from app.models import EsppLot
+    from tests.espp_factories import seed_acme
+
+    # Invented: stored Sun Sep 1, 2030; Fri Aug 30 and Tue Sep 3 closed (Labor Day Mon 2).
+    await seed_acme(db, closes={"2030-08-30": "39.5000", "2030-09-03": "40.0000"})
+    db.add(EsppOffering(offering_start=date(2030, 9, 1), subscription_price=Decimal("40.00")))
+    await db.commit()
+    lot = ParsedEsppLot(
+        purchase_date=date(2031, 8, 29),
+        qualifying_date=date(2032, 9, 2),  # two years from the stored Sunday, plus a day
+        shares=Decimal("100"),
+        subscription_price=Decimal("40.00"),
+        purchase_fmv=Decimal("52.30"),
+        purchase_price=Decimal("34.00"),
+    )
+    report = SheetReport()
+    await apply_espp(db, ParsedEspp(lots=[lot], periods=[], issues=CellIssues()), report)
+    await db.commit()
+    stored = (await db.execute(select(EsppLot))).scalar_one()
+    # max(anniv(2030-09-03, 2), anniv(2031-08-29, 1)) + 1 day = 2032-09-04.
+    assert stored.qualifying_date == date(2032, 9, 4)
+    assert [w for w in report.warnings if "qualifying date" in w] == [
+        "ESPP: lot 2031-08-29 qualifying date 2032-09-02 is earlier than its first qualifying "
+        "day 2032-09-04 (more than 2 years after the offering's first trading day and more "
+        "than 1 year after the purchase) — stored 2032-09-04"
+    ]

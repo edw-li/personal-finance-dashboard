@@ -101,7 +101,8 @@ def anniversary(day: date, years: int) -> date:
 def first_qualifying_day(purchase_date: date, grant_date: date) -> date:
     """Rule H: a qualifying disposition is a sale MORE than 2 years after the grant date AND
     more than 1 year after the purchase, so the first qualifying day is the later of the two
-    anniversaries plus one day. `grant_date` is the covering offering's offering_start."""
+    anniversaries plus one day. `grant_date` is the covering offering's grant date — its
+    first trading day, see grant_date()."""
     return max(anniversary(grant_date, 2), anniversary(purchase_date, 1)) + timedelta(days=1)
 
 
@@ -163,6 +164,22 @@ class EmployerCloses:
             if close is not None:
                 return candidate, close
         return None
+
+    def grant_close(self, offering_start: date) -> tuple[date, Decimal] | None:
+        """(date, close) of an offering's grant — the first trading day on or after its
+        stored start, and that day's close (rule A) — or None when the history cannot tell:
+        it does not reach back to the start, or holds no close in the 10 days after it."""
+        if self.oldest_day is None or self.oldest_day > offering_start:
+            return None
+        return self.first_close_on_or_after(offering_start)
+
+
+def grant_date(offering_start: date, closes: EmployerCloses) -> date:
+    """The grant date every qualifying date counts its 2 years from (rules A, H): the
+    offering's first trading day when the stored closes reach its start, else the start as
+    stored. An offering stored on Sun Sep 1 with closes showing Tue Sep 3 granted on Sep 3."""
+    found = closes.grant_close(offering_start)
+    return offering_start if found is None else found[0]
 
 
 def running_avg_paid(lots) -> list[Decimal | None]:
@@ -1011,8 +1028,8 @@ def lot_checks(
 ) -> LotCheck:
     """A stored lot against the rules (spec §2, §4). The stored row is the user's record (Form
     3922 is the authority), so each finding is a warning beside it, never a refusal:
-      - the first qualifying day from the covering offering (rule H) — a stored date earlier
-        than it would report a disqualifying sale as qualifying;
+      - the first qualifying day from the covering offering's grant date (rules A, H) — a
+        stored date earlier than it would report a disqualifying sale as qualifying;
       - the purchase-date close (rule B) — when the stored FMV is off by more than half a
         cent, the close is offered as `suggested_fmv`;
       - the plan price ceil2((1 - discount) x min(sub, fmv)) (rule C) — quiet within a cent,
@@ -1021,7 +1038,7 @@ def lot_checks(
     derived = (
         None
         if covering is None
-        else first_qualifying_day(lot.purchase_date, covering.offering_start)
+        else first_qualifying_day(lot.purchase_date, grant_date(covering.offering_start, closes))
     )
     warnings: list[str] = []
     if derived is not None and lot.qualifying_date < derived:
@@ -1053,9 +1070,7 @@ def offering_checks(
     """Rule A against the stored closes (spec §3): the grant date is the offering's first
     trading day and the subscription price is that day's close. Quiet when the history does
     not reach back to the start, or holds no close in the 10 days after it."""
-    if closes.oldest_day is None or closes.oldest_day > offering_start:
-        return OfferingCheck(None, None, [])
-    first = closes.first_close_on_or_after(offering_start)
+    first = closes.grant_close(offering_start)
     if first is None:
         return OfferingCheck(None, None, [])
     grant_day, close = first

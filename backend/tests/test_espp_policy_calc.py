@@ -244,6 +244,33 @@ def test_offering_checks_stay_quiet_when_the_closes_cannot_tell():
     assert calc.offering_checks(date(2030, 9, 3), D("1.00"), calc.EmployerCloses()).warnings == []
 
 
+def test_the_grant_date_is_the_first_stored_close_on_or_after_the_offering_start():
+    # Stored Sun Sep 1, 2030: the closes reach back past it (Fri Aug 30), so the grant date
+    # is the first trading day after it, Tue Sep 3 (rule A).
+    assert calc.grant_date(date(2030, 9, 1), GRANT_CLOSES) == date(2030, 9, 3)
+    assert calc.grant_date(date(2030, 9, 3), GRANT_CLOSES) == date(2030, 9, 3)
+    # The closes cannot tell — the start is before the oldest close, or no close follows
+    # within 10 days, or there are none — so the stored start stands.
+    assert calc.grant_date(date(2030, 8, 29), GRANT_CLOSES) == date(2030, 8, 29)
+    assert calc.grant_date(date(2030, 9, 4), GRANT_CLOSES) == date(2030, 9, 4)
+    assert calc.grant_date(date(2030, 9, 1), calc.EmployerCloses()) == date(2030, 9, 1)
+
+
+def test_lot_checks_count_the_two_years_from_the_offerings_first_trading_day():
+    # The offering stored Sun Sep 1, 2030 granted on Tue Sep 3: the first qualifying day of
+    # the Aug 29, 2031 purchase is max(2032-09-03, 2032-08-29) + 1 day = Sat Sep 4, 2032.
+    sunday = calc.OfferingInfo(offering_start=date(2030, 9, 1), subscription_price=D("40.00"))
+    lot = stored_lot(qualifying_date=date(2032, 9, 2))  # from the stored Sunday
+    check = calc.lot_checks(lot, [sunday], GRANT_CLOSES, DISCOUNT)
+    assert check.derived_qualifying_date == date(2032, 9, 4)
+    assert check.warnings == [
+        "Qualifies on Sep 4, 2032, not Sep 2, 2032 — the rule is more than 1 and 2 years"
+    ]
+    # Without closes that reach the start, the stored start is the grant date.
+    blind = calc.lot_checks(lot, [sunday], calc.EmployerCloses(), DISCOUNT)
+    assert (blind.derived_qualifying_date, blind.warnings) == (date(2032, 9, 2), [])
+
+
 # --- the price-reset watch (spec §5) ---
 
 WATCH_TODAY = date(2031, 12, 8)  # a Monday

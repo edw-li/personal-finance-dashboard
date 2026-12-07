@@ -41,6 +41,7 @@ from app.models import (
     PaycheckProfile,
     PortfolioValueHistory,
     PositionTransaction,
+    PriceHistory,
     Security,
     SpendingCategory,
     TaxBracket,
@@ -50,7 +51,14 @@ from app.models import (
 )
 from app.seed import seed_tax_definitions
 from app.services import clock
-from app.services.espp_calc import OfferingInfo, covering_offering, first_qualifying_day
+from app.services.employer_ticker import read_employer_ticker
+from app.services.espp_calc import (
+    EmployerCloses,
+    OfferingInfo,
+    covering_offering,
+    first_qualifying_day,
+    grant_date,
+)
 from app.services.month_review import day_label
 from app.services.ordering import ORDERED_LISTS, SORT_INDEX_STEP, next_sort_index, order_lock
 from app.services.people import load_people, primary_person
@@ -856,18 +864,44 @@ async def apply_taxes(db: AsyncSession, parsed: ParsedTaxes, report: SheetReport
             report.add_sample(f"tax_brackets[{key[0]}/{key[1]}/{key[2]}]: deleted (row left sheet)")
 
 
+async def _employer_closes(db: AsyncSession) -> EmployerCloses:
+    """The espp_ticker security's stored closes, read-only: the grant date a qualifying date
+    counts from is the offering's first trading day (rule A). A dangling soft link reads as
+    no history, and the stored offering start then stands (api/espp.py's reader posture)."""
+    ticker = await read_employer_ticker(db)
+    if ticker is None:
+        return EmployerCloses()
+    security = (
+        (await db.execute(select(Security).where(Security.ticker == ticker))).scalars().first()
+    )
+    if security is None:
+        return EmployerCloses()
+    rows = (
+        await db.execute(
+            select(PriceHistory.price_date, PriceHistory.close).where(
+                PriceHistory.security_id == security.id
+            )
+        )
+    ).all()
+    return EmployerCloses((row[0], row[1]) for row in rows)
+
+
 def _first_qualifying_or_sheet(
-    lot: ParsedEsppLot, offerings: list[OfferingInfo], report: SheetReport
+    lot: ParsedEsppLot,
+    offerings: list[OfferingInfo],
+    closes: EmployerCloses,
+    report: SheetReport,
 ) -> date:
     """Rule H (2026-12-06 spec §2): the sheet's qualifying date, unless it is EARLIER than
-    the first qualifying day the covering offering derives — a sale between the two would
-    be labelled qualifying when it is not, so the derived day is stored and the report
-    names both. A later or equal sheet date is kept; with no covering offering there is
-    nothing to derive from, so the sheet's date stands."""
+    the first qualifying day the covering offering derives (from its grant date — its first
+    trading day when the stored closes reach its start) — a sale between the two would be
+    labelled qualifying when it is not, so the derived day is stored and the report names
+    both. A later or equal sheet date is kept; with no covering offering there is nothing to
+    derive from, so the sheet's date stands."""
     covering = covering_offering(offerings, lot.purchase_date)
     if covering is None:
         return lot.qualifying_date
-    derived = first_qualifying_day(lot.purchase_date, covering.offering_start)
+    derived = first_qualifying_day(lot.purchase_date, grant_date(covering.offering_start, closes))
     if lot.qualifying_date >= derived:
         return lot.qualifying_date
     report.warnings.append(
@@ -892,9 +926,10 @@ async def apply_espp(db: AsyncSession, parsed: ParsedEspp, report: SheetReport) 
         OfferingInfo(offering_start=row.offering_start, subscription_price=row.subscription_price)
         for row in (await db.execute(select(EsppOffering))).scalars()
     ]
+    closes = await _employer_closes(db)
     for lot in parsed.lots:
         fields = {
-            "qualifying_date": _first_qualifying_or_sheet(lot, offerings, report),
+            "qualifying_date": _first_qualifying_or_sheet(lot, offerings, closes, report),
             "shares": lot.shares,
             "subscription_price": lot.subscription_price,
             "purchase_fmv": lot.purchase_fmv,
