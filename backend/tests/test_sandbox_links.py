@@ -120,8 +120,10 @@ def test_espp_entries_carry_the_shares_and_the_sale_date():
         espp_entry(4, Decimal("150.0000"), Decimal("4.5"), date(2027, 9, 8))
         == "espp:4:150.0000:4.5:2027-09-08"
     )
+    # A sale day inside the what-if year: one outside it is counted in this year's return
+    # anyway, and the what-if warns (spec §9), so it is not the example to mint a link from.
     body = WhatIfIn(
-        year=2024,
+        year=2027,
         espp_sales=[EsppSaleIn(lot_id=4, shares=Decimal("4"), sale_date=date(2027, 9, 8))],
     )
     assert whatif_entries(body) == ["espp:4::4:2027-09-08"]

@@ -1335,6 +1335,10 @@ async def test_what_if_espp_disqualified_hits_w2_not_fica(
 
     body = await what_if(auth_client, espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000"}])
 
+    # Sold in 2026 and counted in 2024's return: the leg says so, and so does the response.
+    out_of_year = (
+        f"Lot {lot_id} sells on Dec 7, 2026 — in 2026; this what-if counts it in 2024's return."
+    )
     assert body["espp_sale_details"] == [
         {
             "lot_id": lot_id,
@@ -1348,9 +1352,10 @@ async def test_what_if_espp_disqualified_hits_w2_not_fica(
             "capital_gain": "300.00",  # (150 - 120) x 10
             "term": "long",
             "disposition": "disqualified",
-            "warnings": [],
+            "warnings": [out_of_year],
         }
     ]
+    assert body["warnings"] == [out_of_year]
     assert body["changed_inputs"] == [
         {
             "key": "ltcg_espp_component",
@@ -1405,6 +1410,40 @@ async def test_an_espp_leg_without_a_sale_date_sells_on_the_default_day(
     assert (detail["disposition"], detail["term"]) == ("disqualified", "long")
 
 
+@pytest.mark.parametrize(
+    ("today", "sale_date", "warning"),
+    [
+        # A past year's default day is today, in another year.
+        (date(2026, 12, 7), None, "Lot {lot} sells on Dec 7, 2026 — in 2026"),
+        (date(2024, 6, 14), None, None),  # the default day inside the year
+        (date(2026, 12, 7), "2024-09-03", None),  # a typed day inside the year
+        (date(2026, 12, 7), "2027-09-03", "Lot {lot} sells on Sep 3, 2027 — in 2027"),
+        (date(2026, 12, 7), "2023-12-29", "Lot {lot} sells on Dec 29, 2023 — in 2023"),
+    ],
+)
+async def test_an_espp_leg_sold_outside_the_what_if_year_warns(
+    auth_client, db, definitions, monkeypatch, today, sale_date, warning
+):
+    """2026-12-06 spec §9: the scenario counts every leg in the what-if year's return, so a
+    leg whose sale day, typed or defaulted, falls in another year says so: on the leg, and in
+    the response's warnings, which the page and the assistant both read."""
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db)
+    monkeypatch.setattr("app.services.clock.product_today", lambda: today)
+    leg = {"lot_id": lot_id, "sale_price": "150.0000"}
+    if sale_date is not None:
+        leg["sale_date"] = sale_date
+    body = await what_if(auth_client, espp_sales=[leg])
+    expected = (
+        []
+        if warning is None
+        else [warning.format(lot=lot_id) + "; this what-if counts it in 2024's return."]
+    )
+    [detail] = body["espp_sale_details"]
+    assert detail["warnings"] == expected
+    assert body["warnings"] == expected
+
+
 async def test_what_if_espp_sells_part_of_a_lot(auth_client, db, definitions):
     """2026-12-06 spec §9: `shares` sells part of the lot, and every figure scales with it."""
     await seeded_2024(auth_client)
@@ -1449,20 +1488,20 @@ async def test_what_if_espp_shares_stay_inside_the_lot(
 
 
 @pytest.mark.parametrize(
-    ("sale_date", "disposition", "term", "ordinary", "capital", "basis"),
+    ("sale_date", "day", "disposition", "term", "ordinary", "capital", "basis"),
     [
         # Fri: the first anniversary itself is still short-term.
-        ("2031-02-28", "disqualified", "short", "350.00", "300.00", "1200.00"),
+        ("2031-02-28", "Feb 28, 2031", "disqualified", "short", "350.00", "300.00", "1200.00"),
         # Mon: the next trading day is past it.
-        ("2031-03-03", "disqualified", "long", "350.00", "300.00", "1200.00"),
+        ("2031-03-03", "Mar 3, 2031", "disqualified", "long", "350.00", "300.00", "1200.00"),
         # Thu: the day before the first qualifying day.
-        ("2031-09-04", "disqualified", "long", "350.00", "300.00", "1200.00"),
+        ("2031-09-04", "Sep 4, 2031", "disqualified", "long", "350.00", "300.00", "1200.00"),
         # Fri: the first qualifying day; ordinary = min(650.00 gain, 10 x 100 x 15 % = 150.00).
-        ("2031-09-05", "qualified", "long", "150.00", "500.00", "1000.00"),
+        ("2031-09-05", "Sep 5, 2031", "qualified", "long", "150.00", "500.00", "1000.00"),
     ],
 )
 async def test_what_if_espp_judges_each_leg_on_its_sale_date(
-    auth_client, db, definitions, sale_date, disposition, term, ordinary, capital, basis
+    auth_client, db, definitions, sale_date, day, disposition, term, ordinary, capital, basis
 ):
     """2026-12-06 spec §9: QD/DD and the capital term follow the leg's own sale day. The lot
     was bought Thu 2030-02-28 in an offering granted Tue 2029-09-04 (Mon Sep 3 is Labor Day),
@@ -1485,6 +1524,10 @@ async def test_what_if_espp_judges_each_leg_on_its_sale_date(
         capital,
         basis,
     )
+    # A 2031 sale modelled in the 2024 what-if (the one year seeded) counts in 2024's return.
+    assert detail["warnings"] == [
+        f"Lot {lot_id} sells on {day} — in 2031; this what-if counts it in 2024's return."
+    ]
 
 
 @pytest.mark.parametrize(

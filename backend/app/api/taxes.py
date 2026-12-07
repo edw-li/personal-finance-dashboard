@@ -2776,6 +2776,12 @@ def _scenario_breakdown(feed: EngineFeed, scenario_inputs: dict[str, Decimal]) -
 # espp_lots.shares is Numeric(12,4): eight integer digits, four decimals.
 ESPP_SHARES_MAX_ABS = Decimal(10) ** 8
 
+# The scenario counts every leg in the what-if year's return, whatever its sale day: a day in
+# another year, typed or defaulted, is said on the leg (2026-12-06 spec §9).
+ESPP_OUT_OF_YEAR_WARNING = (
+    "Lot {lot} sells on {day} — in {sale_year}; this what-if counts it in {year}'s return."
+)
+
 
 def _espp_leg_shares(value: Decimal, lot: EsppLot) -> Decimal:
     """Part of the lot (2026-12-06 spec §9): more than nothing, no more than it holds, at the
@@ -2793,7 +2799,8 @@ def _espp_leg_shares(value: Decimal, lot: EsppLot) -> Decimal:
 
 def _espp_leg_sale_date(value: date, lot: EsppLot) -> date:
     """A typed sale day: a real date, and not before the lot was bought. Not fenced to the
-    what-if year: the default for a past year is today, outside it too (spec §9)."""
+    what-if year, since the default for a past year is today, outside it too: a day outside
+    it warns instead (`ESPP_OUT_OF_YEAR_WARNING`, spec §9)."""
     require_reasonable_date(value, "sale_date")
     if value < lot.purchase_date:
         raise HTTPException(
@@ -2936,20 +2943,28 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
                     status_code=422,
                     detail="no ESPP quote available — provide a sale_price",
                 )
-            espp_details.append(
-                decompose_espp(
-                    lot_id=lot.id,
-                    purchase_date=lot.purchase_date,
-                    qualifying_date=lot.qualifying_date,
-                    shares=leg_shares,
-                    subscription_price=lot.subscription_price,
-                    purchase_fmv=lot.purchase_fmv,
-                    purchase_price=lot.purchase_price,
-                    sale_price=sale_price,
-                    sale_date=leg_sale_date,
-                    discount=espp_discount,
-                )
+            detail = decompose_espp(
+                lot_id=lot.id,
+                purchase_date=lot.purchase_date,
+                qualifying_date=lot.qualifying_date,
+                shares=leg_shares,
+                subscription_price=lot.subscription_price,
+                purchase_fmv=lot.purchase_fmv,
+                purchase_price=lot.purchase_price,
+                sale_price=sale_price,
+                sale_date=leg_sale_date,
+                discount=espp_discount,
             )
+            if leg_sale_date.year != year:
+                detail.warnings.append(
+                    ESPP_OUT_OF_YEAR_WARNING.format(
+                        lot=lot.id,
+                        day=long_day(leg_sale_date),
+                        sale_year=leg_sale_date.year,
+                        year=year,
+                    )
+                )
+            espp_details.append(detail)
 
     scenario_inputs, scenario_warnings = apply_scenario(
         stored, sale_details, espp_details, overrides

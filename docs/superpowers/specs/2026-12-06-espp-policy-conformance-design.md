@@ -189,6 +189,9 @@ purchase.
 - `EsppSaleIn` gains `shares: Decimal | None` (default: the whole lot; must be > 0 and ≤ the lot's shares) and
   `sale_date: date | None`. The default sale date is today when the what-if year is the current one, else
   Jan 1 of that year, but never earlier than today.
+- A leg whose sale date, typed or defaulted, falls outside the what-if year still counts in that year's
+  return, so the leg's `warnings` (and the response's) say so: "Lot 7 sells on Sep 3, 2027 — in 2027; this
+  what-if counts it in 2026's return."
 - `decompose_espp` judges QD/DD and the capital term on `sale_date`. Each ESPP detail gains `shares`,
   `sale_date` and `adjusted_basis` (= price × shares + ordinary income).
 - The what-if panel gets a sale-date field and a shares field per ESPP leg, prefilled with the defaults.
