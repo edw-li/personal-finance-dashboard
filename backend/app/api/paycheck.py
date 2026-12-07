@@ -55,7 +55,14 @@ from app.schemas.paycheck import (
 from app.services import clock
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
-from app.services.espp_calc import OfferingInfo, StoredPeriod, plan_year_rows
+from app.services.espp_calc import (
+    ESPP_PCT_MAX,
+    ESPP_PCT_MIN,
+    ESPP_PCT_RANGE_MESSAGE,
+    OfferingInfo,
+    StoredPeriod,
+    plan_year_rows,
+)
 from app.services.espp_pace import covering_subscription_price, espp_pace_item, purchase_year
 from app.services.limit_check import PaceItem, employer_match, paycheck_pace
 from app.services.money import (
@@ -121,11 +128,10 @@ MATCH_FIELDS = (*MATCH_RATE_FIELDS, *MATCH_BAND_FIELDS)
 MATCH_RATE_MAX = Decimal(2)
 # The plan's contribution range (2026-12-06 spec §7, rule F): 1–25 % of eligible pay, or 0
 # to not participate. 15 % is the maximum DISCOUNT, never the rate's ceiling. Write-only: a
-# stored rate outside it still computes, and only a write that SENDS the rate is checked.
-# The ESPP periods writer (api/espp.py, lane E1) refuses with this same sentence.
-ESPP_PCT_MIN = Decimal("0.01")
-ESPP_PCT_MAX = Decimal("0.25")
-ESPP_PCT_MESSAGE = "ESPP contributions are 1–25% of eligible pay — or 0 to not participate"
+# stored rate outside it still computes, and only a write that CHANGES the rate is checked.
+# One definition for both writers: the ESPP periods writer (api/espp.py) refuses with this
+# same sentence, so the bounds and the words live in services/espp_calc.
+ESPP_PCT_MESSAGE = ESPP_PCT_RANGE_MESSAGE
 CONTRIBUTIONS_WARNING = "contribution percentages exceed 100%"
 NEGATIVE_NET_WARNING = "net pay is negative"
 # Which HSA cap applies to this person. One tuple, one message — the message names the

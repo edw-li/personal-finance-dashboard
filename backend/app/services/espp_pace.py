@@ -21,7 +21,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.limit_keys import LIMIT_ESPP_423, LIMIT_LABELS
 from app.services.day_labels import month_year
-from app.services.espp_calc import ceil2
+from app.services.espp_calc import ceil2, covering_offering
 from app.services.limit_check import OVER_ABOVE, RATIO_QUANTUM, WARN_AT, PaceHalf, PaceItem
 from app.services.pace_walk import walk
 from app.services.paycheck_calc import half_up2
@@ -50,11 +50,9 @@ def covering_subscription_price(offerings: list, rows: list, today: date) -> Dec
     purchase = next(
         (row.period_end for row in rows if row.period_end >= today), rows[-1].period_end
     )
-    covering = max(
-        (offering for offering in offerings if offering.offering_start <= purchase),
-        key=lambda offering: offering.offering_start,
-        default=None,
-    )
+    # The one coverage rule (services/espp_calc.covering_offering), shared with the lots,
+    # the purchase model and the qualifying dates.
+    covering = covering_offering(offerings, purchase)
     return None if covering is None else covering.subscription_price
 
 

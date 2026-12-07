@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.services.espp_calc import anniversary
+
 ZERO = Decimal("0")
 MONEY_Q = Decimal("0.01")
 
@@ -34,12 +36,10 @@ def first_anniversary(purchase: date) -> date:
     February 29 has no anniversary in a non-leap year: there it is February 28 (2026-12-06
     spec §2, rule H), the anniversary the first-qualifying-day rule counts from too. It was
     March 1 (2026-09-09 spec 4i). `is_long_term` still wants a sale STRICTLY after it, so a
-    Feb 29 purchase turns long-term on March 1.
+    Feb 29 purchase turns long-term on March 1. The one spelling of the rule is
+    services/espp_calc.anniversary, which the qualifying dates count from too.
     """
-    try:
-        return purchase.replace(year=purchase.year + 1)
-    except ValueError:
-        return date(purchase.year + 1, 2, 28)
+    return anniversary(purchase, 1)
 
 
 def is_long_term(purchase: date, sale: date) -> bool:
