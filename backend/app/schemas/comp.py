@@ -27,7 +27,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, field_serializer
+
+from app.schemas.espp import Pct9
+from app.schemas.paycheck import ProfileIn
 
 
 def _trimmed(value):
@@ -321,6 +324,51 @@ class ReviewPreviewOut(BaseModel):
 class ReviewCreatedOut(BaseModel):
     event: CompEventOut
     grants: list[RsuGrantOut]
+
+
+# --- GET /comp/events/{id}/follow-ups (2026-12-06 spec §5.4): what a recorded review implies
+# elsewhere. A pure read — the UI applies each item through that feature's own logged endpoint
+# (POST /paycheck/profiles, PATCH /espp/periods/{id}), so validation, logging and Undo are theirs.
+
+
+class PaycheckFollowUpOut(BaseModel):
+    person_id: int
+    person_name: str
+    effective_date: date
+    annual_salary: Decimal
+    # A profile of this person already has this date AND this salary.
+    exists: bool
+    # The person's profile in force on the raise's effective date (else their earliest), copied
+    # with the new date and salary: POST /paycheck/profiles takes it verbatim.
+    body: ProfileIn
+
+    @field_serializer("body", when_used="json")
+    def _plain_body(self, body: ProfileIn) -> dict:
+        """Every Decimal in plain notation: the copied pcts are Numeric(10,9), so a stored zero
+        is Decimal("0E-9") — which no JS decimal parser reads as a number (`Pct9`'s note) — and
+        no Decimal value can spell it otherwise, so the string is formatted here."""
+        return {
+            name: format(value, "f") if isinstance(value, Decimal) else value
+            for name, value in body.model_dump().items()
+        }
+
+
+class EsppFollowUpOut(BaseModel):
+    period_id: int
+    label: str
+    start_date: date
+    end_date: date
+    current_base: Decimal  # the period's stored semi_annual_base
+    suggested_base: Decimal  # eligible pay over the window (comp_followups.eligible_pay)
+    contribution_pct: Pct9
+
+
+class ReviewFollowUpsOut(BaseModel):
+    paycheck: PaycheckFollowUpOut | None
+    # Periods still open once the raise lands whose eligible pay it moves, by start date.
+    espp_periods: list[EsppFollowUpOut]
+    # The year the raise takes effect: the UI links to its tax inputs, which stay manual.
+    tax_year: int | None
 
 
 # --- company vest-date exceptions (2026-12-06 spec §2.4): a grid day the company moved.

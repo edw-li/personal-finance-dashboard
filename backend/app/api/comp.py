@@ -59,13 +59,24 @@ from app.api.deps import get_current_user
 # precedent — the employer ticker is one setting, not one per feature).
 from app.api.espp import _espp_quote
 from app.database import get_db
-from app.models import CompEvent, PriceHistory, RsuGrant, Security, VestDateException
+from app.models import (
+    CompEvent,
+    EsppPeriod,
+    PaycheckProfile,
+    PriceHistory,
+    RsuGrant,
+    Security,
+    VestDateException,
+)
 from app.schemas.comp import (
     CompEventIn,
     CompEventOut,
     CompEventUpdate,
+    EsppFollowUpOut,
     NextVestOut,
+    PaycheckFollowUpOut,
     ReviewCreatedOut,
+    ReviewFollowUpsOut,
     ReviewGrantPreviewOut,
     ReviewIn,
     ReviewMetricsOut,
@@ -83,6 +94,7 @@ from app.schemas.comp import (
     VestOut,
     VestPreviewOut,
 )
+from app.schemas.paycheck import ProfileIn
 from app.services import clock, rsu_vesting
 from app.services.changelog import (
     ChangeBatch,
@@ -93,6 +105,7 @@ from app.services.changelog import (
     row_image,
 )
 from app.services.comp_calc import metrics, rsu_checks, unvested_check
+from app.services.comp_followups import eligible_pay
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
     MONEY_MAX_ABS_14_4,
@@ -102,6 +115,7 @@ from app.services.money import (
     quantize_price,
     require_reasonable_date,
 )
+from app.services.people import load_people, primary_person
 from app.services.vest_exceptions import load_vest_exceptions
 
 router = APIRouter(prefix="/comp", tags=["comp"], dependencies=[Depends(get_current_user)])
@@ -711,6 +725,103 @@ async def create_review(
         event=await _echo_event(db, event),
         grants=[_grant_out(grant, today, exceptions) for grant in grants],
     )
+
+
+# --- what a recorded review implies elsewhere (2026-12-06 spec §5.4).
+
+# The paycheck follow-up copies every ProfileIn field of its source profile but these four.
+PROFILE_COPY = tuple(
+    name
+    for name in ProfileIn.model_fields
+    if name not in ("person_id", "effective_date", "annual_salary", "notes")
+)
+# A suggested ESPP base this close to the stored one is the same base.
+ESPP_BASE_TOLERANCE = Decimal("0.01")
+
+
+@router.get("/events/{event_id}/follow-ups", response_model=ReviewFollowUpsOut)
+async def review_follow_ups(
+    event_id: IdPath, db: AsyncSession = Depends(get_db)
+) -> ReviewFollowUpsOut:
+    """What a recorded raise implies elsewhere (spec §5.4), for the household's primary person —
+    comp is household-level and the first earner is the review's subject:
+      - `paycheck`: a new profile from the raise's effective date at the new base, copied from the
+        profile in force that day (else the earliest), when the person has a profile at all;
+      - `espp_periods`: the periods still open once the raise lands (ending on or after both
+        today and its effective date) whose eligible pay it moves by a cent or more;
+      - `tax_year`: the year to revisit — tax inputs stay manual (a standing user rule), so only
+        the year is named.
+    A pure read: each is applied through that feature's own logged endpoint."""
+    review = await _get_event(db, event_id)
+    new_base, effective = review.new_base, review.base_effective_date
+    tax_year = None if effective is None else effective.year
+    if new_base is None or effective is None:
+        return ReviewFollowUpsOut(paycheck=None, espp_periods=[], tax_year=tax_year)
+    person = primary_person(await load_people(db))
+    profiles = (
+        []
+        if person is None
+        else list(
+            (
+                await db.execute(
+                    select(PaycheckProfile)
+                    .where(PaycheckProfile.person_id == person.id)
+                    .order_by(PaycheckProfile.effective_date, PaycheckProfile.id)
+                )
+            ).scalars()
+        )
+    )
+    paycheck = None
+    if person is not None and profiles:
+        in_force = [profile for profile in profiles if profile.effective_date <= effective]
+        source = in_force[-1] if in_force else profiles[0]
+        paycheck = PaycheckFollowUpOut(
+            person_id=person.id,
+            person_name=person.name,
+            effective_date=effective,
+            annual_salary=new_base,
+            exists=any(
+                profile.effective_date == effective and profile.annual_salary == new_base
+                for profile in profiles
+            ),
+            body=ProfileIn(
+                **{name: getattr(source, name) for name in PROFILE_COPY},
+                person_id=person.id,
+                effective_date=effective,
+                annual_salary=new_base,
+                notes=None,
+            ),
+        )
+    periods = (
+        await db.execute(
+            select(EsppPeriod)
+            .where(EsppPeriod.period_end >= max(clock.product_today(), effective))
+            .order_by(EsppPeriod.period_start, EsppPeriod.id)
+        )
+    ).scalars()
+    espp_periods: list[EsppFollowUpOut] = []
+    for period in periods:
+        suggested = eligible_pay(
+            period.period_start,
+            period.period_end,
+            new_base=new_base,
+            effective=effective,
+            current_base=review.current_base,
+            profiles=profiles,
+        )
+        if (suggested - period.semi_annual_base).copy_abs() >= ESPP_BASE_TOLERANCE:
+            espp_periods.append(
+                EsppFollowUpOut(
+                    period_id=period.id,
+                    label=period.label,
+                    start_date=period.period_start,
+                    end_date=period.period_end,
+                    current_base=period.semi_annual_base,
+                    suggested_base=suggested,
+                    contribution_pct=period.contribution_pct,
+                )
+            )
+    return ReviewFollowUpsOut(paycheck=paycheck, espp_periods=espp_periods, tax_year=tax_year)
 
 
 # --- RSU grants: stored parameters in, computed vest schedule out (2026-08-21 spec §3).
