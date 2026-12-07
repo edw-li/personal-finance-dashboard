@@ -2928,7 +2928,9 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
                 raise HTTPException(status_code=409, detail=f"lot {leg.lot_id} already sold")
             leg_shares = lot.shares if leg.shares is None else _espp_leg_shares(leg.shares, lot)
             leg_sale_date = (
-                default_sale_date
+                # A lot bought after the default day (a future-dated row) sells the day it was
+                # bought: a defaulted leg never sells before its purchase.
+                max(default_sale_date, lot.purchase_date)
                 if leg.sale_date is None
                 else _espp_leg_sale_date(leg.sale_date, lot)
             )

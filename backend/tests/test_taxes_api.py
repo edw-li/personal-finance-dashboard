@@ -1444,6 +1444,36 @@ async def test_an_espp_leg_sold_outside_the_what_if_year_warns(
     assert body["warnings"] == expected
 
 
+@pytest.mark.parametrize(
+    ("today", "purchase_date", "expected", "warning"),
+    [
+        # Bought later in the what-if year than today: its purchase day, inside the year.
+        (date(2024, 6, 14), date(2024, 8, 30), "2024-08-30", None),
+        # Bought in a later year: its purchase day again, which the out-of-year warning names.
+        (
+            date(2026, 12, 7),
+            date(2030, 2, 28),
+            "2030-02-28",
+            "Lot {lot} sells on Feb 28, 2030 — in 2030; this what-if counts it in 2024's return.",
+        ),
+    ],
+)
+async def test_a_defaulted_leg_never_sells_before_its_lot_was_bought(
+    auth_client, db, definitions, monkeypatch, today, purchase_date, expected, warning
+):
+    """A future-dated lot's default day would fall before its purchase: the leg sells on the
+    purchase day instead, as a typed day before it would 422."""
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db, purchase_date=purchase_date)
+    monkeypatch.setattr("app.services.clock.product_today", lambda: today)
+    body = await what_if(auth_client, espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000"}])
+    [detail] = body["espp_sale_details"]
+    assert detail["sale_date"] == expected
+    # Sold the day it was bought: a disqualifying, short-term sale.
+    assert (detail["disposition"], detail["term"]) == ("disqualified", "short")
+    assert detail["warnings"] == ([] if warning is None else [warning.format(lot=lot_id)])
+
+
 async def test_what_if_espp_sells_part_of_a_lot(auth_client, db, definitions):
     """2026-12-06 spec §9: `shares` sells part of the lot, and every figure scales with it."""
     await seeded_2024(auth_client)
