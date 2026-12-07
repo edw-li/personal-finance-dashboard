@@ -249,6 +249,27 @@ def test_each_leg_carries_its_sale_date_and_adjusted_basis():
     assert day_before.disposition == "disqualified"
 
 
+def test_the_three_shown_figures_reconcile_to_the_cent():
+    """Rule I: capital = proceeds - basis, in both branches. Rounding the capital leg on its
+    own could leave the shown proceeds, basis and capital a cent apart: 1 share sold at
+    10.0060, bought at 8.004, offered at 9.4165, rounds to proceeds 10.01 and cost 8.00."""
+    odd = {"shares": "1", "subscription_price": "9.4165", "purchase_price": "8.004"}
+    # Qualified: ordinary = min(2.002 -> 2.00, 9.4165 x 15 % = 1.412475 -> 1.41) = 1.41.
+    qualified = espp(sale_price="10.0060", today=QUALIFYING, purchase_fmv="9.005", **odd)
+    assert qualified.disposition == "qualified"
+    assert (str(qualified.proceeds), str(qualified.adjusted_basis)) == ("10.01", "9.41")
+    assert str(qualified.ordinary_income) == "1.41"
+    assert str(qualified.capital_gain) == "0.60"  # 10.01 - 9.41, not 2.00 - 1.41 = 0.59
+    # Disqualified: ordinary = (9.005 - 8.004) = 1.001 -> 1.00.
+    disqualified = espp(sale_price="10.0060", purchase_fmv="9.005", **odd)
+    assert disqualified.disposition == "disqualified"
+    assert (str(disqualified.proceeds), str(disqualified.adjusted_basis)) == ("10.01", "9.00")
+    assert str(disqualified.ordinary_income) == "1.00"
+    assert str(disqualified.capital_gain) == "1.01"  # 10.01 - 9.00, not 1.001 -> 1.00
+    for leg in (qualified, disqualified):
+        assert leg.proceeds - leg.adjusted_basis == leg.capital_gain
+
+
 # --- key mapping ---
 
 

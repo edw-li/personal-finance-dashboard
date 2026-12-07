@@ -146,14 +146,19 @@ def decompose_espp(
     """One leg sold on `sale_date` (2026-12-06 spec §9): qualified from the stored first
     qualifying day on, and a disqualified leg's capital term from its holding since purchase.
 
-    `adjusted_basis` is the spec's price x shares + ordinary income. Each figure is rounded to
-    the cent on its own, so proceeds - adjusted_basis can sit a cent off `capital_gain`.
+    Rule I: `adjusted_basis` = price x shares + ordinary income, and the capital leg is
+    proceeds - adjusted_basis in both branches, so the three figures a leg shows reconcile
+    to the cent (and ordinary + capital = proceeds - cost). Rounding the capital leg on its
+    own could leave it a cent off them.
     """
     proceeds = (shares * sale_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-    total_gain = (shares * (sale_price - purchase_price)).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
+    cost = (shares * purchase_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
     qualified = sale_date >= qualifying_date
     warnings: list[str] = []
     if qualified:
+        total_gain = (shares * (sale_price - purchase_price)).quantize(
+            MONEY_Q, rounding=ROUND_HALF_UP
+        )
         # §423(c): the discount on the offering-date FMV — which IS the stored subscription
         # price. `discount` is the plan-wide setting, bounded to [0, 0.15] by its writer and
         # its reader (§W5: a d/(1 − d) ratio here overstated ordinary income by 1/(1 − d)).
@@ -164,15 +169,13 @@ def decompose_espp(
             # module's raw ZERO: this figure serializes verbatim, and "0" beside a column
             # of "x.xx" strings would be the one odd cell (Tasks 1-2 review note).
             ordinary = ZERO.quantize(MONEY_Q)
-        capital = total_gain - ordinary
         term = "long"  # a qualified disposition is >= 1y past purchase by definition
     else:
         ordinary = (shares * (purchase_fmv - purchase_price)).quantize(
             MONEY_Q, rounding=ROUND_HALF_UP
         )
-        capital = (shares * (sale_price - purchase_fmv)).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
         term = "long" if is_long_term(purchase_date, sale_date) else "short"
-    cost = (shares * purchase_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
+    adjusted_basis = cost + ordinary
     return EsppSaleDetail(
         lot_id=lot_id,
         purchase_date=purchase_date,
@@ -180,9 +183,9 @@ def decompose_espp(
         sale_date=sale_date,
         sale_price=sale_price,
         proceeds=proceeds,
-        adjusted_basis=cost + ordinary,
+        adjusted_basis=adjusted_basis,
         ordinary_income=ordinary,
-        capital_gain=capital,
+        capital_gain=proceeds - adjusted_basis,
         term=term,
         disposition="qualified" if qualified else "disqualified",
         warnings=warnings,
