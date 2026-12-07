@@ -2,10 +2,14 @@
 
 Money/shares/prices cross the wire as pydantic Decimals — JSON strings — at the column
 scale the router quantized to: bases Numeric(12,2), RSU counts Numeric(12,4), prices
-Numeric(14,4). The computed columns are 2dp money and 6dp percentages.
+Numeric(14,4), the stated totals Numeric(14,2). The computed columns are 2dp money and 6dp
+percentages.
 
-Everything except `focal_year` and `current_base` is nullable all the way down, and the
-computed fields inherit that: `comp_calc.metrics` explains which null cascades where.
+A comp review stores what its STATEMENT says (2026-12-06 spec §4): share counts and the
+conversion price are in statement units, which `split_factor` converts (1 statement share = N
+shares today); grants are stored in today's units. Only `label`, `cycle`, `focal_year`,
+`current_base` and `split_factor` are NOT NULL; everything else is nullable all the way down,
+and the computed fields inherit that: `comp_calc.metrics` explains which null cascades where.
 On PATCH an explicit null on one of the nullable columns really CLEARS it — that is the
 deliberate difference from the espp lots table, where every null is a no-op.
 
@@ -21,54 +25,141 @@ is stored, and every field that depends on a price is nullable, because the tick
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
+
+
+def _trimmed(value):
+    """Strip a string BEFORE the width check: the router stores the trimmed value, so the
+    column-width fence must judge that value — a padded one that fits once trimmed is fine."""
+    return value.strip() if isinstance(value, str) else value
+
+
+# A free-text field the router stores trimmed. Blank stays "" here: each router decides what a
+# blank means (a 422 for a review label, null for a level or an award ID).
+Trimmed = BeforeValidator(_trimmed)
 
 
 class CompEventIn(BaseModel):
-    focal_year: int
+    # The review's name ("FY31 Focal") — the natural key. Absent on create means
+    # "<focal_year> focal". max_length matches the String(60) column (RsuGrantIn.label's note).
+    label: Annotated[str | None, Trimmed] = Field(default=None, max_length=60)
+    # 'standard' | 'accelerated' | 'off_cycle' — the router's membership check is narrower than
+    # the String(12) column, so it needs no max_length of its own.
+    cycle: str = "standard"
+    level: Annotated[str | None, Trimmed] = Field(default=None, max_length=60)
+    # Absent -> the base effective date's year; one of the two is required.
+    focal_year: int | None = None
+    base_effective_date: date | None = None
+    # The equity effective date: the day the review's grants were made.
+    grant_date: date | None = None
     current_base: Decimal
     new_base: Decimal | None = None
+    # Statement units (pre-split when split_factor > 1), as the statement prints them.
     unvested_rsus: Decimal | None = None
-    unvested_price: Decimal | None = None
+    # The stated total unvested value — it INCLUDES this review's grants.
+    unvested_value: Decimal | None = None
+    unvested_as_of: date | None = None
     refresh_rsus: Decimal | None = None
+    # The statement's conversion price, statement units.
     grant_price: Decimal | None = None
+    split_factor: int = 1
+    stated_annual_pay: Decimal | None = None
     notes: str | None = None
 
 
 class CompEventUpdate(BaseModel):
-    # focal_year / current_base are NOT NULL: an explicit null is a no-op on those two.
-    # Every other field's null is a real "clear this column".
+    # label / cycle / focal_year / current_base / split_factor are NOT NULL: an explicit null
+    # is a no-op on those five. Every other field's null is a real "clear this column".
+    label: Annotated[str | None, Trimmed] = Field(default=None, max_length=60)
+    cycle: str | None = None
+    level: Annotated[str | None, Trimmed] = Field(default=None, max_length=60)
     focal_year: int | None = None
+    base_effective_date: date | None = None
+    grant_date: date | None = None
     current_base: Decimal | None = None
     new_base: Decimal | None = None
     unvested_rsus: Decimal | None = None
-    unvested_price: Decimal | None = None
+    unvested_value: Decimal | None = None
+    unvested_as_of: date | None = None
     refresh_rsus: Decimal | None = None
     grant_price: Decimal | None = None
+    split_factor: int | None = None
+    stated_annual_pay: Decimal | None = None
     notes: str | None = None
+
+
+# --- the checks against the statement (2026-12-06 spec §4.3), computed on every read.
+
+
+class RsuCheckOut(BaseModel):
+    """ceil(target value / conversion price) x split factor against the grant's shares."""
+
+    grant_id: int
+    label: str
+    expected_shares: int  # today's units
+    shares: int
+    status: str  # 'match' | 'differs'
+
+
+class UnvestedGrantOut(BaseModel):
+    grant_id: int
+    label: str
+    unvested_shares: int
+
+
+class UnvestedCheckOut(BaseModel):
+    """The dashboard's unvested shares on the statement's as-of day against the stated count."""
+
+    as_of: date
+    stated_shares: int  # unvested_rsus x split_factor: today's units
+    dashboard_shares: int
+    difference: int  # dashboard - stated
+    status: str  # 'match' | 'differs' | 'incomplete' (a grant has no grant date)
+    by_grant: list[UnvestedGrantOut]
+    # Grants left out of the sum: no grant date (or a hand-edited row that cannot be scheduled).
+    undated_grants: list[str]
 
 
 class CompEventOut(BaseModel):
     id: int
+    label: str
+    cycle: str
+    level: str | None
     focal_year: int
+    base_effective_date: date | None
+    grant_date: date | None
     current_base: Decimal
     new_base: Decimal | None
     unvested_rsus: Decimal | None
-    unvested_price: Decimal | None
+    unvested_value: Decimal | None
+    unvested_as_of: date | None
     refresh_rsus: Decimal | None
     grant_price: Decimal | None
+    split_factor: int
+    stated_annual_pay: Decimal | None
     notes: str | None
-    # --- computed (comp_calc.metrics)
+    # --- computed (comp_calc.metrics), over the review's LINKED grants
     base_delta: Decimal | None
     base_delta_pct: Decimal | None
+    # = unvested_value, as stated: it already includes this review's grants.
     unvested_equity: Decimal | None
+    # The equity on the table before this review: the stated value less its new equity.
+    unvested_before: Decimal | None
     equity_delta: Decimal | None
     equity_delta_pct: Decimal | None
-    # Total comp proxy = base + unvested equity (+ the refresh grant, after). Never null:
-    # `current_base` is NOT NULL and every missing side contributes 0.
+    # The statement's "annual pay": the new base + the focal grants' value (specials excluded).
+    # Never null: `current_base` is NOT NULL and a missing grant contributes 0.
+    annual_pay: Decimal
+    annual_pay_status: str | None  # 'match' | 'differs'; null when nothing is stated
+    # Total comp proxy = base + unvested equity. Never null, for the same reason.
     tc_before: Decimal
     tc_after: Decimal
+    # The grants that link to this review (rsu_grants.comp_event_id).
+    grant_ids: list[int]
+    rsu_checks: list[RsuCheckOut]
+    unvested_check: UnvestedCheckOut | None
 
 
 class RsuGrantIn(BaseModel):
@@ -232,13 +323,21 @@ class VestingTilesOut(BaseModel):
 
 
 class SeedCandidateOut(BaseModel):
+    """A review with a focal RSU count but no linked focal grant offers to create one
+    (2026-12-06 spec §3) — a form PREFILL in today's units, linked back to its review."""
+
+    comp_event_id: int
+    review_label: str
     focal_year: int
-    # comp_events.refresh_rsus verbatim at its Numeric(12,4) scale — this is a form prefill,
-    # and the grant writer is the one that enforces whole shares.
+    label: str  # "<review label> grant"
+    kind: str  # always 'refresh' (the UI's "Focal")
+    # refresh_rsus x split_factor at 4dp — a form prefill; the grant writer enforces whole shares.
     shares: Decimal
-    grant_price: Decimal
-    suggested_first_vest_date: date
-    suggested_label: str
+    grant_price: Decimal  # the conversion price / split_factor, 4dp
+    vest_quantum: int  # the split factor: a pre-split grant vests in whole pre-split shares
+    grant_date: date | None
+    # The first-vest suggestion from the grant date, or the June grid date of the focal year.
+    first_vest_date: date
 
 
 class VestingScheduleOut(BaseModel):
@@ -252,7 +351,7 @@ class VestingScheduleOut(BaseModel):
     vest_days: list[VestDayOut]
     tiles: VestingTilesOut
     seed_candidates: list[SeedCandidateOut]
-    # Informational only: focal history and a grant disagreeing is a hint, never an error —
-    # the grant is the vesting truth (spec §4).
+    # Informational only: a review's linked focal grants disagreeing with its statement's RSU
+    # count is a hint, never an error — the grant is the vesting truth (2026-12-06 spec §3).
     drift_warnings: list[str]
     warnings: list[str]

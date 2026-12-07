@@ -413,13 +413,23 @@ async def priced_employer(db, employer_ticker):
     return security
 
 
-async def seed_focal_event(db, focal_year: int, **fields) -> CompEvent:
-    """A comp_events row straight to the table. `current_base` is NOT NULL but the schedule
-    never reads it, so it stays fixed noise here."""
-    event = CompEvent(focal_year=focal_year, current_base=Decimal("300000.00"), **fields)
+async def seed_review(db, focal_year: int, *, label: str | None = None, **fields) -> CompEvent:
+    """A comp review straight to the table, so a test can also store what the writer would
+    refuse. `current_base` is NOT NULL but the schedule never reads it, so it stays fixed noise;
+    the label defaults to the create route's "<year> focal"."""
+    event = CompEvent(
+        label=label or f"{focal_year} focal",
+        focal_year=focal_year,
+        current_base=Decimal("100000.00"),
+        **fields,
+    )
     db.add(event)
     await db.commit()
     return event
+
+
+def seeded_reviews(body: dict) -> list[int]:
+    return [candidate["comp_event_id"] for candidate in body["seed_candidates"]]
 
 
 async def test_schedule_resolves_fmv_from_the_newest_bar_before_each_past_vest(
@@ -649,55 +659,191 @@ async def test_schedule_income_tile_is_null_when_nothing_in_year_is_priced(
     assert len(body["warnings"]) == 4  # one per unpriced past vest DATE, deduped
 
 
-async def test_schedule_offers_a_seed_candidate_until_a_grant_claims_the_focal_year(
-    auth_client, db, priced_employer, frozen_schedule_today
+async def test_schedule_offers_a_seed_candidate_for_a_review_without_a_focal_grant(
+    auth_client, db, employer_ticker, frozen_schedule_today
 ):
-    await seed_focal_event(
-        db, 2025, refresh_rsus=Decimal("500.0000"), grant_price=Decimal("118.2000")
+    undated = await seed_review(
+        db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000")
+    )
+    dated = await seed_review(
+        db,
+        2026,
+        label="FY27 Focal",
+        grant_date=date(2026, 3, 11),
+        refresh_rsus=Decimal("40.0000"),
+        grant_price=Decimal("190.0000"),
     )
     # None of these can be seeded: no grant price, nothing granted, and a stored 0.0000 price
     # whose prefill the grant POST would 422 ("grant_price must be positive") — a dead end.
-    await seed_focal_event(db, 2024, refresh_rsus=Decimal("400.0000"))
-    await seed_focal_event(db, 2023, refresh_rsus=Decimal("0"), grant_price=Decimal("90.0000"))
-    await seed_focal_event(db, 2022, refresh_rsus=Decimal("300.0000"), grant_price=Decimal("0"))
+    await seed_review(db, 2024, refresh_rsus=Decimal("40.0000"))
+    await seed_review(db, 2023, refresh_rsus=Decimal("0"), grant_price=Decimal("90.0000"))
+    await seed_review(db, 2022, refresh_rsus=Decimal("30.0000"), grant_price=Decimal("0"))
 
     body = (await auth_client.get(SCHEDULE)).json()
     assert body["seed_candidates"] == [
         {
+            "comp_event_id": undated.id,
+            "review_label": "2025 focal",
             "focal_year": 2025,
-            "shares": "500.0000",  # refresh_rsus verbatim at Numeric(12,4)
-            "grant_price": "118.2000",
-            "suggested_first_vest_date": "2025-06-18",  # 3rd Wednesday of that June
-            "suggested_label": "2025 focal",
-        }
+            "label": "2025 focal grant",
+            "kind": "refresh",
+            "shares": "72.0000",  # refresh_rsus at 4dp: a form prefill
+            "grant_price": "205.4000",
+            "vest_quantum": 1,
+            "grant_date": None,
+            "first_vest_date": "2025-06-18",  # no grant date: the focal year's June vest day
+        },
+        {
+            "comp_event_id": dated.id,
+            "review_label": "FY27 Focal",
+            "focal_year": 2026,
+            "label": "FY27 Focal grant",
+            "kind": "refresh",
+            "shares": "40.0000",
+            "grant_price": "190.0000",
+            "vest_quantum": 1,
+            "grant_date": "2026-03-11",
+            # The first company vest day at least 3 months on: Jun 11 -> the 3rd Wednesday.
+            "first_vest_date": "2026-06-17",
+        },
     ]
 
-    await create_grant(auth_client, label="2025 focal", focal_year=2025)
-    assert (await auth_client.get(SCHEDULE)).json()["seed_candidates"] == []
+
+async def test_a_linked_focal_grant_or_an_unlinked_one_of_its_year_retires_the_candidate(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    linked_review = await seed_review(
+        db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000")
+    )
+    year_review = await seed_review(
+        db, 2026, refresh_rsus=Decimal("40.0000"), grant_price=Decimal("190.0000")
+    )
+    special = {"kind": "special", "cliff_pct": "0.125", "step_pct": "0.125"}
+    # A SPECIAL grant claims nothing, linked or not: the focal grant is still missing.
+    await create_grant(
+        auth_client, label="Spot award", focal_year=2025, comp_event_id=linked_review.id, **special
+    )
+    await create_grant(auth_client, label="Unlinked spot award", focal_year=2026, **special)
+    assert seeded_reviews((await auth_client.get(SCHEDULE)).json()) == [
+        linked_review.id,
+        year_review.id,
+    ]
+
+    # A focal grant LINKED to the review claims it ...
+    await create_grant(
+        auth_client,
+        label="2025 focal grant",
+        kind="refresh",
+        focal_year=2025,
+        shares=72,
+        comp_event_id=linked_review.id,
+    )
+    assert seeded_reviews((await auth_client.get(SCHEDULE)).json()) == [year_review.id]
+    # ... and so does an UNLINKED focal grant of its year (one entered before grants could link).
+    await create_grant(auth_client, label="2026 grant", kind="refresh", focal_year=2026, shares=40)
+    assert seeded_reviews((await auth_client.get(SCHEDULE)).json()) == []
 
 
-async def test_schedule_flags_drift_between_a_grant_and_its_focal_history(
+async def test_a_pre_split_review_seeds_its_grant_in_today_s_units(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # A statement from before a 10-for-1 split: 7 RSUs at a 1234.5678 conversion price are 70
+    # shares today at 123.4568 (half-up at 4dp), vesting in whole pre-split shares — tens.
+    review = await seed_review(
+        db,
+        2025,
+        refresh_rsus=Decimal("7.0000"),
+        grant_price=Decimal("1234.5678"),
+        split_factor=10,
+    )
+    [candidate] = (await auth_client.get(SCHEDULE)).json()["seed_candidates"]
+    assert candidate["comp_event_id"] == review.id
+    assert (candidate["shares"], candidate["grant_price"], candidate["vest_quantum"]) == (
+        "70.0000",
+        "123.4568",
+        10,
+    )
+
+
+async def test_schedule_flags_drift_between_a_review_and_its_linked_focal_grants(
     auth_client, db, priced_employer, frozen_schedule_today
 ):
-    await seed_focal_event(
-        db, 2025, refresh_rsus=Decimal("500.0000"), grant_price=Decimal("118.2000")
+    review = await seed_review(
+        db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000")
     )
+    # Pre-split: the statement's 7 RSUs are 70 shares today, which the grant holds — no drift.
+    pre_split = await seed_review(
+        db,
+        2026,
+        label="FY27 Focal",
+        refresh_rsus=Decimal("7.0000"),
+        grant_price=Decimal("1900.0000"),
+        split_factor=10,
+    )
+    # No statement count to compare against: never a drift.
+    uncounted = await seed_review(db, 2027)
     created = await create_grant(
-        auth_client, label="2025 focal", focal_year=2025, shares=480, grant_price="121.50"
+        auth_client,
+        label="2025 focal grant",
+        kind="refresh",
+        focal_year=2025,
+        shares=70,
+        comp_event_id=review.id,
     )
+    await create_grant(
+        auth_client,
+        label="FY27 grant",
+        kind="refresh",
+        focal_year=2026,
+        shares=70,
+        vest_quantum=10,
+        comp_event_id=pre_split.id,
+    )
+    await create_grant(
+        auth_client,
+        label="2027 grant",
+        kind="refresh",
+        focal_year=2027,
+        shares=50,
+        comp_event_id=uncounted.id,
+    )
+
     body = (await auth_client.get(SCHEDULE)).json()
     assert body["drift_warnings"] == [
-        "2025 focal grant (480 sh @ 121.5000) no longer matches "
-        "focal history (500.0000 sh @ 118.2000)"
+        "2025 focal: its focal grants hold 70 shares; the statement lists 72"
     ]
+    assert body["seed_candidates"] == []  # every review has its focal grant
     assert body["warnings"] == []  # drift is a hint, not a degradation
 
-    # Bring the grant back in line with the sheet and the hint retires itself.
-    aligned = await auth_client.patch(
-        f"{GRANTS}/{created['id']}", json={"shares": 500, "grant_price": "118.20"}
-    )
+    # Bring the grant back in line with the statement and the hint retires itself.
+    aligned = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"shares": 72})
     assert aligned.status_code == 200, aligned.text
     assert (await auth_client.get(SCHEDULE)).json()["drift_warnings"] == []
+
+
+async def test_a_review_the_writer_would_refuse_is_named_or_skipped_never_a_500(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # Hand-written rows (the writer fences dates to 2100 and the split to 1..1000), and a GET
+    # never rejects stored data. The suggestion for a 9999-12-01 grant walks three months past
+    # the last representable date; a zero split would divide the conversion price.
+    await seed_review(
+        db,
+        2025,
+        grant_date=date(9999, 12, 1),
+        refresh_rsus=Decimal("72.0000"),
+        grant_price=Decimal("205.4000"),
+    )
+    await seed_review(
+        db, 2026, refresh_rsus=Decimal("40.0000"), grant_price=Decimal("190.0000"), split_factor=0
+    )
+    resp = await auth_client.get(SCHEDULE)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["seed_candidates"] == []
+    assert body["warnings"] == [
+        "2025 focal: stored grant date 9999-12-01 cannot be scheduled — no grant to seed"
+    ]
 
 
 async def test_schedule_without_a_ticker_degrades_to_nulls_and_one_warning(

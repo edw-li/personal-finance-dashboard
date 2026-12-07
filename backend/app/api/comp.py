@@ -1,15 +1,24 @@
-"""Comp API: the Focal History table — one row per focal year, with its deltas computed
-on read (spec §5).
+"""Comp API: comp REVIEWS — one row per review statement, with its metrics and its checks
+against the statement computed on read (2026-12-06 spec §4; the Focal History table of spec §5
+before it).
 
 Writers quantize to the column scale BEFORE the first insert (money.py's bounds
 vocabulary): bases Numeric(12,2) -> 10^10, RSU counts Numeric(12,4) -> 10^8, prices
-Numeric(14,4) -> 10^10. Reads never reject stored data — `comp_calc` uses plain
-quantizes and degrades every missing/zero input to null instead of raising.
+Numeric(14,4) -> 10^10, the stated totals Numeric(14,2) -> 10^12. Reads never reject stored
+data — `comp_calc` uses plain quantizes and degrades every missing/zero input to null instead
+of raising.
 
-Only `focal_year` and `current_base` are NOT NULL. On PATCH that splits the null
-semantics down the middle: a null on those two is the house no-op, while a null on any
+Only `label`, `cycle`, `focal_year`, `current_base` and `split_factor` are NOT NULL. On PATCH
+that splits the null semantics: a null on those five is the house no-op, while a null on any
 other column really CLEARS it (a raise that never happened, a grant that was withdrawn).
-That is the deliberate difference from the espp lots router, where nothing clears.
+That is the deliberate difference from the espp lots router, where nothing clears. The label
+is the natural key; a focal year may repeat (an accelerated focal can share a calendar year
+with that year's standard one).
+
+/reviews records a statement in one step (2026-12-06 spec §5): the review and the grants it
+made, converted to today's units, in ONE batch — and /reviews/preview runs the very same
+conversion and checks without writing. /events/{id}/follow-ups says what a recorded raise
+implies elsewhere (a paycheck profile, ESPP eligible pay, the year's tax inputs).
 
 The second half of the file is /rsu-grants (2026-08-21 spec §3): grant PARAMETERS in,
 `rsu_vesting`'s schedule out. No vest row is ever stored, so every echo recomputes — and
@@ -27,7 +36,7 @@ employer's taxable FMV (2026-12-06 spec §2.5).
 Every write is change-logged (2026-09-25 polish spec §6.1): one ChangeBatch per request, an
 Activity label, and the X-Change-Batch header, so the Activity card — and the page's own
 toast — can undo a create, an edit or a delete exactly, id included. Undoing a delete after a
-new row took the same focal year or grant label refuses with the replay sentence: the unique
+new row took the same review label or grant label refuses with the replay sentence: the unique
 index is the conflict, and an undo never overwrites the newer row.
 """
 
@@ -67,12 +76,20 @@ from app.schemas.comp import (
     VestOut,
 )
 from app.services import clock, rsu_vesting
-from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
-from app.services.comp_calc import metrics
+from app.services.changelog import (
+    ChangeBatch,
+    batch_header,
+    change_batch,
+    lock_children,
+    lock_parent,
+    row_image,
+)
+from app.services.comp_calc import metrics, rsu_checks, unvested_check
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
     MONEY_MAX_ABS_14_4,
     MONEY_QUANTUM,
+    PRICE_QUANTUM,
     quantize_money,
     quantize_price,
     require_reasonable_date,
@@ -93,9 +110,41 @@ RSU_MAX_ABS = Decimal(10) ** 8
 INT32_MAX = 2**31 - 1
 IdPath = Annotated[int, Path(ge=1, le=INT32_MAX)]
 
-# The four nullable equity columns, split by the bound each family wears.
+# --- comp_events (2026-12-06 spec §4.1)
+REVIEW_CYCLES = ("standard", "accelerated", "off_cycle")
+# 1 statement share = N shares today. Real splits are single digits to tens; past this it is a
+# typo, not a split (rsu_grants.vest_quantum's fence, same number — the factor becomes the
+# quantum of every grant the review converts).
+SPLIT_FACTOR_MAX = 1000
+# Every stored column but id and notes: the WHOLE row `_validated_event` reads, so a PATCH hands
+# over the merged values and gets the POST's rules.
+REVIEW_COLUMNS = (
+    "label",
+    "cycle",
+    "level",
+    "focal_year",
+    "base_effective_date",
+    "grant_date",
+    "current_base",
+    "new_base",
+    "unvested_rsus",
+    "unvested_value",
+    "unvested_as_of",
+    "refresh_rsus",
+    "grant_price",
+    "split_factor",
+    "stated_annual_pay",
+)
+# NOT NULL, so a PATCH's explicit null is the house no-op (`_merged`); every other column clears.
+REVIEW_NOT_NULL = ("label", "cycle", "focal_year", "current_base", "split_factor")
+# The nullable equity columns, split by the bound each family wears.
 RSU_FIELDS = ("unvested_rsus", "refresh_rsus")
-PRICE_FIELDS = ("unvested_price", "grant_price")
+PRICE_FIELDS = ("grant_price",)
+# The statement's stated totals: Numeric(14,2), money.py's default bound.
+STATED_MONEY_FIELDS = ("unvested_value", "stated_annual_pay")
+REVIEW_DATE_FIELDS = ("base_effective_date", "grant_date", "unvested_as_of")
+# The first-vest suggestion a seed candidate prefills assumes the 4-year quarterly grant.
+QUARTERLY = rsu_vesting.QUARTERLY_STEP
 
 # --- rsu_grants
 # `refresh` is the stored value the UI calls "Focal"; `special` is an out-of-cycle grant,
@@ -132,93 +181,198 @@ def _non_negative_4dp(value: Decimal, field: str, max_abs: Decimal) -> Decimal:
     return quantized
 
 
-def _validated_event(
-    focal_year: int,
-    current_base: Decimal,
-    new_base: Decimal | None,
-    equity: dict[str, Decimal | None],
-) -> dict:
-    """One event's stored columns, validated as a WHOLE row (Plan 4 house law) so a PATCH
-    can hand over the merged values and get the same rules as a POST.
+def _non_negative_money(value: Decimal, field: str) -> Decimal:
+    """A stated total at Numeric(14,2) (money.py's default bound), zero allowed — a statement
+    can say nothing is left unvested."""
+    quantized = quantize_money(value, field) + ZERO
+    # Both sides, `_non_negative_4dp`'s posture: "-0.001" quantizes to -0.00, which compares == 0.
+    if value < 0 or quantized < 0:
+        raise HTTPException(status_code=422, detail=f"{field} must be >= 0")
+    return quantized
+
+
+def _validated_event(row: dict) -> dict:
+    """One review's stored columns, validated as a WHOLE row (Plan 4 house law) so a PATCH
+    can hand over the merged values and get the same rules as a POST. `row` carries every
+    column in REVIEW_COLUMNS; on create `label` and `focal_year` may be None and take their
+    defaults here ("<year> focal"; the base effective date's year).
 
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
+    label = row["label"]
+    if label is not None:
+        label = label.strip()
+        if not label:
+            raise HTTPException(status_code=422, detail="label must not be blank")
+    if row["cycle"] not in REVIEW_CYCLES:
+        raise HTTPException(
+            status_code=422, detail="cycle must be 'standard', 'accelerated' or 'off_cycle'"
+        )
+    # The century fence first: a mistyped effective date would otherwise default the focal year
+    # to 1026 and surface as the year's error instead of its own.
+    for name in REVIEW_DATE_FIELDS:
+        if row[name] is not None:
+            require_reasonable_date(row[name], name)
+    focal_year = row["focal_year"]
+    if focal_year is None:
+        if row["base_effective_date"] is None:
+            raise HTTPException(
+                status_code=422, detail="focal_year or base_effective_date is required"
+            )
+        focal_year = row["base_effective_date"].year
     if not MIN_FOCAL_YEAR <= focal_year <= MAX_FOCAL_YEAR:
         raise HTTPException(
             status_code=422,
             detail=f"focal_year must be between {MIN_FOCAL_YEAR} and {MAX_FOCAL_YEAR}",
         )
+    split_factor = row["split_factor"]
+    if not 1 <= split_factor <= SPLIT_FACTOR_MAX:
+        raise HTTPException(
+            status_code=422, detail=f"split_factor must be between 1 and {SPLIT_FACTOR_MAX}"
+        )
     return {
+        "label": f"{focal_year} focal" if label is None else label,
+        "cycle": row["cycle"],
+        # Free text ("Engineer IV · IC4"); trimmed, and blank is null.
+        "level": (row["level"] or "").strip() or None,
         "focal_year": focal_year,
-        "current_base": _positive_base(current_base, "current_base"),
+        **{name: row[name] for name in REVIEW_DATE_FIELDS},
+        "current_base": _positive_base(row["current_base"], "current_base"),
         # Nullable, but a stored zero would be a raise TO nothing — reject it like the
         # current base, and let null be the way to say "no new base this year".
-        "new_base": None if new_base is None else _positive_base(new_base, "new_base"),
+        "new_base": None
+        if row["new_base"] is None
+        else _positive_base(row["new_base"], "new_base"),
         **{
-            name: (
-                None if equity[name] is None else _non_negative_4dp(equity[name], name, RSU_MAX_ABS)
-            )
+            name: None if row[name] is None else _non_negative_4dp(row[name], name, RSU_MAX_ABS)
             for name in RSU_FIELDS
         },
         **{
             name: (
                 None
-                if equity[name] is None
-                else _non_negative_4dp(equity[name], name, MONEY_MAX_ABS_14_4)
+                if row[name] is None
+                else _non_negative_4dp(row[name], name, MONEY_MAX_ABS_14_4)
             )
             for name in PRICE_FIELDS
         },
+        **{
+            name: None if row[name] is None else _non_negative_money(row[name], name)
+            for name in STATED_MONEY_FIELDS
+        },
+        "split_factor": split_factor,
     }
 
 
-def _event_out(event: CompEvent) -> CompEventOut:
-    return CompEventOut(
-        id=event.id,
-        focal_year=event.focal_year,
-        current_base=event.current_base,
-        new_base=event.new_base,
-        unvested_rsus=event.unvested_rsus,
-        unvested_price=event.unvested_price,
-        refresh_rsus=event.refresh_rsus,
-        grant_price=event.grant_price,
-        notes=event.notes,
-        **metrics(event),
+def _review_order(event: CompEvent) -> tuple:
+    """Reviews read as a trajectory (2026-12-06 spec §4.1): the base effective date, falling
+    back to Jan 1 of the focal year, then the year, then id — an accelerated focal sorts after
+    the same year's standard one by its date. Compared as (year, month, day) tuples rather than
+    dates: a hand-edited focal_year outside 1..9999 has no date(), and a GET never rejects
+    stored data."""
+    day = event.base_effective_date
+    anchor = (event.focal_year, 1, 1) if day is None else (day.year, day.month, day.day)
+    return (anchor, event.focal_year, event.id)
+
+
+async def _all_grants(db: AsyncSession) -> list[RsuGrant]:
+    """Every grant, in the grant list's order (first vest, then id)."""
+    return list(
+        (
+            await db.execute(select(RsuGrant).order_by(RsuGrant.first_vest_date, RsuGrant.id))
+        ).scalars()
     )
 
 
-async def _get_event(db: AsyncSession, event_id: int) -> CompEvent:
-    event = await db.get(CompEvent, event_id)
+def _event_out(
+    event: CompEvent,
+    linked: list[RsuGrant],
+    grants: list[RsuGrant],
+    exceptions: Mapping[date, date],
+) -> CompEventOut:
+    """`linked` are the review's own grants (the metrics and the RSU checks read those); `grants`
+    is every grant, because the statement's unvested total covers everything held."""
+    return CompEventOut(
+        id=event.id,
+        label=event.label,
+        cycle=event.cycle,
+        level=event.level,
+        focal_year=event.focal_year,
+        base_effective_date=event.base_effective_date,
+        grant_date=event.grant_date,
+        current_base=event.current_base,
+        new_base=event.new_base,
+        unvested_rsus=event.unvested_rsus,
+        unvested_value=event.unvested_value,
+        unvested_as_of=event.unvested_as_of,
+        refresh_rsus=event.refresh_rsus,
+        grant_price=event.grant_price,
+        split_factor=event.split_factor,
+        stated_annual_pay=event.stated_annual_pay,
+        notes=event.notes,
+        grant_ids=[grant.id for grant in linked],
+        rsu_checks=rsu_checks(event, linked),
+        unvested_check=unvested_check(event, grants, exceptions),
+        **metrics(event, linked),
+    )
+
+
+async def _echo_event(db: AsyncSession, event: CompEvent) -> CompEventOut:
+    """A write's echo, read after its commit: the links and the checks are what the next GET
+    will say."""
+    grants = await _all_grants(db)
+    linked = [grant for grant in grants if grant.comp_event_id == event.id]
+    return _event_out(event, linked, grants, await load_vest_exceptions(db))
+
+
+async def _get_event(db: AsyncSession, event_id: int, *, lock: bool = False) -> CompEvent:
+    """`lock`: a dependent delete's first read, FOR UPDATE (changelog.lock_parent)."""
+    event = (
+        await lock_parent(db, CompEvent, event_id) if lock else await db.get(CompEvent, event_id)
+    )
     if event is None:
         raise HTTPException(status_code=404, detail="comp event not found")
     return event
 
 
-async def _require_free_focal_year(db: AsyncSession, focal_year: int) -> None:
-    taken = (
-        (await db.execute(select(CompEvent).where(CompEvent.focal_year == focal_year)))
-        .scalars()
-        .first()
-    )
-    if taken is not None:
-        raise HTTPException(status_code=409, detail=f"a comp event for {focal_year} already exists")
+async def _require_free_review_label(
+    db: AsyncSession, label: str, exclude_id: int | None = None
+) -> None:
+    """The label is the review's natural key; a PATCH excludes its own row, so re-sending its
+    own label is no conflict."""
+    query = select(CompEvent.id).where(CompEvent.label == label)
+    if exclude_id is not None:
+        query = query.where(CompEvent.id != exclude_id)
+    if (await db.execute(query)).first() is not None:
+        raise HTTPException(status_code=409, detail=f"a comp review named {label!r} already exists")
 
 
 def _merged(provided: dict, key: str, current):
     """PATCH merge for a NOT NULL column: absent keeps it, and an explicit null reads as
     a no-op request rather than an error (portfolio.py's update_security posture). Only the
-    NOT NULL columns go through this — an event's focal_year/current_base, a grant's
-    kind/label/shares/grant_price/first_vest_date/cliff_pct/vest_quantum, a vest-date
-    exception's two dates. Every other column is nullable, so its null is taken literally."""
+    NOT NULL columns go through this — a review's label/cycle/focal_year/current_base/
+    split_factor, a grant's kind/label/shares/grant_price/first_vest_date/cliff_pct/
+    vest_quantum/step_pct, a vest-date exception's two dates. Every other column is nullable,
+    so its null is taken literally."""
     value = provided.get(key, current)
     return current if value is None else value
 
 
 @router.get("/events", response_model=list[CompEventOut])
 async def list_events(db: AsyncSession = Depends(get_db)) -> list[CompEventOut]:
-    # Ascending: the page reads as a trajectory, and focal_year is unique so this needs
-    # no id tiebreak.
-    rows = (await db.execute(select(CompEvent).order_by(CompEvent.focal_year))).scalars()
-    return [_event_out(event) for event in rows]
+    # The reviews, every grant and the company's exception map, each read ONCE for the page:
+    # every row's checks see the same grants and the same moved vest days.
+    events = sorted((await db.execute(select(CompEvent))).scalars(), key=_review_order)
+    grants = await _all_grants(db)
+    exceptions = await load_vest_exceptions(db)
+    return [
+        _event_out(
+            event,
+            [grant for grant in grants if grant.comp_event_id == event.id],
+            grants,
+            exceptions,
+        )
+        for event in events
+    ]
 
 
 @router.post("/events", response_model=CompEventOut, status_code=201)
@@ -228,23 +382,17 @@ async def create_event(
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
 ) -> CompEventOut:
-    fields = _validated_event(
-        focal_year=body.focal_year,
-        current_base=body.current_base,
-        new_base=body.new_base,
-        equity={name: getattr(body, name) for name in RSU_FIELDS + PRICE_FIELDS},
-    )
-    # focal_year is the natural key. Plain check-then-409: two concurrent creates of the
-    # same year would race into an IntegrityError, an accepted house class for a
-    # single-user app.
-    await _require_free_focal_year(db, fields["focal_year"])
+    fields = _validated_event(body.model_dump(include=set(REVIEW_COLUMNS)))
+    # The label is the natural key. Plain check-then-409: two concurrent creates of the same
+    # label would race into an IntegrityError, an accepted house class for a single-user app.
+    await _require_free_review_label(db, fields["label"])
     event = CompEvent(notes=body.notes, **fields)
     db.add(event)
     await db.flush()
     batch.record_insert(event)
-    batch.label = f"Added the {event.focal_year} comp event"
+    batch.label = f'Added the comp review "{event.label}"'
     response.headers.update(batch_header(await batch.commit()))
-    return _event_out(event)
+    return await _echo_event(db, event)
 
 
 @router.patch("/events/{event_id}", response_model=CompEventOut)
@@ -258,16 +406,17 @@ async def update_event(
     event = await _get_event(db, event_id)
     provided = body.model_dump(exclude_unset=True)
     fields = _validated_event(
-        focal_year=_merged(provided, "focal_year", event.focal_year),
-        current_base=_merged(provided, "current_base", event.current_base),
-        # NOT `_merged`: these columns ARE nullable, so an explicit null clears them.
-        new_base=provided.get("new_base", event.new_base),
-        equity={
-            name: provided.get(name, getattr(event, name)) for name in RSU_FIELDS + PRICE_FIELDS
-        },
+        {
+            name: (
+                _merged(provided, name, getattr(event, name))
+                if name in REVIEW_NOT_NULL
+                # NOT `_merged`: these columns ARE nullable, so an explicit null clears them.
+                else provided.get(name, getattr(event, name))
+            )
+            for name in REVIEW_COLUMNS
+        }
     )
-    if fields["focal_year"] != event.focal_year:
-        await _require_free_focal_year(db, fields["focal_year"])
+    await _require_free_review_label(db, fields["label"], exclude_id=event.id)
     # Every raise is behind us — mutate only now, or a 422 halfway through a multi-field
     # PATCH would leave part of the row dirty for the next autoflush.
     before = row_image(event)
@@ -276,9 +425,9 @@ async def update_event(
     if "notes" in provided:
         event.notes = provided["notes"]
     batch.record_update(event, before)
-    batch.label = f"Edited the {event.focal_year} comp event"
+    batch.label = f'Edited the comp review "{event.label}"'
     response.headers.update(batch_header(await batch.commit()))
-    return _event_out(event)
+    return await _echo_event(db, event)
 
 
 @router.delete("/events/{event_id}", status_code=204)
@@ -287,9 +436,24 @@ async def delete_event(
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
 ) -> Response:
-    event = await _get_event(db, event_id)
+    """The review goes; its grants stay (2026-12-06 spec §4.4). Each linked grant's link is
+    nulled — the end state the FK's ON DELETE SET NULL would leave — through the ORM and imaged
+    BEFORE the review's own delete, so the batch's Undo (which replays in reverse) brings the
+    review back first and then relinks its grants. The review is read FOR UPDATE first, so a
+    grant another tab links to it meanwhile waits rather than leaving unimaged
+    (net_worth.delete_account's posture)."""
+    event = await _get_event(db, event_id, lock=True)
+    linked = await lock_children(
+        db, select(RsuGrant).where(RsuGrant.comp_event_id == event_id).order_by(RsuGrant.id)
+    )
+    for grant in linked:
+        before = row_image(grant)
+        grant.comp_event_id = None
+        batch.record_update(grant, before)
+    # Out before the review's own DELETE, so the statements run in the order they were imaged.
+    await db.flush()
     batch.record_delete(event)
-    batch.label = f"Deleted the {event.focal_year} comp event"
+    batch.label = f'Deleted the comp review "{event.label}"'
     await db.delete(event)
     return Response(status_code=204, headers=batch_header(await batch.commit()))
 
@@ -516,7 +680,7 @@ async def create_grant(
     await _require_review(db, body.comp_event_id)
     # The TRIMMED label, i.e. the value that would be stored: checking the raw one would let a
     # padded duplicate past the pre-select and onto the unique index as a 500. Plain
-    # check-then-409, `_require_free_focal_year`'s accepted race for a single-user app. The
+    # check-then-409, `_require_free_review_label`'s accepted race for a single-user app. The
     # award ID likewise.
     await _require_free_label(db, fields["label"])
     await _require_free_award_id(db, fields["award_id"])
@@ -725,7 +889,7 @@ async def delete_vest_date_exception(
     return Response(status_code=204, headers=batch_header(await batch.commit()))
 
 
-# --- the vest calendar: grants + focal history + prices, computed into one payload (spec §4).
+# --- the vest calendar: grants + comp reviews + prices, computed into one payload (spec §4).
 # Nothing below is stored, and this is where the "GETs never reject stored data" law binds
 # hardest: the employer ticker is a SOFT link that can break at any hop, and a grant row can
 # predate — or sidestep — `_validated_grant`. Every one of those degrades to null + warning.
@@ -910,47 +1074,85 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
         vested_this_year_income=sum(priced_in_year) if priced_in_year else None,
     )
 
-    focal_events = {
-        event.focal_year: event
-        for event in (await db.execute(select(CompEvent).order_by(CompEvent.focal_year))).scalars()
-    }
-    # Every grant's year, schedulable or not: an unschedulable grant still CLAIMS its focal
-    # year, and offering to seed a second one for it would be worse than the warning it got.
-    claimed = {grant.focal_year for grant in grants if grant.focal_year is not None}
-    seed_candidates = [
-        SeedCandidateOut(
-            focal_year=year,
-            shares=event.refresh_rsus,
-            grant_price=event.grant_price,
-            suggested_first_vest_date=rsu_vesting.third_wednesday(year, 6),
-            suggested_label=f"{year} focal",
-        )
-        for year, event in sorted(focal_events.items())
-        # The writers' year fence, and load-bearing here rather than decorative:
-        # `third_wednesday` calls date(year, 6, 1), which raises on a hand-inserted year
-        # outside 1..9999 — a 500 on a GET.
-        if MIN_FOCAL_YEAR <= year <= MAX_FOCAL_YEAR
-        and year not in claimed
-        and event.refresh_rsus is not None
-        and event.refresh_rsus > ZERO
-        and event.grant_price is not None
-        # `> ZERO`, not just "present": a stored 0.0000 price would prefill a grant POST that
-        # `_validated_grant` then 422s ("grant_price must be positive") — a dead-end offer.
-        and event.grant_price > ZERO
-    ]
-
-    drift_warnings: list[str] = []
+    # Seed candidates and drift follow the review LINKS (2026-12-06 spec §3): with a focal year
+    # free to repeat, the old year-keyed reading could not tell two reviews of one year apart.
+    linked_by_review: dict[int, list[RsuGrant]] = {}
     for grant in grants:
-        event = focal_events.get(grant.focal_year)  # a null focal_year matches nothing
-        if event is None or event.refresh_rsus is None or event.grant_price is None:
+        if grant.comp_event_id is not None:
+            linked_by_review.setdefault(grant.comp_event_id, []).append(grant)
+    # An UNLINKED focal grant (one entered before grants could link) still claims its year,
+    # schedulable or not: offering to seed a second grant beside it would be worse than the
+    # warning an unschedulable one already got.
+    unlinked_focal_years = {
+        grant.focal_year
+        for grant in grants
+        if grant.comp_event_id is None and grant.kind != "special"
+    }
+    seed_candidates: list[SeedCandidateOut] = []
+    drift_warnings: list[str] = []
+    for review in sorted((await db.execute(select(CompEvent))).scalars(), key=_review_order):
+        focal_grants = [g for g in linked_by_review.get(review.id, []) if g.kind != "special"]
+        if focal_grants:
+            # The statement's focal RSU count, in today's units, against what its linked focal
+            # grants hold. Decimal(held): grants count WHOLE shares and comp_events keeps
+            # Numeric(12,4) — 480 and 480.0000 have to compare equal.
+            if review.refresh_rsus is not None:
+                expected = review.refresh_rsus * review.split_factor
+                held = sum(grant.shares for grant in focal_grants)
+                if Decimal(held) != expected:
+                    drift_warnings.append(
+                        f"{review.label}: its focal grants hold {held} shares; "
+                        f"the statement lists {format(expected.normalize(), 'f')}"
+                    )
             continue
-        # Decimal(grant.shares): grants count WHOLE shares, comp_events keeps Numeric(12,4) —
-        # 480 and 480.0000 have to compare equal, or every grant would look like it drifted.
-        if Decimal(grant.shares) != event.refresh_rsus or grant.grant_price != event.grant_price:
-            drift_warnings.append(
-                f"{grant.focal_year} focal grant ({grant.shares} sh @ {grant.grant_price}) "
-                f"no longer matches focal history ({event.refresh_rsus} sh @ {event.grant_price})"
+        if not (
+            # The writers' fences, load-bearing here rather than decorative: `vest_grid_date`
+            # calls date(year, 6, 1), which raises on a hand-inserted year outside 1..9999, and
+            # the split divides the price — a zero would be a 500 on a GET.
+            MIN_FOCAL_YEAR <= review.focal_year <= MAX_FOCAL_YEAR
+            and 1 <= review.split_factor <= SPLIT_FACTOR_MAX
+            and review.focal_year not in unlinked_focal_years
+            and review.refresh_rsus is not None
+            and review.refresh_rsus > ZERO
+            and review.grant_price is not None
+            # `> ZERO`, not just "present": a stored 0.0000 price would prefill a grant POST that
+            # `_validated_grant` then 422s ("grant_price must be positive") — a dead-end offer.
+            and review.grant_price > ZERO
+        ):
+            continue
+        try:
+            first_vest = (
+                rsu_vesting.suggest_first_vest(review.grant_date, QUARTERLY, QUARTERLY)
+                if review.grant_date is not None
+                else rsu_vesting.vest_grid_date(review.focal_year, 6)
             )
+        except (ValueError, OverflowError):
+            # Only a hand-edited grant date near year 9999 lands here (the writer fences 2100):
+            # the suggestion walks past the last representable date. Named, not offered.
+            warnings.append(
+                f"{review.label}: stored grant date {review.grant_date} cannot be scheduled "
+                "— no grant to seed"
+            )
+            continue
+        split = review.split_factor
+        seed_candidates.append(
+            SeedCandidateOut(
+                comp_event_id=review.id,
+                review_label=review.label,
+                focal_year=review.focal_year,
+                label=f"{review.label} grant"[:60],
+                kind="refresh",
+                # Statement units -> today's: N times the shares at 1/N the price, vesting in
+                # whole pre-split shares (spec §5.1's conversion, which /reviews applies too).
+                shares=(review.refresh_rsus * split).quantize(PRICE_QUANTUM),
+                grant_price=(review.grant_price / split).quantize(
+                    PRICE_QUANTUM, rounding=ROUND_HALF_UP
+                ),
+                vest_quantum=split,
+                grant_date=review.grant_date,
+                first_vest_date=first_vest,
+            )
+        )
 
     return VestingScheduleOut(
         ticker=ticker,
