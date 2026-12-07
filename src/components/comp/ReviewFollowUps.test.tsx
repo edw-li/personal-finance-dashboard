@@ -290,12 +290,48 @@ describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('says why the next steps could not load', async () => {
+  it('says why the next steps could not load, under the strip’s heading, with a Retry', async () => {
     vi.mocked(fetchFollowUps).mockRejectedValue(new ApiError('Network error — is the server reachable?', 0))
     renderStrip()
     expect(
       await screen.findByText("Couldn't load the next steps — you're offline or the server is unreachable"),
     ).toBeTruthy()
+    expect(within(strip()).getByRole('heading', { name: 'Next steps for FY32 Accelerated Focal' })).toBeTruthy()
+    vi.mocked(fetchFollowUps).mockResolvedValue(FOLLOW_UPS)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading the next steps' }))
+    expect(await screen.findByRole('button', { name: /^Add paycheck profile/ })).toBeTruthy()
+    expect(within(strip()).queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps its frame when the read after a write fails: the caret lands on a Retry that brings the steps back', async () => {
+    vi.mocked(createProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'pay-batch' })
+    renderStrip()
+    const add = await screen.findByRole('button', { name: /^Add paycheck profile/ })
+    vi.mocked(fetchFollowUps).mockRejectedValueOnce(new ApiError('Network error — is the server reachable?', 0))
+    add.focus()
+    fireEvent.click(add)
+
+    // The write landed — its toast says so — and only the read of what is left failed: said in
+    // the strip, under its heading, with the caret on the way back in rather than on <body>.
+    const retry = await screen.findByRole('button', { name: 'Retry loading the next steps' })
+    expect(polite()).toContain('Paycheck profile added')
+    expect(within(strip()).getByRole('heading', { name: 'Next steps for FY32 Accelerated Focal' })).toBeTruthy()
+    expect(within(strip()).getByRole('alert').textContent).toContain("Couldn't load the next steps")
+    await waitFor(() => expect(document.activeElement).toBe(retry))
+
+    // A Retry that fails again leaves the caret on it.
+    vi.mocked(fetchFollowUps).mockRejectedValueOnce(new ApiError('Network error — is the server reachable?', 0))
+    fireEvent.click(retry)
+    await waitFor(() => expect(fetchFollowUps).toHaveBeenCalledTimes(3))
+    await act(async () => {})
+    expect(document.activeElement).toBe(retry)
+
+    // One that lands brings the steps back, and the caret moves on to the step still left.
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: { ...PAYCHECK, exists: true } })
+    fireEvent.click(retry)
+    const espp = await screen.findByRole('button', { name: /^Update ESPP eligible pay/ })
+    await waitFor(() => expect(document.activeElement).toBe(espp))
+    expect(screen.queryByRole('button', { name: 'Retry loading the next steps' })).toBeNull()
   })
 
   it('follows the review it is given, never showing one review’s steps under another’s name', async () => {

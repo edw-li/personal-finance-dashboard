@@ -18,11 +18,14 @@ import Verdict from './Verdict'
  *  nothing until its own answer lands, never the last review's steps under the new name. */
 type Loaded = { eventId: number; data: ReviewFollowUpsOut } | { eventId: number; error: string }
 
+/** The failed read's Retry — its accessible name, and how the caret hand-off finds it. */
+const RETRY_LABEL = 'Retry loading the next steps'
+
 /** Where the caret goes once a fresh read of `eventId`'s strip is on screen: the first chip of
- *  `prefer` still there, else any chip left, else the done line's Paycheck link, else the strip's
- *  heading. Only while the caret is still where the user left it (`anchor`: the chip pressed, or
- *  the toast's Undo) or fell to <body> with an element that left — one put elsewhere stays
- *  (useDeleteWithUndo's rule). */
+ *  `prefer` still there, else any chip left, else the done line's Paycheck link, else — when the
+ *  read failed — its Retry, else the strip's heading. Only while the caret is still where the user
+ *  left it (`anchor`: the chip pressed, the toast's Undo, the Retry) or fell to <body> with an
+ *  element that left — one put elsewhere stays (useDeleteWithUndo's rule). */
 interface FocusIntent {
   eventId: number
   prefer: string[]
@@ -105,7 +108,8 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
       intent.prefer
         .map((key) => section.querySelector<HTMLElement>(`[data-follow-up="${key}"]`))
         .find((element) => element !== null) ?? section.querySelector<HTMLElement>('[data-follow-up]')
-    ;(chip ?? doneLinkRef.current ?? headingRef.current)?.focus()
+    const retryButton = section.querySelector<HTMLElement>(`button[aria-label="${RETRY_LABEL}"]`)
+    ;(chip ?? doneLinkRef.current ?? retryButton ?? headingRef.current)?.focus()
   }, [loaded])
 
   /** Read again, then hand the caret on (FocusIntent) — if it is still on `anchor`, where it
@@ -117,6 +121,10 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
   }
 
   const current = loaded?.eventId === eventId ? loaded : null
+
+  /** A failed read's Retry: read again, and hand the caret on as a write's read does — to the
+   *  steps it brings back, or, should it fail again, nowhere: it stays on the Retry. */
+  const retry = () => void reload([], document.activeElement)
 
   /** A chip's write: quiet siblings while it runs, the server's sentence beside the chips when
    *  it is refused, and a fresh read of what is left when it lands. The chip stays busy until
@@ -195,9 +203,13 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
   // Nothing while the first answer is on its way: a strip that appears with its chips is calmer
   // than a skeleton for a row of buttons.
   if (current === null) return null
-  if ('error' in current) return <p className="hint comp-followups">{current.error}</p>
-  const { paycheck, espp_periods: periods, tax_year: taxYear } = current.data
-  if (paycheck === null && periods.length === 0 && taxYear === null) return null
+  // A failed read — the first, or the one after a write — keeps the strip's frame and heading:
+  // the caret a write held has somewhere to land, and the Retry is the way back in.
+  const data = 'data' in current ? current.data : null
+  const paycheck = data?.paycheck ?? null
+  const periods = data?.espp_periods ?? []
+  const taxYear = data?.tax_year ?? null
+  if (data !== null && paycheck === null && periods.length === 0 && taxYear === null) return null
   // The paycheck step, by what the server found on the raise day: a profile at the new salary
   // already (done), a profile there at another salary (update it), or none yet (add one). All
   // three say the same fact the same way — "Sam: $125,000 from Dec 1, 2030" — and the update
@@ -217,6 +229,7 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
       <h3 ref={headingRef} id={titleId} className="comp-detail-title" tabIndex={-1}>
         Next steps for {label}
       </h3>
+      {'error' in current && <FeedBanner error={current.error} retry={retry} retryLabel={RETRY_LABEL} />}
       {(paycheck !== null || periods.length > 0) && (
         <div className="chip-row">
           {paycheck !== null &&
