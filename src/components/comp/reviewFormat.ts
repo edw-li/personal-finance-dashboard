@@ -99,12 +99,17 @@ function andList(words: readonly string[]): string {
 
 /** One grant's RSU count against the statement's own arithmetic, ceil(value ÷ price). The
  *  caller picks the units — the form speaks the statement's, a saved grant today's — so this
- *  only needs the two counts and the server's verdict. */
-export function rsuCheckText(check: Pick<RsuCheckOut, 'expected_shares' | 'shares' | 'status'>): string {
+ *  only needs the two counts and the server's verdict. `today`, when given, is what the grant
+ *  holds in today's units, said beside a pre-split count ("holds 400 (4,000 today)"). */
+export function rsuCheckText(
+  check: Pick<RsuCheckOut, 'expected_shares' | 'shares' | 'status'>,
+  today: number | null = null,
+): string {
   const expected = formatShares(check.expected_shares)
-  if (check.status === 'match') return `${expected} RSUs — matches`
+  const inToday = today === null ? '' : ` (${formatShares(today)} today)`
+  if (check.status === 'match') return `${expected} RSUs${inToday} — matches`
   const gap = Math.abs(check.shares - check.expected_shares)
-  return `Statement math says ${expected} RSUs; this grant holds ${formatShares(check.shares)} — differs by ${formatShares(gap)}`
+  return `Statement math says ${expected} RSUs; this grant holds ${formatShares(check.shares)}${inToday} — differs by ${formatShares(gap)}`
 }
 
 /** A grant the statement form is about to save, in the STATEMENT's units: the form is copied
@@ -163,6 +168,13 @@ export function statementRsuCheck(
     shares: statementShares(check.shares, split),
     status: check.status,
   }
+}
+
+/** A saved grant's RSU check as its review's detail says it: in the statement's units, and for a
+ *  pre-split statement with the grant's own count in today's units beside it — the units of the
+ *  grant line it sits under ("4,000 sh"), so the two never read as a contradiction. */
+export function savedRsuCheckText(check: Pick<RsuCheckOut, 'expected_shares' | 'shares' | 'status'>, split: number): string {
+  return rsuCheckText(statementRsuCheck(check, split), split > 1 ? check.shares : null)
 }
 
 /** How the server names a grant it left out of the unvested sum because the vest engine refuses
@@ -239,12 +251,18 @@ export type CheckTone = 'ok' | 'warn' | 'incomplete' | 'none'
  * in. Then "Add grant dates" when the unvested check is waiting on them ("Fix grant vesting"
  * when it waits on a grant the engine cannot schedule); then "✓ Matches" when
  * at least one check ran and all agreed; and "—" for a review that states nothing to check.
+ *
+ * A gap is sized as the detail it points to sizes it: a pre-split statement's in its own units,
+ * today's divided by the split — and named "Pre-split", because the stated column beside the
+ * cell counts today's shares.
  */
 export function reviewCheckSummary(review: CompEventOut): { tone: CheckTone; text: string } {
+  const split = review.split_factor
+  const preSplit = split > 1
   const rsuOff = review.rsu_checks.find((c) => c.status === 'differs')
   if (rsuOff !== undefined) {
-    const gap = Math.abs(rsuOff.shares - rsuOff.expected_shares)
-    return { tone: 'warn', text: `△ RSU count differs by ${formatShares(gap)} — see grants` }
+    const gap = statementShares(Math.abs(rsuOff.shares - rsuOff.expected_shares), split)
+    return { tone: 'warn', text: `△ ${preSplit ? 'Pre-split RSU count' : 'RSU count'} differs by ${formatShares(gap)} — see grants` }
   }
   if (review.annual_pay_status === 'differs' && review.stated_annual_pay !== null) {
     const gap = Math.abs(Number(review.annual_pay) - Number(review.stated_annual_pay))
@@ -252,7 +270,8 @@ export function reviewCheckSummary(review: CompEventOut): { tone: CheckTone; tex
   }
   const unvested = review.unvested_check
   if (unvested?.status === 'differs') {
-    return { tone: 'warn', text: `△ Unvested differs by ${formatShares(Math.abs(unvested.difference))} sh — see grants` }
+    const gap = statementShares(Math.abs(unvested.difference), split)
+    return { tone: 'warn', text: `△ ${preSplit ? 'Pre-split unvested' : 'Unvested'} differs by ${formatShares(gap)} sh — see grants` }
   }
   if (unvested?.status === 'incomplete') {
     const { undated, unschedulable } = leftOutGrants(unvested)

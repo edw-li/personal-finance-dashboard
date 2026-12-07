@@ -344,6 +344,10 @@ describe('CompReviewsPanel — a row’s grants and checks', () => {
     })
     const grant = rsuGrant({ id: 31, label: 'FY25 Focal Grant', shares: 4000, value_at_grant: '40600.00', award_id: 'A-7', comp_event_id: 7 })
     renderPanel({ events: [preSplit], grants: [grant] })
+    // The row's Check cell sizes the gap as the detail it points to does — 6, not today's 60 —
+    // and says so, beside a stated column that counts today's shares.
+    fireEvent.click(screen.getByRole('button', { name: 'Computed' }))
+    expect(cell(7, 'Check').textContent).toBe('△ Pre-split RSU count differs by 6 — see grants')
     fireEvent.click(screen.getByRole('button', { name: 'Toggle the FY25 Focal grants and checks' }))
 
     const detail = document.querySelector('.comp-review-detail') as HTMLElement
@@ -352,7 +356,7 @@ describe('CompReviewsPanel — a row’s grants and checks', () => {
     ).toBeTruthy()
     const items = within(detail).getAllByRole('listitem').map((li) => li.textContent)
     expect(items).toEqual([
-      'FY25 Focal Grant · Focal · 4,000 sh · $40,600 · Award A-7△Statement math says 406 RSUs; this grant holds 400 — differs by 6',
+      'FY25 Focal Grant · Focal · 4,000 sh · $40,600 · Award A-7△Statement math says 406 RSUs; this grant holds 400 (4,000 today) — differs by 6',
       'FY24 Focal Grant: 90 sh unvested',
       'FY25 Focal Grant: 32 sh unvested',
     ])

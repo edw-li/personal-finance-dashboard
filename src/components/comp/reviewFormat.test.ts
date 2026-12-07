@@ -18,6 +18,7 @@ import {
   previewVestText,
   reviewCheckSummary,
   rsuCheckText,
+  savedRsuCheckText,
   sortReviews,
   statementRsuCheck,
   unvestedCheckText,
@@ -172,6 +173,19 @@ describe('check sentences — never colour-only', () => {
     expect(preSplitNote(10)).toBe('Pre-split statement — its counts are quoted as printed: 1 statement share = 10 shares today.')
   })
 
+  it('says a saved pre-split grant’s count both ways, the statement’s and today’s', () => {
+    // The detail's grant line above the check prints today's "4,000 sh"; the check quotes the
+    // statement's 400 and says which 4,000 it is.
+    expect(savedRsuCheckText({ expected_shares: 4060, shares: 4000, status: 'differs' }, 10)).toBe(
+      'Statement math says 406 RSUs; this grant holds 400 (4,000 today) — differs by 6',
+    )
+    expect(savedRsuCheckText({ expected_shares: 4060, shares: 4060, status: 'match' }, 10)).toBe('406 RSUs (4,060 today) — matches')
+    // A statement in today's units has nothing to translate.
+    expect(savedRsuCheckText({ expected_shares: 406, shares: 400, status: 'differs' }, 1)).toBe(
+      'Statement math says 406 RSUs; this grant holds 400 — differs by 6',
+    )
+  })
+
   it('names the grants an incomplete check is waiting on', () => {
     const incomplete = (undated: string[]) =>
       unvestedCheckText(unvested({ dashboard_shares: 0, difference: -455, status: 'incomplete', undated_grants: undated }))
@@ -276,6 +290,23 @@ describe('reviewCheckSummary — one table cell for every check of a review', ()
         annual_pay_status: 'differs',
       }),
     ).toEqual({ tone: 'warn', text: '△ Annual pay differs by $1,000' })
+  })
+
+  it('sizes a pre-split statement’s gap in its own units, as the detail it points to does', () => {
+    // Split 10 (invented): 4,060 expected and 4,000 held today are the statement's 406 and 400;
+    // 1,220 counted against a stated 1,210 is its 122 against 121. The stated column beside the
+    // cell counts today's shares, so the cell says whose units it is in.
+    const preSplit = { ...matching, split_factor: 10 }
+    const rsuOff = { ...matchingRsu, expected_shares: 4060, shares: 4000, status: 'differs' as const }
+    expect(reviewCheckSummary({ ...preSplit, rsu_checks: [rsuOff] })).toEqual({
+      tone: 'warn',
+      text: '△ Pre-split RSU count differs by 6 — see grants',
+    })
+    const unvestedOff = { ...matchingUnvested, stated_shares: 1210, dashboard_shares: 1220, difference: 10, status: 'differs' as const }
+    expect(reviewCheckSummary({ ...preSplit, unvested_check: unvestedOff })).toEqual({
+      tone: 'warn',
+      text: '△ Pre-split unvested differs by 1 sh — see grants',
+    })
   })
 
   it('claims nothing for a review that states nothing to check', () => {

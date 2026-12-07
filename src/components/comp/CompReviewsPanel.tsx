@@ -23,9 +23,8 @@ import {
   cycleBadge,
   preSplitNote,
   reviewCheckSummary,
-  rsuCheckText,
+  savedRsuCheckText,
   sortReviews,
-  statementRsuCheck,
   unvestedCheckText,
   unvestedPartText,
 } from './reviewFormat'
@@ -159,7 +158,8 @@ const REVIEW_COLUMNS: readonly ReviewColumn[] = [
  * The checks quote the statement, so they speak its units — the statement form's: a pre-split
  * review's counts are divided back by its split ("Statement math says 406 RSUs", as the document
  * printed it, never the 4,060 the server compared), under a note that says so. The grants
- * themselves stay in today's units, as the grants card lists them.
+ * themselves stay in today's units, as the grants card lists them, and a grant's check says its
+ * count both ways ("holds 400 (4,000 today)"). The row's Check cell sizes a gap the same way.
  */
 function ReviewDetail({ review, grants }: { review: CompEventOut; grants: RsuGrantOut[] | null }) {
   const linked = grants === null ? null : grants.filter((g) => review.grant_ids.includes(g.id))
@@ -193,7 +193,7 @@ function ReviewDetail({ review, grants }: { review: CompEventOut; grants: RsuGra
                   {check !== undefined && (
                     <span className="sub">
                       <Verdict ok={check.status === 'match'} />
-                      {rsuCheckText(statementRsuCheck(check, split))}
+                      {savedRsuCheckText(check, split)}
                     </span>
                   )}
                 </li>
