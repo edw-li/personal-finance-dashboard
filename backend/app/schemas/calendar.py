@@ -20,6 +20,8 @@ CalendarEventType = Literal[
     "card_fee",
     "card_credit",
     "card_anniversary",
+    "espp_withdrawal",
+    "espp_enrollment",
 ]
 CalendarSource = Literal["rsu", "espp", "dividend", "payroll", "tax", "card", "ritual", "custom"]
 Direction = Literal["in", "out", "neutral"]

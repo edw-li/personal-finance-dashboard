@@ -270,6 +270,79 @@ def test_espp_purchase_carries_the_modelers_contribution_and_stays_null_when_not
     assert bare[date(2026, 8, 31)].detail == "Mar–Aug 2026"
 
 
+def test_espp_withdrawal_and_enrollment_bracket_every_purchase():
+    """2026-12-06 spec §10 (rule G): withdraw up to 10 days before each purchase; open
+    enrollment about the 14th of the month before each period starts. Nothing stored, so the
+    halves are derived: purchases Fri 2026-02-27 and Mon 2026-08-31, periods from Mar 1 and
+    Sep 1. The Sep 1 period funds 2027's purchases, which is why the generator plans one year
+    past the window."""
+    events = espp_events([], [], [], Window(date(2026, 1, 1), date(2026, 12, 31)))
+    by_type: dict[str, list] = {}
+    for e in events:
+        by_type.setdefault(e.type, []).append(e)
+    assert [e.event_date for e in by_type["espp_purchase"]] == [
+        date(2026, 2, 27),
+        date(2026, 8, 31),
+    ]
+    assert [(e.event_date, e.key, e.detail) for e in by_type["espp_withdrawal"]] == [
+        (  # Tue: Fri Feb 27 - 10 days
+            date(2026, 2, 17),
+            "espp:withdrawal:2026-02-17",
+            "Last day to withdraw before the Feb 27, 2026 purchase",
+        ),
+        (  # Fri: Mon Aug 31 - 10 days
+            date(2026, 8, 21),
+            "espp:withdrawal:2026-08-21",
+            "Last day to withdraw before the Aug 31, 2026 purchase",
+        ),
+    ]
+    assert [(e.event_date, e.key) for e in by_type["espp_enrollment"]] == [
+        (date(2026, 2, 14), "espp:enrollment:2026-02-14"),  # for the period from Mar 1
+        (date(2026, 8, 14), "espp:enrollment:2026-08-14"),  # for the period from Sep 1
+    ]
+    assert by_type["espp_enrollment"][1].detail == (
+        "Open enrollment runs about the 14th–28th: the time to raise your rate for the period "
+        "starting Sep 1, 2026"
+    )
+    for e in by_type["espp_withdrawal"] + by_type["espp_enrollment"]:
+        assert (e.source, e.basis, e.amount, e.direction, e.href) == (
+            "espp",
+            "estimated",
+            None,
+            "neutral",
+            "/espp",
+        )
+    assert {(e.label, e.short_label) for e in by_type["espp_withdrawal"]} == {
+        ("ESPP withdrawal deadline (about)", "ESPP withdrawal deadline")
+    }
+    assert {(e.label, e.short_label) for e in by_type["espp_enrollment"]} == {
+        ("ESPP open enrollment (about)", "ESPP open enrollment")
+    }
+
+
+def test_a_period_starting_in_january_enrolls_in_the_december_before():
+    odd = [
+        StoredPeriod(
+            1,
+            "Odd period",
+            date(2027, 1, 4),
+            date(2027, 6, 30),
+            Decimal("0"),
+            Decimal("0"),
+            Decimal("0"),
+        )
+    ]
+    events = espp_events(odd, [], [], Window(date(2026, 12, 1), date(2026, 12, 31)))
+    assert [(e.type, e.event_date) for e in events] == [("espp_enrollment", date(2026, 12, 14))]
+
+
+def test_the_last_representable_year_plans_no_year_past_it():
+    """date() ends at 9999-12-31 and KEY_RE admits that year: planning one year past the
+    window has to stop there instead of raising on year 10000. (Green before this change
+    too, when nothing planned past the window; it guards the cap.)"""
+    assert espp_events([], [], [], Window(date(9999, 12, 1), date(9999, 12, 31))) == []
+
+
 # --- dividends ---------------------------------------------------------------------------
 
 

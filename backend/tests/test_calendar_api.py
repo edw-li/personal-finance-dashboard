@@ -331,6 +331,24 @@ async def test_calendar_composes_the_whole_household_datebook(auth_client, db, m
     )
 
 
+async def test_calendar_brackets_the_august_purchase_with_its_plan_dates(auth_client, monkeypatch):
+    """2026-12-06 spec §10 through the API. Nothing stored, so August's purchase is the
+    derived Mon Aug 31: its withdrawal deadline is Fri Aug 21, and the enrollment for the
+    period from Sep 1 (2027's purchases) is Fri Aug 14."""
+    freeze_today(monkeypatch)
+    resp = await auth_client.get(f"{CALENDAR}?start=2026-08-01&end=2026-08-31")
+    assert resp.status_code == 200, resp.text
+    plan_dates = [
+        (e["date"], e["type"], e["key"], e["short_label"])
+        for e in resp.json()["events"]
+        if e["type"] in {"espp_withdrawal", "espp_enrollment"}
+    ]
+    assert plan_dates == [
+        ("2026-08-14", "espp_enrollment", "espp:enrollment:2026-08-14", "ESPP open enrollment"),
+        ("2026-08-21", "espp_withdrawal", "espp:withdrawal:2026-08-21", "ESPP withdrawal deadline"),
+    ]
+
+
 async def test_calendar_omits_paydays_for_other_cadences(auth_client, db, monkeypatch):
     freeze_today(monkeypatch)
     db.add(
