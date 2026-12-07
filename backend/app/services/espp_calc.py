@@ -42,6 +42,9 @@ HALF_CENT = Decimal("0.005")
 # An offering stored within this many days after a purchase is that purchase's reset
 # offering already, so the watch suggests nothing for it (spec §5).
 RESET_WINDOW_DAYS = 45
+# A recorded purchase with no stored period has no contribution inputs; they cross the wire
+# at their columns' scale (Numeric(12,2), Numeric(10,9)), as a stored zero would.
+PCT9_ZERO = Decimal("0.000000000")
 
 
 def half_up2(value: Decimal) -> Decimal:
@@ -300,12 +303,23 @@ def covering_offering(
 
 
 @dataclass(frozen=True)
+class RecordedLot:
+    """One espp_lots row as the planner reads it: a purchase that happened (spec §6)."""
+
+    purchase_date: date
+    shares: Decimal
+    subscription_price: Decimal
+    purchase_fmv: Decimal
+    purchase_price: Decimal
+
+
+@dataclass(frozen=True)
 class RowPlan:
-    """One modeler row for the target year — a stored period verbatim, or a derived row
-    filling an empty half-year slot (stored=False, period_id=None; it materializes only
-    when the user saves it). subscription_price is None ONLY when nothing could price the
-    row (no covering offering, no quote, no override) — the router turns that into the
-    422; run_modeler refuses it as a programming error."""
+    """One modeler row for the target year — a stored period verbatim, a recorded purchase,
+    or a derived row filling an empty half-year slot (stored=False, period_id=None; it
+    materializes only when the user saves it). subscription_price is None ONLY when nothing
+    could price the row (no covering offering, no quote, no override) — the router turns
+    that into the 422; run_modeler refuses it as a programming error."""
 
     # Constructor invariant, relied on by every consumer: stored == (period_id is not None).
     period_id: int | None
@@ -318,6 +332,25 @@ class RowPlan:
     contribution_pct: Decimal
     subscription_price: Decimal | None
     offering_start: date | None  # None = quote fallback or an override priced it
+    # --- 2026-12-06 spec §5, §6. The defaults keep every older constructor (the calendar's,
+    # the pace walk's, the tests') building exactly the row it always built.
+    # "override" | "offering" | "latest_price" | "assumed_reset"; None = not planned here.
+    subscription_source: str | None = None
+    # This row's own FMV and where it came from: "lot" | "close" | "override" | "quote".
+    # None until price_row_fmvs runs; run_modeler then falls back to its argument.
+    purchase_fmv: Decimal | None = None
+    fmv_source: str | None = None
+    # A derived row: seeded from the latest stored period, not a fact.
+    illustrative: bool = False
+    # The purchase this row IS: a lot recorded inside its dates (plan_year_rows matches by
+    # containment, so a stored period's end may be its calendar end, after the purchase).
+    recorded: RecordedLot | None = None
+
+    @property
+    def contribution_known(self) -> bool:
+        """Contributions live on stored periods. A recorded purchase with no stored period
+        behind it knows its shares and prices, but not the cash that bought them."""
+        return self.recorded is None or self.stored
 
 
 def _resolve_subscription(
@@ -343,29 +376,115 @@ def plan_year_rows(
     offerings: list[OfferingInfo],
     latest_quote: Decimal | None,
     subscription_override: Decimal | None,
+    *,
+    lots: Sequence[RecordedLot] = (),
+    today: date | None = None,
 ) -> tuple[list[RowPlan], list[str]]:
-    """The modeled year's rows: stored wins, derive to fill (spec §3.3).
+    """The modeled year's rows: stored wins, recorded purchases are facts, derive to fill
+    (spec 2026-08-23 §3.3, 2026-12-06 §6).
 
     `stored_rows` is EVERY stored period in chain order (period_end, id) — the whole list,
     not just the year's, because derived rows seed base/additional/pct from the latest
     stored period overall. Slots: H1 = period_end month 1–6 (the Feb purchase), H2 = 7–12
     (Aug). A half with more than one stored row is anomalous data and passes through
     verbatim with no derived filling — a GET never rejects what is stored.
+
+    `lots` are the recorded purchases (any year; only `year`'s are read). A stored period
+    of the year whose dates CONTAIN a lot's purchase date (period_start <= purchase date
+    <= period_end) becomes a RECORDED row: the lot's shares, prices and subscription, the
+    period's contributions and its own stored dates. Containment, not equality: a period
+    stored with its calendar end (Aug 31) still takes the purchase made on the last trading
+    day (Aug 29). A period buys once — in chain order, each takes the latest lot inside it
+    that no earlier period took — and a lot is used once. A half with no stored period
+    takes one recorded row per lot bought in it that no stored period took. A half with
+    neither is derived (illustrative) — unless the year has lots and the half's purchase is
+    already behind `today`: nothing was bought then, so there is nothing to model. Callers
+    that pass no lots (the calendar, the pace walk) get exactly the two rows they always
+    got.
     """
     warnings: list[str] = []
+    year_lots = sorted(
+        (lot for lot in lots if lot.purchase_date.year == year),
+        key=lambda lot: lot.purchase_date,
+    )
+    year_rows = [row for row in stored_rows if row.period_end.year == year]
 
-    def resolve(label: str, purchase_date: date) -> tuple[Decimal | None, date | None]:
+    def inside(row: StoredPeriod, lot: RecordedLot) -> bool:
+        return row.period_start <= lot.purchase_date <= row.period_end
+
+    # Which lot each stored period of the year bought, by period id. The latest lot inside
+    # is the one nearest the period's end — the purchase an exact end date would name.
+    claims: dict[int, RecordedLot] = {}
+    taken: set[date] = set()
+    for row in year_rows:
+        candidates = [
+            lot for lot in year_lots if lot.purchase_date not in taken and inside(row, lot)
+        ]
+        if candidates:
+            claims[row.id] = candidates[-1]
+            taken.add(candidates[-1].purchase_date)
+
+    def resolve(label: str, purchase_date: date) -> tuple[Decimal | None, date | None, str]:
         sub, off_start = _resolve_subscription(
             offerings, purchase_date, latest_quote, subscription_override
         )
-        if sub is not None and off_start is None and subscription_override is None:
+        if subscription_override is not None:
+            return sub, off_start, "override"
+        if off_start is not None:
+            return sub, off_start, "offering"
+        if sub is not None:
             warnings.append(
                 f"no offering covers {label}; subscription defaulted to the latest quote"
             )
-        return sub, off_start
+        return sub, off_start, "latest_price"
+
+    def recorded_row(
+        lot: RecordedLot,
+        *,
+        period_id: int | None,
+        label: str,
+        period_start: date,
+        period_end: date,
+        base: Decimal,
+        additional: Decimal,
+        pct: Decimal,
+    ) -> RowPlan:
+        # A purchase that happened keeps its own subscription price: the override is a
+        # what-if, and the past has none. The covering offering is provenance only.
+        covering = covering_offering(offerings, lot.purchase_date)
+        return RowPlan(
+            period_id=period_id,
+            stored=period_id is not None,
+            label=label,
+            period_start=period_start,
+            period_end=period_end,
+            semi_annual_base=base,
+            additional_payments=additional,
+            contribution_pct=pct,
+            subscription_price=lot.subscription_price,
+            offering_start=None if covering is None else covering.offering_start,
+            subscription_source="offering",
+            purchase_fmv=lot.purchase_fmv,
+            fmv_source="lot",
+            recorded=lot,
+        )
 
     def planned(row: StoredPeriod) -> RowPlan:
-        sub, off_start = resolve(row.label, row.period_end)
+        lot = claims.get(row.id)
+        if lot is not None:
+            # The stored period's own dates, not the purchase day: the modeler's Save sends
+            # a row's dates back, and must never move a period stored with its calendar end.
+            return recorded_row(
+                lot,
+                period_id=row.id,
+                label=row.label,
+                period_start=row.period_start,
+                period_end=row.period_end,
+                base=row.semi_annual_base,
+                additional=row.additional_payments,
+                pct=row.contribution_pct,
+            )
+        sub, off_start, source = resolve(row.label, row.period_end)
         return RowPlan(
             period_id=row.id,
             stored=True,
@@ -377,23 +496,40 @@ def plan_year_rows(
             contribution_pct=row.contribution_pct,
             subscription_price=sub,
             offering_start=off_start,
+            subscription_source=source,
         )
 
-    year_rows = [row for row in stored_rows if row.period_end.year == year]
+    def unchained(rows: list[RowPlan]) -> list[RowPlan]:
+        # A lot no row took falls inside none of the year's stored periods, or inside one
+        # that bought a later lot: the chain cannot use it, and silently modeling past it
+        # would be a wrong number.
+        used = {row.recorded.purchase_date for row in rows if row.recorded is not None}
+        for lot in year_lots:
+            if lot.purchase_date in used:
+                continue
+            holder = next((row for row in year_rows if inside(row, lot)), None)
+            if holder is None:
+                warnings.append(
+                    f"the lot purchased {long_day(lot.purchase_date)} falls inside no stored "
+                    f"period of {year}, so the chain leaves it out — set its period's dates "
+                    "to cover the purchase date"
+                )
+            else:
+                warnings.append(
+                    f"the lot purchased {long_day(lot.purchase_date)} is a second purchase "
+                    f"inside {holder.label}, so the chain leaves it out — a period buys once"
+                )
+        return rows
+
     h1 = [row for row in year_rows if row.period_end.month <= 6]
     h2 = [row for row in year_rows if row.period_end.month > 6]
     if len(h1) > 1 or len(h2) > 1:
-        return [planned(row) for row in year_rows], warnings
+        return unchained([planned(row) for row in year_rows]), warnings
 
     seed = stored_rows[-1] if stored_rows else None
-    if seed is None and (not h1 or not h2):
-        warnings.append(
-            "no stored purchase periods yet — derived rows are seeded at 0; "
-            "edit and save them below"
-        )
 
     def derived(label: str, start: date, end: date) -> RowPlan:
-        sub, off_start = resolve(label, end)
+        sub, off_start, source = resolve(label, end)
         return RowPlan(
             period_id=None,
             stored=False,
@@ -405,21 +541,55 @@ def plan_year_rows(
             contribution_pct=seed.contribution_pct if seed else ZERO,
             subscription_price=sub,
             offering_start=off_start,
+            subscription_source=source,
+            illustrative=True,
         )
+
+    def half(stored_half: list[StoredPeriod], label: str, start: date, end: date) -> list[RowPlan]:
+        if stored_half:
+            return [planned(stored_half[0])]
+        h1_half = end.month <= 6
+        # A lot the other half's stored period took (containment can reach across the
+        # month split) is that period's purchase, never a second row here.
+        bought = [
+            lot
+            for lot in year_lots
+            if (lot.purchase_date.month <= 6) == h1_half and lot.purchase_date not in taken
+        ]
+        if bought:
+            # More than one lot in a half is unusual data; each keeps its own row, told
+            # apart by its purchase day.
+            return [
+                recorded_row(
+                    lot,
+                    period_id=None,
+                    label=label if len(bought) == 1 else f"{label} · {long_day(lot.purchase_date)}",
+                    period_start=start,
+                    period_end=lot.purchase_date,
+                    base=MONEY_ZERO,
+                    additional=MONEY_ZERO,
+                    pct=PCT9_ZERO,
+                )
+                for lot in bought
+            ]
+        if year_lots and today is not None and end < today:
+            return []
+        return [derived(label, start, end)]
 
     # The labels are the derived rows' identity in espp_periods (String(60)); the en dash
     # is the app's range separator.
-    first = (
-        planned(h1[0])
-        if h1
-        else derived(f"Sep {year - 1}–Feb {year}", date(year - 1, 9, 1), last_weekday_of(year, 2))
-    )
-    second = (
-        planned(h2[0])
-        if h2
-        else derived(f"Mar–Aug {year}", date(year, 3, 1), last_weekday_of(year, 8))
-    )
-    return [first, second], warnings
+    rows = [
+        *half(h1, f"Sep {year - 1}–Feb {year}", date(year - 1, 9, 1), last_weekday_of(year, 2)),
+        *half(h2, f"Mar–Aug {year}", date(year, 3, 1), last_weekday_of(year, 8)),
+    ]
+    if seed is None and any(row.illustrative for row in rows):
+        # First, ahead of the rows' own warnings — the order the page has always shown.
+        warnings.insert(
+            0,
+            "no stored purchase periods yet — derived rows are seeded at 0; "
+            "edit and save them below",
+        )
+    return unchained(rows), warnings
 
 
 @dataclass(frozen=True)

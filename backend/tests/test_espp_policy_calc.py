@@ -321,3 +321,213 @@ def test_reset_watch_warning_names_the_ticker_the_prices_and_the_purchase():
         "closes below it, the plan's reset rule may move you to the next offering"
     )
     assert calc.reset_watch_warning(below, None).startswith("The stock $36.00 is below your")
+
+
+# --- the planner with recorded purchases (spec §6) ---
+
+# Two recorded purchases under FIRST (40.00): Fri Feb 28, 2031 at an FMV of 52.30, so the
+# price is ceil2(0.85 x 40.00) = 34.00; Fri Aug 29, 2031 at 38.00, so ceil2(0.85 x 38.00)
+# = 32.30.
+LOT_FEB = calc.RecordedLot(
+    purchase_date=date(2031, 2, 28),
+    shares=D("441.0000"),
+    subscription_price=D("40.00000"),
+    purchase_fmv=D("52.30000"),
+    purchase_price=D("34.00000"),
+)
+LOT_AUG = calc.RecordedLot(
+    purchase_date=date(2031, 8, 29),
+    shares=D("184.0000"),
+    subscription_price=D("40.00000"),
+    purchase_fmv=D("38.00000"),
+    purchase_price=D("32.30000"),
+)
+H1_2031 = "Sep 2030–Feb 2031"
+H2_2031 = "Mar–Aug 2031"
+
+
+def stored_period(
+    period_id: int,
+    label: str,
+    start: date,
+    end: date,
+    base: str = "60000.00",
+    pct: str = "0.250000000",
+) -> calc.StoredPeriod:
+    return calc.StoredPeriod(
+        id=period_id,
+        label=label,
+        period_start=start,
+        period_end=end,
+        semi_annual_base=D(base),
+        additional_payments=D("0.00"),
+        contribution_pct=D(pct),
+    )
+
+
+def test_a_year_with_lots_and_no_stored_periods_models_the_recorded_purchases():
+    rows, warnings = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[LOT_AUG, LOT_FEB], today=WATCH_TODAY
+    )
+    assert warnings == []
+    assert [(r.label, r.recorded) for r in rows] == [(H1_2031, LOT_FEB), (H2_2031, LOT_AUG)]
+    feb = rows[0]
+    assert feb.period_id is None and not feb.stored
+    assert not feb.illustrative and not feb.contribution_known
+    assert (feb.period_start, feb.period_end) == (date(2030, 9, 1), date(2031, 2, 28))
+    # The lot's own prices; the covering offering is provenance only.
+    assert feb.subscription_price == D("40.00000")
+    assert (feb.subscription_source, feb.offering_start) == ("offering", date(2030, 9, 3))
+    assert (feb.purchase_fmv, feb.fmv_source) == (D("52.30000"), "lot")
+    # No contribution inputs: zeros at the columns' scale.
+    assert (f"{feb.semi_annual_base:f}", f"{feb.contribution_pct:f}") == ("0.00", "0.000000000")
+
+
+def test_a_recorded_purchase_keeps_its_own_prices_under_a_typed_subscription_price():
+    rows, _ = calc.plan_year_rows(
+        2031, [], [FIRST], None, D("55.00"), lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
+    )
+    assert [(r.subscription_price, r.subscription_source) for r in rows] == [
+        (D("40.00000"), "offering"),
+        (D("40.00000"), "offering"),
+    ]
+
+
+def test_a_lot_year_omits_a_past_half_with_nothing_bought_and_derives_a_future_one():
+    past, warnings = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
+    )
+    # Aug 29, 2031 is before Dec 8 and nothing was bought then: no row to model.
+    assert [r.label for r in past] == [H1_2031]
+    assert warnings == []
+    # On Mon Jun 2, 2031 the August purchase is still ahead: an illustrative row, seeded
+    # at 0 because nothing is stored.
+    ahead, ahead_warnings = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[LOT_FEB], today=date(2031, 6, 2)
+    )
+    assert [(r.label, r.illustrative, r.recorded) for r in ahead] == [
+        (H1_2031, False, LOT_FEB),
+        (H2_2031, True, None),
+    ]
+    assert ahead_warnings == [
+        "no stored purchase periods yet — derived rows are seeded at 0; edit and save them below"
+    ]
+
+
+def test_a_stored_period_ending_on_a_lot_is_recorded_and_keeps_its_contributions():
+    stored = [stored_period(7, H1_2031, date(2030, 9, 1), date(2031, 2, 28))]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
+    )
+    assert warnings == []
+    assert len(rows) == 1  # Aug 29 is past and nothing was bought then
+    row = rows[0]
+    assert (row.period_id, row.stored, row.recorded) == (7, True, LOT_FEB)
+    assert row.contribution_known
+    assert (row.semi_annual_base, row.contribution_pct) == (D("60000.00"), D("0.250000000"))
+    assert (row.purchase_fmv, row.fmv_source) == (D("52.30000"), "lot")
+
+
+def test_a_stored_period_ending_on_its_calendar_month_end_still_takes_its_lot():
+    # Stored with the calendar end, Sun Aug 31, 2031, while the purchase was the last
+    # trading day, Fri Aug 29. The match is containment (period_start <= purchase date <=
+    # period_end), so the lot is still that period's recorded row; equality would have
+    # dropped a real purchase from the chain.
+    stored = [stored_period(8, H2_2031, date(2031, 3, 1), date(2031, 8, 31))]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
+    )
+    assert warnings == []
+    feb, aug = rows
+    assert (feb.period_id, feb.recorded, feb.contribution_known) == (None, LOT_FEB, False)
+    assert (aug.period_id, aug.stored, aug.recorded) == (8, True, LOT_AUG)
+    assert aug.contribution_known
+    assert (aug.semi_annual_base, aug.contribution_pct) == (D("60000.00"), D("0.250000000"))
+    assert (aug.purchase_fmv, aug.fmv_source) == (D("38.00000"), "lot")
+    # The row echoes the STORED period's dates, not the lot's day: the modeler's Save sends
+    # a row's dates back, and must not move the period's end.
+    assert (aug.period_start, aug.period_end) == (date(2031, 3, 1), date(2031, 8, 31))
+
+
+def test_a_lot_inside_no_stored_period_is_left_out_with_a_warning():
+    # The stored period ends Thu Feb 27, 2031; the lot was bought Fri Feb 28.
+    stored = [stored_period(7, H1_2031, date(2030, 9, 1), date(2031, 2, 27))]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
+    )
+    assert [(r.period_id, r.recorded) for r in rows] == [(7, None)]
+    assert warnings == [
+        "the lot purchased Feb 28, 2031 falls inside no stored period of 2031, so the chain "
+        "leaves it out — set its period's dates to cover the purchase date"
+    ]
+
+
+def test_a_second_lot_inside_one_stored_period_is_left_out_with_a_warning():
+    # Fri Jan 31 and Fri Feb 28, 2031 both fall inside the stored Sep 2030–Feb 2031 period.
+    # A period buys once: the later lot is its purchase, and the earlier one says so.
+    january = calc.RecordedLot(
+        purchase_date=date(2031, 1, 31),
+        shares=D("10.0000"),
+        subscription_price=D("40.00000"),
+        purchase_fmv=D("45.00000"),
+        purchase_price=D("34.00000"),
+    )
+    stored = [stored_period(7, H1_2031, date(2030, 9, 1), date(2031, 2, 28))]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB, january], today=WATCH_TODAY
+    )
+    assert [(r.period_id, r.recorded) for r in rows] == [(7, LOT_FEB)]
+    assert warnings == [
+        "the lot purchased Jan 31, 2031 is a second purchase inside Sep 2030–Feb 2031, so "
+        "the chain leaves it out — a period buys once"
+    ]
+
+
+def test_a_lot_inside_a_stored_period_never_also_fills_the_other_half():
+    # Mon Jun 2, 2031 is in a first-half month (1–6), but it falls inside the Mar–Aug
+    # period stored from Mar 1 to Aug 31: that period takes the lot, and the empty
+    # Sep–Feb half must not model the same purchase a second time.
+    june = calc.RecordedLot(
+        purchase_date=date(2031, 6, 2),
+        shares=D("10.0000"),
+        subscription_price=D("40.00000"),
+        purchase_fmv=D("45.00000"),
+        purchase_price=D("34.00000"),
+    )
+    stored = [stored_period(8, H2_2031, date(2031, 3, 1), date(2031, 8, 31))]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[june], today=WATCH_TODAY
+    )
+    assert warnings == []
+    assert [(r.period_id, r.recorded) for r in rows] == [(8, june)]
+
+
+def test_two_lots_in_one_half_each_get_a_row_named_by_purchase_day():
+    january = calc.RecordedLot(
+        purchase_date=date(2031, 1, 31),  # a Friday
+        shares=D("10.0000"),
+        subscription_price=D("40.00000"),
+        purchase_fmv=D("45.00000"),
+        purchase_price=D("34.00000"),
+    )
+    rows, warnings = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[LOT_FEB, january], today=WATCH_TODAY
+    )
+    assert warnings == []
+    assert [r.label for r in rows] == [
+        "Sep 2030–Feb 2031 · Jan 31, 2031",
+        "Sep 2030–Feb 2031 · Feb 28, 2031",
+    ]
+
+
+def test_planned_rows_say_where_their_subscription_price_came_from():
+    offering_rows, _ = calc.plan_year_rows(2031, [], [FIRST], None, None)
+    assert [(r.subscription_source, r.illustrative) for r in offering_rows] == [
+        ("offering", True),
+        ("offering", True),
+    ]
+    assert all(r.contribution_known for r in offering_rows)  # nothing recorded
+    override_rows, _ = calc.plan_year_rows(2031, [], [FIRST], None, D("55.00"))
+    assert {r.subscription_source for r in override_rows} == {"override"}
+    quote_rows, _ = calc.plan_year_rows(2031, [], [], D("36.00"), None)
+    assert {r.subscription_source for r in quote_rows} == {"latest_price"}
