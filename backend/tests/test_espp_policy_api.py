@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.models import EsppLot, PaycheckProfile, Person
+from app.models import EsppLot, EsppPeriod, PaycheckProfile, Person
 from app.services.assistant_context import build_context
 from tests.espp_factories import pin_today, seed_acme
 
@@ -607,6 +607,41 @@ async def test_period_rates_are_0_or_1_to_25_percent(auth_client):
     patched = await auth_client.patch(f"{PERIODS}/{period_id}", json={"contribution_pct": "0.005"})
     assert patched.status_code == 422
     assert patched.json()["detail"] == PCT_RANGE
+
+
+async def test_a_stored_period_rate_outside_the_range_never_blocks_an_edit(auth_client, db):
+    """Write-only, the paycheck's rule: a period an import or an older save left at 30 %
+    takes a new base, and takes its own rate sent back whole by the modeler; a rate that
+    changes still meets the range, and so does a new period."""
+    legacy = EsppPeriod(
+        label="Sep 2031–Feb 2032",
+        period_start=date(2031, 9, 1),
+        period_end=date(2032, 2, 27),
+        semi_annual_base=D("60000.00"),
+        additional_payments=D("0.00"),
+        contribution_pct=D("0.300000000"),
+    )
+    db.add(legacy)
+    await db.commit()
+    await db.refresh(legacy)
+    based = await auth_client.patch(f"{PERIODS}/{legacy.id}", json={"semi_annual_base": "62000"})
+    assert based.status_code == 200, based.text
+    whole = await auth_client.patch(
+        f"{PERIODS}/{legacy.id}", json={"semi_annual_base": "63000", "contribution_pct": "0.3"}
+    )
+    assert whole.status_code == 200, whole.text
+    assert (whole.json()["semi_annual_base"], whole.json()["contribution_pct"]) == (
+        "63000.00",
+        "0.300000000",
+    )
+    changed = await auth_client.patch(f"{PERIODS}/{legacy.id}", json={"contribution_pct": "0.35"})
+    assert changed.status_code == 422
+    assert changed.json()["detail"] == PCT_RANGE
+    new = await auth_client.post(
+        PERIODS, json=period_body("Mar–Aug 2032", "0.30", "2032-03-01", "2032-08-31")
+    )
+    assert new.status_code == 422
+    assert new.json()["detail"] == PCT_RANGE
 
 
 async def test_periods_carry_the_paycheck_rate_beside_a_period_that_has_not_purchased(

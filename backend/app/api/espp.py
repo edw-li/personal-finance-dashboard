@@ -173,10 +173,16 @@ def _non_negative_money(value: Decimal, field: str) -> Decimal:
     return quantized
 
 
-def _validated_pct(value: Decimal, field: str) -> Decimal:
+def _validated_pct(value: Decimal, field: str, stored: Decimal | None = None) -> Decimal:
     """Rule F (2026-12-06 spec §7): 0 (not participating) or 1–25 % of eligible pay. It
-    is also the Plan 1 mis-scale guard: a 14 meant as 14% must never reach the chain."""
+    is also the Plan 1 mis-scale guard: a 14 meant as 14% must never reach the chain.
+
+    `stored` is the rate already on the row (a PATCH). The range is write-only, as on the
+    paycheck (api/paycheck.py's _validated_espp_pct): the modeler sends a row back whole,
+    so a stored rate outside the range, sent back unchanged, never blocks an edit."""
     quantized = _quantize_bounded(value, field, PCT_QUANTUM_9, PCT_INPUT_MAX_ABS) + ZERO
+    if value >= 0 and quantized == stored:
+        return quantized
     # The RAW value too: "-0.0000000001" quantizes to a zero that would pass.
     if value < 0 or not (quantized == 0 or ESPP_PCT_MIN <= quantized <= ESPP_PCT_MAX):
         raise HTTPException(status_code=422, detail=ESPP_PCT_RANGE_MESSAGE)
@@ -586,6 +592,7 @@ def _validated_period(
     semi_annual_base: Decimal,
     additional_payments: Decimal,
     contribution_pct: Decimal,
+    stored_pct: Decimal | None = None,
 ) -> dict:
     trimmed = label.strip()
     if not trimmed:
@@ -602,7 +609,7 @@ def _validated_period(
         "period_end": period_end,
         "semi_annual_base": _non_negative_money(semi_annual_base, "semi_annual_base"),
         "additional_payments": _non_negative_money(additional_payments, "additional_payments"),
-        "contribution_pct": _validated_pct(contribution_pct, "contribution_pct"),
+        "contribution_pct": _validated_pct(contribution_pct, "contribution_pct", stored_pct),
     }
 
 
@@ -726,6 +733,8 @@ async def update_period(
         semi_annual_base=_merged(provided, "semi_annual_base", period.semi_annual_base),
         additional_payments=_merged(provided, "additional_payments", period.additional_payments),
         contribution_pct=_merged(provided, "contribution_pct", period.contribution_pct),
+        # Only a rate that CHANGES meets the plan's range (the paycheck's rule).
+        stored_pct=period.contribution_pct,
     )
     if fields["label"] != period.label:
         await _require_free_label(db, fields["label"])
