@@ -787,6 +787,35 @@ async def test_calendar_prices_vests_from_the_employer_quote(auth_client, db, mo
     }
 
 
+async def test_calendar_keys_a_moved_vest_on_the_day_it_really_vests(auth_client, db, monkeypatch):
+    """The router loads the company's vest-date exceptions and resolves every grant through
+    them: the event's date and key — the ICS UID stem — follow the ACTUAL day. Without the
+    map the Sep 16 tranche would still sit on the 16th."""
+    freeze_today(monkeypatch)
+    db.add(
+        RsuGrant(
+            kind="new_hire",
+            label="2025 offer",
+            focal_year=None,
+            shares=400,
+            grant_price=Decimal("100"),
+            first_vest_date=date(2026, 3, 18),
+            cliff_pct=Decimal("0.25"),
+            vest_quantum=1,
+        )
+    )
+    await db.commit()
+    moved = await auth_client.post(
+        "/api/v1/comp/vest-date-exceptions",
+        json={"scheduled_date": "2026-09-16", "actual_date": "2026-09-15"},
+    )
+    assert moved.status_code == 201, moved.text
+    body = (await auth_client.get(f"{CALENDAR}?start=2026-09-01&end=2026-09-30")).json()
+    assert [(e["date"], e["key"]) for e in body["events"] if e["type"] == "rsu_vest"] == [
+        ("2026-09-15", "rsu:vest:2026-09-15")
+    ]
+
+
 async def test_calendar_folds_two_paydays_and_names_an_omitted_cadence(
     auth_client, db, monkeypatch
 ):
@@ -1194,10 +1223,10 @@ async def test_one_roster_read_and_one_schedule_call_per_grant_per_get(
         roster_reads += 1
         return await real_load_people(db_)
 
-    def counting_schedule(grant):
+    def counting_schedule(grant, exceptions=None):
         nonlocal schedule_calls
         schedule_calls += 1
-        return real_schedule(grant)
+        return real_schedule(grant, exceptions)
 
     monkeypatch.setattr(calendar_api, "load_people", counting_load_people)
     monkeypatch.setattr(rsu_vesting, "schedule", counting_schedule)

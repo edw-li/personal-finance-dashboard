@@ -20,6 +20,7 @@ def grant(label, shares):
         label=label,
         shares=shares,
         cliff_pct=Decimal("0.25"),
+        step_pct=Decimal("0.0625"),
         first_vest_date=date(2026, 3, 18),
         vest_quantum=1,
     )
@@ -34,7 +35,7 @@ FOUR = [
 
 
 def test_four_grants_on_one_date_fold_into_one_priced_event_with_sorted_items():
-    [folded] = fold_same_day(vest_events(FOUR, SEP, quote=Decimal("500")))
+    [folded] = fold_same_day(vest_events(FOUR, SEP, quote=Decimal("500"), exceptions={}))
     assert (folded.event_date, folded.type, folded.key) == (
         date(2026, 9, 16),
         "rsu_vest",
@@ -56,7 +57,7 @@ def test_four_grants_on_one_date_fold_into_one_priced_event_with_sorted_items():
 
 
 def test_a_folded_total_is_null_when_any_constituent_is_unpriced():
-    events = vest_events(FOUR[:2], SEP, quote=Decimal("500"))
+    events = vest_events(FOUR[:2], SEP, quote=Decimal("500"), exceptions={})
     # The unpriced shape a missing quote really produces: the ITEM carries no amount, and
     # the fold sums items — one null constituent nulls the whole total.
     unpriced = replace(events[1], amount=None, items=(replace(events[1].items[0], amount=None),))
@@ -66,7 +67,7 @@ def test_a_folded_total_is_null_when_any_constituent_is_unpriced():
 
 
 def test_a_single_grant_is_left_exactly_as_generated():
-    [single] = vest_events(FOUR[:1], SEP, quote=None)
+    [single] = vest_events(FOUR[:1], SEP, quote=None, exceptions={})
     assert fold_same_day([single]) == [single]
 
 

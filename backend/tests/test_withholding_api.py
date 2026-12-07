@@ -66,11 +66,18 @@ BRACKETS: dict[str, list[tuple[str, str]]] = {
     "capital_gains": [("0.1500", "0.00")],
 }
 
-# NVDA closes straddling the seeded vests: 03-16 is the newest bar on or before the 03-18
-# cliff (03-20 is dated AFTER it and must lose), and 06-17 lands exactly on a vest.
+# NVDA closes around the seeded vests. A past vest is worth the last close strictly BEFORE
+# it (2026-12-06 spec §2.5): 03-16 is the 03-18 cliff's (the cliff day's own 03-18 close and
+# the 03-20 bar after it must both lose), and 06-16 is the 06-17 vest's. The 06-17 bar — that
+# vest day's own close, so nobody's FMV — is the newest close on or before Jul 1: the RSU
+# flag's reference close (§W3, at the bottom of this file).
+# The EQUAL 06-16/06-17 closes are deliberate: the March vest is the pin that tells prior-close
+# pricing from vest-day pricing, so June need not.
 BARS: list[tuple[date, str]] = [
     (date(2026, 3, 16), "350.0000"),
+    (date(2026, 3, 18), "365.0000"),
     (date(2026, 3, 20), "380.0000"),
+    (date(2026, 6, 16), "600.0000"),
     (date(2026, 6, 17), "600.0000"),
 ]
 QUOTE = "500.0000"
@@ -203,11 +210,13 @@ async def seed_grant(
 
 
 async def seed_grants(db) -> None:
-    """Two grants on the 3rd-Wednesday grid:
+    """Two grants on the company grid — the 3rd Wednesday, or the 2nd in December:
 
-    "Offer letter" — 400 sh, 25% cliff from 2026-03-18: 100 / 25 / 25 / 25 in 2026 (two of
-    them behind the frozen day), the remaining nine tranches in 2027-2029.
-    "FY26 refresh" — 160 sh, 6.25% from 2026-09-16: 10 / 10 in 2026, all of it ahead.
+    "Offer letter" — 400 sh, 25% cliff from 2026-03-18: 100 / 25 / 25 / 25 in 2026 (03-18,
+    06-17, 09-16, 12-09; two of them behind the frozen day), the remaining nine tranches in
+    2027-2029.
+    "FY26 refresh" — 160 sh, 6.25% from 2026-09-16: 10 / 10 in 2026 (09-16, 12-09), all of
+    it ahead.
     """
     await seed_grant(db, "Offer letter", 400, date(2026, 3, 18))
     await seed_grant(db, "FY26 refresh", 160, date(2026, 9, 16), cliff="0.0625", kind="refresh")
@@ -295,8 +304,9 @@ async def test_withholding_prices_past_vests_from_bars_and_the_future_from_the_q
     auth_client, world, frozen_today
 ):
     body = await get_withholding(auth_client)
-    # Past: 100 sh on 03-18 at the 03-16 close of 350 (the 03-20 bar is dated after the vest
-    # and is information it did not have) + 25 sh on 06-17 at that day's exact 600 bar.
+    # Past, each at the bar BEFORE its vest: 100 sh on 03-18 at the 03-16 close of 350 (the
+    # cliff day's own 365 close is not its FMV, and the 03-20 bar is information the vest did
+    # not have) + 25 sh on 06-17 at the 06-16 close of 600. Vest-day closes would read 51500.
     assert body["vest"]["income_ytd"] == "50000.00"  # 35000 + 15000
     # Future, at the latest quote only: 25 + 25 (Offer letter, Sep/Dec) + 10 + 10 (FY26
     # refresh) = 70 sh x 500. The nine 2027+ tranches are NOT in this year's projection.
@@ -2075,3 +2085,24 @@ async def test_without_any_close_the_reference_is_todays_quote(
     await seed_grants(db)
     row = await rsu_row(auth_client)
     assert (row["facts"]["reference_price"], row["facts"]["reference_date"]) == ("500.0000", None)
+
+
+async def test_a_vest_moved_into_next_year_leaves_this_years_vest_leg(
+    auth_client, world, frozen_today
+):
+    """The tracker schedules every grant through the company's vest-date exceptions (2026-12-06
+    spec §2.4). Dec 9 2026 moved to Jan 5 2027 takes that day's two tranches — 25 sh of the
+    Offer letter + 10 of the FY26 refresh — out of this year's projection: 35 sh x the 500
+    quote = 17500 less, 85000 -> 67500. The past legs are untouched."""
+    before = await get_withholding(auth_client)
+    moved = await auth_client.post(
+        "/api/v1/comp/vest-date-exceptions",
+        json={"scheduled_date": "2026-12-09", "actual_date": "2027-01-05"},
+    )
+    assert moved.status_code == 201, moved.text
+    after = await get_withholding(auth_client)
+    assert (before["vest"]["income_projected"], after["vest"]["income_projected"]) == (
+        "85000.00",
+        "67500.00",
+    )
+    assert after["vest"]["income_ytd"] == before["vest"]["income_ytd"] == "50000.00"

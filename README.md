@@ -680,7 +680,9 @@ Non-zero always means nothing was written; read the output.
 > **ORDER LAW: import first, then edit in the UI.** Re-importing taxes is *sheet-wins* inside
 > the years the sheet covers — any UI edit to a sheet-covered year is clobbered by the next
 > Apply. (The import card repeats this warning before Apply.) Import once, then let the app be
-> the system of record.
+> the system of record. Comp reviews and paycheck profiles are already the app's: a re-import
+> only creates a review for a focal year the app lacks, and a first profile for a primary
+> person with none — it never overwrites either, and names where the sheet differs.
 
 ### 7.3 Verify the five component accounts (fresh database)
 
@@ -841,8 +843,9 @@ spot-check **/** (Overview), **/taxes** and **/settings**.
 > it (pinned by test), so re-imports are unaffected; the downgrade is a bare `drop_table`
 > with no foreign keys in or out and no old-code references, order-safe both directions.
 > The spot-checks grow again — **/comp** carries the RSU grants card and the computed
-> vesting schedule below the trajectory (both empty until grants are entered, and a focal
-> year with refresh RSUs offers a seed chip that fills the form in one click), and
+> vesting schedule below the trajectory (both empty until grants are entered, and a review
+> with refresh RSUs and a conversion price but no linked grant offers a seed chip that fills
+> the form in one click), and
 > **/taxes** carries the *"Will I owe?"* withholding tracker on the **current** calendar
 > year alone: absent on a settled year by design, not a regression. The `espp_ticker`
 > setting doubles as the employer/RSU ticker — without it the schedule renders unpriced

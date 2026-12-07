@@ -79,6 +79,7 @@ from app.services.money import MONEY_MAX_ABS_12_2, quantize_money
 from app.services.paycheck_calc import breakdown, half_up2
 from app.services.people import load_people, primary_person
 from app.services.portfolio_calc import SHARE_Q, fold_transactions
+from app.services.vest_exceptions import load_vest_exceptions
 
 logger = logging.getLogger(__name__)
 
@@ -443,8 +444,10 @@ async def _load_sources(
     ticker, quote, quoted_at = await _espp_quote(db)
     # The ONE schedule pass for the calendar's own events: `vest_schedules` below hands
     # the result to the generator, so the health note and the vests agree without paying
-    # for the arithmetic twice. (The withholding tracker schedules for its own card.)
-    vest_schedules, unschedulable = resolve_vests(grants)
+    # for the arithmetic twice. (The withholding tracker schedules for its own card.) Through
+    # the company's vest-date exceptions, so a moved vest is keyed on the day it really vests.
+    vest_exceptions = await load_vest_exceptions(db)
+    vest_schedules, unschedulable = resolve_vests(grants, vest_exceptions)
     # BOTH gaps, not the first one found: fixing the ticker must not then reveal a refused
     # grant for the first time on the next load.
     gaps: list[str] = []
@@ -537,6 +540,7 @@ async def _load_sources(
     sources = Sources(
         grants=grants,
         vest_schedules=vest_schedules,
+        vest_exceptions=vest_exceptions,
         quote=quote,
         stored_periods=stored_periods,
         offerings=offerings,

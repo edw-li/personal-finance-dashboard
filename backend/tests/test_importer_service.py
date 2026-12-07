@@ -6,8 +6,15 @@ from sqlalchemy import func, select
 from app.importer.__main__ import build_parser
 from app.importer.report import SHEET_KEYS
 from app.importer.service import run_import
-from app.models import Account, PortfolioValueHistory, PositionTransaction, Security, TaxInput
-from tests.workbook_builder import build_workbook, default_taxes_rows
+from app.models import (
+    Account,
+    CompEvent,
+    PortfolioValueHistory,
+    PositionTransaction,
+    Security,
+    TaxInput,
+)
+from tests.workbook_builder import build_workbook, default_focal_rows, default_taxes_rows
 
 
 async def _count(db, model) -> int:
@@ -97,6 +104,18 @@ async def test_parse_errors_block_apply_entirely(db):
     # Strict contract: NOTHING is written, not even clean sheets
     assert await _count(db, Account) == 0
     assert await _count(db, Security) == 0
+
+
+async def test_an_unvested_value_too_large_to_store_blocks_the_apply(db):
+    # 20,000,000 RSUs x 50,000 = 10^12 overflows the review's Numeric(14, 2) unvested value: a
+    # parse error that blocks the run, never a database error at flush (a 500).
+    rows = default_focal_rows()
+    rows[2][6], rows[2][7] = 20_000_000.0, 50_000.0
+    report = await run_import(build_workbook(focal=rows), db, dry_run=False)
+    assert report.has_errors and report.applied is False
+    assert any("NUMERIC(12 integer digits)" in e for e in report.sheets["focal_history"].errors)
+    assert await _count(db, CompEvent) == 0
+    assert await _count(db, Account) == 0
 
 
 async def test_missing_sheet_is_error(db):

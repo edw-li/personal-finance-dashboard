@@ -1,6 +1,6 @@
 """One pure module per family, driven by literals (2026-09-03 calendar spec §6 table).
-Date facts: 2026-03-18 / 06-17 / 09-16 / 12-16 are third Wednesdays; Aug 15 2026 is a
-Saturday (payday → Fri 14th); Aug 31 2026 is a Monday."""
+Date facts: 2026-03-18 / 06-17 / 09-16 / 12-16 are third Wednesdays (December's vest day is the
+2nd, 12-09); Aug 15 2026 is a Saturday (payday → Fri 14th); Aug 31 2026 is a Monday."""
 
 from datetime import date
 from decimal import Decimal
@@ -24,10 +24,13 @@ Q3 = Window(date(2026, 8, 1), date(2026, 10, 31))
 
 
 def grant(label="2025 offer", shares=400, cliff="0.25", first_vest=date(2026, 3, 18)):
+    # Every vest column the engine reads — step_pct included, with no getattr fallback in the
+    # engine (2026-12-06 spec §2.2).
     return SimpleNamespace(
         label=label,
         shares=shares,
         cliff_pct=Decimal(cliff),
+        step_pct=Decimal("0.0625"),
         first_vest_date=first_vest,
         vest_quantum=1,
     )
@@ -37,7 +40,7 @@ def grant(label="2025 offer", shares=400, cliff="0.25", first_vest=date(2026, 3,
 
 
 def test_vest_events_are_priced_by_the_quote_and_carry_one_item():
-    [event] = vest_events([grant()], Q3, quote=Decimal("500"))
+    [event] = vest_events([grant()], Q3, quote=Decimal("500"), exceptions={})
     assert (event.event_date, event.type, event.key) == (
         date(2026, 9, 16),
         "rsu_vest",
@@ -57,16 +60,27 @@ def test_vest_events_are_priced_by_the_quote_and_carry_one_item():
 
 
 def test_vest_events_without_a_quote_are_unpriced_and_byte_identical_to_v1_detail():
-    [event] = vest_events([grant()], Q3, quote=None)
+    [event] = vest_events([grant()], Q3, quote=None, exceptions={})
     assert event.amount is None
     assert event.detail == "25 sh — 2025 offer"
     assert event.items[0].amount is None
 
 
 def test_bad_grant_degrades_with_a_warning(caplog):
-    events = vest_events([grant(label="hand-edited", cliff="0.30"), grant()], Q3, quote=None)
+    events = vest_events(
+        [grant(label="hand-edited", cliff="0.30"), grant()], Q3, quote=None, exceptions={}
+    )
     assert [e.label for e in events] == ["RSU vest — 2025 offer"]
     assert any("hand-edited" in record.message for record in caplog.records)
+
+
+def test_vest_events_follow_the_company_s_moved_days_even_when_resolving_themselves():
+    # No `schedules` handed in, so the generator resolves the grant itself — through the map it
+    # is REQUIRED to take, so the Sep 16 grid day moved to the 15th keys the event (and its ICS
+    # UID) on the day the shares really arrive.
+    moved = {date(2026, 9, 16): date(2026, 9, 15)}
+    [event] = vest_events([grant()], Q3, quote=None, exceptions=moved)
+    assert (event.event_date, event.key) == (date(2026, 9, 15), "rsu:vest:2026-09-15")
 
 
 # --- payroll -----------------------------------------------------------------------------

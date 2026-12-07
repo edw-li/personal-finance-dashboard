@@ -38,6 +38,20 @@ SANDBOX_BODIES: dict[tuple[str, str], dict | None] = {
     ("POST", "/api/v1/taxes/years/{year}/inputs/preview"): {
         "values": {"w2_bonuses": "10000", "itemized_salt": "9000"}
     },
+    # The one-step comp review's preview (2026-12-06 comp spec §5): the statement's grants are
+    # converted, checked and scheduled as transient rows beside the stored ones — nothing is
+    # written until Save. Invented figures.
+    ("POST", "/api/v1/comp/reviews/preview"): {
+        "label": "FY31 Focal",
+        "current_base": "150000",
+        "new_base": "160000",
+        "base_effective_date": "2030-12-01",
+        "grant_date": "2030-12-11",
+        "grant_price": "100",
+        "unvested_rsus": "300",
+        "unvested_as_of": "2030-12-20",
+        "grants": [{"label": "FY31 Focal Grant", "shares": 300, "grant_value": "30000"}],
+    },
     ("GET", "/api/v1/projection"): None,
 }
 

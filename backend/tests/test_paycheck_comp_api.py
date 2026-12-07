@@ -1,4 +1,4 @@
-"""Paycheck waterfall + comp events: the two pure calc modules and both routers.
+"""Paycheck waterfall + comp reviews: the paycheck calc module and both routers.
 
 The paycheck golden is the Workbook reference profile (salary 188930, 24 periods, trad
 .13 / roth 0 / after-tax .03 / espp .11, withholding 0.334009167 at 9dp, dental 12.50,
@@ -8,10 +8,8 @@ full-precision internally, because the DISPLAYED lines disagree with the display
 a cent (4486.26 - 236.16 - 865.93 = 3384.17, but the net is 3384.16 — net is the
 authoritative one).
 
-The comp golden is the plan's four-row Focal History table. The stored inputs behind it
-are reconstructed from the pinned outputs (the bases chain: 2024's new base is 2025's
-current base, and 2026's new base is the paycheck profile's salary), so every row is
-column-scale exact: RSU counts Numeric(12,4), prices Numeric(14,4), bases Numeric(12,2).
+The comp half pins the review router (2026-12-06 spec §4) on invented figures; the statement
+math behind its computed columns is pinned on its own in test_comp_calc.py.
 
 Both routers write at column scale before the first insert, so the shared-session
 contract (conftest) hands the endpoint back the very object it built — a wire string
@@ -26,12 +24,13 @@ from sqlalchemy import select
 
 from app.models import CompEvent, PaycheckProfile, Person
 from app.services import clock
-from app.services.comp_calc import metrics
 from app.services.paycheck_calc import breakdown, half_up2
+from tests.exact_undo import undo
 
 PROFILES = "/api/v1/paycheck/profiles"
 BREAKDOWN = "/api/v1/paycheck/breakdown"
 EVENTS = "/api/v1/comp/events"
+GRANTS = "/api/v1/comp/rsu-grants"
 
 D = Decimal
 
@@ -58,20 +57,6 @@ def profile(**overrides) -> PaycheckProfile:
 def cents(profile_row: PaycheckProfile) -> dict[str, Decimal]:
     """The waterfall as the router serializes it: every full-precision line at 2dp."""
     return {name: half_up2(value) for name, value in breakdown(profile_row).items()}
-
-
-def event(**overrides) -> CompEvent:
-    fields = {
-        "focal_year": 2026,
-        "current_base": D("162000.00"),
-        "new_base": D("188930.00"),
-        "unvested_rsus": D("1822.0000"),
-        "unvested_price": D("183.2508"),
-        "refresh_rsus": D("610.0524"),
-        "grant_price": D("129.5651"),
-    }
-    fields.update(overrides)
-    return CompEvent(**fields)
 
 
 # --- paycheck_calc (pure) ---
@@ -186,207 +171,6 @@ def test_waterfall_keys_are_the_breakdown_keys_in_sheet_order():
     assert set(WATERFALL_KEYS) | {"monthly_net"} == set(lines)
     assert PAYROLL_SAVING_KEYS == ("trad_401k", "roth_401k", "after_tax_401k", "espp", "hsa")
     assert sum(lines[key] for key in PAYROLL_SAVING_KEYS) == D("850")  # 500 + 0 + 0 + 250 + 100
-
-
-# --- comp_calc (pure) ---
-
-
-@pytest.mark.parametrize(
-    ("row", "expected"),
-    [
-        (
-            event(
-                focal_year=2024,
-                current_base=D("145000.00"),
-                new_base=D("151000.00"),
-                unvested_rsus=D("2500.0000"),
-                unvested_price=D("89.6600"),
-                refresh_rsus=D("400.0000"),
-                grant_price=D("89.8200"),
-            ),
-            {
-                "base_delta": D("6000.00"),
-                "base_delta_pct": D("0.041379"),
-                "unvested_equity": D("224150.00"),
-                "equity_delta": D("35928.00"),
-                "equity_delta_pct": D("0.160286"),
-                "tc_before": D("369150.00"),
-                "tc_after": D("411078.00"),
-            },
-        ),
-        (
-            event(
-                focal_year=2025,
-                current_base=D("151000.00"),
-                new_base=D("162000.00"),
-                unvested_rsus=D("2152.0000"),
-                unvested_price=D("129.5651"),
-                refresh_rsus=D("502.0965"),
-                grant_price=D("129.5651"),
-            ),
-            {
-                "base_delta": D("11000.00"),
-                "base_delta_pct": D("0.072848"),
-                "unvested_equity": D("278824.10"),
-                "equity_delta": D("65054.18"),
-                "equity_delta_pct": D("0.233316"),
-                "tc_before": D("429824.10"),
-                "tc_after": D("505878.28"),
-            },
-        ),
-        (
-            event(),  # 2026
-            {
-                "base_delta": D("26930.00"),
-                "base_delta_pct": D("0.166235"),
-                "unvested_equity": D("333882.96"),
-                "equity_delta": D("79041.50"),
-                # D4: the sheet's 2026 row drifted; delta/unvested_equity is canonical.
-                "equity_delta_pct": D("0.236734"),
-                "tc_before": D("495882.96"),
-                "tc_after": D("601854.46"),
-            },
-        ),
-        (
-            # The open year: a current base and nothing else. Every delta is null and TC
-            # collapses to the base on both sides.
-            event(
-                focal_year=2027,
-                current_base=D("188930.00"),
-                new_base=None,
-                unvested_rsus=None,
-                unvested_price=None,
-                refresh_rsus=None,
-                grant_price=None,
-            ),
-            {
-                "base_delta": None,
-                "base_delta_pct": None,
-                "unvested_equity": None,
-                "equity_delta": None,
-                "equity_delta_pct": None,
-                "tc_before": D("188930.00"),
-                "tc_after": D("188930.00"),
-            },
-        ),
-    ],
-    ids=["2024", "2025", "2026", "2027"],
-)
-def test_comp_metrics_pinned_rows(row, expected):
-    assert metrics(row) == expected
-
-
-def test_comp_metrics_null_cascade_on_half_filled_pairs():
-    # Each product needs BOTH of its operands; a half-filled pair is null, not zero.
-    half_equity = metrics(event(unvested_price=None))
-    assert half_equity["unvested_equity"] is None
-    assert half_equity["equity_delta_pct"] is None  # its denominator went with it
-    assert half_equity["tc_before"] == D("162000.00")  # the missing side reads as 0
-    assert half_equity["tc_after"] == D("267971.50")  # new base + equity delta
-
-    half_refresh = metrics(event(refresh_rsus=None))
-    assert half_refresh["equity_delta"] is None
-    assert half_refresh["equity_delta_pct"] is None
-    assert half_refresh["tc_after"] == D("522812.96")
-
-
-def test_comp_metrics_never_divides_by_a_stored_zero():
-    # A GET must not 500 on stored data the writer would reject today.
-    zero_base = metrics(event(current_base=D("0.00")))
-    assert zero_base["base_delta"] == D("188930.00")
-    assert zero_base["base_delta_pct"] is None
-
-    zero_equity = metrics(event(unvested_rsus=D("0.0000")))
-    assert zero_equity["unvested_equity"] == D("0.00")
-    assert zero_equity["equity_delta"] == D("79041.50")
-    assert zero_equity["equity_delta_pct"] is None
-
-
-def test_comp_metrics_degrade_an_unrepresentable_ratio_to_null():
-    # Every column below is individually storable (the writer bounds each family on its
-    # own), but the ratio is ~1e26 — more digits than `quantize` can hold, i.e. an
-    # InvalidOperation 500 on a plain GET without the guard.
-    absurd = metrics(
-        event(
-            unvested_rsus=D("0.0001"),
-            unvested_price=D("0.0001"),
-            refresh_rsus=D("99999999.0000"),
-            grant_price=D("9999999999.0000"),
-        )
-    )
-    assert absurd["equity_delta"] == D("999999989900000001.00")
-    assert absurd["equity_delta_pct"] is None
-    assert absurd["tc_after"] == D("999999989900188931.00")
-
-
-def test_comp_metrics_collapse_a_negative_zero_product():
-    # unvested_rsus is a signed Numeric(12,4) and the price a Numeric(14,4), so a
-    # hand-written -0.0001 x 0.0001 is perfectly storable — and its -1E-8 product quantizes
-    # to Decimal("-0.00") without half_up2's `+ ZERO`. Only `is_signed()` can see that:
-    # Decimal("-0.00") == Decimal("0.00") is True.
-    tiny = metrics(event(unvested_rsus=D("-0.0001"), unvested_price=D("0.0001")))
-    assert tiny["unvested_equity"] == D("0.00")
-    assert not tiny["unvested_equity"].is_signed()
-
-    # The TC lines carry that same product, so they need the same collapse — visible only
-    # when there is no base to swamp it.
-    flat = metrics(
-        event(
-            current_base=D("0.00"),
-            new_base=None,
-            refresh_rsus=None,
-            grant_price=None,
-            unvested_rsus=D("-0.0001"),
-            unvested_price=D("0.0001"),
-        )
-    )
-    assert flat["tc_before"] == flat["tc_after"] == D("0.00")
-    assert not flat["tc_before"].is_signed()
-    assert not flat["tc_after"].is_signed()
-
-
-def test_comp_metrics_pin_both_sides_of_the_ratio_fence():
-    # The fence measures the FULL-PRECISION denominator, not the displayed one: unvested
-    # equity renders as "0.00" here while the ratio still divides by the real 1E-8, so the
-    # zero-guard never fires and PCT_MAX_ABS is the only thing standing between this GET
-    # and an InvalidOperation. The comparison is `>=`, so exactly 1e12 is OUT.
-    at_fence = metrics(
-        event(
-            unvested_rsus=D("0.0001"),
-            unvested_price=D("0.0001"),  # denominator 1E-8
-            refresh_rsus=D("100.0000"),
-            grant_price=D("100.0000"),  # numerator 10000 -> ratio exactly 1e12
-        )
-    )
-    assert at_fence["unvested_equity"] == D("0.00")  # ... and yet not a zero denominator
-    assert at_fence["equity_delta_pct"] is None
-
-    # One step under, at the columns' own 4dp scale: 9999.99999999 / 1E-8 = 999999999999,
-    # the largest ratio these column scales can put beneath the fence.
-    under_fence = metrics(
-        event(
-            unvested_rsus=D("0.0001"),
-            unvested_price=D("0.0001"),
-            refresh_rsus=D("99999999.9999"),
-            grant_price=D("0.0001"),
-        )
-    )
-    assert str(under_fence["equity_delta_pct"]) == "999999999999.000000"
-
-
-def test_comp_metrics_land_on_the_wire_scales():
-    # Decimal equality ignores scale (6000.00 == 6000.0000), so the pinned table above
-    # cannot catch an unquantized output — these string pins can.
-    computed = metrics(event())
-    assert str(computed["unvested_equity"]) == "333882.96"  # 1822 x 183.2508 = ...9576
-    assert str(computed["equity_delta"]) == "79041.50"
-    assert str(computed["equity_delta_pct"]) == "0.236734"
-    assert str(computed["tc_after"]) == "601854.46"
-    # A one-cent pay CUT is a reachable column-scale input whose pct rounds to a signed
-    # zero: -0.01 / 162000 = -6.2e-8, i.e. Decimal("-0.000000") without the `+ ZERO`.
-    shrunk = metrics(event(new_base=D("161999.99")))
-    assert str(shrunk["base_delta"]) == "-0.01"
-    assert str(shrunk["base_delta_pct"]) == "0.000000"
 
 
 # --- paycheck API ---
@@ -966,18 +750,28 @@ async def test_a_partner_timeline_is_independent_end_to_end(auth_client, db, me)
     assert await db.get(PaycheckProfile, mine_old["id"]) is not None
 
 
-# --- comp API ---
+# --- comp API: comp reviews (2026-12-06 spec §4) ---
+#
+# Invented figures throughout (the repository is public). The pinned review is a standard focal
+# statement: 104,000 -> 111,111.11, a stated 51,234.56 unvested that ALREADY includes the new
+# grant, and an 80-RSU refresh at a 243.17 conversion price.
 
 
 def event_payload(**overrides) -> dict:
     body = {
-        "focal_year": 2026,
-        "current_base": "162000",
-        "new_base": "188930",
-        "unvested_rsus": "1822",
-        "unvested_price": "183.2508",
-        "refresh_rsus": "610.0524",
-        "grant_price": "129.5651",
+        "label": "FY31 Focal",
+        "level": "Engineer III",
+        "focal_year": 2030,
+        "base_effective_date": "2030-03-16",
+        "grant_date": "2030-03-11",
+        "current_base": "104000",
+        "new_base": "111111.11",
+        "unvested_rsus": "130",
+        "unvested_value": "51234.56",
+        "unvested_as_of": "2030-03-27",
+        "refresh_rsus": "80",
+        "grant_price": "243.17",
+        "stated_annual_pay": "130565",
     }
     body.update(overrides)
     return body
@@ -989,54 +783,154 @@ async def create_event(auth_client, **overrides) -> dict:
     return resp.json()
 
 
+def grant_payload(**overrides) -> dict:
+    """The review's focal grant: 80 RSUs on the 4-year quarterly schedule, with a stated target
+    value of 19,400 — deliberately NOT 80 x 243.17, so a metric that reads it is visibly
+    reading the link."""
+    body = {
+        "kind": "refresh",
+        "label": "FY31 grant",
+        "focal_year": 2030,
+        "shares": 80,
+        "grant_price": "243.17",
+        "first_vest_date": "2030-06-19",  # 3rd Wednesday of June 2030
+        "cliff_pct": "0.0625",
+        "grant_date": "2030-03-11",
+        "grant_value": "19400",
+    }
+    body.update(overrides)
+    return body
+
+
 async def test_comp_events_carry_stored_and_computed_columns(auth_client):
-    await create_event(auth_client)  # 2026, inserted first
+    created = await create_event(auth_client)
+    body = (await auth_client.get(EVENTS)).json()
+    assert body == [created]  # the create's echo IS the next GET's row
+
+    row = body[0]
+    # Stored, at column scale.
+    assert (row["label"], row["cycle"], row["level"], row["focal_year"]) == (
+        "FY31 Focal",
+        "standard",
+        "Engineer III",
+        2030,
+    )
+    assert (row["base_effective_date"], row["grant_date"], row["unvested_as_of"]) == (
+        "2030-03-16",
+        "2030-03-11",
+        "2030-03-27",
+    )
+    assert row["current_base"] == "104000.00"  # Numeric(12,2)
+    assert row["new_base"] == "111111.11"
+    assert row["unvested_rsus"] == "130.0000"  # Numeric(12,4)
+    assert row["unvested_value"] == "51234.56"  # Numeric(14,2)
+    assert row["refresh_rsus"] == "80.0000"
+    assert row["grant_price"] == "243.1700"  # Numeric(14,4)
+    assert row["split_factor"] == 1
+    assert row["stated_annual_pay"] == "130565.00"
+    assert row["notes"] is None
+    # Computed. No grant links to the review yet, so its own 80 x 243.17 = 19,453.60 pair stands
+    # in for the focal grant (the legacy fallback).
+    assert row["base_delta"] == "7111.11"
+    assert row["base_delta_pct"] == "0.068376"  # 7111.11 / 104000
+    assert row["unvested_equity"] == "51234.56"  # as stated: it already holds the new grant
+    assert row["equity_delta"] == "19453.60"
+    assert row["unvested_before"] == "31780.96"  # 51234.56 - 19453.60
+    assert row["equity_delta_pct"] == "0.612115"  # 19453.60 / 31780.96
+    assert row["annual_pay"] == "130564.71"  # 111111.11 + 19453.60
+    assert row["annual_pay_status"] == "match"  # 0.29 off the stated 130,565: inside a dollar
+    assert row["tc_before"] == "135780.96"  # 104000 + 31780.96
+    assert row["tc_after"] == "162345.67"  # 111111.11 + 51234.56: the grant counted once
+    assert (row["grant_ids"], row["rsu_checks"]) == ([], [])
+    # Nothing on the dashboard yet against the statement's 130 unvested.
+    assert row["unvested_check"] == {
+        "as_of": "2030-03-27",
+        "stated_shares": 130,
+        "dashboard_shares": 0,
+        "difference": -130,
+        "status": "differs",
+        "by_grant": [],
+        "undated_grants": [],
+    }
+
+
+async def test_reviews_order_by_effective_date_and_a_focal_year_may_repeat(auth_client):
+    # Inserted out of order. Three reviews share 2030 (an accelerated and an off-cycle review
+    # beside the standard focal), and a review with no effective date sorts at Jan 1 of its year.
     await create_event(
         auth_client,
-        focal_year=2025,
-        current_base="151000",
-        new_base="162000",
-        unvested_rsus="2152",
-        unvested_price="129.5651",
-        refresh_rsus="502.0965",
-        grant_price="129.5651",
+        label="FY31 Accelerated",
+        cycle="accelerated",
+        base_effective_date="2030-09-14",
+        current_base="111111.11",
+        new_base="118000",
     )
+    await create_event(auth_client)
+    await create_event(
+        auth_client, label="FY31 Off-cycle", cycle="off_cycle", base_effective_date=None
+    )
+    await create_event(auth_client, label="FY30 Focal", focal_year=2029, base_effective_date=None)
 
     body = (await auth_client.get(EVENTS)).json()
-    assert [row["focal_year"] for row in body] == [2025, 2026]  # ascending
-
-    row = body[1]
-    assert row["current_base"] == "162000.00"  # Numeric(12,2)
-    assert row["new_base"] == "188930.00"
-    assert row["unvested_rsus"] == "1822.0000"  # Numeric(12,4)
-    assert row["unvested_price"] == "183.2508"  # Numeric(14,4)
-    assert row["refresh_rsus"] == "610.0524"
-    assert row["grant_price"] == "129.5651"
-    assert row["notes"] is None
-    assert row["base_delta"] == "26930.00"
-    assert row["base_delta_pct"] == "0.166235"
-    assert row["unvested_equity"] == "333882.96"
-    assert row["equity_delta"] == "79041.50"
-    assert row["equity_delta_pct"] == "0.236734"
-    assert row["tc_before"] == "495882.96"
-    assert row["tc_after"] == "601854.46"
+    assert [(row["label"], row["focal_year"], row["cycle"]) for row in body] == [
+        ("FY30 Focal", 2029, "standard"),
+        ("FY31 Off-cycle", 2030, "off_cycle"),
+        ("FY31 Focal", 2030, "standard"),
+        ("FY31 Accelerated", 2030, "accelerated"),
+    ]
 
 
-async def test_comp_event_with_only_a_current_base_computes_nulls(auth_client):
-    body = event_payload(focal_year=2027, current_base="188930")
-    for key in ("new_base", "unvested_rsus", "unvested_price", "refresh_rsus", "grant_price"):
-        del body[key]
-    resp = await auth_client.post(EVENTS, json=body)
+async def test_a_review_with_only_a_current_base_computes_nulls(auth_client):
+    resp = await auth_client.post(EVENTS, json={"focal_year": 2031, "current_base": "111111.11"})
     assert resp.status_code == 201, resp.text
     created = resp.json()
-    assert created["new_base"] is None
-    assert created["base_delta"] is None
-    assert created["base_delta_pct"] is None
-    assert created["unvested_equity"] is None
-    assert created["equity_delta"] is None
-    assert created["equity_delta_pct"] is None
-    assert created["tc_before"] == "188930.00"
-    assert created["tc_after"] == "188930.00"
+    # The defaults: a label from the year, the standard cycle, no split.
+    assert (created["label"], created["cycle"], created["split_factor"]) == (
+        "2031 focal",
+        "standard",
+        1,
+    )
+    for key in (
+        "level",
+        "new_base",
+        "unvested_rsus",
+        "unvested_value",
+        "refresh_rsus",
+        "grant_price",
+        "stated_annual_pay",
+        "base_delta",
+        "base_delta_pct",
+        "unvested_equity",
+        "unvested_before",
+        "equity_delta",
+        "equity_delta_pct",
+        "annual_pay_status",
+        "unvested_check",
+    ):
+        assert created[key] is None, key
+    # The open year reads base -> base.
+    assert (created["annual_pay"], created["tc_before"], created["tc_after"]) == (
+        "111111.11",
+        "111111.11",
+        "111111.11",
+    )
+
+
+async def test_a_review_takes_its_year_from_the_effective_date_when_none_is_given(auth_client):
+    created = await create_event(
+        auth_client, label=None, focal_year=None, base_effective_date="2032-03-15"
+    )
+    assert (created["focal_year"], created["label"]) == (2032, "2032 focal")
+
+
+async def test_a_review_trims_its_label_and_level_before_the_width_fence(auth_client):
+    created = await create_event(auth_client, label="   " + "x" * 60, level="  Engineer IV  ")
+    assert (created["label"], created["level"]) == ("x" * 60, "Engineer IV")
+    blank_level = await create_event(auth_client, label="Blank level", level="   ")
+    assert blank_level["level"] is None
+    for overrides in ({"label": "x" * 61}, {"level": "x" * 61}):
+        resp = await auth_client.post(EVENTS, json=event_payload(**overrides))
+        assert resp.status_code == 422, resp.text
 
 
 async def test_comp_events_crud_roundtrip(auth_client, db):
@@ -1044,11 +938,11 @@ async def test_comp_events_crud_roundtrip(auth_client, db):
     created = await create_event(auth_client)
 
     patched = await auth_client.patch(
-        f"{EVENTS}/{created['id']}", json={"new_base": "200000", "notes": "promo"}
+        f"{EVENTS}/{created['id']}", json={"new_base": "120000", "notes": "promo"}
     )
     assert patched.status_code == 200, patched.text
-    assert patched.json()["new_base"] == "200000.00"
-    assert patched.json()["base_delta"] == "38000.00"  # recomputed, not stored
+    assert patched.json()["new_base"] == "120000.00"
+    assert patched.json()["base_delta"] == "16000.00"  # recomputed, not stored
     assert patched.json()["notes"] == "promo"
 
     assert (await auth_client.delete(f"{EVENTS}/{created['id']}")).status_code == 204
@@ -1061,49 +955,95 @@ async def test_patch_comp_event_clears_a_nullable_column_with_an_explicit_null(a
     # so an explicit null means "clear it", not "no change".
     created = await create_event(auth_client)
     cleared = await auth_client.patch(
-        f"{EVENTS}/{created['id']}", json={"new_base": None, "refresh_rsus": None}
+        f"{EVENTS}/{created['id']}", json={"new_base": None, "refresh_rsus": None, "level": None}
     )
     assert cleared.status_code == 200, cleared.text
-    assert cleared.json()["new_base"] is None
-    assert cleared.json()["base_delta"] is None
-    assert cleared.json()["refresh_rsus"] is None
-    assert cleared.json()["equity_delta"] is None
-    assert cleared.json()["equity_delta_pct"] is None
-    assert cleared.json()["tc_after"] == "495882.96"  # falls back to the current base
+    body = cleared.json()
+    assert (body["new_base"], body["refresh_rsus"], body["level"]) == (None, None, None)
+    assert (body["base_delta"], body["equity_delta"], body["equity_delta_pct"]) == (
+        None,
+        None,
+        None,
+    )
+    # No new equity known: the whole stated unvested was already on the table, and the base
+    # stayed where it was.
+    assert body["unvested_before"] == "51234.56"
+    assert (body["tc_before"], body["tc_after"]) == ("155234.56", "155234.56")
+    assert (body["annual_pay"], body["annual_pay_status"]) == ("104000.00", "differs")
 
     # ... while the NOT NULL columns keep the house no-op reading.
     kept = await auth_client.patch(
-        f"{EVENTS}/{created['id']}", json={"current_base": None, "focal_year": None}
+        f"{EVENTS}/{created['id']}",
+        json={
+            "label": None,
+            "cycle": None,
+            "focal_year": None,
+            "current_base": None,
+            "split_factor": None,
+        },
     )
     assert kept.status_code == 200, kept.text
-    assert kept.json()["current_base"] == "162000.00"
-    assert kept.json()["focal_year"] == 2026
+    body = kept.json()
+    assert (body["label"], body["cycle"], body["focal_year"]) == ("FY31 Focal", "standard", 2030)
+    assert (body["current_base"], body["split_factor"]) == ("104000.00", 1)
 
 
-async def test_create_comp_event_rejects_a_duplicate_focal_year(auth_client):
+async def test_a_duplicate_review_label_is_a_409_and_a_patch_keeps_its_own(auth_client):
     await create_event(auth_client)
     clash = await auth_client.post(EVENTS, json=event_payload(current_base="1"))
     assert clash.status_code == 409
-    assert "2026" in clash.json()["detail"]
+    assert clash.json()["detail"] == "a comp review named 'FY31 Focal' already exists"
+    # The TRIMMED label is the key: padding does not make a second review.
+    padded = await auth_client.post(EVENTS, json=event_payload(label="  FY31 Focal  "))
+    assert padded.status_code == 409
+
+    other = await create_event(auth_client, label="FY31 Accelerated", cycle="accelerated")
+    taken = await auth_client.patch(f"{EVENTS}/{other['id']}", json={"label": "FY31 Focal"})
+    assert taken.status_code == 409
+    kept = await auth_client.patch(f"{EVENTS}/{other['id']}", json={"label": " FY31 Accelerated "})
+    assert kept.status_code == 200, kept.text  # its own label is not a conflict
+    assert kept.json()["label"] == "FY31 Accelerated"
 
 
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
+        ({"label": "   "}, "label must not be blank"),
+        ({"cycle": "annual"}, "cycle must be 'standard', 'accelerated' or 'off_cycle'"),
+        (
+            {"focal_year": None, "base_effective_date": None},
+            "focal_year or base_effective_date is required",
+        ),
         ({"focal_year": 1989}, "focal_year must be between 1990 and 2100"),
         ({"focal_year": 2101}, "focal_year must be between 1990 and 2100"),
+        # A year taken from the effective date meets the same fence ...
+        (
+            {"focal_year": None, "base_effective_date": "1989-12-31"},
+            "focal_year must be between 1990 and 2100",
+        ),
+        # ... after the century fence, which names the date itself.
+        (
+            {"base_effective_date": "1899-12-31"},
+            "base_effective_date: date must be between 1900-01-01 and 2100-12-31",
+        ),
+        ({"grant_date": "2101-01-01"}, "grant_date: date must be between"),
+        ({"unvested_as_of": "1899-12-31"}, "unvested_as_of: date must be between"),
+        ({"split_factor": 0}, "split_factor must be between 1 and 1000"),
+        ({"split_factor": 1001}, "split_factor must be between 1 and 1000"),
         ({"current_base": "0"}, "current_base must be positive"),
         ({"current_base": "-1"}, "current_base must be positive"),
         ({"new_base": "0"}, "new_base must be positive"),
         ({"new_base": "-5"}, "new_base must be positive"),
         ({"unvested_rsus": "-1"}, "unvested_rsus must be >= 0"),
         ({"refresh_rsus": "-0.00001"}, "refresh_rsus must be >= 0"),  # -0.0000 at 4dp
-        ({"unvested_price": "-1"}, "unvested_price must be >= 0"),
         ({"grant_price": "-0.00001"}, "grant_price must be >= 0"),
+        ({"unvested_value": "-1"}, "unvested_value must be >= 0"),
+        ({"stated_annual_pay": "-0.001"}, "stated_annual_pay must be >= 0"),  # -0.00 at 2dp
         ({"current_base": "10000000000"}, "current_base: |value| must be below 10^10"),
-        # Numeric(12,4) keeps 8 integer digits; Numeric(14,4) keeps 10.
+        # Numeric(12,4) keeps 8 integer digits, Numeric(14,4) 10, Numeric(14,2) 12.
         ({"unvested_rsus": "100000000"}, "unvested_rsus: |value| must be below 10^8"),
         ({"grant_price": "10000000000"}, "grant_price: |value| must be below 10^10"),
+        ({"unvested_value": "1000000000000"}, "unvested_value: |value| must be below 10^12"),
     ],
 )
 async def test_create_comp_event_validation_rules(auth_client, overrides, message):
@@ -1114,15 +1054,112 @@ async def test_create_comp_event_validation_rules(auth_client, overrides, messag
 
 async def test_patch_comp_event_validates_the_merged_row(auth_client):
     created = await create_event(auth_client)
-    resp = await auth_client.patch(f"{EVENTS}/{created['id']}", json={"new_base": "-1"})
-    assert resp.status_code == 422
-    assert "new_base must be positive" in resp.json()["detail"]
+    for body, message in (
+        ({"new_base": "-1"}, "new_base must be positive"),
+        ({"cycle": "weekly"}, "cycle must be 'standard', 'accelerated' or 'off_cycle'"),
+        ({"split_factor": 0}, "split_factor must be between 1 and 1000"),
+        ({"label": " "}, "label must not be blank"),
+    ):
+        resp = await auth_client.patch(f"{EVENTS}/{created['id']}", json=body)
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"] == message
+    # Clearing the effective date keeps the stored focal year: a NOT NULL column never
+    # re-derives.
+    cleared = await auth_client.patch(
+        f"{EVENTS}/{created['id']}", json={"base_effective_date": None}
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert (cleared.json()["base_effective_date"], cleared.json()["focal_year"]) == (None, 2030)
 
-    other = await create_event(auth_client, focal_year=2025, current_base="151000")
-    clash = await auth_client.patch(f"{EVENTS}/{other['id']}", json={"focal_year": 2026})
-    assert clash.status_code == 409
-    kept = await auth_client.patch(f"{EVENTS}/{other['id']}", json={"focal_year": 2025})
-    assert kept.status_code == 200, kept.text  # its own year is not a conflict
+
+async def test_a_review_reads_its_linked_grants_and_checks_them_against_the_statement(
+    auth_client,
+):
+    review = await create_event(auth_client, unvested_rsus="160")
+    older = await auth_client.post(
+        GRANTS,
+        json=grant_payload(
+            label="FY29 grant",
+            focal_year=2028,
+            shares=160,
+            grant_price="200",
+            first_vest_date="2028-06-21",
+            grant_date="2028-03-08",
+            grant_value=None,
+        ),
+    )
+    linked = await auth_client.post(GRANTS, json=grant_payload(comp_event_id=review["id"]))
+    assert (older.status_code, linked.status_code) == (201, 201), (older.text, linked.text)
+    older_id, linked_id = older.json()["id"], linked.json()["id"]
+
+    [row] = (await auth_client.get(EVENTS)).json()
+    assert row["grant_ids"] == [linked_id]
+    # The LINKED grant's stated 19,400 is the new equity now, not the review's own 80 x 243.17.
+    assert row["equity_delta"] == "19400.00"
+    assert row["unvested_before"] == "31834.56"  # 51234.56 - 19400
+    assert row["equity_delta_pct"] == "0.609401"
+    assert (row["annual_pay"], row["annual_pay_status"]) == ("130511.11", "differs")  # 53.89 short
+    assert (row["tc_before"], row["tc_after"]) == ("135834.56", "162345.67")
+    # ceil(19400 / 243.17) = ceil(79.78) = 80 RSUs: what the grant holds.
+    assert row["rsu_checks"] == [
+        {
+            "grant_id": linked_id,
+            "label": "FY31 grant",
+            "expected_shares": 80,
+            "shares": 80,
+            "status": "match",
+        }
+    ]
+    # EVERY grant counts toward the statement's unvested total, linked or not. The FY29 grant has
+    # vested 8 of its 16 quarters by Mar 27 2030 (Jun 2028 ... Mar 2030): 80 left, + the new 80.
+    assert row["unvested_check"] == {
+        "as_of": "2030-03-27",
+        "stated_shares": 160,
+        "dashboard_shares": 160,
+        "difference": 0,
+        "status": "match",
+        "by_grant": [
+            {"grant_id": older_id, "label": "FY29 grant", "unvested_shares": 80},
+            {"grant_id": linked_id, "label": "FY31 grant", "unvested_shares": 80},
+        ],
+        "undated_grants": [],
+    }
+
+    # A grant with no grant date cannot be placed either side of the as-of day.
+    undated = await auth_client.post(
+        GRANTS, json=grant_payload(label="Undated grant", grant_date=None, grant_value=None)
+    )
+    assert undated.status_code == 201, undated.text
+    [row] = (await auth_client.get(EVENTS)).json()
+    assert (row["unvested_check"]["status"], row["unvested_check"]["undated_grants"]) == (
+        "incomplete",
+        ["Undated grant"],
+    )
+
+
+async def test_deleting_a_review_keeps_its_grants_and_undo_relinks_them(auth_client):
+    review = await create_event(auth_client)
+    grant = await auth_client.post(GRANTS, json=grant_payload(comp_event_id=review["id"]))
+    assert grant.status_code == 201, grant.text
+    grant_id = grant.json()["id"]
+
+    deleted = await auth_client.delete(f"{EVENTS}/{review['id']}")
+    assert deleted.status_code == 204
+    assert "x-change-batch" in deleted.headers
+    assert (await auth_client.get(EVENTS)).json() == []
+    [kept] = (await auth_client.get(GRANTS)).json()
+    assert (kept["id"], kept["comp_event_id"]) == (grant_id, None)  # kept, unlinked
+
+    undone = await undo(auth_client, deleted)
+    assert undone.status_code == 200, undone.text
+    [back] = (await auth_client.get(EVENTS)).json()
+    assert (back["id"], back["label"], back["grant_ids"]) == (
+        review["id"],
+        "FY31 Focal",
+        [grant_id],
+    )
+    [relinked] = (await auth_client.get(GRANTS)).json()
+    assert relinked["comp_event_id"] == review["id"]
 
 
 async def test_patch_comp_event_404_and_delete_404(auth_client):

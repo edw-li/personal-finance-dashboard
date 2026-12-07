@@ -909,27 +909,65 @@ async def apply_espp(db: AsyncSession, parsed: ParsedEspp, report: SheetReport) 
             )
 
 
+# The Focal History columns a kept review can differ in, as the sheet names them.
+FOCAL_LABELS = {
+    "current_base": "Current base",
+    "new_base": "New base",
+    "unvested_rsus": "Unvested RSUs",
+    "unvested_value": "Unvested value",
+    "refresh_rsus": "Refresh RSUs",
+    "grant_price": "Grant price",
+}
+
+
+def _free_label(wanted: str, taken: set[str]) -> str:
+    """`wanted`, or the first of "wanted (2)", "wanted (3)", … no review is named yet: the label
+    is the review's unique natural key."""
+    label, n = wanted, 2
+    while label in taken:
+        label, n = f"{wanted} ({n})", n + 1
+    return label
+
+
 async def apply_focal_history(
     db: AsyncSession, parsed: ParsedFocalHistory, report: SheetReport
 ) -> None:
+    """CREATE-ONLY (2026-12-06 spec §7): the dashboard's reviews hold more than the sheet can
+    say — names, dates, stated totals, linked grants — so a sheet row whose year already has a
+    review is skipped and its differences reported, never written over. A year without one is
+    created as "<year> focal", its stated unvested value the sheet's count x price."""
     counts = report.counts("comp_events")
-    existing = {e.focal_year: e for e in (await db.execute(select(CompEvent))).scalars()}
+    existing = list((await db.execute(select(CompEvent).order_by(CompEvent.id))).scalars())
+    # A year may hold more than one review (an accelerated focal beside the standard one): the
+    # earliest recorded stands for the year.
+    by_year: dict[int, CompEvent] = {}
+    for review in existing:
+        by_year.setdefault(review.focal_year, review)
+    labels = {review.label for review in existing}
     for event in parsed.events:
         fields = {
             "current_base": event.current_base,
             "new_base": event.new_base,
             "unvested_rsus": event.unvested_rsus,
-            "unvested_price": event.unvested_price,
+            "unvested_value": event.unvested_value,  # bounds-checked by parse_focal_history
             "refresh_rsus": event.refresh_rsus,
             "grant_price": event.grant_price,
         }
-        row = existing.get(event.focal_year)
+        row = by_year.get(event.focal_year)
         if row is None:
-            db.add(CompEvent(focal_year=event.focal_year, **fields))
+            label = _free_label(f"{event.focal_year} focal", labels)
+            labels.add(label)
+            db.add(CompEvent(focal_year=event.focal_year, label=label, **fields))
             counts.creates += 1
             report.add_sample(f"comp_events[{event.focal_year}]: created")
-        else:
-            _diff_update(row, fields, counts, report, f"comp_events[{event.focal_year}]")
+            continue
+        counts.skips += 1
+        differs = [FOCAL_LABELS[name] for name, new in fields.items() if getattr(row, name) != new]
+        if differs:
+            report.warnings.append(
+                f"Focal History: kept the dashboard's {event.focal_year} review ({row.label}); "
+                f"the sheet differs in {', '.join(differs)}"
+            )
 
 
 async def apply_paycheck(
@@ -941,8 +979,34 @@ async def apply_paycheck(
     counts = report.counts("paycheck_profiles")
     if parsed.profile is None:
         return
-    # The sheet has no effective date. Deterministic rule: Jan 1 of the latest focal year
-    # with a New Base (comp changes drive paycheck changes). Edit in the UI once Plan 5 lands.
+    primary = primary_person(await load_people(db))
+    if primary is None:
+        # paycheck_profiles.person_id is NOT NULL: with no roster there is nobody to own
+        # the row. Named, never silent — and unreachable on a migrated database, where
+        # f3a91c7e2b45 seeds the primary member.
+        report.warnings.append(
+            "Paycheck Modeler: the household has no primary person — profile not imported"
+        )
+        return
+    # CREATE-ONLY (2026-12-06 spec §7): the sheet has no effective date, so it cannot say WHEN
+    # its figures took effect — a person with any profile keeps them all, and a raise is a new
+    # profile dated in the UI. Only the primary person's timeline is ever read (apply_taxes'
+    # person clause, spec §4.1): a partner's profile — even on the derived date — is
+    # invisible here, import-immune, pinned by test.
+    has_profiles = (
+        await db.execute(
+            select(PaycheckProfile.id).where(PaycheckProfile.person_id == primary.id).limit(1)
+        )
+    ).first() is not None
+    if has_profiles:
+        counts.skips += 1
+        report.warnings.append(
+            "Paycheck Modeler: kept your paycheck profiles — the sheet has no effective date; "
+            "add a new profile dated when a raise took effect"
+        )
+        return
+    # The first profile's date. Deterministic rule: Jan 1 of the latest focal year with a New
+    # Base (comp changes drive paycheck changes).
     dated_years = [e.focal_year for e in focal.events if e.new_base is not None]
     if not dated_years:
         report.warnings.append(
@@ -971,32 +1035,8 @@ async def apply_paycheck(
         "withholding_pct": parsed.profile.withholding_pct,
         "dental_vision_per_check": parsed.profile.dental_vision_per_check,
         "hsa_per_check": parsed.profile.hsa_per_check,
-        # pay_periods_per_year stays at its default (24) on create, user-owned on update
+        # pay_periods_per_year stays at its default (24); every later change is the UI's
     }
-    primary = primary_person(await load_people(db))
-    if primary is None:
-        # paycheck_profiles.person_id is NOT NULL: with no roster there is nobody to own
-        # the row. Named, never silent — and unreachable on a migrated database, where
-        # f3a91c7e2b45 seeds the primary member.
-        report.warnings.append(
-            "Paycheck Modeler: the household has no primary person — profile not imported"
-        )
-        return
-    # The sheet may only ever read or WRITE the primary person's timeline (apply_taxes'
-    # person clause, spec §4.1). A partner's profile — even on this very date — is
-    # invisible here: import-immune, pinned by test.
-    existing = {
-        p.effective_date: p
-        for p in (
-            await db.execute(select(PaycheckProfile).where(PaycheckProfile.person_id == primary.id))
-        ).scalars()
-    }
-    row = existing.get(effective_date)
-    if row is None:
-        db.add(PaycheckProfile(person_id=primary.id, effective_date=effective_date, **fields))
-        counts.creates += 1
-        report.add_sample(f"paycheck_profiles[{effective_date.isoformat()}]: created")
-    else:
-        _diff_update(
-            row, fields, counts, report, f"paycheck_profiles[{effective_date.isoformat()}]"
-        )
+    db.add(PaycheckProfile(person_id=primary.id, effective_date=effective_date, **fields))
+    counts.creates += 1
+    report.add_sample(f"paycheck_profiles[{effective_date.isoformat()}]: created")

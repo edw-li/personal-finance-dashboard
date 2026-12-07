@@ -32,6 +32,7 @@ from app.models import (
     TaxBracket,
     TaxInput,
     TaxYear,
+    VestDateException,
 )
 from app.seed import seed_tax_definitions
 from app.services import assistant_context, read_cache
@@ -134,6 +135,10 @@ MUTATIONS = {
     ),
     "rsu_grants": lambda db: _run(
         db, update(RsuGrant).where(RsuGrant.label == "FY26 refresh").values(label="Renamed")
+    ),
+    # The company moved a grid day the world's grants vest on (Sep 16 2026, a 3rd Wednesday).
+    "vest_date_exceptions": lambda db: _add(
+        db, VestDateException(scheduled_date=date(2026, 9, 16), actual_date=date(2026, 9, 15))
     ),
     "securities": lambda db: _run(db, update(Security).values(name="NVIDIA Corp")),
     "latest_prices": lambda db: _run(db, update(LatestPrice).values(price=Decimal("510.0000"))),

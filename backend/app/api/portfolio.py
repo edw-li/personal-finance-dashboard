@@ -1031,6 +1031,7 @@ async def employer_exposure(
     from app.api.espp import _espp_quote
     from app.models.comp import RsuGrant
     from app.services import rsu_vesting
+    from app.services.vest_exceptions import load_vest_exceptions
 
     today = clock.product_today()
     securities, txns, latest, _, _ = await load_portfolio(
@@ -1050,9 +1051,13 @@ async def employer_exposure(
     elif quote is None:
         warnings.append(f"No current quote for {ticker}; employer share values are unavailable.")
     unvested = 0
+    # The company's moved vest days, loaded once: a tranche moved across `today` changes the count.
+    exceptions = await load_vest_exceptions(db)
     for grant in (await db.execute(select(RsuGrant))).scalars():
         try:
-            unvested += sum(shares for day, shares in rsu_vesting.schedule(grant) if day > today)
+            unvested += sum(
+                shares for day, shares in rsu_vesting.schedule(grant, exceptions) if day > today
+            )
         except (ValueError, OverflowError):
             warnings.append(f"Grant {grant.label} has an invalid schedule and is excluded.")
     return EmployerExposureOut(

@@ -293,8 +293,11 @@ These are computed on every read of `GET /comp/events` and in the preview (§5.1
   - Result shape: `{grant_id, label, expected_shares, shares, status: match|differs}`.
   - Example: $50,000 at a $123.45 conversion price → `ceil(405.02)` = 406 RSUs.
 - **Total unvested.** Requires `unvested_rsus` and `unvested_as_of`.
-  - The dashboard figure is Σ, over grants with `grant_date <= unvested_as_of`, of shares whose vest
-    date is after `unvested_as_of`. Exceptions apply.
+  - The dashboard figure is Σ, over the grants made by `unvested_as_of`, of shares whose vest date
+    is after `unvested_as_of`. Exceptions apply.
+  - A grant was made by `unvested_as_of` when `grant_date <= unvested_as_of`. A grant with no
+    `grant_date` is placed by its first vest instead: no grant vests before it is made (§3 holds
+    `grant_date <= first_vest_date`), so `first_vest_date <= unvested_as_of` counts it.
   - Result shape:
 
     ```
@@ -303,8 +306,12 @@ These are computed on every read of `GET /comp/events` and in the preview (§5.1
      by_grant: [{grant_id, label, unvested_shares}], undated_grants: [label]}
     ```
 
-  - `incomplete` when any grant lacks `grant_date`. Those grants are listed and left out of the sum;
-    the fix is to add their dates.
+  - `incomplete` when a grant lacks `grant_date` and first vests after `unvested_as_of`: it could
+    have been made on either side of the day. Those grants are listed in `undated_grants` and left
+    out of the sum; the fix is to add their dates. Example (invented): as of Mar 20, an undated
+    grant that first vested the December before is counted; one first vesting in June is listed.
+  - A stored grant the engine cannot schedule (a hand-edited row the writer would refuse) is listed
+    the same way, as "<label> (cannot be scheduled)", rather than failing the read.
 - **Annual pay:** `annual_pay_status` above.
 - **Unvested value** is displayed as stated and never "checked". The employer prices the
   already-held portion at a price the documents do not always give.
@@ -356,6 +363,9 @@ ReviewGrantIn {
 | `comp_event_id` | the new review |
 
 A review with grants requires both `grant_price` (the conversion price) and `grant_date`; otherwise 422.
+That 422, like every other review-level validation error, is the same in both routes. Each grant row
+goes through the grant writer's own validation (§3); a row it refuses does not fail the preview, which
+lists it in `problems` instead (the form is mid-edit).
 
 Response `ReviewPreviewOut`:
 
@@ -365,15 +375,25 @@ Response `ReviewPreviewOut`:
   grants: [{
     label, kind, shares, grant_price, vest_quantum,          // stored units
     first_vest_date, suggested_first_vest_date,
-    expected_shares, shares_status,                          // statement units
+    expected_shares, shares_status,                          // today's units, like shares
     vest_count,
     vests: [{vest_date, shares}]
-  }],
-  unvested_check,               // existing grants + these, as if saved
-  problems: [string]            // what would block a save: a taken review label,
-                                // a taken grant label or award ID; never a 409 here
+  }],                           // a refused row keeps its dates; its expected_shares and
+                                // shares_status are null, vest_count 0 and vests []
+  unvested_check,               // existing grants + the valid rows, as if saved
+  problems: [string]            // what would block a save, in the order Save reports it
 }
 ```
+
+`problems` lists, in order:
+
+1. each refused grant row, as the grant writer's sentence prefixed with the row's label ("Grant N",
+   its position, when the label is blank), e.g. "FY31 grant: first_vest_date must be on or after
+   grant_date" or "Grant 2: label must not be blank";
+2. then each conflict: a taken review label, then per valid row a taken grant label or award ID,
+   taken by a stored grant or by an earlier row of the same statement.
+
+The preview never answers a refused row with a 422 or a conflict with a 409.
 
 Pydantic shape errors are still 422.
 
@@ -383,7 +403,9 @@ Pydantic shape errors are still 422.
 - Creates the review and its grants in **one** `ChangeBatch` labelled `comp review "<label>"`, so one
   Undo removes all of it.
 - Returns 201 `{event: CompEventOut, grants: RsuGrantOut[]}` with `X-Change-Batch`.
-- Conflicts are a 409 naming the first one (§5.1 `problems`, in order).
+- A refused grant row is a 422 with its sentence, checked before any conflict. Only a statement
+  whose rows are all valid can be a 409, naming the first conflict. Either way the error is the
+  preview's `problems[0]` (§5.1).
 
 ### 5.3 First-vest suggestion
 
@@ -412,8 +434,12 @@ stored date stays verbatim.
   paycheck: null | {
     person_id, person_name, effective_date, annual_salary,
     exists: bool,              // a profile of that person already has this date AND salary
-    body: { ...ProfileIn }     // newest profile of the person, copied; effective_date and
-                               // annual_salary replaced — ready for POST /paycheck/profiles
+    existing_profile_id: int | null,
+                               // that person's profile dated the raise day, whatever its
+                               // salary; null when there is none (additive field)
+    body: { ...ProfileIn }     // the person's profile in force on the raise date (else their
+                               // earliest), copied; effective_date and annual_salary
+                               // replaced, notes cleared — ready for POST /paycheck/profiles
   },
   espp_periods: [{
     period_id, label, start_date, end_date,
@@ -424,13 +450,30 @@ stored date stays verbatim.
 ```
 
 - **Who `paycheck` is for:** the household's primary person (comp is household-level; the first earner
-  is the review's subject). It is present when the review has `new_base` and `base_effective_date`.
+  is the review's subject). It is present when the review has `new_base` and `base_effective_date`
+  and the person has at least one profile for `body` to copy.
+- **Which paycheck action applies.** Profiles are unique on (person, effective date), so:
+  - `exists` true: the profile is already there; nothing to do.
+  - `existing_profile_id` set and `exists` false: a profile is dated the raise day with another
+    salary, and POSTing `body` would be a 409. The UI offers "Update the <date> profile" instead:
+    `PATCH /paycheck/profiles/{existing_profile_id}` with `{annual_salary}`.
+  - `existing_profile_id` null: `POST /paycheck/profiles` with `body`.
 - **Which `espp_periods` are offered:** periods whose `end_date >= max(today, base_effective_date)`
   and whose `suggested_base` differs from the stored base by at least $0.01.
 - **How `suggested_base` is computed:** eligible pay over the window.
   - Sum, over the person's paydays in `[start_date, end_date]`, of `salary(payday) ÷ P`.
-  - `salary(payday)` is `new_base` when `payday >= base_effective_date`. Otherwise it is the annual
-    salary of the person's profile in force on that payday, falling back to `current_base`.
+  - `salary(payday)` follows the stored profile timeline. On or after `base_effective_date` it is
+    `new_base`, until a profile dated strictly after `base_effective_date` (a later raise) is in force
+    on the payday: that profile's salary supersedes `new_base`. A profile dated the raise day itself is
+    the raise (or a stale copy of it) and does not override `new_base`.
+  - Before `base_effective_date`, `salary(payday)` is the annual salary of the person's profile in
+    force on that payday, falling back to `current_base`.
+  - Example (invented): profiles at 120,000 from Jan 1, 130,000 from Mar 1 and 144,000 from Dec 1. For
+    the review raising to 130,000 from Mar 1, a Sep–Feb window's twelve paydays pay 130,000 through
+    November and 144,000 from December: (6 × 130,000 + 6 × 144,000) ÷ 24 = 68,500.00, not the
+    12 × 130,000 ÷ 24 = 65,000.00 that ignoring the later profile would suggest.
+  - `P` is the pay cadence of the profile in force on `base_effective_date` (else the latest
+    profile's, else 24).
   - **Paydays** with `P = 24` are the real semi-monthly paydays (`business_days.semi_monthly_paydays`).
   - Any other `P` prorates `salary × days ÷ 365` piecewise.
   - The sum is exact and then quantized to 2dp half-up.
@@ -500,6 +543,7 @@ stored date stays verbatim.
   | Chip | Action |
   |---|---|
   | **Add paycheck profile** ($X from <date>), or ✓ "Paycheck profile added" when `exists` | POST, then a toast with Undo |
+  | **Update the <date> profile** ($X), instead of Add, when `existing_profile_id` is set and `exists` is false | PATCH `{annual_salary}`, then a toast with Undo |
   | **Update ESPP eligible pay**, one chip per period: "<label>: $A → $B" | PATCH, then a toast with Undo |
   | **Review <year> tax inputs** | A link to `/taxes?view=inputs&year=<year>` (whatever route form the Taxes page already accepts) |
 

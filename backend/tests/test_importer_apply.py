@@ -1374,9 +1374,12 @@ async def test_apply_paycheck_derives_effective_date_from_focal(db):
 async def test_apply_paycheck_without_focal_new_base_skips(db):
     from app.importer.apply import apply_focal_history, apply_paycheck
     from app.importer.parsers import parse_focal_history, parse_paycheck
-    from app.models import PaycheckProfile
+    from app.models import PaycheckProfile, Person
     from tests.workbook_builder import default_focal_rows
 
+    # A primary with no profile yet: the only person the date rule is ever asked about.
+    db.add(Person(name="Me", is_primary=True))
+    await db.flush()
     rows = default_focal_rows()
     rows[2][3] = None  # 2024 loses its New Base -> no derivable effective_date
     wb = sheets(focal=rows)
@@ -1426,6 +1429,134 @@ async def test_apply_paycheck_never_touches_a_partner_profile(db):
     assert rows[partner.id].withholding_pct == Decimal("0.220000000")
     assert rows[me.id].annual_salary == Decimal("120000.00")  # the sheet's, on the primary
     assert rows[me.id].effective_date == date(2024, 1, 1)
+
+
+@pytest.mark.parametrize("kept_date", [date(2023, 1, 1), date(2024, 1, 1)])
+async def test_apply_paycheck_keeps_every_profile_the_primary_already_has(db, kept_date):
+    """The sheet has no effective date, so it cannot say WHEN its figures took effect
+    (2026-12-06 spec §7): a primary person with any profile keeps them all — no create beside
+    an older one, no update of one on the very date the sheet derives (2024-01-01) — and is
+    told how to record a raise instead."""
+    from app.importer.apply import apply_focal_history, apply_paycheck
+    from app.importer.parsers import parse_focal_history, parse_paycheck
+    from app.models import PaycheckProfile, Person
+
+    me = Person(name="Me", is_primary=True)
+    db.add(me)
+    await db.flush()
+    db.add(
+        PaycheckProfile(
+            person_id=me.id,
+            effective_date=kept_date,
+            annual_salary=Decimal("105000.00"),
+            withholding_pct=Decimal("0.250000000"),
+        )
+    )
+    await db.commit()
+
+    wb = sheets()
+    report = SheetReport()
+    focal = parse_focal_history(wb["Focal History"])
+    await apply_focal_history(db, focal, report)
+    await apply_paycheck(db, parse_paycheck(wb["Paycheck Modeler"]), focal, report)
+    await db.commit()
+
+    counts = report.entities["paycheck_profiles"]
+    assert (counts.creates, counts.updates, counts.skips) == (0, 0, 1)
+    [kept] = (await db.execute(select(PaycheckProfile))).scalars().all()
+    assert (kept.effective_date, kept.annual_salary, kept.withholding_pct) == (
+        kept_date,
+        Decimal("105000.00"),
+        Decimal("0.250000000"),
+    )
+    assert report.warnings[-1] == (
+        "Paycheck Modeler: kept your paycheck profiles — the sheet has no effective date; "
+        "add a new profile dated when a raise took effect"
+    )
+
+
+async def test_apply_focal_history_creates_a_named_review_per_new_year(db):
+    """A sheet year without a review is CREATED, named "<year> focal", its stated unvested
+    value the sheet's count x price at the cent; a re-apply of the same sheet keeps both rows
+    and has nothing to report."""
+    from app.importer.apply import apply_focal_history
+    from app.importer.parsers import parse_focal_history
+    from app.models import CompEvent
+
+    report = SheetReport()
+    await apply_focal_history(db, parse_focal_history(sheets()["Focal History"]), report)
+    await db.commit()
+    assert report.entities["comp_events"].creates == 2
+    rows = {row.focal_year: row for row in (await db.execute(select(CompEvent))).scalars()}
+    assert {year: row.label for year, row in rows.items()} == {
+        2024: "2024 focal",
+        2025: "2025 focal",
+    }
+    # 500 unvested at 89.66 = 44830.00; the 2025 row states neither.
+    assert (rows[2024].unvested_value, rows[2025].unvested_value) == (Decimal("44830.00"), None)
+    assert (rows[2024].cycle, rows[2024].split_factor) == ("standard", 1)
+
+    again = SheetReport()
+    await apply_focal_history(db, parse_focal_history(sheets()["Focal History"]), again)
+    await db.commit()
+    counts = again.entities["comp_events"]
+    assert (counts.creates, counts.updates, counts.skips) == (0, 0, 2)
+    assert not [w for w in again.warnings if w.startswith("Focal History")]
+
+
+async def test_apply_focal_history_keeps_an_existing_review_and_names_what_differs(db):
+    """CREATE-ONLY (2026-12-06 spec §7): the dashboard's review holds more than the sheet can
+    say — its name, dates, stated totals and linked grants — so a sheet year that already has
+    one is skipped, never written over, and the columns the sheet disagrees on are named."""
+    from app.importer.apply import apply_focal_history
+    from app.importer.parsers import parse_focal_history
+    from app.models import CompEvent
+
+    kept = CompEvent(
+        label="FY24 Focal",
+        focal_year=2024,
+        current_base=Decimal("110000.00"),
+        new_base=Decimal("125000.00"),  # the sheet says 120000
+        unvested_rsus=Decimal("500.0000"),
+        unvested_value=Decimal("50000.00"),  # the sheet's 500 x 89.66 is 44830.00
+        refresh_rsus=Decimal("100.0000"),
+        grant_price=Decimal("90.0000"),
+        stated_annual_pay=Decimal("134000.00"),
+    )
+    db.add(kept)
+    await db.commit()
+
+    report = SheetReport()
+    await apply_focal_history(db, parse_focal_history(sheets()["Focal History"]), report)
+    await db.commit()
+    counts = report.entities["comp_events"]
+    assert (counts.creates, counts.updates, counts.skips) == (1, 0, 1)  # 2025 is new
+    await db.refresh(kept)
+    assert (kept.label, kept.new_base, kept.unvested_value, kept.stated_annual_pay) == (
+        "FY24 Focal",
+        Decimal("125000.00"),
+        Decimal("50000.00"),
+        Decimal("134000.00"),
+    )
+    assert report.warnings == [
+        "Focal History: kept the dashboard's 2024 review (FY24 Focal); "
+        "the sheet differs in New base, Unvested value"
+    ]
+
+
+async def test_apply_focal_history_takes_the_next_free_name(db):
+    from app.importer.apply import apply_focal_history
+    from app.importer.parsers import parse_focal_history
+    from app.models import CompEvent
+
+    # Another year's review already carries the name the sheet's 2024 would take.
+    db.add(CompEvent(label="2024 focal", focal_year=2023, current_base=Decimal("100000.00")))
+    await db.commit()
+    report = SheetReport()
+    await apply_focal_history(db, parse_focal_history(sheets()["Focal History"]), report)
+    await db.commit()
+    labels = {row.focal_year: row.label for row in (await db.execute(select(CompEvent))).scalars()}
+    assert labels == {2023: "2024 focal", 2024: "2024 focal (2)", 2025: "2025 focal"}
 
 
 async def test_apply_espp_warns_on_stale_period_rows(db):

@@ -216,3 +216,34 @@ async def test_employer_awards_do_not_enter_the_portfolio_denominator(auth_clien
     assert data["priced_portfolio_value"] == "500.00"
     assert data["held_weight_pct"] == "0.400000"
     assert "not owner-tagged" in data["unvested_scope"]
+
+
+async def test_employer_exposure_counts_unvested_shares_through_moved_vest_days(
+    auth_client, db, monkeypatch
+):
+    """Unvested is judged through the company's vest-date exceptions (2026-12-06 spec §2.4):
+    10 sh a quarter from Jun 17, so on Sep 15 only June's tranche is behind (150 unvested) —
+    until September's grid day moves to the 14th and its 10 shares are behind too."""
+    await book(db)
+    monkeypatch.setattr(clock, "product_today", lambda: date(2026, 9, 15))
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    db.add(
+        RsuGrant(
+            kind="refresh",
+            label="Quarterly award",
+            shares=160,
+            grant_price=Decimal("8"),
+            first_vest_date=date(2026, 6, 17),
+            cliff_pct=Decimal("0.0625"),
+            vest_quantum=1,
+        )
+    )
+    await db.commit()
+    before = (await auth_client.get(f"{API}/employer-exposure")).json()
+    moved = await auth_client.post(
+        "/api/v1/comp/vest-date-exceptions",
+        json={"scheduled_date": "2026-09-16", "actual_date": "2026-09-14"},
+    )
+    assert moved.status_code == 201, moved.text
+    after = (await auth_client.get(f"{API}/employer-exposure")).json()
+    assert (before["unvested_shares"], after["unvested_shares"]) == (150, 140)

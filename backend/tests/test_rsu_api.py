@@ -76,8 +76,9 @@ async def test_create_grant_echoes_stored_columns_at_scale_and_the_vest_split(au
 
 async def test_create_grant_splits_vested_on_the_scheduler_day(auth_client, frozen_today):
     created = await create_grant(auth_client)
-    # Exactly two vests sit behind 2025-01-02 — 2024-09-18: 175 and 2024-12-18: 43 — and the
-    # third (2025-03-19) does not. 175 + 43 = 218, leaving 700 - 218 = 482.
+    # Exactly two vests sit behind 2025-01-02 — 2024-09-18: 175 and 2024-12-11 (December's grid
+    # day is the 2nd Wednesday): 43 — and the third (2025-03-19) does not. 175 + 43 = 218,
+    # leaving 700 - 218 = 482.
     assert created["vested_shares"] == 218
     assert created["unvested_shares"] == 482
 
@@ -135,8 +136,8 @@ async def test_grant_label_is_capped_at_the_column_width(auth_client):
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"kind": "bogus"}, "kind must be 'new_hire' or 'refresh'"),
-        ({"kind": ""}, "kind must be 'new_hire' or 'refresh'"),
+        ({"kind": "bogus"}, "kind must be 'new_hire', 'refresh' or 'special'"),
+        ({"kind": ""}, "kind must be 'new_hire', 'refresh' or 'special'"),
         ({"label": "   "}, "label must not be blank"),
         ({"focal_year": 1800}, "focal_year must be between 1990 and 2100"),
         ({"focal_year": 2101}, "focal_year must be between 1990 and 2100"),
@@ -320,6 +321,58 @@ async def test_grant_get_never_rejects_a_stored_row_the_writer_would_refuse(auth
     assert (body[0]["vested_shares"], body[0]["unvested_shares"]) == (0, 0)
 
 
+async def test_the_grant_list_degrades_on_a_grant_it_cannot_schedule(auth_client, db, frozen_today):
+    """GETs never reject stored data: a hand-edited grant the engine refuses still LISTS — the
+    page has to show it for the user to fix or delete it — with the shares it cannot compute at
+    zero and a warning naming why (the vesting schedule names it the same way)."""
+    await create_grant(auth_client)
+    common = {
+        "kind": "refresh",
+        "shares": 100,
+        "grant_price": Decimal("45.1200"),
+        "first_vest_date": date(2024, 9, 18),
+    }
+    # A 30% cliff leaves 11.2 quarterly steps; a zero quantum would divide. Neither is writable.
+    db.add(RsuGrant(label="hand-edited cliff", cliff_pct=Decimal("0.3000"), **common))
+    db.add(
+        RsuGrant(label="hand-edited quantum", cliff_pct=Decimal("0.0625"), vest_quantum=0, **common)
+    )
+    # A zero cliff once "worked" — 17 vests, the stored first one silently empty — and now
+    # refuses like any bad cliff.
+    db.add(RsuGrant(label="hand-edited zero cliff", cliff_pct=Decimal("0"), **common))
+    await db.commit()
+
+    resp = await auth_client.get(GRANTS)
+    assert resp.status_code == 200, resp.text
+    rows = {row["label"]: row for row in resp.json()}
+    # The healthy grant is untouched: its 175 cliff + the 43 of 2024-12-11 by the frozen day.
+    assert (rows["Offer letter"]["vested_shares"], rows["Offer letter"]["warnings"]) == (218, [])
+    cliff = rows["hand-edited cliff"]
+    # No term either: the cliff itself does not divide into steps.
+    assert (cliff["vest_count"], cliff["vested_shares"], cliff["unvested_shares"]) == (0, 0, 0)
+    assert cliff["warnings"] == [
+        "hand-edited cliff: stored grant cannot be scheduled — "
+        "(1 - cliff_pct) must be a whole number of 6.25% steps"
+    ]
+    quantum = rows["hand-edited quantum"]
+    # The term is still known (it reads only the cliff and the step); the shares are not.
+    assert (quantum["vest_count"], quantum["vested_shares"], quantum["unvested_shares"]) == (
+        16,
+        0,
+        0,
+    )
+    assert quantum["warnings"] == [
+        "hand-edited quantum: stored grant cannot be scheduled — "
+        "vest_quantum must be a positive integer"
+    ]
+    assert quantum["value_at_grant"] == "4512.00"  # what does not need the schedule still reads
+    zero = rows["hand-edited zero cliff"]
+    assert (zero["vest_count"], zero["vested_shares"], zero["unvested_shares"]) == (0, 0, 0)
+    assert zero["warnings"] == [
+        "hand-edited zero cliff: stored grant cannot be scheduled — cliff_pct must be in (0, 1]"
+    ]
+
+
 async def test_rsu_grant_endpoints_require_auth(client):
     assert (await client.get(GRANTS)).status_code == 401
     assert (await client.post(GRANTS, json=grant_payload())).status_code == 401
@@ -328,14 +381,14 @@ async def test_rsu_grant_endpoints_require_auth(client):
     assert (await client.get(SCHEDULE)).status_code == 401
 
 
-async def test_grant_vest_quantum_ten_reproduces_the_broker_split(auth_client, frozen_today):
-    """The user's real offer grant end to end (spec §8.2): 2100 shares vesting in whole TENS.
-    By the frozen 2025-01-02, the broker-verified tranches are 520 (2024-09-18 cliff) + 130
-    (2024-12-18) = 650 vested / 1450 unvested — the split the dashboard previously missed
-    by three shares under single-share flooring."""
-    created = await create_grant(auth_client, shares=2100, vest_quantum=10)
+async def test_grant_vest_quantum_ten_floors_the_split_to_whole_tens(auth_client, frozen_today):
+    """A grant vesting in whole TENS end to end (spec §8.2), on invented figures: 1300 shares.
+    By the frozen 2025-01-02 two tranches are behind — 320 at the 2024-09-18 cliff (1300 x 25%
+    = 325, floored to tens) + 80 on 2024-12-11 (1300 x 31.25% = 406.25 -> 400, less the 320) =
+    400 vested / 900 unvested, where single-share flooring would say 325 + 81 = 406."""
+    created = await create_grant(auth_client, shares=1300, vest_quantum=10)
     assert created["vest_quantum"] == 10
-    assert (created["vested_shares"], created["unvested_shares"]) == (650, 1450)
+    assert (created["vested_shares"], created["unvested_shares"]) == (400, 900)
 
     # Omitted on create -> the default 1 (pre-§8.2 clients keep working unchanged).
     plain = await create_grant(auth_client, label="Plain grant")
@@ -379,9 +432,11 @@ async def employer_ticker(db):
 
 @pytest.fixture
 async def priced_employer(db, employer_ticker):
-    """NVDA with a latest quote and history bars STRADDLING the pinned grant's vest dates:
-    2024-09-17/20 around the 09-18 cliff, 2025-03-18/21 around the 03-19 vest, and exact bars
-    on 2024-12-18 and 2025-06-18."""
+    """NVDA with a latest quote and history bars around the pinned grant's vest dates. A past
+    vest is worth the last bar strictly BEFORE it (2026-12-06 spec §2.5): 2024-09-17/20 around
+    the 09-18 cliff, 2025-03-18/21 around the 03-19 vest, a 2024-12-18 bar AFTER the 12-11
+    December vest (information that vest did not have), and a bar ON 2025-06-18 — the vest
+    day's own close, which that vest must not use."""
     security = Security(ticker="NVDA", name="NVIDIA", holding_type="stock")
     db.add(security)
     await db.flush()
@@ -410,16 +465,26 @@ async def priced_employer(db, employer_ticker):
     return security
 
 
-async def seed_focal_event(db, focal_year: int, **fields) -> CompEvent:
-    """A comp_events row straight to the table. `current_base` is NOT NULL but the schedule
-    never reads it, so it stays fixed noise here."""
-    event = CompEvent(focal_year=focal_year, current_base=Decimal("300000.00"), **fields)
+async def seed_review(db, focal_year: int, *, label: str | None = None, **fields) -> CompEvent:
+    """A comp review straight to the table, so a test can also store what the writer would
+    refuse. `current_base` is NOT NULL but the schedule never reads it, so it stays fixed noise;
+    the label defaults to the create route's "<year> focal"."""
+    event = CompEvent(
+        label=label or f"{focal_year} focal",
+        focal_year=focal_year,
+        current_base=Decimal("100000.00"),
+        **fields,
+    )
     db.add(event)
     await db.commit()
     return event
 
 
-async def test_schedule_resolves_fmv_from_the_newest_bar_on_or_before_each_past_vest(
+def seeded_reviews(body: dict) -> list[int]:
+    return [candidate["comp_event_id"] for candidate in body["seed_candidates"]]
+
+
+async def test_schedule_resolves_fmv_from_the_newest_bar_before_each_past_vest(
     auth_client, priced_employer, frozen_schedule_today
 ):
     await create_grant(auth_client)
@@ -432,25 +497,33 @@ async def test_schedule_resolves_fmv_from_the_newest_bar_on_or_before_each_past_
     assert datetime.fromisoformat(body["quoted_at"]) == datetime(2025, 6, 30, 20, 15, tzinfo=UTC)
     assert len(body["vests"]) == 13  # every vest, past and future
 
-    # 2024-09-18 sits BETWEEN the 09-17 and 09-20 bars: the older one wins (a bar dated after
-    # the vest is information the vest did not have). 120.0000 x 175 = 21000.00.
+    # 2024-09-18 sits BETWEEN the 09-17 and 09-20 bars: the bar BEFORE the vest wins (a bar
+    # dated after the vest is information the vest did not have). 120.0000 x 175 = 21000.00.
     assert body["vests"][0] == {
         "vest_date": "2024-09-18",
         "grant_id": body["grants"][0]["id"],
         "label": "Offer letter",
         "shares": 175,
         "fmv": "120.0000",
+        "fmv_date": "2024-09-17",
         "value": "21000.00",
         "is_past": True,
+        "moved_from": None,
     }
-    # An exact bar on the vest date. 130.5000 x 43 = 5611.50.
-    assert (body["vests"][1]["fmv"], body["vests"][1]["value"]) == ("130.5000", "5611.50")
-    # 2025-03-19 between the 03-18 and 03-21 bars -> the older again. 140 x 44 = 6160.00.
-    assert (body["vests"][2]["fmv"], body["vests"][2]["value"]) == ("140.0000", "6160.00")
-    assert (body["vests"][3]["fmv"], body["vests"][3]["value"]) == ("150.2500", "6611.00")
+
+    def priced(vest: dict) -> tuple:
+        return (vest["vest_date"], vest["fmv"], vest["fmv_date"], vest["value"])
+
+    # December's grid day is the 2nd Wednesday, 2024-12-11. The bar BEFORE the vest is 09-20's
+    # (the 12-18 bar comes after it). 125.0000 x 43 = 5375.00.
+    assert priced(body["vests"][1]) == ("2024-12-11", "125.0000", "2024-09-20", "5375.00")
+    # 2025-03-19 between the 03-18 and 03-21 bars -> the bar BEFORE again. 140 x 44 = 6160.00.
+    assert priced(body["vests"][2]) == ("2025-03-19", "140.0000", "2025-03-18", "6160.00")
+    # 2025-06-18 has a bar ON the vest day — not the taxable FMV, which is the bar BEFORE the
+    # vest: 03-21's. 145.0000 x 44 = 6380.00.
+    assert priced(body["vests"][3]) == ("2025-06-18", "145.0000", "2025-03-21", "6380.00")
     # Future vests are NOT priced off history — the tiles value them at the latest quote.
-    assert body["vests"][4]["vest_date"] == "2025-09-17"
-    assert (body["vests"][4]["fmv"], body["vests"][4]["value"]) == (None, None)
+    assert priced(body["vests"][4]) == ("2025-09-17", None, None, None)
     assert body["vests"][4]["is_past"] is False
 
     assert body["warnings"] == []
@@ -492,18 +565,21 @@ async def test_schedule_groups_vests_into_one_row_per_date(
         "fmv": "120.0000",
         "value": "21000.00",
         "value_is_estimate": False,
+        "moved_from": None,
     }
-    # The shared 2025-06-18 day: 44 (offer) + 20 (refresh) at the one 150.25 close —
-    # 150.25 x 64 = 9616.00, exactly the sum of the tranche values (6611.00 + 3005.00).
+    # The shared 2025-06-18 day: 44 (offer) + 20 (refresh) at the one close, the bar BEFORE the
+    # vest (03-21's 145.00, not the vest day's own 150.25) — 145 x 64 = 9280.00, exactly the sum
+    # of the tranche values (6380.00 + 2900.00).
     shared = next(d for d in days if d["vest_date"] == "2025-06-18")
     assert shared == {
         "vest_date": "2025-06-18",
         "is_past": True,
         "tranche_count": 2,
         "shares": 64,
-        "fmv": "150.2500",
-        "value": "9616.00",
+        "fmv": "145.0000",
+        "value": "9280.00",
         "value_is_estimate": False,
+        "moved_from": None,
     }
     # A future day is an ESTIMATE at the latest quote and says so: 64 x 180 = 11520.00.
     future = next(d for d in days if d["vest_date"] == "2025-09-17")
@@ -515,12 +591,13 @@ async def test_schedule_groups_vests_into_one_row_per_date(
         "fmv": "180.0000",
         "value": "11520.00",
         "value_is_estimate": True,
+        "moved_from": None,
     }
     # The per-grant breakdown is still the flat list the expansion reads from.
     shared_tranches = [v for v in body["vests"] if v["vest_date"] == "2025-06-18"]
     assert [(v["label"], v["shares"], v["value"]) for v in shared_tranches] == [
-        ("Offer letter", 44, "6611.00"),
-        ("2025 focal", 20, "3005.00"),
+        ("Offer letter", 44, "6380.00"),
+        ("2025 focal", 20, "2900.00"),
     ]
     # The Next-vest tile is DAY-scoped to match the badged row (revision review I2): the
     # first future day's summed shares, not one tranche's — 64 x 180 = 11520.00.
@@ -574,6 +651,7 @@ async def test_schedule_warns_once_per_date_for_past_vests_with_no_stored_bar(
         "fmv": None,
         "value": None,
         "value_is_estimate": False,
+        "moved_from": None,
     }
 
 
@@ -589,20 +667,22 @@ async def test_schedule_tiles_price_the_future_at_the_latest_quote(
     assert tiles["unvested_value"] == "70920.00"  # 180.0000 x 394
     # Only the 2025 vests already behind the frozen day: 2025-03-19 (44) and 2025-06-18 (44).
     assert tiles["vested_this_year_shares"] == 88
-    assert tiles["vested_this_year_income"] == "12771.00"  # 6160.00 + 6611.00, at each FMV
+    # Each at the bar BEFORE its vest: 140 x 44 = 6160.00 (03-18) + 145 x 44 = 6380.00 (03-21).
+    assert tiles["vested_this_year_income"] == "12540.00"
 
 
 async def test_schedule_vested_this_year_income_sums_only_the_priced_vests(
     auth_client, db, employer_ticker, frozen_schedule_today
 ):
     # One bar, covering the June vest but not the March one: the SHARES tile counts both, the
-    # INCOME tile can only sum what has an FMV behind it.
+    # INCOME tile can only sum what has an FMV behind it. The bar sits on 2025-06-17, the
+    # trading day BEFORE the 06-18 vest — a vest is worth the prior close, never its own day's.
     security = Security(ticker="NVDA", name="NVIDIA", holding_type="stock")
     db.add(security)
     await db.flush()
     db.add(
         PriceHistory(
-            security_id=security.id, price_date=date(2025, 6, 18), close=Decimal("150.2500")
+            security_id=security.id, price_date=date(2025, 6, 17), close=Decimal("150.2500")
         )
     )
     await db.commit()
@@ -631,55 +711,238 @@ async def test_schedule_income_tile_is_null_when_nothing_in_year_is_priced(
     assert len(body["warnings"]) == 4  # one per unpriced past vest DATE, deduped
 
 
-async def test_schedule_offers_a_seed_candidate_until_a_grant_claims_the_focal_year(
-    auth_client, db, priced_employer, frozen_schedule_today
+async def test_schedule_offers_a_seed_candidate_for_a_review_without_a_focal_grant(
+    auth_client, db, employer_ticker, frozen_schedule_today
 ):
-    await seed_focal_event(
-        db, 2025, refresh_rsus=Decimal("500.0000"), grant_price=Decimal("118.2000")
+    undated = await seed_review(
+        db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000")
+    )
+    dated = await seed_review(
+        db,
+        2026,
+        label="FY27 Focal",
+        grant_date=date(2026, 3, 11),
+        refresh_rsus=Decimal("40.0000"),
+        grant_price=Decimal("190.0000"),
     )
     # None of these can be seeded: no grant price, nothing granted, and a stored 0.0000 price
     # whose prefill the grant POST would 422 ("grant_price must be positive") — a dead end.
-    await seed_focal_event(db, 2024, refresh_rsus=Decimal("400.0000"))
-    await seed_focal_event(db, 2023, refresh_rsus=Decimal("0"), grant_price=Decimal("90.0000"))
-    await seed_focal_event(db, 2022, refresh_rsus=Decimal("300.0000"), grant_price=Decimal("0"))
+    await seed_review(db, 2024, refresh_rsus=Decimal("40.0000"))
+    await seed_review(db, 2023, refresh_rsus=Decimal("0"), grant_price=Decimal("90.0000"))
+    await seed_review(db, 2022, refresh_rsus=Decimal("30.0000"), grant_price=Decimal("0"))
 
     body = (await auth_client.get(SCHEDULE)).json()
     assert body["seed_candidates"] == [
         {
+            "comp_event_id": undated.id,
+            "review_label": "2025 focal",
             "focal_year": 2025,
-            "shares": "500.0000",  # refresh_rsus verbatim at Numeric(12,4)
-            "grant_price": "118.2000",
-            "suggested_first_vest_date": "2025-06-18",  # 3rd Wednesday of that June
-            "suggested_label": "2025 focal",
-        }
+            "label": "2025 focal grant",
+            "kind": "refresh",
+            "shares": "72.0000",  # refresh_rsus at 4dp: a form prefill
+            "grant_price": "205.4000",
+            "vest_quantum": 1,
+            "grant_date": None,
+            "first_vest_date": "2025-06-18",  # no grant date: the focal year's June vest day
+        },
+        {
+            "comp_event_id": dated.id,
+            "review_label": "FY27 Focal",
+            "focal_year": 2026,
+            "label": "FY27 Focal grant",
+            "kind": "refresh",
+            "shares": "40.0000",
+            "grant_price": "190.0000",
+            "vest_quantum": 1,
+            "grant_date": "2026-03-11",
+            # The first company vest day at least 3 months on: Jun 11 -> the 3rd Wednesday.
+            "first_vest_date": "2026-06-17",
+        },
     ]
 
-    await create_grant(auth_client, label="2025 focal", focal_year=2025)
-    assert (await auth_client.get(SCHEDULE)).json()["seed_candidates"] == []
+
+async def test_a_seed_candidate_s_first_vest_follows_a_moved_company_vest_day(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # Mar 11 2026 + 3 months -> the grid day Jun 17, which the company moved to Jun 16. The seed
+    # would store it as the grant's verbatim first vest, so it must already be the moved day.
+    await seed_review(
+        db,
+        2026,
+        grant_date=date(2026, 3, 11),
+        refresh_rsus=Decimal("40.0000"),
+        grant_price=Decimal("190.0000"),
+    )
+    # No grant date: the prefill is the focal year's June vest day (Jun 18 2025), moved too.
+    await seed_review(db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000"))
+    for scheduled, actual in (("2026-06-17", "2026-06-16"), ("2025-06-18", "2025-06-17")):
+        moved = await auth_client.post(
+            "/api/v1/comp/vest-date-exceptions",
+            json={"scheduled_date": scheduled, "actual_date": actual},
+        )
+        assert moved.status_code == 201, moved.text
+    candidates = (await auth_client.get(SCHEDULE)).json()["seed_candidates"]
+    assert [c["first_vest_date"] for c in candidates] == ["2025-06-17", "2026-06-16"]
 
 
-async def test_schedule_flags_drift_between_a_grant_and_its_focal_history(
+async def test_a_linked_focal_grant_or_an_unlinked_one_of_its_year_retires_the_candidate(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    linked_review = await seed_review(
+        db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000")
+    )
+    year_review = await seed_review(
+        db, 2026, refresh_rsus=Decimal("40.0000"), grant_price=Decimal("190.0000")
+    )
+    special = {"kind": "special", "cliff_pct": "0.125", "step_pct": "0.125"}
+    # A SPECIAL grant claims nothing, linked or not: the focal grant is still missing.
+    await create_grant(
+        auth_client, label="Spot award", focal_year=2025, comp_event_id=linked_review.id, **special
+    )
+    await create_grant(auth_client, label="Unlinked spot award", focal_year=2026, **special)
+    assert seeded_reviews((await auth_client.get(SCHEDULE)).json()) == [
+        linked_review.id,
+        year_review.id,
+    ]
+
+    # A focal grant LINKED to the review claims it ...
+    await create_grant(
+        auth_client,
+        label="2025 focal grant",
+        kind="refresh",
+        focal_year=2025,
+        shares=72,
+        comp_event_id=linked_review.id,
+    )
+    assert seeded_reviews((await auth_client.get(SCHEDULE)).json()) == [year_review.id]
+    # ... and so does an UNLINKED focal grant of its year (one entered before grants could link).
+    await create_grant(auth_client, label="2026 grant", kind="refresh", focal_year=2026, shares=40)
+    assert seeded_reviews((await auth_client.get(SCHEDULE)).json()) == []
+
+
+async def test_a_pre_split_review_seeds_its_grant_in_today_s_units(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # A statement from before a 10-for-1 split: 7 RSUs at a 1234.5678 conversion price are 70
+    # shares today at 123.4568 (half-up at 4dp), vesting in whole pre-split shares — tens.
+    review = await seed_review(
+        db,
+        2025,
+        refresh_rsus=Decimal("7.0000"),
+        grant_price=Decimal("1234.5678"),
+        split_factor=10,
+    )
+    [candidate] = (await auth_client.get(SCHEDULE)).json()["seed_candidates"]
+    assert candidate["comp_event_id"] == review.id
+    assert (candidate["shares"], candidate["grant_price"], candidate["vest_quantum"]) == (
+        "70.0000",
+        "123.4568",
+        10,
+    )
+
+
+async def test_schedule_flags_drift_between_a_review_and_its_linked_focal_grants(
     auth_client, db, priced_employer, frozen_schedule_today
 ):
-    await seed_focal_event(
-        db, 2025, refresh_rsus=Decimal("500.0000"), grant_price=Decimal("118.2000")
+    review = await seed_review(
+        db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000")
     )
+    # Pre-split: the statement's 7 RSUs are 70 shares today, which the grant holds — no drift.
+    pre_split = await seed_review(
+        db,
+        2026,
+        label="FY27 Focal",
+        refresh_rsus=Decimal("7.0000"),
+        grant_price=Decimal("1900.0000"),
+        split_factor=10,
+    )
+    # No statement count to compare against: never a drift.
+    uncounted = await seed_review(db, 2027)
     created = await create_grant(
-        auth_client, label="2025 focal", focal_year=2025, shares=480, grant_price="121.50"
+        auth_client,
+        label="2025 focal grant",
+        kind="refresh",
+        focal_year=2025,
+        shares=70,
+        comp_event_id=review.id,
     )
+    await create_grant(
+        auth_client,
+        label="FY27 grant",
+        kind="refresh",
+        focal_year=2026,
+        shares=70,
+        vest_quantum=10,
+        comp_event_id=pre_split.id,
+    )
+    await create_grant(
+        auth_client,
+        label="2027 grant",
+        kind="refresh",
+        focal_year=2027,
+        shares=50,
+        comp_event_id=uncounted.id,
+    )
+
     body = (await auth_client.get(SCHEDULE)).json()
     assert body["drift_warnings"] == [
-        "2025 focal grant (480 sh @ 121.5000) no longer matches "
-        "focal history (500.0000 sh @ 118.2000)"
+        "2025 focal: its focal grants hold 70 shares; the statement lists 72"
     ]
+    assert body["seed_candidates"] == []  # every review has its focal grant
     assert body["warnings"] == []  # drift is a hint, not a degradation
 
-    # Bring the grant back in line with the sheet and the hint retires itself.
-    aligned = await auth_client.patch(
-        f"{GRANTS}/{created['id']}", json={"shares": 500, "grant_price": "118.20"}
-    )
+    # Bring the grant back in line with the statement and the hint retires itself.
+    aligned = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"shares": 72})
     assert aligned.status_code == 200, aligned.text
     assert (await auth_client.get(SCHEDULE)).json()["drift_warnings"] == []
+
+
+async def test_an_unlinked_focal_grant_never_drifts_from_its_year_s_review(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # Drift compares a review with the grants LINKED to it. An unlinked focal grant of the same
+    # year (one entered before grants could link) retires the seed candidate, but it is never
+    # read as that review's grant: 36 shares against a statement listing 40 is not a drift.
+    review = await seed_review(
+        db, 2026, refresh_rsus=Decimal("40.0000"), grant_price=Decimal("190.0000")
+    )
+    grant = await create_grant(
+        auth_client, label="2026 grant", kind="refresh", focal_year=2026, shares=36
+    )
+    body = (await auth_client.get(SCHEDULE)).json()
+    assert (body["seed_candidates"], body["drift_warnings"]) == ([], [])
+
+    # Linked, the same pair is a drift: the silence above was the missing link, not the counts.
+    linked = await auth_client.patch(f"{GRANTS}/{grant['id']}", json={"comp_event_id": review.id})
+    assert linked.status_code == 200, linked.text
+    assert (await auth_client.get(SCHEDULE)).json()["drift_warnings"] == [
+        "2026 focal: its focal grants hold 36 shares; the statement lists 40"
+    ]
+
+
+async def test_a_review_the_writer_would_refuse_is_named_or_skipped_never_a_500(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # Hand-written rows (the writer fences dates to 2100 and the split to 1..1000), and a GET
+    # never rejects stored data. The suggestion for a 9999-12-01 grant walks three months past
+    # the last representable date; a zero split would divide the conversion price.
+    await seed_review(
+        db,
+        2025,
+        grant_date=date(9999, 12, 1),
+        refresh_rsus=Decimal("72.0000"),
+        grant_price=Decimal("205.4000"),
+    )
+    await seed_review(
+        db, 2026, refresh_rsus=Decimal("40.0000"), grant_price=Decimal("190.0000"), split_factor=0
+    )
+    resp = await auth_client.get(SCHEDULE)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["seed_candidates"] == []
+    assert body["warnings"] == [
+        "2025 focal: stored grant date 9999-12-01 cannot be scheduled — no grant to seed"
+    ]
 
 
 async def test_schedule_without_a_ticker_degrades_to_nulls_and_one_warning(
@@ -800,16 +1063,236 @@ async def test_schedule_skips_a_hand_edited_vest_quantum_instead_of_failing(
     assert {v["grant_id"] for v in body["vests"]} == {good["id"]}
 
 
-async def test_schedule_emits_the_zero_share_tranches_of_a_tiny_grant(
+async def test_schedule_omits_the_zero_share_tranches_of_a_tiny_grant(
     auth_client, priced_employer, frozen_schedule_today
 ):
-    # 5 shares over 16 vests floors most tranches to nothing. Those rows are REAL vest events
-    # — the calendar renders them — so they stay in `vests[]` rather than being filtered out.
+    # 5 shares over 16 vests floors most tranches to nothing: the cumulative floor of 5 x n/16
+    # ticks only at k = 3, 6, 9, 12 (0-indexed) and the final true-up at k = 15. A zero-share
+    # tranche is not a vest (2026-12-06 spec §2.3), so `vests[]` carries just those five — on
+    # the grid from 2024-09-18, with December's day the 2nd Wednesday (k = 9).
     await create_grant(auth_client, label="Tiny refresh", shares=5, cliff_pct="0.0625")
     body = (await auth_client.get(SCHEDULE)).json()
 
-    assert len(body["vests"]) == 16
-    assert [v["shares"] for v in body["vests"]] == [0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]
-    # A priced zero-share vest is worth 0.00, not null: the FMV is known, the tranche is empty.
-    assert (body["vests"][0]["fmv"], body["vests"][0]["value"]) == ("120.0000", "0.00")
-    assert (body["vests"][3]["fmv"], body["vests"][3]["value"]) == ("150.2500", "150.25")
+    assert [(v["vest_date"], v["shares"]) for v in body["vests"]] == [
+        ("2025-06-18", 1),
+        ("2026-03-18", 1),
+        ("2026-12-09", 1),
+        ("2027-09-15", 1),
+        ("2028-06-21", 1),
+    ]
+    # The grant still describes its whole term: 16 grid dates, one share vested by 2025-06-30.
+    grant = body["grants"][0]
+    assert (grant["vest_count"], grant["vested_shares"], grant["unvested_shares"]) == (16, 1, 4)
+    # The first REAL vest is the priced one: the bar BEFORE 2025-06-18 is 03-21's.
+    # 145.0000 x 1 = 145.00.
+    first = body["vests"][0]
+    assert (first["fmv"], first["fmv_date"], first["value"]) == ("145.0000", "2025-03-21", "145.00")
+    assert all(v["fmv"] is None for v in body["vests"][1:])  # the rest are still ahead
+
+
+# --- statement facts on grants (2026-12-06 spec §3): the special kind, a per-grant step, the
+# grant date / value / award ID off the statement, the review link, and two computed echoes.
+
+
+async def test_special_two_year_grant_with_statement_facts(auth_client, frozen_today):
+    created = await create_grant(
+        auth_client,
+        kind="special",
+        label="A special",
+        shares=45,
+        grant_price="125.0000",
+        cliff_pct="0.125",
+        step_pct="0.125",
+        first_vest_date="2025-03-19",
+        grant_date="2024-12-11",
+        grant_value="5600",
+        award_id="  X-123  ",
+    )
+    assert created["kind"] == "special"
+    assert created["step_pct"] == "0.1250"
+    assert created["vest_count"] == 8
+    assert created["grant_date"] == "2024-12-11"
+    assert created["grant_value"] == "5600.00"
+    assert created["award_id"] == "X-123"  # trimmed
+    assert created["value_at_grant"] == "5600.00"  # the stated value wins over shares x price
+    assert created["pending"] is False  # granted before the pinned day
+    assert created["comp_event_id"] is None
+
+
+async def test_pending_while_the_grant_date_is_ahead(auth_client, frozen_today):
+    created = await create_grant(
+        auth_client,
+        label="Future",
+        grant_date="2025-02-01",
+        first_vest_date="2025-06-18",
+        kind="refresh",
+        cliff_pct="0.0625",
+    )
+    assert created["pending"] is True
+    assert created["value_at_grant"] == "31584.00"  # 700 x 45.12 when no value is stated
+
+
+@pytest.mark.parametrize(
+    ("overrides", "detail"),
+    [
+        ({"kind": "bonus"}, "kind must be 'new_hire', 'refresh' or 'special'"),
+        ({"step_pct": "0"}, "step_pct must be in (0, 1]"),
+        (
+            {"cliff_pct": "0.0625", "step_pct": "0.125"},
+            "cliff_pct must leave a whole number of 12.5% quarterly vests",
+        ),
+        ({"grant_date": "2024-09-19"}, "first_vest_date must be on or after grant_date"),
+        ({"grant_value": "-1"}, "grant_value must be >= 0"),
+        ({"comp_event_id": 999}, "comp_event_id does not name a comp review"),
+    ],
+)
+async def test_grant_validation_new_fields(auth_client, overrides, detail):
+    resp = await auth_client.post(GRANTS, json=grant_payload(**overrides))
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == detail
+
+
+async def test_award_id_is_unique_across_grants(auth_client):
+    await create_grant(auth_client, award_id="X-1")
+    dup = await auth_client.post(GRANTS, json=grant_payload(label="Other", award_id="X-1"))
+    assert dup.status_code == 409
+    assert dup.json()["detail"] == "award ID 'X-1' is already on another grant"
+
+
+async def test_blank_award_id_stores_null(auth_client):
+    created = await create_grant(auth_client, award_id="   ")
+    assert created["award_id"] is None
+
+
+async def test_the_award_id_width_is_judged_after_trimming(auth_client):
+    # The stored value is the trimmed one, so a padded ID that fits once trimmed is accepted —
+    # on create and on edit — and only a trimmed ID past String(40) is refused.
+    created = await create_grant(auth_client, award_id="  " + "A" * 40 + "  ")
+    assert created["award_id"] == "A" * 40
+    patched = await auth_client.patch(
+        f"{GRANTS}/{created['id']}", json={"award_id": " " + "B" * 40 + " "}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["award_id"] == "B" * 40
+    too_wide = await auth_client.post(
+        GRANTS, json=grant_payload(label="Too wide", award_id=" " + "C" * 41 + " ")
+    )
+    assert too_wide.status_code == 422, too_wide.text
+
+
+@pytest.mark.parametrize(
+    ("overrides", "detail"),
+    [
+        ({"step_pct": "1.5"}, "step_pct must be in (0, 1]"),
+        # The default 25% cliff leaves 75%, which 10% steps cannot finish: the sentence names
+        # the grant's own step.
+        ({"step_pct": "0.1"}, "cliff_pct must leave a whole number of 10% quarterly vests"),
+        # 1 + 0.9999 / 0.0001 = 10,000 vests: a typo, not a plan.
+        ({"cliff_pct": "0.0001", "step_pct": "0.0001"}, "a grant may have at most 64 vests"),
+        # Bounded quantizes: Numeric(7,4) keeps 3 integer digits, Numeric(14,2) twelve.
+        ({"step_pct": "1e26"}, "step_pct: |value| must be below 10^3"),
+        ({"grant_value": "1e20"}, "grant_value: |value| must be below 10^12"),
+        # "-0.001" rounds to -0.00, which compares == 0: the raw sign is checked too.
+        ({"grant_value": "-0.001"}, "grant_value must be >= 0"),
+        (
+            {"grant_date": "1026-12-09"},
+            "grant_date: date must be between 1900-01-01 and 2100-12-31",
+        ),
+    ],
+)
+async def test_grant_validation_fences_the_new_fields(auth_client, overrides, detail):
+    resp = await auth_client.post(GRANTS, json=grant_payload(**overrides))
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == detail
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"award_id": "x" * 41}, {"comp_event_id": 0}, {"comp_event_id": 2**31}],
+)
+async def test_grant_schema_fences_the_award_id_width_and_the_review_id(auth_client, overrides):
+    # award_id is String(40); comp_event_id is an int4 FK. Both are refused by the schema
+    # before a too-long string or an out-of-range id could reach asyncpg as a 500.
+    resp = await auth_client.post(GRANTS, json=grant_payload(**overrides))
+    assert resp.status_code == 422, resp.text
+
+
+async def test_a_grant_links_to_an_existing_review_and_patch_nulls_clear_the_new_facts(
+    auth_client, db, frozen_today
+):
+    review = CompEvent(label="2025 focal", focal_year=2025, current_base=Decimal("100000.00"))
+    db.add(review)
+    await db.commit()
+    created = await create_grant(
+        auth_client,
+        kind="special",
+        cliff_pct="0.125",
+        step_pct="0.125",
+        first_vest_date="2025-03-19",
+        grant_date="2024-12-11",
+        grant_value="5600",
+        award_id="X-9",
+        comp_event_id=review.id,
+    )
+    assert created["comp_event_id"] == review.id
+
+    resp = await auth_client.patch(
+        f"{GRANTS}/{created['id']}",
+        json={
+            "step_pct": None,
+            "grant_date": None,
+            "grant_value": None,
+            "award_id": None,
+            "comp_event_id": None,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # step_pct is NOT NULL: its explicit null is the house no-op, so the 8-vest term stands.
+    assert (body["step_pct"], body["vest_count"]) == ("0.1250", 8)
+    # The four nullable facts really clear.
+    assert (body["grant_date"], body["grant_value"], body["award_id"], body["comp_event_id"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    # No stated value left, so the echo falls back to shares x price: 700 x 45.12.
+    assert body["value_at_grant"] == "31584.00"
+    assert body["pending"] is False  # no grant date, nothing to wait for
+
+
+async def test_patch_grant_validates_the_new_facts_on_the_merged_row(auth_client):
+    created = await create_grant(auth_client, grant_date="2024-09-01")
+    # Moving the first vest before the stored grant date fails on the MERGED pair.
+    early = await auth_client.patch(
+        f"{GRANTS}/{created['id']}", json={"first_vest_date": "2024-08-21"}
+    )
+    assert early.status_code == 422
+    assert early.json()["detail"] == "first_vest_date must be on or after grant_date"
+    # A step the stored 25% cliff cannot finish with is refused the same way.
+    uneven = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"step_pct": "0.1"})
+    assert uneven.status_code == 422
+    assert uneven.json()["detail"] == "cliff_pct must leave a whole number of 10% quarterly vests"
+    # A step it can finish with re-counts the term: 1 cliff vest + 0.75 / 0.125 = 7.
+    even = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"step_pct": "0.125"})
+    assert even.status_code == 200, even.text
+    assert (even.json()["step_pct"], even.json()["vest_count"]) == ("0.1250", 7)
+    # The review link is checked on PATCH too.
+    orphan = await auth_client.patch(f"{GRANTS}/{created['id']}", json={"comp_event_id": 999})
+    assert orphan.status_code == 422
+    assert orphan.json()["detail"] == "comp_event_id does not name a comp review"
+
+
+async def test_patch_award_id_keeps_its_own_and_refuses_another_grants(auth_client):
+    first = await create_grant(auth_client, award_id="X-1")
+    second = await create_grant(auth_client, label="Other", award_id="X-2")
+    # Re-sending its own award ID is not a conflict (the check excludes the row itself).
+    kept = await auth_client.patch(
+        f"{GRANTS}/{first['id']}", json={"award_id": "X-1", "shares": 800}
+    )
+    assert kept.status_code == 200, kept.text
+    # Another grant's ID is, judged on the TRIMMED value that would be stored.
+    clash = await auth_client.patch(f"{GRANTS}/{second['id']}", json={"award_id": " X-1 "})
+    assert clash.status_code == 409
+    assert clash.json()["detail"] == "award ID 'X-1' is already on another grant"

@@ -115,9 +115,9 @@ class PersonFacts:
 @dataclass(frozen=True)
 class RsuFacts:
     """This year's vests: `projected` is the card's own `vest.income_projected` (past vests at
-    their vest-day close, later ones at today's quote) and `future_income` its not-yet-vested
-    part; the two `reference_*` figures price that part at the close on or before the 1st of
-    the month instead — None when no such price exists."""
+    the prior trading day's close, the employer's taxable FMV; later ones at today's quote) and
+    `future_income` its not-yet-vested part; the two `reference_*` figures price that part at
+    the close on or before the 1st of the month instead — None when no such price exists."""
 
     projected: Decimal
     future_income: Decimal

@@ -14,6 +14,7 @@ from app.models import (
     PaycheckProfile,
     Person,
     RsuGrant,
+    VestDateException,
 )
 
 
@@ -22,17 +23,17 @@ async def test_espp_lot_roundtrip(db):
         EsppLot(
             purchase_date=date(2024, 2, 29),
             qualifying_date=date(2025, 9, 1),
-            shares=Decimal("260"),
-            subscription_price=Decimal("48.509"),
-            purchase_fmv=Decimal("79.112"),
-            purchase_price=Decimal("41.23265"),
+            shares=Decimal("175"),
+            subscription_price=Decimal("52.347"),
+            purchase_fmv=Decimal("83.416"),
+            purchase_price=Decimal("44.49495"),
         )
     )
     await db.commit()
     lot = (await db.execute(select(EsppLot))).scalar_one()
     assert lot.sold_date is None
-    assert lot.shares == Decimal("260")
-    assert lot.purchase_price == Decimal("41.23265")  # 5 dp must survive exactly
+    assert lot.shares == Decimal("175")
+    assert lot.purchase_price == Decimal("44.49495")  # 5 dp must survive exactly
 
 
 async def test_paycheck_profile_roundtrip(db):
@@ -43,20 +44,20 @@ async def test_paycheck_profile_roundtrip(db):
         PaycheckProfile(
             person_id=me.id,
             effective_date=date(2026, 3, 1),
-            annual_salary=Decimal("188930"),
-            trad_401k_pct=Decimal("0.13"),
+            annual_salary=Decimal("150000"),
+            trad_401k_pct=Decimal("0.10"),
             roth_401k_pct=Decimal("0"),
-            after_tax_401k_pct=Decimal("0.03"),
-            espp_pct=Decimal("0.11"),
-            withholding_pct=Decimal("0.334009166"),
-            dental_vision_per_check=Decimal("12.50"),
-            hsa_per_check=Decimal("100.00"),
+            after_tax_401k_pct=Decimal("0.05"),
+            espp_pct=Decimal("0.08"),
+            withholding_pct=Decimal("0.287654321"),
+            dental_vision_per_check=Decimal("9.75"),
+            hsa_per_check=Decimal("75.00"),
         )
     )
     await db.commit()
     p = (await db.execute(select(PaycheckProfile))).scalar_one()
     assert p.pay_periods_per_year == 24
-    assert p.withholding_pct == Decimal("0.334009166")
+    assert p.withholding_pct == Decimal("0.287654321")
     assert p.person_id == me.id
 
 
@@ -73,7 +74,7 @@ async def test_paycheck_profiles_are_unique_per_person_not_per_date(db):
             PaycheckProfile(
                 person_id=me.id,
                 effective_date=date(2026, 1, 1),
-                annual_salary=Decimal("188930"),
+                annual_salary=Decimal("150000"),
             ),
             PaycheckProfile(
                 person_id=partner.id,
@@ -98,13 +99,14 @@ async def test_paycheck_profiles_are_unique_per_person_not_per_date(db):
 async def test_comp_event_and_period_and_setting(db):
     db.add(
         CompEvent(
+            label="2025 focal",
             focal_year=2025,
-            current_base=Decimal("151000"),
-            new_base=Decimal("162000"),
-            unvested_rsus=Decimal("2152"),
-            unvested_price=Decimal("129.565056"),
-            refresh_rsus=Decimal("502"),
-            grant_price=Decimal("129.59"),
+            current_base=Decimal("104000"),
+            new_base=Decimal("111000"),
+            unvested_rsus=Decimal("1300"),
+            unvested_value=Decimal("98765.432"),
+            refresh_rsus=Decimal("72"),
+            grant_price=Decimal("205.40"),
         )
     )
     db.add(
@@ -112,9 +114,9 @@ async def test_comp_event_and_period_and_setting(db):
             label="2026 Feb purchase",
             period_start=date(2025, 9, 1),
             period_end=date(2026, 2, 27),
-            semi_annual_base=Decimal("81000"),
+            semi_annual_base=Decimal("64000"),
             additional_payments=Decimal("0"),
-            contribution_pct=Decimal("0.14"),
+            contribution_pct=Decimal("0.12"),
         )
     )
     db.add(AppSetting(key="swr_pct", value={"value": 0.04}))
@@ -122,8 +124,8 @@ async def test_comp_event_and_period_and_setting(db):
     setting = await db.get(AppSetting, "swr_pct")
     assert setting.value == {"value": 0.04}
     ev = (await db.execute(select(CompEvent))).scalar_one()
-    # Numeric(14,4): the sheet's 6-dp unvested price rounds to 4 dp — documented and pinned
-    assert ev.unvested_price == Decimal("129.5651")
+    # Numeric(14,2): the stated unvested value is money — a third decimal rounds to cents.
+    assert ev.unvested_value == Decimal("98765.43")
 
 
 async def test_rsu_grant_roundtrip(db):
@@ -173,7 +175,7 @@ async def test_espp_offering_roundtrip_and_unique_start(db):
     db.add(
         EsppOffering(
             offering_start=date(2023, 9, 1),
-            subscription_price=Decimal("48.50900"),
+            subscription_price=Decimal("52.34700"),
             notes="first enrollment",
         )
     )
@@ -181,7 +183,7 @@ async def test_espp_offering_roundtrip_and_unique_start(db):
     row = (await db.execute(select(EsppOffering))).scalar_one()
     assert row.offering_start == date(2023, 9, 1)
     # Numeric(14,5) — the lot price family, 5dp survives the round trip.
-    assert row.subscription_price == Decimal("48.50900")
+    assert row.subscription_price == Decimal("52.34700")
     assert row.notes == "first enrollment"
 
     db.add(EsppOffering(offering_start=date(2023, 9, 1), subscription_price=Decimal("1")))
@@ -199,10 +201,83 @@ async def test_espp_offering_subscription_price_must_be_positive(db):
     await db.rollback()
 
 
-async def test_focal_year_unique(db):
-    db.add(CompEvent(focal_year=2025, current_base=Decimal("1")))
+async def test_focal_year_repeats_and_label_is_the_unique_key(db):
+    # An accelerated focal can land in the same calendar year as that year's standard focal
+    # (2026-12-06 spec §4.1): focal_year is no longer a key — label is.
+    db.add(CompEvent(label="FY31 Focal", focal_year=2030, current_base=Decimal("1")))
+    db.add(CompEvent(label="FY32 Accelerated Focal", focal_year=2030, current_base=Decimal("2")))
     await db.commit()
-    db.add(CompEvent(focal_year=2025, current_base=Decimal("2")))
+    db.add(CompEvent(label="FY31 Focal", focal_year=2031, current_base=Decimal("3")))
+    with pytest.raises(IntegrityError):
+        await db.commit()
+    await db.rollback()
+
+
+async def test_comp_event_defaults(db):
+    event = CompEvent(label="FY31 Focal", focal_year=2030, current_base=Decimal("1"))
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+    assert (event.cycle, event.split_factor) == ("standard", 1)
+    assert event.unvested_value is None and event.stated_annual_pay is None
+
+
+async def test_rsu_grant_new_columns_and_award_id_unique(db):
+    grant = RsuGrant(
+        kind="special",
+        label="A special",
+        shares=40,
+        grant_price=Decimal("50"),
+        first_vest_date=date(2031, 3, 19),
+        cliff_pct=Decimal("0.125"),
+        award_id="A-1",
+    )
+    db.add(grant)
+    await db.commit()
+    await db.refresh(grant)
+    assert grant.step_pct == Decimal("0.0625")  # Python default; server_default matches
+    assert grant.comp_event_id is None and grant.grant_date is None and grant.grant_value is None
+    db.add(
+        RsuGrant(
+            kind="refresh",
+            label="Another",
+            shares=1,
+            grant_price=Decimal("1"),
+            first_vest_date=date(2031, 3, 19),
+            cliff_pct=Decimal("0.0625"),
+            award_id="A-1",
+        )
+    )
+    with pytest.raises(IntegrityError):
+        await db.commit()
+    await db.rollback()
+
+
+async def test_deleting_a_review_nulls_its_grants_link(db):
+    event = CompEvent(label="FY31 Focal", focal_year=2030, current_base=Decimal("1"))
+    db.add(event)
+    await db.flush()
+    grant = RsuGrant(
+        kind="refresh",
+        label="FY31 grant",
+        shares=10,
+        grant_price=Decimal("5"),
+        first_vest_date=date(2030, 6, 19),
+        cliff_pct=Decimal("0.0625"),
+        comp_event_id=event.id,
+    )
+    db.add(grant)
+    await db.commit()
+    await db.delete(event)
+    await db.commit()
+    await db.refresh(grant)
+    assert grant.comp_event_id is None  # ON DELETE SET NULL
+
+
+async def test_vest_date_exception_scheduled_date_unique(db):
+    db.add(VestDateException(scheduled_date=date(2031, 3, 19), actual_date=date(2031, 3, 18)))
+    await db.commit()
+    db.add(VestDateException(scheduled_date=date(2031, 3, 19), actual_date=date(2031, 3, 20)))
     with pytest.raises(IntegrityError):
         await db.commit()
     await db.rollback()
@@ -221,7 +296,7 @@ async def test_paycheck_profile_match_columns_round_trip(db):
         PaycheckProfile(
             person_id=me.id,
             effective_date=date(2026, 2, 1),
-            annual_salary=Decimal("188930"),
+            annual_salary=Decimal("150000"),
             match_rate_1=Decimal("1"),
             match_band_1=Decimal("6000.00"),
             match_rate_2=Decimal("0.5"),
@@ -256,7 +331,7 @@ async def test_paycheck_profile_employer_hsa_columns_round_trip(db):
         PaycheckProfile(
             person_id=me.id,
             effective_date=date(2026, 2, 1),
-            annual_salary=Decimal("188930"),
+            annual_salary=Decimal("150000"),
             hsa_employer_annual=Decimal("2000.00"),
             hsa_employer_per_dependent=Decimal("500.00"),
             hsa_dependents=2,

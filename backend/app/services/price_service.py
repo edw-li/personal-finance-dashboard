@@ -216,8 +216,9 @@ def _update_dividend_metadata(security: Security, bars: list[DailyBar], today: d
     security.ex_div_date = max((b.bar_date for b in events), default=None)
 
 
-# The deep window reaches a little past the earliest vest so the on-or-before lookup always
-# has a bar to land on even when the vest date itself was a holiday.
+# The deep window reaches a little past the earliest vest so the prior-close lookup (the last
+# bar strictly BEFORE a vest, 2026-12-06 spec §2.5) always has a bar to land on, even when the
+# days before the first vest were a weekend or a holiday.
 EMPLOYER_BACKFILL_BUFFER_DAYS = 14
 # The watermark that makes the extinguish AIRTIGHT (branch review I1): when the provider's
 # own history starts after `needed` (an employer that listed later, a depth-capped feed),
@@ -230,10 +231,11 @@ EMPLOYER_BACKFILL_KEY = "employer_backfill_floor"
 async def backfill_employer_history(db: AsyncSession, provider: PriceProvider) -> int:
     """One-time deep backfill of the employer ticker's daily closes, back past the earliest of
     the earliest RSU vest, the earliest ESPP purchase and the earliest ESPP offering start
-    (2026-08-21: the vesting schedule prices past tranches at their own vest-date closes, and
-    the standing HISTORY_WINDOW_DAYS refresh window cannot reach a grant that began vesting
-    years ago — those vests rendered "no stored price" forever; 2026-09-07 spec §3.4: the ESPP
-    price chart draws every lot and every offering's subscription rule on this history).
+    (2026-08-21: the vesting schedule prices past tranches off stored closes — the prior
+    trading day's since 2026-12-06 — and the standing HISTORY_WINDOW_DAYS refresh window cannot
+    reach a grant that began vesting years ago — those vests rendered "no stored price" forever;
+    2026-09-07 spec §3.4: the ESPP price chart draws every lot and every offering's subscription
+    rule on this history).
 
     Self-extinguishing two ways: the oldest stored bar reaching the needed date (the normal
     case), or the recorded watermark saying this depth was already fetched (the provider's
@@ -256,10 +258,10 @@ async def backfill_employer_history(db: AsyncSession, provider: PriceProvider) -
     if security is None or security.is_manual_priced:
         return 0
     # Three anchors, the earliest wins (2026-09-07 spec §3.4): the vesting calendar prices past
-    # tranches at their own closes, and the ESPP price chart draws every purchase on the line
-    # and the subscription rule from each offering's start — so the deep window must reach the
-    # oldest of the three. An absent source simply drops out; with none there is nothing to
-    # reach for. `min` over dates, never over Optionals.
+    # tranches at the close before each vest, and the ESPP price chart draws every purchase on
+    # the line and the subscription rule from each offering's start — so the deep window must
+    # reach the oldest of the three. An absent source simply drops out; with none there is
+    # nothing to reach for. `min` over dates, never over Optionals.
     anchors = [
         d
         for d in (

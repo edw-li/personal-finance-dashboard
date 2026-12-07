@@ -15,7 +15,7 @@ class EsppLot(Base):
     qualifying_date: Mapped[date] = mapped_column(Date)
     shares: Mapped[Decimal] = mapped_column(Numeric(12, 4))
     # Numeric(14,5), not (14,4): the sheet's purchase price genuinely carries 5 dp
-    # (0.85 x 48.509 = 41.23265) — 4 dp would break cent-exact cost-basis reconciliation.
+    # (0.85 x 52.347 = 44.49495) — 4 dp would break cent-exact cost-basis reconciliation.
     subscription_price: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     purchase_fmv: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     purchase_price: Mapped[Decimal] = mapped_column(Numeric(14, 5))
@@ -104,28 +104,49 @@ class PaycheckProfile(Base):
 
 
 class CompEvent(Base):
+    """One compensation REVIEW as its statement states it (2026-12-06 spec §4.1). Share counts
+    and prices are in STATEMENT units (`split_factor` converts: 1 statement share = N today);
+    grants (`RsuGrant`) are stored in today's units because the vest engine vests them."""
+
     __tablename__ = "comp_events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    focal_year: Mapped[int] = mapped_column(unique=True)
+    # The review's own name ("FY31 Focal") — the natural key since focal_year stopped being one.
+    label: Mapped[str] = mapped_column(String(60), unique=True)
+    # 'standard' | 'accelerated' | 'off_cycle' (API-validated). server_default repeated from
+    # the migration so `alembic check` stays clean (rsu_grants.vest_quantum's precedent).
+    cycle: Mapped[str] = mapped_column(String(12), default="standard", server_default="standard")
+    level: Mapped[str | None] = mapped_column(String(60))
+    # Calendar year of the review. NOT unique: an accelerated focal can share a year.
+    focal_year: Mapped[int] = mapped_column()
+    base_effective_date: Mapped[date | None] = mapped_column(Date)
+    # The equity effective date — the day the review's grants were made.
+    grant_date: Mapped[date | None] = mapped_column(Date)
     current_base: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     new_base: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     unvested_rsus: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
-    unvested_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    # "Total unvested value" as stated — it INCLUDES this review's grants.
+    unvested_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    unvested_as_of: Mapped[date | None] = mapped_column(Date)
     refresh_rsus: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    # The statement's conversion price.
     grant_price: Mapped[Decimal | None] = mapped_column(Numeric(14, 4))
+    split_factor: Mapped[int] = mapped_column(default=1, server_default="1")
+    stated_annual_pay: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     notes: Mapped[str | None] = mapped_column(Text)
 
 
 class RsuGrant(Base):
     """Dashboard-only equity grants (2026-08-21 spec). NOT in the spreadsheet: the importer
-    never reads or writes this table (pinned in test_importer_apply.py). Vest rows are never
+    never reads or writes this table (pinned in test_importer_apply.py) — still true now that a
+    grant can link to the comp review that made it (2026-12-06 spec §3). Vest rows are never
     stored — rsu_vesting computes the schedule from these parameters at read time."""
 
     __tablename__ = "rsu_grants"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(10))  # 'new_hire' | 'refresh' (API-validated)
+    # 'new_hire' | 'refresh' | 'special' (API-validated)
+    kind: Mapped[str] = mapped_column(String(10))
     label: Mapped[str] = mapped_column(String(60), unique=True)
     focal_year: Mapped[int | None] = mapped_column()
     shares: Mapped[int] = mapped_column()  # whole shares by definition
@@ -136,7 +157,32 @@ class RsuGrant(Base):
     # final vest trues up to `shares`). 1 = single shares (refresh grants); the user's real
     # offer grant vests in tens (broker-verified 2026-08-21, spec §8.2).
     vest_quantum: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Each later vest adds this share of the grant (2026-12-06 spec §2.2): 6.25% quarterly for
+    # 4-year grants, 12.5% for a 2-year special. Python default too: tests build ORM rows directly.
+    step_pct: Mapped[Decimal] = mapped_column(
+        Numeric(7, 4), default=Decimal("0.0625"), server_default="0.0625"
+    )
+    grant_date: Mapped[date | None] = mapped_column(Date)
+    # The statement's target value — the RSU count is ceil(value / conversion price).
+    grant_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    award_id: Mapped[str | None] = mapped_column(String(40), unique=True)
+    comp_event_id: Mapped[int | None] = mapped_column(
+        ForeignKey("comp_events.id", ondelete="SET NULL"), index=True
+    )
     notes: Mapped[str | None] = mapped_column(Text)
+
+
+class VestDateException(Base):
+    """A company vest day that moved off the grid (2026-12-06 spec §2.4): every grant's tranche
+    scheduled on `scheduled_date` vests on `actual_date` instead. Company-wide by design — one
+    vest day is shared by every grant."""
+
+    __tablename__ = "vest_date_exceptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scheduled_date: Mapped[date] = mapped_column(Date, unique=True)
+    actual_date: Mapped[date] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(200))
 
 
 class EsppOffering(Base):

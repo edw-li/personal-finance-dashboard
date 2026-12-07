@@ -3,7 +3,7 @@
 import dataclasses
 import datetime
 import re
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.importer.cells import (
     Q2,
@@ -940,6 +940,18 @@ class ParsedCompEvent:
     refresh_rsus: Decimal | None
     grant_price: Decimal | None
 
+    @property
+    def unvested_value(self) -> Decimal | None:
+        """The review's stated unvested value as the sheet gives it: count x price, to the cent;
+        None unless both are filled."""
+        if self.unvested_rsus is None or self.unvested_price is None:
+            return None
+        return (self.unvested_rsus * self.unvested_price).quantize(Q2, rounding=ROUND_HALF_UP)
+
+
+# comp_events.unvested_value is a Numeric(14, 2).
+UNVESTED_VALUE_INT_DIGITS = 12
+
 
 @dataclasses.dataclass
 class ParsedFocalHistory:
@@ -969,17 +981,25 @@ def parse_focal_history(ws) -> ParsedFocalHistory:
             continue
         seen_years.add(year)
         ref = cell_ref("Focal History", rnum, 2)
-        events.append(
-            ParsedCompEvent(
-                focal_year=year,
-                current_base=current_base,
-                new_base=to_decimal(row[3], Q2, 10, ctx=ref, issues=issues),
-                unvested_rsus=to_decimal(row[6], Q4, 8, ctx=ref, issues=issues),
-                unvested_price=to_decimal(row[7], Q4, 10, ctx=ref, issues=issues),
-                refresh_rsus=to_decimal(row[9], Q4, 8, ctx=ref, issues=issues),
-                grant_price=to_decimal(row[10], Q4, 10, ctx=ref, issues=issues),
-            )
+        event = ParsedCompEvent(
+            focal_year=year,
+            current_base=current_base,
+            new_base=to_decimal(row[3], Q2, 10, ctx=ref, issues=issues),
+            unvested_rsus=to_decimal(row[6], Q4, 8, ctx=ref, issues=issues),
+            unvested_price=to_decimal(row[7], Q4, 10, ctx=ref, issues=issues),
+            refresh_rsus=to_decimal(row[9], Q4, 8, ctx=ref, issues=issues),
+            grant_price=to_decimal(row[10], Q4, 10, ctx=ref, issues=issues),
         )
+        # Each factor fits its own column, but the applier stores their product too: bounded
+        # here like every other cell, so it blocks the run instead of overflowing at flush.
+        value = event.unvested_value
+        if value is not None and value.copy_abs() >= 10**UNVESTED_VALUE_INT_DIGITS:
+            issues.error(
+                f"{ref}: unvested value {event.unvested_rsus} x {event.unvested_price} exceeds "
+                f"NUMERIC({UNVESTED_VALUE_INT_DIGITS} integer digits) bounds"
+            )
+            continue
+        events.append(event)
     return ParsedFocalHistory(events=events, issues=issues)
 
 
