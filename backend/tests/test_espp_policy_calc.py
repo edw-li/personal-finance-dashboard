@@ -68,3 +68,54 @@ def test_plan_year_rows_prices_each_purchase_from_the_offering_covering_its_purc
         (date(2031, 2, 28), D("40.00"), date(2030, 9, 3)),
         (date(2031, 8, 29), D("30.00"), date(2031, 3, 3)),
     ]
+
+
+# --- the stored closes, and the words a warning prints ---
+
+
+def test_employer_closes_look_up_a_day_and_the_first_close_on_or_after_it():
+    closes = calc.EmployerCloses(
+        [
+            (date(2031, 3, 3), D("31.2000")),  # Mon; Sat Mar 1 and Sun Mar 2 have none
+            (date(2031, 3, 4), D("31.5000")),
+            (date(2031, 3, 5), D("0.0000")),  # only a hand edit stores this: it prices nothing
+        ]
+    )
+    assert (closes.oldest_day, closes.newest_day) == (date(2031, 3, 3), date(2031, 3, 4))
+    assert closes.close_on(date(2031, 3, 4)) == D("31.5000")
+    assert closes.close_on(date(2031, 3, 1)) is None
+    assert closes.close_on(date(2031, 3, 5)) is None
+    assert closes.first_close_on_or_after(date(2031, 3, 1)) == (date(2031, 3, 3), D("31.2000"))
+    assert closes.first_close_on_or_after(date(2031, 3, 4)) == (date(2031, 3, 4), D("31.5000"))
+
+
+def test_employer_closes_search_at_most_ten_days_ahead():
+    closes = calc.EmployerCloses([(date(2031, 3, 12), D("33.0000"))])
+    # Mar 2 + 10 days = Mar 12: found. Mar 1 + 10 days = Mar 11: not.
+    assert closes.first_close_on_or_after(date(2031, 3, 2)) == (date(2031, 3, 12), D("33.0000"))
+    assert closes.first_close_on_or_after(date(2031, 3, 1)) is None
+    empty = calc.EmployerCloses()
+    assert (empty.oldest_day, empty.newest_day) == (None, None)
+    assert empty.first_close_on_or_after(date(2031, 3, 12)) is None
+
+
+def test_price_text_prints_cents_unless_the_value_needs_more_places():
+    assert calc.price_text(D("52.3000")) == "$52.30"
+    assert calc.price_text(D("1234.5")) == "$1,234.50"
+    assert calc.price_text(D("7.65375")) == "$7.65375"  # a split-adjusted price keeps its places
+
+
+def test_pct_text_prints_a_rate_without_trailing_zeros():
+    assert calc.pct_text(D("0.080000000")) == "8%"
+    assert calc.pct_text(D("0.125")) == "12.5%"
+    assert calc.pct_text(D("0.10")) == "10%"
+
+
+def test_first_trading_day_estimate_skips_weekends_new_years_day_and_labor_day():
+    assert calc.first_trading_day_estimate(2031, 9) == date(2031, 9, 2)  # Mon Sep 1: Labor Day
+    assert calc.first_trading_day_estimate(2030, 9) == date(2030, 9, 3)  # Sun 1, Labor Day Mon 2
+    assert calc.first_trading_day_estimate(2031, 3) == date(2031, 3, 3)  # Sat 1, Sun 2
+    assert calc.first_trading_day_estimate(2033, 3) == date(2033, 3, 1)  # a Tuesday
+    assert calc.first_trading_day_estimate(2031, 1) == date(2031, 1, 2)  # Wed Jan 1: New Year's
+    assert calc.first_of_next_month(date(2031, 8, 29)) == date(2031, 9, 1)
+    assert calc.first_of_next_month(date(2031, 12, 15)) == date(2032, 1, 1)

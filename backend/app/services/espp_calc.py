@@ -21,7 +21,7 @@ purchase_fmv > 0, so `purchase_price` is at least 0.01 and neither division can 
 """
 
 import calendar
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
@@ -32,6 +32,8 @@ MONEY_QUANTUM = Decimal("0.01")
 PCT_QUANTUM = Decimal("0.000001")
 # The IRS §423 limit, spelled at money scale so the chained unused_25k stays 2dp.
 ANNUAL_LIMIT = Decimal("25000.00")
+# How far past a day the close lookup searches for the first trading day (spec §3).
+CLOSE_SEARCH_DAYS = 10
 
 
 def half_up2(value: Decimal) -> Decimal:
@@ -79,6 +81,66 @@ def first_qualifying_day(purchase_date: date, grant_date: date) -> date:
     more than 1 year after the purchase, so the first qualifying day is the later of the two
     anniversaries plus one day. `grant_date` is the covering offering's offering_start."""
     return max(anniversary(grant_date, 2), anniversary(purchase_date, 1)) + timedelta(days=1)
+
+
+def first_of_next_month(day: date) -> date:
+    return date(day.year + 1, 1, 1) if day.month == 12 else date(day.year, day.month + 1, 1)
+
+
+def first_trading_day_estimate(year: int, month: int) -> date:
+    """The first Mon–Fri of the month, skipping New Year's Day and Labor Day (September's
+    first Monday) — the estimate for a month with no stored closes yet. It only labels a
+    hypothetical offering (spec §5); no figure is priced from it."""
+    day = date(year, month, 1)
+    while (
+        day.weekday() >= 5
+        or (month == 1 and day.day == 1)
+        or (month == 9 and day.weekday() == 0 and day.day <= 7)
+    ):
+        day += timedelta(days=1)
+    return day
+
+
+# --- the words a warning prints ---
+
+
+def price_text(value: Decimal) -> str:
+    """'$52.30' — cents when the value is cent-exact, else every significant place, so a
+    split-adjusted 7.65375 never prints as a rounded $7.65."""
+    cents = value.quantize(MONEY_QUANTUM)
+    if cents == value:
+        return f"${cents:,.2f}"
+    return f"${value.normalize():,f}"
+
+
+def pct_text(value: Decimal) -> str:
+    """'8%' for 0.080000000, '12.5%' for 0.125."""
+    return f"{(value * 100).normalize():f}%"
+
+
+class EmployerCloses:
+    """The espp_ticker security's stored daily closes (price_history), by day. Built empty
+    when the soft link dangles: every lookup then answers None and every check that needs a
+    close stays quiet. A non-positive close (only a hand edit can store one) is dropped — it
+    can price nothing."""
+
+    def __init__(self, rows: Iterable[tuple[date, Decimal]] = ()) -> None:
+        self._by_day = {day: close for day, close in rows if close > 0}
+        self.oldest_day: date | None = min(self._by_day, default=None)
+        self.newest_day: date | None = max(self._by_day, default=None)
+
+    def close_on(self, day: date) -> Decimal | None:
+        return self._by_day.get(day)
+
+    def first_close_on_or_after(self, day: date) -> tuple[date, Decimal] | None:
+        """(date, close) of the first stored close from `day` to `day` + 10 days — the
+        first trading day on or after it (rule A) — or None."""
+        for offset in range(CLOSE_SEARCH_DAYS + 1):
+            candidate = day + timedelta(days=offset)
+            close = self._by_day.get(candidate)
+            if close is not None:
+                return candidate, close
+        return None
 
 
 def running_avg_paid(lots) -> list[Decimal | None]:
