@@ -823,6 +823,44 @@ def price_row_fmvs(
     return priced, warnings
 
 
+def assume_resets(rows: list[RowPlan], today: date) -> list[RowPlan]:
+    """The modeler's "assume a reset" toggle (spec §5) — never on unless asked, because the
+    plan documents only link to the reset rule. In chain order: a purchase that has not
+    happened, priced at the knob or the quote, whose FMV is below its subscription price
+    moves the year's LATER purchases from the same offering into a hypothetical one —
+    subscription price = that FMV, grant date = the first trading day of the next month
+    (estimated: no close exists for it yet). Recorded purchases, typed subscription
+    prices and a later offering the user already stored all keep their own price."""
+    planned = list(rows)
+    for index, row in enumerate(planned):
+        if (
+            row.recorded is not None
+            or row.period_end < today
+            or row.fmv_source not in ("override", "quote")
+            or row.subscription_source == "override"
+            or row.subscription_price is None
+            or row.purchase_fmv is None
+            or row.purchase_fmv >= row.subscription_price
+        ):
+            continue
+        month = first_of_next_month(row.period_end)
+        grant = first_trading_day_estimate(month.year, month.month)
+        for later_index in range(index + 1, len(planned)):
+            later = planned[later_index]
+            if (
+                later.recorded is None
+                and later.subscription_source != "override"
+                and later.offering_start == row.offering_start
+            ):
+                planned[later_index] = replace(
+                    later,
+                    subscription_price=row.purchase_fmv,
+                    offering_start=grant,
+                    subscription_source="assumed_reset",
+                )
+    return planned
+
+
 def lot_metrics(lot, current_price: Decimal | None, today: date) -> dict:
     """The `espp_lots` computed columns for one stored row.
 

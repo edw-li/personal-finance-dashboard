@@ -470,3 +470,51 @@ async def test_modeler_takes_a_lot_inside_a_period_stored_with_its_calendar_end(
     assert (aug["period_start"], aug["period_end"]) == ("2031-03-01", "2031-08-31")
     assert chain_row(aug) == "38.00000 32.30000 15006.00 184 184 True 5943.20 7360.00 0.00 9062.80"
     assert body["totals"]["contributions_complete"] is True
+
+
+# --- the "assume a reset" toggle (spec §5) ---
+
+
+async def test_assume_reset_prices_the_later_purchase_from_a_hypothetical_offering(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000")
+    await add_offering(auth_client)
+    # 60000.00 a half at 25% puts 15000.00 into each 2032 purchase.
+    await add_period(auth_client, "Sep 2031–Feb 2032", "2031-09-01", "2032-02-27", "60000", "0.25")
+    await add_period(auth_client, "Mar–Aug 2032", "2032-03-01", "2032-08-31", "60000", "0.25")
+
+    plain = (await auth_client.get(MODELER, params={"year": 2032})).json()
+    assert plain["assume_reset"] is False
+    feb, aug = plain["periods"]
+    # Feb 27 at the 36.00 quote: ceil2(0.85 x 36.00) = 30.60; floor(15000.00 / 30.60) = 490
+    # shares for 14994.00, 25k value 490 x 40.00 = 19600.00, and 6.00 carries.
+    assert chain_row(feb) == "36.0000 30.60 15000.00 490 625 False 14994.00 19600.00 6.00 0.00"
+    # Aug 31 at 40.00: floor((25000 - 19600) / 40.00) = 135 shares, cost 135 x 30.60 =
+    # 4131.00, and 15006.00 - 4131.00 = 10875.00 is refunded.
+    assert chain_row(aug) == "36.0000 30.60 15006.00 135 135 True 4131.00 5400.00 0.00 10875.00"
+
+    reset = (await auth_client.get(MODELER, params={"year": 2032, "assume_reset": "true"})).json()
+    assert reset["assume_reset"] is True
+    assert reset["subscription_source"] == "mixed"
+    feb, aug = reset["periods"]
+    assert feb["subscription_source"] == "offering"
+    assert (aug["subscription_source"], aug["subscription_price"], aug["offering_start"]) == (
+        "assumed_reset",
+        "36.0000",
+        "2032-03-01",
+    )
+    # Aug 31 at 36.00: floor(5400.00 / 36.00) = 150 shares, cost 150 x 30.60 = 4590.00,
+    # and 15006.00 - 4590.00 = 10416.00 is refunded.
+    assert chain_row(aug) == "36.0000 30.60 15006.00 150 150 True 4590.00 5400.00 0.00 10416.00"
+    assert RESET_LINE in reset["warnings"]
+
+    # A typed subscription price prices every row, so the toggle has nothing to move.
+    typed = (
+        await auth_client.get(
+            MODELER, params={"year": 2032, "assume_reset": "true", "subscription_price": "40"}
+        )
+    ).json()
+    assert typed["assume_reset"] is False
+    assert {row["subscription_source"] for row in typed["periods"]} == {"override"}

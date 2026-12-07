@@ -237,10 +237,11 @@ class ModelerPeriodOut(BaseModel):
     additional_payments: Decimal
     contribution_pct: Pct9
     # The price THIS row was chained at, plus its provenance: offering_start is None when
-    # the row fell back to the latest quote or an override priced it.
+    # the row fell back to the latest quote or an override priced it. "assumed_reset" is
+    # the modeler's hypothetical offering (?assume_reset=true, 2026-12-06 spec §5).
     subscription_price: Decimal
     offering_start: date | None
-    subscription_source: Literal["override", "offering", "latest_price"]
+    subscription_source: Literal["override", "offering", "latest_price", "assumed_reset"]
     # The FMV THIS row was priced at (spec §6): a recorded lot's, the purchase-date close,
     # the typed knob or the latest quote.
     purchase_fmv: Decimal
@@ -311,4 +312,7 @@ class ModelerOut(BaseModel):
     warnings: list[str]
     periods: list[ModelerPeriodOut]
     totals: ModelerTotalsOut
+    # True when the "assume a reset" toggle was APPLIED (spec §5) — a typed
+    # subscription_price prices every row, so it switches the assumption off.
+    assume_reset: bool
     reset_watch: ResetWatchOut

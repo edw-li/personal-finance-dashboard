@@ -66,6 +66,7 @@ from app.services.espp_calc import (
     RecordedLot,
     ResetWatch,
     StoredPeriod,
+    assume_resets,
     ceil2,
     covering_offering,
     first_qualifying_day,
@@ -810,6 +811,7 @@ async def modeler(
     purchase_fmv: Decimal | None = None,
     carry_forward: Decimal | None = None,
     year: YearQuery = None,
+    assume_reset: bool = False,
     db: AsyncSession = Depends(get_db),
 ) -> ModelerOut:
     """One calendar year chained against the 25k limit, rows planned by stored-wins /
@@ -820,6 +822,9 @@ async def modeler(
     warning); blank FMV = the latest quote. Either FMV moves only purchases that have not
     happened — a recorded lot keeps its FMV and a past purchase takes its stored close.
     Blank carry = 0.
+    `assume_reset=true` prices the year's later purchases from a hypothetical reset
+    offering after a future purchase below its subscription price (off by default: the
+    rule is the plan's, not its documents').
     """
     stored = list(
         (
@@ -891,6 +896,10 @@ async def modeler(
         rows, closes, fmv, "override" if fmv_override is not None else "quote"
     )
     warnings.extend(fmv_warnings)
+    # A typed subscription price prices every row, so there is nothing left to reset.
+    reset_applied = assume_reset and sub_override is None
+    if reset_applied:
+        rows = assume_resets(rows, today)
 
     result = run_modeler(rows, purchase_fmv=fmv, carry_forward=carry, discount=discount)
     warnings.extend(result.warnings)
@@ -999,5 +1008,6 @@ async def modeler(
             total_refund=result.totals.total_refund,
             contributions_complete=result.totals.contributions_complete,
         ),
+        assume_reset=reset_applied,
         reset_watch=_reset_watch_out(watch),
     )

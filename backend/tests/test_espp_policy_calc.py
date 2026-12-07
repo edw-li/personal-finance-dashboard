@@ -720,3 +720,43 @@ def test_run_modeler_refuses_a_row_without_an_fmv():
     rows, _ = calc.plan_year_rows(2032, [], [FIRST], None, None)
     with pytest.raises(ValueError, match="without an FMV"):
         calc.run_modeler(rows, purchase_fmv=None, carry_forward=D("0.00"), discount=DISCOUNT)
+
+
+# --- the "assume a reset" toggle (spec §5) ---
+
+
+def test_assume_resets_moves_later_purchases_to_a_hypothetical_offering():
+    rows, _ = calc.plan_year_rows(2032, [], [FIRST], None, None)  # Feb 27, Aug 31, 2032
+    rows, _ = calc.price_row_fmvs(rows, calc.EmployerCloses(), D("36.0000"), "quote")
+    reset = calc.assume_resets(rows, WATCH_TODAY)
+    assert reset[0] == rows[0]  # the purchase that would trigger it keeps its offering
+    aug = reset[1]
+    # The Feb 27 FMV (36.00) is below its 40.00 subscription price: the next offering's
+    # price is that FMV, granted Mon Mar 1, 2032 (estimated: no close is stored yet).
+    assert (aug.subscription_price, aug.offering_start, aug.subscription_source) == (
+        D("36.0000"),
+        date(2032, 3, 1),
+        "assumed_reset",
+    )
+
+
+def test_assume_resets_leaves_past_typed_and_at_price_purchases_alone():
+    rows, _ = calc.plan_year_rows(2032, [], [FIRST], None, None)
+    rows, _ = calc.price_row_fmvs(rows, calc.EmployerCloses(), D("36.0000"), "quote")
+    # On Mon Mar 15, 2032 the February purchase has happened: no assumption about it.
+    assert calc.assume_resets(rows, date(2032, 3, 15)) == rows
+    # A typed subscription price prices every row: nothing to reset.
+    typed, _ = calc.plan_year_rows(2032, [], [FIRST], None, D("40.00"))
+    typed, _ = calc.price_row_fmvs(typed, calc.EmployerCloses(), D("36.0000"), "quote")
+    assert calc.assume_resets(typed, WATCH_TODAY) == typed
+    # An FMV at the subscription price is not below it.
+    at_price, _ = calc.price_row_fmvs(rows, calc.EmployerCloses(), D("40.00"), "quote")
+    assert calc.assume_resets(at_price, WATCH_TODAY) == at_price
+
+
+def test_assume_resets_keeps_a_reset_offering_the_user_stored():
+    # On Wed Jan 15, 2031 the Feb 28 purchase is ahead and below FIRST's 40.00, but Aug 29
+    # belongs to the stored RESET offering (Mar 3, 2031 at 30.00) already.
+    rows, _ = calc.plan_year_rows(2031, [], [FIRST, RESET], None, None)
+    rows, _ = calc.price_row_fmvs(rows, calc.EmployerCloses(), D("36.0000"), "quote")
+    assert calc.assume_resets(rows, date(2031, 1, 15)) == rows
