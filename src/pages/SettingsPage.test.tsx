@@ -239,12 +239,14 @@ const SPENDING_DIFF = {
 
 const STALE_FILE_HINT = 'If you changed the workbook after choosing it, pick the file again.'
 // Not "This cannot be undone" any more (2026-09-23 spec §B3): the apply saves a restore point
-// first, and the sentence points at the control that restores it.
+// first, and the sentence points at the control that restores it. Comp reviews and paycheck
+// profiles are create-only since the 2026-12-06 comp review spec (§7), so it says they are kept.
 const CLOBBER_WARNING =
   'Apply this workbook to the live database? Sheet values overwrite imported rows — ' +
   'taxes inputs and brackets you edited in the UI for sheet-covered years WILL be ' +
-  'reset to the sheet. A restore point of your current data is saved first — you can ' +
-  'roll back from Settings › Data › Restore.'
+  'reset to the sheet. Comp reviews and paycheck profiles you already have are never ' +
+  'overwritten (the report lists any differences). A restore point of your current data ' +
+  'is saved first — you can roll back from Settings › Data › Restore.'
 const APPLIED_NOTE = 'Other pages load the new data on their next visit.'
 
 const xlsx = (name = 'finances.xlsx') => new File(['xlsx bytes'], name)

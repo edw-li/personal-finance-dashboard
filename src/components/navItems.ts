@@ -93,7 +93,7 @@ export const NAV_SECTIONS: NavSection[] = [
         to: '/comp',
         label: 'Comp',
         icon: Briefcase,
-        keywords: ['rsu', 'vest', 'vesting', 'grant', 'equity', 'tc', 'focal'],
+        keywords: ['rsu', 'vest', 'vesting', 'grant', 'equity', 'tc', 'focal', 'review', 'raise', 'promotion', 'statement', 'special grant'],
       },
       {
         to: '/espp',

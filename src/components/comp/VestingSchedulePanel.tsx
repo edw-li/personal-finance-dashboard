@@ -217,8 +217,8 @@ export default function VestingSchedulePanel({
   // Rendered in BOTH branches below: a grant too broken to schedule is dropped from `grants`
   // with a warning naming it, so the zero-grant empty state is exactly where a warning is most
   // likely to be the only evidence that the grant exists at all. Drift first — it is
-  // informational (focal history disagreeing with a grant is a hint, never an error) and the
-  // two lists stay apart so they can be toned apart later.
+  // informational (a review's statement disagreeing with its grants is a hint, never an
+  // error) and the two lists stay apart so they can be toned apart later.
   const warningNotes = (
     <>
       {schedule.drift_warnings.map((warning) => (

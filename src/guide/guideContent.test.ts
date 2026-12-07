@@ -278,13 +278,57 @@ describe('guide content — the Projection card claims no direction it cannot kn
   })
 })
 
+// After a comp review (2026-12-06 comp review spec §9): the routine that copies a statement in and
+// works what it sets off, the review words in the glossary, and no line left describing the old
+// one-row-per-year focal history or a grant kind that sets the cliff.
+describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
+  const card = (id: string) => allCards.find(({ card }) => card.id === id)?.card
+  const taskText = (id: string) => {
+    const task = allTasks.find(({ task }) => task.id === id)?.task
+    expect(task, id).toBeDefined()
+    return [...(task?.steps ?? []), ...(task?.watch ?? [])].join(' ')
+  }
+
+  it('the routine copies the statement, reads its checks, works the follow-ups and checks the broker', () => {
+    expect(chapterOf('routine-comp-review')).toBe('routines')
+    const steps = (card('routine-comp-review')?.tasks ?? []).flatMap((task) => task.steps).join(' ')
+    for (const label of [
+      '**Record a comp review**', '**Checks**', '**Split factor**', '**Save review**', '**Add paycheck profile**',
+      '**Update ESPP eligible pay**', '**Award ID**', '**Vest-date exceptions**',
+    ]) {
+      expect(steps, label).toContain(label)
+    }
+    expect(steps).toContain('tax inputs stay manual')
+  })
+
+  it('the glossary defines the review words, and a focal year is no longer a key', () => {
+    const terms = new Map((card('ref-glossary')?.definitions ?? []).map((term) => [term.title, term.text]))
+    for (const term of ['Comp review', 'Conversion price', 'Pre-split shares', 'Vest-date exception', 'Vest value (FMV)']) {
+      expect(terms.has(term), term).toBe(true)
+    }
+    expect(terms.get('Focal year')).toContain('reviews may share one')
+    expect(terms.get('Vest value (FMV)')).toContain('prior trading day')
+  })
+
+  it('the Comp card names the new grid and the exceptions card, and nothing keys reviews by year', () => {
+    const comp = card('page-comp')!
+    const text = [...comp.tasks, ...(comp.more ?? [])].map((task) => taskText(task.id)).join(' ') + (comp.watch ?? []).join(' ')
+    expect(text).not.toContain('One row per focal year')
+    expect(text).not.toMatch(/kind (sets|carries) the cliff/i)
+    expect(taskText('comp-grant-add')).toContain('**Vesting**')
+    expect(taskText('comp-vesting-read')).toContain('(2nd in December)')
+    expect(taskText('comp-vesting-read')).toContain('prior trading day')
+    expect(taskText('comp-vest-exception')).toContain('**Add exception**')
+  })
+})
+
 // The user's coverage list (spec §5.4). Live since lane V retired the pending list: every
 // content lane has landed, so a missing id is a hole in the guide, not a lane still working.
 describe('guide content — required coverage (spec §5.4)', () => {
   const REQUIRED = [
     'accounts-add', 'accounts-owner', 'cards-owner', 'paycheck-person', 'update-balances', 'update-spending', 'update-close',
     'portfolio-transaction', 'portfolio-security', 'portfolio-classify', 'cards-add', 'cards-multipliers', 'cards-credit-add',
-    'paycheck-profile-add', 'paycheck-try-it', 'comp-grant-add', 'comp-focal-add', 'espp-offering-add', 'espp-lot-add',
+    'paycheck-profile-add', 'paycheck-try-it', 'comp-grant-add', 'comp-review-add', 'espp-offering-add', 'espp-lot-add',
     'espp-lot-sold', 'taxes-year-create', 'taxes-tables', 'taxes-inputs', 'taxes-will-i-owe', 'taxes-whatif-sale',
     'projection-assumptions', 'projection-retire-month', 'calendar-add-event', 'calendar-subscribe', 'assistant-ask', 'assistant-key',
   ]

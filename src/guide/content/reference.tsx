@@ -438,9 +438,34 @@ export const REFERENCE_CARDS: GuideCard[] = [
         "text": "When an ESPP lot becomes a qualifying disposition; the discount and lookback gain at purchase."
       },
       {
+        "id": "term-comp-review",
+        "title": "Comp review",
+        "text": "One review statement on Comp: the base it moves, the grants it awards and the totals it states, checked against your grants. Reviews are named, not keyed by year."
+      },
+      {
         "id": "term-focal-year",
         "title": "Focal year",
-        "text": "The review year a grant or a raise belongs to — the column Focal history is keyed by."
+        "text": "The calendar year a review took effect in — reviews may share one (an accelerated focal)."
+      },
+      {
+        "id": "term-conversion-price",
+        "title": "Conversion price",
+        "text": "The share price a review statement turns each grant’s target value into RSUs at — the value divided by it, rounded up to a whole share."
+      },
+      {
+        "id": "term-pre-split-shares",
+        "title": "Pre-split shares",
+        "text": "Share counts from before a stock split: one statement share is the split factor’s worth of shares today. A grant made before the split vests in whole pre-split shares."
+      },
+      {
+        "id": "term-vest-value-fmv",
+        "title": "Vest value (FMV)",
+        "text": "A past vest’s taxable value: its shares at the prior trading day’s close — the last trading day before the vest date. A future vest is valued at the latest quote and marked est."
+      },
+      {
+        "id": "term-vest-date-exception",
+        "title": "Vest-date exception",
+        "text": "A company vest day that really fell on another date. Recorded once on Comp, it moves every grant’s vest that day."
       },
       {
         "id": "term-marginal-rate-effective-rate-safe-harbor",

@@ -112,7 +112,7 @@ const ROUTE_SAMPLES: Record<string, SamplePrompt[]> = {
   '/comp': [
     {
       label: 'Comp trajectory',
-      prompt: 'Summarize my compensation trajectory across focal years: base, equity, and total.',
+      prompt: 'Summarize my compensation trajectory across my comp reviews: base, equity, and total.',
     },
   ],
 }
