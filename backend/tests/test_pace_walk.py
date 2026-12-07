@@ -109,7 +109,7 @@ def test_graces_window_counts_the_same_eight_paydays_as_the_tax_card():
         )
     ]
     # Sep 15, Sep 30, Oct 15, Oct 30, Nov 13, Nov 30, Dec 15, Dec 31 — real paydays pulled back
-    # over weekends — the tax card's 8 grid checks from Sep 16.
+    # over weekends — the very 8 checks the tax card prices (withholding_calc.check_dates).
     walked = walk(grace, grace[0], date(2026, 9, 23), JAN, DEC)
     assert walked.projected["elective"] == D("800.00")  # 8 x 100
     assert walked.projected["hsa_employee"] == D("600.00")  # 8 x 75

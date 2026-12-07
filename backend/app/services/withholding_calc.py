@@ -48,6 +48,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.services import day_labels
+from app.services.business_days import semi_monthly_paydays
 from app.services.paycheck_calc import breakdown
 from app.services.tax_service import Bracket, walk
 
@@ -211,9 +212,21 @@ class WithholdingEstimate:
     partner_early_note: str | None = None
 
 
+SEMI_MONTHLY = 24
+
+
 def check_dates(year: int, periods: int) -> list[date]:
-    """Check i (1..P) implied on day ceil(i x days_in_year / P) — deterministic, ~semi-monthly
-    at P=24, always ending Dec 31. Integer ceil: -(-a // b)."""
+    """The year's paycheck dates for a cadence of `periods` checks.
+
+    Semi-monthly (24) is REAL payroll: the 15th and the month's last day, each moved back
+    to the previous business day — `business_days.semi_monthly_paydays`, the dates the pace
+    strip and the calendar already use (2026-12-06 spec §6). A synthetic grid priced a
+    raise effective on the 1st onto the check BEFORE it (the 4th 2026 grid check fell on
+    Mar 2). Every other cadence keeps the even grid: jan1 + ceil(i x days / periods) - 1,
+    always ending Dec 31. Integer ceil: -(-a // b).
+    """
+    if periods == SEMI_MONTHLY:
+        return [day for month in range(1, 13) for day in semi_monthly_paydays(year, month)]
     days = 366 if isleap(year) else 365
     jan1 = date(year, 1, 1)
     return [jan1 + timedelta(days=-(-i * days // periods) - 1) for i in range(1, periods + 1)]
@@ -330,11 +343,13 @@ def _salary_leg(year: int, today: date, profiles: list) -> _SalaryLeg:
     `breakdown` per check against the profile in force on THAT day.
 
     One payroll start (2026-09-23 spec §W1): a grid check dated ON OR BEFORE the person's
-    earliest profile's effective date pays nothing and is not counted. The grid's check on the
-    1st pays the half-month BEFORE it, so a job that starts on the 1st is first paid on the
-    16th — and a check dated on a LATER profile's effective date is still priced by that
-    profile (a switch keeps "on or after"). A first profile on or before Jan 1 excludes nothing
-    (the first grid check is Jan 16), which is what keeps such a household byte-identical.
+    earliest profile's effective date pays nothing and is not counted. On the real
+    semi-monthly calendar a check pays the half-month that ENDS on it, so a job starting on
+    the 1st is first paid on the 15th (or the business day before it). Other cadences keep
+    the even grid, where the check on the 1st pays the half-month before it. A check dated on
+    a LATER profile's effective date is still priced by that profile (a switch keeps "on or
+    after"). A first profile on or before Jan 1 excludes nothing (a semi-monthly year's first
+    payday is mid-January), which is what keeps such a household byte-identical.
 
     Preconditions are the module's (see the header): every profile's
     `pay_periods_per_year` >= 1, fenced at the API boundary. An empty list is not an

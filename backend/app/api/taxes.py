@@ -707,27 +707,41 @@ def _breakdown_for(feed: EngineFeed) -> TaxBreakdown:
     )
 
 
+def _salary_as_of(year: int, today: date) -> date:
+    """The day whose paycheck profile a tax year's salary chip reads: a PAST year's
+    Dec 31 (the salary that year ended on), otherwise today — the current year's chip
+    is "what you earn now", and a future year's starts from the same profile."""
+    return date(year, 12, 31) if year < today.year else today
+
+
 async def _profile_salaries(
-    db: AsyncSession, columns: list[int | None], today: date
+    db: AsyncSession, columns: list[int | None], as_of: date, *, year_end: date
 ) -> dict[int, Decimal]:
-    """Each person column's annual salary from THEIR paycheck profile in force, or no
-    entry at all for a person who has none.
+    """Each person column's annual salary from THEIR paycheck profile in force on `as_of`,
+    or no entry at all for a person who has none.
 
     `_default_profile` is the paycheck router's own "profile in force" rule, borrowed
     rather than re-derived (this module's cross-router note): the Paycheck page and the
     Taxes page must never disagree about which profile is current, which is also why the
-    clock read here is the PRODUCT day — the same one that router reads. One query per
-    person on a household of two or three.
+    clock read for the current year is the PRODUCT day — the same one that router reads
+    (`_salary_as_of` picks the day per tax year). One query per person on a household of
+    two or three.
+
+    `year_end` is the tax year's Dec 31. That router falls back to a person's earliest
+    FUTURE profile, which is right for "the check that is coming" but not when that profile
+    starts after the tax year ends: the year has no salary on file, so it gets no chip. For
+    a past year `as_of` IS `year_end`, so only an in-force profile survives.
     """
     salaries: dict[int, Decimal] = {}
     for column in columns:
         if column is None:
             continue  # the roster-less column: no person, so no profile can exist
-        profile = await _default_profile(db, column, today)
-        if profile is not None:
-            salaries[column] = profile.annual_salary.quantize(
-                SUGGESTION_QUANTUM, rounding=ROUND_HALF_UP
-            )
+        profile = await _default_profile(db, column, as_of)
+        if profile is None or profile.effective_date > year_end:
+            continue
+        salaries[column] = profile.annual_salary.quantize(
+            SUGGESTION_QUANTUM, rounding=ROUND_HALF_UP
+        )
     return salaries
 
 
@@ -784,10 +798,13 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     # The HEAD of the derived-W2 chain, and the last chip on it: `annual_salary` has no
     # formula of its own, but a person with a paycheck profile in force has already told
     # the app their salary, and this page should offer it rather than ask twice (2026-08-27
-    # spec §4.1). Per column, from THAT person's profile; a column whose person has none
+    # spec §4.1). Per column, from THAT person's profile in force in THIS tax year (a past
+    # year's Dec 31, else today — 2026-12-06 spec §6); a column whose person has none
     # keeps an empty suggestion. Applying it now moves the two computed lines below it on
     # the next preview, which is the chain doing what it says.
-    for column, salary in (await _profile_salaries(db, columns, clock.product_today())).items():
+    as_of = _salary_as_of(year, clock.product_today())
+    salaries = await _profile_salaries(db, columns, as_of, year_end=date(year, 12, 31))
+    for column, salary in salaries.items():
         suggestions[column][ANNUAL_SALARY_KEY] = salary
     # Household keys, so the same value in every column (a household row renders from the
     # first one) — and the only suggestions on this payload that are not a sheet formula,
