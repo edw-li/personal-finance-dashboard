@@ -91,6 +91,18 @@
   align-items: end;
 }
 
+/* The lot form's boxes carry notes of different lengths: top-aligned, every box in a row
+   sits level under its label and the notes hang below, instead of each box riding up by
+   its own note's height. */
+.espp-lot-form,
+.espp-lot-form .espp-sold-pair {
+  align-items: start;
+}
+
+.espp-lot-form .espp-field {
+  justify-content: flex-start;
+}
+
 .espp-form .espp-field-note {
   grid-column: 1 / -1;
   display: block;

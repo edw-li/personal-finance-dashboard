@@ -435,7 +435,7 @@ function LotsPanel({
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="espp-form"
+        className="espp-form espp-lot-form"
         onSubmit={(e) => {
           e.preventDefault()
           submit()
