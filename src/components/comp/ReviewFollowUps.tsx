@@ -7,7 +7,6 @@ import { undoBatch } from '../../api/lifecycle'
 import { createProfileLogged, updateProfileLogged } from '../../api/paycheck'
 import BusyButton from '../feedback/BusyButton'
 import { caretLost } from '../feedback/focusable'
-import { useLatest } from '../reorder/useLatest'
 import { FeedBanner } from '../shell/Feed'
 import { useToast } from '../ToastProvider'
 import type { EsppFollowUpOut, PaycheckFollowUpOut, ReviewFollowUpsOut } from '../../types/api'
@@ -59,6 +58,11 @@ function afterWrite(before: string[], key: string): string[] {
  * After a write the strip reads again (the server re-derives what is left), and the chip stays
  * busy until that answer is on screen; the caret then moves on to the next step left. An Undo
  * reads again too, and hands the caret to the chip it brought back.
+ *
+ * The panel keys the strip by its review (and the salary facts its steps derive from), so a
+ * mounted strip follows one review for its whole life, and every read it makes is that review's.
+ * An Undo pressed in an older strip's toast reads again into that strip, which is gone; the one
+ * on screen read its own steps when it mounted.
  */
 export default function ReviewFollowUps({ eventId, label }: { eventId: number; label: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -74,9 +78,6 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
   // The newest read; an older one that answers late (a write's, an Undo's, the last review's —
   // every new review's first read is newer) is dropped rather than painted over it.
   const ticket = useRef(0)
-  // The review the strip follows NOW — an Undo pressed after the strip moved to another review
-  // must read that one, not the review it was offered for.
-  const latest = useLatest({ eventId })
 
   /** Read review `id`'s strip, and paint the answer if no newer read began meanwhile. */
   const load = useCallback((id: number) => {
@@ -115,9 +116,8 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
   /** Read again, then hand the caret on (FocusIntent) — if it is still on `anchor`, where it
    *  stood when the user pressed, or lost. */
   const reload = (prefer: string[], anchor: Element | null) => {
-    const id = latest.current.eventId
-    focusNext.current = { eventId: id, prefer, anchor }
-    return load(id)
+    focusNext.current = { eventId, prefer, anchor }
+    return load(eventId)
   }
 
   const current = loaded?.eventId === eventId ? loaded : null
