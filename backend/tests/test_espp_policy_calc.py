@@ -531,3 +531,192 @@ def test_planned_rows_say_where_their_subscription_price_came_from():
     assert {r.subscription_source for r in override_rows} == {"override"}
     quote_rows, _ = calc.plan_year_rows(2031, [], [], D("36.00"), None)
     assert {r.subscription_source for r in quote_rows} == {"latest_price"}
+
+
+# --- the chain: per-row FMV, recorded rows, the share cap (spec §6) ---
+
+
+def figures(row: calc.PeriodResult) -> str:
+    """A chained row in one line: FMV, price, available, shares, 25k max, over the limit,
+    cost, 25k value, carry out, refund."""
+    return " ".join(
+        str(value)
+        for value in (
+            row.purchase_fmv,
+            row.purchase_price,
+            row.available,
+            row.shares,
+            row.max_shares_25k,
+            row.over_limit,
+            row.cost,
+            row.value_25k,
+            row.carry_forward_out,
+            row.refund,
+        )
+    )
+
+
+def totals(result: calc.ModelerResult) -> str:
+    """25k value, out of pocket, FMV of shares, 25k remaining, shares, contributions,
+    refunds, contributions complete."""
+    t = result.totals
+    return " ".join(
+        str(value)
+        for value in (
+            t.total_25k_value,
+            t.out_of_pocket_cost,
+            t.fmv_of_shares,
+            t.remaining_25k,
+            t.total_shares,
+            t.total_contribution,
+            t.total_refund,
+            t.contributions_complete,
+        )
+    )
+
+
+def test_price_row_fmvs_takes_the_close_on_a_reached_purchase_date_else_the_fallback():
+    this_year, _ = calc.plan_year_rows(2031, [], [FIRST], None, None)  # Feb 28, Aug 29
+    next_year, _ = calc.plan_year_rows(2032, [], [FIRST], None, None)  # Feb 27, Aug 31
+    priced, warnings = calc.price_row_fmvs(this_year + next_year, WATCH_CLOSES, D("36.00"), "quote")
+    assert warnings == []
+    assert [(r.purchase_fmv, r.fmv_source) for r in priced] == [
+        (D("52.3000"), "close"),
+        (D("38.0000"), "close"),
+        (D("36.00"), "quote"),  # 2032 is past the newest stored close (Sep 2, 2031)
+        (D("36.00"), "quote"),
+    ]
+    typed, _ = calc.price_row_fmvs(next_year, WATCH_CLOSES, D("45.00"), "override")
+    assert {(r.purchase_fmv, r.fmv_source) for r in typed} == {(D("45.00"), "override")}
+    recorded, _ = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
+    )
+    unchanged, _ = calc.price_row_fmvs(recorded, WATCH_CLOSES, D("36.00"), "quote")
+    assert unchanged == recorded  # a lot's FMV is the fact
+
+
+def test_price_row_fmvs_says_when_a_reached_purchase_date_has_no_close():
+    # A stored period ending on Sun Aug 31, 2031: inside the stored history (it reaches Sep
+    # 2), but no close is stored for a Sunday.
+    stored = [stored_period(8, H2_2031, date(2031, 3, 1), date(2031, 8, 31))]
+    rows, _ = calc.plan_year_rows(2031, stored, [FIRST], None, None)
+    priced, warnings = calc.price_row_fmvs(rows, WATCH_CLOSES, D("36.00"), "quote")
+    assert (priced[1].purchase_fmv, priced[1].fmv_source) == (D("36.00"), "quote")
+    assert warnings == [
+        "no stored close on Aug 31, 2031 for Mar–Aug 2031; its FMV is the latest quote"
+    ]
+
+
+def test_run_modeler_prices_each_row_at_its_own_fmv():
+    # Seeded from a 2030 period: 50000.00 a half at 10%, so each 2031 row contributes
+    # 5000.00. Feb 28 closed at 52.30; Aug 29 is past this history, so it takes the quote.
+    seed = stored_period(
+        1, "Mar–Aug 2030", date(2030, 3, 1), date(2030, 8, 30), base="50000.00", pct="0.10"
+    )
+    rows, _ = calc.plan_year_rows(2031, [seed], [FIRST], None, None)
+    closes = calc.EmployerCloses([(date(2031, 2, 28), D("52.3000"))])
+    rows, _ = calc.price_row_fmvs(rows, closes, D("36.00"), "quote")
+    result = calc.run_modeler(
+        rows, purchase_fmv=D("36.00"), carry_forward=D("0.00"), discount=DISCOUNT
+    )
+    h1, h2 = result.periods
+    # H1: ceil2(0.85 x min(40.00, 52.30)) = 34.00; floor(5000.00 / 34.00) = 147 shares under
+    # a floor(25000 / 40.00) = 625 limit; cost 147 x 34.00 = 4998.00; 25k value
+    # 147 x 40.00 = 5880.00; carry 5000.00 - 4998.00 = 2.00.
+    assert figures(h1) == "52.3000 34.00 5000.00 147 625 False 4998.00 5880.00 2.00 0.00"
+    # H2: ceil2(0.85 x min(40.00, 36.00)) = 30.60; available 5000.00 + 2.00 = 5002.00;
+    # floor(5002.00 / 30.60) = 163 under floor((25000 - 5880) / 40.00) = 478; cost
+    # 163 x 30.60 = 4987.80; 25k value 6520.00; carry 5002.00 - 4987.80 = 14.20.
+    assert figures(h2) == "36.00 30.60 5002.00 163 478 False 4987.80 6520.00 14.20 0.00"
+    # FMV of shares at each row's own FMV: 147 x 52.30 + 163 x 36.00 = 7688.10 + 5868.00.
+    assert totals(result) == "12400.00 9985.80 13556.10 12600.00 310 10000.00 0.00 True"
+
+
+def test_run_modeler_chains_recorded_purchases_into_the_25k_cap():
+    # Both periods 60000.00 at 25% (15000.00 each), each ending on its lot's purchase date.
+    stored = [
+        stored_period(1, H1_2031, date(2030, 9, 1), date(2031, 2, 28)),
+        stored_period(2, H2_2031, date(2031, 3, 1), date(2031, 8, 29)),
+    ]
+    rows, warnings = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
+    )
+    assert warnings == []
+    result = calc.run_modeler(
+        rows, purchase_fmv=D("36.00"), carry_forward=D("0.00"), discount=DISCOUNT
+    )
+    h1, h2 = result.periods
+    # H1: the lot's 441 shares at 34.00; cost 441 x 34.00 = 14994.00 of 15000.00, so 6.00
+    # carries; 25k value 441 x 40.00 = 17640.00.
+    assert figures(h1) == "52.30000 34.00000 15000.00 441 625 False 14994.00 17640.00 6.00 0.00"
+    # H2: floor((25000 - 17640) / 40.00) = 184 = the lot's shares, so the cap binds: cost
+    # 184 x 32.30 = 5943.20 of 15006.00 and 15006.00 - 5943.20 = 9062.80 is refunded.
+    assert figures(h2) == "38.00000 32.30000 15006.00 184 184 True 5943.20 7360.00 0.00 9062.80"
+    assert (h1.shares_before_limit, h2.shares_before_limit) == (441, 464)  # floor(15006/32.30)
+    # FMV of shares: 441 x 52.30 + 184 x 38.00 = 23064.30 + 6992.00 = 30056.30.
+    assert totals(result) == "25000.00 20937.20 30056.30 0.00 625 30000.00 9062.80 True"
+
+
+def test_run_modeler_takes_a_recorded_purchase_without_a_period_as_shares_only():
+    rows, _ = calc.plan_year_rows(
+        2031, [], [FIRST], None, None, lots=[LOT_FEB, LOT_AUG], today=WATCH_TODAY
+    )
+    result = calc.run_modeler(
+        rows, purchase_fmv=D("36.00"), carry_forward=D("0.00"), discount=DISCOUNT
+    )
+    h1, h2 = result.periods
+    assert figures(h1) == "52.30000 34.00000 None 441 625 False None 17640.00 None None"
+    assert figures(h2) == "38.00000 32.30000 None 184 184 True None 7360.00 None None"
+    assert h1.contribution is None
+    # The cash sums cover no row, so they are 0.00 and the totals say they are incomplete.
+    assert totals(result) == "25000.00 0.00 30056.30 0.00 625 0.00 0.00 False"
+
+
+def test_run_modeler_caps_a_purchase_at_120000_shares():
+    row = calc.RowPlan(
+        period_id=None,
+        stored=False,
+        label=H2_2031,
+        period_start=date(2031, 3, 1),
+        period_end=date(2031, 8, 29),
+        semi_annual_base=D("200000.00"),
+        additional_payments=D("0.00"),
+        contribution_pct=D("0.25"),
+        subscription_price=D("0.20"),
+        offering_start=None,
+    )
+    result = calc.run_modeler(
+        [row], purchase_fmv=D("0.25"), carry_forward=D("0.00"), discount=DISCOUNT
+    )
+    (only,) = result.periods
+    # ceil2(0.85 x 0.20) = 0.17; floor(50000.00 / 0.17) = 294117 shares of cash, the 25k
+    # limit allows floor(25000 / 0.20) = 125000, and the plan caps a purchase at 120000.
+    # Cost 120000 x 0.17 = 20400.00; 25k value 120000 x 0.20 = 24000.00; the cap binds, so
+    # 50000.00 - 20400.00 = 29600.00 is refunded.
+    assert only.shares_before_limit == 294117
+    assert figures(only) == "0.25 0.17 50000.00 120000 125000 True 20400.00 24000.00 0.00 29600.00"
+
+
+def test_run_modeler_clamps_a_recorded_purchase_its_period_could_not_have_paid_for():
+    # 4000.00 at 25% puts in 1000.00; the lot cost 441 x 34.00 = 14994.00.
+    stored = [stored_period(1, H1_2031, date(2030, 9, 1), date(2031, 2, 28), base="4000.00")]
+    rows, _ = calc.plan_year_rows(
+        2031, stored, [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
+    )
+    result = calc.run_modeler(
+        rows, purchase_fmv=D("36.00"), carry_forward=D("0.00"), discount=DISCOUNT
+    )
+    assert (result.periods[0].carry_forward_out, result.periods[0].refund) == (
+        D("0.00"),
+        D("0.00"),
+    )
+    assert result.warnings == [
+        "Sep 2030–Feb 2031: the recorded purchase cost $14,994.00, more than the $1,000.00 "
+        "its stored period put in — check the period's pay and rate"
+    ]
+
+
+def test_run_modeler_refuses_a_row_without_an_fmv():
+    rows, _ = calc.plan_year_rows(2032, [], [FIRST], None, None)
+    with pytest.raises(ValueError, match="without an FMV"):
+        calc.run_modeler(rows, purchase_fmv=None, carry_forward=D("0.00"), discount=DISCOUNT)

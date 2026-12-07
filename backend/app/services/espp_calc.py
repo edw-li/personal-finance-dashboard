@@ -22,7 +22,7 @@ purchase_fmv > 0, so `purchase_price` is at least 0.01 and neither division can 
 
 import calendar
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
@@ -34,6 +34,8 @@ MONEY_QUANTUM = Decimal("0.01")
 PCT_QUANTUM = Decimal("0.000001")
 # The IRS §423 limit, spelled at money scale so the chained unused_25k stays 2dp.
 ANNUAL_LIMIT = Decimal("25000.00")
+# Rule D: the plan buys at most this many shares for one person on one purchase date.
+MAX_SHARES_PER_PURCHASE = 120_000
 # How far past a day the close lookup searches for the first trading day (spec §3).
 CLOSE_SEARCH_DAYS = 10
 # "Differs by more than half a cent" (spec §3, §4). Closes are stored at 4 dp and lot
@@ -596,18 +598,21 @@ def plan_year_rows(
 class PeriodResult:
     period: RowPlan
     eligible_earnings: Decimal
-    contribution: Decimal
-    available: Decimal
+    # None only on a recorded purchase with no stored period (contribution_known False).
+    contribution: Decimal | None
+    available: Decimal | None
     purchase_price: Decimal
     shares_before_limit: int
     unused_25k: Decimal  # the limit remaining at the START of this period
     max_shares_25k: int
     over_limit: bool
-    shares: int
-    cost: Decimal
-    carry_forward_out: Decimal
-    refund: Decimal
+    # A whole count — a recorded lot's stored shares are whole too, unless hand-typed.
+    shares: int | Decimal
+    cost: Decimal | None
+    carry_forward_out: Decimal | None
+    refund: Decimal | None
     value_25k: Decimal
+    purchase_fmv: Decimal  # the FMV this row was priced at (its own, else the argument)
 
 
 @dataclass(frozen=True)
@@ -617,64 +622,117 @@ class ModelerTotals:
     fmv_of_shares: Decimal
     remaining_25k: Decimal
     # 2026-09-07 spec §3.3 — the chain meter's labels and tiles, exposed so no client sums.
-    total_shares: int
+    total_shares: int | Decimal
     total_contribution: Decimal
     total_refund: Decimal
+    # 2026-12-06 spec §6: the cash sums cover the rows whose contributions are known; this
+    # says whether that was every row.
+    contributions_complete: bool
 
 
 @dataclass(frozen=True)
 class ModelerResult:
-    purchase_fmv: Decimal
+    purchase_fmv: Decimal | None
     carry_forward: Decimal
     periods: list[PeriodResult]
     totals: ModelerTotals
+    warnings: list[str] = field(default_factory=list)
+
+
+def _whole(shares: Decimal) -> int | Decimal:
+    """A stored share count as the chain counts shares: an int when whole (the wire then
+    reads "441", not "441.0000"), else the exact Decimal a hand-typed fraction holds."""
+    return int(shares) if shares == shares.to_integral_value() else shares.normalize()
 
 
 def run_modeler(
     rows: list[RowPlan],
-    purchase_fmv: Decimal,
+    purchase_fmv: Decimal | None,
     carry_forward: Decimal,
     discount: Decimal,
 ) -> ModelerResult:
     """The sheet's chained per-period model over ONE calendar year.
 
-    The subscription price is PER ROW now — offerings resolve it per period (2026-08-23
-    spec §4), so a mid-cycle reset year chains two different prices. This is the day the
-    old "computed once, echoed per period" shape was kept for. purchase_fmv stays one
-    knob for the year, which keeps r31's every-share-at-the-last-FMV quirk a no-op by
-    construction. `rows` must already be the target year's, in chain order; every row
-    must be priced (the router 422s unpriced rows before calling). `discount` is the plan's
-    fraction — 0.15 = 15 % off — and is the caller's to supply.
+    The subscription price is PER ROW — offerings resolve it per purchase (2026-08-23
+    spec §4), so a mid-cycle reset year chains two different prices. So is the FMV
+    (2026-12-06 spec §6): a row priced by price_row_fmvs carries its own, and
+    `purchase_fmv` is only the fallback for a row that carries none. `rows` must already
+    be the target year's, in chain order; every row must be priced (the router 422s
+    unpriced rows before calling). `discount` is the plan's fraction — 0.15 = 15 % off —
+    and is the caller's to supply.
 
     The two branches are the whole model. Under the limit, the leftover cash CARRIES into
-    the next period; at or over it, the purchase is capped at `max_shares_25k` and the
-    leftover is REFUNDED instead (nothing carries). The trigger is `>=`, not `>`, so a
-    purchase that exactly exhausts the limit refunds its change.
+    the next period; at or over it, the purchase is capped and the leftover is REFUNDED
+    instead (nothing carries). The cap is the smaller of `max_shares_25k` and the plan's
+    120,000 shares per purchase date (rule D). The trigger is `>=`, not `>`, so a purchase
+    that exactly exhausts the limit refunds its change.
+
+    A RECORDED row is a fact, not a model: it takes the lot's shares and price, and its
+    25k value is lot shares x lot subscription price, so the rows after it continue from
+    what was bought. Its cash fields come from its stored period; without one they are
+    None (contribution_known False) and nothing carries out of it.
     """
     unused = ANNUAL_LIMIT
     carry = carry_forward
     results: list[PeriodResult] = []
+    warnings: list[str] = []
     for row in rows:
         if row.subscription_price is None:
             raise ValueError(f"unpriced row {row.label!r} reached run_modeler")
-        # (1 - discount) x min(sub, fmv), rounded UP to a cent (r18) — per period, per its
-        # offering, at the plan's own rate (spec §1.5). The old module constant is gone, so
-        # no caller can price a purchase at a discount nobody stored.
-        purchase_price = ceil2((ONE - discount) * min(row.subscription_price, purchase_fmv))
+        fmv = row.purchase_fmv if row.purchase_fmv is not None else purchase_fmv
+        if fmv is None:
+            raise ValueError(f"row {row.label!r} reached run_modeler without an FMV")
         eligible = row.semi_annual_base + row.additional_payments
-        contribution = half_up2(eligible * row.contribution_pct)
-        available = contribution + carry
-        shares_before_limit = floor_int(available / purchase_price)
-        max_shares = floor_int(unused / row.subscription_price)
-        over_limit = shares_before_limit >= max_shares
-        shares = min(shares_before_limit, max_shares)
-        cost = ceil2(Decimal(shares) * purchase_price)
         # The 25k limit is valued at the SUBSCRIPTION price, never at the discounted
         # purchase price — that is what makes max_shares_25k bite before the cash does.
-        value_25k = half_up2(Decimal(shares) * row.subscription_price)
-        # ONE expression for "what rolls into the next period": the reported
-        # carry_forward_out and the chained `carry` must never be able to drift apart.
-        carry_next = ZERO if over_limit else available - cost
+        max_shares = floor_int(unused / row.subscription_price)
+        cap = min(max_shares, MAX_SHARES_PER_PURCHASE)
+        if row.recorded is not None:
+            lot = row.recorded
+            purchase_price = lot.purchase_price
+            shares: int | Decimal = _whole(lot.shares)
+            value_25k = half_up2(lot.shares * lot.subscription_price)
+            if row.contribution_known:
+                contribution = half_up2(eligible * row.contribution_pct)
+                available = contribution + carry
+                shares_before_limit = (
+                    floor_int(available / purchase_price) if purchase_price > 0 else int(shares)
+                )
+                over_limit = shares_before_limit >= cap
+                # The lots table's own cost (lot_metrics' cost_basis), so the two never drift.
+                cost = half_up2(lot.shares * purchase_price)
+                left = available - cost
+                if left < 0:
+                    warnings.append(
+                        f"{row.label}: the recorded purchase cost {price_text(cost)}, more "
+                        f"than the {price_text(available)} its stored period put in — check "
+                        "the period's pay and rate"
+                    )
+                    left = ZERO
+                carry_next = ZERO if over_limit else left
+                carry_out = half_up2(carry_next)
+                refund = half_up2(left if over_limit else ZERO)
+            else:
+                contribution = available = cost = carry_out = refund = None
+                shares_before_limit = int(shares)
+                over_limit = lot.shares >= cap
+                carry_next = ZERO
+        else:
+            # (1 - discount) x min(sub, fmv), rounded UP to a cent (rule C) — per period,
+            # per its offering, at the plan's own rate (spec §1.5).
+            purchase_price = ceil2((ONE - discount) * min(row.subscription_price, fmv))
+            contribution = half_up2(eligible * row.contribution_pct)
+            available = contribution + carry
+            shares_before_limit = floor_int(available / purchase_price)
+            over_limit = shares_before_limit >= cap
+            shares = min(shares_before_limit, cap)
+            cost = ceil2(Decimal(shares) * purchase_price)
+            value_25k = half_up2(Decimal(shares) * row.subscription_price)
+            # ONE expression for "what rolls into the next period": the reported
+            # carry_forward_out and the chained `carry` must never be able to drift apart.
+            carry_next = ZERO if over_limit else available - cost
+            carry_out = half_up2(carry_next)
+            refund = half_up2(available - cost if over_limit else ZERO)
         results.append(
             PeriodResult(
                 period=row,
@@ -688,15 +746,15 @@ def run_modeler(
                 over_limit=over_limit,
                 shares=shares,
                 cost=cost,
-                carry_forward_out=half_up2(carry_next),
-                refund=half_up2(available - cost if over_limit else ZERO),
+                carry_forward_out=carry_out,
+                refund=refund,
                 value_25k=value_25k,
+                purchase_fmv=fmv,
             )
         )
         unused = unused - value_25k
         carry = carry_next
 
-    total_shares = sum(row.shares for row in results)
     total_value = half_up2(sum((row.value_25k for row in results), ZERO))
     return ModelerResult(
         purchase_fmv=purchase_fmv,
@@ -704,16 +762,65 @@ def run_modeler(
         periods=results,
         totals=ModelerTotals(
             total_25k_value=total_value,
-            out_of_pocket_cost=half_up2(sum((row.cost for row in results), ZERO)),
-            # r31 values EVERY share at the LAST period's FMV — a faithful sheet quirk
-            # that stays a no-op while one purchase_fmv knob drives the whole year.
-            fmv_of_shares=half_up2(Decimal(total_shares) * purchase_fmv),
+            out_of_pocket_cost=half_up2(
+                sum((row.cost for row in results if row.cost is not None), ZERO)
+            ),
+            # Each row's shares at ITS purchase FMV (spec §6) — r31's every-share-at-one-FMV
+            # quirk retired with the single knob.
+            fmv_of_shares=half_up2(
+                sum((Decimal(row.shares) * row.purchase_fmv for row in results), ZERO)
+            ),
             remaining_25k=half_up2(ANNUAL_LIMIT - total_value),
-            total_shares=total_shares,
-            total_contribution=half_up2(sum((row.contribution for row in results), ZERO)),
-            total_refund=half_up2(sum((row.refund for row in results), ZERO)),
+            total_shares=sum((row.shares for row in results), 0),
+            total_contribution=half_up2(
+                sum((row.contribution for row in results if row.contribution is not None), ZERO)
+            ),
+            total_refund=half_up2(
+                sum((row.refund for row in results if row.refund is not None), ZERO)
+            ),
+            contributions_complete=all(row.period.contribution_known for row in results),
         ),
+        warnings=warnings,
     )
+
+
+def price_row_fmvs(
+    rows: list[RowPlan],
+    closes: EmployerCloses,
+    fallback: Decimal | None,
+    fallback_source: str,
+) -> tuple[list[RowPlan], list[str]]:
+    """Each row's own purchase FMV (rule B, spec §6): a recorded lot's FMV (already on the
+    row); else the stored close on a purchase date the history has reached; else
+    `fallback` — the typed FMV (`fallback_source` "override") or the latest quote
+    ("quote"). The knob therefore moves only purchases that have not happened. A purchase
+    date the history has reached but holds no close for (a gap, or a stored period ending
+    on a non-trading day) falls back too, and says so."""
+    priced: list[RowPlan] = []
+    warnings: list[str] = []
+    for row in rows:
+        if row.recorded is not None:
+            priced.append(row)
+            continue
+        reached = closes.newest_day is not None and row.period_end <= closes.newest_day
+        close = closes.close_on(row.period_end) if reached else None
+        if close is not None:
+            priced.append(replace(row, purchase_fmv=close, fmv_source="close"))
+            continue
+        if reached:
+            what = "typed FMV" if fallback_source == "override" else "latest quote"
+            warnings.append(
+                f"no stored close on {long_day(row.period_end)} for {row.label}; "
+                f"its FMV is the {what}"
+            )
+        priced.append(
+            replace(
+                row,
+                purchase_fmv=fallback,
+                fmv_source=None if fallback is None else fallback_source,
+            )
+        )
+    return priced, warnings
 
 
 def lot_metrics(lot, current_price: Decimal | None, today: date) -> dict:
