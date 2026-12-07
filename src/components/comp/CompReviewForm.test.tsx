@@ -290,6 +290,54 @@ describe('CompReviewForm (create) — live checks', () => {
     expect(screen.queryByText('Checking…')).toBeNull()
   })
 
+  it('dims the last answer and marks it busy while the changed text is being checked', async () => {
+    renderForm()
+    fillStatement()
+    await pause()
+    expect(checks().getAttribute('aria-busy')).toBeNull()
+    expect(checks().classList.contains('is-loading')).toBe(false)
+
+    type('comp-review-notes', 'raise letter filed')
+    // Still on screen — but an answer about text already changed, so it reads as the last one.
+    expect(checks().textContent).toContain('FY31 Focal Grant: 406 RSUs — matches')
+    expect(checks().getAttribute('aria-busy')).toBe('true')
+    expect(checks().classList.contains('is-loading')).toBe(true)
+
+    await pause()
+    expect(checks().getAttribute('aria-busy')).toBeNull()
+    expect(checks().classList.contains('is-loading')).toBe(false)
+  })
+
+  it('answers a press on a blocked Save: the banner says why and the caret moves to the checks', async () => {
+    vi.mocked(previewReview).mockResolvedValue({
+      ...PREVIEW,
+      problems: ["A comp review named 'FY31 Accelerated Focal' already exists"],
+    })
+    renderForm()
+    fillStatement()
+    await pause()
+    save().focus()
+    fireEvent.click(save())
+    expect(createReview).not.toHaveBeenCalled()
+    const banner = document.querySelector('.comp-form-actions [role="alert"]') as HTMLElement
+    expect(banner.textContent).toBe('Fix what the checks list first')
+    // The Checks box takes the caret — a screen reader reads the problem from there.
+    expect(document.activeElement).toBe(checks())
+    expect(checks().getAttribute('tabindex')).toBe('-1')
+
+    // Typing clears the banner, as any change does.
+    type('comp-review-label', 'FY31 Accelerated Focal (Dec)')
+    expect(document.querySelector('.comp-form-actions [role="alert"]')).toBeNull()
+
+    // A submit that never went through the button is answered the same way.
+    await pause()
+    fireEvent.submit(box('comp-review-label').closest('form') as HTMLFormElement)
+    expect(createReview).not.toHaveBeenCalled()
+    expect((document.querySelector('.comp-form-actions [role="alert"]') as HTMLElement).textContent).toBe(
+      'Fix what the checks list first',
+    )
+  })
+
   it('lists what would block the save and keeps Save quiet until it is gone', async () => {
     vi.mocked(previewReview).mockResolvedValueOnce({
       ...PREVIEW,

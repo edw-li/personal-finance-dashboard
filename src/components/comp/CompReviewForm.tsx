@@ -620,6 +620,7 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
   const saving = saveState.status === 'saving'
   const formRef = useRef<HTMLFormElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
+  const saveRef = useRef<HTMLButtonElement>(null)
   useEscapeCancel(formRef, onCancel, !saving)
 
   useEffect(() => {
@@ -670,6 +671,9 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
     result !== null &&
     result.key === key &&
     (result.kind === 'refused' || (result.kind === 'ready' && result.out.problems.length > 0))
+  // An answer about text since changed: it stays on screen while the new text is checked, dimmed
+  // and marked busy — read as the last answer, not as the answer to what the boxes now say.
+  const stale = waitsFor.length === 0 && result !== null && result.key !== key
   const suggestionFor = (rowKey: number): string | null => {
     if (result?.kind !== 'ready') return null
     const index = result.rows.indexOf(rowKey)
@@ -684,14 +688,25 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
       revealEditor(formRef.current, `#${problem.field}`)
       return
     }
-    // The Checks box already says why; the quiet Save swallowed the click, this is the belt.
-    if (blocked) return
+    // The quiet Save swallows a press (explainBlocked answers it); this is the belt.
+    if (blocked) {
+      explainBlocked()
+      return
+    }
     setError(null)
     const { body } = createRequest(draft)
     onSavingChange?.(true)
     void saveState
       .run(() => createReview(body).then(({ data, batchId }) => onCreated(data, batchId)))
       .finally(() => onSavingChange?.(false))
+  }
+
+  /** A press on a Save the checks are holding: the quiet button swallows the click, so the
+   *  reason is said here, never in silence — the banner beside Save names it, and the caret moves
+   *  to the Checks box (scrolled into view), where a screen reader reads what to fix. */
+  const explainBlocked = () => {
+    setError('Fix what the checks list first')
+    document.getElementById('comp-review-checks')?.focus()
   }
 
   const grants = (
@@ -729,7 +744,14 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
       ) : (
         checking && <p className="hint comp-checking">Checking…</p>
       )}
-      <div id="comp-review-checks" className="comp-checks" aria-live="polite">
+      {/* Focusable by script only: a blocked Save hands the caret here (explainBlocked). */}
+      <div
+        id="comp-review-checks"
+        className={`comp-checks loading-dim${stale ? ' is-loading' : ''}`}
+        aria-live="polite"
+        aria-busy={stale || undefined}
+        tabIndex={-1}
+      >
         {waitsFor.length === 0 && result !== null && <CheckLines result={result} />}
       </div>
     </section>
@@ -753,8 +775,16 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
         Record a comp review
       </h3>
       <ReviewBoxes draft={draft.review} set={set} focalRsus={false} grants={grants} checks={checks} />
-      <div className="comp-form-actions">
+      <div
+        className="comp-form-actions"
+        // The capture phase sees a press the quiet Save then swallows — a click, or the Enter a
+        // box's implicit submission turns into one — so it can still be answered.
+        onClickCapture={(event) => {
+          if (blocked && !saving && saveRef.current?.contains(event.target as Node)) explainBlocked()
+        }}
+      >
         <SaveButton
+          ref={saveRef}
           type="submit"
           className="button button-primary"
           state={saveState}
