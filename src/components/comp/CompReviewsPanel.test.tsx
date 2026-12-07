@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import { compReview, rsuGrant } from '../../testing/compFixtures'
@@ -12,9 +13,10 @@ vi.mock('../../api/comp', () => ({
   updateEvent: vi.fn(),
   previewReview: vi.fn(),
   createReview: vi.fn(),
+  fetchFollowUps: vi.fn(),
 }))
 vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn() }))
-import { createReview, deleteEvent, previewReview, updateEvent } from '../../api/comp'
+import { createReview, deleteEvent, fetchFollowUps, previewReview, updateEvent } from '../../api/comp'
 import { undoBatch } from '../../api/lifecycle'
 
 // --- fixtures (every figure invented — the repository is public) ----------------------
@@ -180,9 +182,11 @@ function Harness({ grants }: { grants: RsuGrantOut[] | null }) {
 function renderPanel({ events = [DECEMBER, MARCH], grants = GRANTS }: { events?: CompEventOut[]; grants?: RsuGrantOut[] | null } = {}) {
   stored = events
   return render(
-    <ToastProvider>
-      <Harness grants={grants} />
-    </ToastProvider>,
+    <MemoryRouter>
+      <ToastProvider>
+        <Harness grants={grants} />
+      </ToastProvider>
+    </MemoryRouter>,
   )
 }
 
@@ -205,6 +209,9 @@ beforeEach(() => {
   vi.mocked(previewReview).mockReset()
   vi.mocked(updateEvent).mockResolvedValue(MARCH)
   vi.mocked(previewReview).mockResolvedValue(QUIET_PREVIEW)
+  // Nothing left to do unless a test says otherwise: the strip renders nothing at all.
+  vi.mocked(fetchFollowUps).mockReset()
+  vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: null })
   // jsdom has no scrollIntoView; the reveal helpers reach for it.
   Element.prototype.scrollIntoView = vi.fn()
 })
@@ -630,5 +637,47 @@ describe('CompReviewsPanel — recording a review from its statement', () => {
     fireEvent.click(add())
     expect(field('Annual pay').value).toBe('')
     expect(field('Review name').value).toBe('')
+  })
+})
+
+describe('CompReviewsPanel — next steps after a review', () => {
+  const nextSteps = () => screen.findByRole('heading', { name: /^Next steps for / })
+
+  it('offers the next steps for the newest review', async () => {
+    vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: 2030 })
+    renderPanel()
+    expect((await nextSteps()).textContent).toBe('Next steps for FY32 Accelerated Focal')
+    expect(fetchFollowUps).toHaveBeenCalledWith(2)
+    // Under the table, not between the header and the rows.
+    const table = document.querySelector('.comp-scroll') as HTMLElement
+    expect(table.compareDocumentPosition(document.querySelector('.comp-followups') as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('follows the review just edited, and refreshes when its salary facts move', async () => {
+    vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: 2030 })
+    renderPanel()
+    await nextSteps()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('New base', '112000')
+    stored = [DECEMBER, { ...MARCH, new_base: '112000.00' }]
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    await waitFor(() => expect(fetchFollowUps).toHaveBeenLastCalledWith(1))
+    expect((await nextSteps()).textContent).toBe('Next steps for FY31 Focal')
+  })
+
+  it('follows a review just recorded', async () => {
+    vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: 2031 })
+    vi.mocked(createReview).mockImplementationOnce(async () => {
+      stored = [DECEMBER, MARCH, NEW_REVIEW]
+      return { data: { event: NEW_REVIEW, grants: [] }, batchId: 'review-batch-5' }
+    })
+    renderPanel({ events: [MARCH, DECEMBER] })
+    fireEvent.click(screen.getByRole('button', { name: /^Record a comp review/ }))
+    type('Review name', 'FY33 Focal')
+    type('Current base', '125000')
+    type('Effective', '2031-03-01')
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    await waitFor(() => expect(fetchFollowUps).toHaveBeenLastCalledWith(5))
+    expect((await screen.findByRole('heading', { name: 'Next steps for FY33 Focal' })).textContent).toBe('Next steps for FY33 Focal')
   })
 })

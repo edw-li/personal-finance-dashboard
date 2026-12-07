@@ -415,3 +415,27 @@
   color: var(--muted);
   font-weight: 400;
 }
+
+/* The next steps a saved review implies, under the table: a quiet strip, set off by a rule. */
+.comp-followups {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.comp-followups .chip-row,
+.comp-followup-done,
+.comp-followup-taxes {
+  margin: 0;
+}
+
+.comp-followup-done,
+.comp-followup-taxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  font-size: 0.85rem;
+}

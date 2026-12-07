@@ -22,6 +22,9 @@ vi.mock('../api/comp', () => ({
   fetchEvents: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
+  previewReview: vi.fn(),
+  createReview: vi.fn(),
+  fetchFollowUps: vi.fn(),
   fetchVestingSchedule: vi.fn(),
   createRsuGrant: vi.fn(),
   updateRsuGrant: vi.fn(),
@@ -58,6 +61,7 @@ import {
   deleteEvent,
   deleteRsuGrant,
   fetchEvents,
+  fetchFollowUps,
   fetchVestingSchedule,
   updateEvent,
   updateRsuGrant,
@@ -301,6 +305,8 @@ beforeEach(() => {
   vi.mocked(updateEvent).mockResolvedValue(REVIEW_FY31)
   vi.mocked(deleteEvent).mockResolvedValue({ batchId: 'event-batch' })
   vi.mocked(fetchVestingSchedule).mockResolvedValue(EMPTY_SCHEDULE)
+  // The reviews card's next-steps strip reads its own payload; nothing left to do keeps it empty.
+  vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: null })
   vi.mocked(createRsuGrant).mockResolvedValue(GRANT_NEW_HIRE)
   vi.mocked(updateRsuGrant).mockResolvedValue(GRANT_NEW_HIRE)
   vi.mocked(deleteRsuGrant).mockResolvedValue({ batchId: 'grant-batch' })

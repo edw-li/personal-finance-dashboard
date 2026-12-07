@@ -15,6 +15,7 @@ import { formatCurrencyWhole, formatDate, formatPct, formatShares } from '../../
 import CompReviewForm from './CompReviewForm'
 import { EMPTY_CREATE, isUntouched } from './reviewDraft'
 import type { CreateDraft } from './reviewDraft'
+import ReviewFollowUps from './ReviewFollowUps'
 import Verdict from './Verdict'
 import {
   KIND_LABELS,
@@ -248,6 +249,9 @@ export default function CompReviewsPanel({
   const draftKept = !creating && !isUntouched(createDraft)
   const addRef = useRef<HTMLButtonElement>(null)
   const toast = useToast()
+  // Whose next steps the strip under the table offers: the review just saved or edited, else the
+  // newest (spec §8.1). An id, not a row: the row it names is looked up in every new feed.
+  const [followUpId, setFollowUpId] = useState<number | null>(null)
   // Single-flight across the panel (SecuritiesPanel's busy flag): a delete in flight, or a
   // form's save — a row's Edit must not swap the form out from under its own request.
   const [busy, setBusy] = useState(false)
@@ -275,6 +279,8 @@ export default function CompReviewsPanel({
   // The review being edited, looked up in the current feed — a reload that replaces the array
   // keeps answering for the same id, and a review deleted under the form closes it.
   const editing = editingId === null ? undefined : reviews.find((r) => r.id === editingId)
+  // A followed review that was deleted hands the strip back to the newest.
+  const followed = reviews.find((r) => r.id === followUpId) ?? reviews[reviews.length - 1]
 
   const startEdit = (review: CompEventOut) => {
     if (locked) return
@@ -307,6 +313,7 @@ export default function CompReviewsPanel({
     setCreating(false)
     // Once the reloaded list has the row: reveal it, flash it, caret on its Edit.
     feedback.saved(null, created.event.id, true)
+    setFollowUpId(created.event.id)
     const gone = n === 0 ? 'is gone' : n === 1 ? 'and its grant are gone' : `and its ${n} grants are gone`
     toast.success(
       `Saved ${label} — ${n} ${n === 1 ? 'grant' : 'grants'}`,
@@ -334,6 +341,7 @@ export default function CompReviewsPanel({
     feedback.focusRow(reviewId)
     feedback.saved(null, reviewId, true)
     setEditingId(null)
+    setFollowUpId(reviewId)
     return current.current.onChanged()
   }
 
@@ -516,6 +524,15 @@ export default function CompReviewsPanel({
           </table>
         )}
       </div>
+      {/* Keyed by the facts the server derives the steps from — the salary and its date — so an
+          edit that moves either asks again, while one that only touches a note does not. */}
+      {followed !== undefined && (
+        <ReviewFollowUps
+          key={`${followed.id}:${followed.current_base}:${followed.new_base}:${followed.base_effective_date}`}
+          eventId={followed.id}
+          label={followed.label}
+        />
+      )}
     </section>
   )
 }

@@ -1,0 +1,175 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/client'
+import type { EsppFollowUpOut, PaycheckFollowUpOut, ReviewFollowUpsOut } from '../../types/api'
+import ToastProvider from '../ToastProvider'
+import ReviewFollowUps from './ReviewFollowUps'
+
+vi.mock('../../api/comp', () => ({ fetchFollowUps: vi.fn() }))
+vi.mock('../../api/paycheck', () => ({ createProfileLogged: vi.fn() }))
+vi.mock('../../api/espp', () => ({ updatePeriodLogged: vi.fn() }))
+vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn() }))
+import { fetchFollowUps } from '../../api/comp'
+import { updatePeriodLogged } from '../../api/espp'
+import { undoBatch } from '../../api/lifecycle'
+import { createProfileLogged } from '../../api/paycheck'
+
+// --- fixtures (every figure invented — the repository is public) ----------------------
+// A raise to 125,000 from Dec 1, 2030: the earner's profile in force that day, copied with the
+// new date and salary; an ESPP window open across the raise whose eligible pay moves from
+// 55,000 to 58,750; and the year whose tax inputs the raise touches.
+
+const PAYCHECK: PaycheckFollowUpOut = {
+  person_id: 1,
+  person_name: 'Sam',
+  effective_date: '2030-12-01',
+  annual_salary: '125000.00',
+  exists: false,
+  body: {
+    person_id: 1,
+    effective_date: '2030-12-01',
+    annual_salary: '125000.00',
+    pay_periods_per_year: 24,
+    trad_401k_pct: '0.060000000',
+    espp_pct: '0.100000000',
+    withholding_pct: '0.220000000',
+    notes: null,
+  },
+}
+
+const ESPP: EsppFollowUpOut = {
+  period_id: 7,
+  label: '2030 H2',
+  start_date: '2030-09-01',
+  end_date: '2031-02-28',
+  current_base: '55000.00',
+  suggested_base: '58750.00',
+  contribution_pct: '0.100000000',
+}
+
+const FOLLOW_UPS: ReviewFollowUpsOut = { paycheck: PAYCHECK, espp_periods: [ESPP], tax_year: 2030 }
+
+function renderStrip(eventId = 4, label = 'FY32 Accelerated Focal') {
+  return render(
+    <MemoryRouter>
+      <ToastProvider>
+        <ReviewFollowUps eventId={eventId} label={label} />
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+}
+
+const strip = () => document.querySelector('.comp-followups') as HTMLElement
+const polite = () => document.querySelector('.toast-region:not(.toast-region-alert)')?.textContent ?? ''
+
+beforeEach(() => {
+  vi.mocked(fetchFollowUps).mockReset()
+  vi.mocked(createProfileLogged).mockReset()
+  vi.mocked(updatePeriodLogged).mockReset()
+  vi.mocked(undoBatch).mockReset()
+  vi.mocked(fetchFollowUps).mockResolvedValue(FOLLOW_UPS)
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
+  it('offers each next step in words: the paycheck profile, the ESPP window, the tax year', async () => {
+    renderStrip()
+    expect(await screen.findByRole('heading', { name: 'Next steps for FY32 Accelerated Focal' })).toBeTruthy()
+    expect(fetchFollowUps).toHaveBeenCalledWith(4)
+    const paycheck = screen.getByRole('button', { name: /^Add paycheck profile/ })
+    expect(paycheck.textContent).toBe('Add paycheck profile · Sam: $125,000 from Dec 1, 2030')
+    const espp = screen.getByRole('button', { name: /^Update ESPP eligible pay/ })
+    expect(espp.textContent).toBe('Update ESPP eligible pay · 2030 H2: $55,000.00 → $58,750.00')
+    const taxes = screen.getByRole('link', { name: 'Review 2030 tax inputs' })
+    expect(taxes.getAttribute('href')).toBe('/taxes?section=inputs&year=2030')
+    expect(within(strip()).getByText('Tax inputs stay manual — update salary, pay periods left and the checkpoint')).toBeTruthy()
+  })
+
+  it('adds the paycheck profile as the server drafted it, with an Undo, then says it is done', async () => {
+    vi.mocked(createProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'pay-batch' })
+    renderStrip()
+    fireEvent.click(await screen.findByRole('button', { name: /^Add paycheck profile/ }))
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: { ...PAYCHECK, exists: true } })
+
+    await waitFor(() => expect(polite()).toContain('Paycheck profile added — review its withholding on Paycheck'))
+    expect(createProfileLogged).toHaveBeenCalledWith(PAYCHECK.body)
+    // The words carry it; the ✓ only repeats them, hidden from a screen reader like every verdict.
+    const done = await within(strip()).findByText('Paycheck profile added')
+    expect(done.querySelector('[aria-hidden="true"]')?.textContent).toBe('✓')
+    expect(within(strip()).getByRole('link', { name: 'Review its withholding on Paycheck' }).getAttribute('href')).toBe('/paycheck')
+    expect(screen.queryByRole('button', { name: /^Add paycheck profile/ })).toBeNull()
+
+    vi.mocked(undoBatch).mockResolvedValue({} as never)
+    vi.mocked(fetchFollowUps).mockResolvedValue(FOLLOW_UPS)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(polite()).toContain('Undone — the Dec 1, 2030 paycheck profile is gone'))
+    expect(undoBatch).toHaveBeenCalledWith('pay-batch')
+    expect(await screen.findByRole('button', { name: /^Add paycheck profile/ })).toBeTruthy()
+  })
+
+  it('moves the ESPP window’s eligible pay to the suggestion, with an Undo', async () => {
+    vi.mocked(updatePeriodLogged).mockResolvedValue({ data: {} as never, batchId: 'espp-batch' })
+    renderStrip()
+    fireEvent.click(await screen.findByRole('button', { name: /^Update ESPP eligible pay/ }))
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, espp_periods: [] })
+
+    await waitFor(() => expect(polite()).toContain('Updated 2030 H2 eligible pay to $58,750.00'))
+    expect(updatePeriodLogged).toHaveBeenCalledWith(7, { semi_annual_base: '58750.00' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Update ESPP eligible pay/ })).toBeNull())
+
+    vi.mocked(undoBatch).mockResolvedValue({} as never)
+    vi.mocked(fetchFollowUps).mockResolvedValue(FOLLOW_UPS)
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(polite()).toContain('Undone — 2030 H2 eligible pay is back to $55,000.00'))
+    expect(undoBatch).toHaveBeenCalledWith('espp-batch')
+  })
+
+  it('says a refused write in the server’s own sentence, beside the chips', async () => {
+    vi.mocked(createProfileLogged).mockRejectedValue(new ApiError('A profile for Sam on 2030-12-01 already exists', 409))
+    renderStrip()
+    fireEvent.click(await screen.findByRole('button', { name: /^Add paycheck profile/ }))
+    const refusal = await within(strip()).findByText('A profile for Sam on 2030-12-01 already exists')
+    expect(refusal.closest('[role="alert"]')).toBeTruthy()
+  })
+
+  it('renders nothing once nothing is left to do', async () => {
+    vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: null })
+    const { container } = renderStrip()
+    await waitFor(() => expect(fetchFollowUps).toHaveBeenCalled())
+    // Let the answer land before asserting the absence, or this would pass on the loading state.
+    await act(async () => {})
+    expect(container.querySelector('.comp-followups')).toBeNull()
+    expect(container.textContent).toBe('')
+  })
+
+  it('says why the next steps could not load', async () => {
+    vi.mocked(fetchFollowUps).mockRejectedValue(new ApiError('Network error — is the server reachable?', 0))
+    renderStrip()
+    expect(
+      await screen.findByText("Couldn't load the next steps — you're offline or the server is unreachable"),
+    ).toBeTruthy()
+  })
+
+  it('follows the review it is given, never showing one review’s steps under another’s name', async () => {
+    const view = renderStrip()
+    await screen.findByRole('heading', { name: 'Next steps for FY32 Accelerated Focal' })
+    let answer!: (value: ReviewFollowUpsOut) => void
+    vi.mocked(fetchFollowUps).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    view.rerender(
+      <MemoryRouter>
+        <ToastProvider>
+          <ReviewFollowUps eventId={5} label="FY33 Focal" />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    expect(fetchFollowUps).toHaveBeenLastCalledWith(5)
+    expect(screen.queryByRole('button', { name: /^Add paycheck profile/ })).toBeNull()
+    answer({ paycheck: null, espp_periods: [], tax_year: 2031 })
+    expect(await screen.findByRole('heading', { name: 'Next steps for FY33 Focal' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Review 2031 tax inputs' })).toBeTruthy()
+  })
+})
