@@ -6,6 +6,7 @@ import {
   anniversary,
   differsByMoreThanHalfCent,
   isPlanRate,
+  limitRoom,
   resetWatchSentence,
 } from './espp'
 
@@ -54,5 +55,18 @@ describe('PURCHASE_COST_HINT (spec §11)', () => {
     expect(PURCHASE_COST_HINT).toBe(
       "What the 1099-B reports as basis. Your tax basis adds the sale's ordinary income — Form 8949 adjusts it; Form 3922 records the purchase.",
     )
+  })
+})
+
+describe('limitRoom — the room a §423 figure leaves is never printed negative', () => {
+  it("passes the server's room through while there is some", () => {
+    expect(limitRoom('14550.00')).toEqual({ left: '14550.00', over: null })
+    expect(limitRoom('0.00')).toEqual({ left: '0', over: null })
+  })
+
+  it('reads a negative room as nothing left, and the overage as its own magnitude', () => {
+    // A recorded purchase over the limit counts in full: 25,000 − 66,880 = −41,880.00.
+    expect(limitRoom('-41880.00')).toEqual({ left: '0', over: '41880.00' })
+    expect(limitRoom('-0.01')).toEqual({ left: '0', over: '0.01' })
   })
 })

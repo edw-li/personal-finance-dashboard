@@ -1,6 +1,7 @@
 // ESPP plan rules the page applies BEFORE the server answers (2026-12-06 ESPP policy spec §2, §5,
-// §7): the offering window's end, the half-cent guard on suggestion chips, the plan's rate range
-// and the banner sentence. Guards only — the server re-derives and re-checks everything it stores,
+// §7): the offering window's end, the half-cent guard on suggestion chips, the plan's rate range,
+// the banner sentence and the room left under the $25k limit. Guards only — the server re-derives
+// and re-checks everything it stores,
 // and every displayed figure stays the server's. The Purchase model card's reset line is the
 // server's own (it arrives in the modeler's `warnings`), so nothing here composes one. Nor is the
 // first qualifying day here (rule H): it counts from the offering's first TRADING day, which only
@@ -52,4 +53,15 @@ export function resetWatchSentence(ticker: string | null, below: EsppResetBelow)
   return `${ticker ?? 'The quote'} ${formatCurrency(below.quote)} is below your ${formatCurrency(
     below.subscription_price,
   )} subscription price. If the ${formatDate(below.purchase_date)} purchase closes below it, the plan's reset rule may move you to the next offering — check your plan's price-reset page.`
+}
+
+/** The room a §423 figure leaves (the modeler's `remaining_25k`, a period's `unused_25k`), never
+ *  printed negative. A RECORDED purchase is a fact and counts in full (2026-12-06 spec §6), so one
+ *  over the $25k limit takes the server's room below zero: then nothing is left, and the overage is
+ *  that figure's own magnitude — a sign dropped, never a sum. */
+export function limitRoom(room: string): { left: string; over: string | null } {
+  const sign = compareDecimals(room, '0')
+  if (sign > 0) return { left: room, over: null }
+  // Below zero the text leads with its minus (a plain wire decimal), so the magnitude is the rest.
+  return { left: '0', over: sign < 0 ? room.trim().slice(1) : null }
 }

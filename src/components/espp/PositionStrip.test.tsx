@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it } from 'vitest'
 import type { EsppLotsResponse, EsppModelerOut } from '../../types/api'
 import PositionStrip, { STRIP_LABEL } from './PositionStrip'
-import { ACME_LOTS, ACME_MODELER_2031 } from '../../testing/esppPolicyFixtures'
+import { ACME_LOTS, ACME_MODELER_2031, ACME_MODELER_2031_OVER } from '../../testing/esppPolicyFixtures'
 
 afterEach(cleanup)
 
@@ -160,5 +160,22 @@ describe('PositionStrip — purchase cost (2026-12-06 spec §11)', () => {
     fireEvent.click(within(tile).getByRole('button', { name: /^About What the 1099-B reports/ }))
     expect(screen.getByRole('tooltip').textContent).toContain('Form 8949 adjusts it')
     expect(document.body.textContent).not.toMatch(/Invalid Date|as of null|NaN/)
+  })
+})
+
+describe('PositionStrip — room past the $25k limit', () => {
+  it('reads $0 left and names the overage as a warning, never a negative figure', () => {
+    // A recorded purchase over the limit counts in full, so the server's room is −41,880.00.
+    render(
+      <PositionStrip lots={ACME_LOTS} lotsBusy={false} modeler={ACME_MODELER_2031_OVER} modelerBusy={false} modelerDirty={false} />,
+    )
+    const tile = screen.getByText('$25k limit used — 2031').closest('.stat-tile') as HTMLElement
+    expect(tile.textContent).toContain('$66,880.00')
+    const delta = tile.querySelector('.stat-delta') as HTMLElement
+    expect(delta.textContent).toBe('$0 left · over the limit by $41,880')
+    expect(delta.className).toContain('stat-delta-warn')
+    // A verdict, not a movement: no glyph.
+    expect(delta.querySelector('.stat-delta-glyph')).toBeNull()
+    expect(tile.textContent).not.toContain('-$')
   })
 })

@@ -2,7 +2,7 @@ import { GhostTile, SkeletonTileRow } from '../PageSkeleton'
 import StatTile from '../StatTile'
 import type { EsppHeldTotals, EsppLotsResponse, EsppModelerOut } from '../../types/api'
 import { formatCurrency, formatCurrencyWhole, formatPct, formatShares } from '../../utils/format'
-import { PURCHASE_COST_HINT } from '../../utils/espp'
+import { PURCHASE_COST_HINT, limitRoom } from '../../utils/espp'
 import '../panels.css'
 import './espp.css'
 
@@ -12,6 +12,18 @@ export const STRIP_LABEL = 'Loading the ESPP headline…'
 /** Why a quote-dependent tile has no figure — the delta line under its em dash. */
 function unpricedNote(lots: EsppLotsResponse): string {
   return lots.espp_ticker === null ? 'no ESPP ticker configured' : 'no live quote'
+}
+
+/** The $25k tile's second line: the room left, in whole dollars. A recorded purchase over the
+ *  limit counts in full, so the server's room can be NEGATIVE — then nothing is left, the overage is
+ *  named, and the line takes the warning tone. Never "-$41,880 left". */
+function roomLine(remaining: string): { delta: string; tone: 'neutral' | 'warn' } {
+  const room = limitRoom(remaining)
+  if (room.over === null) return { delta: `${formatCurrencyWhole(room.left)} left`, tone: 'neutral' }
+  return {
+    delta: `${formatCurrencyWhole(room.left)} left · over the limit by ${formatCurrencyWhole(room.over)}`,
+    tone: 'warn',
+  }
 }
 
 function gainTone(gain: string | null): 'positive' | 'negative' | 'neutral' {
@@ -56,6 +68,7 @@ export default function PositionStrip({
   const modelerFailed = modeler === null && !modelerBusy
   // Dim only what is being revalidated OVER something already painted.
   const dim = (held !== undefined && lotsBusy) || (modeler !== null && modelerBusy)
+  const room = modeler === null ? null : roomLine(modeler.totals.remaining_25k)
   return (
     <div className={`loading-dim${dim ? ' is-loading' : ''}`}>
       {/* Five tiles on ONE row at 1440 (2026-09-13 polish spec §12): the modifier pins five
@@ -127,8 +140,8 @@ export default function PositionStrip({
           <StatTile
             label={`$25k limit used — ${modeler.year}`}
             value={formatCurrency(modeler.totals.total_25k_value)}
-            delta={`${formatCurrencyWhole(modeler.totals.remaining_25k)} left`}
-            tone="neutral"
+            delta={room?.delta}
+            tone={room?.tone ?? 'neutral'}
             hint="The Purchase modeler's chained total against the IRS §423 ceiling, at its current year and knobs — the meter in that card draws the same figure long."
           />
         )}

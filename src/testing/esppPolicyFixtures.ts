@@ -289,6 +289,31 @@ export const ACME_MODELER_2031: EsppModelerOut = {
   reset_watch: ACME_WATCH,
 }
 
+// The same year with the February lot typed as 600 shares for 60. A recorded purchase is a fact
+// and counts in full, so the room goes NEGATIVE (only max_shares_25k is clamped at 0): 600 × 104.50 =
+// 62700.00 against the 25000.00 left warns once, on the purchase that crosses the limit, in the
+// API's words. August then starts 25000 − 62700 = −37700.00 past the limit — over_limit, max 0 —
+// yet still counts its 40 real shares, 4180.00. Used 62700 + 4180 = 66880.00; room 25000 − 66880 =
+// −41880.00; FMV 600 × 96.80 + 40 × 95.20 = 61888.00.
+export const ACME_OVER_LIMIT_WARNING =
+  "Sep 2030–Feb 2031: the recorded purchase counts $62,700.00 toward the $25,000.00 limit, more than the $25,000.00 left — check the lot's shares and subscription price"
+
+export const ACME_MODELER_2031_OVER: EsppModelerOut = {
+  ...ACME_MODELER_2031,
+  warnings: [ACME_OVER_LIMIT_WARNING],
+  periods: [
+    { ...ACME_ROW_FEB_2031, shares_before_limit: '600', shares: '600', over_limit: true, value_25k: '62700.00' },
+    { ...ACME_ROW_AUG_2031, unused_25k: '-37700.00', max_shares_25k: '0', over_limit: true },
+  ],
+  totals: {
+    ...ACME_MODELER_2031.totals,
+    total_25k_value: '66880.00',
+    fmv_of_shares: '61888.00',
+    remaining_25k: '-41880.00',
+    total_shares: '640',
+  },
+}
+
 // --- the 2032 modeler year: both purchases still ahead, priced at the quote
 
 // Stored period 53 at 10% of 33000.00 = 3300.00. Price = ceil2(0.85 × min(104.50, 92.10)) =

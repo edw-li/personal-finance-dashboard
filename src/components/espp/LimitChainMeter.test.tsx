@@ -2,7 +2,12 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { EsppModelerOut, EsppModelerPeriod } from '../../types/api'
 import LimitChainMeter from './LimitChainMeter'
-import { ACME_MODELER_2031, ACME_ROW_AUG_2031, ACME_ROW_FEB_2031 } from '../../testing/esppPolicyFixtures'
+import {
+  ACME_MODELER_2031,
+  ACME_MODELER_2031_OVER,
+  ACME_ROW_AUG_2031,
+  ACME_ROW_FEB_2031,
+} from '../../testing/esppPolicyFixtures'
 
 afterEach(cleanup)
 
@@ -260,5 +265,34 @@ describe('LimitChainMeter — recorded purchases with unknown contributions (202
       />,
     )
     expect(screen.getByText('Cap reached in Sep 2030–Feb 2031.')).toBeTruthy()
+  })
+})
+
+describe('LimitChainMeter — room past the limit (a recorded purchase over it)', () => {
+  it('reads $0.00 left and names the overage as a warning, never a negative figure', () => {
+    render(<LimitChainMeter data={ACME_MODELER_2031_OVER} />)
+    const [limit] = screen.getAllByRole('meter')
+    expect(screen.getByText('$66,880.00 used · $0.00 left')).toBeTruthy()
+    expect(screen.getByText('Over the limit by $41,880.00.').className).toBe('drill-hint espp-warning')
+    // The meter keeps its $25k range and says the rest in words.
+    expect(limit.getAttribute('aria-valuenow')).toBe('25000')
+    expect(limit.getAttribute('aria-valuetext')).toBe(
+      '$66,880.00 of $25,000.00 used — over the limit by $41,880.00',
+    )
+    // The scale grows to hold what was counted (62,700 and 4,180 of 66,880); the $25k track and
+    // its tick end short of it, so the overage is drawn past the limit, not crushed inside it.
+    expect(widths(limit)).toEqual(['93.75%', '6.25%'])
+    expect((limit.querySelector('.chain-track') as HTMLElement).style.width).toBe('37.38%')
+    expect((limit.querySelector('.chain-tick') as HTMLElement).style.left).toBe('37.38%')
+
+    fireEvent.mouseOver(part(limit, 'limit-1'))
+    expect(tipLines()).toEqual([
+      'Mar–Aug 2031 — $4,180.00 of the limit',
+      '40 sh × $104.50 subscription price',
+      'Cap reached — capped at 0 sh; $0.00 of limit was left at the start, already over it by $37,700.00',
+    ])
+    fireEvent.mouseOver(part(limit, 'remaining'))
+    expect(tipLines()).toEqual(['Remaining $0.00 of the $25,000.00 limit — over it by $41,880.00'])
+    expect(document.body.textContent).not.toContain('-$')
   })
 })
