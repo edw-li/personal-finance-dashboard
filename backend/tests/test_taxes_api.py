@@ -1178,16 +1178,22 @@ async def seed_holding(db, *, held: str = "100.000000", quote: str | None = "62.
     return security.id
 
 
-async def seed_lot(db, *, sold: bool = False) -> int:
+async def seed_lot(
+    db,
+    *,
+    sold: bool = False,
+    purchase_date: date = date(2020, 2, 28),
+    qualifying_date: date = date(2099, 1, 1),
+) -> int:
     """One unsold ESPP lot, hand-computable: 10 sh, sub 100, FMV 120, price 85.
 
-    The dates are chosen so BOTH the disposition and the term are the same on any day the
-    suite runs — the router reads the real clock, so a lot whose qualifying date is decades
-    out is always disqualified, and a purchase decades back is always long-term.
+    The default dates are chosen so BOTH the disposition and the term are the same on any day
+    the suite runs — the router reads the real clock, so a lot whose qualifying date is
+    decades out is always disqualified, and a purchase decades back is always long-term.
     """
     lot = EsppLot(
-        purchase_date=date(2020, 2, 28),
-        qualifying_date=date(2099, 1, 1),
+        purchase_date=purchase_date,
+        qualifying_date=qualifying_date,
         shares=Decimal("10.0000"),
         subscription_price=Decimal("100.00000"),
         purchase_fmv=Decimal("120.00000"),
@@ -1397,6 +1403,109 @@ async def test_an_espp_leg_without_a_sale_date_sells_on_the_default_day(
     assert detail["sale_date"] == expected
     # Bought 2020-02-28, qualifying 2099: every default day is a long-held disqualifying sale.
     assert (detail["disposition"], detail["term"]) == ("disqualified", "long")
+
+
+async def test_what_if_espp_sells_part_of_a_lot(auth_client, db, definitions):
+    """2026-12-06 spec §9: `shares` sells part of the lot, and every figure scales with it."""
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db)
+    body = await what_if(
+        auth_client, espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000", "shares": "4"}]
+    )
+    [detail] = body["espp_sale_details"]
+    assert detail["shares"] == "4.0000"  # the lot column's 4 dp
+    assert detail["proceeds"] == "600.00"  # 4 x 150
+    assert detail["ordinary_income"] == "140.00"  # (120 - 85) x 4
+    assert detail["capital_gain"] == "120.00"  # (150 - 120) x 4
+    assert detail["adjusted_basis"] == "480.00"  # 4 x 85 = 340.00 + 140.00
+    assert body["sale_summary"]["proceeds"] == "600.00"
+    assert body["sale_summary"]["gain"] == "260.00"  # 140.00 ordinary + 120.00 capital
+
+
+@pytest.mark.parametrize(
+    ("shares", "message"),
+    [
+        ("12", "selling 12.0000 shares of lot {lot} — only 10.0000 held"),
+        ("0", "shares must be positive"),
+        ("-1", "shares must be positive"),
+        ("0.00001", "shares must be positive"),  # 0.0000 at the column's 4 dp
+        ("1e9", "shares: |value| must be below 10^8"),  # espp_lots.shares is Numeric(12,4)
+    ],
+)
+async def test_what_if_espp_shares_stay_inside_the_lot(
+    auth_client, db, definitions, shares, message
+):
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db)
+    resp = await auth_client.post(
+        WHAT_IF,
+        json={
+            "year": 2024,
+            "espp_sales": [{"lot_id": lot_id, "sale_price": "150", "shares": shares}],
+        },
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == message.format(lot=lot_id)
+
+
+@pytest.mark.parametrize(
+    ("sale_date", "disposition", "term", "ordinary", "capital", "basis"),
+    [
+        # Fri: the first anniversary itself is still short-term.
+        ("2031-02-28", "disqualified", "short", "350.00", "300.00", "1200.00"),
+        # Mon: the next trading day is past it.
+        ("2031-03-03", "disqualified", "long", "350.00", "300.00", "1200.00"),
+        # Thu: the day before the first qualifying day.
+        ("2031-09-04", "disqualified", "long", "350.00", "300.00", "1200.00"),
+        # Fri: the first qualifying day; ordinary = min(650.00 gain, 10 x 100 x 15 % = 150.00).
+        ("2031-09-05", "qualified", "long", "150.00", "500.00", "1000.00"),
+    ],
+)
+async def test_what_if_espp_judges_each_leg_on_its_sale_date(
+    auth_client, db, definitions, sale_date, disposition, term, ordinary, capital, basis
+):
+    """2026-12-06 spec §9: QD/DD and the capital term follow the leg's own sale day. The lot
+    was bought Thu 2030-02-28 in an offering granted Tue 2029-09-04 (Mon Sep 3 is Labor Day),
+    so its first qualifying day is max(2031-09-04, 2031-02-28) + 1 = 2031-09-05. Disqualified:
+    ordinary (120 - 85) x 10, capital (150 - 120) x 10, basis 850.00 + 350.00."""
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db, purchase_date=date(2030, 2, 28), qualifying_date=date(2031, 9, 5))
+    body = await what_if(
+        auth_client,
+        espp_sales=[{"lot_id": lot_id, "sale_price": "150.0000", "sale_date": sale_date}],
+    )
+    [detail] = body["espp_sale_details"]
+    assert (detail["sale_date"], detail["disposition"], detail["term"]) == (
+        sale_date,
+        disposition,
+        term,
+    )
+    assert (detail["ordinary_income"], detail["capital_gain"], detail["adjusted_basis"]) == (
+        ordinary,
+        capital,
+        basis,
+    )
+
+
+@pytest.mark.parametrize(
+    ("sale_date", "message"),
+    [
+        ("2020-02-27", "sale_date must be on or after the lot's purchase date (2020-02-28)"),
+        ("3026-01-01", "sale_date: date must be between 1900-01-01 and 2100-12-31"),
+    ],
+)
+async def test_what_if_espp_sale_date_is_fenced(auth_client, db, definitions, sale_date, message):
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db)
+    resp = await auth_client.post(
+        WHAT_IF,
+        json={
+            "year": 2024,
+            "espp_sales": [{"lot_id": lot_id, "sale_price": "150", "sale_date": sale_date}],
+        },
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == message
 
 
 async def test_sale_summary_with_legs_only_is_the_delta(auth_client, db, definitions):

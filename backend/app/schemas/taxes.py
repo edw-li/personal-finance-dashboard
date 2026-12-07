@@ -332,6 +332,11 @@ class SaleLegIn(BaseModel):
 class EsppSaleIn(BaseModel):
     lot_id: int
     sale_price: Decimal | None = None  # None -> the ESPP ticker's latest quote
+    # None -> the whole lot; else > 0 and <= the lot's shares (2026-12-06 spec §9). Modelled
+    # only: recording a partial sale needs a sales table (a follow-up).
+    shares: Decimal | None = None
+    # None -> today, Jan 1 of a future what-if year, never a day already behind us.
+    sale_date: date | None = None
 
 
 class WhatIfIn(BaseModel):

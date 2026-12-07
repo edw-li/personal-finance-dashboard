@@ -116,6 +116,7 @@ from app.services.money import (
     quantize_pct,
     quantize_price,
     quantize_shares,
+    require_reasonable_date,
 )
 from app.services.people import load_people, primary_person
 from app.services.portfolio_calc import SHARE_Q, fold_transactions, load_portfolio
@@ -2772,6 +2773,36 @@ def _scenario_breakdown(feed: EngineFeed, scenario_inputs: dict[str, Decimal]) -
     )
 
 
+# espp_lots.shares is Numeric(12,4): eight integer digits, four decimals.
+ESPP_SHARES_MAX_ABS = Decimal(10) ** 8
+
+
+def _espp_leg_shares(value: Decimal, lot: EsppLot) -> Decimal:
+    """Part of the lot (2026-12-06 spec §9): more than nothing, no more than it holds, at the
+    lot column's 4 dp — `quantize_price` is money.py's 4 dp quantizer, bounded here."""
+    shares = quantize_price(value, "shares", max_abs=ESPP_SHARES_MAX_ABS) + ZERO
+    if shares <= 0:
+        raise HTTPException(status_code=422, detail="shares must be positive")
+    if shares > lot.shares:
+        raise HTTPException(
+            status_code=422,
+            detail=f"selling {shares} shares of lot {lot.id} — only {lot.shares} held",
+        )
+    return shares
+
+
+def _espp_leg_sale_date(value: date, lot: EsppLot) -> date:
+    """A typed sale day: a real date, and not before the lot was bought. Not fenced to the
+    what-if year: the default for a past year is today, outside it too (spec §9)."""
+    require_reasonable_date(value, "sale_date")
+    if value < lot.purchase_date:
+        raise HTTPException(
+            status_code=422,
+            detail=f"sale_date must be on or after the lot's purchase date ({lot.purchase_date})",
+        )
+    return value
+
+
 @router.post("/what-if", response_model=WhatIfOut)
 async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfOut:
     """Baseline vs scenario through the engine — NOTHING is stored. today is read here
@@ -2888,6 +2919,12 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
                 raise HTTPException(status_code=404, detail=f"unknown lot {leg.lot_id}")
             if lot.sold_date is not None:
                 raise HTTPException(status_code=409, detail=f"lot {leg.lot_id} already sold")
+            leg_shares = lot.shares if leg.shares is None else _espp_leg_shares(leg.shares, lot)
+            leg_sale_date = (
+                default_sale_date
+                if leg.sale_date is None
+                else _espp_leg_sale_date(leg.sale_date, lot)
+            )
             if leg.sale_price is not None:
                 sale_price = quantize_price(leg.sale_price, "sale_price")
                 if sale_price <= 0:
@@ -2904,12 +2941,12 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
                     lot_id=lot.id,
                     purchase_date=lot.purchase_date,
                     qualifying_date=lot.qualifying_date,
-                    shares=lot.shares,
+                    shares=leg_shares,
                     subscription_price=lot.subscription_price,
                     purchase_fmv=lot.purchase_fmv,
                     purchase_price=lot.purchase_price,
                     sale_price=sale_price,
-                    sale_date=default_sale_date,
+                    sale_date=leg_sale_date,
                     discount=espp_discount,
                 )
             )
