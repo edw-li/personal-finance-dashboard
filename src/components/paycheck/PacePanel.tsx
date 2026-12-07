@@ -83,6 +83,14 @@ function partAt(target: Element): Hot | null {
   return 'overflow'
 }
 
+// What the ESPP row's practical cap assumed (2026-12-06 spec §8): today's quote when it is below
+// the subscription price, else the subscription price itself. A pre-batch row names neither, and
+// its copy stays exactly as it was.
+const BASIS_WORDS: Record<'quote' | 'subscription', string> = {
+  quote: "at today's price",
+  subscription: 'while the price stays above your subscription price',
+}
+
 /**
  * One row: the label, the two-segment meter, the compact figures and the verdict.
  *
@@ -98,6 +106,7 @@ function PaceRow({ item }: { item: PaceItem }) {
   // practical cap for, so every other row falls through unchanged.
   const softLimit = item.soft_limit ?? null
   const softRatio = item.soft_ratio ?? null
+  const basis = item.soft_limit_basis == null ? '' : ` ${BASIS_WORDS[item.soft_limit_basis]}`
   // The walked year (spec §2.6): null on a row the server did not walk.
   const soFar = item.so_far ?? null
   const note = paceNote(item)
@@ -121,7 +130,7 @@ function PaceRow({ item }: { item: PaceItem }) {
   const valueText =
     (soFar === null ? '' : `${formatCurrency(soFar)} so far; `) +
     (softLimit !== null
-      ? `${formatCurrency(item.annualized)} of ${formatCurrency(softLimit)} practical cap; §423 cap ${formatCurrency(item.limit)}`
+      ? `${formatCurrency(item.annualized)} of ${formatCurrency(softLimit)} practical cap${basis}; §423 cap ${formatCurrency(item.limit)}`
       : `${formatCurrency(item.annualized)} projected of ${formatCurrency(item.limit)}`) +
     (employer === null ? '' : `, incl. ${employer}`)
 
@@ -133,7 +142,7 @@ function PaceRow({ item }: { item: PaceItem }) {
     (item.window_label == null ? '' : ` · ${item.window_label}`)
   const capLine =
     softLimit !== null
-      ? `Practical cap ${formatCurrency(softLimit)} of the ${formatCurrency(item.limit)} §423 cap`
+      ? `Practical cap ${formatCurrency(softLimit)}${basis === '' ? '' : `${basis},`} of the ${formatCurrency(item.limit)} §423 cap`
       : `Cap ${formatCurrency(item.limit)}`
   // Display arithmetic on two figures the server already sent (the movers lede's licence):
   // the tick is drawn from the same two, so the sentence cannot disagree with it.
@@ -328,7 +337,7 @@ export default function PacePanel({ items }: { items: PaceItem[] }) {
     <section className="card" role="region" aria-label="Contribution pace">
       <h2 className="eyebrow">
         Contribution pace
-        <InfoHint text="Each contribution line walked payday by payday through the paycheck profile in force, against the caps you entered in Settings. So far is estimated from your profile timeline payday by payday — the app has no per-paycheck ledger; the projection runs the rest of the year at today's percentages. Employer HSA deposits and the 401(k) match count once they are entered on your paycheck profile. The ESPP row grades the purchases that fall in this calendar year, so autumn checks count toward next year. Its cap is the most contribution dollars the §423 limit can buy at your plan discount; the exact chained figures live on the ESPP page." />
+        <InfoHint text="Each contribution line walked payday by payday through the paycheck profile in force, against the caps you entered in Settings. So far is estimated from your profile timeline payday by payday — the app has no per-paycheck ledger; the projection runs the rest of the year at today's percentages. Employer HSA deposits and the 401(k) match count once they are entered on your paycheck profile. The ESPP row grades one purchase year — the February and August purchases your checks fund — so from September it grades next year's. Its practical cap is the most contribution dollars the §423 limit can buy at your plan discount, at today's price when it is below your subscription price; the exact chained figures live on the ESPP page." />
       </h2>
       <p className="drill-hint">
         So far this year, and where the year lands at today&apos;s percentages. Change a percentage
