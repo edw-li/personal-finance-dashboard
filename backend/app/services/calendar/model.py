@@ -9,8 +9,9 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.models.calendar import DIRECTIONS, RECURRENCES
 
-# The wire vocabulary: the nine v1 types plus the three card types. schemas/calendar.py's
-# Literal and the frontend's CalendarEventType spell exactly these twelve.
+# The wire vocabulary: the nine v1 types, the three card types and the two ESPP plan dates
+# (2026-12-06 spec §10). schemas/calendar.py's Literal and the frontend's CalendarEventType
+# spell exactly these fourteen.
 EVENT_TYPES = (
     "rsu_vest",
     "espp_purchase",
@@ -24,6 +25,8 @@ EVENT_TYPES = (
     "card_fee",
     "card_credit",
     "card_anniversary",
+    "espp_withdrawal",
+    "espp_enrollment",
 )
 # Seven derived families plus custom — the eight palette slots (spec §7 color rule).
 SOURCE_FAMILIES = ("rsu", "espp", "dividend", "payroll", "tax", "card", "ritual", "custom")
@@ -40,6 +43,8 @@ TYPE_SOURCE: dict[str, str] = {
     "card_fee": "card",
     "card_credit": "card",
     "card_anniversary": "card",
+    "espp_withdrawal": "espp",
+    "espp_enrollment": "espp",
 }
 BASES = ("confirmed", "scheduled", "estimated")
 # Only these two families fold (spec §7): a fee and a credit on one card the same day are

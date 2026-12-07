@@ -55,7 +55,7 @@ from app.services.tax_service import Bracket, walk
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
 FED_SUPPLEMENTAL = Decimal("0.22")  # federal supplemental rate (under $1M cumulative)
-CA_SUPPLEMENTAL = Decimal("0.1023")  # CA stock-option/ESPP supplemental rate
+CA_SUPPLEMENTAL = Decimal("0.1023")  # CA supplemental rate on stock options and RSU vests
 # The OTHER half of the tier (2026-09-09 audit item 4d): 37% on the portion of the year's
 # cumulative supplemental wages above $1,000,000 (Reg. 31.3402(g)-1). Statute, not data —
 # it is not a bracket table anyone enters, and withholding is not the return's tax.

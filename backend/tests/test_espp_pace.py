@@ -14,7 +14,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.services.espp_calc import StoredPeriod, plan_year_rows
-from app.services.espp_pace import espp_pace_item
+from app.services.espp_pace import covering_subscription_price, espp_pace_item, purchase_year
 
 D = Decimal
 DISCOUNT = D("0.15")
@@ -91,6 +91,7 @@ def test_the_golden_window_and_verdict():
     assert row.annualized == D("20861.02")
     assert (row.limit, row.ratio) == (LIMIT, D("0.8344"))
     assert row.soft_limit == D("21250.00")  # 25,000 x (1 - 0.15)
+    assert row.soft_limit_basis == "subscription"  # no quote handed over
     assert row.soft_ratio == D("0.9817")
     # Judged on soft_ratio, so the verdict agrees with the tick even though the HARD ratio
     # is a comfortable 0.83.
@@ -166,6 +167,7 @@ def test_the_scenario_only_moves_paydays_from_today_onward():
 def test_a_missing_limit_is_a_call_to_action_with_no_meter():
     row = item(limit=None)
     assert (row.limit, row.ratio, row.soft_limit, row.soft_ratio) == (None, None, None, None)
+    assert row.soft_limit_basis is None
     assert row.projected_excess is None
     assert row.tone == "ok"
     assert row.annualized == D("20861.02")  # the window is still true without a cap
@@ -243,3 +245,109 @@ def test_an_entered_half_counts_wholly_toward_so_far():
     assert row.halves[0].source == "entered"
     # 9,000 entered + six Mar-through-May paydays at 11 %.
     assert row.so_far == D("14195.58")
+
+
+# --- the practical cap at today's price (2026-12-06 spec §8) ---------------------------------
+# Invented: 192,000 at 10 % over 24 checks is 800.00 a payday, so each half of the 2027
+# purchase window (Sep 2026–Feb 2027, Mar–Aug 2027) is 12 x 800.00 = 9,600.00.
+ROUND = FakeProfile(
+    effective_date=date(2020, 1, 1), annual_salary=D("192000.00"), espp_pct=D("0.100000000")
+)
+AUTUMN = date(2026, 10, 5)  # a Monday
+
+
+def capped(**kwargs):
+    args = {
+        "rows": rows_for(2027),
+        "profiles": [ROUND],
+        "scenario_from_today": ROUND,
+        "limit": LIMIT,
+        "discount": DISCOUNT,
+        "today": AUTUMN,
+    }
+    return espp_pace_item(**{**args, **kwargs})
+
+
+def test_without_both_prices_the_cap_assumes_the_price_holds():
+    for prices in (
+        {},
+        {"subscription_price": D("40.00000")},
+        {"quote": D("30.0000")},
+        {"subscription_price": D("40.00000"), "quote": D("0")},
+    ):
+        row = capped(**prices)
+        # 25,000 x (1 - 0.15)
+        assert (row.soft_limit, row.soft_limit_basis) == (D("21250.00"), "subscription"), prices
+
+
+def test_a_quote_below_the_subscription_price_shrinks_the_cap():
+    """The limit counts shares at the subscription price: 25,000 / 40.00 = 625 of them, each
+    bought at ceil2(0.85 x 30.00) = 25.50, so only 625 x 25.50 = 15,937.50 of contributions
+    can ever buy stock."""
+    row = capped(subscription_price=D("40.00000"), quote=D("30.0000"))
+    assert row.annualized == D("19200.00")  # 24 paydays x 800.00
+    assert (row.soft_limit, row.soft_limit_basis) == (D("15937.50"), "quote")
+    # 19,200 / 25,000 and 19,200 / 15,937.50: the tone is judged on the second.
+    assert (row.ratio, row.soft_ratio, row.tone) == (D("0.7680"), D("1.2047"), "over")
+    assert row.projected_excess == D("3262.50")  # 19,200.00 - 15,937.50
+
+
+def test_a_quote_above_the_subscription_price_prices_the_subscription():
+    # min(40.00, 52.00) = 40.00: ceil2(0.85 x 40.00) = 34.00, and 625 x 34.00 = 21,250.00.
+    row = capped(subscription_price=D("40.00000"), quote=D("52.0000"))
+    assert (row.soft_limit, row.soft_limit_basis) == (D("21250.00"), "quote")
+    assert (row.soft_ratio, row.tone) == (D("0.9035"), "ok")  # 19,200 / 21,250
+    assert row.projected_excess == D("0")  # 19,200 is under the cap
+
+
+def test_the_purchase_price_rounds_up_to_the_cent():
+    # 0.85 x 30.04 = 25.534, which the plan charges as 25.54 (rule C): 625 x 25.54 = 15,962.50.
+    # Rounding half-up would have said 25.53 and 15,956.25.
+    row = capped(subscription_price=D("40.00000"), quote=D("30.0400"))
+    assert row.soft_limit == D("15962.50")
+
+
+def test_a_tiny_subscription_price_never_lifts_the_cap_above_the_limit():
+    # A mistyped 0.001: ceil2(0.85 x 0.001) charges a whole cent per share, and 25,000 x 0.01
+    # / 0.001 would put the cap at 250,000.00. A cap is never above the limit it comes from.
+    row = capped(subscription_price=D("0.00100"), quote=D("30.0000"))
+    assert (row.soft_limit, row.soft_limit_basis) == (D("25000.00"), "quote")
+
+
+def test_a_missing_limit_prices_no_cap_whatever_the_quote():
+    row = capped(limit=None, subscription_price=D("40.00000"), quote=D("30.0000"))
+    assert (row.soft_limit, row.soft_limit_basis, row.tone) == (None, None, "ok")
+
+
+@dataclass
+class FakeOffering:
+    offering_start: date
+    subscription_price: Decimal
+
+
+OFFERINGS = [
+    FakeOffering(date(2025, 9, 2), D("55.00000")),  # Tue: Mon Sep 1 2025 was Labor Day
+    FakeOffering(date(2026, 9, 1), D("40.00000")),  # Tue
+    FakeOffering(date(2027, 3, 1), D("33.00000")),  # Mon: a reset after the February purchase
+]
+
+
+def test_the_next_purchase_is_priced_by_the_offering_covering_its_date():
+    rows = rows_for(2027)  # purchases Fri 2027-02-26 and Tue 2027-08-31
+    assert covering_subscription_price(OFFERINGS, rows, date(2026, 10, 5)) == D("40.00000")
+    # The purchase day itself is still the next purchase.
+    assert covering_subscription_price(OFFERINGS, rows, date(2027, 2, 26)) == D("40.00000")
+    # Past February's purchase, August's is next, and the reset offering covers it.
+    assert covering_subscription_price(OFFERINGS, rows, date(2027, 4, 1)) == D("33.00000")
+    # Both purchases behind today: the window's last one.
+    assert covering_subscription_price(OFFERINGS, rows, date(2027, 9, 1)) == D("33.00000")
+    # No offering on or before the purchase, or no window at all: nothing to price with.
+    assert covering_subscription_price(OFFERINGS[2:], rows, date(2026, 10, 5)) is None
+    assert covering_subscription_price(OFFERINGS, [], date(2026, 10, 5)) is None
+
+
+def test_the_purchase_year_turns_over_on_september_1():
+    assert purchase_year(date(2026, 8, 31)) == 2026
+    assert purchase_year(date(2026, 9, 1)) == 2027
+    assert purchase_year(date(2026, 12, 31)) == 2027
+    assert purchase_year(date(2027, 1, 1)) == 2027

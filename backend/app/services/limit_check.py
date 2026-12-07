@@ -93,7 +93,10 @@ class PaceItem:
     # Everything below is null on every row but the one that needs it, so ONE wire shape
     # serves four different meters (spec §1.6 / §2.3).
     measure: str = "annualized"  # 'annualized' | 'window' (ESPP: the purchase-year window)
-    soft_limit: Decimal | None = None  # ESPP: limit x (1 - discount), the practical cap
+    soft_limit: Decimal | None = None  # ESPP: the practical cap (espp_pace._practical_cap)
+    # ESPP: the price the cap assumed (2026-12-06 spec §8): 'quote' (today's, against the
+    # subscription price) or 'subscription' (the price holds). None exactly when soft_limit is.
+    soft_limit_basis: str | None = None
     soft_ratio: Decimal | None = None  # ESPP: annualized / soft_limit — the tone is judged here
     window_label: str | None = None
     halves: list[PaceHalf] | None = None

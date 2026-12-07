@@ -332,6 +332,11 @@ class SaleLegIn(BaseModel):
 class EsppSaleIn(BaseModel):
     lot_id: int
     sale_price: Decimal | None = None  # None -> the ESPP ticker's latest quote
+    # None -> the whole lot; else > 0 and <= the lot's shares (2026-12-06 spec §9). Modelled
+    # only: recording a partial sale needs a sales table (a follow-up).
+    shares: Decimal | None = None
+    # None -> today, Jan 1 of a future what-if year, never a day already behind us.
+    sale_date: date | None = None
 
 
 class WhatIfIn(BaseModel):
@@ -385,8 +390,12 @@ class EsppSaleDetailOut(BaseModel):
     lot_id: int
     purchase_date: date
     shares: Decimal
+    sale_date: date  # the day the leg sells: QD/DD and the term are judged on it (spec §9)
     sale_price: Decimal
     proceeds: Decimal
+    # The tax basis: purchase price x shares + the ordinary income (rule I). The 1099-B
+    # reports the purchase cost alone; Form 8949 adjusts it.
+    adjusted_basis: Decimal
     ordinary_income: Decimal
     capital_gain: Decimal
     term: str
