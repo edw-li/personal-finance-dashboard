@@ -23,6 +23,7 @@ from app.models import (
     AppSetting,
     ContributionLimit,
     EsppLot,
+    EsppOffering,
     LatestPrice,
     PaycheckProfile,
     Person,
@@ -155,6 +156,10 @@ MUTATIONS = {
             purchase_fmv=Decimal("120.00000"),
             purchase_price=Decimal("85.00000"),
         ),
+    ),
+    # An offering moves the qualifying day a sold lot is judged on (2026-12-06 spec §2).
+    "espp_offerings": lambda db: _add(
+        db, EsppOffering(offering_start=date(2025, 9, 2), subscription_price=Decimal("100.00000"))
     ),
     "price_history": lambda db: _employer_bar(db),
 }

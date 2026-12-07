@@ -286,6 +286,7 @@ def test_every_row_carries_the_default_measure_and_no_espp_extras():
     for item in paycheck_pace(FakeProfile(espp_pct=Decimal("0.11")), {}, "none"):
         assert item.measure == "annualized"
         assert item.soft_limit is None and item.soft_ratio is None
+        assert item.soft_limit_basis is None
         assert item.halves is None and item.window_label is None
         assert item.current_rate is None
 

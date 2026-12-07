@@ -1580,6 +1580,70 @@ async def test_apply_espp_warns_on_stale_period_rows(db):
     assert any("February 2025 Purchase" in w and "no longer derived" in w for w in report2.warnings)
 
 
+async def test_apply_espp_replaces_a_qualifying_date_before_the_first_qualifying_day(db):
+    """Rule H (2026-12-06 spec §2): a qualifying disposition is a sale MORE than 2 years
+    after the grant date and more than 1 year after the purchase. A sheet date earlier than
+    that first qualifying day is replaced by it, and the report names both; a later sheet
+    date is kept. The offering is read, never written."""
+    from app.importer.apply import apply_espp
+    from app.importer.parsers import parse_espp
+    from app.models import EsppLot
+
+    # Invented: an offering whose first trading day was Friday, Sep 1, 2023.
+    db.add(EsppOffering(offering_start=date(2023, 9, 1), subscription_price=Decimal("40.00")))
+    await db.commit()
+
+    report = SheetReport()
+    await apply_espp(db, parse_espp(sheets()["ESPP"]), report)
+    await db.commit()
+    stored = {
+        lot.purchase_date: lot.qualifying_date
+        for lot in (await db.execute(select(EsppLot))).scalars()
+    }
+    # Feb 29, 2024: max(anniv(2023-09-01, 2) = 2025-09-01, anniv(2024-02-29, 1) = 2025-02-28)
+    # + 1 day = 2025-09-02. The sheet's 2025-09-01 is a day early.
+    assert stored[date(2024, 2, 29)] == date(2025, 9, 2)
+    # Aug 30, 2024: max(2025-09-01, 2025-08-30) + 1 = 2025-09-02; the sheet's 2026-02-28 is
+    # later, so it stays.
+    assert stored[date(2024, 8, 30)] == date(2026, 2, 28)
+    assert [w for w in report.warnings if "qualifying date" in w] == [
+        "ESPP: lot 2024-02-29 qualifying date 2025-09-01 is earlier than its first qualifying "
+        "day 2025-09-02 (more than 2 years after the offering's first trading day and more "
+        "than 1 year after the purchase) — stored 2025-09-02"
+    ]
+    assert report.entities["espp_lots"].creates == 2
+
+    # Re-import: the stored date already IS the derived one, so both lots skip.
+    report2 = SheetReport()
+    await apply_espp(db, parse_espp(sheets()["ESPP"]), report2)
+    await db.commit()
+    assert report2.entities["espp_lots"].skips == 2
+    assert (await db.execute(select(EsppOffering))).scalars().all()[0].subscription_price == (
+        Decimal("40.00000")
+    )
+
+
+async def test_apply_espp_keeps_the_sheet_qualifying_date_without_a_covering_offering(db):
+    """No stored offering starts on or before the purchase, so there is no grant date to
+    derive from: the sheet's date is stored as it is, with no warning."""
+    from app.importer.apply import apply_espp
+    from app.importer.parsers import parse_espp
+    from app.models import EsppLot
+
+    # Invented: an offering that starts AFTER both workbook purchases covers neither.
+    db.add(EsppOffering(offering_start=date(2024, 9, 3), subscription_price=Decimal("40.00")))
+    await db.commit()
+
+    report = SheetReport()
+    await apply_espp(db, parse_espp(sheets()["ESPP"]), report)
+    await db.commit()
+    lot = (
+        await db.execute(select(EsppLot).where(EsppLot.purchase_date == date(2024, 2, 29)))
+    ).scalar_one()
+    assert lot.qualifying_date == date(2025, 9, 1)  # the sheet's, untouched
+    assert not [w for w in report.warnings if "qualifying date" in w]
+
+
 async def test_reimport_preserves_user_owned_is_component(db):
     from app.importer.cells import CellIssues
     from app.importer.parsers import ParsedAccountColumn, ParsedNetWorth
@@ -2450,3 +2514,75 @@ async def test_a_final_snapshot_with_no_stored_date_keeps_it_blank(db):
         "Net Worth: May 2024 is stored with no recorded date; the sheet says 2024-05-03 — "
         "the stored date is kept." in report.warnings
     )
+
+
+def one_espp_lot(purchase_date: date, qualifying_date: date):
+    """A parsed ESPP sheet of one invented lot: 100 shares at 40.00, an FMV of 52.30."""
+    from app.importer.cells import CellIssues
+    from app.importer.parsers import ParsedEspp, ParsedEsppLot
+
+    lot = ParsedEsppLot(
+        purchase_date=purchase_date,
+        qualifying_date=qualifying_date,
+        shares=Decimal("100"),
+        subscription_price=Decimal("40.00"),
+        purchase_fmv=Decimal("52.30"),
+        purchase_price=Decimal("34.00"),
+    )
+    return ParsedEspp(lots=[lot], periods=[], issues=CellIssues())
+
+
+async def test_apply_espp_counts_the_qualifying_date_from_the_offerings_first_trading_day(db):
+    """Rule A: the grant date is the offering's first trading day. An offering stored on a
+    Sunday whose closes show the first trading day two days later derives from that day."""
+    from app.importer.apply import apply_espp
+    from app.models import EsppLot
+    from tests.espp_factories import seed_acme
+
+    # Invented: stored Sun Sep 1, 2030; Fri Aug 30 and Tue Sep 3 closed (Labor Day Mon 2).
+    await seed_acme(db, closes={"2030-08-30": "39.5000", "2030-09-03": "40.0000"})
+    db.add(EsppOffering(offering_start=date(2030, 9, 1), subscription_price=Decimal("40.00")))
+    await db.commit()
+    report = SheetReport()
+    # Sep 2, 2032: two years from the stored Sunday, plus a day.
+    await apply_espp(db, one_espp_lot(date(2031, 8, 29), date(2032, 9, 2)), report)
+    await db.commit()
+    stored = (await db.execute(select(EsppLot))).scalar_one()
+    # max(anniv(2030-09-03, 2), anniv(2031-08-29, 1)) + 1 day = 2032-09-04.
+    assert stored.qualifying_date == date(2032, 9, 4)
+    assert [w for w in report.warnings if "qualifying date" in w] == [
+        "ESPP: lot 2031-08-29 qualifying date 2032-09-02 is earlier than its first qualifying "
+        "day 2032-09-04 (more than 2 years after the offering's first trading day and more "
+        "than 1 year after the purchase) — stored 2032-09-04"
+    ]
+
+
+async def test_apply_espp_floors_the_qualifying_date_a_year_after_the_purchase(db):
+    """Rule H's purchase leg needs no offering: a sheet date on the purchase's first
+    anniversary is not MORE than 1 year after it, so the day after is stored."""
+    from app.importer.apply import apply_espp
+    from app.models import EsppLot
+
+    report = SheetReport()
+    await apply_espp(db, one_espp_lot(date(2031, 8, 29), date(2032, 8, 29)), report)
+    await db.commit()
+    stored = (await db.execute(select(EsppLot))).scalar_one()
+    assert stored.qualifying_date == date(2032, 8, 30)
+    assert [w for w in report.warnings if "qualifying date" in w] == [
+        "ESPP: lot 2031-08-29 qualifying date 2032-08-29 is earlier than its earliest "
+        "qualifying day 2032-08-30 (more than 1 year after the purchase) — stored 2032-08-30"
+    ]
+
+
+async def test_apply_espp_keeps_the_sheet_date_where_the_rules_anniversaries_do_not_exist(db):
+    """A typo'd purchase year at the end of the calendar has no first anniversary to floor
+    the qualifying date at: the sheet's date is stored as it is, never a crash."""
+    from app.importer.apply import apply_espp
+    from app.models import EsppLot
+
+    report = SheetReport()
+    await apply_espp(db, one_espp_lot(date.max.replace(month=1, day=1), date.max), report)
+    await db.commit()
+    stored = (await db.execute(select(EsppLot))).scalar_one()
+    assert stored.qualifying_date == date.max
+    assert not [w for w in report.warnings if "qualifying date" in w]

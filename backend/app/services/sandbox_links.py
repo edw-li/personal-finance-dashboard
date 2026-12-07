@@ -13,6 +13,7 @@ both sides read. Allow-listed to the three sandbox paths: an assistant can only 
 INTO a sandbox, never anywhere else. Pure — no DB, no HTTP.
 """
 
+from datetime import date
 from decimal import Decimal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -109,11 +110,24 @@ def sale_entry(
     return ":".join(["sale", *fields])
 
 
-def espp_entry(lot_id: int, sale_price: Decimal | None = None) -> str:
-    fields = ["espp", str(lot_id)]
-    if sale_price is not None:
-        fields.append(_text(sale_price))
-    return ":".join(fields)
+def espp_entry(
+    lot_id: int,
+    sale_price: Decimal | None = None,
+    shares: Decimal | None = None,
+    sale_date: date | None = None,
+) -> str:
+    """`espp:<lot_id>[:<price>[:<shares>[:<sale_date>]]]` (2026-12-06 spec §9). An empty field
+    is the API's omit case (the latest quote, the whole lot, the default sale day), and the
+    trailing empty ones are dropped, so a whole-lot sale at the quote is still `espp:<lot_id>`.
+    """
+    fields = [
+        "" if sale_price is None else _text(sale_price),
+        "" if shares is None else _text(shares),
+        "" if sale_date is None else sale_date.isoformat(),
+    ]
+    while fields and fields[-1] == "":
+        fields.pop()
+    return ":".join(["espp", str(lot_id), *fields])
 
 
 def override_entry(key: str, value: Decimal | None) -> str:
@@ -133,6 +147,9 @@ def whatif_entries(body: WhatIfIn) -> list[str]:
     overrides sorted by key. The leg lists keep their order (they are positional)."""
     return [
         *(sale_entry(leg.security_id, leg.shares, leg.price, leg.term) for leg in body.sales),
-        *(espp_entry(leg.lot_id, leg.sale_price) for leg in body.espp_sales),
+        *(
+            espp_entry(leg.lot_id, leg.sale_price, leg.shares, leg.sale_date)
+            for leg in body.espp_sales
+        ),
         *(override_entry(key, body.overrides[key]) for key in sorted(body.overrides)),
     ]

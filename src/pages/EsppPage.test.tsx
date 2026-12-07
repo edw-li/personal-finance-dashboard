@@ -15,6 +15,22 @@ import type {
 import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import EsppPage from './EsppPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import {
+  ACME_AUG_LOT,
+  ACME_BARS,
+  ACME_LOTS,
+  ACME_MODELER_2031,
+  ACME_MODELER_2032,
+  ACME_MODELER_2032_RESET,
+  ACME_OFFERING,
+  ACME_RATE_PERIOD,
+  ACME_RESET_WARNING,
+  ACME_ROW_AUG_2031,
+  ACME_ROW_AUG_2032,
+  ACME_ROW_FEB_2031,
+  ACME_ROW_FEB_2032,
+  HOLIDAY_OFFERING,
+} from '../testing/esppPolicyFixtures'
 
 // Every request is stubbed. echarts needs a real canvas and is NEVER rendered in jsdom (house
 // law): since the 2026-09-07 visuals this page mounts two ChartCards, and two live echarts
@@ -49,6 +65,10 @@ vi.mock('../api/espp', () => ({
   updatePeriod: vi.fn(),
   deletePeriod: vi.fn(),
   fetchModeler: vi.fn(),
+  fetchPeriods: vi.fn(),
+  updateLotLogged: vi.fn(),
+  updateOfferingLogged: vi.fn(),
+  updatePeriodLogged: vi.fn(),
 }))
 // The offerings panel's "use close" chip reads the employer's daily bars — one lazy call
 // off the lots payload's ticker.
@@ -65,9 +85,13 @@ import {
   fetchLots,
   fetchModeler,
   fetchOfferings,
+  fetchPeriods,
   updateLot,
+  updateLotLogged,
   updateOffering,
+  updateOfferingLogged,
   updatePeriod,
+  updatePeriodLogged,
 } from '../api/espp'
 import { fetchPriceHistory } from '../api/prices'
 
@@ -434,6 +458,8 @@ beforeEach(() => {
   vi.mocked(fetchLots).mockResolvedValue(lotsResponse())
   vi.mocked(fetchOfferings).mockResolvedValue([septOffering])
   vi.mocked(fetchModeler).mockResolvedValue(modelerResponse())
+  // Best-effort since 2026-12-06 spec §7 — the rate checks' list; empty means no checks.
+  vi.mocked(fetchPeriods).mockResolvedValue([])
   vi.mocked(fetchPriceHistory).mockResolvedValue({
     ticker: 'NVDA',
     points: [{ d: '2023-09-01', c: '48.509' }],
@@ -520,7 +546,7 @@ describe('EsppPage — lots', () => {
     // complement of 15 would quietly lie for anyone on another plan.
     const hint = await screen.findByText(/Leave the purchase price blank/)
     expect(hint.textContent).toContain(
-      'the lower of subscription price and purchase FMV, less the plan discount (Settings → Plan assumptions)',
+      'the lower of subscription price and purchase FMV, less the plan discount, rounded up to the cent (Settings → Plan assumptions)',
     )
     expect(hint.textContent).not.toContain('85%')
   })
@@ -665,7 +691,7 @@ describe('EsppPage — lots', () => {
     expect(vi.mocked(createLot).mock.calls[0][0].subscription_price).toBe('=1/8')
   })
 
-  it('PATCHes the FULL lot row, and clears BOTH sold fields to un-sell one', async () => {
+  it('PATCHes the lot row with its dates only when they change, and clears BOTH sold fields to un-sell one', async () => {
     renderPage('/espp?section=lots')
     await screen.findByText('$10,720.49')
 
@@ -674,12 +700,8 @@ describe('EsppPage — lots', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save lot' }))
 
     await waitFor(() => expect(vi.mocked(updateLot)).toHaveBeenCalledTimes(1))
-    // Every column the form owns travels on every save (the periods panel's binding, and
-    // the same reason: the row is validated MERGED, so a delta can 422 on a field this
-    // form never touched).
+    // Every column the form owns travels on every save except the two dates, which travel only when they changed (2026-12-06 spec §2): the server re-checks the qualifying date whenever a body carries either.
     expect(vi.mocked(updateLot).mock.calls[0][1]).toEqual({
-      purchase_date: '2024-02-29',
-      qualifying_date: '2025-09-01',
       shares: '260.0000',
       subscription_price: '48.50900',
       purchase_fmv: '79.11200',
@@ -706,8 +728,6 @@ describe('EsppPage — lots', () => {
     expect(Object.keys(body)).toContain('sold_date')
     expect(Object.keys(body)).toContain('sold_price')
     expect(body).toEqual({
-      purchase_date: '2024-08-30',
-      qualifying_date: '2025-09-01',
       shares: '255.0000',
       subscription_price: '48.50900',
       purchase_fmv: '79.11200',
@@ -822,35 +842,35 @@ describe('EsppPage — lots', () => {
     expect(field('Notes').value).toBe('half-typed lot')
   })
 
-  it('prefills subscription and qualifying date on purchase-date entry', async () => {
+  it('prefills the subscription price on purchase-date entry, and never the qualifying date', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
     renderPage('/espp?section=lots')
-    await screen.findByText('$10,720.49')
-    // The offerings feed is what the prefill reads — wait for it to have landed.
-    await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(1))
+    // The offerings feed is what the prefill reads — wait for its one row to land.
+    await screen.findByText('through Sep 3, 2032')
 
-    type('Purchase date', '2024-02-29')
+    type('Purchase date', '2031-08-29')
 
     // The covering offering's price, verbatim at 5dp (kind="plain", no money echo).
-    expect(field('Subscription').value).toBe('48.50900')
-    // §423: the later of offering start + 2y (2025-09-01) and purchase + 1y (2025-02-28).
-    expect(field('Qualifying date').value).toBe('2025-09-01')
+    expect(field('Subscription').value).toBe('104.50000')
+    // Rule H counts from the offering's first TRADING day, which only the server knows: the box
+    // stays blank, and the server derives the first qualifying day (2026-12-06 spec §2).
+    expect(field('Qualifying date').value).toBe('')
 
     // Prefill, not authority: an edited box is never re-written by a second date change.
     type('Subscription', '50')
-    type('Purchase date', '2024-03-01')
+    type('Purchase date', '2032-02-27')
     expect(field('Subscription').value).toBe('50')
-    expect(field('Qualifying date').value).toBe('2025-09-01')
+    expect(field('Qualifying date').value).toBe('')
   })
 
-  it('prefills NEITHER box when no offering covers the purchase date', async () => {
+  it('prefills nothing when no offering covers the purchase date', async () => {
     renderPage('/espp?section=lots')
     await screen.findByText('$10,720.49')
     await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(1))
 
-    // Before the earliest enrollment (2023-09-01), so nothing covers it — and spec §6.4 is
-    // "no covering offering → no prefill", for the qualifying date too. purchase + 1y alone
-    // is only the §423 LOWER bound, so filling it here would hand the user an optimistically
-    // early date computed as if it were the answer.
+    // Before the earliest enrollment (2023-09-01), so nothing covers it — spec §6.4: no covering
+    // offering, no prefill.
     type('Purchase date', '2023-01-15')
 
     expect(field('Subscription').value).toBe('')
@@ -947,14 +967,14 @@ describe('EsppPage — offerings', () => {
     expect(within(card).getByText('through Sep 2, 2027')).toBeTruthy()
   })
 
-  it('offers the close-on-date chip and applies it only on click', async () => {
+  it('offers the first-trading-day close chip and applies it only on click', async () => {
     renderPage('/espp?section=lots')
     const heading = await screen.findByRole('heading', { name: /Subscription offerings/ })
     const card = heading.closest('section') as HTMLElement
     fireEvent.change(within(card).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
-    const chip = await within(card).findByText(/close on/)
+    const chip = await within(card).findByText(/first trading day close/)
     expect(chip.textContent).toContain('48.509')
     const priceBox = within(card).getByLabelText('Subscription price') as HTMLInputElement
     expect(priceBox.value).toBe('') // never auto-applied
@@ -976,22 +996,7 @@ describe('EsppPage — offerings', () => {
     fireEvent.change(within(card).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
-    expect(within(card).queryByText(/close on/)).toBeNull()
-  })
-
-  it('offers no chip when every bar is AFTER the typed start date', async () => {
-    renderPage('/espp?section=lots')
-    await screen.findByRole('heading', { name: /Subscription offerings/ })
-    await waitFor(() => expect(vi.mocked(fetchPriceHistory)).toHaveBeenCalledTimes(1))
-    const card = offeringsCard()
-
-    // The suggestion is the last close ON OR BEFORE the date, and the fixture's only bar is
-    // the day AFTER — so there is nothing to suggest, and no later bar is offered in its
-    // place (a close from after the enrollment is not the price that enrollment fixed).
-    fireEvent.change(within(card).getByLabelText('Offering start'), {
-      target: { value: '2023-08-31' },
-    })
-    expect(within(card).queryByText(/close on/)).toBeNull()
+    expect(within(card).queryByText(/first trading day close/)).toBeNull()
   })
 
   it('posts a canonical price, returns the caret to the start date and re-runs the model', async () => {
@@ -1320,29 +1325,48 @@ describe('EsppPage — modeler', () => {
     ).toBeNull()
   })
 
-  it('bounds the contribution in the box’s own vocabulary, not the fraction’s', async () => {
+  it("holds the contribution to the plan's 1–25%, in the box's own vocabulary", async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
     renderPage('/espp?section=purchase')
-    const pct = await screen.findByLabelText('1H24 contribution percent')
+    const pct = await screen.findByLabelText('Sep 2031–Feb 2032 contribution percent')
+    const range = 'Sep 2031–Feb 2032: ESPP contributions are 1–25% of eligible pay — or 0 to not participate'
 
-    fireEvent.change(pct, { target: { value: '140' } }) // 14% typed as a fraction's worth
-    const save = screen.getByRole('button', { name: 'Save & recalculate' })
-    save.focus()
-    fireEvent.click(save)
-
-    // NOT the server's "contribution_pct must be between 0 and 1": this box holds 14 for
-    // 14%, so the stored fraction's sentence would call a good 14 out of range.
-    expect(
-      await screen.findByText('1H24: contribution % must be between 0 and 100'),
-    ).toBeTruthy()
+    // 30 is past the plan's top; 0.5 is half a percent on this box's scale, under its floor.
+    for (const typed of ['30', '0.5']) {
+      fireEvent.change(pct, { target: { value: typed } })
+      const save = screen.getByRole('button', { name: 'Save & recalculate' })
+      save.focus()
+      fireEvent.click(save)
+      expect(await screen.findByText(range)).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(pct))
+    }
     expect(vi.mocked(updatePeriod)).not.toHaveBeenCalled()
-    await waitFor(() => expect(document.activeElement).toBe(pct))
 
-    // The guard is a range, not a suspicion: the whole 100 is a legal contribution.
-    fireEvent.change(pct, { target: { value: '100' } })
-    expect(screen.queryByText('1H24: contribution % must be between 0 and 100')).toBeNull()
+    // The plan's top is a legal election.
+    fireEvent.change(pct, { target: { value: '25' } })
+    expect(screen.queryByText(range)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
     await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(updatePeriod).mock.calls[0][1].contribution_pct).toBe('1')
+    expect(vi.mocked(updatePeriod)).toHaveBeenCalledWith(53, expect.objectContaining({ contribution_pct: '0.25' }))
+  })
+
+  it('lets a stored period outside the range go back whole with its own rate unchanged', async () => {
+    // An import left the stored Sep–Feb period at 30% (invented). Like the server, only a rate
+    // that CHANGES meets the plan's range: a new base saves, the stored rate riding along.
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2032,
+      periods: [{ ...ACME_ROW_FEB_2032, contribution_pct: '0.300000000' }, ACME_ROW_AUG_2032],
+    })
+    renderPage('/espp?section=purchase')
+    const range = 'Sep 2031–Feb 2032: ESPP contributions are 1–25% of eligible pay — or 0 to not participate'
+    const base = await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    fireEvent.change(base, { target: { value: '61000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
+    const [id, body] = vi.mocked(updatePeriod).mock.calls[0]
+    expect(id).toBe(53)
+    expect(Number(body.contribution_pct)).toBe(0.3)
+    expect(screen.queryByText(range)).toBeNull()
   })
 
   it.each(['semi-annual base', 'additional payments', 'contribution percent'])('focuses the invalid period cell: %s', async (fieldName) => {
@@ -1669,5 +1693,556 @@ describe('EsppPage — snapshot cache (2026-08-27 spec §1)', () => {
     fireEvent.click(screen.getByRole('button', { name: '2025' }))
     expect(await screen.findByText(/\$22,222\.22 used/)).toBeTruthy()
     expect(getSnapshot<EsppModelerOut>('espp:modeler:default')).toEqual(cachedDefault)
+  })
+})
+
+describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () => {
+  it('lets a NEW lot leave the qualifying date blank — the POST omits it for the server to derive', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
+    renderPage('/espp?section=lots')
+    await screen.findByText('through Sep 3, 2032')
+
+    type('Purchase date', '2031-08-29')
+    // Never prefilled: blank is "the server derives it", and nobody had to clear a guess.
+    expect(field('Qualifying date').value).toBe('')
+    type('Shares', '40')
+    type('FMV', '95.60')
+    fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
+
+    await waitFor(() => expect(vi.mocked(createLot)).toHaveBeenCalledTimes(1))
+    const body = vi.mocked(createLot).mock.calls[0][0]
+    expect('qualifying_date' in body).toBe(false)
+    expect(body).toEqual({
+      purchase_date: '2031-08-29',
+      shares: '40',
+      subscription_price: '104.50000',
+      purchase_fmv: '95.60',
+      notes: null,
+    })
+  })
+
+  it('names only the boxes a new lot really needs when it is incomplete', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    await screen.findByRole('button', { name: 'Add lot' })
+    // One box typed: a CLEAN form's Add lot is quiet ("No changes to save") and submits nothing.
+    type('Shares', '40')
+    fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
+    expect(await screen.findByText('Purchase date, shares, subscription and FMV are required')).toBeTruthy()
+    expect(vi.mocked(createLot)).not.toHaveBeenCalled()
+  })
+
+  it('keeps the qualifying date required on an edit, and sends a date only when it changed', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit lot from Aug 29, 2031' }))
+
+    type('Qualifying date', '')
+    fireEvent.click(screen.getByRole('button', { name: 'Save lot' }))
+    expect(
+      await screen.findByText('Purchase date, qualifying date, shares, subscription and FMV are required'),
+    ).toBeTruthy()
+    expect(vi.mocked(updateLot)).not.toHaveBeenCalled()
+
+    type('Qualifying date', '2032-09-04')
+    fireEvent.click(screen.getByRole('button', { name: 'Save lot' }))
+    await waitFor(() => expect(vi.mocked(updateLot)).toHaveBeenCalledTimes(1))
+    // The purchase date did not change, so it stays out of the body.
+    expect(vi.mocked(updateLot).mock.calls[0]).toEqual([
+      31,
+      {
+        qualifying_date: '2032-09-04',
+        shares: '40.0000',
+        subscription_price: '104.50000',
+        purchase_fmv: '95.20000',
+        purchase_price: '80.92000',
+        sold_date: null,
+        sold_price: null,
+        notes: null,
+      },
+    ])
+  })
+
+  it('says what a blank qualifying date resolves to, under its box', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    const note = await screen.findByText(/leave it blank and the server sets the first qualifying day/)
+    expect(note.className).toBe('espp-field-note')
+    expect(note.textContent).toContain(
+      "the day after the later of 2 years from the offering's first trading day and 1 year from the purchase",
+    )
+    // The note sits outside the label, so the box keeps its own accessible name.
+    expect(field('Qualifying date').id).toBe('lot-qualifying-date')
+  })
+
+  it("leaves rule H to the server: a typed early date is sent, and the 422's sentence shows verbatim", async () => {
+    // The server's refusal of a date before the first qualifying day (wording as the API builds it).
+    const refusal =
+      "The first qualifying day is Sep 4, 2032: more than 2 years after the offering's first trading day and more than 1 year after the purchase"
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchOfferings).mockResolvedValue([ACME_OFFERING])
+    vi.mocked(createLot).mockRejectedValue(new ApiError(refusal, 422))
+    renderPage('/espp?section=lots')
+    await screen.findByText('through Sep 3, 2032')
+
+    type('Purchase date', '2031-08-29')
+    type('Qualifying date', '2032-09-03') // the bare anniversary: one day early
+    type('Shares', '40')
+    type('FMV', '95.60')
+    fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
+
+    await waitFor(() => expect(vi.mocked(createLot)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(createLot).mock.calls[0][0].qualifying_date).toBe('2032-09-03')
+    expect(await screen.findByText(refusal)).toBeTruthy()
+    // The typed row survives the refusal, so the fix is one box away.
+    expect(field('Qualifying date').value).toBe('2032-09-03')
+  })
+})
+
+// The fix chips toast an Undo, so these mounts carry the real toast host.
+const renderWithToasts = (entry: string) =>
+  render(<ToastProvider><MemoryRouter initialEntries={[entry]}><EsppPage /></MemoryRouter></ToastProvider>)
+
+describe('EsppPage — lot checks with one-click fixes (2026-12-06 spec §2, §4)', () => {
+  it("lists each flagged lot in the server's words, with only the fixes that change something", async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    const checks = await screen.findByRole('list', { name: 'Lot checks' })
+    const items = within(checks).getAllByRole('listitem')
+    expect(items).toHaveLength(1) // the Feb lot is clean
+    expect(items[0].textContent).toContain(
+      'Aug 29, 2031 lot: Qualifies on Sep 4, 2032, not Sep 3, 2032 — the rule is more than 1 and 2 years · Purchase FMV is the close on the purchase date: $95.60',
+    )
+    expect(
+      within(items[0]).getByRole('button', {
+        name: 'Use Sep 4, 2032 as the qualifying date of the Aug 29, 2031 lot',
+      }).textContent,
+    ).toBe('Use Sep 4, 2032')
+    expect(
+      within(items[0]).getByRole('button', { name: 'Use close 95.60000 as the FMV of the Aug 29, 2031 lot' })
+        .textContent,
+    ).toBe('Use close')
+  })
+
+  it('moves the qualifying date with a logged PATCH, re-runs the model, and undoes that batch', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(updateLotLogged).mockResolvedValue({
+      data: { ...ACME_AUG_LOT, qualifying_date: '2032-09-04' },
+      batchId: 'lot-fix',
+    })
+    renderWithToasts('/espp?section=lots')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use Sep 4, 2032 as the qualifying date of the Aug 29, 2031 lot' }),
+    )
+
+    await waitFor(() =>
+      expect(vi.mocked(updateLotLogged)).toHaveBeenCalledWith(31, { qualifying_date: '2032-09-04' }),
+    )
+    expect(await screen.findByText("Set the Aug 29, 2031 lot's qualifying date to Sep 4, 2032")).toBeTruthy()
+    // A recorded purchase is a model row (spec §6): the lots AND the model reload before the toast.
+    expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText("Restored the Aug 29, 2031 lot's qualifying date")).toBeTruthy()
+    expect(undoBatch).toHaveBeenCalledWith('lot-fix')
+    expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(updateLot)).not.toHaveBeenCalled()
+  })
+
+  it('takes the purchase-day close as the FMV and sends nothing else', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(updateLotLogged).mockResolvedValue({ data: ACME_AUG_LOT, batchId: 'lot-fix' })
+    renderWithToasts('/espp?section=lots')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use close 95.60000 as the FMV of the Aug 29, 2031 lot' }),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(updateLotLogged)).toHaveBeenCalledWith(31, { purchase_fmv: '95.60000' }),
+    )
+    expect(await screen.findByText("Set the Aug 29, 2031 lot's FMV to 95.60000")).toBeTruthy()
+  })
+
+  it('lists nothing for a payload from before the checks', async () => {
+    vi.mocked(fetchLots).mockResolvedValue({
+      ...ACME_LOTS,
+      lots: ACME_LOTS.lots.map((lot) => ({ ...lot, warnings: undefined })),
+    })
+    renderPage('/espp?section=lots')
+    await screen.findByRole('button', { name: 'Add lot' })
+    expect(screen.queryByRole('list', { name: 'Lot checks' })).toBeNull()
+  })
+})
+
+describe('EsppPage — offerings key on the first trading day (2026-12-06 spec §3)', () => {
+  it('says what an offering start is, in the card and in its hint', async () => {
+    renderPage('/espp?section=lots')
+    await screen.findByRole('heading', { name: /Subscription offerings/ })
+    const card = offeringsCard()
+    expect(card.textContent).toContain(
+      "Offering start = the offering's first trading day (not the enrollment window). Each purchase is priced from the offering covering its purchase date.",
+    )
+    expect(card.textContent).not.toContain('on or before')
+    fireEvent.click(within(card).getByRole('button', { name: /^About Each offering fixes your/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain('at the close of its first trading day')
+  })
+
+  it('offers the first close ON OR AFTER the typed start, up to 10 days on, and can move the start', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchPriceHistory).mockResolvedValue({ ticker: 'ACME', points: ACME_BARS })
+    renderPage('/espp?section=lots')
+    await screen.findByRole('heading', { name: /Subscription offerings/ })
+    await waitFor(() => expect(vi.mocked(fetchPriceHistory)).toHaveBeenCalledTimes(1))
+    const card = offeringsCard()
+    const start = within(card).getByLabelText('Offering start') as HTMLInputElement
+    const price = within(card).getByLabelText('Subscription price') as HTMLInputElement
+
+    // Labor Day: the grant date is the next session, Tuesday.
+    fireEvent.change(start, { target: { value: '2030-09-02' } })
+    expect((await within(card).findByText(/first trading day close/)).textContent).toContain(
+      'first trading day close, Sep 3, 2030: 104.50',
+    )
+    expect(price.value).toBe('') // never auto-applied
+    fireEvent.click(
+      within(card).getByRole('button', {
+        name: 'Use Sep 3, 2030 as the offering start and its close as the subscription price',
+      }),
+    )
+    expect(start.value).toBe('2030-09-03')
+    expect(price.value).toBe('104.50')
+    // On the day itself, the chip only copies the price.
+    expect(within(card).getByRole('button', { name: 'Use the Sep 3, 2030 close as the subscription price' })).toBeTruthy()
+
+    // Nothing on or after within 10 days (the next bar is 20 days on; none after the 4th): no chip.
+    for (const day of ['2030-08-10', '2030-09-20']) {
+      fireEvent.change(start, { target: { value: day } })
+      expect(within(card).queryByText(/first trading day close/)).toBeNull()
+    }
+  })
+
+  it('lists an offering the server flags, and moves its start with one logged, undoable click', async () => {
+    vi.mocked(fetchOfferings).mockResolvedValue([HOLIDAY_OFFERING])
+    vi.mocked(updateOfferingLogged).mockResolvedValue({ data: ACME_OFFERING, batchId: 'offering-fix' })
+    renderWithToasts('/espp?section=lots')
+    const checks = await screen.findByRole('list', { name: 'Offering checks' })
+    expect(checks.textContent).toContain(
+      "Sep 2, 2030 offering: Sep 2, 2030 was not a trading day — the offering's grant date is its first trading day, Sep 3, 2030 · Subscription price is the close on the grant date: $104.50 on Sep 3, 2030",
+    )
+    fireEvent.click(
+      within(checks).getByRole('button', { name: 'Use Sep 3, 2030 as the start of the Sep 2, 2030 offering' }),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(updateOfferingLogged)).toHaveBeenCalledWith(22, { offering_start: '2030-09-03' }),
+    )
+    expect(await screen.findByText('Moved the Sep 2, 2030 offering to Sep 3, 2030')).toBeTruthy()
+    // The chain re-prices AND the lots re-check: a lot's first qualifying day hangs off its offering.
+    expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText("Restored the Sep 2, 2030 offering's start")).toBeTruthy()
+    expect(undoBatch).toHaveBeenCalledWith('offering-fix')
+  })
+
+  it('sets the subscription price to the grant-date close with the other chip', async () => {
+    vi.mocked(fetchOfferings).mockResolvedValue([HOLIDAY_OFFERING])
+    vi.mocked(updateOfferingLogged).mockResolvedValue({ data: ACME_OFFERING, batchId: 'offering-fix' })
+    renderWithToasts('/espp?section=lots')
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Use 104.50000 as the subscription price of the Sep 2, 2030 offering',
+      }),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(updateOfferingLogged)).toHaveBeenCalledWith(22, { subscription_price: '104.50000' }),
+    )
+    expect(await screen.findByText("Set the Sep 2, 2030 offering's subscription price to 104.50000")).toBeTruthy()
+  })
+
+  it('lists a warning without a chip when the suggestion only echoes the stored value', async () => {
+    // The server sends a suggestion only when it differs; the chips keep their own belt anyway.
+    vi.mocked(fetchOfferings).mockResolvedValue([
+      { ...ACME_OFFERING, warnings: ['An advisory'], suggested_start: '2030-09-03', suggested_price: '104.50' },
+    ])
+    renderPage('/espp?section=lots')
+    const checks = await screen.findByRole('list', { name: 'Offering checks' })
+    expect(checks.textContent).toContain('Sep 3, 2030 offering: An advisory')
+    expect(within(checks).queryByRole('button')).toBeNull()
+  })
+
+  it('points an empty book at offerings by their first trading day', async () => {
+    vi.mocked(fetchOfferings).mockResolvedValue([])
+    renderPage('/espp?section=lots')
+    expect(
+      await screen.findByText(/add each offering's first trading day and its close to drive the/),
+    ).toBeTruthy()
+  })
+})
+
+describe('EsppPage — the price reset watch (2026-12-06 spec §5)', () => {
+  it('shows the watch on Summary and opens the offering form seeded from a suggestion', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp')
+    const banner = await screen.findByRole('region', { name: 'Price reset watch' })
+    fireEvent.click(within(banner).getByRole('button', { name: 'Add reset offering starting Sep 2, 2031' }))
+
+    // The Lots view, its offering form holding the suggestion — unsaved until the user adds it.
+    await screen.findByRole('heading', { name: /Subscription offerings/ })
+    const card = offeringsCard()
+    expect((within(card).getByLabelText('Offering start') as HTMLInputElement).value).toBe('2031-09-02')
+    expect((within(card).getByLabelText('Subscription price') as HTMLInputElement).value).toBe('95.10000')
+    expect((within(card).getByLabelText('Offering notes') as HTMLInputElement).value).toBe(
+      'Reset after the Aug 29, 2031 purchase',
+    )
+    await waitFor(() => expect(document.activeElement?.id).toBe('offering-start'))
+    expect(vi.mocked(createOffering)).not.toHaveBeenCalled()
+  })
+
+  it('stays off Summary for a payload with nothing to watch', async () => {
+    renderPage('/espp')
+    // The strip's labels land with the lots payload, in the same commit the banner would.
+    await screen.findAllByText('Market value')
+    expect(screen.queryByRole('region', { name: 'Price reset watch' })).toBeNull()
+  })
+
+  it("warns on the Purchase model card in the server's own words, once", async () => {
+    // The modeler line is the server's (it rides in `warnings`): the card composes no second one.
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    const line = await screen.findByText(ACME_RESET_WARNING)
+    expect(line.className).toBe('drill-hint espp-warning')
+    expect(screen.getAllByText(/is below your \$104\.50 subscription price/)).toHaveLength(1)
+  })
+})
+
+describe('EsppPage — the purchase model per purchase (2026-12-06 spec §6, §11)', () => {
+  it('shows recorded purchases as they happened, with the gaps said out loud', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2031)
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2030–Feb 2031 semi-annual base')
+    const feb = rowFor('Sep 2030–Feb 2031')
+    const aug = rowFor('Mar–Aug 2031')
+    // Contribution, available, cost, refund and carry out are unknown for the February purchase.
+    expect(within(feb).getAllByText('—')).toHaveLength(5)
+    // ONE provenance badge: "recorded" wins over "derived" on the unstored February row.
+    expect(within(feb).getByText('recorded')).toBeTruthy()
+    expect(within(feb).queryByText('derived')).toBeNull()
+    expect(within(aug).getByText('recorded')).toBeTruthy()
+    // The FMV column: the row's own FMV, verbatim at 5dp, and where it came from.
+    expect(feb.textContent).toContain('96.80000')
+    expect(within(feb).getByText('recorded lot')).toBeTruthy()
+    expect(aug.textContent).toContain('95.20000')
+    // A recorded purchase's price is the lot's stored 5dp; the Price column prints it as money.
+    expect(feb.textContent).toContain('$82.28')
+    expect(feb.textContent).not.toContain('82.28000')
+    // A row is labelled by its period. A stored period keeps its calendar end, even when the
+    // purchase it took was days earlier — no field carries the purchase date itself.
+    expect(within(feb).getByText('Sep 1, 2030 – Feb 28, 2031')).toBeTruthy()
+    expect(within(aug).getByText('Mar 1, 2031 – Aug 31, 2031')).toBeTruthy()
+    const card = modelerCard()
+    expect(card.textContent).toContain(
+      "— marks a recorded purchase whose contributions were never stored: its shares, price and 25k value come from the lot. Type the period's base and rate, then save, to fill in the rest.",
+    )
+    expect(card.textContent).toContain(
+      'Out of pocket and Refunded count only the periods whose contributions are known.',
+    )
+    // A lot-only year: the payload's summaries say "mixed" and quoted_at is null — the line names
+    // the rows' own source and dates nothing.
+    expect(within(card).getByText('subscription from your offerings · FMV from recorded purchases')).toBeTruthy()
+    expect(card.textContent).not.toMatch(/Invalid Date|as of null|as of —|NaN/)
+  })
+
+  it('names each FMV source in row order when the purchases mix them', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2031,
+      periods: [ACME_ROW_FEB_2031, { ...ACME_ROW_AUG_2031, purchase_fmv: '95.60000', fmv_source: 'close' }],
+    })
+    renderPage('/espp?section=purchase')
+    expect(
+      await screen.findByText(
+        'subscription from your offerings · FMV from recorded purchases, then purchase-day closes',
+      ),
+    ).toBeTruthy()
+    expect(within(rowFor('Mar–Aug 2031')).getByText('purchase-day close')).toBeTruthy()
+  })
+
+  it('says a recorded purchase no offering covers is priced from its lot, never "latest quote"', async () => {
+    // The server may name such a row's source "offering" while sending no offering_start.
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2031,
+      periods: [{ ...ACME_ROW_FEB_2031, offering_start: null }, ACME_ROW_AUG_2031],
+    })
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2030–Feb 2031 semi-annual base')
+    const subscription = within(rowFor('Sep 2030–Feb 2031')).getAllByRole('cell')[1]
+    expect(subscription.textContent).toBe('104.50000recorded lot')
+    expect(modelerCard().textContent).not.toMatch(/Invalid Date|NaN/)
+  })
+
+  it('dates the quote for purchases still ahead, and marks the slot-filler illustrative', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    expect(
+      await screen.findByText('subscription from your offerings · FMV from the latest quote (as of Nov 14, 2031)'),
+    ).toBeTruthy()
+    expect(within(rowFor('Sep 2031–Feb 2032')).getByText('latest quote')).toBeTruthy()
+    // The server marks EVERY derived row illustrative, a slot-filler beside a stored period too.
+    expect(within(rowFor('Mar–Aug 2032')).getByText('illustrative')).toBeTruthy()
+    expect(within(rowFor('Sep 2031–Feb 2032')).queryByText('illustrative')).toBeNull()
+  })
+
+  it('keeps "derived" for a slot-filler from before the batch', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2032,
+      periods: [ACME_MODELER_2032.periods[0], { ...ACME_ROW_AUG_2032, illustrative: undefined }],
+    })
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Mar–Aug 2032 semi-annual base')
+    expect(within(rowFor('Mar–Aug 2032')).getByText('derived')).toBeTruthy()
+  })
+
+  it('marks an empty year illustrative and says what it repeats', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2032,
+      periods: ACME_MODELER_2032.periods.map((row) => ({ ...row, id: null, stored: false, illustrative: true })),
+    })
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    expect(within(rowFor('Sep 2031–Feb 2032')).getByText('illustrative')).toBeTruthy()
+    expect(within(rowFor('Sep 2031–Feb 2032')).queryByText('derived')).toBeNull()
+    expect(modelerCard().textContent).toContain(
+      'Illustrative rows: nothing is stored or recorded for these purchases yet, so they repeat your latest stored period.',
+    )
+  })
+
+  it('explains Additional, the per-purchase FMV, the carry default and the pricing rule', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    const card = modelerCard()
+    fireEvent.click(within(card).getByRole('button', { name: /^About Eligible variable cash in/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'Eligible variable cash in this period — overtime, commissions, performance bonuses. Not a signing bonus or stock income.',
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(within(card).getByLabelText('Carry-forward').getAttribute('placeholder')).toBe("last year's carry")
+    // Unchanged on purpose: the knob moves only the purchases still ahead, and for those blank IS
+    // the latest quote.
+    expect(within(card).getByLabelText('Purchase FMV').getAttribute('placeholder')).toBe('latest quote')
+    expect(card.textContent).toContain('a typed FMV only the purchases still ahead')
+    fireEvent.click(within(card).getByRole('button', { name: /^About What each period buys/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'priced at the subscription price of the offering covering its purchase date and a 15% discount on the lower of it and the FMV',
+    )
+  })
+})
+
+describe('EsppPage — assume a price reset (2026-12-06 spec §5)', () => {
+  it('re-runs the model with the reset assumed, shows the assumed offering, and drops it when unticked', async () => {
+    // Both queued answers are consumed here — the mount, then the tick; the untick takes the default.
+    vi.mocked(fetchModeler)
+      .mockResolvedValueOnce(ACME_MODELER_2032)
+      .mockResolvedValueOnce(ACME_MODELER_2032_RESET)
+      .mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    const toggle = (await screen.findByRole('checkbox', { name: 'Assume a price reset' })) as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    expect(modelerCard().textContent).toContain("Whether a reset happens is your plan's rule")
+
+    fireEvent.click(toggle)
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(fetchModeler).mock.calls[1][0]).toEqual({
+      subscriptionPrice: '',
+      purchaseFmv: '',
+      carryForward: '',
+      assumeReset: true,
+    })
+    expect(await screen.findByText('assumed reset · Mar 1, 2032')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'subscription from your offerings, then an assumed reset · FMV from the latest quote (as of Nov 14, 2031)',
+      ),
+    ).toBeTruthy()
+    expect(screen.getByText('$8,257.20 used · $16,742.80 left')).toBeTruthy()
+
+    fireEvent.click(toggle)
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(fetchModeler).mock.calls[2][0]).not.toHaveProperty('assumeReset')
+    await waitFor(() => expect(screen.queryByText('assumed reset · Mar 1, 2032')).toBeNull())
+  })
+
+  it('keeps the assumption when a year chip re-runs the model', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Assume a price reset' }))
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: '2031' }))
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(fetchModeler).mock.calls[2][0]).toEqual({
+      subscriptionPrice: '',
+      purchaseFmv: '',
+      carryForward: '',
+      year: 2031,
+      assumeReset: true,
+    })
+  })
+})
+
+describe('EsppPage — rate checks (2026-12-06 spec §7)', () => {
+  it("offers the paycheck's rate for a period stored at another, as one logged, undoable PATCH", async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    vi.mocked(fetchPeriods).mockResolvedValue([ACME_RATE_PERIOD])
+    vi.mocked(updatePeriodLogged).mockResolvedValue({
+      data: { ...ACME_RATE_PERIOD, contribution_pct: '0.070000000', rate_warning: null },
+      batchId: 'rate-fix',
+    })
+    renderWithToasts('/espp?section=purchase')
+    const checks = await screen.findByRole('list', { name: 'Rate checks' })
+    expect(checks.textContent).toContain(
+      'Sep 2031–Feb 2032: This period is stored at 10% but your paycheck deducts 7%',
+    )
+    const chip = within(checks).getByRole('button', { name: 'Use 7% for Sep 2031–Feb 2032' })
+    expect(chip.textContent).toBe('Use 7%')
+    // The chip goes quiet while the model runs; the mount's run must land before the click counts.
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    await waitFor(() => expect(chip.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(chip)
+
+    await waitFor(() =>
+      expect(vi.mocked(updatePeriodLogged)).toHaveBeenCalledWith(53, { contribution_pct: '0.070000000' }),
+    )
+    expect(await screen.findByText('Set Sep 2031–Feb 2032 to 7%')).toBeTruthy()
+    // The chain re-runs and the checks re-read, both before the toast.
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchPeriods)).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText("Restored Sep 2031–Feb 2032's rate")).toBeTruthy()
+    expect(undoBatch).toHaveBeenCalledWith('rate-fix')
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(3)
+  })
+
+  it('hides the checks, and nothing else, when the periods list fails', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    vi.mocked(fetchPeriods).mockRejectedValue(new ApiError('the server had a problem', 503))
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    await waitFor(() => expect(vi.mocked(fetchPeriods)).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('list', { name: 'Rate checks' })).toBeNull()
+    expect(screen.queryByText(/couldn.t load|could not load/i)).toBeNull()
+  })
+})
+
+describe('EsppPage — purchase cost (2026-12-06 spec §11)', () => {
+  it('heads the lots column Purchase cost, with the 1099-B note', async () => {
+    renderPage('/espp?section=lots')
+    const header = await screen.findByRole('columnheader', { name: /^Purchase cost/ })
+    fireEvent.click(within(header).getByRole('button', { name: /^About What the 1099-B reports/ }))
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      "What the 1099-B reports as basis. Your tax basis adds the sale's ordinary income — Form 8949 adjusts it; Form 3922 records the purchase.",
+    )
+    expect(screen.queryByRole('columnheader', { name: 'Cost basis' })).toBeNull()
   })
 })

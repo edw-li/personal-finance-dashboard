@@ -3,6 +3,7 @@ parity fixture src/sandbox/scenarioUrl.test.ts reads, so the URL the server emit
 the frontend decodes, byte for byte."""
 
 import json
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -105,6 +106,27 @@ def test_entry_encoders_speak_the_wire_vocabulary():
     assert knob_entry("annual_return", Decimal("0.06")) == "annual_return:0.06"
     assert knob_entry("hsa_coverage", "family") == "hsa_coverage:family"
     assert retire_entry(2, "2035-06") == "retire:2:2035-06"
+
+
+def test_espp_entries_carry_the_shares_and_the_sale_date():
+    """2026-12-06 spec §9: `espp:<lot_id>[:<price>[:<shares>[:<sale_date>]]]`. An empty field
+    is the API's omit case, and trailing empty fields are dropped, so every link minted before
+    the two fields existed is unchanged."""
+    assert espp_entry(3) == "espp:3"
+    assert espp_entry(4, Decimal("150.0000")) == "espp:4:150.0000"
+    assert espp_entry(4, shares=Decimal("4")) == "espp:4::4"
+    assert espp_entry(4, sale_date=date(2027, 9, 8)) == "espp:4:::2027-09-08"
+    assert (
+        espp_entry(4, Decimal("150.0000"), Decimal("4.5"), date(2027, 9, 8))
+        == "espp:4:150.0000:4.5:2027-09-08"
+    )
+    # A sale day inside the what-if year: one outside it is counted in this year's return
+    # anyway, and the what-if warns (spec §9), so it is not the example to mint a link from.
+    body = WhatIfIn(
+        year=2027,
+        espp_sales=[EsppSaleIn(lot_id=4, shares=Decimal("4"), sale_date=date(2027, 9, 8))],
+    )
+    assert whatif_entries(body) == ["espp:4::4:2027-09-08"]
 
 
 def test_whatif_entries_follow_the_page_codecs_canonical_order():

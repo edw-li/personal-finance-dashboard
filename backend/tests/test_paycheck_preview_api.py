@@ -133,7 +133,8 @@ async def test_preview_scenario_equals_a_real_profile_with_those_values(auth_cli
     CREATED with the overridden values, then deleted — one arithmetic, two doors.
 
     The base profile starts 2025-01-01 so that every window the strip walks — this calendar
-    year, and the ESPP purchase year that opens Sep 1 of LAST year — lies after the first
+    year, and the ESPP purchase year that opens Sep 1 of last year (of this year from
+    September, 2026-12-06 spec §8) — lies after the first
     profile. Since 2026-09-23 spec §W1 a payday on or before a person's first profile credits
     nothing, so a twin back-dated to 2019 would otherwise give the GET door a history the
     preview door does not have. The twin is dated BEFORE the base, so the base stays the
@@ -348,7 +349,8 @@ async def test_preview_espp_row_moves_with_the_rate_override(auth_client, db, me
     before = {row["key"]: row for row in body["pace"]["baseline"]}["limit_espp_423"]
     after = {row["key"]: row for row in body["pace"]["scenario"]}["limit_espp_423"]
     # Only paydays from TODAY onward are repriced, so the window rises without doubling —
-    # and once this year's August purchase is behind us there is nothing left to reprice.
+    # and in the last days of August, after that month's purchase, nothing is left to reprice
+    # (from September 1 the window is next year's, 2026-12-06 spec §8).
     # Never lower, either way; the "it moves" half is pinned date-free in test_espp_pace.py.
     assert D(after["annualized"]) >= D(before["annualized"])
     assert after["projected_full_year"] == "37786.00"  # 20 % of 188,930

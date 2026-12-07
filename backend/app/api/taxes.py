@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.app_settings import read_espp_discount
 from app.api.comp import _employer_bars
 from app.api.deps import get_current_user
-from app.api.espp import _espp_quote
+from app.api.espp import _employer_closes, _espp_quote, _offering_infos
 from app.api.paycheck import (
     MAX_PAY_PERIODS,
     MIN_PAY_PERIODS,
@@ -107,6 +107,13 @@ from app.schemas.taxes import (
 from app.services import clock, rsu_vesting, withholding_calc
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
+from app.services.employer_ticker import read_employer_ticker
+from app.services.espp_calc import (
+    EmployerCloses,
+    OfferingInfo,
+    covering_offering,
+    qualifying_bounds,
+)
 from app.services.limit_check import employer_hsa
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
@@ -116,6 +123,7 @@ from app.services.money import (
     quantize_pct,
     quantize_price,
     quantize_shares,
+    require_reasonable_date,
 )
 from app.services.people import load_people, primary_person
 from app.services.portfolio_calc import SHARE_Q, fold_transactions, load_portfolio
@@ -2116,6 +2124,7 @@ async def _reconciliation(
     ordinary = long_term = short_term = ZERO
     if sold:
         discount = await read_espp_discount(db)
+        offerings, closes = await _qualifying_inputs(db, await read_employer_ticker(db))
         for lot in sold:
             if lot.sold_price is None:
                 # Only the API pairs a sale date with a price (the column is nullable): a
@@ -2130,13 +2139,13 @@ async def _reconciliation(
             detail = decompose_espp(
                 lot_id=lot.id,
                 purchase_date=lot.purchase_date,
-                qualifying_date=lot.qualifying_date,
+                qualifying_date=_policy_qualifying_date(lot, offerings, closes),
                 shares=lot.shares,
                 subscription_price=lot.subscription_price,
                 purchase_fmv=lot.purchase_fmv,
                 purchase_price=lot.purchase_price,
                 sale_price=lot.sold_price,
-                today=lot.sold_date,
+                sale_date=lot.sold_date,
                 discount=discount,
             )
             ordinary += detail.ordinary_income
@@ -2772,10 +2781,74 @@ def _scenario_breakdown(feed: EngineFeed, scenario_inputs: dict[str, Decimal]) -
     )
 
 
+# espp_lots.shares is Numeric(12,4): eight integer digits, four decimals.
+ESPP_SHARES_MAX_ABS = Decimal(10) ** 8
+
+# The scenario counts every leg in the what-if year's return, whatever its sale day: a day in
+# another year, typed or defaulted, is said on the leg (2026-12-06 spec §9).
+ESPP_OUT_OF_YEAR_WARNING = (
+    "Lot {lot} sells on {day} — in {sale_year}; this what-if counts it in {year}'s return."
+)
+
+
+def _espp_leg_shares(value: Decimal, lot: EsppLot) -> Decimal:
+    """Part of the lot (2026-12-06 spec §9): more than nothing, no more than it holds, at the
+    lot column's 4 dp — `quantize_price` is money.py's 4 dp quantizer, bounded here."""
+    shares = quantize_price(value, "shares", max_abs=ESPP_SHARES_MAX_ABS) + ZERO
+    if shares <= 0:
+        raise HTTPException(status_code=422, detail="shares must be positive")
+    if shares > lot.shares:
+        raise HTTPException(
+            status_code=422,
+            detail=f"selling {shares} shares of lot {lot.id} — only {lot.shares} held",
+        )
+    return shares
+
+
+def _espp_leg_sale_date(value: date, lot: EsppLot) -> date:
+    """A typed sale day: a real date, and not before the lot was bought. Not fenced to the
+    what-if year, since the default for a past year is today, outside it too: a day outside
+    it warns instead (`ESPP_OUT_OF_YEAR_WARNING`, spec §9)."""
+    require_reasonable_date(value, "sale_date")
+    if value < lot.purchase_date:
+        raise HTTPException(
+            status_code=422,
+            detail=f"sale_date must be on or after the lot's purchase date ({lot.purchase_date})",
+        )
+    return value
+
+
+def _policy_qualifying_date(
+    lot: EsppLot, offerings: list[OfferingInfo], closes: EmployerCloses
+) -> date:
+    """The day a sale of `lot` first qualifies, as the tax math judges it: the later of the
+    stored qualifying date and the plan rule's (2026-12-06 spec §2, rules A and H). The rule's
+    day is more than 2 years after the covering offering's grant date (its first trading day)
+    and more than 1 year after the purchase — the purchase leg alone without an offering. A
+    stored day earlier than that (a row typed before the writers enforced the rule, or
+    imported) would call a disqualifying sale qualified; a later one is the user's own record
+    and stands. A purchase the rule's anniversaries cannot reach keeps its stored day."""
+    bounds = qualifying_bounds(
+        lot.purchase_date, covering_offering(offerings, lot.purchase_date), closes
+    )
+    if bounds is None:
+        return lot.qualifying_date
+    derived, earliest = bounds
+    return max(lot.qualifying_date, earliest if derived is None else derived)
+
+
+async def _qualifying_inputs(
+    db: AsyncSession, ticker: str | None
+) -> tuple[list[OfferingInfo], EmployerCloses]:
+    """The offerings and the employer's stored closes `_policy_qualifying_date` reads — one
+    read each per request, however many lots the request decomposes."""
+    return await _offering_infos(db), await _employer_closes(db, ticker)
+
+
 @router.post("/what-if", response_model=WhatIfOut)
 async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfOut:
     """Baseline vs scenario through the engine — NOTHING is stored. today is read here
-    (paycheck.py's clock posture) for ESPP disposition dating."""
+    (paycheck.py's clock posture) for the ESPP legs' default sale day."""
     year = body.year
     if not YEAR_MIN <= year <= YEAR_MAX:
         raise HTTPException(status_code=422, detail=YEAR_MESSAGE)
@@ -2867,24 +2940,41 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
     # ESPP legs.
     espp_details: list[EsppSaleDetail] = []
     if body.espp_sales:
-        # One sale per lot: listing a lot twice would double-count its ordinary income
-        # and capital gain into the scenario (branch review I1's ESPP half).
-        seen_lots: set[int] = set()
-        _ticker, quote_price, _quoted_at = await _espp_quote(db)
+        # A lot may sell in parts, one leg each, but the oversell fence sums its legs, as the
+        # brokerage fence does across a security: two whole-lot legs would double-count its
+        # ordinary income and capital gain into the scenario (branch review I1's ESPP half).
+        requested_lot_shares: dict[int, Decimal] = {}
+        ticker, quote_price, _quoted_at = await _espp_quote(db)
+        offerings, closes = await _qualifying_inputs(db, ticker)
         # One read for the whole request: the plan discount is a single plan-wide rate, and
         # every leg's qualified ordinary cap must be priced against the same one.
         espp_discount = await read_espp_discount(db)
+        # A leg's default sale day (2026-12-06 spec §9): today in the current year, Jan 1 of a
+        # future one, and never a day already behind us, which is today again for a past year.
+        default_sale_date = max(today, date(year, 1, 1))
         for leg in body.espp_sales:
-            if leg.lot_id in seen_lots:
-                raise HTTPException(
-                    status_code=422, detail=f"lot {leg.lot_id} appears more than once"
-                )
-            seen_lots.add(leg.lot_id)
             lot = await db.get(EsppLot, leg.lot_id)
             if lot is None:
                 raise HTTPException(status_code=404, detail=f"unknown lot {leg.lot_id}")
             if lot.sold_date is not None:
                 raise HTTPException(status_code=409, detail=f"lot {leg.lot_id} already sold")
+            leg_shares = lot.shares if leg.shares is None else _espp_leg_shares(leg.shares, lot)
+            requested_lot_shares[lot.id] = requested_lot_shares.get(lot.id, ZERO) + leg_shares
+            if requested_lot_shares[lot.id] > lot.shares:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"selling {requested_lot_shares[lot.id]} shares of lot {lot.id} "
+                        f"across the scenario — only {lot.shares} held"
+                    ),
+                )
+            leg_sale_date = (
+                # A lot bought after the default day (a future-dated row) sells the day it was
+                # bought: a defaulted leg never sells before its purchase.
+                max(default_sale_date, lot.purchase_date)
+                if leg.sale_date is None
+                else _espp_leg_sale_date(leg.sale_date, lot)
+            )
             if leg.sale_price is not None:
                 sale_price = quantize_price(leg.sale_price, "sale_price")
                 if sale_price <= 0:
@@ -2896,20 +2986,28 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
                     status_code=422,
                     detail="no ESPP quote available — provide a sale_price",
                 )
-            espp_details.append(
-                decompose_espp(
-                    lot_id=lot.id,
-                    purchase_date=lot.purchase_date,
-                    qualifying_date=lot.qualifying_date,
-                    shares=lot.shares,
-                    subscription_price=lot.subscription_price,
-                    purchase_fmv=lot.purchase_fmv,
-                    purchase_price=lot.purchase_price,
-                    sale_price=sale_price,
-                    today=today,
-                    discount=espp_discount,
-                )
+            detail = decompose_espp(
+                lot_id=lot.id,
+                purchase_date=lot.purchase_date,
+                qualifying_date=_policy_qualifying_date(lot, offerings, closes),
+                shares=leg_shares,
+                subscription_price=lot.subscription_price,
+                purchase_fmv=lot.purchase_fmv,
+                purchase_price=lot.purchase_price,
+                sale_price=sale_price,
+                sale_date=leg_sale_date,
+                discount=espp_discount,
             )
+            if leg_sale_date.year != year:
+                detail.warnings.append(
+                    ESPP_OUT_OF_YEAR_WARNING.format(
+                        lot=lot.id,
+                        day=long_day(leg_sale_date),
+                        sale_year=leg_sale_date.year,
+                        year=year,
+                    )
+                )
+            espp_details.append(detail)
 
     scenario_inputs, scenario_warnings = apply_scenario(
         stored, sale_details, espp_details, overrides

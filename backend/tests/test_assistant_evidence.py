@@ -14,15 +14,19 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import settings
 from app.lifecycle.restore import SnapshotError, _rewrite_findings, _validate_allocation_metadata
-from app.limit_keys import LIMIT_401K_ELECTIVE
+from app.limit_keys import LIMIT_401K_ELECTIVE, LIMIT_ESPP_423
 from app.models import (
     Account,
     AccountBalance,
     AllocationTargetSet,
+    AppSetting,
     ContributionLimit,
+    EsppOffering,
+    LatestPrice,
     MonthlySpending,
     NetWorthSnapshot,
     Person,
+    Security,
     User,
 )
 from app.models.assistant_finding import AssistantFinding
@@ -219,6 +223,54 @@ async def test_contribution_pace_preset_matches_paycheck_and_metric_tool_for_sel
     )
     assert any(kind == "computed_summary" for kind, _ in events)
     assert events[-1][1]["kind"] == "bad_key"
+
+
+async def test_the_practical_espp_cap_says_which_price_it_assumed(db):
+    """2026-12-06 spec §8: the cap's definition names its assumption, today's price when a
+    quote and the covering offering are both on file, else a price that holds above the
+    subscription price. Invented: 192,000 at 10 %, a 25,000 cap, the default 15 % discount;
+    TODAY (2026-09-12) is in September, so the window is the 2027 purchases."""
+    person = Person(name="Primary", is_primary=True)
+    db.add(person)
+    db.add(ContributionLimit(year=2026, key=LIMIT_ESPP_423, value=Decimal("25000")))
+    await db.commit()
+    profile = await _seed_profile(
+        db,
+        person,
+        effective_date=date(2020, 1, 1),
+        annual_salary=Decimal("192000"),
+        espp_pct=Decimal("0.10"),
+    )
+    # The shared session still holds the writer's Python int defaults until refreshed.
+    await db.refresh(profile)
+    context = {"route": "/paycheck", "search": {}, "view": {}}
+
+    async def practical_cap():
+        bundle = await contribution_pace_bundle(db, context, None)
+        # Qualified ids carry a window-and-digest suffix: match the stem, like the test above.
+        return next(m for m in bundle.metrics if "_limit_espp_423_soft_limit_" in m.id)
+
+    held = await practical_cap()
+    assert held.value == Decimal("21250.00")  # 25,000 x 0.85
+    assert "while the price stays above your subscription price" in held.definition
+
+    security = Security(ticker="ACME", name="Acme Corp", holding_type="stock")
+    db.add(security)
+    await db.flush()
+    db.add(AppSetting(key="espp_ticker", value={"value": "ACME"}))
+    db.add(
+        LatestPrice(
+            security_id=security.id,
+            price=Decimal("30.0000"),
+            quoted_at=datetime(2026, 9, 11, 20, 0, tzinfo=UTC),
+            source="yfinance",
+        )
+    )
+    db.add(EsppOffering(offering_start=date(2026, 9, 1), subscription_price=Decimal("40.00000")))
+    await db.commit()
+    priced = await practical_cap()
+    assert priced.value == Decimal("15937.50")  # 625 shares at ceil2(0.85 x 30.00) = 25.50
+    assert "at today's price" in priced.definition
 
 
 async def test_missing_pace_inputs_still_have_a_summary_and_reject_invented_narrative(

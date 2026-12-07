@@ -9,7 +9,8 @@ replacements, so an override of a key a sale also touched wins (the response's
 changed_inputs makes that visible); an override OF a computed total is a 422 upstream.
 
 ESPP decomposition restores the sheet's importer-ignored "ESPP Taxation Calculator":
-disposition from the stored qualifying_date, the disqualified bargain element from the
+disposition from the stored qualifying_date, judged on the leg's own sale date (2026-12-06
+spec §9), the disqualified bargain element from the
 purchase-date FMV, and the qualified ordinary income capped by IRC §423(c) — the lesser of the
 actual gain and the plan discount on the OFFERING-date FMV (2026-09-23 spec §W5). The app
 stores that FMV as the lot's subscription price (the undiscounted offering-start close,
@@ -23,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.services.espp_calc import anniversary
+
 ZERO = Decimal("0")
 MONEY_Q = Decimal("0.01")
 
@@ -30,13 +33,13 @@ MONEY_Q = Decimal("0.01")
 def first_anniversary(purchase: date) -> date:
     """The purchase date's first anniversary.
 
-    February 29 has no anniversary in a non-leap year; the decision (2026-09-09 spec 4i) is
-    March 1, which is also where the IRS's "the day after the anniversary" counting lands.
+    February 29 has no anniversary in a non-leap year: there it is February 28 (2026-12-06
+    spec §2, rule H), the anniversary the first-qualifying-day rule counts from too. It was
+    March 1 (2026-09-09 spec 4i). `is_long_term` still wants a sale STRICTLY after it, so a
+    Feb 29 purchase turns long-term on March 1. The one spelling of the rule is
+    services/espp_calc.anniversary, which the qualifying dates count from too.
     """
-    try:
-        return purchase.replace(year=purchase.year + 1)
-    except ValueError:
-        return date(purchase.year + 1, 3, 1)
+    return anniversary(purchase, 1)
 
 
 def is_long_term(purchase: date, sale: date) -> bool:
@@ -82,8 +85,13 @@ class EsppSaleDetail:
     lot_id: int
     purchase_date: date
     shares: Decimal
+    # The day the leg sells: the disposition and the capital term are judged on it.
+    sale_date: date
     sale_price: Decimal
     proceeds: Decimal
+    # The TAX basis (rule I): the purchase cost plus the ordinary income the sale reports.
+    # The 1099-B reports the cost alone; Form 8949 adjusts it.
+    adjusted_basis: Decimal
     ordinary_income: Decimal
     capital_gain: Decimal
     term: str  # 'long' | 'short'
@@ -132,14 +140,30 @@ def decompose_espp(
     purchase_fmv: Decimal,
     purchase_price: Decimal,
     sale_price: Decimal,
-    today: date,
+    sale_date: date,
     discount: Decimal,
 ) -> EsppSaleDetail:
+    """One leg sold on `sale_date` (2026-12-06 spec §9): qualified from the stored first
+    qualifying day on, once the holding is long-term too, and the capital term always from
+    the holding since purchase.
+
+    Rule I: `adjusted_basis` = price x shares + ordinary income, and the capital leg is
+    proceeds - adjusted_basis in both branches, so the three figures a leg shows reconcile
+    to the cent (and ordinary + capital = proceeds - cost). Rounding the capital leg on its
+    own could leave it a cent off them.
+    """
     proceeds = (shares * sale_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-    total_gain = (shares * (sale_price - purchase_price)).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-    qualified = today >= qualifying_date
+    cost = (shares * purchase_price).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
+    held_long = is_long_term(purchase_date, sale_date)
+    # Rule H: more than two years past the grant (the stored first qualifying day) AND more
+    # than one past the purchase. The second test holds by construction for a day derived
+    # under the rule; it is what keeps a day stored before it from qualifying a short holding.
+    qualified = sale_date >= qualifying_date and held_long
     warnings: list[str] = []
     if qualified:
+        total_gain = (shares * (sale_price - purchase_price)).quantize(
+            MONEY_Q, rounding=ROUND_HALF_UP
+        )
         # §423(c): the discount on the offering-date FMV — which IS the stored subscription
         # price. `discount` is the plan-wide setting, bounded to [0, 0.15] by its writer and
         # its reader (§W5: a d/(1 − d) ratio here overstated ordinary income by 1/(1 − d)).
@@ -150,23 +174,22 @@ def decompose_espp(
             # module's raw ZERO: this figure serializes verbatim, and "0" beside a column
             # of "x.xx" strings would be the one odd cell (Tasks 1-2 review note).
             ordinary = ZERO.quantize(MONEY_Q)
-        capital = total_gain - ordinary
-        term = "long"  # a qualified disposition is >= 1y past purchase by definition
     else:
         ordinary = (shares * (purchase_fmv - purchase_price)).quantize(
             MONEY_Q, rounding=ROUND_HALF_UP
         )
-        capital = (shares * (sale_price - purchase_fmv)).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-        term = "long" if is_long_term(purchase_date, today) else "short"
+    adjusted_basis = cost + ordinary
     return EsppSaleDetail(
         lot_id=lot_id,
         purchase_date=purchase_date,
         shares=shares,
+        sale_date=sale_date,
         sale_price=sale_price,
         proceeds=proceeds,
+        adjusted_basis=adjusted_basis,
         ordinary_income=ordinary,
-        capital_gain=capital,
-        term=term,
+        capital_gain=proceeds - adjusted_basis,
+        term="long" if held_long else "short",
         disposition="qualified" if qualified else "disqualified",
         warnings=warnings,
     )

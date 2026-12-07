@@ -28,6 +28,7 @@ from app.models import (
     ChangeLog,
     ContributionLimit,
     EsppLot,
+    EsppOffering,
     LatestPrice,
     PaycheckProfile,
     Person,
@@ -1982,6 +1983,35 @@ async def test_a_lot_marked_sold_without_a_price_is_left_out_and_named(
         "The ESPP lot bought on Aug 29, 2025 is marked sold on May 1, 2026 without a sale price, "
         "so it is left out of the ESPP row"
     ) in rec["notes"]
+
+
+async def test_a_sold_lot_is_judged_on_the_plan_rule_not_an_early_stored_day(
+    auth_client, db, world, frozen_today
+):
+    """2026-12-06 spec §2, rules A and H: a lot stored with its qualifying day one day early
+    is decomposed on the rule's day. Granted Mon 2024-06-03, bought Fri 2024-08-30, stored as
+    qualifying on Wed 2026-06-03 (the grant's anniversary itself) and sold that day at 150:
+    a disqualifying disposition — ordinary (120 - 85) x 10 = 350.00, long-term capital
+    1,500.00 - 1,200.00 = 300.00. Typed exactly that split, the row has nothing to apply and
+    no tax effect; judged on the stored day it would read 150.00 ordinary + 500.00 capital."""
+    db.add(EsppOffering(offering_start=date(2024, 6, 3), subscription_price=Decimal("100.00000")))
+    db.add(
+        EsppLot(
+            purchase_date=date(2024, 8, 30),
+            qualifying_date=date(2026, 6, 3),
+            shares=Decimal("10.0000"),
+            subscription_price=Decimal("100.00000"),
+            purchase_fmv=Decimal("120.00000"),
+            purchase_price=Decimal("85.00000"),
+            sold_date=date(2026, 6, 3),
+            sold_price=Decimal("150.00000"),
+        )
+    )
+    db.add(TaxInput(year=YEAR, key="w2_espp_sale_component", value=Decimal("350")))
+    db.add(TaxInput(year=YEAR, key="ltcg_espp_component", value=Decimal("300")))
+    await db.commit()
+    row = rows_of(await get_withholding(auth_client))["espp"]
+    assert (row["projected"], row["tax_effect"]) == ("650.00", "0.00")
 
 
 async def test_the_overlay_pricer_refuses_a_computed_total(db, world, frozen_today):

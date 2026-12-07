@@ -35,6 +35,8 @@ def test_vocabularies_are_the_spec_lists():
         "card_fee",
         "card_credit",
         "card_anniversary",
+        "espp_withdrawal",
+        "espp_enrollment",
     )
     assert SOURCE_FAMILIES == (
         "rsu",

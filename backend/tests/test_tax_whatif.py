@@ -56,7 +56,7 @@ def espp(
         purchase_fmv=D(purchase_fmv),
         purchase_price=D(purchase_price),
         sale_price=D(sale_price),
-        today=today,
+        sale_date=today,  # the leg's sale day: the disposition and the term are judged on it
         discount=D(discount),
     )
 
@@ -164,14 +164,25 @@ def test_long_term_is_the_anniversary_not_a_day_count():
     assert espp(sale_price="150", purchase_date=bought, today=date(2028, 3, 2)).term == "long"
 
 
-def test_february_29_has_its_anniversary_on_march_1():
-    """A leap-day purchase has no anniversary in a non-leap year; the decision is March 1,
-    so the sale must be March 2 or later to be long-term."""
-    leap_day = date(2028, 2, 29)
-    assert first_anniversary(leap_day) == date(2029, 3, 1)
+def test_february_29_has_its_anniversary_on_february_28():
+    """2026-12-06 spec §2 (rule H): a leap-day purchase's anniversary in a non-leap year is
+    February 28, the same anniversary the first-qualifying-day rule counts from (it was
+    March 1). Long-term still means STRICTLY after it, so the sale must be March 1 or later."""
+    leap_day = date(2028, 2, 29)  # a Tuesday, the last weekday of February 2028
+    assert first_anniversary(leap_day) == date(2029, 2, 28)
     assert not is_long_term(leap_day, date(2029, 2, 28))
-    assert not is_long_term(leap_day, date(2029, 3, 1))
-    assert is_long_term(leap_day, date(2029, 3, 2))
+    assert is_long_term(leap_day, date(2029, 3, 1))
+    # The decomposition reads the same rule. An offering granted Wed 2027-09-01 puts the
+    # first qualifying day at max(2029-09-01, 2029-02-28) + 1 = 2029-09-02, so both sales
+    # below are disqualifying and only the capital term moves.
+    for sale_day, term in ((date(2029, 2, 28), "short"), (date(2029, 3, 1), "long")):
+        detail = espp(
+            sale_price="150",
+            purchase_date=leap_day,
+            qualifying_date=date(2029, 9, 2),
+            today=sale_day,
+        )
+        assert (detail.disposition, detail.term) == ("disqualified", term)
     # And a purchase whose anniversary year IS a leap year keeps its own date.
     assert first_anniversary(date(2027, 2, 28)) == date(2028, 2, 28)
     assert is_long_term(date(2027, 2, 28), date(2028, 2, 29))
@@ -217,6 +228,62 @@ def test_decompose_qualified_loss_has_no_ordinary():
     assert str(detail.capital_gain) == "-50.00"  # (80 - 85) x 10
 
 
+def test_each_leg_carries_its_sale_date_and_adjusted_basis():
+    """2026-12-06 spec §9 (rule I): the tax basis is the purchase cost plus the ordinary
+    income the sale reports, so proceeds less it is the capital leg; and the disposition is
+    judged on the leg's own sale date."""
+    disqualified = espp(sale_price="150")
+    assert disqualified.sale_date == TODAY
+    assert str(disqualified.adjusted_basis) == "1200.00"  # 10 x 85 = 850.00 + 350.00 ordinary
+    # 1500.00 - 1200.00 = 300.00
+    assert disqualified.proceeds - disqualified.adjusted_basis == disqualified.capital_gain
+    qualified = espp(sale_price="150", today=QUALIFYING)
+    assert qualified.sale_date == QUALIFYING
+    assert str(qualified.adjusted_basis) == "1000.00"  # 850.00 + the 150.00 capped ordinary
+    # 1500.00 - 1000.00 = 500.00
+    assert qualified.proceeds - qualified.adjusted_basis == qualified.capital_gain
+    loss = espp(sale_price="80", today=QUALIFYING)
+    assert str(loss.adjusted_basis) == "850.00"  # a qualified loss reports no ordinary income
+    # The day before the first qualifying day is still a disqualifying sale.
+    day_before = espp(sale_price="150", today=QUALIFYING - timedelta(days=1))
+    assert day_before.disposition == "disqualified"
+
+
+def test_the_three_shown_figures_reconcile_to_the_cent():
+    """Rule I: capital = proceeds - basis, in both branches. Rounding the capital leg on its
+    own could leave the shown proceeds, basis and capital a cent apart: 1 share sold at
+    10.0060, bought at 8.004, offered at 9.4165, rounds to proceeds 10.01 and cost 8.00."""
+    odd = {"shares": "1", "subscription_price": "9.4165", "purchase_price": "8.004"}
+    # Qualified: ordinary = min(2.002 -> 2.00, 9.4165 x 15 % = 1.412475 -> 1.41) = 1.41.
+    qualified = espp(sale_price="10.0060", today=QUALIFYING, purchase_fmv="9.005", **odd)
+    assert qualified.disposition == "qualified"
+    assert (str(qualified.proceeds), str(qualified.adjusted_basis)) == ("10.01", "9.41")
+    assert str(qualified.ordinary_income) == "1.41"
+    assert str(qualified.capital_gain) == "0.60"  # 10.01 - 9.41, not 2.00 - 1.41 = 0.59
+    # Disqualified: ordinary = (9.005 - 8.004) = 1.001 -> 1.00.
+    disqualified = espp(sale_price="10.0060", purchase_fmv="9.005", **odd)
+    assert disqualified.disposition == "disqualified"
+    assert (str(disqualified.proceeds), str(disqualified.adjusted_basis)) == ("10.01", "9.00")
+    assert str(disqualified.ordinary_income) == "1.00"
+    assert str(disqualified.capital_gain) == "1.01"  # 10.01 - 9.00, not 1.001 -> 1.00
+    for leg in (qualified, disqualified):
+        assert leg.proceeds - leg.adjusted_basis == leg.capital_gain
+
+
+def test_a_qualifying_day_stored_too_early_never_qualifies_a_short_holding():
+    """Rule H wants MORE than a year past the purchase as well as more than two past the
+    grant. A stored first qualifying day from before that rule, here the purchase's first
+    anniversary itself, cannot qualify a sale that is not yet long-term: the leg is
+    disqualified, and its term is read from the holding rather than assumed."""
+    anniversary = first_anniversary(PURCHASE)  # 2027-02-28
+    on_it = espp(sale_price="150", qualifying_date=anniversary, today=anniversary)
+    assert (on_it.disposition, on_it.term) == ("disqualified", "short")
+    assert str(on_it.ordinary_income) == "350.00"  # the disqualified bargain element
+    day_after = anniversary + timedelta(days=1)
+    after_it = espp(sale_price="150", qualifying_date=anniversary, today=day_after)
+    assert (after_it.disposition, after_it.term) == ("qualified", "long")
+
+
 # --- key mapping ---
 
 
@@ -243,8 +310,10 @@ def test_apply_scenario_bumps_the_component_and_leaves_the_total_to_the_engine()
         lot_id=7,
         purchase_date=PURCHASE,
         shares=D("10"),
+        sale_date=TODAY,
         sale_price=D("150"),
         proceeds=D("1500.00"),
+        adjusted_basis=D("1200.00"),  # 10 x 85 = 850.00 + the 350.00 ordinary
         ordinary_income=D("350.00"),
         capital_gain=D("300.00"),
         term="short",

@@ -12,7 +12,7 @@ back from the driver as Decimal("0E-9"), which no JS decimal parser reads as a n
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
@@ -176,9 +176,15 @@ class PaceItemOut(BaseModel):
     # 'annualized' | 'window' — what `annualized` holds: a year at this rate, or the ESPP
     # row's purchase-year window total (spec §1.6).
     measure: str
-    # The practical cap, `limit x (1 - discount)`, and the ratio the TONE was judged on —
-    # ESPP only, so the verdict can never disagree with the tick beside it.
+    # The practical cap, the contribution dollars that can ever buy stock under the entered
+    # limit, and the ratio the TONE was judged on — ESPP only, so the verdict can never
+    # disagree with the tick beside it.
     soft_limit: Decimal | None
+    # Which price the cap assumed (2026-12-06 spec §8): 'quote' is limit x ceil2((1 - d) x
+    # min(subscription, quote)) / subscription ("at today's price"); 'subscription' is
+    # limit x (1 - d) ("while the price stays above your subscription price"). Null exactly
+    # when soft_limit is null.
+    soft_limit_basis: Literal["quote", "subscription"] | None = None
     soft_ratio: Decimal | None
     window_label: str | None
     halves: list[PaceHalfOut] | None

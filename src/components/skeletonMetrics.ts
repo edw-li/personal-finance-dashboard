@@ -85,6 +85,13 @@ export const FEED_SKELETON = {
   // two-row add form, Add grant, the table header + seven rows) less the chrome. It was a bare 280, so
   // the exceptions card under it jumped 324px when the schedule landed.
   compGrants: 604,
-  esppLots: HINT_LINE + 9 * TABLE_ROW, // hint, the add-row form, table header + 5 rows + the held totals row
-  esppOfferings: HINT_LINE + 6 * TABLE_ROW, // hint, add form, header + 3 rows
+  // The ESPP lots card, measured at 1440 and 1280 in Edge (2026-12-07, six lots, two FMV findings):
+  // 849.9 tall — the quote line and hint, the findings with their Use close buttons, the lot form
+  // (its qualifying-date and purchase-price notes hang under level boxes), Add lot, the table header,
+  // six lots and the Held row — less the chrome. It was 18 + 9 × 33 (315), so the offerings card
+  // under it jumped 475px when the lots landed.
+  esppLots: 790,
+  // The offerings card, measured the same way with two offerings: 335.8 tall (the hint, the add form,
+  // Add offering, the table header + two rows) less the chrome. It was 18 + 6 × 33 (216).
+  esppOfferings: 276,
 } as const

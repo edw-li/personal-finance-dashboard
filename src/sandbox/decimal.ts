@@ -42,6 +42,13 @@ export function subtractDecimals(a: string, b: string): string {
   return unscaled(scaled(a, places) - scaled(b, places), places)
 }
 
+/** a × b, exact: the scales add ("0.1" × "0.2" = "0.02", never 0.020000000000000004). */
+export function multiplyDecimals(a: string, b: string): string {
+  const pa = decimalsIn(a)
+  const pb = decimalsIn(b)
+  return unscaled(scaled(a, pa) * scaled(b, pb), pa + pb)
+}
+
 /** a ÷ b floored to `places` decimals; null when b is zero. */
 export function divideDecimals(a: string, b: string, places: number): string | null {
   const scale = Math.max(decimalsIn(a), decimalsIn(b))

@@ -37,7 +37,7 @@ from app.api.app_settings import read_espp_discount
 from app.api.deps import get_current_user
 from app.database import get_db
 from app.limit_keys import LIMIT_401K_ELECTIVE, LIMIT_ESPP_423
-from app.models import ContributionLimit, EsppPeriod, PaycheckProfile, Person
+from app.models import ContributionLimit, EsppOffering, EsppPeriod, PaycheckProfile, Person
 from app.schemas.paycheck import (
     BreakdownOut,
     ChangedField,
@@ -55,8 +55,15 @@ from app.schemas.paycheck import (
 from app.services import clock
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
-from app.services.espp_calc import StoredPeriod, plan_year_rows
-from app.services.espp_pace import espp_pace_item
+from app.services.espp_calc import (
+    ESPP_PCT_MAX,
+    ESPP_PCT_MIN,
+    ESPP_PCT_RANGE_MESSAGE,
+    OfferingInfo,
+    StoredPeriod,
+    plan_year_rows,
+)
+from app.services.espp_pace import covering_subscription_price, espp_pace_item, purchase_year
 from app.services.limit_check import PaceItem, employer_match, paycheck_pace
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
@@ -119,6 +126,12 @@ MATCH_FIELDS = (*MATCH_RATE_FIELDS, *MATCH_BAND_FIELDS)
 # 2, not 1: a 200 % match is a real plan shape, so 1.0 is not the ceiling. The mis-scale
 # guard is still `_validated_pct`'s — a 50 meant as 50 % must never reach the formula.
 MATCH_RATE_MAX = Decimal(2)
+# The plan's contribution range (2026-12-06 spec §7, rule F): 1–25 % of eligible pay, or 0
+# to not participate. 15 % is the maximum DISCOUNT, never the rate's ceiling. Write-only: a
+# stored rate outside it still computes, and only a write that CHANGES the rate is checked.
+# One definition for both writers: the ESPP periods writer (api/espp.py) refuses with this
+# same sentence, so the bounds and the words live in services/espp_calc.
+ESPP_PCT_MESSAGE = ESPP_PCT_RANGE_MESSAGE
 CONTRIBUTIONS_WARNING = "contribution percentages exceed 100%"
 NEGATIVE_NET_WARNING = "net pay is negative"
 # Which HSA cap applies to this person. One tuple, one message — the message names the
@@ -201,6 +214,20 @@ def _validated_pct(value: Decimal, field: str) -> Decimal:
     return quantized
 
 
+def _validated_espp_pct(value: Decimal, field: str, stored: Decimal | None = None) -> Decimal:
+    """`_validated_pct` first, so a 13 meant as 13 % keeps the mis-scale sentence; then the
+    plan's own range, for a rate that CHANGES. `stored` is the rate already on the row (a
+    PATCH) or on the base profile (a preview): the range is write-only (2026-12-06 spec §7),
+    and the page sends the whole row back, so a stored rate outside the range, compared after
+    the 9 dp quantize, is no change and never blocks an edit."""
+    quantized = _validated_pct(value, field)
+    if quantized == stored:
+        return quantized
+    if quantized != 0 and not ESPP_PCT_MIN <= quantized <= ESPP_PCT_MAX:
+        raise HTTPException(status_code=422, detail=ESPP_PCT_MESSAGE)
+    return quantized
+
+
 def _validated_match_rate(value: Decimal, field: str) -> Decimal:
     """A match rate at the pcts' own 9 dp, bounded at 2 rather than 1: a 200 % match is a
     real plan, while a 50 meant as 50 % is still the Plan 1 mis-scale mistake."""
@@ -245,9 +272,16 @@ def _validated_profile(
     pcts: dict[str, Decimal],
     optional_pcts: dict[str, Decimal | None],
     match: dict[str, Decimal],
+    stored_espp_pct: Decimal | None = None,
 ) -> dict:
     """One profile's stored columns, validated as a WHOLE row (Plan 4 house law) so a
     PATCH can hand over the merged values and get the same rules as a POST.
+
+    `stored_espp_pct` is the row's rate on a PATCH, and on a POST the rate the person's
+    profile in force on the new date already deducts: the plan's 1–25 % range is write-only
+    (2026-12-06 spec §7), so only a rate that changes meets it, and a stored rate outside it,
+    omitted, sent back unchanged or carried into a new profile, never blocks the write. The
+    0–1 fence applies to every row.
 
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
@@ -268,7 +302,14 @@ def _validated_profile(
             hsa_employer_per_dependent, "hsa_employer_per_dependent"
         ),
         "hsa_dependents": _validated_dependents(hsa_dependents),
-        **{name: _validated_pct(pcts[name], name) for name in PCT_FIELDS},
+        **{
+            name: (
+                _validated_espp_pct(pcts[name], name, stored_espp_pct)
+                if name == "espp_pct"
+                else _validated_pct(pcts[name], name)
+            )
+            for name in PCT_FIELDS
+        },
         # None passes THROUGH the fence rather than around it: "nothing entered" is a
         # legal value for these two, and only a value present has a range to be in.
         **{
@@ -341,6 +382,20 @@ async def _require_free_effective_date(
         )
 
 
+async def _espp_pct_in_force(db: AsyncSession, person_id: int, day: date) -> Decimal | None:
+    """The ESPP rate of the person's profile in force on `day` (the latest effective on or
+    before it), or None when none is: a profile dated before the person's first has nothing
+    to carry, so its rate is new and meets the plan's range."""
+    return (
+        await db.execute(
+            select(PaycheckProfile.espp_pct)
+            .where(PaycheckProfile.person_id == person_id, PaycheckProfile.effective_date <= day)
+            .order_by(PaycheckProfile.effective_date.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 def _merged(provided: dict, key: str, current):
     """PATCH merge for a NOT NULL column: absent keeps it, and an explicit null reads as
     a no-op request rather than an error (portfolio.py's update_security posture). Every
@@ -397,6 +452,11 @@ async def create_profile(
         pcts={name: getattr(body, name) for name in PCT_FIELDS},
         optional_pcts={name: getattr(body, name) for name in OPTIONAL_PCT_FIELDS},
         match={name: getattr(body, name) for name in MATCH_FIELDS},
+        # A create has no row of its own: what it carries over is the rate in force on its
+        # date. The comp review's paycheck follow-up copies that profile whole
+        # (api/comp.py's PROFILE_COPY), so a raise must not be refused over a legacy rate
+        # it never touched.
+        stored_espp_pct=await _espp_pct_in_force(db, person_id, body.effective_date),
     )
     # (person_id, effective_date) is the natural key. Plain check-then-409: two concurrent
     # creates of the same pair would race into an IntegrityError, an accepted house class
@@ -447,6 +507,9 @@ async def update_profile(
             for name in OPTIONAL_PCT_FIELDS
         },
         match={name: _merged(provided, name, getattr(profile, name)) for name in MATCH_FIELDS},
+        # Only a rate that CHANGES meets the plan's range: omitted, an explicit null (`_merged`'s
+        # no-op) and the stored rate sent back by the page's full-row PATCH all keep it.
+        stored_espp_pct=profile.espp_pct,
     )
     if fields["effective_date"] != profile.effective_date:
         # The row's OWN owner: a PATCH never moves a profile between people.
@@ -635,7 +698,12 @@ def _scenario_profile(base: PaycheckProfile, overrides: ProfileOverrides) -> Sce
         name: (
             getattr(base, name)
             if getattr(overrides, name) is None
-            else _validated_pct(getattr(overrides, name), name)
+            # The PATCH's rule: an override equal to the base row's rate changes nothing.
+            else (
+                _validated_espp_pct(overrides.espp_pct, name, base.espp_pct)
+                if name == "espp_pct"
+                else _validated_pct(getattr(overrides, name), name)
+            )
         )
         for name in PCT_FIELDS
     }
@@ -757,6 +825,10 @@ class PaceInputs:
     # The participants' names, primary first: the Try-changes reason line says whose plan
     # the ESPP presets model, so the client never re-derives the rule.
     espp_participants: list[str]
+    # What prices the ESPP row's practical cap at today's price (2026-12-06 spec §8): every
+    # offering (plan-wide, no owner) and the employer's latest quote, None unless positive.
+    offerings: list[OfferingInfo]
+    quote: Decimal | None
 
 
 async def _espp_participants(db: AsyncSession, today: date) -> list[Person]:
@@ -788,8 +860,8 @@ async def _espp_participants(db: AsyncSession, today: date) -> list[Person]:
 
 async def _pace_inputs(db: AsyncSession, person_id: int, today: date) -> PaceInputs:
     """Everything the pace strip reads from the database, ONCE: the person's profile
-    timeline, the stored ESPP periods (a participant's only — spec §B1) and the plan
-    discount.
+    timeline, the stored ESPP periods (a participant's only — spec §B1), the plan discount,
+    the ESPP offerings and the employer's latest quote.
 
     A preview builds two strips from one request, and they read exactly the same rows — so
     the reads live here and `_pace_rows` below is pure. SELECTs only, on both doors
@@ -830,12 +902,26 @@ async def _pace_inputs(db: AsyncSession, person_id: int, today: date) -> PaceInp
         )
         for row in stored
     ]
+    # Imported here, not at the top: api/espp.py may come to read this module's participant
+    # rule (2026-12-06 spec §7's profile_pct), and two routers importing each other at load
+    # time is a cycle (portfolio.employer_exposure's precedent).
+    from app.api.espp import _espp_quote
+
+    _ticker, quote, _quoted_at = await _espp_quote(db)
+    offerings = [
+        OfferingInfo(offering_start=row.offering_start, subscription_price=row.subscription_price)
+        for row in (
+            await db.execute(select(EsppOffering).order_by(EsppOffering.offering_start))
+        ).scalars()
+    ]
     return PaceInputs(
         profiles=profiles,
         periods=periods,
         discount=await read_espp_discount(db),
         espp_participant=participant,
         espp_participants=[person.name for person in participants],
+        offerings=offerings,
+        quote=quote if quote is not None and quote > 0 else None,
     )
 
 
@@ -854,6 +940,11 @@ def _pace_rows(
     exactly as the calendar generator plans them — `plan_year_rows(Y, stored, [], None,
     None)`, pricing inputs deliberately empty — so the strip and the calendar can never
     disagree about which halves exist. Pure: every read happened in `_pace_inputs`.
+
+    The ESPP window is the purchase year today's paychecks fund — next year's from September 1
+    (2026-12-06 spec §8) — while its limit stays the entered cap for today's calendar year,
+    the one `limits` was read for: the §423 figure is statutory, and next year's row is rarely
+    entered by September.
     """
     # The window is the CALENDAR YEAR of the limits these rows are measured against — the
     # ESPP row is the one with a window of its own (§1.2). A person with no stored profile
@@ -869,7 +960,7 @@ def _pace_rows(
     # never a sandbox knob and never a profile that only takes effect today (spec §2.5).
     paid_by = in_force(profiles, today - timedelta(days=1)) if profiles else None
     items = paycheck_pace(profile, limits, profile.hsa_coverage, walked, paid_by)
-    rows, _warnings = plan_year_rows(today.year, inputs.periods, [], None, None)
+    rows, _warnings = plan_year_rows(purchase_year(today), inputs.periods, [], None, None)
     espp = espp_pace_item(
         rows=rows,
         profiles=profiles,
@@ -877,6 +968,8 @@ def _pace_rows(
         limit=limits.get(LIMIT_ESPP_423),
         discount=inputs.discount,
         today=today,
+        subscription_price=covering_subscription_price(inputs.offerings, rows, today),
+        quote=inputs.quote,
     )
     # limit_check already emits ESPP last, so appending keeps the display order intact.
     kept = [item for item in items if item.key != LIMIT_ESPP_423]

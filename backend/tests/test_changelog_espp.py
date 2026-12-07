@@ -14,9 +14,10 @@ OFFERINGS = "/api/v1/espp/offerings"
 LOT = {
     "purchase_date": "2024-02-29",
     "qualifying_date": "2025-09-01",
-    "shares": "260",
-    "subscription_price": "48.509",
-    "purchase_fmv": "79.112",
+    # Invented figures (the repo is public).
+    "shares": "120",
+    "subscription_price": "40.05",
+    "purchase_fmv": "52.30",
 }
 PERIOD = {
     "label": "Mar–Aug 2026",
@@ -35,15 +36,16 @@ async def test_lot_create_edit_delete_each_log_one_labelled_batch(auth_client, d
     rows = await logged(db, created)
     assert shape(rows) == [("insert", "espp_lots")]
     assert label_of(rows) == "Added the lot purchased Feb 29, 2024"
-    assert rows[0].after["purchase_price"] == "41.23265"  # 0.85 x 48.509, the lot family's 5 dp
+    # ceil2(0.85 x 40.05) = ceil2(34.0425), stored at the lot family's 5 dp.
+    assert rows[0].after["purchase_price"] == "34.05000"
     lot_id = created.json()["id"]
 
-    edited = await auth_client.patch(f"{LOTS}/{lot_id}", json={"shares": "250"})
+    edited = await auth_client.patch(f"{LOTS}/{lot_id}", json={"shares": "110"})
     assert edited.status_code == 200, edited.text
     rows = await logged(db, edited)
     assert shape(rows) == [("update", "espp_lots")]
     assert label_of(rows) == "Edited the lot purchased Feb 29, 2024"
-    assert (rows[0].before["shares"], rows[0].after["shares"]) == ("260.0000", "250.0000")
+    assert (rows[0].before["shares"], rows[0].after["shares"]) == ("120.0000", "110.0000")
 
     deleted = await auth_client.delete(f"{LOTS}/{lot_id}")
     assert deleted.status_code == 204

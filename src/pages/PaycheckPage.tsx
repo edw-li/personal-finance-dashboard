@@ -47,9 +47,11 @@ import type {
   PaycheckProfileCreate,
   PaycheckProfileOut,
 } from '../types/api'
+import { compareDecimals } from '../sandbox/decimal'
 import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatPct } from '../utils/format'
 import { shiftPoint } from '../utils/percent'
+import { ESPP_RATE_ADVISORY, ESPP_RATE_RANGE, isPlanRate } from '../utils/espp'
 import '../components/panels.css'
 import './PaycheckPage.css'
 
@@ -648,6 +650,23 @@ function ProfilesPanel({
         fail(field, `${label} must be between 0 and 100`)
         return
       }
+      // The ESPP plan's own range (2026-12-06 spec §7), in the server's 422 words: 0, or 1–25 on
+      // this box's scale. Blank is a real zero here, and zero is "not participating". With the
+      // server's reach, no further: a rate meets the range only when it CHANGES — an edit's from
+      // its own row, a new profile's from the profile in force on its date, which a raise copies
+      // whole. A row stored outside it (an import, a save from before the rule) stays editable,
+      // salary and all, and its rate rides into the next profile unchanged.
+      if (field === 'espp_pct') {
+        const rate = canonicalAmount(text || '0', { expressions: false })
+        const stored = editingId !== null
+          ? profiles.find((p) => p.id === editingId)?.espp_pct
+          : latestOf(profiles.filter((p) => p.effective_date <= form.effective_date))?.espp_pct
+        const unchanged = stored !== undefined && compareDecimals(shiftPoint(rate, -2), stored) === 0
+        if (!unchanged && !isPlanRate(rate)) {
+          fail(field, ESPP_RATE_RANGE)
+          return
+        }
+      }
     }
     for (const { field, label } of OPTIONAL_PCT_FIELDS) {
       // Blank is the STORED NULL here, not a zero — but anything else obeys the five pcts'
@@ -852,14 +871,27 @@ function ProfilesPanel({
             onChange={(e) => set('pay_periods_per_year')(e.target.value)}
           />
         </label>
-        {PCT_FIELDS.map(({ field, label }) => (
-          <label key={field}>
-            {label}
-            {/* State stays HUMAN-scale ("13" = 13%); the shift to the stored fraction
-                happens at the wire, in submit's `pct`. */}
-            <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
-          </label>
-        ))}
+        {PCT_FIELDS.map(({ field, label }) =>
+          field === 'espp_pct' ? (
+            // The advisory sits OUTSIDE the label (the HSA count field's shape): a label's text is
+            // its box's accessible name, and a sentence swallowed into it would rename the box.
+            <div className="paycheck-count-field" key={field}>
+              <label>
+                {label}
+                <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+              </label>
+              {/* 2026-12-06 spec §7: when a rate can change, and what it never moves. */}
+              <span className="paycheck-field-note">{ESPP_RATE_ADVISORY}</span>
+            </div>
+          ) : (
+            <label key={field}>
+              {label}
+              {/* State stays HUMAN-scale ("13" = 13%); the shift to the stored fraction
+                  happens at the wire, in submit's `pct`. */}
+              <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+            </label>
+          ),
+        )}
         <label>
           Dental &amp; vision
           <AmountInput

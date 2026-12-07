@@ -229,3 +229,25 @@
     text-align: left;
   }
 }
+
+/* The server's checks (2026-12-06 ESPP policy spec §2–§5, §7): one item per flagged row — its
+   sentence first, then the chip that fixes it. Never colour-only: the sentence says what is wrong. */
+.espp-checks {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.espp-checks .button {
+  margin-inline-start: 6px;
+}
+
+/* "Assume a price reset" (2026-12-06 ESPP policy spec §5): the box and its words on one line,
+   under the knobs. */
+.espp-reset-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
