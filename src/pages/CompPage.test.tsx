@@ -29,6 +29,9 @@ vi.mock('../api/comp', () => ({
   createRsuGrant: vi.fn(),
   updateRsuGrant: vi.fn(),
   deleteRsuGrant: vi.fn(),
+  fetchVestExceptions: vi.fn(),
+  createVestException: vi.fn(),
+  deleteVestException: vi.fn(),
 }))
 // echarts needs a real canvas and is NEVER rendered in jsdom (house law). What the
 // trajectory actually draws is pinned in src/components/comp/compChartOptions.test.ts; this
@@ -62,6 +65,7 @@ import {
   deleteRsuGrant,
   fetchEvents,
   fetchFollowUps,
+  fetchVestExceptions,
   fetchVestingSchedule,
   updateEvent,
   updateRsuGrant,
@@ -371,6 +375,8 @@ beforeEach(() => {
   vi.mocked(createRsuGrant).mockResolvedValue(GRANT_NEW_HIRE)
   vi.mocked(updateRsuGrant).mockResolvedValue(GRANT_NEW_HIRE)
   vi.mocked(deleteRsuGrant).mockResolvedValue({ batchId: 'grant-batch' })
+  // The exceptions card loads its own list; none keeps it to its one sentence.
+  vi.mocked(fetchVestExceptions).mockResolvedValue([])
   confirmSpy.mockReturnValue(true)
 })
 
@@ -692,6 +698,15 @@ describe('CompPage — vesting schedule', () => {
     // The tens wear a marker in the shares cell; the single-share grant doesn't.
     expect(table.getByText('×10')).toBeTruthy()
     expect(table.queryByText('×1')).toBeNull()
+  })
+
+  it('keeps the vest-date exceptions under the grants, in Manage', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    const none = await screen.findByText(
+      'None — every vest follows the company grid (3rd Wednesday; 2nd in December).',
+    )
+    expectInDocumentOrder(screen.getByText('RSU grants'), none)
+    expect(vi.mocked(fetchVestExceptions)).toHaveBeenCalledTimes(1)
   })
 
   it('offers a Manage door under an empty schedule, and it switches the view', async () => {

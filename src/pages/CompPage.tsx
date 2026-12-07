@@ -5,6 +5,7 @@ import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
 import CompReviewsPanel from '../components/comp/CompReviewsPanel'
 import RsuGrantsPanel from '../components/comp/RsuGrantsPanel'
+import VestExceptionsPanel from '../components/comp/VestExceptionsPanel'
 import VestingSchedulePanel, { VestingTiles } from '../components/comp/VestingSchedulePanel'
 import {
   TC_CHART_LABEL,
@@ -242,7 +243,10 @@ export default function CompPage() {
                   events={events}
                   onChanged={onCompChanged}
                 />
-
+                {/* Its own list, its own load. A moved vest day moves every grant's tranche on it
+                    — and the unvested count a review is checked against — so its writes reload
+                    both feeds as well. */}
+                <VestExceptionsPanel onChanged={onCompChanged} />
               </>
             )}
           </Feed>
