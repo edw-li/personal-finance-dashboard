@@ -11,6 +11,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.models import EsppLot, PaycheckProfile, Person
+from app.services.assistant_context import build_context
 from tests.espp_factories import pin_today, seed_acme
 
 LOTS = "/api/v1/espp/lots"
@@ -616,3 +617,41 @@ async def test_period_rate_is_null_without_anyone_on_the_roster(auth_client, mon
     created = await auth_client.post(PERIODS, json=period_body("Sep 2031–Feb 2032", "0.08"))
     assert created.status_code == 201, created.text
     assert (created.json()["profile_pct"], created.json()["rate_warning"]) == (None, None)
+
+
+# --- review fixes ---
+
+
+async def test_a_lot_without_a_positive_subscription_price_is_left_out_never_a_500(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000")
+    await add_offering(auth_client)
+    # The API refuses a non-positive price, but the importer's cells accept a 0 and the
+    # column has no CHECK: the stored row is the chain's input all the same.
+    db.add(
+        EsppLot(
+            purchase_date=date(2031, 2, 28),
+            qualifying_date=date(2032, 9, 4),
+            shares=D("100.0000"),
+            subscription_price=D("0.00"),
+            purchase_fmv=D("52.30000"),
+            purchase_price=D("34.00000"),
+        )
+    )
+    await db.commit()
+    left_out = (
+        "the lot purchased Feb 28, 2031 has no positive subscription price, so the chain "
+        "leaves it out — correct the lot's subscription price"
+    )
+
+    this_year = await auth_client.get(MODELER, params={"year": 2031})
+    assert this_year.status_code == 200, this_year.text
+    assert left_out in this_year.json()["warnings"]
+    # 2032 replays 2031 for the carry into it: the same lot must not trap there either.
+    next_year = await auth_client.get(MODELER, params={"year": 2032})
+    assert next_year.status_code == 200, next_year.text
+    # The assistant's ESPP section builds the same modeler payload.
+    context = await build_context(db, route="/espp", search={}, view={})
+    assert context["espp"]["modeler"]["year"] == 2031

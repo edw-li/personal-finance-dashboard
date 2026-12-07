@@ -407,13 +407,15 @@ def plan_year_rows(
     neither is derived (illustrative) — unless the year has lots and the half's purchase is
     already behind `today`: nothing was bought then, so there is nothing to model. Callers
     that pass no lots (the calendar, the pace walk) get exactly the two rows they always
-    got.
+    got. A lot without a positive subscription price (the 25k limit divides by it; only a
+    direct write or an imported 0 can store one) is left out with a warning, never a 500.
     """
     warnings: list[str] = []
-    year_lots = sorted(
+    of_year = sorted(
         (lot for lot in lots if lot.purchase_date.year == year),
         key=lambda lot: lot.purchase_date,
     )
+    year_lots = [lot for lot in of_year if lot.subscription_price > 0]
     year_rows = [row for row in stored_rows if row.period_end.year == year]
 
     def inside(row: StoredPeriod, lot: RecordedLot) -> bool:
@@ -511,8 +513,15 @@ def plan_year_rows(
         # that bought a later lot: the chain cannot use it, and silently modeling past it
         # would be a wrong number.
         used = {row.recorded.purchase_date for row in rows if row.recorded is not None}
-        for lot in year_lots:
+        for lot in of_year:
             if lot.purchase_date in used:
+                continue
+            if lot.subscription_price <= 0:
+                warnings.append(
+                    f"the lot purchased {long_day(lot.purchase_date)} has no positive "
+                    "subscription price, so the chain leaves it out — correct the lot's "
+                    "subscription price"
+                )
                 continue
             holder = next((row for row in year_rows if inside(row, lot)), None)
             if holder is None:
