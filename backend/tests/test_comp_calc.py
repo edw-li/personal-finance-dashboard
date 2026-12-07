@@ -315,9 +315,49 @@ def test_unvested_check_applies_the_company_exceptions():
 
 
 def test_unvested_check_is_incomplete_while_a_grant_has_no_date():
+    # Its first vest (Jun 19 2030) comes after the as-of day (Mar 27): granted either side of it.
     out = unvested_check(review(), [grant(grant_date=None)], {})
     assert out["status"] == "incomplete"
     assert out["undated_grants"] == ["FY31 grant"]
+
+
+def test_unvested_check_places_an_undated_grant_by_its_first_vest():
+    # No grant vests before it is made (the writer holds first_vest_date >= grant_date), so an
+    # undated grant first vesting on or before the as-of day was on that statement. As of Mar 20
+    # 2030 (Mar 1 is a Friday: the 3rd Wednesday): 160 shares from Dec 12 2029 (the 2nd
+    # Wednesday) have vested 10 then and 10 on Mar 20 -> 140 left; 80 shares first vesting ON the
+    # day have vested 5 -> 75 left; the dated grant's 80 start in June. 140 + 75 + 80 = 295.
+    vesting = grant(
+        id=11,
+        label="Undated, vesting",
+        shares=160,
+        grant_value=None,
+        grant_date=None,
+        first_vest_date=date(2029, 12, 12),
+    )
+    on_the_day = grant(
+        id=12,
+        label="Undated, on the day",
+        grant_value=None,
+        grant_date=None,
+        first_vest_date=date(2030, 3, 20),
+    )
+    statement = review(unvested_as_of=date(2030, 3, 20), unvested_rsus=D("295"))
+    out = unvested_check(statement, [vesting, on_the_day, grant()], {})
+    assert (out["dashboard_shares"], out["status"], out["undated_grants"]) == (295, "match", [])
+    assert out["by_grant"] == [
+        {"grant_id": 11, "label": "Undated, vesting", "unvested_shares": 140},
+        {"grant_id": 12, "label": "Undated, on the day", "unvested_shares": 75},
+        {"grant_id": 10, "label": "FY31 grant", "unvested_shares": 80},
+    ]
+    # Only an undated grant first vesting AFTER the as-of day (Jun 19) keeps the check open.
+    later = grant(id=13, label="Undated, later", grant_value=None, grant_date=None)
+    out = unvested_check(statement, [vesting, on_the_day, grant(), later], {})
+    assert (out["dashboard_shares"], out["status"], out["undated_grants"]) == (
+        295,
+        "incomplete",
+        ["Undated, later"],
+    )
 
 
 def test_unvested_check_names_a_grant_it_cannot_schedule_instead_of_failing():

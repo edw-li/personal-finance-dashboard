@@ -176,9 +176,12 @@ def rsu_checks(event, grants: Sequence) -> list[dict]:
 def unvested_check(event, grants: Sequence, exceptions: Mapping[date, date]) -> dict | None:
     """The dashboard's unvested shares on the statement's as-of day against the stated count
     (spec §4.3). `grants` is EVERY grant: the statement's total covers everything held, not just
-    this review's. A grant made after the as-of day was not on that statement; a grant with no
-    grant date cannot be placed either side of it, so it is named and left out (`incomplete`
-    until it has one). The company's vest-date exceptions apply, as they do to every schedule."""
+    this review's. A grant made after the as-of day was not on that statement. A grant with no
+    grant date is placed by its first vest: no grant vests before it is made (the writer holds
+    first_vest_date >= grant_date), so a first vest on or before the as-of day puts it on the
+    statement. One first vesting later could have been made either side of the day, so it is
+    named and left out (`incomplete` until it has a grant date). The company's vest-date
+    exceptions apply, as they do to every schedule."""
     if event.unvested_rsus is None or event.unvested_as_of is None:
         return None
     as_of = event.unvested_as_of
@@ -190,9 +193,10 @@ def unvested_check(event, grants: Sequence, exceptions: Mapping[date, date]) -> 
     total = 0
     for grant in grants:
         if grant.grant_date is None:
-            undated.append(grant.label)
-            continue
-        if grant.grant_date > as_of:
+            if grant.first_vest_date > as_of:
+                undated.append(grant.label)
+                continue
+        elif grant.grant_date > as_of:
             continue
         try:
             tranches = rsu_vesting.schedule(grant, exceptions)

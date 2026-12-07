@@ -119,9 +119,10 @@ class UnvestedCheckOut(BaseModel):
     stated_shares: int  # unvested_rsus x split_factor: today's units
     dashboard_shares: int
     difference: int  # dashboard - stated
-    status: str  # 'match' | 'differs' | 'incomplete' (a grant has no grant date)
+    status: str  # 'match' | 'differs' | 'incomplete' (a grant is left out of the sum)
     by_grant: list[UnvestedGrantOut]
-    # Grants left out of the sum: no grant date (or a hand-edited row that cannot be scheduled).
+    # Grants left out of the sum: no grant date and a first vest after the as-of day, so it may
+    # have been made either side of it (or a hand-edited row that cannot be scheduled).
     undated_grants: list[str]
 
 
