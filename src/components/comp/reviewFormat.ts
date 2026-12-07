@@ -14,6 +14,7 @@ import type {
   ReviewGrantPreviewOut,
   RsuCheckOut,
   UnvestedCheckOut,
+  UnvestedGrantOut,
 } from '../../types/api'
 import { formatCurrencyWhole, formatDate, formatShares } from '../../utils/format'
 
@@ -112,10 +113,10 @@ export function rsuCheckText(check: Pick<RsuCheckOut, 'expected_shares' | 'share
  *  target value there is no statement math to check, and the line makes no claim. */
 export function previewGrantText(grant: ReviewGrantPreviewOut, split: number): string {
   if (grant.expected_shares === null || grant.shares_status === null) {
-    return `${grant.label}: ${formatShares(grant.shares / split)} RSUs`
+    return `${grant.label}: ${formatShares(statementShares(grant.shares, split))} RSUs`
   }
-  const check = { expected_shares: grant.expected_shares / split, shares: grant.shares / split, status: grant.shares_status }
-  return `${grant.label}: ${rsuCheckText(check)}`
+  const check = { expected_shares: grant.expected_shares, shares: grant.shares, status: grant.shares_status }
+  return `${grant.label}: ${rsuCheckText(statementRsuCheck(check, split))}`
 }
 
 /** Where a previewed grant starts vesting and for how many dates — the term, as the grants card
@@ -144,10 +145,33 @@ export function annualPayText(annualPay: string, status: CheckStatus | null, sta
   return figure
 }
 
-/** The stated total unvested against the schedule's own count on the statement's date. An
- *  incomplete check names the undated grants instead of a number: those are left out of the
- *  sum, so any figure printed would be a confident wrong one. */
-export function unvestedCheckText(check: UnvestedCheckOut): string {
+/** A count of today's shares in a statement's units — a pre-split statement printed one share
+ *  for every `split` shares today. Exact for every count a pre-split statement is checked
+ *  against: a grant older than the split vests in whole statement shares (its vest_quantum IS
+ *  the split), so each such count is a multiple of it. */
+export function statementShares(todays: number, split: number): number {
+  return todays / split
+}
+
+/** A grant's RSU check in a statement's units (`split`): the server's counts are today's. */
+export function statementRsuCheck(
+  check: Pick<RsuCheckOut, 'expected_shares' | 'shares' | 'status'>,
+  split: number,
+): Pick<RsuCheckOut, 'expected_shares' | 'shares' | 'status'> {
+  return {
+    expected_shares: statementShares(check.expected_shares, split),
+    shares: statementShares(check.shares, split),
+    status: check.status,
+  }
+}
+
+/** The stated total unvested against the schedule's own count on the statement's date, in the
+ *  STATEMENT's units: a pre-split statement's `split` divides the dashboard's count and the gap,
+ *  and `stated` — the statement's own figure — is quoted as written ("statement 121 sh"), never
+ *  as the 1,210 today's-units count the server compared. An incomplete check names the undated
+ *  grants instead of a number: those are left out of the sum, so any figure printed would be a
+ *  confident wrong one. */
+export function unvestedCheckText(check: UnvestedCheckOut, split = 1, stated: string | null = null): string {
   const on = formatDate(check.as_of)
   if (check.status === 'incomplete') {
     const names = andList(check.undated_grants)
@@ -155,11 +179,22 @@ export function unvestedCheckText(check: UnvestedCheckOut): string {
       ? `Add a grant date to ${names} to check this`
       : `Add grant dates to ${names} to check this`
   }
-  if (check.status === 'match') return `${formatShares(check.stated_shares)} sh unvested on ${on} — matches`
+  const statement = formatShares(stated ?? statementShares(check.stated_shares, split))
+  if (check.status === 'match') return `${statement} sh unvested on ${on} — matches`
   return (
-    `Dashboard ${formatShares(check.dashboard_shares)} sh vs statement ${formatShares(check.stated_shares)} sh ` +
-    `on ${on} — differs by ${formatShares(Math.abs(check.difference))}`
+    `Dashboard ${formatShares(statementShares(check.dashboard_shares, split))} sh vs statement ${statement} sh ` +
+    `on ${on} — differs by ${formatShares(statementShares(Math.abs(check.difference), split))}`
   )
+}
+
+/** One grant's share of the unvested total, in the statement's units (`split`). */
+export function unvestedPartText(part: UnvestedGrantOut, split = 1): string {
+  return `${part.label}: ${formatShares(statementShares(part.unvested_shares, split))} sh unvested`
+}
+
+/** The note a pre-split statement's checks carry, so its counts are never read as today's. */
+export function preSplitNote(split: number): string {
+  return `Pre-split statement — its counts are quoted as printed: 1 statement share = ${formatShares(split)} shares today.`
 }
 
 export type CheckTone = 'ok' | 'warn' | 'incomplete' | 'none'

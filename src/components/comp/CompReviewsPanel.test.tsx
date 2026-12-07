@@ -314,6 +314,51 @@ describe('CompReviewsPanel — a row’s grants and checks', () => {
     expect(within(document.querySelector('.comp-review-detail') as HTMLElement).getByText(/Award A-1001/)).toBeTruthy()
   })
 
+  it('quotes a pre-split statement’s counts as printed, under a note — the grants stay in today’s units', () => {
+    // FY25 (invented): a split of 10 since. The statement's $40,600 at a $100 conversion price is
+    // 406 RSUs — 4,060 today — while the grant holds 4,000 today; it said 121 unvested, and the
+    // dashboard counts 1,220 today's shares on that day.
+    const preSplit = compReview({
+      id: 7,
+      label: 'FY25 Focal',
+      base_effective_date: '2024-03-01',
+      current_base: '90000.00',
+      split_factor: 10,
+      grant_price: '100.0000',
+      unvested_rsus: '121.0000',
+      unvested_as_of: '2024-03-20',
+      grant_ids: [31],
+      rsu_checks: [{ grant_id: 31, label: 'FY25 Focal Grant', expected_shares: 4060, shares: 4000, status: 'differs' }],
+      unvested_check: {
+        as_of: '2024-03-20',
+        stated_shares: 1210,
+        dashboard_shares: 1220,
+        difference: 10,
+        status: 'differs',
+        by_grant: [
+          { grant_id: 30, label: 'FY24 Focal Grant', unvested_shares: 900 },
+          { grant_id: 31, label: 'FY25 Focal Grant', unvested_shares: 320 },
+        ],
+        undated_grants: [],
+      },
+    })
+    const grant = rsuGrant({ id: 31, label: 'FY25 Focal Grant', shares: 4000, value_at_grant: '40600.00', award_id: 'A-7', comp_event_id: 7 })
+    renderPanel({ events: [preSplit], grants: [grant] })
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle the FY25 Focal grants and checks' }))
+
+    const detail = document.querySelector('.comp-review-detail') as HTMLElement
+    expect(
+      within(detail).getByText('Pre-split statement — its counts are quoted as printed: 1 statement share = 10 shares today.'),
+    ).toBeTruthy()
+    const items = within(detail).getAllByRole('listitem').map((li) => li.textContent)
+    expect(items).toEqual([
+      'FY25 Focal Grant · Focal · 4,000 sh · $40,600 · Award A-7△Statement math says 406 RSUs; this grant holds 400 — differs by 6',
+      'FY24 Focal Grant: 90 sh unvested',
+      'FY25 Focal Grant: 32 sh unvested',
+    ])
+    expect(within(detail).getByText('Dashboard 122 sh vs statement 121 sh on Mar 20, 2024 — differs by 1')).toBeTruthy()
+  })
+
   it('says so when the grants have not loaded, or when nothing is linked or stated', () => {
     const unlinked = compReview({ id: 9, label: 'FY29 Focal', current_base: '95000.00' })
     renderPanel({ events: [MARCH, unlinked], grants: null })

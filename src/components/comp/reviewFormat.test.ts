@@ -12,13 +12,16 @@ import {
   checksWaitText,
   cycleBadge,
   grantName,
+  preSplitNote,
   presetFor,
   previewGrantText,
   previewVestText,
   reviewCheckSummary,
   rsuCheckText,
   sortReviews,
+  statementRsuCheck,
   unvestedCheckText,
+  unvestedPartText,
 } from './reviewFormat'
 
 // Every figure here is invented (the repository is public).
@@ -143,6 +146,30 @@ describe('check sentences — never colour-only', () => {
     expect(unvestedCheckText(unvested({ dashboard_shares: 450, difference: -5, status: 'differs' }))).toBe(
       'Dashboard 450 sh vs statement 455 sh on Dec 20, 2030 — differs by 5',
     )
+  })
+
+  it('speaks a pre-split statement’s units: today’s counts divided by the split, its own figure as written', () => {
+    // Split 10: the statement said 121 unvested; the server compared 1,210 against the dashboard's
+    // 1,220. Every count a pre-split statement is checked against is a multiple of the split.
+    const off = unvested({ stated_shares: 1210, dashboard_shares: 1220, difference: 10, status: 'differs' })
+    expect(unvestedCheckText(off, 10, '121')).toBe('Dashboard 122 sh vs statement 121 sh on Dec 20, 2030 — differs by 1')
+    // Under or over, the gap is a size in statement shares.
+    expect(unvestedCheckText({ ...off, dashboard_shares: 1200, difference: -10 }, 10, '121')).toBe(
+      'Dashboard 120 sh vs statement 121 sh on Dec 20, 2030 — differs by 1',
+    )
+    // A saved review's stored 4dp figure reads as the statement printed it.
+    expect(unvestedCheckText(unvested({ stated_shares: 1210, dashboard_shares: 1210 }), 10, '121.0000')).toBe(
+      '121 sh unvested on Dec 20, 2030 — matches',
+    )
+    // Without the figure itself, the stated count divided back.
+    expect(unvestedCheckText(off, 10)).toBe('Dashboard 122 sh vs statement 121 sh on Dec 20, 2030 — differs by 1')
+    expect(unvestedPartText({ grant_id: 3, label: 'FY24 Focal Grant', unvested_shares: 400 }, 10)).toBe('FY24 Focal Grant: 40 sh unvested')
+    expect(unvestedPartText({ grant_id: 3, label: 'FY24 Focal Grant', unvested_shares: 400 })).toBe('FY24 Focal Grant: 400 sh unvested')
+    // A grant's RSU check: 4,060 expected and 4,000 held today are the statement's 406 and 400.
+    expect(rsuCheckText(statementRsuCheck({ expected_shares: 4060, shares: 4000, status: 'differs' }, 10))).toBe(
+      'Statement math says 406 RSUs; this grant holds 400 — differs by 6',
+    )
+    expect(preSplitNote(10)).toBe('Pre-split statement — its counts are quoted as printed: 1 statement share = 10 shares today.')
   })
 
   it('names the grants an incomplete check is waiting on', () => {

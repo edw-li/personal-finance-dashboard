@@ -347,9 +347,21 @@ describe('CompReviewForm (create) — live checks', () => {
   it('sends a pre-split statement as typed and reads its checks back in statement units', async () => {
     vi.mocked(previewReview).mockResolvedValue({
       ...PREVIEW,
-      // The server answers in today's units: 4 statement shares are 40, vesting in tens.
+      // The server answers in today's units: 4 statement shares are 40, vesting in tens — and the
+      // statement's 121 unvested is 1,210 against the dashboard's 1,220.
       grants: [grantPreview({ label: 'FY26 Grant', shares: 40, grant_price: '90.0000', vest_quantum: 10, expected_shares: 40 })],
-      unvested_check: null,
+      unvested_check: {
+        as_of: '2024-04-15',
+        stated_shares: 1210,
+        dashboard_shares: 1220,
+        difference: 10,
+        status: 'differs',
+        by_grant: [
+          { grant_id: 3, label: 'FY25 Grant', unvested_shares: 1180 },
+          { grant_id: -1, label: 'FY26 Grant', unvested_shares: 40 },
+        ],
+        undated_grants: [],
+      },
     })
     renderForm()
     type('comp-review-label', 'FY26 Focal')
@@ -363,10 +375,19 @@ describe('CompReviewForm (create) — live checks', () => {
     type('comp-review-grant-label-0', 'FY26 Grant')
     type('comp-review-grant-rsus-0', '4')
     type('comp-review-grant-value-0', '3500')
+    type('comp-review-unvested-rsus', '121')
+    type('comp-review-as-of', '2024-04-15')
     await pause()
-    expect(sentBodies()[0]).toMatchObject({ split_factor: 10, grant_price: '900', refresh_rsus: '4' })
-    expect(sentBodies()[0].grants[0].shares).toBe(4)
-    expect(checks().textContent).toContain('FY26 Grant: 4 RSUs — matches')
+    expect(sentBodies().at(-1)).toMatchObject({ split_factor: 10, grant_price: '900', refresh_rsus: '4', unvested_rsus: '121' })
+    expect(sentBodies().at(-1)?.grants[0].shares).toBe(4)
+    // One unit throughout the box — the statement's: the grant line, the unvested line and its
+    // breakdown all answer in the counts just typed, never 1,220 beside a typed 121.
+    const text = checks().textContent ?? ''
+    expect(text).toContain('FY26 Grant: 4 RSUs — matches')
+    expect(text).toContain('Dashboard 122 sh vs statement 121 sh on Apr 15, 2024 — differs by 1')
+    expect(text).toContain('FY25 Grant: 118 sh unvested')
+    expect(text).toContain('FY26 Grant: 4 sh unvested')
+    expect(text).not.toMatch(/1,2[12]0/)
   })
 })
 

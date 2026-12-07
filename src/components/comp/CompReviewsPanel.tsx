@@ -21,10 +21,13 @@ import {
   KIND_LABELS,
   annualPayText,
   cycleBadge,
+  preSplitNote,
   reviewCheckSummary,
   rsuCheckText,
   sortReviews,
+  statementRsuCheck,
   unvestedCheckText,
+  unvestedPartText,
 } from './reviewFormat'
 
 // ── Columns ─────────────────────────────────────────────────────────────────────────────
@@ -152,13 +155,20 @@ const REVIEW_COLUMNS: readonly ReviewColumn[] = [
  * What a row opens onto: the grants the review made, each with its RSU check, and the stated
  * unvested total's breakdown by grant. The grants come from the schedule feed (the page's other
  * payload), matched by the review's grant_ids — the checks themselves are the review's own.
+ *
+ * The checks quote the statement, so they speak its units — the statement form's: a pre-split
+ * review's counts are divided back by its split ("Statement math says 406 RSUs", as the document
+ * printed it, never the 4,060 the server compared), under a note that says so. The grants
+ * themselves stay in today's units, as the grants card lists them.
  */
 function ReviewDetail({ review, grants }: { review: CompEventOut; grants: RsuGrantOut[] | null }) {
   const linked = grants === null ? null : grants.filter((g) => review.grant_ids.includes(g.id))
   const checkOf = (grantId: number) => review.rsu_checks.find((c) => c.grant_id === grantId)
   const unvested = review.unvested_check
+  const split = review.split_factor
   return (
     <div className="comp-review-detail-body">
+      {split > 1 && <p className="hint comp-review-units">{preSplitNote(split)}</p>}
       <div>
         <h3 className="comp-detail-title">Grants</h3>
         {linked === null ? (
@@ -183,7 +193,7 @@ function ReviewDetail({ review, grants }: { review: CompEventOut; grants: RsuGra
                   {check !== undefined && (
                     <span className="sub">
                       <Verdict ok={check.status === 'match'} />
-                      {rsuCheckText(check)}
+                      {rsuCheckText(statementRsuCheck(check, split))}
                     </span>
                   )}
                 </li>
@@ -202,14 +212,12 @@ function ReviewDetail({ review, grants }: { review: CompEventOut; grants: RsuGra
           <>
             <p className="comp-detail-line">
               {unvested.status !== 'incomplete' && <Verdict ok={unvested.status === 'match'} />}
-              {unvestedCheckText(unvested)}
+              {unvestedCheckText(unvested, split, review.unvested_rsus)}
             </p>
             {unvested.by_grant.length > 0 && (
               <ul className="comp-detail-list">
                 {unvested.by_grant.map((part) => (
-                  <li key={part.grant_id}>
-                    {`${part.label}: ${formatShares(part.unvested_shares)} sh unvested`}
-                  </li>
+                  <li key={part.grant_id}>{unvestedPartText(part, split)}</li>
                 ))}
               </ul>
             )}

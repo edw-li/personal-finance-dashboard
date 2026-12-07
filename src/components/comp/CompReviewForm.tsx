@@ -12,7 +12,6 @@ import AmountInput from '../AmountInput'
 import Disclosure from '../Disclosure'
 import { FeedBanner } from '../shell/Feed'
 import type { CompEventOut, GrantKind, ReviewCreatedOut, ReviewCycle, ReviewIn, ReviewPreviewOut } from '../../types/api'
-import { formatShares } from '../../utils/format'
 import {
   CYCLE_LABELS,
   CYCLES,
@@ -24,6 +23,7 @@ import {
   previewGrantText,
   previewVestText,
   unvestedCheckText,
+  unvestedPartText,
 } from './reviewFormat'
 import type { PresetId } from './reviewFormat'
 import {
@@ -418,7 +418,9 @@ function Problems({ items }: { items: readonly string[] }) {
 }
 
 /** The Checks box's answer: each grant's RSUs against the statement's math, the annual pay, the
- *  unvested total and its breakdown, and anything that would block the save — in words. */
+ *  unvested total and its breakdown, and anything that would block the save — in words, and in
+ *  the STATEMENT's units throughout: the form is copied from the document, so a pre-split one's
+ *  checks answer in the counts just typed (the preview's are today's, divided by the split). */
 function CheckLines({ result }: { result: PreviewResult }) {
   if (result.kind === 'refused') return <Problems items={[result.detail]} />
   if (result.kind === 'failed') return <p className="hint">Couldn&apos;t check — {result.detail}</p>
@@ -446,13 +448,14 @@ function CheckLines({ result }: { result: PreviewResult }) {
         <>
           <p className="comp-detail-line">
             {unvested.status !== 'incomplete' && <Verdict ok={unvested.status === 'match'} />}
-            {unvestedCheckText(unvested)}
+            {/* The statement's figure as typed: "statement 121 sh", not the server's 1,210. */}
+            {unvestedCheckText(unvested, split, body.unvested_rsus ?? null)}
           </p>
           {unvested.by_grant.length > 0 && (
             <Disclosure summary="By grant">
               <ul className="comp-detail-list">
                 {unvested.by_grant.map((part) => (
-                  <li key={part.grant_id}>{`${part.label}: ${formatShares(part.unvested_shares)} sh unvested`}</li>
+                  <li key={part.grant_id}>{unvestedPartText(part, split)}</li>
                 ))}
               </ul>
             </Disclosure>
