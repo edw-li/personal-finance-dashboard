@@ -104,7 +104,9 @@ TOOL_SCHEMAS: list[dict] = [
                 "Model a tax scenario for a year through the app's deterministic what-if "
                 "engine — nothing is stored. sales: [{security_id, shares, price?, term?}] "
                 "(price omitted = latest quote; term 'long'|'short'). espp_sales: "
-                "[{lot_id, sale_price?}]. overrides: {input_key: amount|null}."
+                "[{lot_id, sale_price?, shares?, sale_date?}] (shares omitted = the whole lot; "
+                "sale_date YYYY-MM-DD, omitted = today, or Jan 1 of a future year). "
+                "overrides: {input_key: amount|null}."
             ),
             "parameters": {
                 "type": "object",

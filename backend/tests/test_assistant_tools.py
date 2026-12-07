@@ -22,6 +22,13 @@ def test_tool_schemas_include_computed_metrics_and_existing_read_only_tools():
         assert tool["function"]["description"]
 
 
+def test_the_what_if_tool_names_the_espp_leg_fields():
+    """2026-12-06 spec §9: a model can sell part of a lot on a chosen day, and the schema's
+    prose is the only place it learns the two fields exist."""
+    [tool] = [t for t in TOOL_SCHEMAS if t["function"]["name"] == "run_tax_whatif"]
+    assert "[{lot_id, sale_price?, shares?, sale_date?}]" in tool["function"]["description"]
+
+
 async def test_unknown_tool_returns_an_error_result_never_raises(db):
     result = await execute_tool(db, "rm_rf", {})
     assert result == {"error": "unknown tool: rm_rf"}
