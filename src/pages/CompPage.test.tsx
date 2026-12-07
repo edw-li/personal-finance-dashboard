@@ -973,6 +973,22 @@ describe('CompPage — RSU grant writes', () => {
     expect(vi.mocked(createRsuGrant)).not.toHaveBeenCalled()
   })
 
+  it('points a refused custom vesting at the box that is wrong — a typed % sign is not wrong', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fillNewGrant()
+    type('Vesting', 'custom')
+    // The cliff, sign and all, is a percent the form takes; the step is the box to fix.
+    type('Cliff %', '12.5%')
+    type('Step %', 'abc')
+    fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
+
+    expect(await screen.findByText('Cliff and step must be plain percents, like 6.25')).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(field('Step %')))
+    expect(vi.mocked(createRsuGrant)).not.toHaveBeenCalled()
+  })
+
   it('puts the caret back on the LABEL after a save, never on the kind select', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')

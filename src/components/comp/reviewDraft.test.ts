@@ -7,6 +7,7 @@ import {
   createRequest,
   draftFromReview,
   grantRow,
+  isPercentBox,
   isUntouched,
   reviewUpdateBody,
   validateCreate,
@@ -375,5 +376,8 @@ describe('the vesting boxes — the statement form’s rows and the grants card 
     // Only a trailing sign: anything else is still not a plain percent.
     expect(vestingOf({ preset: 'custom', cliff: '%12.5', step: '6.25' })).toBeNull()
     expect(vestingOf({ preset: 'custom', cliff: '12.5%%', step: '6.25' })).toBeNull()
+    // The same test answers which box a refusal points at (both forms read it).
+    expect(['12.5%', ' 6.25 % ', '31.25'].map(isPercentBox)).toEqual([true, true, true])
+    expect(['%12.5', '12.5%%', 'abc', '1e1', ''].map(isPercentBox)).toEqual([false, false, false, false, false])
   })
 })

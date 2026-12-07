@@ -232,6 +232,37 @@ it('a half-typed percent echoes without the orphan point', () => {
   expect(box().value).toBe('13.')
 })
 
+it('a percent box takes a typed % sign as its own unit: valid, and dropped on blur', () => {
+  render(<Harness initial="" kind="percent" />)
+  fireEvent.focus(box())
+  fireEvent.change(box(), { target: { value: '12.5%' } })
+  expect(box().getAttribute('aria-invalid')).toBeNull()
+  fireEvent.blur(box())
+  expect(box().value).toBe('12.5%') // the echo of the state '12.5'
+  fireEvent.focus(box())
+  expect(box().value).toBe('12.5')
+  // A space before the sign, and around the whole, read the same.
+  fireEvent.change(box(), { target: { value: ' 6.25 % ' } })
+  fireEvent.blur(box())
+  fireEvent.focus(box())
+  expect(box().value).toBe('6.25')
+})
+
+it('takes one trailing % only, and only in a percent box', () => {
+  render(<Harness initial="12.5%%" kind="percent" />)
+  expect(box().getAttribute('aria-invalid')).toBe('true')
+  cleanup()
+  render(<Harness initial="%12.5" kind="percent" />)
+  expect(box().getAttribute('aria-invalid')).toBe('true')
+  cleanup()
+  render(<Harness initial="%" kind="percent" />)
+  expect(box().getAttribute('aria-invalid')).toBe('true')
+  cleanup()
+  // A money box has no percent unit to strip.
+  render(<Harness initial="12.5%" />)
+  expect(box().getAttribute('aria-invalid')).toBe('true')
+})
+
 // ─── The data-entry-scope keyboard protocol (spec §3.4) ──────────────────────────────
 // `primaryDisabled` is the only addition to the planned harness: it feeds the dead-end
 // pin below without a second near-identical copy of this markup.

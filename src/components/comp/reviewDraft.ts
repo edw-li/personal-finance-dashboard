@@ -258,6 +258,12 @@ function fraction(text: string): string | null {
   return isPlainDecimal(bare) ? shiftPoint(bare, -2) : null
 }
 
+/** Whether a custom Cliff % or Step % box holds a percent the forms take — fraction()'s own test,
+ *  so a refused vesting is pointed at the box that was refused, a typed "12.5%" and all. */
+export function isPercentBox(text: string): boolean {
+  return fraction(text) !== null
+}
+
 /** The vesting boxes a grant form holds: the statement form's rows and the grants card alike. */
 export type VestingDraft = Pick<GrantRowDraft, 'preset' | 'cliff' | 'step'>
 
@@ -383,7 +389,7 @@ export function validateCreate(draft: CreateDraft): DraftProblem | null {
     if (row.preset === 'custom' && vestingOf(row) === null) {
       return {
         message: `Grant ${n}'s cliff and step must be plain percents, like 6.25`,
-        field: fraction(row.cliff) === null ? `comp-review-grant-cliff-${index}` : `comp-review-grant-step-${index}`,
+        field: isPercentBox(row.cliff) ? `comp-review-grant-step-${index}` : `comp-review-grant-cliff-${index}`,
       }
     }
   }

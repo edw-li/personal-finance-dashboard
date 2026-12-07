@@ -22,6 +22,13 @@ function echoOf(kind: AmountKind, canonical: string): string {
   return canonical
 }
 
+// The text a box parses. A percent box reads ONE trailing "%" ("12.5%", "6.25 %") as its own
+// unit — its blurred echo prints that very sign — so the typed sign is the same number, never an
+// "invalid entry", and blur drops it. "12.5%%" or "%12.5" stay as typed, for the form to name.
+function parseable(kind: AmountKind, value: string): string {
+  return kind === 'percent' ? value.trim().replace(/\s*%$/, '') : value
+}
+
 /**
  * The shared money/decimal box (spec 2026-08-21 §3.3/§3.4): select-all on focus,
  * canonicalize on commit, formatted echo while blurred, Escape-revert — plus the
@@ -75,11 +82,12 @@ export default function AmountInput({
     if (focused) inputRef.current?.select()
   }, [focused])
 
+  const text = parseable(kind, value)
   const commit = () => {
-    const next = canonicalAmount(value, { expressions })
+    const next = canonicalAmount(text, { expressions })
     // isAmount gates the write: garbage stays VERBATIM so the parent's validators can
     // name it; only a real amount (or money expression) is rewritten to canonical.
-    if (isAmount(value, { expressions }) && next !== value) onValueChange(next)
+    if (isAmount(text, { expressions }) && next !== value) onValueChange(next)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -138,9 +146,10 @@ export default function AmountInput({
     cells[index + (forward ? 1 : -1)]?.focus() // the move blurs this cell → commit runs
   }
 
-  const parsed = value.trim() === '' || value.trim().startsWith('=') ? null : parseAmount(value)
+  const parsed = text.trim() === '' || text.trim().startsWith('=') ? null : parseAmount(text)
   const shown = focused || parsed === null ? value : echoOf(kind, parsed.canonical)
-  const invalid = value.trim() !== '' && !isAmount(value, { expressions })
+  // Blank is judged on the box as typed: a lone "%" is not an empty box.
+  const invalid = value.trim() !== '' && !isAmount(text, { expressions })
 
   return (
     <input

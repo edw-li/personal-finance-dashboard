@@ -12,9 +12,8 @@ import InfoHint from '../InfoHint'
 import type { CompEventOut, GrantKind, RsuGrantCreate, RsuGrantOut, SeedCandidateOut } from '../../types/api'
 import { canonicalAmount, isAmount } from '../../utils/amount'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatShares } from '../../utils/format'
-import { isPlainDecimal } from '../../utils/percent'
 import { FeedBanner } from '../shell/Feed'
-import { money, vestingDraftOf, vestingOf, withPreset } from './reviewDraft'
+import { isPercentBox, money, vestingDraftOf, vestingOf, withPreset } from './reviewDraft'
 import type { VestingDraft } from './reviewDraft'
 import { KIND_LABELS, KINDS, PRESET_OPTIONS, grantName, sortReviews } from './reviewFormat'
 import type { PresetId } from './reviewFormat'
@@ -253,7 +252,9 @@ export default function RsuGrantsPanel({
       // Whether the cliff and step make a whole number of vests is the server's to answer —
       // its sentence names the step it was given.
       setError('Cliff and step must be plain percents, like 6.25')
-      feedback.reveal(isPlainDecimal(form.cliff) ? '#comp-grant-step' : '#comp-grant-cliff')
+      // The statement form's test (isPercentBox): a cliff typed "12.5%" is fine, so the step is
+      // the box to fix.
+      feedback.reveal(isPercentBox(form.cliff) ? '#comp-grant-step' : '#comp-grant-cliff')
       return
     }
     const quantumText = form.vest_quantum.trim()
