@@ -433,6 +433,36 @@ export const REFERENCE_CARDS: GuideCard[] = [
         "text": "How sure a calendar amount is. Your figure replaces the estimate with what you actually paid."
       },
       {
+        "id": "term-first-qualifying-day",
+        "title": "First qualifying day",
+        "text": "The first day selling an ESPP lot is a qualifying disposition: the day after the later of 2 years from the offering’s first trading day and 1 year from the purchase."
+      },
+      {
+        "id": "term-grant-date-espp",
+        "title": "Grant date (ESPP)",
+        "text": "An offering’s first trading day. Its close is the subscription price, and the 2-year half of the qualifying rule counts from it."
+      },
+      {
+        "id": "term-price-reset",
+        "title": "Price reset",
+        "text": "Some plans move you to a new, lower-priced offering when a purchase closes below your subscription price. Whether yours does is the plan’s rule — the ESPP page watches and suggests, and never applies one."
+      },
+      {
+        "id": "term-open-enrollment",
+        "title": "Open enrollment",
+        "text": "About the 14th–28th of the month before a purchase period: the time to raise your rate. Outside it you may lower the rate once per period, or withdraw up to 10 days before a purchase."
+      },
+      {
+        "id": "term-form-3922",
+        "title": "Form 3922",
+        "text": "The plan’s record of an ESPP purchase — grant and purchase dates, both fair market values, the price paid and the shares. It is the authority for a lot’s figures."
+      },
+      {
+        "id": "term-form-8949-adjustment",
+        "title": "Form 8949 adjustment",
+        "text": "The 1099-B reports an ESPP sale’s basis as the purchase cost. Your tax basis adds the sale’s ordinary income, so Form 8949 adjusts the basis up and the gain down."
+      },
+      {
         "id": "term-qualifying-date-bargain-element",
         "title": "Qualifying date · bargain element",
         "text": "When an ESPP lot becomes a qualifying disposition; the discount and lookback gain at purchase."
