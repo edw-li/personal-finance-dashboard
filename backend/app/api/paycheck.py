@@ -208,10 +208,15 @@ def _validated_pct(value: Decimal, field: str) -> Decimal:
     return quantized
 
 
-def _validated_espp_pct(value: Decimal, field: str) -> Decimal:
+def _validated_espp_pct(value: Decimal, field: str, stored: Decimal | None = None) -> Decimal:
     """`_validated_pct` first, so a 13 meant as 13 % keeps the mis-scale sentence; then the
-    plan's own range."""
+    plan's own range, for a rate that CHANGES. `stored` is the rate already on the row (a
+    PATCH) or on the base profile (a preview): the range is write-only (2026-12-06 spec §7),
+    and the page sends the whole row back, so a stored rate outside the range, compared after
+    the 9 dp quantize, is no change and never blocks an edit."""
     quantized = _validated_pct(value, field)
+    if quantized == stored:
+        return quantized
     if quantized != 0 and not ESPP_PCT_MIN <= quantized <= ESPP_PCT_MAX:
         raise HTTPException(status_code=422, detail=ESPP_PCT_MESSAGE)
     return quantized
@@ -261,14 +266,14 @@ def _validated_profile(
     pcts: dict[str, Decimal],
     optional_pcts: dict[str, Decimal | None],
     match: dict[str, Decimal],
-    espp_range: bool = True,
+    stored_espp_pct: Decimal | None = None,
 ) -> dict:
     """One profile's stored columns, validated as a WHOLE row (Plan 4 house law) so a
     PATCH can hand over the merged values and get the same rules as a POST.
 
-    `espp_range` is False on a PATCH that does not send `espp_pct`: the plan's 1–25 % range
-    is write-only (2026-12-06 spec §7), and a stored rate outside it must never block an
-    unrelated edit. The 0–1 fence still applies to every row.
+    `stored_espp_pct` is the row's rate on a PATCH: the plan's 1–25 % range is write-only
+    (2026-12-06 spec §7), so only a rate that changes meets it, and a stored rate outside it,
+    omitted or sent back unchanged, never blocks an edit. The 0–1 fence applies to every row.
 
     Raises before it returns anything, so a rejected request leaves no partial state.
     """
@@ -291,8 +296,8 @@ def _validated_profile(
         "hsa_dependents": _validated_dependents(hsa_dependents),
         **{
             name: (
-                _validated_espp_pct(pcts[name], name)
-                if name == "espp_pct" and espp_range
+                _validated_espp_pct(pcts[name], name, stored_espp_pct)
+                if name == "espp_pct"
                 else _validated_pct(pcts[name], name)
             )
             for name in PCT_FIELDS
@@ -475,9 +480,9 @@ async def update_profile(
             for name in OPTIONAL_PCT_FIELDS
         },
         match={name: _merged(provided, name, getattr(profile, name)) for name in MATCH_FIELDS},
-        # Only a rate the body SENDS meets the plan's range (an explicit null is `_merged`'s
-        # no-op, so it is not one).
-        espp_range=provided.get("espp_pct") is not None,
+        # Only a rate that CHANGES meets the plan's range: omitted, an explicit null (`_merged`'s
+        # no-op) and the stored rate sent back by the page's full-row PATCH all keep it.
+        stored_espp_pct=profile.espp_pct,
     )
     if fields["effective_date"] != profile.effective_date:
         # The row's OWN owner: a PATCH never moves a profile between people.
@@ -666,8 +671,11 @@ def _scenario_profile(base: PaycheckProfile, overrides: ProfileOverrides) -> Sce
         name: (
             getattr(base, name)
             if getattr(overrides, name) is None
-            else (_validated_espp_pct if name == "espp_pct" else _validated_pct)(
-                getattr(overrides, name), name
+            # The PATCH's rule: an override equal to the base row's rate changes nothing.
+            else (
+                _validated_espp_pct(overrides.espp_pct, name, base.espp_pct)
+                if name == "espp_pct"
+                else _validated_pct(getattr(overrides, name), name)
             )
         )
         for name in PCT_FIELDS
