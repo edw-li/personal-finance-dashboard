@@ -15,7 +15,7 @@ import type {
 import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import EsppPage from './EsppPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
-import { ACME_LOTS, ACME_OFFERING } from '../testing/esppPolicyFixtures'
+import { ACME_AUG_LOT, ACME_LOTS, ACME_OFFERING } from '../testing/esppPolicyFixtures'
 
 // Every request is stubbed. echarts needs a real canvas and is NEVER rendered in jsdom (house
 // law): since the 2026-09-07 visuals this page mounts two ChartCards, and two live echarts
@@ -72,6 +72,7 @@ import {
   fetchOfferings,
   fetchPeriods,
   updateLot,
+  updateLotLogged,
   updateOffering,
   updatePeriod,
 } from '../api/espp'
@@ -1775,5 +1776,80 @@ describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () =>
     expect(await screen.findByText(refusal)).toBeTruthy()
     // The typed row survives the refusal, so the fix is one box away.
     expect(field('Qualifying date').value).toBe('2032-09-03')
+  })
+})
+
+// The fix chips toast an Undo, so these mounts carry the real toast host.
+const renderWithToasts = (entry: string) =>
+  render(<ToastProvider><MemoryRouter initialEntries={[entry]}><EsppPage /></MemoryRouter></ToastProvider>)
+
+describe('EsppPage — lot checks with one-click fixes (2026-12-06 spec §2, §4)', () => {
+  it("lists each flagged lot in the server's words, with only the fixes that change something", async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp?section=lots')
+    const checks = await screen.findByRole('list', { name: 'Lot checks' })
+    const items = within(checks).getAllByRole('listitem')
+    expect(items).toHaveLength(1) // the Feb lot is clean
+    expect(items[0].textContent).toContain(
+      'Aug 29, 2031 lot: Qualifies on Sep 4, 2032, not Sep 3, 2032 — the rule is more than 1 and 2 years · Purchase FMV is the close on the purchase date: $95.60',
+    )
+    expect(
+      within(items[0]).getByRole('button', {
+        name: 'Use Sep 4, 2032 as the qualifying date of the Aug 29, 2031 lot',
+      }).textContent,
+    ).toBe('Use Sep 4, 2032')
+    expect(
+      within(items[0]).getByRole('button', { name: 'Use close 95.60000 as the FMV of the Aug 29, 2031 lot' })
+        .textContent,
+    ).toBe('Use close')
+  })
+
+  it('moves the qualifying date with a logged PATCH, re-runs the model, and undoes that batch', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(updateLotLogged).mockResolvedValue({
+      data: { ...ACME_AUG_LOT, qualifying_date: '2032-09-04' },
+      batchId: 'lot-fix',
+    })
+    renderWithToasts('/espp?section=lots')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use Sep 4, 2032 as the qualifying date of the Aug 29, 2031 lot' }),
+    )
+
+    await waitFor(() =>
+      expect(vi.mocked(updateLotLogged)).toHaveBeenCalledWith(31, { qualifying_date: '2032-09-04' }),
+    )
+    expect(await screen.findByText("Set the Aug 29, 2031 lot's qualifying date to Sep 4, 2032")).toBeTruthy()
+    // A recorded purchase is a model row (spec §6): the lots AND the model reload before the toast.
+    expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText("Restored the Aug 29, 2031 lot's qualifying date")).toBeTruthy()
+    expect(undoBatch).toHaveBeenCalledWith('lot-fix')
+    expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(updateLot)).not.toHaveBeenCalled()
+  })
+
+  it('takes the purchase-day close as the FMV and sends nothing else', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(updateLotLogged).mockResolvedValue({ data: ACME_AUG_LOT, batchId: 'lot-fix' })
+    renderWithToasts('/espp?section=lots')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use close 95.60000 as the FMV of the Aug 29, 2031 lot' }),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(updateLotLogged)).toHaveBeenCalledWith(31, { purchase_fmv: '95.60000' }),
+    )
+    expect(await screen.findByText("Set the Aug 29, 2031 lot's FMV to 95.60000")).toBeTruthy()
+  })
+
+  it('lists nothing for a payload from before the checks', async () => {
+    vi.mocked(fetchLots).mockResolvedValue({
+      ...ACME_LOTS,
+      lots: ACME_LOTS.lots.map((lot) => ({ ...lot, warnings: undefined })),
+    })
+    renderPage('/espp?section=lots')
+    await screen.findByRole('button', { name: 'Add lot' })
+    expect(screen.queryByRole('list', { name: 'Lot checks' })).toBeNull()
   })
 })

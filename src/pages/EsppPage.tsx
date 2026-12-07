@@ -25,6 +25,7 @@ import {
   fetchModeler,
   fetchOfferings,
   updateLot,
+  updateLotLogged,
   updateOffering,
   updatePeriod,
 } from '../api/espp'
@@ -38,6 +39,7 @@ import EsppPriceCard from '../components/espp/EsppPriceCard'
 import LimitChainMeter from '../components/espp/LimitChainMeter'
 import LotAnatomyCard from '../components/espp/LotAnatomyCard'
 import PositionStrip from '../components/espp/PositionStrip'
+import { useLoggedFix } from '../components/espp/useLoggedFix'
 import Feed, { FeedBanner } from '../components/shell/Feed'
 import { useScrollEdges } from '../components/useScrollEdges'
 import PageFrame from '../components/shell/PageFrame'
@@ -57,7 +59,7 @@ import type {
 import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
 import { shiftPoint } from '../utils/percent'
-import { anniversary, firstQualifyingDay } from '../utils/espp'
+import { anniversary, differsByMoreThanHalfCent, firstQualifyingDay } from '../utils/espp'
 import '../components/panels.css'
 import '../components/espp/espp.css'
 import '../components/espp/charts.css'
@@ -137,6 +139,12 @@ function LotsPanel({
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, data.lots, 'data-lot-id')
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
+  // The server's checks (2026-12-06 spec §2, §4): a stored date earlier than the first qualifying
+  // day, an FMV that is not the purchase-day close, a price off the rounded plan price. Absent on a
+  // pre-batch payload, which simply lists nothing.
+  const fix = useLoggedFix()
+  const checkedLots = data.lots.filter((lot) => (lot.warnings ?? []).length > 0)
+  const quietFix = (key: string) => busy || (fix.pending !== null && fix.pending !== key)
   const cancelEdit = () => {
     if (busy) return
     feedback.focusRow(editingId)
@@ -355,6 +363,65 @@ function LotsPanel({
       <p className="drill-hint">
         A sold lot is measured against its sale price; every other row against the quote above.
       </p>
+      {/* Above the form: the fixes are for rows already stored, not the row being typed.
+          A chip appears only when it would change something (spec decisions 4–6): a later
+          date, or a close more than half a cent from the stored FMV. A price warning has no
+          chip — lots carry no suggested price, and Form 3922 is the authority. */}
+      {checkedLots.length > 0 && (
+        <ul className="espp-checks espp-warning" aria-label="Lot checks">
+          {checkedLots.map((lot) => {
+            const day = formatDate(lot.purchase_date)
+            const derived = lot.derived_qualifying_date ?? null
+            const close = lot.suggested_fmv ?? null
+            const reload = () => Promise.resolve(current.current.onChanged())
+            return (
+              <li key={lot.id}>
+                {`${day} lot: ${(lot.warnings ?? []).join(' · ')} `}
+                {derived !== null && derived > lot.qualifying_date && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use ${formatDate(derived)} as the qualifying date of the ${day} lot`}
+                    busy={fix.pending === `q${lot.id}`}
+                    inert={quietFix(`q${lot.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `q${lot.id}`,
+                        request: () => updateLotLogged(lot.id, { qualifying_date: derived }),
+                        reload,
+                        done: `Set the ${day} lot's qualifying date to ${formatDate(derived)}`,
+                        undone: `Restored the ${day} lot's qualifying date`,
+                      })
+                    }
+                  >
+                    {`Use ${formatDate(derived)}`}
+                  </BusyButton>
+                )}
+                {close !== null && differsByMoreThanHalfCent(close, lot.purchase_fmv) && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use close ${close} as the FMV of the ${day} lot`}
+                    busy={fix.pending === `f${lot.id}`}
+                    inert={quietFix(`f${lot.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `f${lot.id}`,
+                        request: () => updateLotLogged(lot.id, { purchase_fmv: close }),
+                        reload,
+                        done: `Set the ${day} lot's FMV to ${close}`,
+                        undone: `Restored the ${day} lot's FMV`,
+                      })
+                    }
+                  >
+                    Use close
+                  </BusyButton>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
@@ -1544,6 +1611,10 @@ export default function EsppPage() {
     runModeler(value)
   }
 
+  // A lot write moves the chain too since 2026-12-06 spec §6: a recorded purchase IS a modeler
+  // row (its shares, price and 25k value), so the model re-runs with the current knobs and year.
+  const onLotsChanged = () => Promise.all([reloadLots(), runModeler()]).then(() => {})
+
   // An offering write re-prices the chain; a modeler-row save moves it. Both re-run with
   // the CURRENT knobs and year.
   const onOfferingsChanged = () => {
@@ -1605,7 +1676,7 @@ export default function EsppPage() {
                 data={data}
                 offerings={offerings ?? []}
                 highlightId={highlightLotId}
-                onChanged={reloadLots}
+                onChanged={onLotsChanged}
               />
             )}
           </Feed>
