@@ -272,11 +272,12 @@ describe('StatTile badge and label unit', () => {
     expect(document.querySelector('.stat-label')?.textContent).toBe('Net worth')
   })
 
-  it('pins the CSS: the unit is nowrap and the pill wears --fill in the caller’s casing', () => {
+  it('pins the CSS: the label wraps balanced, its info button never wraps alone, and the pill wears --fill in the caller’s casing', () => {
     const css = readFileSync(path.join(__dirname, 'panels.css'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\s+/g, ' ')
-    expect(css).toContain('.stat-label-text { white-space: nowrap; }')
+    expect(css).toContain('.stat-label-text { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }')
+    expect(css).toContain('.stat-label-info { white-space: nowrap; }')
     expect(css).toMatch(/\.stat-badge \{[^}]*background: var\(--fill\);[^}]*text-transform: none;/)
   })
 })
