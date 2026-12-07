@@ -14,6 +14,7 @@ import {
   eventKey,
   groupByDate,
   hrefLabel,
+  isDeadline,
   personSuffix,
   sortForCell,
   stripPersonSuffix,
@@ -37,7 +38,7 @@ describe('SOURCE_COLORS', () => {
     expect(new Set(Object.values(SOURCE_COLORS)).size).toBe(8)
     expect(SOURCE_ORDER).toHaveLength(8)
     for (const source of SOURCE_ORDER) expect(SOURCE_LABELS[source].length).toBeGreaterThan(0)
-    expect(Object.keys(EVENT_TYPE_LABELS)).toHaveLength(12)
+    expect(Object.keys(EVENT_TYPE_LABELS)).toHaveLength(14)
   })
 })
 
@@ -75,7 +76,7 @@ describe('chip grammar', () => {
     const ordered = sortForCell(visibleEvents([bare, doneQ3, payday, hidden, custom, bigDiv]))
     expect(ordered.map((e) => e.label)).toEqual(['Zoo', 'Payday', 'Ex-dividend — SCHD', 'Ex-dividend — NVDA', 'Tax deadline — Q3 estimated payment'])
     expect(CHIP_PRIORITY[0]).toBe('custom')
-    expect(CHIP_PRIORITY).toHaveLength(12)
+    expect(CHIP_PRIORITY).toHaveLength(14)
     expect(DEADLINE_TYPES).toEqual(['tax_deadline', 'update_due', 'card_fee'])
   })
 
@@ -98,5 +99,31 @@ describe('hrefLabel and the person suffix', () => {
     expect(stripPersonSuffix('Dentist — Sam', 'Sam')).toBe('Dentist')
     expect(stripPersonSuffix('Dentist — Sam', undefined)).toBe('Dentist — Sam')
     expect(stripPersonSuffix('Sam — Sam', 'Sam')).toBe('Sam')
+  })
+})
+
+describe('the ESPP withdrawal deadline and open enrollment (2026-12-06 spec §10)', () => {
+  it('labels both, ranks them right after the purchase, and keeps them off the deadline list', () => {
+    expect(EVENT_TYPE_LABELS.espp_withdrawal).toBe('ESPP withdrawal deadline')
+    expect(EVENT_TYPE_LABELS.espp_enrollment).toBe('ESPP open enrollment')
+    const at = CHIP_PRIORITY.indexOf('espp_purchase')
+    expect(CHIP_PRIORITY.slice(at, at + 4)).toEqual(['espp_purchase', 'espp_withdrawal', 'espp_enrollment', 'payday'])
+    expect(DEADLINE_TYPES).toEqual(['tax_deadline', 'update_due', 'card_fee'])
+  })
+
+  it('sorts a crowded day by that rank, with the ESPP source and link', () => {
+    // Invented: a purchase on Fri 2032-02-27 puts its withdrawal deadline ten days earlier, on
+    // 2032-02-17. The enrollment event shares the day only to exercise the order.
+    const payday = calendarEvent({ date: '2032-02-17', type: 'payday', label: 'Payday', amount: '5000.00', direction: 'in' })
+    const enrollment = calendarEvent({ date: '2032-02-17', type: 'espp_enrollment', label: 'ESPP open enrollment (about)', basis: 'estimated' })
+    const withdrawal = calendarEvent({ date: '2032-02-17', type: 'espp_withdrawal', label: 'ESPP withdrawal deadline (about)', basis: 'estimated' })
+    expect(sortForCell([payday, enrollment, withdrawal]).map((e) => e.type)).toEqual([
+      'espp_withdrawal',
+      'espp_enrollment',
+      'payday',
+    ])
+    expect(withdrawal.source).toBe('espp')
+    expect(withdrawal.href).toBe('/espp')
+    expect(isDeadline(withdrawal)).toBe(false)
   })
 })

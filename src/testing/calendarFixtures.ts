@@ -16,6 +16,8 @@ export const TYPE_SOURCE: Record<CalendarEventType, CalendarSource> = {
   card_fee: 'card',
   card_credit: 'card',
   card_anniversary: 'card',
+  espp_withdrawal: 'espp',
+  espp_enrollment: 'espp',
 }
 
 const DEFAULT_REF: Record<CalendarEventType, string> = {
@@ -31,6 +33,8 @@ const DEFAULT_REF: Record<CalendarEventType, string> = {
   card_fee: '1-fee',
   card_credit: 'credit-1',
   card_anniversary: '1',
+  espp_withdrawal: 'withdrawal',
+  espp_enrollment: 'enrollment',
 }
 
 const DEFAULT_HREF: Record<CalendarEventType, string | null> = {
@@ -46,6 +50,8 @@ const DEFAULT_HREF: Record<CalendarEventType, string | null> = {
   card_fee: '/credit-cards',
   card_credit: '/credit-cards',
   card_anniversary: '/credit-cards',
+  espp_withdrawal: '/espp',
+  espp_enrollment: '/espp',
 }
 
 export function calendarEvent(

@@ -2325,6 +2325,10 @@ export type CalendarEventType =
   | 'card_fee'
   | 'card_credit'
   | 'card_anniversary'
+  // 2026-12-06 ESPP policy spec §10: derived, "about" dates — ten days before each purchase, and the
+  // 14th of the month before each period starts.
+  | 'espp_withdrawal'
+  | 'espp_enrollment'
 
 /** The seven derived families plus custom — the eight chip palette slots (2026-09-03
  *  calendar spec §7). */
