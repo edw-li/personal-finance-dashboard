@@ -50,6 +50,42 @@ def test_eligible_pay_reads_older_profiles_before_the_raise():
     assert got == Decimal("57000.00")
 
 
+def test_a_later_profile_supersedes_the_raise_from_its_own_date():
+    # A raise to 150000 from Mar 1 2030, then a later stored raise to 165000 from Dec 1 2030:
+    # the timeline, not this review, says what the later paychecks paid. Over Sep 1 2030 – Feb
+    # 28 2031: Sep 13, Sep 30, Oct 15, Oct 31, Nov 15, Nov 29 at 150000; Dec 13, Dec 31, Jan 15,
+    # Jan 31, Feb 14, Feb 28 at 165000: (6 x 150000 + 6 x 165000) / 24 = 1890000 / 24 = 78750.00
+    # (the review's new base alone would say 12 x 150000 / 24 = 75000.00).
+    got = eligible_pay(
+        date(2030, 9, 1),
+        date(2031, 2, 28),
+        new_base=Decimal("150000"),
+        effective=date(2030, 3, 1),
+        current_base=Decimal("140000"),
+        profiles=[
+            profile(date(2030, 1, 1), "140000"),
+            profile(date(2030, 3, 1), "150000"),
+            profile(date(2030, 12, 1), "165000"),
+        ],
+    )
+    assert got == Decimal("78750.00")
+
+
+def test_a_profile_on_the_raise_date_itself_does_not_override_the_raise():
+    # A stored profile dated the raise's own day is the raise (or a stale copy of it): the
+    # review's new base pays. Jan 15 – Feb 26 2027 holds Jan 15, Jan 29, Feb 12 and Feb 26:
+    # 4 x 132000 / 24 = 22000.00
+    got = eligible_pay(
+        date(2027, 1, 15),
+        date(2027, 2, 26),
+        new_base=Decimal("132000"),
+        effective=date(2027, 1, 1),
+        current_base=Decimal("120000"),
+        profiles=[profile(date(2026, 1, 1), "120000"), profile(date(2027, 1, 1), "125000")],
+    )
+    assert got == Decimal("22000.00")
+
+
 def test_without_a_profile_the_review_s_own_current_base_pays_before_the_raise():
     # Jan 1 – Mar 31 2027: Jan 15 and Jan 29 at 100000, then Feb 12, Feb 26, Mar 15 and Mar 31
     # at 110000: (2 x 100000 + 4 x 110000) / 24 = 640000 / 24 = 26666.666… -> 26666.67

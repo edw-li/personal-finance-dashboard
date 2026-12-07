@@ -4,8 +4,9 @@ route reads the rows.
 ESPP eligible pay over a purchase window = the salary each paycheck in the window paid, summed:
 semi-monthly payroll pays on the real paydays (`business_days.semi_monthly_paydays`, the pace
 strip's and the calendar's dates), any other cadence is prorated by day. A paycheck on or after
-the raise's effective date pays the new base; an earlier one pays the profile in force that day,
-else the review's own current base. The sum is exact, then quantized to the cent half-up.
+the raise's effective date pays the new base until a later stored profile takes over; an earlier
+one pays the profile in force that day, else the review's own current base. The sum is exact,
+then quantized to the cent half-up.
 """
 
 from collections.abc import Sequence
@@ -27,10 +28,17 @@ def _salary_on(
     current_base: Decimal,
     profiles: Sequence,
 ) -> Decimal:
-    """The annual salary a paycheck on `day` paid. `profiles` are ordered by effective date."""
-    if day >= effective:
-        return new_base
+    """The annual salary a paycheck on `day` paid. `profiles` are ordered by effective date.
+
+    From the raise's effective date on, the review's new base — until a stored profile that
+    takes effect strictly LATER (a later raise) is in force: the timeline, not this review, says
+    what those paychecks paid. A profile dated the raise's own day is the raise (or a stale copy
+    of it) and does not override it. Before the raise, the profile in force that day, else the
+    review's own current base."""
     in_force = [profile for profile in profiles if profile.effective_date <= day]
+    if day >= effective:
+        later = [profile for profile in in_force if profile.effective_date > effective]
+        return later[-1].annual_salary if later else new_base
     return in_force[-1].annual_salary if in_force else current_base
 
 

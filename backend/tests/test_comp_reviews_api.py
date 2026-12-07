@@ -397,7 +397,8 @@ async def test_follow_ups_copy_the_paycheck_profile_and_rework_espp_eligible_pay
             "hsa_per_check": "50",
         },
     )
-    # A later profile is not the one the raise copies: the profile in force on its date is.
+    # A later profile is not the one the raise copies — the profile in force on its date is —
+    # but from its own date it is what the paychecks pay (a later raise to 190000).
     await post_ok(
         auth_client,
         PROFILES,
@@ -410,8 +411,10 @@ async def test_follow_ups_copy_the_paycheck_profile_and_rework_espp_eligible_pay
     current = await post_ok(
         auth_client, PERIODS, espp_period("2031 H1", "2030-09-01", "2031-02-28", "90000")
     )
-    # Already right for the raise (12 x 198000 / 24 = 99000): nothing to offer.
-    await post_ok(auth_client, PERIODS, espp_period("2031 H2", "2031-03-01", "2031-08-31", "99000"))
+    # Already right for the timeline, so nothing to offer: Mar 14, Mar 31, Apr 15, Apr 30,
+    # May 15, May 30 at the raise's 198000; Jun 13, Jun 30, Jul 15, Jul 31, Aug 15, Aug 29 at
+    # the later profile's 190000: (6 x 198000 + 6 x 190000) / 24 = 2328000 / 24 = 97000
+    await post_ok(auth_client, PERIODS, espp_period("2031 H2", "2031-03-01", "2031-08-31", "97000"))
     # Over before the raise takes effect: the raise does not touch it, whatever it stores.
     await post_ok(auth_client, PERIODS, espp_period("2030 Q3", "2030-06-01", "2030-11-30", "85000"))
     review = await post_ok(
@@ -465,8 +468,9 @@ async def test_follow_ups_copy_the_paycheck_profile_and_rework_espp_eligible_pay
             "start_date": "2031-09-01",
             "end_date": "2032-02-29",
             "current_base": "90000.00",
-            # Its 12 paydays all fall after the raise: 12 x 198000 / 24 = 99000
-            "suggested_base": "99000.00",
+            # Its 12 paydays all fall after the later profile's Jun 1 2031: the timeline's
+            # 190000, not the review's 198000: 12 x 190000 / 24 = 95000
+            "suggested_base": "95000.00",
             "contribution_pct": "0.100000000",
         },
     ]
