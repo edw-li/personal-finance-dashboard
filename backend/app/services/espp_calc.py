@@ -6,10 +6,10 @@ it, never read from a clock here, so the endpoint owns the clock (services/clock
 the tests stay deterministic.
 
 The helper names map to the sheet's functions one for one: `half_up2` is ROUND(x, 2),
-`ceil2` is ROUNDUP(x, 2) (the modeler's purchase price always rounds AWAY from the
-employee) and `floor_int` is INT(). Note the asymmetry the workbook actually has: the
-modeler's purchase price is ROUNDUP'd to a cent, while the LOTS table stores the plain
-0.85 x min(sub, fmv) at 5dp — `ceil2` must never be applied to a stored lot.
+`ceil2` is ROUNDUP(x, 2) and `floor_int` is INT(). The plan rounds every purchase price UP
+to the cent (rule C), so `ceil2` prices the modeler's purchases AND a stored lot's default
+price (spec §4). A price the user types is stored as typed: a lot bought before a stock
+split carries its split-adjusted price, which can need all five places of the column.
 
 Every quantize collapses signed zeros with `+ ZERO`: a tiny negative rounds to
 Decimal("-0.00"), which pydantic would render as "-0.00" on the wire (tax_service._rate's

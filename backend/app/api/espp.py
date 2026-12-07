@@ -1,8 +1,9 @@
 """ESPP API: the lots table, the periods editor, and the chained 25k modeler (spec §5).
 
 Three column families meet here, and each one has its own quantum: `espp_lots` prices are
-Numeric(14,5) — the one place in the app that is NOT 4dp, because the sheet's purchase
-price genuinely carries 5 dp (0.85 x 48.509 = 41.23265) — shares are Numeric(12,4),
+Numeric(14,5) — the one place in the app that is NOT 4dp, because a lot bought before a
+stock split carries its split-adjusted price (a 61.23 purchase after a 2-for-1 and a
+4-for-1 split is 61.23 / 8 = 7.65375) — shares are Numeric(12,4),
 period money is Numeric(12,2) and contribution_pct is Numeric(10,9). Writers quantize to
 the column scale BEFORE the first insert (money.py's bounds vocabulary), so an over-scale
 value can never surface as a bare sqlstate 22003.
@@ -58,6 +59,7 @@ from app.services.employer_ticker import read_employer_ticker
 from app.services.espp_calc import (
     OfferingInfo,
     StoredPeriod,
+    ceil2,
     last_weekday_of,
     lot_metrics,
     plan_year_rows,
@@ -111,7 +113,7 @@ def _quantize5(value: Decimal, field: str, max_abs: Decimal = ESPP_PRICE_MAX_ABS
     The `+ ZERO` is belt-and-braces, not load-bearing: collapsing the signed zero a tiny
     negative would keep is the house convention for anything that reaches the wire, but no
     current call order can reach one — `_positive_price` rejects <= 0 immediately after,
-    and the only other caller derives 0.85 x two already-positive prices."""
+    and the only other caller stores the plan's price of two already-positive prices."""
     return _quantize_bounded(value, field, ESPP_PRICE_QUANTUM, max_abs) + ZERO
 
 
@@ -199,10 +201,12 @@ def _validated_lot(
     subscription = _positive_price(subscription_price, "subscription_price")
     fmv = _positive_price(purchase_fmv, "purchase_fmv")
     if purchase_price is None:
-        # The lots-table shape: (1 - discount) x the lower price at 5dp, with NO ceil —
-        # the modeler's ROUNDUP applies to the what-if purchase, not to a stored lot.
-        # Both operands are already positive at 5dp, so this can never round to 0.
-        price = _quantize5((Decimal("1") - discount) * min(subscription, fmv), "purchase_price")
+        # The plan's price (rule C): (1 - discount) x the lower price, ROUNDED UP to the
+        # cent, stored at the column's 5 dp. Both operands are already positive, so this
+        # is at least 0.01. A typed price is kept as typed (a pre-split lot's is 5 dp).
+        price = _quantize5(
+            ceil2((Decimal("1") - discount) * min(subscription, fmv)), "purchase_price"
+        )
     else:
         price = _positive_price(purchase_price, "purchase_price")
     # A half-filled disposition is the one shape the computed columns cannot read.
@@ -365,7 +369,7 @@ async def update_lot(
         shares=_merged(provided, "shares", lot.shares),
         subscription_price=_merged(provided, "subscription_price", lot.subscription_price),
         purchase_fmv=_merged(provided, "purchase_fmv", lot.purchase_fmv),
-        # NOT `_merged`: an explicit null here means "re-derive the 85% default from the
+        # NOT `_merged`: an explicit null here means "re-derive the plan's price from the
         # merged subscription/fmv pair", which is the only useful reading for a column
         # that cannot store a null.
         purchase_price=provided.get("purchase_price", lot.purchase_price),

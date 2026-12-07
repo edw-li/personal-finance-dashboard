@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from app.models import AppSetting, EsppLot, EsppPeriod, LatestPrice, Security
 from app.services import clock
+from tests.espp_factories import seed_acme
 
 LOTS = "/api/v1/espp/lots"
 PERIODS = "/api/v1/espp/periods"
@@ -55,9 +56,11 @@ def lot_payload(**overrides) -> dict:
     body = {
         "purchase_date": "2024-02-29",
         "qualifying_date": "2025-09-01",
-        "shares": "260",
-        "subscription_price": "48.509",
-        "purchase_fmv": "79.112",
+        # Invented figures (the repo is public). The default price is
+        # ceil2(0.85 x 40.05) = ceil2(34.0425) = 34.05 — half-up would say 34.04.
+        "shares": "120",
+        "subscription_price": "40.05",
+        "purchase_fmv": "52.30",
     }
     body.update(overrides)
     return body
@@ -104,29 +107,28 @@ async def seed_real_periods(auth_client) -> None:
 # --- lots: read envelope ---
 
 
-async def test_lots_envelope_carries_the_ticker_quote_and_computed_metrics(
-    auth_client, priced_ticker
-):
+async def test_lots_envelope_carries_the_ticker_quote_and_computed_metrics(auth_client, db):
+    await seed_acme(db)  # quote 61.20
     await create_lot(auth_client, purchase_date="2025-02-28", qualifying_date="2026-02-28")
     await create_lot(auth_client)  # 2024-02-29 — inserted second, must list FIRST
 
     body = (await auth_client.get(LOTS)).json()
-    assert body["espp_ticker"] == "NVDA"
-    assert body["current_price"] == "174.1800"  # the stored quote, at ITS column scale
-    assert datetime.fromisoformat(body["quoted_at"]) == datetime(2026, 8, 14, 20, 30, tzinfo=UTC)
+    assert body["espp_ticker"] == "ACME"
+    assert body["current_price"] == "61.2000"  # the stored quote, at ITS column scale
+    assert datetime.fromisoformat(body["quoted_at"]) == datetime(2031, 12, 5, 21, 0, tzinfo=UTC)
     assert [row["purchase_date"] for row in body["lots"]] == ["2024-02-29", "2025-02-28"]
 
     first = body["lots"][0]
-    assert first["shares"] == "260.0000"
-    assert first["subscription_price"] == "48.50900"
-    assert first["purchase_fmv"] == "79.11200"
-    assert first["purchase_price"] == "41.23265"
+    assert first["shares"] == "120.0000"
+    assert first["subscription_price"] == "40.05000"
+    assert first["purchase_fmv"] == "52.30000"
+    assert first["purchase_price"] == "34.05000"
     assert first["sold_date"] is None
     assert first["sold_price"] is None
-    assert first["cost_basis"] == "10720.49"  # 260 x 41.23265 = 10720.489
-    assert first["market_value"] == "45286.80"
-    assert first["gain_amount"] == "34566.31"
-    assert first["gain_pct"] == "3.224322"
+    assert first["cost_basis"] == "4086.00"  # 120 x 34.05
+    assert first["market_value"] == "7344.00"  # 120 x 61.20
+    assert first["gain_amount"] == "3258.00"  # 7344.00 - 4086.00
+    assert first["gain_pct"] == "0.797357"  # (61.20 - 34.05) / 34.05 = 0.7973568...
     assert first["is_sold"] is False
     assert first["qualified"] is True  # qualifying 2025-09-01 is long past
     assert first["days_until_qualified"] == 0
@@ -146,7 +148,7 @@ async def test_lots_envelope_degrades_at_every_break_in_the_soft_link(auth_clien
     # 1. no espp_ticker setting at all
     body = (await auth_client.get(LOTS)).json()
     assert (body["espp_ticker"], body["current_price"], body["quoted_at"]) == (None, None, None)
-    assert body["lots"][0]["cost_basis"] == "10720.49"  # stored math still lands
+    assert body["lots"][0]["cost_basis"] == "4086.00"  # stored math still lands
     assert body["lots"][0]["market_value"] is None
     assert body["lots"][0]["gain_amount"] is None
     assert body["lots"][0]["gain_pct"] is None
@@ -176,10 +178,9 @@ async def test_lots_envelope_degrades_at_every_break_in_the_soft_link(auth_clien
     assert (await auth_client.get(LOTS)).json()["espp_ticker"] is None
 
 
-async def test_lots_envelope_carries_the_anatomy_and_the_position_totals(
-    auth_client, priced_ticker
-):
-    await create_lot(auth_client)  # 2024-02-29, 260 sh at 41.23265
+async def test_lots_envelope_carries_the_anatomy_and_the_position_totals(auth_client, db):
+    await seed_acme(db)  # quote 61.20
+    await create_lot(auth_client)  # 2024-02-29, 120 sh at 34.05
     await create_lot(
         auth_client,
         purchase_date="2025-08-29",
@@ -190,26 +191,28 @@ async def test_lots_envelope_carries_the_anatomy_and_the_position_totals(
     )
     body = (await auth_client.get(LOTS)).json()
     first, second = body["lots"]
-    assert (first["fmv_value"], first["bargain_element"]) == ("20569.12", "9848.63")
-    assert (first["lookback_component"], first["discount_component"]) == ("7956.78", "1891.85")
-    assert first["appreciation"] == "24717.68"
-    assert first["avg_paid_to_date"] == "41.23265"
-    assert second["purchase_price"] == "127.50000"  # 0.85 x 150, the lower price
-    assert second["appreciation"] == "-2582.00"  # 17418.00 - 20000.00: under its FMV
-    assert second["avg_paid_to_date"] == "65.19581"  # (10720.49 + 12750.00) / 360
+    # 120 x 52.30 = 6276.00 on purchase day; 6276.00 - 4086.00 = 2190.00 below it.
+    assert (first["fmv_value"], first["bargain_element"]) == ("6276.00", "2190.00")
+    # Lookback 120 x (52.30 - 40.05) = 1470.00; the discount is the other 720.00.
+    assert (first["lookback_component"], first["discount_component"]) == ("1470.00", "720.00")
+    assert first["appreciation"] == "1068.00"  # 7344.00 - 6276.00
+    assert first["avg_paid_to_date"] == "34.05000"
+    assert second["purchase_price"] == "127.50000"  # ceil2(0.85 x 150), the lower price
+    assert second["appreciation"] == "-13880.00"  # 100 x 61.20 = 6120.00 - 20000.00
+    assert second["avg_paid_to_date"] == "76.52727"  # (4086.00 + 12750.00) / 220
     assert body["totals"]["held"] == {
         "lots": 2,
-        "shares": "360.0000",
-        "cost_basis": "23470.49",
-        "fmv_value": "40569.12",
-        "market_value": "62704.80",
-        "gain_amount": "39234.31",
-        "gain_pct": "1.671644",  # 39234.31 / 23470.49 — the money ratio
-        "bargain_element": "17098.63",
-        "lookback_component": "12956.78",
-        "discount_component": "4141.85",
-        "appreciation": "22135.68",
-        "avg_paid": "65.19581",
+        "shares": "220.0000",
+        "cost_basis": "16836.00",  # 4086.00 + 12750.00
+        "fmv_value": "26276.00",  # 6276.00 + 20000.00
+        "market_value": "13464.00",  # 7344.00 + 6120.00
+        "gain_amount": "-3372.00",  # 13464.00 - 16836.00
+        "gain_pct": "-0.200285",  # -3372.00 / 16836.00 — the money ratio
+        "bargain_element": "9440.00",  # 2190.00 + 7250.00
+        "lookback_component": "6470.00",  # 1470.00 + 100 x (200 - 150)
+        "discount_component": "2970.00",  # 720.00 + 2250.00
+        "appreciation": "-12812.00",  # 1068.00 - 13880.00
+        "avg_paid": "76.52727",
     }
     assert body["totals"]["sold"] == {
         "lots": 0,
@@ -228,27 +231,27 @@ async def test_lots_totals_null_the_quote_fields_when_unpriced_and_sum_sold_lots
         auth_client,
         purchase_date="2024-08-30",
         qualifying_date="2025-09-01",
-        shares="255",
+        shares="90",
         sold_date="2026-03-01",
         sold_price="120",
     )
     body = (await auth_client.get(LOTS)).json()  # no espp_ticker at all
     held = body["totals"]["held"]
-    assert (held["lots"], held["shares"], held["cost_basis"]) == (1, "260.0000", "10720.49")
-    assert held["bargain_element"] == "9848.63"  # purchase-day facts survive a missing quote
+    assert (held["lots"], held["shares"], held["cost_basis"]) == (1, "120.0000", "4086.00")
+    assert held["bargain_element"] == "2190.00"  # purchase-day facts survive a missing quote
     assert (held["market_value"], held["gain_amount"], held["gain_pct"], held["appreciation"]) == (
         None,
         None,
         None,
         None,
     )
-    assert held["avg_paid"] == "41.23265"
+    assert held["avg_paid"] == "34.05000"
     assert body["totals"]["sold"] == {
         "lots": 1,
-        "shares": "255.0000",
-        "cost_basis": "10514.33",
-        "proceeds": "30600.00",
-        "gain_amount": "20085.67",
+        "shares": "90.0000",
+        "cost_basis": "3064.50",  # 90 x 34.05
+        "proceeds": "10800.00",  # 90 x 120
+        "gain_amount": "7735.50",
     }
 
 
@@ -262,12 +265,12 @@ async def test_write_verbs_answer_with_the_running_average(auth_client):
         subscription_price="150",
         purchase_fmv="200",
     )
-    assert created["avg_paid_to_date"] == "65.19581"
+    assert created["avg_paid_to_date"] == "76.52727"  # (4086.00 + 12750.00) / 220
     assert created["fmv_value"] == "20000.00"
     patched = await auth_client.patch(f"{LOTS}/{created['id']}", json={"shares": "50"})
     assert patched.status_code == 200, patched.text
-    # (10720.49 + 6375.00) / 310 at 5 dp — the PATCH re-reads the chain it just changed.
-    assert patched.json()["avg_paid_to_date"] == "55.14674"
+    # (4086.00 + 6375.00) / 170 at 5 dp — the PATCH re-reads the chain it just changed.
+    assert patched.json()["avg_paid_to_date"] == "61.53529"
 
     # A moved purchase_date RE-SLOTS the lot before the answer is composed
     # (_running_average_for's docstring claim): this one now HEADS the chain, so its average
@@ -276,26 +279,26 @@ async def test_write_verbs_answer_with_the_running_average(auth_client):
     assert moved.status_code == 200, moved.text
     assert moved.json()["avg_paid_to_date"] == "127.50000"
     lots = (await auth_client.get(LOTS)).json()["lots"]
-    assert [row["avg_paid_to_date"] for row in lots] == ["127.50000", "55.14674"]
+    assert [row["avg_paid_to_date"] for row in lots] == ["127.50000", "61.53529"]
     # ... and the displaced lot answers with the very figure the list shows it, even for a
     # PATCH that changes nothing but its notes: both read the one ordered chain.
     untouched = await auth_client.patch(f"{LOTS}/{first['id']}", json={"notes": "no-op"})
     assert untouched.status_code == 200, untouched.text
-    assert untouched.json()["avg_paid_to_date"] == "55.14674"
+    assert untouched.json()["avg_paid_to_date"] == "61.53529"
 
 
 async def test_espp_ticker_setting_is_normalized_before_the_lookup(auth_client, db):
     # A hand-typed setting: padded and lowercase. portfolio.py's _normalize_ticker posture
     # (strip + upper) is the only reason it finds the securities row at all.
-    db.add(AppSetting(key="espp_ticker", value={"value": "  nvda  "}))
-    security = Security(ticker="NVDA", name="NVIDIA", holding_type="stock")
+    db.add(AppSetting(key="espp_ticker", value={"value": "  acme  "}))
+    security = Security(ticker="ACME", name="Acme Corp", holding_type="stock")
     db.add(security)
     await db.flush()
     db.add(
         LatestPrice(
             security_id=security.id,
-            price=D("174.1800"),
-            quoted_at=datetime(2026, 8, 14, 20, 30, tzinfo=UTC),
+            price=D("61.2000"),
+            quoted_at=datetime(2031, 12, 5, 21, 0, tzinfo=UTC),
             source="yfinance",
         )
     )
@@ -303,9 +306,9 @@ async def test_espp_ticker_setting_is_normalized_before_the_lookup(auth_client, 
     await create_lot(auth_client)
 
     body = (await auth_client.get(LOTS)).json()
-    assert body["espp_ticker"] == "NVDA"  # echoed NORMALIZED, not as it was typed
-    assert body["current_price"] == "174.1800"
-    assert body["lots"][0]["market_value"] == "45286.80"
+    assert body["espp_ticker"] == "ACME"  # echoed NORMALIZED, not as it was typed
+    assert body["current_price"] == "61.2000"
+    assert body["lots"][0]["market_value"] == "7344.00"  # 120 x 61.20
 
     # A whitespace-only value normalizes to nothing at all, which is "no ticker".
     setting = await db.get(AppSetting, "espp_ticker")
@@ -352,10 +355,11 @@ async def test_lots_list_is_empty_before_anything_is_stored(auth_client):
 # --- lots: create ---
 
 
-async def test_create_lot_defaults_the_purchase_price_to_the_85pct_of_the_lower_price(auth_client):
+async def test_create_lot_defaults_the_purchase_price_to_the_plan_price_rounded_up(auth_client):
     created = await create_lot(auth_client)
-    # 0.85 x min(48.509, 79.112) = 41.232650 — quantized at 5dp, NOT the modeler's CEIL2.
-    assert created["purchase_price"] == "41.23265"
+    # Rule C: ceil2(0.85 x min(40.05, 52.30)) = ceil2(34.0425) = 34.05, stored at the
+    # column's 5 dp. Half-up would have stored 34.04; the old default kept 34.04250.
+    assert created["purchase_price"] == "34.05000"
 
     explicit = await create_lot(auth_client, purchase_date="2024-08-30", purchase_price="41.5")
     assert explicit["purchase_price"] == "41.50000"
@@ -364,6 +368,10 @@ async def test_create_lot_defaults_the_purchase_price_to_the_85pct_of_the_lower_
         auth_client, purchase_date="2025-02-28", subscription_price="100", purchase_fmv="80"
     )
     assert lower_sub["purchase_price"] == "68.00000"  # 0.85 x 80, the lower of the two
+
+    # A typed price is kept as typed: a pre-split lot's split-adjusted price needs 5 dp.
+    split = await create_lot(auth_client, purchase_date="2023-08-31", purchase_price="7.65375")
+    assert split["purchase_price"] == "7.65375"
 
 
 async def test_create_lot_stores_the_optional_fields(auth_client, db):
@@ -375,7 +383,7 @@ async def test_create_lot_stores_the_optional_fields(auth_client, db):
     assert created["notes"] == "sold half the position"
     assert created["is_sold"] is True
     assert created["days_until_qualified"] is None
-    assert (await db.get(EsppLot, created["id"])).shares == D("260.0000")
+    assert (await db.get(EsppLot, created["id"])).shares == D("120.0000")
 
 
 async def test_create_lot_rejects_a_duplicate_purchase_date(auth_client):
@@ -425,14 +433,15 @@ async def test_create_lot_writes_nothing_when_a_late_rule_fires(auth_client, db)
 # --- lots: patch / delete ---
 
 
-async def test_patch_lot_updates_fields_and_recomputes_metrics(auth_client, priced_ticker):
+async def test_patch_lot_updates_fields_and_recomputes_metrics(auth_client, db):
+    await seed_acme(db)  # quote 61.20
     created = await create_lot(auth_client)
     resp = await auth_client.patch(f"{LOTS}/{created['id']}", json={"shares": "130"})
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["shares"] == "130.0000"
-    assert body["cost_basis"] == "5360.24"  # 130 x 41.23265 = 5360.2445
-    assert body["market_value"] == "22643.40"
+    assert body["cost_basis"] == "4426.50"  # 130 x 34.05
+    assert body["market_value"] == "7956.00"  # 130 x 61.20
 
     untouched = await auth_client.patch(f"{LOTS}/{created['id']}", json={})
     assert untouched.status_code == 200
@@ -489,10 +498,10 @@ async def test_patch_lot_nulling_purchase_price_re_derives_the_default(auth_clie
     created = await create_lot(auth_client, purchase_price="41.5")
     assert created["purchase_price"] == "41.50000"
     # An explicit null on a NOT NULL column cannot be stored — here it means
-    # "recompute the 85% default from the merged subscription/fmv pair".
+    # "recompute the plan's price from the merged subscription/fmv pair".
     resp = await auth_client.patch(f"{LOTS}/{created['id']}", json={"purchase_price": None})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["purchase_price"] == "41.23265"
+    assert resp.json()["purchase_price"] == "34.05000"  # ceil2(0.85 x 40.05)
 
 
 async def test_explicit_null_is_a_no_op_on_a_not_null_column(auth_client):
@@ -502,7 +511,7 @@ async def test_explicit_null_is_a_no_op_on_a_not_null_column(auth_client):
     lot = await create_lot(auth_client)
     resp = await auth_client.patch(f"{LOTS}/{lot['id']}", json={"shares": None})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["shares"] == "260.0000"
+    assert resp.json()["shares"] == "120.0000"
 
     created = await create_period(auth_client)
     patched = await auth_client.patch(f"{PERIODS}/{created['id']}", json={"label": None})
@@ -1229,8 +1238,8 @@ async def test_espp_prices_follow_the_discount_setting(auth_client, db):
 
     db.add(AppSetting(key="espp_discount_pct", value={"value": "0.10"}))
     await db.commit()
-    created = await create_lot(auth_client)  # lot_payload's defaults: sub 48.509, fmv 79.112
-    assert created["purchase_price"] == "43.65810"  # 0.90 x 48.509, 5 dp, no ceil
+    created = await create_lot(auth_client)  # lot_payload's defaults: sub 40.05, fmv 52.30
+    assert created["purchase_price"] == "36.05000"  # ceil2(0.90 x 40.05) = ceil2(36.045)
     body = (
         await auth_client.get(
             MODELER,

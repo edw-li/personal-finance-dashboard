@@ -30,8 +30,8 @@ class LotIn(BaseModel):
     shares: Decimal
     subscription_price: Decimal
     purchase_fmv: Decimal
-    # Omitted means "use the 85% default" — the router derives
-    # quantize5(0.85 x min(subscription_price, purchase_fmv)).
+    # Omitted means "the plan's price" — the router derives
+    # ceil2((1 - discount) x min(subscription_price, purchase_fmv)), stored at 5 dp.
     purchase_price: Decimal | None = None
     sold_date: date | None = None
     sold_price: Decimal | None = None
@@ -44,7 +44,7 @@ class LotUpdate(BaseModel):
     shares: Decimal | None = None
     subscription_price: Decimal | None = None
     purchase_fmv: Decimal | None = None
-    # Explicit null re-derives the 85% default from the merged row (the column is NOT
+    # Explicit null re-derives the plan's price from the merged row (the column is NOT
     # NULL, so a null can never mean "store nothing" here).
     purchase_price: Decimal | None = None
     sold_date: date | None = None
