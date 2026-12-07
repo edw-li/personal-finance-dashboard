@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.models import EsppLot
 from app.services import espp_calc as calc
 
 D = Decimal
@@ -119,3 +120,86 @@ def test_first_trading_day_estimate_skips_weekends_new_years_day_and_labor_day()
     assert calc.first_trading_day_estimate(2031, 1) == date(2031, 1, 2)  # Wed Jan 1: New Year's
     assert calc.first_of_next_month(date(2031, 8, 29)) == date(2031, 9, 1)
     assert calc.first_of_next_month(date(2031, 12, 15)) == date(2032, 1, 1)
+
+
+# --- rules B, C, H on a stored lot (spec §2, §4): findings, never refusals ---
+
+DISCOUNT = D("0.15")
+CLOSE_AUG_29 = calc.EmployerCloses([(date(2031, 8, 29), D("52.3000"))])
+
+
+def stored_lot(
+    purchase_date: date = date(2031, 8, 29),
+    qualifying_date: date = date(2032, 9, 4),
+    subscription_price: str = "40.00",
+    purchase_fmv: str = "52.30",
+    purchase_price: str = "34.00",
+) -> EsppLot:
+    """A transient (never-flushed) espp_lots row; lot_checks only reads its attributes."""
+    return EsppLot(
+        purchase_date=purchase_date,
+        qualifying_date=qualifying_date,
+        shares=D("100.0000"),
+        subscription_price=D(subscription_price),
+        purchase_fmv=D(purchase_fmv),
+        purchase_price=D(purchase_price),
+    )
+
+
+def test_lot_checks_are_quiet_on_a_lot_that_follows_the_rules():
+    # Grant Sep 3, 2030 and purchase Aug 29, 2031: the first qualifying day is Sep 4, 2032.
+    # The FMV is the close, and ceil2(0.85 x min(40.00, 52.30)) = 34.00 is the stored price.
+    check = calc.lot_checks(stored_lot(), [FIRST], CLOSE_AUG_29, DISCOUNT)
+    assert check == calc.LotCheck(date(2032, 9, 4), None, [])
+
+
+def test_lot_checks_flag_an_early_qualifying_date_and_an_fmv_off_the_close():
+    lot = stored_lot(qualifying_date=date(2032, 9, 3), purchase_fmv="51.90")
+    check = calc.lot_checks(lot, [FIRST], CLOSE_AUG_29, DISCOUNT)
+    assert check.derived_qualifying_date == date(2032, 9, 4)
+    assert check.suggested_fmv == D("52.30000")  # the close, at the lot price family's 5 dp
+    assert check.warnings == [
+        "Qualifies on Sep 4, 2032, not Sep 3, 2032 — the rule is more than 1 and 2 years",
+        "Purchase FMV is the close on the purchase date: $52.30",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("purchase_fmv", "flagged"),
+    [("52.305", False), ("52.30501", True), ("52.295", False), ("52.29499", True)],
+)
+def test_lot_checks_allow_the_fmv_half_a_cent_either_side_of_the_close(purchase_fmv, flagged):
+    check = calc.lot_checks(stored_lot(purchase_fmv=purchase_fmv), [FIRST], CLOSE_AUG_29, DISCOUNT)
+    assert (check.suggested_fmv is not None) == flagged
+
+
+@pytest.mark.parametrize(
+    ("purchase_price", "flagged"),
+    [
+        # The plan price is ceil2(0.85 x min(40.05, 52.30)) = ceil2(34.0425) = 34.05.
+        ("34.05", False),
+        ("34.0425", False),  # the old unrounded default, 0.0075 away
+        ("34.041", False),  # 0.009 away
+        ("34.04", True),  # a whole cent away
+        ("34.00", True),
+    ],
+)
+def test_lot_checks_flag_a_price_a_cent_or_more_off_the_plan_price(purchase_price, flagged):
+    lot = stored_lot(subscription_price="40.05", purchase_price=purchase_price)
+    check = calc.lot_checks(lot, [FIRST], CLOSE_AUG_29, DISCOUNT)
+    assert check.warnings == (["Purchase price at the plan discount is $34.05"] if flagged else [])
+
+
+def test_lot_checks_keep_a_split_adjusted_price_quiet():
+    # Bought before a 2-for-1 and a 4-for-1 split at 80.10 / 104.60 / 68.09, so stored as
+    # 10.0125 / 13.075 / 8.51125. ceil2(0.85 x 10.0125) = ceil2(8.510625) = 8.52, and 8.51125
+    # is 0.00875 from it: under a cent, so no warning.
+    lot = stored_lot(subscription_price="10.0125", purchase_fmv="13.075", purchase_price="8.51125")
+    check = calc.lot_checks(lot, [FIRST], calc.EmployerCloses(), DISCOUNT)
+    assert check.warnings == []
+
+
+def test_lot_checks_stay_quiet_without_an_offering_or_a_close():
+    lot = stored_lot(qualifying_date=date(2032, 8, 30), purchase_fmv="51.90")
+    check = calc.lot_checks(lot, [], calc.EmployerCloses(), DISCOUNT)
+    assert check == calc.LotCheck(None, None, [])

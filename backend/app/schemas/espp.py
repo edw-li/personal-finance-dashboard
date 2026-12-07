@@ -83,6 +83,13 @@ class LotOut(BaseModel):
     # the price chart's stepped rule (espp_calc.running_avg_paid). Null only for a stored
     # zero-share chain, which the API forbids.
     avg_paid_to_date: Decimal | None
+    # --- the plan-policy checks (2026-12-06 spec §2, §4; espp_calc.lot_checks). Findings,
+    # never refusals: the stored row is the user's record.
+    # The first qualifying day from the covering offering; null without one.
+    derived_qualifying_date: date | None
+    # The purchase-date close (5 dp), set only when the stored FMV is off by > half a cent.
+    suggested_fmv: Decimal | None
+    warnings: list[str]
 
 
 class HeldTotalsOut(BaseModel):

@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
+from app.services.day_labels import long_day
+
 ZERO = Decimal("0")
 ONE = Decimal("1")
 MONEY_QUANTUM = Decimal("0.01")
@@ -34,6 +36,9 @@ PCT_QUANTUM = Decimal("0.000001")
 ANNUAL_LIMIT = Decimal("25000.00")
 # How far past a day the close lookup searches for the first trading day (spec §3).
 CLOSE_SEARCH_DAYS = 10
+# "Differs by more than half a cent" (spec §3, §4). Closes are stored at 4 dp and lot
+# prices at 5 dp, so a stored price within this of the close IS that close.
+HALF_CENT = Decimal("0.005")
 
 
 def half_up2(value: Decimal) -> Decimal:
@@ -602,3 +607,47 @@ def lot_metrics(lot, current_price: Decimal | None, today: date) -> dict:
         "days_until_qualified": (None if is_sold else max(0, (lot.qualifying_date - today).days)),
         "is_sold": is_sold,
     }
+
+
+# --- plan-policy checks (2026-12-06 spec §2–§5, §7): warnings, never refusals on read ---
+
+
+@dataclass(frozen=True)
+class LotCheck:
+    derived_qualifying_date: date | None
+    suggested_fmv: Decimal | None
+    warnings: list[str]
+
+
+def lot_checks(
+    lot, offerings: Sequence[OfferingInfo], closes: EmployerCloses, discount: Decimal
+) -> LotCheck:
+    """A stored lot against the rules (spec §2, §4). The stored row is the user's record (Form
+    3922 is the authority), so each finding is a warning beside it, never a refusal:
+      - the first qualifying day from the covering offering (rule H) — a stored date earlier
+        than it would report a disqualifying sale as qualifying;
+      - the purchase-date close (rule B) — when the stored FMV is off by more than half a
+        cent, the close is offered as `suggested_fmv`;
+      - the plan price ceil2((1 - discount) x min(sub, fmv)) (rule C) — quiet within a cent,
+        so a pre-split lot's split-adjusted price never trips it."""
+    covering = covering_offering(offerings, lot.purchase_date)
+    derived = (
+        None
+        if covering is None
+        else first_qualifying_day(lot.purchase_date, covering.offering_start)
+    )
+    warnings: list[str] = []
+    if derived is not None and lot.qualifying_date < derived:
+        warnings.append(
+            f"Qualifies on {long_day(derived)}, not {long_day(lot.qualifying_date)} — "
+            "the rule is more than 1 and 2 years"
+        )
+    suggested_fmv = None
+    close = closes.close_on(lot.purchase_date)
+    if close is not None and abs(lot.purchase_fmv - close) > HALF_CENT:
+        suggested_fmv = price5(close)
+        warnings.append(f"Purchase FMV is the close on the purchase date: {price_text(close)}")
+    plan_price = ceil2((ONE - discount) * min(lot.subscription_price, lot.purchase_fmv))
+    if abs(lot.purchase_price - plan_price) >= MONEY_QUANTUM:
+        warnings.append(f"Purchase price at the plan discount is {price_text(plan_price)}")
+    return LotCheck(derived, suggested_fmv, warnings)

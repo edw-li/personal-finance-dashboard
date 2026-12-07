@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.app_settings import read_espp_discount
 from app.api.deps import get_current_user
 from app.database import get_db
-from app.models import EsppLot, EsppOffering, EsppPeriod, LatestPrice, Security
+from app.models import EsppLot, EsppOffering, EsppPeriod, LatestPrice, PriceHistory, Security
 from app.schemas.espp import (
     HeldTotalsOut,
     LotIn,
@@ -57,10 +57,13 @@ from app.services.changelog import ChangeBatch, batch_header, change_batch, row_
 from app.services.day_labels import long_day
 from app.services.employer_ticker import read_employer_ticker
 from app.services.espp_calc import (
+    EmployerCloses,
+    LotCheck,
     OfferingInfo,
     StoredPeriod,
     ceil2,
     last_weekday_of,
+    lot_checks,
     lot_metrics,
     plan_year_rows,
     position_totals,
@@ -172,6 +175,36 @@ async def _espp_quote(db: AsyncSession) -> tuple[str | None, Decimal | None, dat
     return ticker, latest.price, latest.quoted_at
 
 
+async def _employer_closes(db: AsyncSession, ticker: str | None) -> EmployerCloses:
+    """The espp_ticker security's whole stored close history, ONE query per request — the
+    policy checks look days up in Python. Both hops of the soft link degrade to an empty
+    history (api/comp.py's _employer_bars posture), which keeps every check quiet."""
+    if ticker is None:
+        return EmployerCloses()
+    security = (
+        (await db.execute(select(Security).where(Security.ticker == ticker))).scalars().first()
+    )
+    if security is None:
+        return EmployerCloses()
+    rows = (
+        await db.execute(
+            select(PriceHistory.price_date, PriceHistory.close).where(
+                PriceHistory.security_id == security.id
+            )
+        )
+    ).all()
+    return EmployerCloses((row[0], row[1]) for row in rows)
+
+
+async def _offering_infos(db: AsyncSession) -> list[OfferingInfo]:
+    """Every stored offering, oldest first, as the pure rules read them."""
+    rows = (await db.execute(select(EsppOffering).order_by(EsppOffering.offering_start))).scalars()
+    return [
+        OfferingInfo(offering_start=row.offering_start, subscription_price=row.subscription_price)
+        for row in rows
+    ]
+
+
 # --- lots ---
 
 
@@ -231,7 +264,9 @@ def _validated_lot(
     }
 
 
-def _lot_out(lot: EsppLot, metrics: dict, avg_paid_to_date: Decimal | None) -> LotOut:
+def _lot_out(
+    lot: EsppLot, metrics: dict, avg_paid_to_date: Decimal | None, check: LotCheck
+) -> LotOut:
     return LotOut(
         id=lot.id,
         purchase_date=lot.purchase_date,
@@ -244,6 +279,9 @@ def _lot_out(lot: EsppLot, metrics: dict, avg_paid_to_date: Decimal | None) -> L
         sold_price=lot.sold_price,
         notes=lot.notes,
         avg_paid_to_date=avg_paid_to_date,
+        derived_qualifying_date=check.derived_qualifying_date,
+        suggested_fmv=check.suggested_fmv,
+        warnings=check.warnings,
         **metrics,
     )
 
@@ -265,6 +303,25 @@ async def _running_average_for(db: AsyncSession, lot_id: int) -> Decimal | None:
         if lot.id == lot_id:
             return average
     return None
+
+
+async def _lot_response(db: AsyncSession, lot: EsppLot) -> LotOut:
+    """A write's answer: every field the list carries, from the same readers — the
+    warnings included, because a typed FMV or price that differs from the closes is kept
+    and warned about, never refused (spec §4)."""
+    ticker, current_price, _quoted_at = await _espp_quote(db)
+    check = lot_checks(
+        lot,
+        await _offering_infos(db),
+        await _employer_closes(db, ticker),
+        await read_espp_discount(db),
+    )
+    return _lot_out(
+        lot,
+        lot_metrics(lot, current_price, clock.product_today()),
+        await _running_average_for(db, lot.id),
+        check,
+    )
 
 
 async def _get_lot(db: AsyncSession, lot_id: int) -> EsppLot:
@@ -296,12 +353,15 @@ async def list_lots(db: AsyncSession = Depends(get_db)) -> LotsOut:
     rows = await _ordered_lots(db)
     metrics = [lot_metrics(lot, current_price, today) for lot in rows]
     totals = position_totals(list(zip(rows, metrics, strict=True)))
+    offerings = await _offering_infos(db)
+    closes = await _employer_closes(db, ticker)
+    discount = await read_espp_discount(db)
     return LotsOut(
         espp_ticker=ticker,
         current_price=current_price,
         quoted_at=quoted_at,
         lots=[
-            _lot_out(lot, m, average)
+            _lot_out(lot, m, average, lot_checks(lot, offerings, closes, discount))
             for lot, m, average in zip(rows, metrics, running_avg_paid(rows), strict=True)
         ],
         totals=LotTotalsOut(
@@ -338,12 +398,7 @@ async def create_lot(
     batch.record_insert(lot)
     batch.label = f"Added the lot purchased {long_day(lot.purchase_date)}"
     response.headers.update(batch_header(await batch.commit()))
-    _ticker, current_price, _quoted_at = await _espp_quote(db)
-    return _lot_out(
-        lot,
-        lot_metrics(lot, current_price, clock.product_today()),
-        await _running_average_for(db, lot.id),
-    )
+    return await _lot_response(db, lot)
 
 
 def _merged(provided: dict, key: str, current):
@@ -391,12 +446,7 @@ async def update_lot(
     batch.record_update(lot, before)
     batch.label = f"Edited the lot purchased {long_day(lot.purchase_date)}"
     response.headers.update(batch_header(await batch.commit()))
-    _ticker, current_price, _quoted_at = await _espp_quote(db)
-    return _lot_out(
-        lot,
-        lot_metrics(lot, current_price, clock.product_today()),
-        await _running_average_for(db, lot.id),
-    )
+    return await _lot_response(db, lot)
 
 
 @router.delete("/lots/{lot_id}", status_code=204)
