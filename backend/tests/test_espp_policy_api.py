@@ -571,7 +571,7 @@ async def seed_participant(db, *profiles: tuple[date, str]) -> None:
             PaycheckProfile(
                 person_id=me.id,
                 effective_date=effective,
-                annual_salary=D("120000.00"),
+                annual_salary=D("104000.00"),  # invented
                 espp_pct=D(pct),
             )
         )
