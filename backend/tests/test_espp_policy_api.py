@@ -518,3 +518,28 @@ async def test_assume_reset_prices_the_later_purchase_from_a_hypothetical_offeri
     ).json()
     assert typed["assume_reset"] is False
     assert {row["subscription_source"] for row in typed["periods"]} == {"override"}
+
+
+# --- the carry into a year (spec §6) ---
+
+
+async def test_modeler_carries_the_previous_years_last_carry_in_by_default(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000", closes=LOT_CLOSES)
+    await add_offering(auth_client)
+    await add_lots(auth_client, feb_shares="264", aug_shares="279")
+    # 60000.00 a half at 15% puts 9000.00 into each purchase.
+    await add_period(auth_client, "Sep 2030–Feb 2031", "2030-09-01", "2031-02-28", "60000", "0.15")
+    await add_period(auth_client, "Mar–Aug 2031", "2031-03-01", "2031-08-29", "60000", "0.15")
+    await add_period(auth_client, "Sep 2031–Feb 2032", "2031-09-01", "2032-02-27", "60000", "0.15")
+
+    body = (await auth_client.get(MODELER, params={"year": 2032})).json()
+    # 2031: 264 x 34.00 = 8976.00 of 9000.00 leaves 24.00; 279 x 32.30 = 9011.70 of
+    # 9024.00 leaves 12.30, which carries into Feb 2032.
+    assert body["carry_forward"] == "12.30"
+    assert body["periods"][0]["available"] == "9012.30"  # 9000.00 + 12.30
+    typed = (await auth_client.get(MODELER, params={"year": 2032, "carry_forward": "0"})).json()
+    assert typed["carry_forward"] == "0.00"  # a typed carry, 0 included, still wins
+    assert typed["periods"][0]["available"] == "9000.00"

@@ -760,3 +760,50 @@ def test_assume_resets_keeps_a_reset_offering_the_user_stored():
     rows, _ = calc.plan_year_rows(2031, [], [FIRST, RESET], None, None)
     rows, _ = calc.price_row_fmvs(rows, calc.EmployerCloses(), D("36.0000"), "quote")
     assert calc.assume_resets(rows, date(2031, 1, 15)) == rows
+
+
+# --- the carry into a year (spec §6) ---
+
+
+def carry_lot(day: date, shares: str, fmv: str, price: str) -> calc.RecordedLot:
+    return calc.RecordedLot(day, D(shares), D("40.00000"), D(fmv), D(price))
+
+
+# 2031 at 60000.00 a half and 15%: 9000.00 per purchase.
+CARRY_PERIODS = [
+    stored_period(1, H1_2031, date(2030, 9, 1), date(2031, 2, 28), pct="0.15"),
+    stored_period(2, H2_2031, date(2031, 3, 1), date(2031, 8, 29), pct="0.15"),
+]
+CARRY_LOTS = [
+    carry_lot(date(2031, 2, 28), "264", "52.30", "34.00"),
+    carry_lot(date(2031, 8, 29), "279", "38.00", "32.30"),
+]
+
+
+def carry_into_2032(periods, lots, offerings=None, quote: str | None = "36.00") -> Decimal:
+    return calc.carry_into_year(
+        2032,
+        periods,
+        [FIRST] if offerings is None else offerings,
+        lots,
+        calc.EmployerCloses(),
+        None if quote is None else D(quote),
+        DISCOUNT,
+        WATCH_TODAY,
+    )
+
+
+def test_carry_into_year_is_the_previous_years_last_known_carry():
+    # 264 x 34.00 = 8976.00 of 9000.00 leaves 24.00; 279 x 32.30 = 9011.70 of 9024.00
+    # leaves 12.30.
+    assert str(carry_into_2032(CARRY_PERIODS, CARRY_LOTS)) == "12.30"
+
+
+def test_carry_into_year_is_zero_when_the_last_carry_is_not_known():
+    assert str(carry_into_2032([], [])) == "0.00"  # nothing stored or recorded
+    # The lots alone: no stored period says what was contributed.
+    assert carry_into_2032([], CARRY_LOTS) == D("0")
+    # Only the February period is stored: August 2031 is a derived row, not a fact.
+    assert carry_into_2032(CARRY_PERIODS[:1], []) == D("0")
+    # Nothing can price 2031: no offering and no quote.
+    assert carry_into_2032(CARRY_PERIODS, [], offerings=[], quote=None) == D("0")

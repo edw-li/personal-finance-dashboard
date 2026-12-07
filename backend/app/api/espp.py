@@ -67,6 +67,7 @@ from app.services.espp_calc import (
     ResetWatch,
     StoredPeriod,
     assume_resets,
+    carry_into_year,
     ceil2,
     covering_offering,
     first_qualifying_day,
@@ -821,7 +822,7 @@ async def modeler(
     Knobs: blank subscription = per-purchase offering resolution (quote fallback +
     warning); blank FMV = the latest quote. Either FMV moves only purchases that have not
     happened — a recorded lot keeps its FMV and a past purchase takes its stored close.
-    Blank carry = 0.
+    Blank carry = the previous year's last carry when it is known, else 0.
     `assume_reset=true` prices the year's later purchases from a hypothetical reset
     offering after a future purchase below its subscription price (off by default: the
     rule is the plan's, not its documents').
@@ -863,8 +864,8 @@ async def modeler(
             status_code=422,
             detail=f"no live price for {ticker or 'the espp ticker'}; pass purchase_fmv",
         )
-    carry = _non_negative_money(
-        carry_forward if carry_forward is not None else ZERO, "carry_forward"
+    typed_carry = (
+        None if carry_forward is None else _non_negative_money(carry_forward, "carry_forward")
     )
     closes = await _employer_closes(db, ticker)
     stored_periods = [
@@ -900,6 +901,13 @@ async def modeler(
     reset_applied = assume_reset and sub_override is None
     if reset_applied:
         rows = assume_resets(rows, today)
+    carry = (
+        typed_carry
+        if typed_carry is not None
+        else carry_into_year(
+            target_year, stored_periods, offerings, lots, closes, latest_price, discount, today
+        )
+    )
 
     result = run_modeler(rows, purchase_fmv=fmv, carry_forward=carry, discount=discount)
     warnings.extend(result.warnings)

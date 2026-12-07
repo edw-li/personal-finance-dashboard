@@ -861,6 +861,43 @@ def assume_resets(rows: list[RowPlan], today: date) -> list[RowPlan]:
     return planned
 
 
+def carry_into_year(
+    year: int,
+    stored_rows: list[StoredPeriod],
+    offerings: list[OfferingInfo],
+    lots: Sequence[RecordedLot],
+    closes: EmployerCloses,
+    latest_quote: Decimal | None,
+    discount: Decimal,
+    today: date,
+) -> Decimal:
+    """The carry into `year` (spec §6): the previous year's last carry_forward_out when it
+    is known, else 0. Earlier years replay on stored facts alone — offerings or the quote
+    for subscription prices; lots, closes or the quote for FMVs; no knobs, no assumed reset
+    — because the carry is history the modeled year continues from, not a what-if. Not
+    known: a derived (illustrative) last row, a recorded purchase with no stored period
+    behind it, a year nothing can price."""
+    data_years = {row.period_end.year for row in stored_rows} | {
+        lot.purchase_date.year for lot in lots
+    }
+    carry = MONEY_ZERO
+    for prior in range(min(data_years, default=year), year):
+        rows, _ = plan_year_rows(
+            prior, stored_rows, offerings, latest_quote, None, lots=lots, today=today
+        )
+        rows, _ = price_row_fmvs(rows, closes, latest_quote, "quote")
+        if not rows or any(
+            row.subscription_price is None or row.purchase_fmv is None for row in rows
+        ):
+            carry = MONEY_ZERO
+            continue
+        last = run_modeler(rows, purchase_fmv=None, carry_forward=carry, discount=discount)
+        final = last.periods[-1]
+        known = not final.period.illustrative and final.carry_forward_out is not None
+        carry = final.carry_forward_out if known else MONEY_ZERO
+    return carry
+
+
 def lot_metrics(lot, current_price: Decimal | None, today: date) -> dict:
     """The `espp_lots` computed columns for one stored row.
 
