@@ -9,11 +9,13 @@ from app.models import (
     Account,
     AccountBalance,
     CategoryBudget,
+    CompEvent,
     MonthlyCashflow,
     MonthlySpending,
     NetWorthSnapshot,
     PaycheckProfile,
     Person,
+    RsuGrant,
     SpendingCategory,
 )
 from app.services import clock
@@ -572,3 +574,35 @@ async def test_a_refused_plan_until_is_the_sections_error_not_a_crash(db):
     )["projection"]
     assert section["error"].startswith("plan_until must be")
     assert section["scenario_entries"] == ["plan_until:2000"]
+
+
+async def test_the_comp_section_carries_the_review_drift_warnings(db):
+    """The assistant reads the Comp card set the page reads (2026-12-06 comp spec §4.4): a
+    review whose linked focal grants hold other than the statement's count rides along as a
+    drift warning, beside the schedule's own warnings. Invented figures."""
+    review = CompEvent(
+        label="FY31 Focal",
+        focal_year=2030,
+        current_base=Decimal("150000.00"),
+        refresh_rsus=Decimal("72.0000"),
+        grant_price=Decimal("100.0000"),
+    )
+    db.add(review)
+    await db.flush()
+    db.add(
+        RsuGrant(
+            kind="refresh",
+            label="FY31 Focal Grant",
+            focal_year=2030,
+            shares=70,
+            grant_price=Decimal("100.0000"),
+            first_vest_date=date(2031, 3, 19),
+            cliff_pct=Decimal("0.0625"),
+            comp_event_id=review.id,
+        )
+    )
+    await db.commit()
+    comp = (await build_context(db, route="/comp", search={}, view={}))["comp"]
+    assert comp["drift_warnings"] == [
+        "FY31 Focal: its focal grants hold 70 shares; the statement lists 72"
+    ]

@@ -503,6 +503,8 @@ async def _comp(db: AsyncSession, search: dict, view: dict) -> dict:
         "tiles": schedule.tiles,
         "vest_days": schedule.vest_days[-24:],
         "warnings": schedule.warnings,
+        # A review whose linked focal grants hold other than its statement says (spec §4.4).
+        "drift_warnings": schedule.drift_warnings,
     }
 
 
