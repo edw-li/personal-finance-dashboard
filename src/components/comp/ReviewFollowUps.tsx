@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { describeError, errorDetail } from '../../api/client'
 import { fetchFollowUps } from '../../api/comp'
@@ -6,6 +6,8 @@ import { updatePeriodLogged } from '../../api/espp'
 import { undoBatch } from '../../api/lifecycle'
 import { createProfileLogged, updateProfileLogged } from '../../api/paycheck'
 import BusyButton from '../feedback/BusyButton'
+import { caretLost } from '../feedback/focusable'
+import { useLatest } from '../reorder/useLatest'
 import { FeedBanner } from '../shell/Feed'
 import { useToast } from '../ToastProvider'
 import type { EsppFollowUpOut, PaycheckFollowUpOut, ReviewFollowUpsOut } from '../../types/api'
@@ -16,6 +18,33 @@ import Verdict from './Verdict'
  *  nothing until its own answer lands, never the last review's steps under the new name. */
 type Loaded = { eventId: number; data: ReviewFollowUpsOut } | { eventId: number; error: string }
 
+/** Where the caret goes once a fresh read of `eventId`'s strip is on screen: the first chip of
+ *  `prefer` still there, else any chip left, else the done line's Paycheck link, else the strip's
+ *  heading. Only while the caret is still where the user left it (`anchor`: the chip pressed, or
+ *  the toast's Undo) or fell to <body> with an element that left — one put elsewhere stays
+ *  (useDeleteWithUndo's rule). */
+interface FocusIntent {
+  eventId: number
+  prefer: string[]
+  anchor: Element | null
+}
+
+/** The chips the strip draws, in their order: the paycheck step while it is still to do, then
+ *  one per ESPP window. The keys are the chips' `data-follow-up` names. */
+function chipKeys(data: ReviewFollowUpsOut): string[] {
+  return [
+    ...(data.paycheck !== null && !data.paycheck.exists ? ['paycheck'] : []),
+    ...data.espp_periods.map((period) => `espp-${period.period_id}`),
+  ]
+}
+
+/** After `key`'s write: the chips that came after it first, then the ones before it (nearest
+ *  first), then `key` itself should the server still offer it. */
+function afterWrite(before: string[], key: string): string[] {
+  const at = before.indexOf(key)
+  return at < 0 ? [key] : [...before.slice(at + 1), ...before.slice(0, at).reverse(), key]
+}
+
 /**
  * What a saved review implies elsewhere (2026-12-06 spec §5.4, §8.1): a paycheck profile at the
  * new salary from its effective date — added, or, when a profile already holds that day, moved to
@@ -23,65 +52,113 @@ type Loaded = { eventId: number; data: ReviewFollowUpsOut } | { eventId: number;
  * year whose inputs it moves. The server drafts every write; a chip only
  * sends it, through that page's own logged write, so the toast's Undo is that page's Undo too.
  * Tax inputs stay manual — that one is a link, never a write.
+ *
+ * After a write the strip reads again (the server re-derives what is left), and the chip stays
+ * busy until that answer is on screen; the caret then moves on to the next step left. An Undo
+ * reads again too, and hands the caret to the chip it brought back.
  */
 export default function ReviewFollowUps({ eventId, label }: { eventId: number; label: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
-  // Bumped after a write or its Undo: the server re-derives what is left to do.
-  const [revision, setRevision] = useState(0)
   // One write at a time across the strip; the others stand quiet while it runs.
   const [busy, setBusy] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ eventId: number; message: string } | null>(null)
   const toast = useToast()
   const titleId = useId()
+  const sectionRef = useRef<HTMLElement>(null)
+  const doneLinkRef = useRef<HTMLAnchorElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focusNext = useRef<FocusIntent | null>(null)
+  // The newest read; an older one that answers late (a write's, an Undo's, the last review's —
+  // every new review's first read is newer) is dropped rather than painted over it.
+  const ticket = useRef(0)
+  // The review the strip follows NOW — an Undo pressed after the strip moved to another review
+  // must read that one, not the review it was offered for.
+  const latest = useLatest({ eventId })
+
+  /** Read review `id`'s strip, and paint the answer if no newer read began meanwhile. */
+  const load = useCallback((id: number) => {
+    const mine = ++ticket.current
+    const land = (next: Loaded) => {
+      if (ticket.current === mine) setLoaded(next)
+    }
+    return fetchFollowUps(id).then(
+      (data) => land({ eventId: id, data }),
+      (err: unknown) => land({ eventId: id, error: describeError(err, 'the next steps') }),
+    )
+  }, [])
 
   useEffect(() => {
-    let alive = true
-    fetchFollowUps(eventId).then(
-      (data) => {
-        if (alive) setLoaded({ eventId, data })
-      },
-      (err: unknown) => {
-        if (alive) setLoaded({ eventId, error: describeError(err, 'the next steps') })
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [eventId, revision])
+    // A new review's strip owes no caret hand-off to the last one's write.
+    focusNext.current = null
+    void load(eventId)
+  }, [eventId, load])
 
-  const refresh = () => setRevision((n) => n + 1)
+  // The hand-off, once the read it waited for is in the DOM (FocusIntent).
+  useLayoutEffect(() => {
+    const intent = focusNext.current
+    if (intent === null || loaded?.eventId !== intent.eventId) return
+    focusNext.current = null
+    if (document.activeElement !== intent.anchor && !caretLost()) return
+    const section = sectionRef.current
+    if (section === null) return
+    const chip =
+      intent.prefer
+        .map((key) => section.querySelector<HTMLElement>(`[data-follow-up="${key}"]`))
+        .find((element) => element !== null) ?? section.querySelector<HTMLElement>('[data-follow-up]')
+    ;(chip ?? doneLinkRef.current ?? headingRef.current)?.focus()
+  }, [loaded])
+
+  /** Read again, then hand the caret on (FocusIntent) — if it is still on `anchor`, where it
+   *  stood when the user pressed, or lost. */
+  const reload = (prefer: string[], anchor: Element | null) => {
+    const id = latest.current.eventId
+    focusNext.current = { eventId: id, prefer, anchor }
+    return load(id)
+  }
+
+  const current = loaded?.eventId === eventId ? loaded : null
 
   /** A chip's write: quiet siblings while it runs, the server's sentence beside the chips when
-   *  it is refused, and a fresh read of what is left when it lands. */
+   *  it is refused, and a fresh read of what is left when it lands. The chip stays busy until
+   *  that read is on screen: released any sooner, a second press would send the same write again
+   *  (a second Add is the paycheck router's 409). */
   const run = (key: string, write: () => Promise<{ batchId: string | null }>, done: (batchId: string | null) => void) => {
     if (busy !== null) return
+    const before = current !== null && 'data' in current ? chipKeys(current.data) : []
+    const anchor = document.activeElement
     setBusy(key)
     setFailure(null)
     void write()
       .then(({ batchId }) => {
         done(batchId)
-        refresh()
+        return reload(afterWrite(before, key), anchor)
       })
       .catch((err: unknown) => setFailure({ eventId, message: errorDetail(err) }))
       .finally(() => setBusy(null))
   }
 
+  /** The toast's Undo: the logged batch undone, the strip read again with the chip it restores
+   *  under the caret, and only then the words. */
+  const undoAction = (batchId: string | null, key: string, undone: string) =>
+    batchId === null
+      ? undefined
+      : {
+          action: {
+            label: 'Undo',
+            onAction: () => {
+              const anchor = document.activeElement
+              return undoBatch(batchId)
+                .then(() => reload([key], anchor))
+                .then(() => toast.success(undone))
+            },
+          },
+        }
+
   const addProfile = (paycheck: PaycheckFollowUpOut) =>
     run('paycheck', () => createProfileLogged(paycheck.body), (batchId) =>
       toast.success(
         'Paycheck profile added — review its withholding on Paycheck',
-        batchId === null
-          ? undefined
-          : {
-              action: {
-                label: 'Undo',
-                onAction: () =>
-                  undoBatch(batchId).then(() => {
-                    refresh()
-                    toast.success(`Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is gone`)
-                  }),
-              },
-            },
+        undoAction(batchId, 'paycheck', `Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is gone`),
       ),
     )
 
@@ -92,48 +169,29 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
     run('paycheck', () => updateProfileLogged(profileId, { annual_salary: paycheck.body.annual_salary }), (batchId) =>
       toast.success(
         `Updated the ${formatDate(paycheck.effective_date)} paycheck profile to ${formatCurrencyWhole(paycheck.annual_salary)} — review its withholding on Paycheck`,
-        batchId === null
-          ? undefined
-          : {
-              action: {
-                label: 'Undo',
-                onAction: () =>
-                  undoBatch(batchId).then(() => {
-                    refresh()
-                    toast.success(
-                      `Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is back to ${
-                        paycheck.existing_salary === null ? 'its earlier salary' : formatCurrencyWhole(paycheck.existing_salary)
-                      }`,
-                    )
-                  }),
-              },
-            },
+        undoAction(
+          batchId,
+          'paycheck',
+          `Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is back to ${
+            paycheck.existing_salary === null ? 'its earlier salary' : formatCurrencyWhole(paycheck.existing_salary)
+          }`,
+        ),
       ),
     )
 
-  const updateEligiblePay = (period: EsppFollowUpOut) =>
+  const updateEligiblePay = (period: EsppFollowUpOut) => {
+    const key = `espp-${period.period_id}`
     run(
-      `espp-${period.period_id}`,
+      key,
       () => updatePeriodLogged(period.period_id, { semi_annual_base: period.suggested_base }),
       (batchId) =>
         toast.success(
           `Updated ${period.label} eligible pay to ${formatCurrency(period.suggested_base)}`,
-          batchId === null
-            ? undefined
-            : {
-                action: {
-                  label: 'Undo',
-                  onAction: () =>
-                    undoBatch(batchId).then(() => {
-                      refresh()
-                      toast.success(`Undone — ${period.label} eligible pay is back to ${formatCurrency(period.current_base)}`)
-                    }),
-                },
-              },
+          undoAction(batchId, key, `Undone — ${period.label} eligible pay is back to ${formatCurrency(period.current_base)}`),
         ),
     )
+  }
 
-  const current = loaded?.eventId === eventId ? loaded : null
   // Nothing while the first answer is on its way: a strip that appears with its chips is calmer
   // than a skeleton for a row of buttons.
   if (current === null) return null
@@ -154,8 +212,9 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
 
   const quiet = (key: string) => busy !== null && busy !== key
   return (
-    <section className="comp-followups" aria-labelledby={titleId}>
-      <h3 id={titleId} className="comp-detail-title">
+    <section ref={sectionRef} className="comp-followups" aria-labelledby={titleId}>
+      {/* Focusable by script only: the caret's last stop when a write leaves nothing to press. */}
+      <h3 ref={headingRef} id={titleId} className="comp-detail-title" tabIndex={-1}>
         Next steps for {label}
       </h3>
       {(paycheck !== null || periods.length > 0) && (
@@ -169,12 +228,15 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
                   <Verdict ok />
                   {`Paycheck profile in place — ${profileFact}`}
                 </span>{' '}
-                <Link to="/paycheck">Review its withholding on Paycheck</Link>
+                <Link ref={doneLinkRef} to="/paycheck">
+                  Review its withholding on Paycheck
+                </Link>
               </p>
             ) : sameDay !== null ? (
               <BusyButton
                 type="button"
                 className="button"
+                data-follow-up="paycheck"
                 busy={busy === 'paycheck'}
                 inert={quiet('paycheck')}
                 onClick={() => updateSalary(paycheck, sameDay)}
@@ -185,6 +247,7 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
               <BusyButton
                 type="button"
                 className="button"
+                data-follow-up="paycheck"
                 busy={busy === 'paycheck'}
                 inert={quiet('paycheck')}
                 onClick={() => addProfile(paycheck)}
@@ -199,6 +262,7 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
                 key={key}
                 type="button"
                 className="button"
+                data-follow-up={key}
                 busy={busy === key}
                 inert={quiet(key)}
                 onClick={() => updateEligiblePay(period)}

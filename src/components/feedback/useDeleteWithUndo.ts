@@ -3,7 +3,7 @@ import { errorDetail } from '../../api/client'
 import { undoBatch } from '../../api/lifecycle'
 import { nextFrame } from '../reorder/reorderDom'
 import { useToast } from '../ToastProvider'
-import { FOCUSABLE, focusablesIn } from './focusable'
+import { FOCUSABLE, caretLost, focusablesIn } from './focusable'
 import { flashElement, revealRow } from './reveal'
 import './feedback.css'
 
@@ -46,12 +46,6 @@ function focusIn(root: Element | null, asked: number): void {
   const controls = focusablesIn(root)
   const target = controls[asked] ?? controls[0]
   target?.focus()
-}
-
-/** The caret fell out of the page: onto <body>, or out with the element that held it. */
-function caretLost(): boolean {
-  const active = document.activeElement
-  return active === null || active === document.body || !active.isConnected
 }
 
 /** A reload the caller runs after a write. Its failure is the caller's to show (its load path's

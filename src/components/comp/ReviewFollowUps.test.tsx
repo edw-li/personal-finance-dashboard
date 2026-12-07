@@ -172,6 +172,106 @@ describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
     expect(undoBatch).toHaveBeenCalledWith('espp-batch')
   })
 
+  it('holds the chip busy until the strip has read what is left: a second press sends nothing', async () => {
+    vi.mocked(createProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'pay-batch' })
+    renderStrip()
+    const add = await screen.findByRole('button', { name: /^Add paycheck profile/ })
+    let answer!: (value: ReviewFollowUpsOut) => void
+    vi.mocked(fetchFollowUps).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    fireEvent.click(add)
+    // The write has landed — its toast is up — but the read of what is left has not.
+    await waitFor(() => expect(polite()).toContain('Paycheck profile added'))
+    expect(add.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(add)
+    expect(createProfileLogged).toHaveBeenCalledTimes(1)
+
+    await act(async () => answer({ ...FOLLOW_UPS, paycheck: { ...PAYCHECK, exists: true } }))
+    expect(screen.queryByRole('button', { name: /^Add paycheck profile/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Update ESPP eligible pay/ }).getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('hands the caret on after a write: the next step left, else the Paycheck link, else the heading', async () => {
+    // A second ESPP window (invented), so the strip reads: paycheck, 2030 H2, 2031 H1.
+    const LATER: EsppFollowUpOut = { ...ESPP, period_id: 8, label: '2031 H1', start_date: '2031-03-01', end_date: '2031-08-31' }
+    const DONE = { ...PAYCHECK, exists: true }
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, espp_periods: [ESPP, LATER] })
+    vi.mocked(createProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'pay-batch' })
+    vi.mocked(updatePeriodLogged).mockResolvedValue({ data: {} as never, batchId: 'espp-batch' })
+    // A keyboard press: the caret is on the chip when it is activated.
+    const press = async (name: RegExp) => {
+      const chip = await screen.findByRole('button', { name })
+      chip.focus()
+      fireEvent.click(chip)
+    }
+    const focused = () => document.activeElement?.textContent ?? ''
+    renderStrip()
+
+    // The paycheck step done: the next chip still to do.
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: DONE, espp_periods: [ESPP, LATER] })
+    await press(/^Add paycheck profile/)
+    await waitFor(() => expect(focused()).toBe('Update ESPP eligible pay · 2030 H2: $55,000.00 → $58,750.00'))
+
+    // The last chip done: none after it, so the nearest one before it.
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: DONE, espp_periods: [ESPP] })
+    await press(/2031 H1/)
+    await waitFor(() => expect(focused()).toBe('Update ESPP eligible pay · 2030 H2: $55,000.00 → $58,750.00'))
+
+    // No chip left: the done line's link, the step that follows a new profile.
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: DONE, espp_periods: [] })
+    await press(/2030 H2/)
+    const paycheckLink = await screen.findByRole('link', { name: 'Review its withholding on Paycheck' })
+    await waitFor(() => expect(document.activeElement).toBe(paycheckLink))
+    cleanup()
+
+    // Nothing left to press at all: the strip's own heading, never <body>.
+    vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [ESPP], tax_year: 2030 })
+    renderStrip()
+    vi.mocked(fetchFollowUps).mockResolvedValue({ paycheck: null, espp_periods: [], tax_year: 2030 })
+    await press(/^Update ESPP eligible pay/)
+    const heading = await screen.findByRole('heading', { name: 'Next steps for FY32 Accelerated Focal' })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    expect(heading.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('hands the caret to the chip an Undo brings back', async () => {
+    vi.mocked(updatePeriodLogged).mockResolvedValue({ data: {} as never, batchId: 'espp-batch' })
+    renderStrip()
+    const chip = await screen.findByRole('button', { name: /^Update ESPP eligible pay/ })
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, espp_periods: [] })
+    chip.focus()
+    fireEvent.click(chip)
+    // The window done, the caret moved back to the step still left: the paycheck chip.
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Add paycheck profile/))
+
+    vi.mocked(undoBatch).mockResolvedValue({} as never)
+    vi.mocked(fetchFollowUps).mockResolvedValue(FOLLOW_UPS)
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    undo.focus()
+    fireEvent.click(undo)
+    await waitFor(() => expect(polite()).toContain('Undone — 2030 H2 eligible pay is back to $55,000.00'))
+    expect(document.activeElement?.textContent).toBe('Update ESPP eligible pay · 2030 H2: $55,000.00 → $58,750.00')
+  })
+
+  it('leaves a caret the user moved elsewhere while the write ran', async () => {
+    vi.mocked(createProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'pay-batch' })
+    const { container } = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <input aria-label="Elsewhere" />
+          <ReviewFollowUps eventId={4} label="FY32 Accelerated Focal" />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    const add = await screen.findByRole('button', { name: /^Add paycheck profile/ })
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: { ...PAYCHECK, exists: true } })
+    add.focus()
+    fireEvent.click(add)
+    const elsewhere = within(container).getByRole('textbox', { name: 'Elsewhere' })
+    elsewhere.focus()
+    await within(strip()).findByText('Paycheck profile in place — Sam: $125,000 from Dec 1, 2030')
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
   it('says a refused write in the server’s own sentence, beside the chips', async () => {
     vi.mocked(createProfileLogged).mockRejectedValue(new ApiError('A profile for Sam on 2030-12-01 already exists', 409))
     renderStrip()

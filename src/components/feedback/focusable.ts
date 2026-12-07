@@ -12,3 +12,9 @@ export const FOCUSABLE =
 export function focusablesIn(root: ParentNode): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.closest('[hidden]') === null)
 }
+
+/** The caret fell out of the page: onto <body>, or out with the element that held it. */
+export function caretLost(): boolean {
+  const active = document.activeElement
+  return active === null || active === document.body || !active.isConnected
+}
