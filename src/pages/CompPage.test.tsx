@@ -290,7 +290,7 @@ const SCHEDULE: VestingScheduleOut = {
 
 // The vesting card's hint and the Vested-this-year tile's, as the tests read them back.
 const SCHEDULE_HINT =
-  "Every vest from your grants — quarterly on the 3rd Wednesday (2nd in December). Past vests at the prior trading day's close (the taxable value), future vests at the latest ACME quote (hatched, marked est.); the dashed rule is today."
+  "Every vest from your grants — the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December. Past vests at the prior trading day's close (the taxable value), future vests at the latest ACME quote (hatched, marked est.); the dashed rule is today."
 const VESTED_THIS_YEAR_HINT =
   "This year's vests, each valued at the prior trading day's close — the taxable value. The priced subset only."
 
@@ -762,7 +762,7 @@ describe('CompPage — vesting schedule', () => {
   it('keeps the vest-date exceptions under the grants, in Manage', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     const none = await screen.findByText(
-      'None — every vest follows the company grid (3rd Wednesday; 2nd in December).',
+      'None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December.',
     )
     expectInDocumentOrder(screen.getByText('RSU grants'), none)
     expect(vi.mocked(fetchVestExceptions)).toHaveBeenCalledTimes(1)

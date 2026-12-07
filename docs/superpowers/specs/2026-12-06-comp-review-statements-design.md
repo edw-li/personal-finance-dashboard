@@ -597,7 +597,7 @@ The fields follow the statement's reading order, so it copies top to bottom:
 
 - A small table (Scheduled · Actual · Note) and an add form: Scheduled date, Actual date, Note.
 - Delete acts at once, with Undo.
-- Empty state: "None — every vest follows the company grid (3rd Wednesday; 2nd in December)."
+- Empty state: "None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December."
 
 ### 8.5 Vesting view and Summary chart
 

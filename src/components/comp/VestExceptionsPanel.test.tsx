@@ -70,7 +70,9 @@ describe('VestExceptionsPanel', () => {
     renderPanel()
 
     expect(
-      await screen.findByText('None — every vest follows the company grid (3rd Wednesday; 2nd in December).'),
+      await screen.findByText(
+        'None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December.',
+      ),
     ).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
   })
@@ -122,7 +124,10 @@ describe('VestExceptionsPanel', () => {
 
   it('shows a refusal in the server’s own sentence and keeps what was typed', async () => {
     vi.mocked(createVestException).mockRejectedValue(
-      new ApiError('Scheduled date must be a company vest date — the 3rd Wednesday, or the 2nd in December', 422),
+      new ApiError(
+        'Scheduled date must be a company vest date — the 3rd Wednesday of March, June or September, or the 2nd Wednesday of December',
+        422,
+      ),
     )
     renderPanel()
     await screen.findByText('moved for a holiday')
@@ -132,7 +137,9 @@ describe('VestExceptionsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
 
     expect(
-      await screen.findByText('Scheduled date must be a company vest date — the 3rd Wednesday, or the 2nd in December'),
+      await screen.findByText(
+        'Scheduled date must be a company vest date — the 3rd Wednesday of March, June or September, or the 2nd Wednesday of December',
+      ),
     ).toBeTruthy()
     expect(field('Scheduled date').value).toBe('2031-06-17')
     expect(onChanged).not.toHaveBeenCalled()

@@ -227,7 +227,7 @@ export const INCOME_CARDS: GuideCard[] = [
         ],
         to: '/comp?section=vesting',
         watch: [
-          'Dates are the 3rd Wednesday of the month (2nd in December); past vests are valued at the prior trading day’s close.',
+          'Dates are the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December; past vests are valued at the prior trading day’s close.',
           'A day a vest-date exception moved says which grid day it moved from.',
         ],
         keywords: ['vesting', 'schedule', 'next vest', 'unvested', 'vest value', 'fmv'],
@@ -254,7 +254,7 @@ export const INCOME_CARDS: GuideCard[] = [
         ],
         to: '/comp?section=manage',
         watch: [
-          'The scheduled date must be a company vest day — the 3rd Wednesday, or the 2nd in December — and the actual date within 45 days of it.',
+          'The scheduled date must be a company vest day — the 3rd Wednesday of March, June or September, or the 2nd Wednesday of December — and the actual date within 45 days of it.',
           'Broker dates more than about two years out are placeholders, not real dates — they need no exception.',
         ],
         keywords: ['vest date', 'exception', 'moved vest', 'holiday', 'broker date'],

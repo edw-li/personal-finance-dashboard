@@ -145,7 +145,7 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
     <section className="card">
       <h2 className="eyebrow">
         Vest-date exceptions
-        <InfoHint text="Company vest days are the 3rd Wednesday of the month — the 2nd in December. If your broker shows a different real date for one, record it here; every grant's vest that day moves with it." />
+        <InfoHint text="Company vest days are the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December. If your broker shows a different real date for one, record it here; every grant's vest that day moves with it." />
       </h2>
       <FeedBanner error={loadError} retry={() => void load()} retryLabel="Retry loading the vest-date exceptions" />
       {list === null ? (
@@ -155,7 +155,10 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
           </p>
         )
       ) : list.length === 0 ? (
-        <p className="empty-note">None — every vest follows the company grid (3rd Wednesday; 2nd in December).</p>
+        <p className="empty-note">
+          None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd
+          Wednesday of December.
+        </p>
       ) : (
         <div className="comp-scroll">
           <table className="data-table">

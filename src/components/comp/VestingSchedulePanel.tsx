@@ -239,7 +239,7 @@ export default function VestingSchedulePanel({
       title="Vesting schedule"
       // The company's grid (spec §2.1) and the employer's taxable value (§2.5), in one sentence.
       // The estimate's mark is named the way the footnote names it: a fade under Chart patterns.
-      hint={`Every vest from your grants — quarterly on the 3rd Wednesday (2nd in December). Past vests at the prior trading day's close (the taxable value), future vests at ${quoteSource} (${patterns ? 'faded' : 'hatched'}, marked est.); the dashed rule is today.`}
+      hint={`Every vest from your grants — the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December. Past vests at the prior trading day's close (the taxable value), future vests at ${quoteSource} (${patterns ? 'faded' : 'hatched'}, marked est.); the dashed rule is today.`}
       ariaLabel="Stacked bar chart of vest value per vest date by grant, future dates at today’s quote"
       option={schedule.grants.length === 0 ? null : calendar}
       empty={

@@ -1156,7 +1156,8 @@ async def delete_grant(
 
 EXCEPTION_WINDOW_DAYS = 45
 NOT_A_GRID_DATE = (
-    "Scheduled date must be a company vest date — the 3rd Wednesday, or the 2nd in December"
+    "Scheduled date must be a company vest date — the 3rd Wednesday of March, June or "
+    "September, or the 2nd Wednesday of December"
 )
 
 
