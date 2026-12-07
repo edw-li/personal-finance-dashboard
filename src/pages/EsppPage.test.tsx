@@ -19,9 +19,13 @@ import {
   ACME_AUG_LOT,
   ACME_BARS,
   ACME_LOTS,
+  ACME_MODELER_2031,
   ACME_MODELER_2032,
   ACME_OFFERING,
   ACME_RESET_WARNING,
+  ACME_ROW_AUG_2031,
+  ACME_ROW_AUG_2032,
+  ACME_ROW_FEB_2031,
   HOLIDAY_OFFERING,
 } from '../testing/esppPolicyFixtures'
 
@@ -1987,5 +1991,127 @@ describe('EsppPage — the price reset watch (2026-12-06 spec §5)', () => {
     const line = await screen.findByText(ACME_RESET_WARNING)
     expect(line.className).toBe('drill-hint espp-warning')
     expect(screen.getAllByText(/is below your \$104\.50 subscription price/)).toHaveLength(1)
+  })
+})
+
+describe('EsppPage — the purchase model per purchase (2026-12-06 spec §6, §11)', () => {
+  it('shows recorded purchases as they happened, with the gaps said out loud', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2031)
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2030–Feb 2031 semi-annual base')
+    const feb = rowFor('Sep 2030–Feb 2031')
+    const aug = rowFor('Mar–Aug 2031')
+    // Contribution, available, cost, refund and carry out are unknown for the February purchase.
+    expect(within(feb).getAllByText('—')).toHaveLength(5)
+    // ONE provenance badge: "recorded" wins over "derived" on the unstored February row.
+    expect(within(feb).getByText('recorded')).toBeTruthy()
+    expect(within(feb).queryByText('derived')).toBeNull()
+    expect(within(aug).getByText('recorded')).toBeTruthy()
+    // The FMV column: the row's own FMV, verbatim at 5dp, and where it came from.
+    expect(feb.textContent).toContain('96.80000')
+    expect(within(feb).getByText('recorded lot')).toBeTruthy()
+    expect(aug.textContent).toContain('95.20000')
+    // A recorded purchase's price is the lot's stored 5dp; the Price column prints it as money.
+    expect(feb.textContent).toContain('$82.28')
+    expect(feb.textContent).not.toContain('82.28000')
+    // A row is labelled by its period. A stored period keeps its calendar end, even when the
+    // purchase it took was days earlier — no field carries the purchase date itself.
+    expect(within(feb).getByText('Sep 1, 2030 – Feb 28, 2031')).toBeTruthy()
+    expect(within(aug).getByText('Mar 1, 2031 – Aug 31, 2031')).toBeTruthy()
+    const card = modelerCard()
+    expect(card.textContent).toContain(
+      "— marks a recorded purchase whose contributions were never stored: its shares, price and 25k value come from the lot. Type the period's base and rate, then save, to fill in the rest.",
+    )
+    expect(card.textContent).toContain(
+      'Out of pocket and Refunded count only the periods whose contributions are known.',
+    )
+    // A lot-only year: the payload's summaries say "mixed" and quoted_at is null — the line names
+    // the rows' own source and dates nothing.
+    expect(within(card).getByText('subscription from your offerings · FMV from recorded purchases')).toBeTruthy()
+    expect(card.textContent).not.toMatch(/Invalid Date|as of null|as of —|NaN/)
+  })
+
+  it('names each FMV source in row order when the purchases mix them', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2031,
+      periods: [ACME_ROW_FEB_2031, { ...ACME_ROW_AUG_2031, purchase_fmv: '95.60000', fmv_source: 'close' }],
+    })
+    renderPage('/espp?section=purchase')
+    expect(
+      await screen.findByText(
+        'subscription from your offerings · FMV from recorded purchases, then purchase-day closes',
+      ),
+    ).toBeTruthy()
+    expect(within(rowFor('Mar–Aug 2031')).getByText('purchase-day close')).toBeTruthy()
+  })
+
+  it('says a recorded purchase no offering covers is priced from its lot, never "latest quote"', async () => {
+    // The server may name such a row's source "offering" while sending no offering_start.
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2031,
+      periods: [{ ...ACME_ROW_FEB_2031, offering_start: null }, ACME_ROW_AUG_2031],
+    })
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2030–Feb 2031 semi-annual base')
+    const subscription = within(rowFor('Sep 2030–Feb 2031')).getAllByRole('cell')[1]
+    expect(subscription.textContent).toBe('104.50000recorded lot')
+    expect(modelerCard().textContent).not.toMatch(/Invalid Date|NaN/)
+  })
+
+  it('dates the quote for purchases still ahead, and marks the slot-filler illustrative', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    expect(
+      await screen.findByText('subscription from your offerings · FMV from the latest quote (as of Nov 14, 2031)'),
+    ).toBeTruthy()
+    expect(within(rowFor('Sep 2031–Feb 2032')).getByText('latest quote')).toBeTruthy()
+    // The server marks EVERY derived row illustrative, a slot-filler beside a stored period too.
+    expect(within(rowFor('Mar–Aug 2032')).getByText('illustrative')).toBeTruthy()
+    expect(within(rowFor('Sep 2031–Feb 2032')).queryByText('illustrative')).toBeNull()
+  })
+
+  it('keeps "derived" for a slot-filler from before the batch', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2032,
+      periods: [ACME_MODELER_2032.periods[0], { ...ACME_ROW_AUG_2032, illustrative: undefined }],
+    })
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Mar–Aug 2032 semi-annual base')
+    expect(within(rowFor('Mar–Aug 2032')).getByText('derived')).toBeTruthy()
+  })
+
+  it('marks an empty year illustrative and says what it repeats', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue({
+      ...ACME_MODELER_2032,
+      periods: ACME_MODELER_2032.periods.map((row) => ({ ...row, id: null, stored: false, illustrative: true })),
+    })
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    expect(within(rowFor('Sep 2031–Feb 2032')).getByText('illustrative')).toBeTruthy()
+    expect(within(rowFor('Sep 2031–Feb 2032')).queryByText('derived')).toBeNull()
+    expect(modelerCard().textContent).toContain(
+      'Illustrative rows: nothing is stored or recorded for these purchases yet, so they repeat your latest stored period.',
+    )
+  })
+
+  it('explains Additional, the per-purchase FMV, the carry default and the pricing rule', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    const card = modelerCard()
+    fireEvent.click(within(card).getByRole('button', { name: /^About Eligible variable cash in/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'Eligible variable cash in this period — overtime, commissions, performance bonuses. Not a signing bonus or stock income.',
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(within(card).getByLabelText('Carry-forward').getAttribute('placeholder')).toBe("last year's carry")
+    // Unchanged on purpose: the knob moves only the purchases still ahead, and for those blank IS
+    // the latest quote.
+    expect(within(card).getByLabelText('Purchase FMV').getAttribute('placeholder')).toBe('latest quote')
+    expect(card.textContent).toContain('a typed FMV only the purchases still ahead')
+    fireEvent.click(within(card).getByRole('button', { name: /^About What each period buys/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'priced at the subscription price of the offering covering its purchase date and a 15% discount on the lower of it and the FMV',
+    )
   })
 })

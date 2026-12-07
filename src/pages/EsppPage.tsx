@@ -56,6 +56,7 @@ import type {
   EsppModelerPeriod,
   EsppOfferingCreate,
   EsppOfferingOut,
+  EsppFmvSource,
   EsppPeriodCreate,
   EsppResetSuggestion,
   PricePoint,
@@ -1097,6 +1098,29 @@ function rowKey(row: EsppModelerPeriod): string {
   return row.id !== null ? `p${row.id}` : `d${row.label}`
 }
 
+// Where each purchase's FMV came from (2026-12-06 spec §6): the FMV column's sub-line…
+const FMV_ROW_WORDS: Record<EsppFmvSource, string> = {
+  lot: 'recorded lot',
+  close: 'purchase-day close',
+  override: 'your FMV',
+  quote: 'latest quote',
+}
+// …and the provenance line's clauses ("quote" is dated there, so it is spelled at the call).
+const FMV_LINE_WORDS: Record<Exclude<EsppFmvSource, 'quote'>, string> = {
+  lot: 'recorded purchases',
+  close: 'purchase-day closes',
+  override: 'your FMV',
+}
+
+// ONE provenance badge per row (2026-12-06 spec §6). A recorded purchase is the strongest claim,
+// an illustrative repeat the weakest; "derived" stays for a slot-filler from a payload that
+// predates the flags. A pre-batch row carries neither flag and keeps today's badge.
+function provenanceBadge(row: EsppModelerPeriod): string | null {
+  if (row.recorded === true) return 'recorded'
+  if (row.illustrative === true) return 'illustrative'
+  return row.stored ? null : 'derived'
+}
+
 // What the blank knobs resolved to — the provenance line under the form. Blank is the
 // smart default here, so the user needs telling which default answered.
 function sourceLine(data: EsppModelerOut): string {
@@ -1108,10 +1132,21 @@ function sourceLine(data: EsppModelerOut): string {
         : data.subscription_source === 'mixed'
           ? 'subscription mixed — offerings where they cover, latest quote elsewhere'
           : `subscription from the latest ${data.espp_ticker ?? 'ESPP ticker'} quote`
+  // Per purchase since 2026-12-06 spec §6: each row's source, in row order. A pre-batch payload
+  // carries no row sources and keeps the year-level wording. The quote is dated only when one
+  // priced something: a lot-only year answers quoted_at null and names no quote at all.
+  const asOf = data.quoted_at ? ` (as of ${formatDate(data.quoted_at)})` : ''
+  const sources = [
+    ...new Set(data.periods.flatMap((row) => (row.fmv_source === undefined ? [] : [row.fmv_source]))),
+  ]
   const fmv =
-    data.fmv_source === 'override'
-      ? 'custom FMV'
-      : `FMV from the latest quote${data.quoted_at ? ` (as of ${formatDate(data.quoted_at)})` : ''}`
+    sources.length > 0
+      ? `FMV from ${sources
+          .map((source) => (source === 'quote' ? `the latest quote${asOf}` : FMV_LINE_WORDS[source]))
+          .join(', then ')}`
+      : data.fmv_source === 'override'
+        ? 'custom FMV'
+        : `FMV from the latest quote${asOf}`
   return `${sub} · ${fmv}`
 }
 
@@ -1338,7 +1373,7 @@ function ModelerCard({
       <h2 className="eyebrow">
         Purchase model{data === null ? '' : ` — ${data.year}`}
         <InfoHint
-          text={`What each period buys: your entered base and contribution % chained against the $25k IRS limit, priced at each period's offering subscription price and ${discountWords} on the lower of it and the FMV.`}
+          text={`What each period buys: your entered base and contribution % chained against the $25k IRS limit, priced at the subscription price of the offering covering its purchase date and ${discountWords} on the lower of it and the FMV.`}
         />
       </h2>
       {data !== null && data.available_years.length > 1 && (
@@ -1346,10 +1381,11 @@ function ModelerCard({
           options={data.available_years.map(value => ({ value: String(value), label: value }))} />
       )}
       <p className="drill-hint">
-        Leave the knobs blank and the model uses your offerings for each period&apos;s
-        subscription price and the latest quote for the FMV — type a value to override the
-        whole year. Base, additional and contribution % are saved per period. Hover or focus a
-        meter bar below for each period&apos;s figures.
+        Leave the knobs blank and the model prices each purchase from the offering covering its
+        purchase date, and takes its FMV from the recorded lot, the purchase-day close or — for
+        purchases still ahead — the latest quote. A typed subscription price overrides the whole
+        year; a typed FMV only the purchases still ahead. Base, additional and contribution % are
+        saved per period. Hover or focus a meter bar below for each period&apos;s figures.
       </p>
       <form
         className="espp-form espp-knobs"
@@ -1383,7 +1419,7 @@ function ModelerCard({
         </label>
         <label>
           Carry-forward
-          <AmountInput value={knobs.carry} onValueChange={setKnob('carry')} placeholder="0" />
+          <AmountInput value={knobs.carry} onValueChange={setKnob('carry')} placeholder="last year's carry" />
         </label>
         <div className="espp-form-actions">
           <BusyButton ref={saveButton}
@@ -1437,14 +1473,23 @@ function ModelerCard({
               hint="Cash the cap sent back — nothing carries when a purchase is capped."
             />
           </div>
+          {data.totals.contributions_complete === false && (
+            <p className="drill-hint">
+              Out of pocket and Refunded count only the periods whose contributions are known.
+            </p>
+          )}
           <div className="espp-scroll" ref={scrollRef}>
             <table className="data-table">
               <thead>
                 <tr>
                   <th className="col-identity">Period</th>
                   <th className="num">Subscription</th>
+                  <th className="num">FMV</th>
                   <th className="num">Base</th>
-                  <th className="num">Additional</th>
+                  <th className="num">
+                    Additional
+                    <InfoHint text="Eligible variable cash in this period — overtime, commissions, performance bonuses. Not a signing bonus or stock income." />
+                  </th>
                   <th className="num">Contrib %</th>
                   <th className="num">Contribution</th>
                   <th className="num">Available</th>
@@ -1462,7 +1507,7 @@ function ModelerCard({
                   <tr key={rowKey(row)} data-period-id={row.id ?? undefined} data-period-label={row.label}>
                     <td className="col-identity">
                       {row.label}
-                      {!row.stored && <span className="badge">derived</span>}
+                      {provenanceBadge(row) !== null && <span className="badge">{provenanceBadge(row)}</span>}
                       {row.over_limit && <span className="badge">Over limit</span>}
                       <span className="drill-hint espp-period-dates">
                         {`${formatDate(row.period_start)} – ${formatDate(row.period_end)}`}
@@ -1472,12 +1517,26 @@ function ModelerCard({
                       {/* 5dp column — verbatim. Provenance under it. */}
                       {row.subscription_price}
                       <span className="drill-hint espp-period-dates">
+                        {/* A recorded purchase keeps the lot's own subscription price; with no
+                            offering covering it there is no offering to name, and it was never the
+                            quote (2026-12-06 spec §6). */}
                         {row.offering_start !== null
                           ? `${formatDate(row.offering_start)} offering`
-                          : data.subscription_source === 'override'
-                            ? 'override'
-                            : 'latest quote'}
+                          : row.recorded === true
+                            ? 'recorded lot'
+                            : data.subscription_source === 'override'
+                              ? 'override'
+                              : 'latest quote'}
                       </span>
+                    </td>
+                    <td className="num">
+                      {/* Verbatim, like the subscription beside it (a lot's FMV is 5dp). Per
+                          purchase since 2026-12-06 spec §6; a pre-batch row has only the year's
+                          FMV, and no provenance to print. */}
+                      {row.purchase_fmv ?? data.purchase_fmv}
+                      {row.fmv_source !== undefined && (
+                        <span className="drill-hint espp-period-dates">{FMV_ROW_WORDS[row.fmv_source]}</span>
+                      )}
                     </td>
                     <td className="num espp-cell" data-period-field="base">
                       <AmountInput
@@ -1529,6 +1588,19 @@ function ModelerCard({
               </tbody>
             </table>
           </div>
+          {data.periods.some((row) => row.contribution_known === false) && (
+            <p className="drill-hint">
+              — marks a recorded purchase whose contributions were never stored: its shares, price
+              and 25k value come from the lot. Type the period&apos;s base and rate, then save, to
+              fill in the rest.
+            </p>
+          )}
+          {data.periods.some((row) => row.illustrative === true) && (
+            <p className="drill-hint">
+              Illustrative rows: nothing is stored or recorded for these purchases yet, so they
+              repeat your latest stored period.
+            </p>
+          )}
         </>
       )}
     </section>
