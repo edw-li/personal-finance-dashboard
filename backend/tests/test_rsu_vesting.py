@@ -124,21 +124,22 @@ def test_schedule_zips_dates_and_shares():
     assert sum(s for _, s in events) == 320
 
 
-def test_vest_shares_quantum_ten_reproduces_the_broker_offer_grant():
-    # The user's real offer grant, all 13 tranches broker-verified (2026-08-21, spec §8.2):
-    # cumulative entitlement floors to whole TENS, and the two 140s land exactly where the
-    # cumulative crosses a clean multiple — 1050 at the fourth quarterly, 2100 at the close.
-    shares = vest_shares(2100, Decimal("0.25"), quantum=10)
-    assert shares == [520, 130, 130, 130, 140, 130, 130, 130, 130, 130, 130, 130, 140]
-    assert sum(shares) == 2100
+def test_vest_shares_quantum_ten_floors_a_new_hire_grant_to_whole_tens():
+    # The broker behavior spec §8.2 verified on a real offer grant, here on invented figures (a
+    # 1300-share new-hire grant, 25% cliff): cumulative entitlement floors to whole TENS, and the
+    # two 90s land exactly where the cumulative crosses a clean multiple — 650 at the fourth
+    # quarterly, 1300 at the close.
+    shares = vest_shares(1300, Decimal("0.25"), quantum=10)
+    assert shares == [320, 80, 80, 80, 90, 80, 80, 80, 80, 80, 80, 80, 90]
+    assert sum(shares) == 1300
 
 
 def test_vest_shares_quantum_true_up_conserves_non_multiple_totals():
     # A total that is NOT a multiple of the quantum: the final vest carries the remainder
-    # (2105 x 93.75% = 1973.4375 -> floored to 1970; the close trues up to 2105).
-    shares = vest_shares(2105, Decimal("0.25"), quantum=10)
-    assert sum(shares) == 2105
-    assert shares[-1] == 135
+    # (1305 x 93.75% = 1223.4375 -> floored to 1220; the close trues up to 1305).
+    shares = vest_shares(1305, Decimal("0.25"), quantum=10)
+    assert sum(shares) == 1305
+    assert shares[-1] == 85
 
 
 def test_vest_shares_quantum_one_is_the_historical_behavior():
