@@ -1124,8 +1124,11 @@ function provenanceBadge(row: EsppModelerPeriod): string | null {
 // What the blank knobs resolved to — the provenance line under the form. Blank is the
 // smart default here, so the user needs telling which default answered.
 function sourceLine(data: EsppModelerOut): string {
-  const sub =
-    data.subscription_source === 'override'
+  // An assumed reset (2026-12-06 spec §5) leads: it is the one subscription source the user
+  // switched on. Otherwise the year-level summary, as before.
+  const sub = data.periods.some((row) => row.subscription_source === 'assumed_reset')
+    ? 'subscription from your offerings, then an assumed reset'
+    : data.subscription_source === 'override'
       ? 'custom subscription price'
       : data.subscription_source === 'offering'
         ? 'subscription from your offerings'
@@ -1164,6 +1167,8 @@ function ModelerCard({
   onYearSelect,
   onRowsSaved,
   onDirtyChange,
+  assumeReset,
+  onAssumeResetChange,
   busy,
 }: {
   data: EsppModelerOut | null
@@ -1174,6 +1179,9 @@ function ModelerCard({
   onRowsSaved: () => void | Promise<void>
   /** The page-top $25k tile must not assert a figure this card is disclaiming. */
   onDirtyChange?: (dirty: boolean) => void
+  /** "Assume a price reset" (2026-12-06 spec §5) — the page's run-time state, like the year. */
+  assumeReset: boolean
+  onAssumeResetChange: (value: boolean) => void
   busy: boolean
 }) {
   const [edits, setEdits] = useState<RowEdits>({})
@@ -1431,6 +1439,21 @@ function ModelerCard({
           <FeedBanner error={saveState.error ? null : error} />
         </div>
       </form>
+      {/* A what-if, not a setting (2026-12-06 spec §5): off by default, never saved, and its note
+          says whose rule a reset is. */}
+      <label className="espp-reset-toggle">
+        <input
+          type="checkbox"
+          checked={assumeReset}
+          onChange={(e) => onAssumeResetChange(e.target.checked)}
+        />
+        Assume a price reset
+      </label>
+      <p className="drill-hint">
+        When a future purchase&apos;s FMV falls below its subscription price, price the later
+        purchases of the year from a new offering at that FMV. Whether a reset happens is your
+        plan&apos;s rule — the plan documents only link to it.
+      </p>
       {dirtyRows.length > 0 && (
         <p className="drill-hint" role="status">
           {`${dirtyRows.length} ${
@@ -1520,13 +1543,15 @@ function ModelerCard({
                         {/* A recorded purchase keeps the lot's own subscription price; with no
                             offering covering it there is no offering to name, and it was never the
                             quote (2026-12-06 spec §6). */}
-                        {row.offering_start !== null
-                          ? `${formatDate(row.offering_start)} offering`
-                          : row.recorded === true
-                            ? 'recorded lot'
-                            : data.subscription_source === 'override'
-                              ? 'override'
-                              : 'latest quote'}
+                        {row.subscription_source === 'assumed_reset' && row.offering_start !== null
+                          ? `assumed reset · ${formatDate(row.offering_start)}`
+                          : row.offering_start !== null
+                            ? `${formatDate(row.offering_start)} offering`
+                            : row.recorded === true
+                              ? 'recorded lot'
+                              : data.subscription_source === 'override'
+                                ? 'override'
+                                : 'latest quote'}
                       </span>
                     </td>
                     <td className="num">
@@ -1646,6 +1671,9 @@ export default function EsppPage() {
   const [knobs, setKnobs] = useState<Knobs>({ subscription: '', fmv: '', carry: '' })
   // null = the server's default (the current calendar year).
   const [year, setYear] = useState<number | null>(null)
+  // The "Assume a price reset" what-if (2026-12-06 spec §5): run-time state like the knobs and the
+  // year — off on arrival, never saved.
+  const [assumeReset, setAssumeReset] = useState(false)
   // The chart-to-table ring (spec §5.6): the hovered lot's id, or the clicked one held for 2s.
   const [highlightLotId, setHighlightLotId] = useState<number | null>(null)
   const highlightHold = useRef<number | undefined>(undefined)
@@ -1788,8 +1816,11 @@ export default function EsppPage() {
   // smart default, which is the whole point of the offerings feature. The canonical belt
   // is here, at the read site: a knob typed and saved without a blur must not put
   // "$170.79" in the URL for Decimal() to choke on.
-  const runModeler = (yearOverride?: number | null) => {
+  const runModeler = (yearOverride?: number | null, resetOverride?: boolean) => {
     const target = yearOverride !== undefined ? yearOverride : year
+    // The toggle's value travels with ITS run, like the year chip's: setAssumeReset only lands on
+    // the next render. Omitted when off, so an unticked run asks exactly what it asked before.
+    const reset = resetOverride ?? assumeReset
     setModelerBusy(true)
     setModelerError(null)
     return loadModeler({
@@ -1797,7 +1828,13 @@ export default function EsppPage() {
       purchaseFmv: canonicalAmount(knobs.fmv.trim(), { expressions: false }),
       carryForward: canonicalAmount(knobs.carry.trim()),
       year: target ?? undefined,
+      ...(reset ? { assumeReset: true } : {}),
     })
+  }
+
+  const toggleAssumeReset = (value: boolean) => {
+    setAssumeReset(value)
+    runModeler(undefined, value)
   }
 
   // The chip's year has to travel with THIS run: setYear only lands on the next render.
@@ -1914,6 +1951,8 @@ export default function EsppPage() {
               onYearSelect={selectYear}
               onRowsSaved={() => runModeler()}
               onDirtyChange={setModelerDirty}
+              assumeReset={assumeReset}
+              onAssumeResetChange={toggleAssumeReset}
               busy={modelerBusy}
             />
           </div>

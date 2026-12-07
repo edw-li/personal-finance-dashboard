@@ -21,6 +21,7 @@ import {
   ACME_LOTS,
   ACME_MODELER_2031,
   ACME_MODELER_2032,
+  ACME_MODELER_2032_RESET,
   ACME_OFFERING,
   ACME_RESET_WARNING,
   ACME_ROW_AUG_2031,
@@ -2113,5 +2114,56 @@ describe('EsppPage — the purchase model per purchase (2026-12-06 spec §6, §1
     expect(screen.getByRole('tooltip').textContent).toContain(
       'priced at the subscription price of the offering covering its purchase date and a 15% discount on the lower of it and the FMV',
     )
+  })
+})
+
+describe('EsppPage — assume a price reset (2026-12-06 spec §5)', () => {
+  it('re-runs the model with the reset assumed, shows the assumed offering, and drops it when unticked', async () => {
+    // Both queued answers are consumed here — the mount, then the tick; the untick takes the default.
+    vi.mocked(fetchModeler)
+      .mockResolvedValueOnce(ACME_MODELER_2032)
+      .mockResolvedValueOnce(ACME_MODELER_2032_RESET)
+      .mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    const toggle = (await screen.findByRole('checkbox', { name: 'Assume a price reset' })) as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    expect(modelerCard().textContent).toContain("Whether a reset happens is your plan's rule")
+
+    fireEvent.click(toggle)
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(fetchModeler).mock.calls[1][0]).toEqual({
+      subscriptionPrice: '',
+      purchaseFmv: '',
+      carryForward: '',
+      assumeReset: true,
+    })
+    expect(await screen.findByText('assumed reset · Mar 1, 2032')).toBeTruthy()
+    expect(
+      screen.getByText(
+        'subscription from your offerings, then an assumed reset · FMV from the latest quote (as of Nov 14, 2031)',
+      ),
+    ).toBeTruthy()
+    expect(screen.getByText('$8,257.20 used · $16,742.80 left')).toBeTruthy()
+
+    fireEvent.click(toggle)
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(fetchModeler).mock.calls[2][0]).not.toHaveProperty('assumeReset')
+    await waitFor(() => expect(screen.queryByText('assumed reset · Mar 1, 2032')).toBeNull())
+  })
+
+  it('keeps the assumption when a year chip re-runs the model', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Assume a price reset' }))
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: '2031' }))
+    await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(3))
+    expect(vi.mocked(fetchModeler).mock.calls[2][0]).toEqual({
+      subscriptionPrice: '',
+      purchaseFmv: '',
+      carryForward: '',
+      year: 2031,
+      assumeReset: true,
+    })
   })
 })
