@@ -1067,14 +1067,14 @@ def qualifying_bounds(
 
     Returns None when the rule's anniversaries do not exist: a purchase within a year and a
     day of date.max, which only a hand edit or an imported typo can store (writes stop at
-    2100). The check is then skipped, rather than 500 a read or crash an import."""
+    money.DATE_MAX). The check is then skipped, rather than 500 a read or crash an import."""
     try:
         earliest = earliest_qualifying_day(purchase_date)
         if covering is None:
             return None, earliest
         grant = grant_date(covering.offering_start, closes)
         return first_qualifying_day(purchase_date, grant), earliest
-    except (ValueError, OverflowError):  # year 10000, or the day after date.max
+    except (ValueError, OverflowError):  # a year past date.max's, or the day after it
         return None
 
 
