@@ -245,6 +245,10 @@ describe('createRequest — the body the preview and the save both send', () => 
   it('turns a custom vesting’s percents into fractions, digit for digit, and sends a typed first vest', () => {
     const { body } = createRequest(withGrant(0, { preset: 'custom', cliff: '25', step: '6.25', first_vest: '2031-12-10' }))
     expect(body.grants[0]).toMatchObject({ cliff_pct: '0.25', step_pct: '0.0625', first_vest_date: '2031-12-10' })
+    // A typed "%" keeps the row in the checks rather than dropping it as half typed.
+    const signed = createRequest(withGrant(0, { preset: 'custom', cliff: '12.5%', step: '12.5 %' }))
+    expect(signed.rows).toEqual([0, 1])
+    expect(signed.body.grants[0]).toMatchObject({ cliff_pct: '0.125', step_pct: '0.125' })
   })
 
   it('sends a pre-split statement in its own units with the factor beside it', () => {
@@ -364,5 +368,12 @@ describe('the vesting boxes — the statement form’s rows and the grants card 
     // …and back, digit for digit.
     expect(vestingOf(vestingDraftOf('0.3125', '0.0625'))).toEqual({ cliff_pct: '0.3125', step_pct: '0.0625' })
     expect(vestingOf({ preset: 'custom', cliff: '1e1', step: '6.25' })).toBeNull()
+  })
+
+  it('reads a typed percent sign as the box’s own unit, not as a reason to refuse it', () => {
+    expect(vestingOf({ preset: 'custom', cliff: '12.5%', step: ' 6.25 % ' })).toEqual({ cliff_pct: '0.125', step_pct: '0.0625' })
+    // Only a trailing sign: anything else is still not a plain percent.
+    expect(vestingOf({ preset: 'custom', cliff: '%12.5', step: '6.25' })).toBeNull()
+    expect(vestingOf({ preset: 'custom', cliff: '12.5%%', step: '6.25' })).toBeNull()
   })
 })

@@ -250,9 +250,12 @@ function wholeShares(text: string): number | null {
 }
 
 /** A percent box as the fraction the column stores ("6.25" → "0.0625"), digit for digit; null
- *  for text that is not a plain decimal (percent.ts: the server is no backstop for "1e1"). */
+ *  for text that is not a plain decimal (percent.ts: the server is no backstop for "1e1"). A
+ *  typed percent sign is the box's own unit, not a reason to refuse it: "12.5%" and "12.5 %"
+ *  read as 12.5 — refused, the row would silently drop out of the live checks. */
 function fraction(text: string): string | null {
-  return isPlainDecimal(text) ? shiftPoint(text, -2) : null
+  const bare = text.trim().replace(/\s*%$/, '')
+  return isPlainDecimal(bare) ? shiftPoint(bare, -2) : null
 }
 
 /** The vesting boxes a grant form holds: the statement form's rows and the grants card alike. */
