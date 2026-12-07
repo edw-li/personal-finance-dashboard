@@ -1,9 +1,9 @@
-"""The ESPP sheet's math: the per-period chained 25k modeler and the lots table's
-computed columns.
+"""The ESPP sheet's math: the per-period chained 25k modeler, the lots table's computed
+columns, and the plan-policy checks (2026-12-06 policy-conformance spec).
 
-Pure module — no DB, no HTTP, no FastAPI. `today` is a PARAMETER of `lot_metrics`, never
-read from a clock here, so the endpoint owns the clock (services/clock.py) and the tests
-stay deterministic.
+Pure module — no DB, no HTTP, no FastAPI. `today` is a PARAMETER wherever a rule needs
+it, never read from a clock here, so the endpoint owns the clock (services/clock.py) and
+the tests stay deterministic.
 
 The helper names map to the sheet's functions one for one: `half_up2` is ROUND(x, 2),
 `ceil2` is ROUNDUP(x, 2) (the modeler's purchase price always rounds AWAY from the
@@ -59,6 +59,25 @@ PRICE5_QUANTUM = Decimal("0.00001")
 def price5(value: Decimal) -> Decimal:
     """HALF_UP at the lot price scale, signed zero collapsed (the module's wire rule)."""
     return value.quantize(PRICE5_QUANTUM, rounding=ROUND_HALF_UP) + ZERO
+
+
+# --- plan dates (2026-12-06 spec §2, rules A, B, H) ---
+
+
+def anniversary(day: date, years: int) -> date:
+    """The same month and day `years` later — except Feb 29, which lands on Feb 28 in a
+    year without one (spec §2), the one spelling every ESPP date rule shares."""
+    try:
+        return day.replace(year=day.year + years)
+    except ValueError:  # Feb 29 → a non-leap year
+        return day.replace(year=day.year + years, day=28)
+
+
+def first_qualifying_day(purchase_date: date, grant_date: date) -> date:
+    """Rule H: a qualifying disposition is a sale MORE than 2 years after the grant date AND
+    more than 1 year after the purchase, so the first qualifying day is the later of the two
+    anniversaries plus one day. `grant_date` is the covering offering's offering_start."""
+    return max(anniversary(grant_date, 2), anniversary(purchase_date, 1)) + timedelta(days=1)
 
 
 def running_avg_paid(lots) -> list[Decimal | None]:
