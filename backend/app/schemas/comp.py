@@ -242,6 +242,87 @@ class RsuGrantOut(BaseModel):
     warnings: list[str] = []
 
 
+# --- POST /comp/reviews and /comp/reviews/preview (2026-12-06 spec §5): a review statement in
+# one step. Share counts and the conversion price come in STATEMENT units, as the statement
+# prints them; the router converts them with the review's split factor, so everything that
+# comes back is in today's units.
+
+
+class ReviewGrantIn(BaseModel):
+    # Trimmed before the String(60) width check, and blank is let through: the router refuses
+    # it ("label must not be blank"), so the PREVIEW can name a half-typed row among its
+    # problems instead of failing the whole form.
+    label: Annotated[str, Trimmed] = Field(max_length=60)
+    kind: str = "refresh"
+    shares: int  # statement units
+    grant_value: Decimal | None = None
+    # Absent -> the suggested first company vest date after the review's grant date.
+    first_vest_date: date | None = None
+    cliff_pct: Decimal = Decimal("0.0625")
+    step_pct: Decimal = Decimal("0.0625")
+    award_id: Annotated[str | None, Trimmed] = Field(default=None, max_length=40)
+    notes: str | None = None
+
+
+class ReviewIn(CompEventIn):
+    # A statement lists a handful of grants; ten is a typo fence, not a plan.
+    grants: list[ReviewGrantIn] = Field(default_factory=list, max_length=10)
+
+
+class VestPreviewOut(BaseModel):
+    vest_date: date
+    shares: int
+
+
+class ReviewGrantPreviewOut(BaseModel):
+    """One statement grant as Save would store it. A row the grant writer would refuse (its
+    sentence is in the preview's `problems`) still says where it would start, and computes
+    nothing else: no expected shares, no vests."""
+
+    label: str
+    kind: str
+    shares: int  # today's units
+    grant_price: Decimal  # today's units
+    vest_quantum: int  # the split factor: a pre-split grant vests in whole statement shares
+    first_vest_date: date  # as typed, else the suggestion
+    suggested_first_vest_date: date
+    expected_shares: int | None  # today's units; null without a stated value
+    shares_status: str | None  # 'match' | 'differs'
+    vest_count: int
+    vests: list[VestPreviewOut]
+
+
+class ReviewMetricsOut(BaseModel):
+    """`CompEventOut`'s computed fields, over the statement's grants (comp_calc.metrics)."""
+
+    base_delta: Decimal | None
+    base_delta_pct: Decimal | None
+    unvested_equity: Decimal | None
+    unvested_before: Decimal | None
+    equity_delta: Decimal | None
+    equity_delta_pct: Decimal | None
+    annual_pay: Decimal
+    annual_pay_status: str | None
+    tc_before: Decimal
+    tc_after: Decimal
+
+
+class ReviewPreviewOut(BaseModel):
+    review: ReviewMetricsOut
+    grants: list[ReviewGrantPreviewOut]
+    # Every stored grant plus the statement's own, on the statement's as-of day.
+    unvested_check: UnvestedCheckOut | None
+    # What Save would refuse, in the order it would say it: refused grant rows (prefixed with
+    # the row's label, or "Grant <n>" when the label is blank), then conflicts with stored rows
+    # or within the statement. Empty means Save will succeed.
+    problems: list[str]
+
+
+class ReviewCreatedOut(BaseModel):
+    event: CompEventOut
+    grants: list[RsuGrantOut]
+
+
 # --- company vest-date exceptions (2026-12-06 spec §2.4): a grid day the company moved.
 
 

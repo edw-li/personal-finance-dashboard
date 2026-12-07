@@ -24,6 +24,7 @@ LOGGED: dict[str, set[str]] = {
         "create_event",
         "update_event",
         "delete_event",
+        "create_review",
         "create_grant",
         "update_grant",
         "delete_grant",

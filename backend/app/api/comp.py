@@ -41,9 +41,11 @@ index is the conflict, and an undo never overwrites the newer row.
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import groupby
+from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
@@ -63,6 +65,11 @@ from app.schemas.comp import (
     CompEventOut,
     CompEventUpdate,
     NextVestOut,
+    ReviewCreatedOut,
+    ReviewGrantPreviewOut,
+    ReviewIn,
+    ReviewMetricsOut,
+    ReviewPreviewOut,
     RsuGrantIn,
     RsuGrantOut,
     RsuGrantUpdate,
@@ -74,6 +81,7 @@ from app.schemas.comp import (
     VestingScheduleOut,
     VestingTilesOut,
     VestOut,
+    VestPreviewOut,
 )
 from app.services import clock, rsu_vesting
 from app.services.changelog import (
@@ -458,10 +466,285 @@ async def delete_event(
     return Response(status_code=204, headers=batch_header(await batch.commit()))
 
 
+# --- a review statement in one step (2026-12-06 spec §5): the review and the grants it made.
+
+GRANTS_NEED_PRICE_AND_DATE = "A review with grants needs its conversion price and grant date"
+
+
+@dataclass(slots=True)
+class _PlannedGrant:
+    """One statement grant row, converted to today's units. `fields` are the grant writer's
+    stored columns plus notes — or None, with `problem` naming why the writer refuses the row.
+    Either way the row knows where it would start."""
+
+    label: str
+    kind: str
+    shares: int
+    grant_price: Decimal
+    first_vest_date: date
+    suggested_first_vest_date: date
+    fields: dict | None
+    problem: str | None
+
+
+@dataclass(slots=True)
+class _ReviewPlan:
+    review: dict
+    grants: list[_PlannedGrant]
+    # Stored rows (or the statement's own rows) a save would collide with; valid rows only.
+    conflicts: list[str]
+
+    @property
+    def refused(self) -> list[str]:
+        return [grant.problem for grant in self.grants if grant.problem is not None]
+
+    @property
+    def problems(self) -> list[str]:
+        """Everything Save would refuse, in the order it would say it: a refused row is its
+        422, checked before any conflict's 409."""
+        return self.refused + self.conflicts
+
+
+def _grant_problem(position: int, label: str, detail: str) -> str:
+    """A refused row's sentence: the grant writer's own, prefixed with the row's label — or its
+    position, when the label is what is missing."""
+    return f"{label.strip() or f'Grant {position}'}: {detail}"
+
+
+async def _review_plan(
+    db: AsyncSession, body: ReviewIn, exceptions: Mapping[date, date]
+) -> _ReviewPlan:
+    """The review's validated columns, each grant converted to today's units and run through
+    the grant writer's own validation (`_validated_grant`), and the conflicts a save would hit —
+    the ONE conversion both /reviews/preview and /reviews run, so the preview shows exactly what
+    Save will store (2026-12-06 spec §5).
+
+    A review-level error raises: both routes answer it with the same 422. A refused grant row
+    does not — it carries its sentence, for the preview to list among its problems (the form is
+    mid-edit) and for the create to raise.
+
+    Every grant takes the review's grant date and focal year, its conversion price divided by
+    the split factor, its share count multiplied by it, and the split factor as its vest
+    quantum: a pre-split grant vests in whole statement shares. A row without a typed first
+    vest takes the suggestion, which already lands on a moved company vest day — the engine
+    never maps a stored first vest through the exceptions."""
+    review = _validated_event(body.model_dump(include=set(REVIEW_COLUMNS)))
+    price, grant_date = review["grant_price"], review["grant_date"]
+    if body.grants and (price is None or price <= 0 or grant_date is None):
+        raise HTTPException(status_code=422, detail=GRANTS_NEED_PRICE_AND_DATE)
+    split = review["split_factor"]
+    planned: list[_PlannedGrant] = []
+    for position, item in enumerate(body.grants, start=1):
+        today_price = (price / split).quantize(PRICE_QUANTUM, rounding=ROUND_HALF_UP) + ZERO
+        try:
+            cliff, step = _validated_vesting(item.cliff_pct, item.step_pct)
+        except HTTPException:
+            # The row's own vesting cannot be read (and could not walk a date): the suggestion
+            # assumes the quarterly grant. The row is refused below with the vesting's sentence.
+            cliff, step = QUARTERLY, QUARTERLY
+        suggested = rsu_vesting.suggest_first_vest(grant_date, cliff, step, exceptions)
+        first_vest = item.first_vest_date or suggested
+        shares = item.shares * split
+        try:
+            fields = _validated_grant(
+                kind=item.kind,
+                label=item.label,
+                focal_year=review["focal_year"],
+                shares=shares,
+                grant_price=today_price,
+                first_vest_date=first_vest,
+                cliff_pct=item.cliff_pct,
+                vest_quantum=split,
+                step_pct=item.step_pct,
+                grant_date=grant_date,
+                grant_value=item.grant_value,
+                award_id=item.award_id,
+            )
+        except HTTPException as exc:
+            fields, problem = None, _grant_problem(position, item.label, exc.detail)
+        else:
+            fields, problem = fields | {"notes": item.notes}, None
+        planned.append(
+            _PlannedGrant(
+                label=item.label if fields is None else fields["label"],
+                kind=item.kind,
+                shares=shares,
+                grant_price=today_price,
+                first_vest_date=first_vest,
+                suggested_first_vest_date=suggested,
+                fields=fields,
+                problem=problem,
+            )
+        )
+    return _ReviewPlan(review, planned, await _review_conflicts(db, review, planned))
+
+
+async def _review_conflicts(
+    db: AsyncSession, review: dict, planned: list[_PlannedGrant]
+) -> list[str]:
+    """The unique keys a save would collide on: the review's label, then per valid row (in
+    statement order) its grant label and its award ID — taken by a stored grant, or by an
+    earlier row of the same statement. The unique indexes would refuse each one as a 500."""
+    conflicts: list[str] = []
+    if (
+        await db.execute(select(CompEvent.id).where(CompEvent.label == review["label"]))
+    ).first() is not None:
+        conflicts.append(f"A comp review named {review['label']!r} already exists")
+    valid = [grant.fields for grant in planned if grant.fields is not None]
+    labels = {fields["label"] for fields in valid}
+    awards = {fields["award_id"] for fields in valid} - {None}
+    taken_labels = (
+        set((await db.execute(select(RsuGrant.label).where(RsuGrant.label.in_(labels)))).scalars())
+        if labels
+        else set()
+    )
+    taken_awards = (
+        set(
+            (
+                await db.execute(select(RsuGrant.award_id).where(RsuGrant.award_id.in_(awards)))
+            ).scalars()
+        )
+        if awards
+        else set()
+    )
+    for fields in valid:
+        label, award = fields["label"], fields["award_id"]
+        if label in taken_labels:
+            conflicts.append(f"A grant named {label!r} already exists")
+        taken_labels.add(label)
+        if award is not None:
+            if award in taken_awards:
+                conflicts.append(f"Award ID {award!r} is already on another grant")
+            taken_awards.add(award)
+    return conflicts
+
+
+@router.post("/reviews/preview", response_model=ReviewPreviewOut)
+async def preview_review(body: ReviewIn, db: AsyncSession = Depends(get_db)) -> ReviewPreviewOut:
+    """What Save would store and what the statement checks would say — written nowhere (spec
+    §5.2). A review-level error is the create's 422; a grant row the writer would refuse is
+    listed among `problems` instead, keeps its dates, and computes nothing else; a conflict is
+    listed rather than a 409. The statement's grants stand in as transient rows (review id 0,
+    grant ids -1, -2, …) for the same `comp_calc` functions the stored review reads."""
+    exceptions = await load_vest_exceptions(db)
+    plan = await _review_plan(db, body, exceptions)
+    review = SimpleNamespace(id=0, **plan.review)
+    standins = [
+        None
+        if grant.fields is None
+        else SimpleNamespace(id=-position, comp_event_id=0, **grant.fields)
+        for position, grant in enumerate(plan.grants, start=1)
+    ]
+    valid = [standin for standin in standins if standin is not None]
+    checks = {check["grant_id"]: check for check in rsu_checks(review, valid)}
+    rows: list[ReviewGrantPreviewOut] = []
+    for grant, standin in zip(plan.grants, standins, strict=True):
+        check = None if standin is None else checks.get(standin.id)
+        rows.append(
+            ReviewGrantPreviewOut(
+                label=grant.label,
+                kind=grant.kind,
+                shares=grant.shares,
+                grant_price=grant.grant_price,
+                vest_quantum=plan.review["split_factor"],
+                first_vest_date=grant.first_vest_date,
+                suggested_first_vest_date=grant.suggested_first_vest_date,
+                expected_shares=None if check is None else check["expected_shares"],
+                shares_status=None if check is None else check["status"],
+                vest_count=(
+                    0
+                    if standin is None
+                    else rsu_vesting.vest_count(standin.cliff_pct, standin.step_pct)
+                ),
+                vests=(
+                    []
+                    if standin is None
+                    else [
+                        VestPreviewOut(vest_date=day, shares=shares)
+                        for day, shares in rsu_vesting.schedule(standin, exceptions)
+                    ]
+                ),
+            )
+        )
+    return ReviewPreviewOut(
+        review=ReviewMetricsOut(**metrics(review, valid)),
+        grants=rows,
+        # The statement's total covers everything held: every stored grant, plus its own.
+        unvested_check=unvested_check(review, [*await _all_grants(db), *valid], exceptions),
+        problems=plan.problems,
+    )
+
+
+@router.post("/reviews", response_model=ReviewCreatedOut, status_code=201)
+async def create_review(
+    body: ReviewIn,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    batch: ChangeBatch = Depends(change_batch),
+) -> ReviewCreatedOut:
+    """The review and the grants its statement made, in ONE batch, so one Undo removes them all
+    (spec §5.1). Each grant links to the review. A refused grant row is a 422 with its sentence;
+    then a conflict is a 409 naming the first — `/reviews/preview`'s `problems[0]` either way."""
+    exceptions = await load_vest_exceptions(db)
+    plan = await _review_plan(db, body, exceptions)
+    if plan.refused:
+        raise HTTPException(status_code=422, detail=plan.refused[0])
+    if plan.conflicts:
+        raise HTTPException(status_code=409, detail=plan.conflicts[0])
+    event = CompEvent(notes=body.notes, **plan.review)
+    db.add(event)
+    await db.flush()
+    batch.record_insert(event)
+    grants: list[RsuGrant] = []
+    for planned in plan.grants:
+        grant = RsuGrant(comp_event_id=event.id, **planned.fields)
+        db.add(grant)
+        await db.flush()
+        batch.record_insert(grant)
+        grants.append(grant)
+    batch.label = f'Added the comp review "{event.label}"' + (
+        f" with {len(grants)} grant{'' if len(grants) == 1 else 's'}" if grants else ""
+    )
+    response.headers.update(batch_header(await batch.commit()))
+    today = clock.product_today()
+    return ReviewCreatedOut(
+        event=await _echo_event(db, event),
+        grants=[_grant_out(grant, today, exceptions) for grant in grants],
+    )
+
+
 # --- RSU grants: stored parameters in, computed vest schedule out (2026-08-21 spec §3).
 # Only `focal_year`, `notes` and the four statement facts (grant date, grant value, award ID,
 # review link — 2026-12-06 spec §3) are nullable here, so the null split lands differently from
 # the events table above: those clear, every other column takes the house no-op.
+
+
+def _validated_vesting(cliff_pct: Decimal, step_pct: Decimal) -> tuple[Decimal, Decimal]:
+    """A grant's cliff and quarterly step, quantized and checked: each in (0, 1], the rest of
+    the grant a whole number of steps after the cliff, at most MAX_VESTS vests in all.
+    `_validated_grant`'s vesting half — the one-step review also reads it alone, to know whether
+    a row's own vesting can drive its first-vest suggestion."""
+    quantized_cliff = quantize_price(cliff_pct, "cliff_pct", max_abs=CLIFF_MAX_ABS)
+    if not 0 < quantized_cliff <= 1:
+        raise HTTPException(status_code=422, detail="cliff_pct must be in (0, 1]")
+    quantized_step = quantize_price(step_pct, "step_pct", max_abs=CLIFF_MAX_ABS)
+    if not 0 < quantized_step <= 1:
+        raise HTTPException(status_code=422, detail="step_pct must be in (0, 1]")
+    try:
+        count = rsu_vesting.vest_count(quantized_cliff, quantized_step)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "cliff_pct must leave a whole number of "
+                f"{rsu_vesting.step_label(quantized_step)}% quarterly vests"
+            ),
+        ) from None
+    if count > rsu_vesting.MAX_VESTS:
+        raise HTTPException(
+            status_code=422, detail=f"a grant may have at most {rsu_vesting.MAX_VESTS} vests"
+        )
+    return quantized_cliff, quantized_step
 
 
 def _validated_grant(
@@ -505,26 +788,7 @@ def _validated_grant(
     # The century fence is load-bearing, not decorative: `vest_dates` walks up to 63 quarters
     # past the first vest, and a mistyped 9999 lands past year 10000 — unrepresentable as a date.
     require_reasonable_date(first_vest_date, "first_vest_date")
-    quantized_cliff = quantize_price(cliff_pct, "cliff_pct", max_abs=CLIFF_MAX_ABS)
-    if not 0 < quantized_cliff <= 1:
-        raise HTTPException(status_code=422, detail="cliff_pct must be in (0, 1]")
-    quantized_step = quantize_price(step_pct, "step_pct", max_abs=CLIFF_MAX_ABS)
-    if not 0 < quantized_step <= 1:
-        raise HTTPException(status_code=422, detail="step_pct must be in (0, 1]")
-    try:
-        count = rsu_vesting.vest_count(quantized_cliff, quantized_step)
-    except ValueError:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "cliff_pct must leave a whole number of "
-                f"{rsu_vesting.step_label(quantized_step)}% quarterly vests"
-            ),
-        ) from None
-    if count > rsu_vesting.MAX_VESTS:
-        raise HTTPException(
-            status_code=422, detail=f"a grant may have at most {rsu_vesting.MAX_VESTS} vests"
-        )
+    quantized_cliff, quantized_step = _validated_vesting(cliff_pct, step_pct)
     # The statement facts (spec §3). A grant cannot vest before it is granted.
     if grant_date is not None:
         require_reasonable_date(grant_date, "grant_date")
