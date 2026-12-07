@@ -642,6 +642,9 @@ def plan_year_rows(
                 for lot in bought
             ]
         if year_lots and today is not None and end < today:
+            # Nothing to model — but say so: a purchase that happened and was never recorded
+            # would otherwise vanish from the chain without a word.
+            warnings.append(f"No lot is recorded for the {long_day(end)} purchase.")
             return []
         return [derived(label, start, end)]
 
@@ -959,7 +962,8 @@ def carry_into_year(
     for subscription prices; lots, closes or the quote for FMVs; no knobs, no assumed reset
     — because the carry is history the modeled year continues from, not a what-if. Not
     known: a derived (illustrative) last row, a recorded purchase with no stored period
-    behind it, a year nothing can price."""
+    behind it, a year nothing can price, a year whose chain stops before its August
+    purchase (February's leftover is what that purchase spent, not what carried on)."""
     data_years = {row.period_end.year for row in stored_rows} | {
         lot.purchase_date.year for lot in lots
     }
@@ -976,7 +980,11 @@ def carry_into_year(
             continue
         last = run_modeler(rows, purchase_fmv=None, carry_forward=carry, discount=discount)
         final = last.periods[-1]
-        known = not final.period.illustrative and final.carry_forward_out is not None
+        known = (
+            final.period.period_end.month > 6  # the year's last row is its August purchase
+            and not final.period.illustrative
+            and final.carry_forward_out is not None
+        )
         carry = final.carry_forward_out if known else MONEY_ZERO
     return carry
 

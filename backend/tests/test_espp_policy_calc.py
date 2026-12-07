@@ -445,9 +445,10 @@ def test_a_lot_year_omits_a_past_half_with_nothing_bought_and_derives_a_future_o
     past, warnings = calc.plan_year_rows(
         2031, [], [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
     )
-    # Aug 29, 2031 is before Dec 8 and nothing was bought then: no row to model.
+    # Aug 29, 2031 is before Dec 8 and no lot is recorded for it: no row to model, and
+    # the page says so rather than dropping the half silently.
     assert [r.label for r in past] == [H1_2031]
-    assert warnings == []
+    assert warnings == ["No lot is recorded for the Aug 29, 2031 purchase."]
     # On Mon Jun 2, 2031 the August purchase is still ahead: an illustrative row, seeded
     # at 0 because nothing is stored.
     ahead, ahead_warnings = calc.plan_year_rows(
@@ -467,8 +468,8 @@ def test_a_stored_period_ending_on_a_lot_is_recorded_and_keeps_its_contributions
     rows, warnings = calc.plan_year_rows(
         2031, stored, [FIRST], None, None, lots=[LOT_FEB], today=WATCH_TODAY
     )
-    assert warnings == []
-    assert len(rows) == 1  # Aug 29 is past and nothing was bought then
+    assert warnings == ["No lot is recorded for the Aug 29, 2031 purchase."]
+    assert len(rows) == 1  # Aug 29 is past and no lot is recorded for it
     row = rows[0]
     assert (row.period_id, row.stored, row.recorded) == (7, True, LOT_FEB)
     assert row.contribution_known
@@ -513,8 +514,9 @@ def test_a_lot_on_no_periods_purchase_date_is_left_out_with_a_warning():
     )
     assert [(r.period_id, r.recorded) for r in rows] == [(7, None)]
     assert warnings == [
+        "No lot is recorded for the Aug 29, 2031 purchase.",
         "the lot purchased Feb 28, 2031 is on no period's purchase date, so the chain leaves "
-        "it out — set its period's end to the purchase date"
+        "it out — set its period's end to the purchase date",
     ]
 
 
@@ -528,8 +530,9 @@ def test_a_second_lot_in_one_periods_purchase_window_is_left_out_with_a_warning(
     )
     assert [(r.period_id, r.recorded) for r in rows] == [(7, LOT_FEB)]
     assert warnings == [
+        "No lot is recorded for the Aug 29, 2031 purchase.",
         "the lot purchased Feb 27, 2031 is a second purchase for Sep 2030–Feb 2031, so the "
-        "chain leaves it out — a period buys once"
+        "chain leaves it out — a period buys once",
     ]
 
 
@@ -578,7 +581,7 @@ def test_two_lots_in_one_half_each_get_a_row_named_by_purchase_day():
     rows, warnings = calc.plan_year_rows(
         2031, [], [FIRST], None, None, lots=[LOT_FEB, january], today=WATCH_TODAY
     )
-    assert warnings == []
+    assert warnings == ["No lot is recorded for the Aug 29, 2031 purchase."]
     assert [r.label for r in rows] == [
         "Sep 2030–Feb 2031 · Jan 31, 2031",
         "Sep 2030–Feb 2031 · Feb 28, 2031",
@@ -921,6 +924,9 @@ def test_carry_into_year_is_zero_when_the_last_carry_is_not_known():
     assert carry_into_2032(CARRY_PERIODS[:1], []) == D("0")
     # Nothing can price 2031: no offering and no quote.
     assert carry_into_2032(CARRY_PERIODS, [], offerings=[], quote=None) == D("0")
+    # Only February 2031 is recorded: the year's chain stops before its August purchase,
+    # so February's leftover is not what carried into 2032.
+    assert carry_into_2032(CARRY_PERIODS[:1], CARRY_LOTS[:1]) == D("0")
 
 
 # --- the period's rate against the paycheck (spec §7) ---
