@@ -206,6 +206,22 @@ def test_lot_checks_stay_quiet_without_an_offering_or_a_close():
     assert check == calc.LotCheck(None, None, [])
 
 
+@pytest.mark.parametrize("offerings", [[], [FIRST]], ids=["no-offering", "covered"])
+@pytest.mark.parametrize(
+    "purchase",
+    [date.max.replace(month=1, day=1), date.max.replace(year=date.max.year - 1)],
+    ids=["no-next-year", "anniversary-is-the-last-day"],
+)
+def test_lot_checks_skip_the_qualifying_rule_where_its_anniversaries_do_not_exist(
+    offerings, purchase
+):
+    # Only a hand edit or an imported typo stores such a year: its first anniversary is
+    # past date.max (or is date.max, with no day after it). The list must not 500.
+    lot = stored_lot(purchase_date=purchase, qualifying_date=date.max)
+    check = calc.lot_checks(lot, offerings, calc.EmployerCloses(), DISCOUNT)
+    assert (check.derived_qualifying_date, check.warnings) == (None, [])
+
+
 def test_earliest_qualifying_day_is_the_day_after_the_purchases_first_anniversary():
     assert calc.earliest_qualifying_day(date(2031, 8, 29)) == date(2032, 8, 30)
     assert calc.earliest_qualifying_day(date(2032, 2, 29)) == date(2033, 3, 1)  # Feb 28 + 1

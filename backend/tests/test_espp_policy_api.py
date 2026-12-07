@@ -724,3 +724,27 @@ async def test_period_rate_is_null_when_no_paycheck_ever_deducts_for_the_espp(
     assert (created.json()["profile_pct"], created.json()["rate_warning"]) == (None, None)
     (listed,) = (await auth_client.get(PERIODS)).json()
     assert (listed["profile_pct"], listed["rate_warning"]) == (None, None)
+
+
+async def test_a_lot_dated_at_the_end_of_the_calendar_never_500s_the_list(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await add_offering(auth_client)
+    # An imported typo: the importer bounds no dates, and the rule's anniversaries of a
+    # purchase in the calendar's last year do not exist.
+    db.add(
+        EsppLot(
+            purchase_date=date.max.replace(month=1, day=1),
+            qualifying_date=date.max,
+            shares=D("100.0000"),
+            subscription_price=D("40.00000"),
+            purchase_fmv=D("52.30000"),
+            purchase_price=D("34.00000"),
+        )
+    )
+    await db.commit()
+    listed = await auth_client.get(LOTS)
+    assert listed.status_code == 200, listed.text
+    (lot,) = listed.json()["lots"]
+    assert (lot["derived_qualifying_date"], lot["warnings"]) == (None, [])

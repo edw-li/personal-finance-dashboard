@@ -56,9 +56,7 @@ from app.services.espp_calc import (
     EmployerCloses,
     OfferingInfo,
     covering_offering,
-    earliest_qualifying_day,
-    first_qualifying_day,
-    grant_date,
+    qualifying_bounds,
 )
 from app.services.month_review import day_label
 from app.services.ordering import ORDERED_LISTS, SORT_INDEX_STEP, next_sort_index, order_lock
@@ -899,10 +897,16 @@ def _first_qualifying_or_sheet(
     labelled qualifying when it is not, so the derived day is stored and the report names
     both. A later or equal sheet date is kept. With no covering offering there is no grant
     leg to derive, but the purchase leg still holds: a sheet date not MORE than 1 year
-    after the purchase is replaced by the day after its first anniversary, the same way."""
-    covering = covering_offering(offerings, lot.purchase_date)
-    if covering is None:
-        floor = earliest_qualifying_day(lot.purchase_date)
+    after the purchase is replaced by the day after its first anniversary, the same way.
+    A purchase year so late that the anniversaries do not exist (a typo; the importer
+    bounds no dates) keeps the sheet's date: there is nothing to check it against."""
+    bounds = qualifying_bounds(
+        lot.purchase_date, covering_offering(offerings, lot.purchase_date), closes
+    )
+    if bounds is None:
+        return lot.qualifying_date
+    derived, floor = bounds
+    if derived is None:
         if lot.qualifying_date >= floor:
             return lot.qualifying_date
         report.warnings.append(
@@ -912,7 +916,6 @@ def _first_qualifying_or_sheet(
             f"{floor.isoformat()}"
         )
         return floor
-    derived = first_qualifying_day(lot.purchase_date, grant_date(covering.offering_start, closes))
     if lot.qualifying_date >= derived:
         return lot.qualifying_date
     report.warnings.append(

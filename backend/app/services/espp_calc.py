@@ -1058,6 +1058,26 @@ def lot_metrics(lot, current_price: Decimal | None, today: date) -> dict:
 # --- plan-policy checks (2026-12-06 spec §2–§5, §7): warnings, never refusals on read ---
 
 
+def qualifying_bounds(
+    purchase_date: date, covering: OfferingInfo | None, closes: EmployerCloses
+) -> tuple[date | None, date] | None:
+    """(derived, earliest) for a stored purchase. `derived` is the first qualifying day from
+    the covering offering's grant date (rules A, H), or None without an offering. `earliest`
+    is the purchase leg alone, which needs no offering.
+
+    Returns None when the rule's anniversaries do not exist: a purchase within a year and a
+    day of date.max, which only a hand edit or an imported typo can store (writes stop at
+    2100). The check is then skipped, rather than 500 a read or crash an import."""
+    try:
+        earliest = earliest_qualifying_day(purchase_date)
+        if covering is None:
+            return None, earliest
+        grant = grant_date(covering.offering_start, closes)
+        return first_qualifying_day(purchase_date, grant), earliest
+    except (ValueError, OverflowError):  # year 10000, or the day after date.max
+        return None
+
+
 @dataclass(frozen=True)
 class LotCheck:
     derived_qualifying_date: date | None
@@ -1077,27 +1097,22 @@ def lot_checks(
         cent, the close is offered as `suggested_fmv`;
       - the plan price ceil2((1 - discount) x min(sub, fmv)) (rule C) — quiet within a cent,
         so a pre-split lot's split-adjusted price never trips it."""
-    covering = covering_offering(offerings, lot.purchase_date)
-    derived = (
-        None
-        if covering is None
-        else first_qualifying_day(lot.purchase_date, grant_date(covering.offering_start, closes))
+    bounds = qualifying_bounds(
+        lot.purchase_date, covering_offering(offerings, lot.purchase_date), closes
     )
+    derived = None if bounds is None else bounds[0]
     warnings: list[str] = []
     if derived is not None and lot.qualifying_date < derived:
         warnings.append(
             f"Qualifies on {long_day(derived)}, not {long_day(lot.qualifying_date)} — "
             "the rule is more than 1 and 2 years"
         )
-    if derived is None:
+    if bounds is not None and derived is None and lot.qualifying_date < bounds[1]:
         # Nothing to derive the grant leg from, but the purchase leg needs no offering.
-        floor = earliest_qualifying_day(lot.purchase_date)
-        if lot.qualifying_date < floor:
-            warnings.append(
-                f"Qualifies no earlier than {long_day(floor)}, not "
-                f"{long_day(lot.qualifying_date)} — the rule is more than 1 year after the "
-                "purchase"
-            )
+        warnings.append(
+            f"Qualifies no earlier than {long_day(bounds[1])}, not "
+            f"{long_day(lot.qualifying_date)} — the rule is more than 1 year after the purchase"
+        )
     suggested_fmv = None
     close = closes.close_on(lot.purchase_date)
     if close is not None and abs(lot.purchase_fmv - close) > HALF_CENT:

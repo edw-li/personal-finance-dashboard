@@ -2572,3 +2572,17 @@ async def test_apply_espp_floors_the_qualifying_date_a_year_after_the_purchase(d
         "ESPP: lot 2031-08-29 qualifying date 2032-08-29 is earlier than its earliest "
         "qualifying day 2032-08-30 (more than 1 year after the purchase) — stored 2032-08-30"
     ]
+
+
+async def test_apply_espp_keeps_the_sheet_date_where_the_rules_anniversaries_do_not_exist(db):
+    """A typo'd purchase year at the end of the calendar has no first anniversary to floor
+    the qualifying date at: the sheet's date is stored as it is, never a crash."""
+    from app.importer.apply import apply_espp
+    from app.models import EsppLot
+
+    report = SheetReport()
+    await apply_espp(db, one_espp_lot(date.max.replace(month=1, day=1), date.max), report)
+    await db.commit()
+    stored = (await db.execute(select(EsppLot))).scalar_one()
+    assert stored.qualifying_date == date.max
+    assert not [w for w in report.warnings if "qualifying date" in w]
