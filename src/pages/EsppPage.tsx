@@ -25,11 +25,13 @@ import {
   fetchLots,
   fetchModeler,
   fetchOfferings,
+  fetchPeriods,
   updateLot,
   updateLotLogged,
   updateOffering,
   updateOfferingLogged,
   updatePeriod,
+  updatePeriodLogged,
 } from '../api/espp'
 import type { ModelerParams } from '../api/espp'
 import { fetchPriceHistory } from '../api/prices'
@@ -58,6 +60,7 @@ import type {
   EsppOfferingOut,
   EsppFmvSource,
   EsppPeriodCreate,
+  EsppPeriodOut,
   EsppResetSuggestion,
   PricePoint,
 } from '../types/api'
@@ -65,7 +68,13 @@ import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
 import { addDays } from '../utils/months'
 import { shiftPoint } from '../utils/percent'
-import { anniversary, differsByMoreThanHalfCent, firstQualifyingDay } from '../utils/espp'
+import {
+  ESPP_RATE_RANGE,
+  anniversary,
+  differsByMoreThanHalfCent,
+  firstQualifyingDay,
+  isPlanRate,
+} from '../utils/espp'
 import '../components/panels.css'
 import '../components/espp/espp.css'
 import '../components/espp/charts.css'
@@ -1169,6 +1178,7 @@ function ModelerCard({
   onDirtyChange,
   assumeReset,
   onAssumeResetChange,
+  periods,
   busy,
 }: {
   data: EsppModelerOut | null
@@ -1182,6 +1192,8 @@ function ModelerCard({
   /** "Assume a price reset" (2026-12-06 spec §5) — the page's run-time state, like the year. */
   assumeReset: boolean
   onAssumeResetChange: (value: boolean) => void
+  /** The stored periods with their paycheck-rate checks (2026-12-06 spec §7); [] hides them. */
+  periods: EsppPeriodOut[]
   busy: boolean
 }) {
   const [edits, setEdits] = useState<RowEdits>({})
@@ -1190,6 +1202,14 @@ function ModelerCard({
   const saving = action !== null
   const toast = useToast()
   const current = useLatest({ onRowsSaved, onRun })
+  // A period not yet purchased whose stored rate differs from the paycheck's (2026-12-06 spec §7).
+  // The paycheck's rate is one logged, undoable PATCH away; the election itself stays the user's.
+  const fix = useLoggedFix()
+  const rateChecks = periods.flatMap((period) =>
+    period.rate_warning && period.profile_pct
+      ? [{ period, warning: period.rate_warning, pct: period.profile_pct }]
+      : [],
+  )
   const saveButton = useRef<HTMLButtonElement>(null)
   const periodElement = (label: string) => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-period-label]') ?? [])
     .find((element) => element.dataset.periodLabel === label) ?? null
@@ -1276,12 +1296,11 @@ function ModelerCard({
         focusPeriodField(row.label, !base || !isAmount(base) ? 'base' : !isAmount(additional) ? 'additional' : 'pct')
         return
       }
-      const pctNumber = Number(pct)
-      if (pctNumber < 0 || pctNumber > 100) {
-        // NOT the server's "contribution_pct must be between 0 and 1": that sentence is in
-        // the STORED fraction's vocabulary, and this cell holds 14 for 14%. Quoting it
-        // would call a perfectly good 14 out of range and wave a 0.5 through.
-        setError(`${row.label}: contribution % must be between 0 and 100`)
+      // The plan's range (2026-12-06 spec §7), on the box's own scale ("7" = 7%) and in the
+      // server's 422 words, so the belt and the backstop say one sentence: 0 sits a period out,
+      // else 1–25. A 0.5 typed for half a percent is refused here, not shifted into 0.005.
+      if (!isPlanRate(pct)) {
+        setError(`${row.label}: ${ESPP_RATE_RANGE}`)
         focusPeriodField(row.label, 'pct')
         return
       }
@@ -1460,6 +1479,38 @@ function ModelerCard({
             dirtyRows.length === 1 ? 'period has' : 'periods have'
             } unsaved edits — the chain below is stale until you save & recalculate.`}
         </p>
+      )}
+      {/* Outside the data gate: a check is about a stored period, not the chain on screen. */}
+      {rateChecks.length > 0 && (
+        <ul className="espp-checks espp-warning" aria-label="Rate checks">
+          {rateChecks.map(({ period, warning, pct }) => {
+            const rate = `${Number(shiftPoint(pct, 2))}%`
+            const key = `r${period.id}`
+            return (
+              <li key={period.id}>
+                {`${period.label}: ${warning} `}
+                <BusyButton
+                  type="button"
+                  className="button"
+                  aria-label={`Use ${rate} for ${period.label}`}
+                  busy={fix.pending === key}
+                  inert={working || (fix.pending !== null && fix.pending !== key)}
+                  onClick={() =>
+                    fix.run({
+                      key,
+                      request: () => updatePeriodLogged(period.id, { contribution_pct: pct }),
+                      reload: () => Promise.resolve(current.current.onRowsSaved()),
+                      done: `Set ${period.label} to ${rate}`,
+                      undone: `Restored ${period.label}'s rate`,
+                    })
+                  }
+                >
+                  {`Use ${rate}`}
+                </BusyButton>
+              </li>
+            )
+          })}
+        </ul>
       )}
       {data !== null && (
         <>
@@ -1799,10 +1850,26 @@ export default function EsppPage() {
       })
   }
 
+  // Each stored period's paycheck-rate check (2026-12-06 spec §7) — best-effort, like the bars: a
+  // failure hides the checks and nothing else, so it has no banner, busy flag or snapshot.
+  const [periods, setPeriods] = useState<EsppPeriodOut[]>([])
+  const periodsSeq = useRef(0)
+  const loadPeriods = () => {
+    const seq = ++periodsSeq.current
+    return fetchPeriods()
+      .then((data) => {
+        if (seq === periodsSeq.current) setPeriods(data)
+      })
+      .catch(() => {
+        if (seq === periodsSeq.current) setPeriods([])
+      })
+  }
+
   useEffect(() => {
     loadLots()
     loadOfferings()
     loadModeler({}, 'espp:modeler:default')
+    loadPeriods()
   }, [])
 
   // "We are fetching" flips live in the handlers that cause a fetch, never in the effect.
@@ -1949,10 +2016,12 @@ export default function EsppPage() {
               onKnobChange={setKnobs}
               onRun={runModeler}
               onYearSelect={selectYear}
-              onRowsSaved={() => runModeler()}
+              // A period write moves the chain AND its rate check.
+              onRowsSaved={() => Promise.all([runModeler(), loadPeriods()]).then(() => {})}
               onDirtyChange={setModelerDirty}
               assumeReset={assumeReset}
               onAssumeResetChange={toggleAssumeReset}
+              periods={periods}
               busy={modelerBusy}
             />
           </div>

@@ -23,6 +23,7 @@ import {
   ACME_MODELER_2032,
   ACME_MODELER_2032_RESET,
   ACME_OFFERING,
+  ACME_RATE_PERIOD,
   ACME_RESET_WARNING,
   ACME_ROW_AUG_2031,
   ACME_ROW_AUG_2032,
@@ -89,6 +90,7 @@ import {
   updateOffering,
   updateOfferingLogged,
   updatePeriod,
+  updatePeriodLogged,
 } from '../api/espp'
 import { fetchPriceHistory } from '../api/prices'
 
@@ -1323,29 +1325,29 @@ describe('EsppPage — modeler', () => {
     ).toBeNull()
   })
 
-  it('bounds the contribution in the box’s own vocabulary, not the fraction’s', async () => {
+  it("holds the contribution to the plan's 1–25%, in the box's own vocabulary", async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
     renderPage('/espp?section=purchase')
-    const pct = await screen.findByLabelText('1H24 contribution percent')
+    const pct = await screen.findByLabelText('Sep 2031–Feb 2032 contribution percent')
+    const range = 'Sep 2031–Feb 2032: ESPP contributions are 1–25% of eligible pay — or 0 to not participate'
 
-    fireEvent.change(pct, { target: { value: '140' } }) // 14% typed as a fraction's worth
-    const save = screen.getByRole('button', { name: 'Save & recalculate' })
-    save.focus()
-    fireEvent.click(save)
-
-    // NOT the server's "contribution_pct must be between 0 and 1": this box holds 14 for
-    // 14%, so the stored fraction's sentence would call a good 14 out of range.
-    expect(
-      await screen.findByText('1H24: contribution % must be between 0 and 100'),
-    ).toBeTruthy()
+    // 30 is past the plan's top; 0.5 is half a percent on this box's scale, under its floor.
+    for (const typed of ['30', '0.5']) {
+      fireEvent.change(pct, { target: { value: typed } })
+      const save = screen.getByRole('button', { name: 'Save & recalculate' })
+      save.focus()
+      fireEvent.click(save)
+      expect(await screen.findByText(range)).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(pct))
+    }
     expect(vi.mocked(updatePeriod)).not.toHaveBeenCalled()
-    await waitFor(() => expect(document.activeElement).toBe(pct))
 
-    // The guard is a range, not a suspicion: the whole 100 is a legal contribution.
-    fireEvent.change(pct, { target: { value: '100' } })
-    expect(screen.queryByText('1H24: contribution % must be between 0 and 100')).toBeNull()
+    // The plan's top is a legal election.
+    fireEvent.change(pct, { target: { value: '25' } })
+    expect(screen.queryByText(range)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
     await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(updatePeriod).mock.calls[0][1].contribution_pct).toBe('1')
+    expect(vi.mocked(updatePeriod)).toHaveBeenCalledWith(53, expect.objectContaining({ contribution_pct: '0.25' }))
   })
 
   it.each(['semi-annual base', 'additional payments', 'contribution percent'])('focuses the invalid period cell: %s', async (fieldName) => {
@@ -2165,5 +2167,50 @@ describe('EsppPage — assume a price reset (2026-12-06 spec §5)', () => {
       year: 2031,
       assumeReset: true,
     })
+  })
+})
+
+describe('EsppPage — rate checks (2026-12-06 spec §7)', () => {
+  it("offers the paycheck's rate for a period stored at another, as one logged, undoable PATCH", async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    vi.mocked(fetchPeriods).mockResolvedValue([ACME_RATE_PERIOD])
+    vi.mocked(updatePeriodLogged).mockResolvedValue({
+      data: { ...ACME_RATE_PERIOD, contribution_pct: '0.070000000', rate_warning: null },
+      batchId: 'rate-fix',
+    })
+    renderWithToasts('/espp?section=purchase')
+    const checks = await screen.findByRole('list', { name: 'Rate checks' })
+    expect(checks.textContent).toContain(
+      'Sep 2031–Feb 2032: This period is stored at 10% but your paycheck deducts 7%',
+    )
+    const chip = within(checks).getByRole('button', { name: 'Use 7% for Sep 2031–Feb 2032' })
+    expect(chip.textContent).toBe('Use 7%')
+    // The chip goes quiet while the model runs; the mount's run must land before the click counts.
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    await waitFor(() => expect(chip.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(chip)
+
+    await waitFor(() =>
+      expect(vi.mocked(updatePeriodLogged)).toHaveBeenCalledWith(53, { contribution_pct: '0.070000000' }),
+    )
+    expect(await screen.findByText('Set Sep 2031–Feb 2032 to 7%')).toBeTruthy()
+    // The chain re-runs and the checks re-read, both before the toast.
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchPeriods)).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText("Restored Sep 2031–Feb 2032's rate")).toBeTruthy()
+    expect(undoBatch).toHaveBeenCalledWith('rate-fix')
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(3)
+  })
+
+  it('hides the checks, and nothing else, when the periods list fails', async () => {
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    vi.mocked(fetchPeriods).mockRejectedValue(new ApiError('the server had a problem', 503))
+    renderPage('/espp?section=purchase')
+    await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
+    await waitFor(() => expect(vi.mocked(fetchPeriods)).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('list', { name: 'Rate checks' })).toBeNull()
+    expect(screen.queryByText(/couldn.t load|could not load/i)).toBeNull()
   })
 })
