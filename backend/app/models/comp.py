@@ -14,8 +14,9 @@ class EsppLot(Base):
     purchase_date: Mapped[date] = mapped_column(Date, unique=True)
     qualifying_date: Mapped[date] = mapped_column(Date)
     shares: Mapped[Decimal] = mapped_column(Numeric(12, 4))
-    # Numeric(14,5), not (14,4): the sheet's purchase price genuinely carries 5 dp
-    # (0.85 x 52.347 = 44.49495) — 4 dp would break cent-exact cost-basis reconciliation.
+    # Numeric(14,5), not (14,4): a lot bought before a stock split carries its
+    # split-adjusted price (61.23 / 8 = 7.65375 after a 2-for-1 and a 4-for-1), and 4 dp
+    # would break cent-exact cost-basis reconciliation for it.
     subscription_price: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     purchase_fmv: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     purchase_price: Mapped[Decimal] = mapped_column(Numeric(14, 5))
@@ -188,12 +189,14 @@ class VestDateException(Base):
 class EsppOffering(Base):
     """A ~24-month ESPP enrollment window: the subscription price fixed at its start.
 
-    Dashboard-only — the workbook has no offerings concept, so the importer never reads
-    or writes this table (rsu_grants' posture, pinned by test). Purchase periods link to
-    offerings BY DATE, never FK: a period's offering is the row with the greatest
-    offering_start <= period_start (espp_calc.plan_year_rows), so adding an offering
-    retroactively re-prices later periods with zero re-linking and a mid-cycle reset is
-    just another row.
+    Dashboard-only — the workbook has no offerings concept, so the importer never writes
+    this table (rsu_grants' posture, pinned by test); it only READS it, because a lot's
+    first qualifying day derives from its covering offering (2026-12-06 spec §2). Purchases
+    link to offerings BY DATE, never FK: a purchase's offering is the row with the greatest
+    offering_start <= its purchase date (espp_calc.covering_offering), and offering_start
+    is the grant date — the offering's first trading day. Adding an offering therefore
+    re-prices later purchases with zero re-linking, and a mid-cycle reset is just another
+    row.
     """
 
     __tablename__ = "espp_offerings"
