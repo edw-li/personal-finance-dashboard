@@ -1668,23 +1668,69 @@ async def test_what_if_duplicate_legs_cannot_oversell_in_aggregate(auth_client, 
     )
 
 
-async def test_what_if_duplicate_lot_422(auth_client, db, definitions):
-    """Listing a lot twice would double-count its ordinary income and capital gain."""
+@pytest.mark.parametrize(
+    ("legs", "message"),
+    [
+        # Two whole-lot legs: the sale the old one-leg-per-lot rule was there to stop.
+        ([{"sale_price": "150"}, {"sale_price": "160"}], "selling 20.0000"),
+        ([{"shares": "4"}, {"shares": "7"}], "selling 11.0000"),  # one share over
+        ([{}, {"shares": "0.0001"}], "selling 10.0001"),  # the whole lot, then a sliver more
+    ],
+)
+async def test_what_if_legs_of_one_lot_cannot_oversell_it_in_aggregate(
+    auth_client, db, definitions, legs, message
+):
+    """The fence sums the legs of a lot, as the brokerage fence does across a security:
+    listing a lot twice must not double-count its ordinary income and capital gain."""
     await seeded_2024(auth_client)
     lot_id = await seed_lot(db)
-
     resp = await auth_client.post(
         WHAT_IF,
         json={
             "year": 2024,
-            "espp_sales": [
-                {"lot_id": lot_id, "sale_price": "150"},
-                {"lot_id": lot_id, "sale_price": "160"},
-            ],
+            "espp_sales": [{"lot_id": lot_id, "sale_price": "150", **leg} for leg in legs],
         },
     )
     assert resp.status_code == 422
-    assert resp.json()["detail"] == f"lot {lot_id} appears more than once"
+    assert resp.json()["detail"] == (
+        f"{message} shares of lot {lot_id} across the scenario — only 10.0000 held"
+    )
+
+
+async def test_what_if_two_partial_legs_of_one_lot_price_independently(
+    auth_client, db, definitions
+):
+    """Legs whose shares sum within the lot are two sales of it, each judged on its own
+    shares, price and day: 4 shares at 150 in March and 6 at 130 in September."""
+    await seeded_2024(auth_client)
+    lot_id = await seed_lot(db)
+    body = await what_if(
+        auth_client,
+        espp_sales=[
+            {"lot_id": lot_id, "sale_price": "150", "shares": "4", "sale_date": "2024-03-15"},
+            {"lot_id": lot_id, "sale_price": "130", "shares": "6", "sale_date": "2024-09-03"},
+        ],
+    )
+    march, september = body["espp_sale_details"]
+    assert (march["shares"], march["sale_date"], march["proceeds"]) == (
+        "4.0000",
+        "2024-03-15",
+        "600.00",
+    )
+    # (120 - 85) x 4 ordinary; 600.00 - (340.00 + 140.00) capital.
+    assert (march["ordinary_income"], march["capital_gain"]) == ("140.00", "120.00")
+    assert (september["shares"], september["sale_date"], september["proceeds"]) == (
+        "6.0000",
+        "2024-09-03",
+        "780.00",
+    )
+    # (120 - 85) x 6 ordinary; 780.00 - (510.00 + 210.00) capital.
+    assert (september["ordinary_income"], september["capital_gain"]) == ("210.00", "60.00")
+    # The two legs add up in the scenario, not one of them twice.
+    changed = {row["key"]: row["after"] for row in body["changed_inputs"]}
+    assert changed == {"ltcg_espp_component": "180.00", "w2_espp_sale_component": "350.00"}
+    assert body["sale_summary"]["proceeds"] == "1380.00"
+    assert body["warnings"] == []
 
 
 async def test_what_if_no_price_paths_422(auth_client, db, definitions):

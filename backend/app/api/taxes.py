@@ -2905,9 +2905,10 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
     # ESPP legs.
     espp_details: list[EsppSaleDetail] = []
     if body.espp_sales:
-        # One sale per lot: listing a lot twice would double-count its ordinary income
-        # and capital gain into the scenario (branch review I1's ESPP half).
-        seen_lots: set[int] = set()
+        # A lot may sell in parts, one leg each, but the oversell fence sums its legs, as the
+        # brokerage fence does across a security: two whole-lot legs would double-count its
+        # ordinary income and capital gain into the scenario (branch review I1's ESPP half).
+        requested_lot_shares: dict[int, Decimal] = {}
         _ticker, quote_price, _quoted_at = await _espp_quote(db)
         # One read for the whole request: the plan discount is a single plan-wide rate, and
         # every leg's qualified ordinary cap must be priced against the same one.
@@ -2916,17 +2917,21 @@ async def what_if(body: WhatIfIn, db: AsyncSession = Depends(get_db)) -> WhatIfO
         # future one, and never a day already behind us, which is today again for a past year.
         default_sale_date = max(today, date(year, 1, 1))
         for leg in body.espp_sales:
-            if leg.lot_id in seen_lots:
-                raise HTTPException(
-                    status_code=422, detail=f"lot {leg.lot_id} appears more than once"
-                )
-            seen_lots.add(leg.lot_id)
             lot = await db.get(EsppLot, leg.lot_id)
             if lot is None:
                 raise HTTPException(status_code=404, detail=f"unknown lot {leg.lot_id}")
             if lot.sold_date is not None:
                 raise HTTPException(status_code=409, detail=f"lot {leg.lot_id} already sold")
             leg_shares = lot.shares if leg.shares is None else _espp_leg_shares(leg.shares, lot)
+            requested_lot_shares[lot.id] = requested_lot_shares.get(lot.id, ZERO) + leg_shares
+            if requested_lot_shares[lot.id] > lot.shares:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"selling {requested_lot_shares[lot.id]} shares of lot {lot.id} "
+                        f"across the scenario — only {lot.shares} held"
+                    ),
+                )
             leg_sale_date = (
                 # A lot bought after the default day (a future-dated row) sells the day it was
                 # bought: a defaulted leg never sells before its purchase.
