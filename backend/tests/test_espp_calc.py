@@ -694,7 +694,7 @@ def _stored(
     pct: str = "0.140000000",
 ) -> StoredPeriod:
     """A stored espp_periods row for the PLANNER: both dates are positional because the
-    planner slots rows by period_end and resolves offerings by period_start."""
+    planner slots rows by period_end — the purchase date that coverage keys on too."""
     return StoredPeriod(
         id=id_,
         label=label,
@@ -722,7 +722,7 @@ def test_plan_year_rows_stored_rows_win_verbatim():
     assert warnings == []
     assert [r.label for r in rows] == ["1H24", "2H24"]
     assert all(r.stored and r.period_id is not None for r in rows)
-    # Boundary: period_start == offering_start resolves to that offering (<=, not <).
+    # Coverage keys on the PURCHASE date: the latest offering starting on or before it wins.
     assert rows[0].subscription_price == D("48.50900")
     assert rows[0].offering_start == date(2023, 9, 1)
 
@@ -747,7 +747,7 @@ def test_plan_year_rows_derives_empty_slots_with_carried_values():
     # Values carry forward from the latest stored period overall.
     assert rows[0].semi_annual_base == D("70000")
     assert rows[0].contribution_pct == D("0.150000000")
-    # Both slots start on/after 2025-09-01, so both wear the reset offering's price.
+    # Both PURCHASES fall after the reset offering's start, so both wear its price.
     assert all(r.subscription_price == D("175.25") for r in rows)
     assert all(r.offering_start == date(2025, 9, 1) for r in rows)
 

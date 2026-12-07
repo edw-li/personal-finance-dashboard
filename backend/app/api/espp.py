@@ -58,6 +58,7 @@ from app.services.employer_ticker import read_employer_ticker
 from app.services.espp_calc import (
     OfferingInfo,
     StoredPeriod,
+    last_weekday_of,
     lot_metrics,
     plan_year_rows,
     position_totals,
@@ -723,12 +724,12 @@ async def modeler(
     years = {row.period_end.year for row in stored} | {today.year, today.year + 1}
     if offerings:
         first = offerings[0].offering_start
-        # An offering's first purchase: a start on/before Mar 1 is covered by that
-        # year's Mar–Aug period (the Aug purchase); any later start waits for a slot
-        # whose purchase lands NEXT year (Sep 1 → next Feb; an off-cycle Apr–Aug
-        # hire-month start → also next Feb). Keying on Mar 1, not month >= 9, keeps
-        # an uncovered start year out of the chips.
-        first_purchase_year = first.year if first <= date(first.year, 3, 1) else first.year + 1
+        # An offering's first purchase is the first Feb/Aug purchase on or after its start
+        # (coverage keys on the purchase date, 2026-12-06 spec §3): a start up to the last
+        # weekday of August still buys that year; any later one waits for next February.
+        first_purchase_year = (
+            first.year if first <= last_weekday_of(first.year, 8) else first.year + 1
+        )
         years.update(range(first_purchase_year, today.year + 1))
 
     sub_sources = {"offering" if row.offering_start is not None else "latest_price" for row in rows}

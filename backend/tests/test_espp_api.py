@@ -1084,14 +1084,31 @@ async def test_modeler_available_years_composition(auth_client, priced_ticker):
 async def test_modeler_available_years_skips_an_uncovered_off_cycle_start_year(
     auth_client, priced_ticker
 ):
-    # An off-cycle (hire-month) offering starting after Mar 1 buys nothing until the
-    # NEXT year's February — its start year must not get a chip.
+    # Coverage keys on the PURCHASE date (2026-12-06 spec §3): an offering starting after
+    # the year's August purchase buys nothing until the NEXT year's February — its start
+    # year gets no chip. Sep 3, 2024 (a Tuesday) is after Aug 30, 2024, the last weekday.
     current = clock.product_today().year
     await auth_client.post(
-        OFFERINGS, json={"offering_start": "2024-06-01", "subscription_price": "100"}
+        OFFERINGS, json={"offering_start": "2024-09-03", "subscription_price": "100"}
     )
     years = (await auth_client.get(MODELER)).json()["available_years"]
     assert 2024 not in years
+    assert years == sorted(set(range(2025, current + 1)) | {current, current + 1})
+
+
+async def test_modeler_available_years_count_an_offering_starting_on_its_first_trading_day(
+    auth_client,
+):
+    # An offering dated at its first trading day, Mar 3, 2025 (a Monday; Mar 1 was a
+    # Saturday), covers the Aug 29, 2025 purchase, so 2025 IS a purchase year. The old
+    # "start on or before Mar 1" rule dropped it.
+    current = clock.product_today().year
+    await auth_client.post(
+        OFFERINGS, json={"offering_start": "2025-03-03", "subscription_price": "100"}
+    )
+    resp = await auth_client.get(MODELER, params={"purchase_fmv": "50"})
+    assert resp.status_code == 200, resp.text
+    years = resp.json()["available_years"]
     assert years == sorted(set(range(2025, current + 1)) | {current, current + 1})
 
 

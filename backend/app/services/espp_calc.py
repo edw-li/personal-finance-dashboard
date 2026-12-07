@@ -21,6 +21,7 @@ purchase_fmv > 0, so `purchase_price` is at least 0.01 and neither division can 
 """
 
 import calendar
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
@@ -206,11 +207,26 @@ def last_weekday_of(year: int, month: int) -> date:
 @dataclass(frozen=True)
 class OfferingInfo:
     """One espp_offerings row, as the router hands it over. Input order does not matter:
-    resolution takes the GREATEST offering_start at or before a period's start, and
+    coverage takes the GREATEST offering_start on or before a PURCHASE date, and
     offering_start is UNIQUE, so no tie can exist."""
 
     offering_start: date
     subscription_price: Decimal
+
+
+def covering_offering(
+    offerings: Sequence[OfferingInfo], purchase_date: date
+) -> OfferingInfo | None:
+    """The offering a purchase belongs to: the latest offering_start on or before the
+    purchase date (spec §3). Its offering_start is the grant date — the offering's first
+    trading day, which can fall days after the 1st a period starts on, so coverage keys on
+    the purchase, never on the period's calendar start. A reset offering that starts right
+    after a February purchase covers the August purchase and not the February one."""
+    return max(
+        (o for o in offerings if o.offering_start <= purchase_date),
+        key=lambda o: o.offering_start,
+        default=None,
+    )
 
 
 @dataclass(frozen=True)
@@ -236,20 +252,16 @@ class RowPlan:
 
 def _resolve_subscription(
     offerings: list[OfferingInfo],
-    period_start: date,
+    purchase_date: date,
     latest_quote: Decimal | None,
     override: Decimal | None,
 ) -> tuple[Decimal | None, date | None]:
-    """Greatest offering_start <= period_start wins (<=: an offering starting the same
-    day the period does covers it — spec §3.1). Override beats everything and carries no
-    offering provenance; a gap falls back to the quote; no quote leaves it unpriced."""
+    """The covering offering's price (coverage keys on the purchase date, spec §3).
+    Override beats everything and carries no offering provenance; a gap falls back to the
+    quote; no quote leaves it unpriced."""
     if override is not None:
         return override, None
-    covering = max(
-        (o for o in offerings if o.offering_start <= period_start),
-        key=lambda o: o.offering_start,
-        default=None,
-    )
+    covering = covering_offering(offerings, purchase_date)
     if covering is not None:
         return covering.subscription_price, covering.offering_start
     return latest_quote, None
@@ -272,9 +284,9 @@ def plan_year_rows(
     """
     warnings: list[str] = []
 
-    def resolve(label: str, period_start: date) -> tuple[Decimal | None, date | None]:
+    def resolve(label: str, purchase_date: date) -> tuple[Decimal | None, date | None]:
         sub, off_start = _resolve_subscription(
-            offerings, period_start, latest_quote, subscription_override
+            offerings, purchase_date, latest_quote, subscription_override
         )
         if sub is not None and off_start is None and subscription_override is None:
             warnings.append(
@@ -283,7 +295,7 @@ def plan_year_rows(
         return sub, off_start
 
     def planned(row: StoredPeriod) -> RowPlan:
-        sub, off_start = resolve(row.label, row.period_start)
+        sub, off_start = resolve(row.label, row.period_end)
         return RowPlan(
             period_id=row.id,
             stored=True,
@@ -311,7 +323,7 @@ def plan_year_rows(
         )
 
     def derived(label: str, start: date, end: date) -> RowPlan:
-        sub, off_start = resolve(label, start)
+        sub, off_start = resolve(label, end)
         return RowPlan(
             period_id=None,
             stored=False,

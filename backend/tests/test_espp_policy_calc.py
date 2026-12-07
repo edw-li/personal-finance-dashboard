@@ -42,3 +42,29 @@ def test_anniversary_moves_feb_29_to_feb_28_in_a_non_leap_year():
 )
 def test_first_qualifying_day_is_the_later_anniversary_plus_one_day(purchase, grant, first_day):
     assert calc.first_qualifying_day(purchase, grant) == first_day
+
+
+# --- rule A, spec §3: coverage keys on the PURCHASE date ---
+
+FIRST = calc.OfferingInfo(offering_start=date(2030, 9, 3), subscription_price=D("40.00"))
+RESET = calc.OfferingInfo(offering_start=date(2031, 3, 3), subscription_price=D("30.00"))
+
+
+def test_covering_offering_is_the_latest_start_on_or_before_the_purchase():
+    offerings = [RESET, FIRST]  # input order does not matter
+    assert calc.covering_offering(offerings, date(2030, 8, 30)) is None  # before both
+    assert calc.covering_offering(offerings, date(2031, 2, 28)) == FIRST
+    assert calc.covering_offering(offerings, date(2031, 3, 3)) == RESET  # on its start: <=
+    assert calc.covering_offering(offerings, date(2031, 8, 29)) == RESET
+
+
+def test_plan_year_rows_prices_each_purchase_from_the_offering_covering_its_purchase_date():
+    # The derived rows START on the 1st (Sep 1, 2030 and Mar 1, 2031): days before each
+    # offering's first trading day. Keyed on the start, the first row had no offering and
+    # the second wore the old price. Keyed on the purchase, Feb 28 is covered by the Sep 3
+    # offering and Aug 29 by the Mar 3 reset.
+    rows, _ = calc.plan_year_rows(2031, [], [FIRST, RESET], None, None)
+    assert [(r.period_end, r.subscription_price, r.offering_start) for r in rows] == [
+        (date(2031, 2, 28), D("40.00"), date(2030, 9, 3)),
+        (date(2031, 8, 29), D("30.00"), date(2031, 3, 3)),
+    ]
