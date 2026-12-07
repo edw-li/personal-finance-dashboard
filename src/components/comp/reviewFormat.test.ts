@@ -179,6 +179,20 @@ describe('check sentences — never colour-only', () => {
     expect(incomplete(['A', 'B'])).toBe('Add grant dates to A and B to check this')
     expect(incomplete(['A', 'B', 'C'])).toBe('Add grant dates to A, B and C to check this')
   })
+
+  it('sends a grant the engine cannot schedule to the grants card, not to a grant date', () => {
+    const incomplete = (left: string[]) =>
+      unvestedCheckText(unvested({ dashboard_shares: 0, difference: -455, status: 'incomplete', undated_grants: left }))
+    // The server's own suffix names it; a date would not make its vesting schedulable.
+    expect(incomplete(['FY29 Grant (cannot be scheduled)'])).toBe("Fix FY29 Grant's vesting on the grants card")
+    expect(incomplete(['FY29 Grant (cannot be scheduled)', 'FY30 Grant (cannot be scheduled)'])).toBe(
+      'Fix the vesting of FY29 Grant and FY30 Grant on the grants card',
+    )
+    // Both reasons at once: each grant gets its own remedy.
+    expect(incomplete(['FY31 Focal', 'FY29 Grant (cannot be scheduled)'])).toBe(
+      "Add a grant date to FY31 Focal to check this; fix FY29 Grant's vesting on the grants card",
+    )
+  })
 })
 
 describe('reviewCheckSummary — one table cell for every check of a review', () => {
@@ -242,6 +256,17 @@ describe('reviewCheckSummary — one table cell for every check of a review', ()
     expect(reviewCheckSummary({ ...matching, unvested_check: incomplete })).toEqual({
       tone: 'incomplete',
       text: 'Add grant dates',
+    })
+    // A grant the engine cannot schedule needs its vesting fixed, not a date.
+    const stuck = { ...incomplete, undated_grants: ['FY29 Grant (cannot be scheduled)'] }
+    expect(reviewCheckSummary({ ...matching, unvested_check: stuck })).toEqual({
+      tone: 'incomplete',
+      text: 'Fix grant vesting',
+    })
+    const both = { ...incomplete, undated_grants: ['FY31 Focal', 'FY29 Grant (cannot be scheduled)'] }
+    expect(reviewCheckSummary({ ...matching, unvested_check: both })).toEqual({
+      tone: 'incomplete',
+      text: 'Add grant dates, fix vesting',
     })
     expect(
       reviewCheckSummary({

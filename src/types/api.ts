@@ -1849,10 +1849,12 @@ export interface UnvestedCheckOut {
   dashboard_shares: number
   /** dashboard − stated. */
   difference: number
-  /** 'incomplete' while any grant lacks a grant date: those are listed in `undated_grants` and
-   *  left out of the sum — the fix is to add their dates. */
+  /** 'incomplete' while any grant is left out of the sum: those are listed in `undated_grants`. */
   status: UnvestedCheckStatus
   by_grant: UnvestedGrantOut[]
+  /** The grants left out: an undated one whose first vest is after the as-of day, named by its
+   *  label (the fix is its grant date), or a hand-edited row the vest engine refuses, named
+   *  "<label> (cannot be scheduled)" (the fix is its vesting). */
   undated_grants: string[]
 }
 

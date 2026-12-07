@@ -165,20 +165,53 @@ export function statementRsuCheck(
   }
 }
 
+/** How the server names a grant it left out of the unvested sum because the vest engine refuses
+ *  its stored row (comp_calc: a hand-edited grant the writer would never have saved). */
+const UNSCHEDULABLE = ' (cannot be scheduled)'
+
+/** The grants an incomplete unvested check left out, by why: an `undated` grant may have been
+ *  made either side of the statement's date and needs its grant date; an `unschedulable` one
+ *  (named without the server's suffix) has vesting the engine refuses — a date would not help. */
+export function leftOutGrants(check: Pick<UnvestedCheckOut, 'undated_grants'>): { undated: string[]; unschedulable: string[] } {
+  const undated: string[] = []
+  const unschedulable: string[] = []
+  for (const name of check.undated_grants) {
+    if (name.endsWith(UNSCHEDULABLE)) unschedulable.push(name.slice(0, -UNSCHEDULABLE.length))
+    else undated.push(name)
+  }
+  return { undated, unschedulable }
+}
+
+/** What an incomplete check asks for, a remedy per reason (leftOutGrants). */
+function incompleteText(check: UnvestedCheckOut): string {
+  const { undated, unschedulable } = leftOutGrants(check)
+  const asks: string[] = []
+  if (undated.length > 0) {
+    asks.push(
+      undated.length === 1
+        ? `Add a grant date to ${andList(undated)} to check this`
+        : `Add grant dates to ${andList(undated)} to check this`,
+    )
+  }
+  if (unschedulable.length > 0) {
+    const fix =
+      unschedulable.length === 1
+        ? `${unschedulable[0]}'s vesting on the grants card`
+        : `the vesting of ${andList(unschedulable)} on the grants card`
+    asks.push(asks.length === 0 ? `Fix ${fix}` : `fix ${fix}`)
+  }
+  return asks.join('; ')
+}
+
 /** The stated total unvested against the schedule's own count on the statement's date, in the
  *  STATEMENT's units: a pre-split statement's `split` divides the dashboard's count and the gap,
  *  and `stated` — the statement's own figure — is quoted as written ("statement 121 sh"), never
- *  as the 1,210 today's-units count the server compared. An incomplete check names the undated
- *  grants instead of a number: those are left out of the sum, so any figure printed would be a
- *  confident wrong one. */
+ *  as the 1,210 today's-units count the server compared. An incomplete check names the grants
+ *  left out of the sum instead of a number — any figure printed would be a confident wrong one —
+ *  with what each needs (incompleteText). */
 export function unvestedCheckText(check: UnvestedCheckOut, split = 1, stated: string | null = null): string {
   const on = formatDate(check.as_of)
-  if (check.status === 'incomplete') {
-    const names = andList(check.undated_grants)
-    return check.undated_grants.length === 1
-      ? `Add a grant date to ${names} to check this`
-      : `Add grant dates to ${names} to check this`
-  }
+  if (check.status === 'incomplete') return incompleteText(check)
   const statement = formatShares(stated ?? statementShares(check.stated_shares, split))
   if (check.status === 'match') return `${statement} sh unvested on ${on} — matches`
   return (
@@ -203,7 +236,8 @@ export type CheckTone = 'ok' | 'warn' | 'incomplete' | 'none'
  * Every check of a saved review in one table cell. A difference outranks everything (it is the
  * one thing to act on) and the FIRST is named, in the statement's reading order — grants, then
  * annual pay, then the unvested total — which is the order the user would re-read the document
- * in. Then "Add grant dates" when the unvested check is waiting on them; then "✓ Matches" when
+ * in. Then "Add grant dates" when the unvested check is waiting on them ("Fix grant vesting"
+ * when it waits on a grant the engine cannot schedule); then "✓ Matches" when
  * at least one check ran and all agreed; and "—" for a review that states nothing to check.
  */
 export function reviewCheckSummary(review: CompEventOut): { tone: CheckTone; text: string } {
@@ -220,7 +254,12 @@ export function reviewCheckSummary(review: CompEventOut): { tone: CheckTone; tex
   if (unvested?.status === 'differs') {
     return { tone: 'warn', text: `△ Unvested differs by ${formatShares(Math.abs(unvested.difference))} sh — see grants` }
   }
-  if (unvested?.status === 'incomplete') return { tone: 'incomplete', text: 'Add grant dates' }
+  if (unvested?.status === 'incomplete') {
+    const { undated, unschedulable } = leftOutGrants(unvested)
+    const text =
+      unschedulable.length === 0 ? 'Add grant dates' : undated.length === 0 ? 'Fix grant vesting' : 'Add grant dates, fix vesting'
+    return { tone: 'incomplete', text }
+  }
   const ran = review.rsu_checks.length > 0 || review.annual_pay_status !== null || unvested !== null
   return ran ? { tone: 'ok', text: '✓ Matches' } : { tone: 'none', text: '—' }
 }
