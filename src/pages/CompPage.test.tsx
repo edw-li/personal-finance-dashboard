@@ -759,6 +759,13 @@ describe('CompPage — vesting schedule', () => {
     expect(table.queryByText('×1')).toBeNull()
   })
 
+  it('names the grants card’s form, so its boxes are told apart from the statement form’s', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    const form = await screen.findByRole('form', { name: 'RSU grants' })
+    expect(within(form).getByLabelText('Label')).toBeTruthy()
+    expect(within(form).getByRole('button', { name: 'Add grant' })).toBeTruthy()
+  })
+
   it('keeps the vest-date exceptions under the grants, in Manage', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     const none = await screen.findByText(

@@ -329,7 +329,8 @@ export default function RsuGrantsPanel({
   return (
     <section className="card">
       <h2 className="eyebrow">
-        RSU grants
+        {/* The title alone names the form below: the whole heading would add the ⓘ's own name. */}
+        <span id="rsu-grants-title">RSU grants</span>
         <InfoHint text="Grant parameters only — the schedule is computed. Dashboard-only: workbook imports never touch grants." />
       </h2>
       <p className="drill-hint">
@@ -366,8 +367,11 @@ export default function RsuGrantsPanel({
           </div>
         </>
       )}
+      {/* Named, so its boxes ("Kind", "First vest", "Award ID"…) are told apart from the
+          statement form's same-named ones in this section. */}
       <form
         ref={editorRef}
+        aria-labelledby="rsu-grants-title"
         onChangeCapture={() => { setError(null); saveState.clearError() }}
         className="comp-form"
         onSubmit={(e) => {
