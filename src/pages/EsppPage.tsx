@@ -4,12 +4,13 @@ import { SaveStatus } from '../components/feedback/SaveStatus'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../components/feedback/reveal'
 import { undoBatch } from '../api/lifecycle'
 import { useToast } from '../components/ToastProvider'
-import { nextFrame } from '../components/reorder/reorderDom'
+import { cancelFrame, nextFrame } from '../components/reorder/reorderDom'
 import { useSaveState } from '../components/feedback/useSaveState'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
 import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
+import { useLocalSectionVisible } from '../components/shell/localSectionContext'
 import Segmented from '../components/shell/Segmented'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -40,6 +41,7 @@ import EsppPriceCard from '../components/espp/EsppPriceCard'
 import LimitChainMeter from '../components/espp/LimitChainMeter'
 import LotAnatomyCard from '../components/espp/LotAnatomyCard'
 import PositionStrip from '../components/espp/PositionStrip'
+import ResetWatchBanner from '../components/espp/ResetWatchBanner'
 import { useLoggedFix } from '../components/espp/useLoggedFix'
 import Feed, { FeedBanner } from '../components/shell/Feed'
 import { useScrollEdges } from '../components/useScrollEdges'
@@ -55,6 +57,7 @@ import type {
   EsppOfferingCreate,
   EsppOfferingOut,
   EsppPeriodCreate,
+  EsppResetSuggestion,
   PricePoint,
 } from '../types/api'
 import { canonicalAmount, isAmount } from '../utils/amount'
@@ -723,6 +726,7 @@ function OfferingsPanel({
   bars,
   onChanged,
   goTo,
+  initialForm,
 }: {
   offerings: EsppOfferingOut[]
   // Employer daily closes for the "use close" chip; empty when the ticker/bars are absent.
@@ -730,12 +734,15 @@ function OfferingsPanel({
   onChanged: () => void | Promise<void>
   /** The page's view switch — the empty note's door into the Purchase model view (spec §14). */
   goTo: (section: EsppSection) => void
+  /** "Add reset offering" from the Summary banner (2026-12-06 spec §5): the form opens on these
+   *  values through a keyed remount (the page's `offeringSeed`). Unsaved until Add offering. */
+  initialForm?: OfferingFormState
 }) {
-  const [form, setForm] = useState<OfferingFormState>(EMPTY_OFFERING)
+  const [form, setForm] = useState<OfferingFormState>(() => initialForm ?? EMPTY_OFFERING)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, offerings, 'data-offering-id')
+  const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, offerings, 'data-offering-id', EMPTY_OFFERING)
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
   // The server's first-trading-day checks (2026-12-06 spec §3); absent on a pre-batch payload.
@@ -751,6 +758,27 @@ function OfferingsPanel({
     setError(null)
   }
   useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  // A seeded mount reveals the form and focuses its first box once its view is showing — DOM
+  // calls only, no state (ProfilesPanel's seeded mount). `visible` is the wait: the seed and the
+  // view switch can land in different commits, and a hidden box takes no focus. Two frames: the
+  // switch's own scroll restore (useLocalSections) runs on the first, and the reveal must land
+  // after it. The ref is written in the frame callback, so a StrictMode re-run still reveals.
+  const visible = useLocalSectionVisible()
+  const revealedSeed = useRef(false)
+  useEffect(() => {
+    if (initialForm === undefined || !visible || revealedSeed.current) return
+    let inner = 0
+    const outer = nextFrame(() => {
+      inner = nextFrame(() => {
+        revealedSeed.current = true
+        revealEditor(editorRef.current, '#offering-start')
+      })
+    })
+    return () => {
+      cancelFrame(outer)
+      cancelFrame(inner)
+    }
+  }, [initialForm, visible, editorRef])
 
   const set = (field: keyof OfferingFormState) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
@@ -1377,7 +1405,9 @@ function ModelerCard({
       {data !== null && (
         <>
           <p className="drill-hint">{sourceLine(data)}</p>
-          {/* Advisory, not an error: the chain still ran (net-worth-projection precedent). */}
+          {/* Advisory, not an error: the chain still ran (net-worth-projection precedent).
+              Rendered generically, never matched on text: the price reset line rides in here
+              too (2026-12-06 spec §5) — the server composes it, so the card adds none. */}
           {data.warnings.map((warning) => (
             <p key={warning} className="drill-hint espp-warning">
               {warning}
@@ -1558,6 +1588,23 @@ export default function EsppPage() {
   // A click within 2s of leaving the page would otherwise setState on an unmounted tree.
   useEffect(() => () => window.clearTimeout(highlightHold.current), [])
 
+  // "Add reset offering" (2026-12-06 spec §5) seeds the offerings form through a keyed remount —
+  // PaycheckPage's Apply seed. An explicit click, so replacing a half-typed offering is the
+  // asked-for outcome; the form's own Add offering stays the only write.
+  const [offeringSeed, setOfferingSeed] = useState<{ form: OfferingFormState; nonce: number } | null>(null)
+  const addResetOffering = (suggestion: EsppResetSuggestion) => {
+    setOfferingSeed((current) => ({
+      form: {
+        offering_start: suggestion.offering_start,
+        subscription_price: suggestion.subscription_price ?? '',
+        notes: `Reset after the ${formatDate(suggestion.after_purchase)} purchase`,
+      },
+      nonce: (current?.nonce ?? 0) + 1,
+    }))
+    views.setSection('lots')
+  }
+  const resetWatch = lots?.reset_watch ?? null
+
   // Three INDEPENDENT loads: a modeler 422 must not blank the lots table, so each carries
   // its own sequence guard, its own banner and its own busy flag.
   const lotsSeq = useRef(0)
@@ -1734,7 +1781,9 @@ export default function EsppPage() {
           modelerDirty={modelerDirty}
         />
         <LocalSectionPanel state={views} section="summary">
-
+          {lots !== null && resetWatch !== null && (
+            <ResetWatchBanner ticker={lots.espp_ticker} watch={resetWatch} onAdd={addResetOffering} />
+          )}
           {lots !== null && (
             <div className="card-grid">
               <LotAnatomyCard data={lots} onHoverLot={setHighlightLotId} onSelectLot={selectLot} />
@@ -1771,10 +1820,12 @@ export default function EsppPage() {
           >
             {(rows) => (
               <OfferingsPanel
+                key={offeringSeed?.nonce ?? 0}
                 offerings={rows}
                 bars={bars ?? []}
                 onChanged={onOfferingsChanged}
                 goTo={(section) => views.setSection(section)}
+                initialForm={offeringSeed?.form}
               />
             )}
           </Feed>

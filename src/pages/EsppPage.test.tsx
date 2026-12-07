@@ -15,7 +15,15 @@ import type {
 import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import EsppPage from './EsppPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
-import { ACME_AUG_LOT, ACME_BARS, ACME_LOTS, ACME_OFFERING, HOLIDAY_OFFERING } from '../testing/esppPolicyFixtures'
+import {
+  ACME_AUG_LOT,
+  ACME_BARS,
+  ACME_LOTS,
+  ACME_MODELER_2032,
+  ACME_OFFERING,
+  ACME_RESET_WARNING,
+  HOLIDAY_OFFERING,
+} from '../testing/esppPolicyFixtures'
 
 // Every request is stubbed. echarts needs a real canvas and is NEVER rendered in jsdom (house
 // law): since the 2026-09-07 visuals this page mounts two ChartCards, and two live echarts
@@ -1943,5 +1951,41 @@ describe('EsppPage — offerings key on the first trading day (2026-12-06 spec �
     expect(
       await screen.findByText(/add each offering's first trading day and its close to drive the/),
     ).toBeTruthy()
+  })
+})
+
+describe('EsppPage — the price reset watch (2026-12-06 spec §5)', () => {
+  it('shows the watch on Summary and opens the offering form seeded from a suggestion', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    renderPage('/espp')
+    const banner = await screen.findByRole('region', { name: 'Price reset watch' })
+    fireEvent.click(within(banner).getByRole('button', { name: 'Add reset offering starting Sep 2, 2031' }))
+
+    // The Lots view, its offering form holding the suggestion — unsaved until the user adds it.
+    await screen.findByRole('heading', { name: /Subscription offerings/ })
+    const card = offeringsCard()
+    expect((within(card).getByLabelText('Offering start') as HTMLInputElement).value).toBe('2031-09-02')
+    expect((within(card).getByLabelText('Subscription price') as HTMLInputElement).value).toBe('95.10000')
+    expect((within(card).getByLabelText('Offering notes') as HTMLInputElement).value).toBe(
+      'Reset after the Aug 29, 2031 purchase',
+    )
+    await waitFor(() => expect(document.activeElement?.id).toBe('offering-start'))
+    expect(vi.mocked(createOffering)).not.toHaveBeenCalled()
+  })
+
+  it('stays off Summary for a payload with nothing to watch', async () => {
+    renderPage('/espp')
+    // The strip's labels land with the lots payload, in the same commit the banner would.
+    await screen.findAllByText('Market value')
+    expect(screen.queryByRole('region', { name: 'Price reset watch' })).toBeNull()
+  })
+
+  it("warns on the Purchase model card in the server's own words, once", async () => {
+    // The modeler line is the server's (it rides in `warnings`): the card composes no second one.
+    vi.mocked(fetchModeler).mockResolvedValue(ACME_MODELER_2032)
+    renderPage('/espp?section=purchase')
+    const line = await screen.findByText(ACME_RESET_WARNING)
+    expect(line.className).toBe('drill-hint espp-warning')
+    expect(screen.getAllByText(/is below your \$104\.50 subscription price/)).toHaveLength(1)
   })
 })
