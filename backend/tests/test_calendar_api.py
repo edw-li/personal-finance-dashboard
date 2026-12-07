@@ -6,6 +6,7 @@ import re
 from datetime import UTC, date, datetime
 from decimal import ROUND_DOWN, Decimal
 
+import pytest
 from sqlalchemy import select
 
 from app.api import calendar as calendar_api
@@ -118,6 +119,30 @@ async def test_calendar_validates_the_span(auth_client):
     assert boundary.status_code == 200
     missing_end = await auth_client.get(f"{CALENDAR}?start=2026-01-01")
     assert missing_end.status_code == 422  # both params are required
+
+
+@pytest.mark.parametrize("path", [CALENDAR, f"{CALENDAR}/export.ics"])
+@pytest.mark.parametrize(
+    ("start", "end", "field"),
+    [
+        ("9999-12-01", "9999-12-31", "start"),  # the generators step past year 9999
+        ("0001-01-01", "0001-01-31", "start"),  # and before year 1
+        ("1899-12-15", "1900-01-15", "start"),
+        ("2100-12-01", "2101-01-31", "end"),
+    ],
+)
+async def test_the_window_stays_inside_the_supported_years(auth_client, path, start, end, field):
+    """A mistyped year 422s at the boundary, the house century fence, instead of a 500 from
+    the date arithmetic in a generator."""
+    resp = await auth_client.get(f"{path}?start={start}&end={end}")
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == f"{field}: date must be between 1900-01-01 and 2100-12-31"
+
+
+@pytest.mark.parametrize("path", [CALENDAR, f"{CALENDAR}/export.ics"])
+async def test_the_last_supported_month_still_composes(auth_client, path):
+    resp = await auth_client.get(f"{path}?start=2100-12-01&end=2100-12-31")
+    assert resp.status_code == 200, resp.text
 
 
 async def test_calendar_composes_the_whole_household_datebook(auth_client, db, monkeypatch):
