@@ -1111,6 +1111,10 @@ export interface SaleLegIn {
 export interface EsppSaleIn {
   lot_id: number
   sale_price?: string
+  // 2026-12-06 spec §9: a slice of the lot (default: the whole lot), sold on a given day (default:
+  // today in the current year, else Jan 1 of the what-if year — never earlier than today).
+  shares?: string
+  sale_date?: string
 }
 
 export interface WhatIfDelta {
@@ -1164,6 +1168,9 @@ export interface EsppSaleDetailOut {
   term: string
   disposition: string
   warnings: string[]
+  // 2026-12-06 spec §9. OPTIONAL: a pre-batch payload has neither, and the legs table dashes them.
+  sale_date?: string
+  adjusted_basis?: string // price × shares + ordinary income — the basis Form 8949 reports
 }
 
 /**
@@ -1432,16 +1439,26 @@ export interface EsppLotOut {
   // Average paid per share over every lot bought up to and including this one, 5dp — the
   // price chart's stepped rule, never a tax basis. Null only for a stored zero-share chain.
   avg_paid_to_date?: string | null
+  // --- the policy checks (2026-12-06 spec §2, §4). OPTIONAL like the anatomy above: a warm
+  // snapshot from before the batch has none, and the page then lists no checks.
+  // The first qualifying day the covering offering implies; null when no offering covers it.
+  derived_qualifying_date?: string | null
+  // The stored close on purchase_date, 5dp — set only when the stored FMV is more than half a
+  // cent off it (espp_calc.lot_checks); null otherwise, or when the history does not reach it.
+  suggested_fmv?: string | null
+  warnings?: string[]
 }
 
 export interface EsppLotCreate {
   purchase_date: string
-  qualifying_date: string
+  // OMITTED on create = the server derives the first qualifying day from the covering offering
+  // (2026-12-06 spec §2); a typed date earlier than that is a 422, a later one is kept.
+  qualifying_date?: string
   shares: string
   subscription_price: string
   purchase_fmv: string
-  // Omitted (or null) means "use the 85% default" — the server derives
-  // 0.85 x min(subscription_price, purchase_fmv) at 5dp.
+  // Omitted (or null) means "derive it" — the server prices the plan discount on the lower of
+  // subscription_price and purchase_fmv, rounded UP to the cent (2026-12-06 spec §4).
   purchase_price?: string | null
   // The disposition pair must be set (or cleared) together.
   sold_date?: string | null
@@ -1497,6 +1514,8 @@ export interface EsppLotsResponse {
   // OPTIONAL: absent on a warm snapshot from before this batch (the strip ghosts until the
   // mount's fetch lands).
   totals?: EsppLotTotals
+  // 2026-12-06 spec §5 — the Summary banner's source. OPTIONAL: absent before the batch.
+  reset_watch?: EsppResetWatchOut
 }
 
 export interface EsppOfferingOut {
@@ -1505,6 +1524,12 @@ export interface EsppOfferingOut {
   // Numeric(14,5) — render verbatim (kind="plain" column), never formatCurrency's 2dp.
   subscription_price: string
   notes: string | null
+  // --- the first-trading-day checks (2026-12-06 spec §3). OPTIONAL: absent before the batch.
+  warnings?: string[]
+  suggested_start?: string | null // the first trading day, when the stored start was not one
+  // The close on the (suggested) grant date, 5dp — set only when the stored price is more than
+  // half a cent off it (espp_calc.offering_checks).
+  suggested_price?: string | null
 }
 
 export interface EsppOfferingCreate {
@@ -1524,6 +1549,9 @@ export interface EsppPeriodOut {
   semi_annual_base: string
   additional_payments: string
   contribution_pct: string // 9dp
+  // --- the paycheck comparison (2026-12-06 spec §7), set only on a period that has not purchased.
+  profile_pct?: string | null // 9dp: the ESPP participant's profile in force at period_start
+  rate_warning?: string | null
 }
 
 export interface EsppPeriodCreate {
@@ -1539,6 +1567,30 @@ export interface EsppPeriodCreate {
 // out — an explicit null is a server-side no-op and has no place in the type.
 export type EsppPeriodUpdate = Partial<EsppPeriodCreate>
 
+// --- the price reset watch (2026-12-06 spec §5) and per-purchase FMV provenance (§6)
+
+export type EsppFmvSource = 'lot' | 'close' | 'override' | 'quote'
+
+// The next purchase's covering subscription price against the latest quote, when the quote is lower.
+export interface EsppResetBelow {
+  purchase_date: string
+  subscription_price: string
+  quote: string
+  gap_pct: string // (subscription − quote) ÷ subscription, 6dp — a POSITIVE fraction
+}
+
+// One past purchase that closed below its subscription price with no offering starting after it.
+export interface EsppResetSuggestion {
+  after_purchase: string
+  offering_start: string // the first trading day on or after the 1st of the next month
+  subscription_price: string | null // that day's close; null when the history lacks it
+}
+
+export interface EsppResetWatchOut {
+  below_subscription: EsppResetBelow | null
+  suggested_offerings: EsppResetSuggestion[]
+}
+
 // One modeled row — a stored espp_periods row verbatim, or a derived slot-filler
 // (stored=false, id=null) that materializes only when saved via POST /espp/periods.
 export interface EsppModelerPeriod {
@@ -1553,20 +1605,34 @@ export interface EsppModelerPeriod {
   // The price this row was chained at + provenance (offering_start null = quote/override).
   subscription_price: string
   offering_start: string | null
-  // --- computed chain (espp_calc.run_modeler)
+  // --- computed chain (espp_calc.run_modeler). The five cash figures are null ONLY on a recorded
+  // purchase whose contributions were never stored (contribution_known false, spec §6).
   eligible_earnings: string
-  contribution: string
-  available: string
+  contribution: string | null
+  available: string | null
   purchase_price: string
   shares_before_limit: string
   unused_25k: string // remaining limit at the START of this period
   max_shares_25k: string
   over_limit: boolean
   shares: string
-  cost: string
-  carry_forward_out: string
-  refund: string
+  cost: string | null
+  carry_forward_out: string | null
+  refund: string | null
   value_25k: string
+  // --- per purchase since 2026-12-06 spec §6. OPTIONAL: a warm snapshot from before the batch
+  // has none, and the table then prints the year's FMV with no provenance.
+  purchase_fmv?: string // this row's own FMV, at its source's scale (a lot's 5dp, the quote's 4dp)
+  fmv_source?: EsppFmvSource
+  // A lot was bought inside this row's dates (period_start <= purchase date <= period_end): shares
+  // and price are the lot's. A stored row keeps its stored period_end, which may FOLLOW the
+  // purchase (a calendar end) — no field carries the purchase date itself.
+  recorded?: boolean
+  contribution_known?: boolean
+  // A derived row — neither stored nor recorded — seeded from the latest stored period
+  // (espp_calc.plan_year_rows marks every derived row, a slot-filler beside a stored one too).
+  illustrative?: boolean
+  subscription_source?: 'override' | 'offering' | 'latest_price' | 'assumed_reset'
 }
 
 export interface EsppModelerTotals {
@@ -1579,16 +1645,21 @@ export interface EsppModelerTotals {
   total_shares?: string
   total_contribution?: string
   total_refund?: string
+  // 2026-12-06 spec §6: false when a recorded purchase's contributions are unknown — the
+  // contribution and refund totals then sum the known periods only.
+  contributions_complete?: boolean
 }
 
 export interface EsppModelerOut {
   year: number
   espp_ticker: string | null
-  // LEGACY (stale-tab armor): "params" iff both prices overridden. New UI reads the two
-  // source fields below.
-  price_source: 'params' | 'latest_price'
+  // LEGACY (stale-tab armor): "params" iff both prices overridden, "mixed" when the rows' FMVs
+  // came from different places. New UI reads the two source fields below.
+  price_source: 'params' | 'latest_price' | 'mixed'
   subscription_source: 'override' | 'offering' | 'latest_price' | 'mixed'
-  fmv_source: 'override' | 'latest_price'
+  // A summary of the rows' own fmv_source: "mixed" also covers rows priced from lots or closes
+  // alone (2026-12-06 spec §6) — the rows say which.
+  fmv_source: 'override' | 'latest_price' | 'mixed'
   // Provenance, not data: null whenever no stored quote is behind the numbers.
   quoted_at: string | null
   // The override echo — null when offerings/quote drive per-period (blank knob = smart
@@ -1603,6 +1674,10 @@ export interface EsppModelerOut {
   warnings: string[]
   periods: EsppModelerPeriod[]
   totals: EsppModelerTotals
+  // 2026-12-06 spec §5. OPTIONAL: absent before the batch. The echo is true only when the
+  // assumption was APPLIED — a typed subscription price prices every row, so it switches it off.
+  assume_reset?: boolean
+  reset_watch?: EsppResetWatchOut
 }
 
 // --- paycheck ---
@@ -2907,6 +2982,9 @@ export interface PaceItem {
   /** ESPP only: the most contribution dollars the §423 cap buys at the plan discount. */
   soft_limit?: string | null
   soft_ratio?: string | null // 4dp — the tone and the printed percentage follow THIS one
+  /** ESPP only (2026-12-06 spec §8): what the practical cap assumed — today's quote, when it is
+   *  below the subscription price, or the subscription price. */
+  soft_limit_basis?: 'quote' | 'subscription' | null
   window_label?: string | null
   halves?: PaceHalf[] | null
   /** Always null since 2026-09-23 spec §W1 — nothing borrows a profile any more. */

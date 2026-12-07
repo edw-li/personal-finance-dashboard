@@ -9,6 +9,7 @@ vi.mock('../api/espp', () => ({
   fetchLots: vi.fn(), createLot: vi.fn(), updateLot: vi.fn(), deleteLot: vi.fn(),
   fetchOfferings: vi.fn(), createOffering: vi.fn(), updateOffering: vi.fn(), deleteOffering: vi.fn(),
   createPeriod: vi.fn(), updatePeriod: vi.fn(), deletePeriod: vi.fn(), fetchModeler: vi.fn(),
+  fetchPeriods: vi.fn(), updateLotLogged: vi.fn(), updateOfferingLogged: vi.fn(), updatePeriodLogged: vi.fn(),
 }))
 vi.mock('../api/prices', () => ({ fetchPriceHistory: vi.fn() }))
 vi.mock('../components/EChart', async () => {
@@ -32,7 +33,7 @@ vi.mock('../components/EChart', async () => {
       ),
   }
 })
-import { fetchLots, fetchModeler, fetchOfferings } from '../api/espp'
+import { fetchLots, fetchModeler, fetchOfferings, fetchPeriods } from '../api/espp'
 import { fetchPriceHistory } from '../api/prices'
 
 const renderPage = () => render(<EsppPage />, { wrapper: MemoryRouter })
@@ -44,6 +45,7 @@ beforeEach(() => {
   vi.mocked(fetchOfferings).mockResolvedValue([septOffering])
   // The modeler is Lane 2's concern; a rejected feed keeps its card out of these tests' way.
   vi.mocked(fetchModeler).mockRejectedValue(new Error('not under test'))
+  vi.mocked(fetchPeriods).mockResolvedValue([])
   vi.mocked(fetchPriceHistory).mockResolvedValue({ ticker: 'NVDA', points: bars })
 })
 afterEach(() => {

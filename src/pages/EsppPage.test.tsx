@@ -49,6 +49,10 @@ vi.mock('../api/espp', () => ({
   updatePeriod: vi.fn(),
   deletePeriod: vi.fn(),
   fetchModeler: vi.fn(),
+  fetchPeriods: vi.fn(),
+  updateLotLogged: vi.fn(),
+  updateOfferingLogged: vi.fn(),
+  updatePeriodLogged: vi.fn(),
 }))
 // The offerings panel's "use close" chip reads the employer's daily bars — one lazy call
 // off the lots payload's ticker.
@@ -65,6 +69,7 @@ import {
   fetchLots,
   fetchModeler,
   fetchOfferings,
+  fetchPeriods,
   updateLot,
   updateOffering,
   updatePeriod,
@@ -434,6 +439,8 @@ beforeEach(() => {
   vi.mocked(fetchLots).mockResolvedValue(lotsResponse())
   vi.mocked(fetchOfferings).mockResolvedValue([septOffering])
   vi.mocked(fetchModeler).mockResolvedValue(modelerResponse())
+  // Best-effort since 2026-12-06 spec §7 — the rate checks' list; empty means no checks.
+  vi.mocked(fetchPeriods).mockResolvedValue([])
   vi.mocked(fetchPriceHistory).mockResolvedValue({
     ticker: 'NVDA',
     points: [{ d: '2023-09-01', c: '48.509' }],
