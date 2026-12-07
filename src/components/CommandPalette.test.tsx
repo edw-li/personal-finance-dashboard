@@ -186,10 +186,9 @@ describe('CommandPalette', () => {
     // the list — the arrows follow the map the reader is looking at.
     fireEvent.keyDown(combo(), { key: 'ArrowDown' })
     expect(selection()).toEqual(['false', 'false', 'true'])
-    // A new query clears the arrow override: "spend"'s best match IS its first row, and a
-    // surviving index-2 override would have clamped onto the second one instead. ("spen" alone
-    // now also reaches Comp, through its "special grant" alias — a third row.)
-    type('spend')
+    // A new query clears the arrow override: "spen"'s best match IS its first row, and a
+    // surviving index-2 override would have clamped onto the second one instead.
+    type('spen')
     expect(selection()).toEqual(['true', 'false'])
     fireEvent.keyDown(combo(), { key: 'ArrowDown' })
     expect(selection()).toEqual(['false', 'true'])

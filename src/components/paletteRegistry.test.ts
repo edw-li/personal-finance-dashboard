@@ -21,6 +21,15 @@ describe('paletteRegistry', () => {
     expect(hits[0].label).toBe('Comp')
   })
 
+  // "state" is the state tax table, not a comp statement: Taxes answers it first among the
+  // pages, and Comp — reached by "review", "focal", "special" — is not in the running.
+  it('sends "state" to Taxes, not to Comp', () => {
+    const pages = matchEntries('state', entries).filter((e) => e.kind === 'page')
+    expect(pages[0].label).toBe('Taxes')
+    expect(pages.map((e) => e.label)).not.toContain('Comp')
+    expect(matchEntries('special', entries)[0].label).toBe('Comp')
+  })
+
   // The noun and the verb collide: "Assistant" is a Settings card and "Ask assistant" is
   // the action that opens the drawer. Both score the same, so registry order decides — and
   // it puts actions first, because typing a thing's name means "do it", not "configure it".
