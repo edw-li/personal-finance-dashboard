@@ -546,7 +546,9 @@ async def test_follow_ups_of_an_unknown_review_are_a_404(auth_client):
 async def test_a_profile_on_the_raise_date_at_another_salary_does_not_record_the_raise(
     auth_client, me
 ):
-    await post_ok(auth_client, PROFILES, {"effective_date": "2030-12-01", "annual_salary": "195000"})
+    await post_ok(
+        auth_client, PROFILES, {"effective_date": "2030-12-01", "annual_salary": "195000"}
+    )
     review = await post_ok(
         auth_client,
         EVENTS,
