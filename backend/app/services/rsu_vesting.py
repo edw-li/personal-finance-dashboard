@@ -11,10 +11,11 @@ Each grant carries its own step (2026-12-06 spec §2.2): the cumulative share at
 cliff + step x k. 6.25%/6.25% is the 4-year quarterly grant, 25%/6.25% the 1-year cliff,
 12.5%/12.5% a 2-year special grant.
 
-Preconditions (enforced at the API boundary, not here): cliff_pct and step_pct are fenced into
-(0, 1]. vest_quantum DOES carry a guard (`vest_shares` raises on < 1): unlike a bad cliff, a
-zero divides and a negative silently CEILINGS, so a hand-edited row must land in the computed
-GETs' ValueError degradation rather than a 500 or a wrong schedule.
+Preconditions (enforced at the API boundary): cliff_pct and step_pct are fenced into (0, 1].
+The engine still guards the hand-edited rows that would otherwise give a WRONG schedule rather
+than an error — a cliff at or below zero (`vest_count`), a quantum below 1 (`vest_shares`: a
+zero divides and a negative silently CEILINGS) — so they land in the computed GETs' ValueError
+degradation rather than a 500 or a quietly wrong vest.
 """
 
 from bisect import bisect_left
@@ -25,8 +26,8 @@ from decimal import Decimal
 
 ONE = Decimal("1")
 QUARTERLY_STEP = Decimal("0.0625")  # 6.25% — exact at Numeric(7,4)
-# The months the company vests in — only the first-vest SUGGESTION reads this; a stored
-# schedule steps quarterly from its own first vest.
+# The months the company vests in — the first-vest SUGGESTION and the vest-date-exception
+# validator read this; a stored schedule steps quarterly from its own first vest.
 COMPANY_VEST_MONTHS = (3, 6, 9, 12)
 # A typo fence for the writer (a 0.0001 step would be 10,000 vests), not a plan.
 MAX_VESTS = 64
@@ -51,7 +52,11 @@ def step_label(step_pct: Decimal) -> str:
 
 def vest_count(cliff_pct: Decimal, step_pct: Decimal = QUARTERLY_STEP) -> int:
     """1 cliff vest + the steps that finish the grant. Raises ValueError when (1 - cliff) does
-    not divide into whole steps — the API maps that to a 422, the GETs to a warning."""
+    not divide into whole steps — the API maps that to a 422, the GETs to a warning — and on a
+    cliff at or below zero, which only a hand edit can store: -6.25% would vest more shares than
+    the grant holds, and 0% would silently drop the stored first vest."""
+    if cliff_pct <= 0:
+        raise ValueError("cliff_pct must be in (0, 1]")
     remainder = ONE - cliff_pct
     if step_pct <= 0 or remainder < 0 or remainder % step_pct != 0:
         raise ValueError(f"(1 - cliff_pct) must be a whole number of {step_label(step_pct)}% steps")
@@ -134,12 +139,27 @@ def _add_months(day: date, months: int) -> date:
     return date(year, month, min(day.day, monthrange(year, month)[1]))
 
 
+def actual_vest_day(scheduled: date, exceptions: Mapping[date, date] | None) -> date:
+    """The day a company grid vest really happens, for a date about to become a stored FIRST
+    vest — which `vest_dates` never maps, so a moved grid day must be moved before it is stored,
+    or that grant would vest a day apart from every other. Only within its month: the first vest
+    anchors the quarterly walk (vest k is the grid day of month(first) + 3k), and an actual day in
+    another month would shift every later tranche to the wrong months — the grid day is the
+    lesser error there."""
+    actual = (exceptions or {}).get(scheduled, scheduled)
+    return actual if (actual.year, actual.month) == (scheduled.year, scheduled.month) else scheduled
+
+
 def suggest_first_vest(
-    grant_date: date, cliff_pct: Decimal, step_pct: Decimal = QUARTERLY_STEP
+    grant_date: date,
+    cliff_pct: Decimal,
+    step_pct: Decimal = QUARTERLY_STEP,
+    exceptions: Mapping[date, date] | None = None,
 ) -> date:
     """The first company vest date on or after grant_date + 3 x (cliff / step) months
     (2026-12-06 spec §5.3): 3 months for a 6.25%- or 12.5%-a-quarter grant, 12 for a 25% one-year
-    cliff. A form PREFILL only — the stored first vest stays verbatim."""
+    cliff. A form PREFILL only — the stored first vest stays verbatim, which is why the company's
+    moved days apply here (`actual_vest_day`)."""
     quarters = max(int(cliff_pct / step_pct), 1) if step_pct > 0 else 1
     earliest = _add_months(grant_date, 3 * quarters)
     serial = earliest.year * 12 + (earliest.month - 1)
@@ -148,5 +168,5 @@ def suggest_first_vest(
         if month0 + 1 in COMPANY_VEST_MONTHS:
             candidate = vest_grid_date(year, month0 + 1)
             if candidate >= earliest:
-                return candidate
+                return actual_vest_day(candidate, exceptions)
         serial += 1

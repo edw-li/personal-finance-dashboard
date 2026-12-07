@@ -7,7 +7,7 @@ Date facts: 2031-03-01 is a Saturday, so March 2031's Wednesdays are the 5th, 12
 both company grid days. December 2026's grid day is the 9th (the 2nd Wednesday), not the 16th.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -57,12 +57,27 @@ async def test_exception_crud_round_trip_with_undo_header(auth_client):
         ),
         # December's grid day is the 9th: the 3rd Wednesday is not a December vest day.
         ({"scheduled_date": "2026-12-16", "actual_date": "2026-12-15"}, NOT_A_GRID_DATE),
+        # A 3rd Wednesday outside the company's vest months (Apr 15, Jan 21 2026) is no
+        # company vest date: an exception there would never move a grid tranche.
+        ({"scheduled_date": "2026-04-15", "actual_date": "2026-04-14"}, NOT_A_GRID_DATE),
+        ({"scheduled_date": "2026-01-21", "actual_date": "2026-01-20"}, NOT_A_GRID_DATE),
     ],
 )
 async def test_exception_validation(auth_client, body, detail):
     resp = await auth_client.post(EXCEPTIONS, json=body)
     assert resp.status_code == 422
     assert resp.json()["detail"] == detail
+
+
+@pytest.mark.parametrize("scheduled", ["2026-03-18", "2026-06-17", "2026-09-16", "2026-12-09"])
+async def test_every_company_vest_day_takes_an_exception(auth_client, scheduled):
+    # The 3rd Wednesday of March, June and September, and December's 2nd — each moved a day
+    # earlier.
+    actual = (date.fromisoformat(scheduled) - timedelta(days=1)).isoformat()
+    resp = await auth_client.post(
+        EXCEPTIONS, json={"scheduled_date": scheduled, "actual_date": actual}
+    )
+    assert resp.status_code == 201, resp.text
 
 
 async def test_duplicate_scheduled_date_is_409(auth_client):

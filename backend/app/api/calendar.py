@@ -446,7 +446,8 @@ async def _load_sources(
     # the result to the generator, so the health note and the vests agree without paying
     # for the arithmetic twice. (The withholding tracker schedules for its own card.) Through
     # the company's vest-date exceptions, so a moved vest is keyed on the day it really vests.
-    vest_schedules, unschedulable = resolve_vests(grants, await load_vest_exceptions(db))
+    vest_exceptions = await load_vest_exceptions(db)
+    vest_schedules, unschedulable = resolve_vests(grants, vest_exceptions)
     # BOTH gaps, not the first one found: fixing the ticker must not then reveal a refused
     # grant for the first time on the next load.
     gaps: list[str] = []
@@ -539,6 +540,7 @@ async def _load_sources(
     sources = Sources(
         grants=grants,
         vest_schedules=vest_schedules,
+        vest_exceptions=vest_exceptions,
         quote=quote,
         stored_periods=stored_periods,
         offerings=offerings,

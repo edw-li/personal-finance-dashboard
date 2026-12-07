@@ -337,6 +337,9 @@ async def test_the_grant_list_degrades_on_a_grant_it_cannot_schedule(auth_client
     db.add(
         RsuGrant(label="hand-edited quantum", cliff_pct=Decimal("0.0625"), vest_quantum=0, **common)
     )
+    # A zero cliff once "worked" — 17 vests, the stored first one silently empty — and now
+    # refuses like any bad cliff.
+    db.add(RsuGrant(label="hand-edited zero cliff", cliff_pct=Decimal("0"), **common))
     await db.commit()
 
     resp = await auth_client.get(GRANTS)
@@ -363,6 +366,11 @@ async def test_the_grant_list_degrades_on_a_grant_it_cannot_schedule(auth_client
         "vest_quantum must be a positive integer"
     ]
     assert quantum["value_at_grant"] == "4512.00"  # what does not need the schedule still reads
+    zero = rows["hand-edited zero cliff"]
+    assert (zero["vest_count"], zero["vested_shares"], zero["unvested_shares"]) == (0, 0, 0)
+    assert zero["warnings"] == [
+        "hand-edited zero cliff: stored grant cannot be scheduled — cliff_pct must be in (0, 1]"
+    ]
 
 
 async def test_rsu_grant_endpoints_require_auth(client):
@@ -753,6 +761,30 @@ async def test_schedule_offers_a_seed_candidate_for_a_review_without_a_focal_gra
     ]
 
 
+async def test_a_seed_candidate_s_first_vest_follows_a_moved_company_vest_day(
+    auth_client, db, employer_ticker, frozen_schedule_today
+):
+    # Mar 11 2026 + 3 months -> the grid day Jun 17, which the company moved to Jun 16. The seed
+    # would store it as the grant's verbatim first vest, so it must already be the moved day.
+    await seed_review(
+        db,
+        2026,
+        grant_date=date(2026, 3, 11),
+        refresh_rsus=Decimal("40.0000"),
+        grant_price=Decimal("190.0000"),
+    )
+    # No grant date: the prefill is the focal year's June vest day (Jun 18 2025), moved too.
+    await seed_review(db, 2025, refresh_rsus=Decimal("72.0000"), grant_price=Decimal("205.4000"))
+    for scheduled, actual in (("2026-06-17", "2026-06-16"), ("2025-06-18", "2025-06-17")):
+        moved = await auth_client.post(
+            "/api/v1/comp/vest-date-exceptions",
+            json={"scheduled_date": scheduled, "actual_date": actual},
+        )
+        assert moved.status_code == 201, moved.text
+    candidates = (await auth_client.get(SCHEDULE)).json()["seed_candidates"]
+    assert [c["first_vest_date"] for c in candidates] == ["2025-06-17", "2026-06-16"]
+
+
 async def test_a_linked_focal_grant_or_an_unlinked_one_of_its_year_retires_the_candidate(
     auth_client, db, employer_ticker, frozen_schedule_today
 ):
@@ -1107,6 +1139,22 @@ async def test_award_id_is_unique_across_grants(auth_client):
 async def test_blank_award_id_stores_null(auth_client):
     created = await create_grant(auth_client, award_id="   ")
     assert created["award_id"] is None
+
+
+async def test_the_award_id_width_is_judged_after_trimming(auth_client):
+    # The stored value is the trimmed one, so a padded ID that fits once trimmed is accepted —
+    # on create and on edit — and only a trimmed ID past String(40) is refused.
+    created = await create_grant(auth_client, award_id="  " + "A" * 40 + "  ")
+    assert created["award_id"] == "A" * 40
+    patched = await auth_client.patch(
+        f"{GRANTS}/{created['id']}", json={"award_id": " " + "B" * 40 + " "}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["award_id"] == "B" * 40
+    too_wide = await auth_client.post(
+        GRANTS, json=grant_payload(label="Too wide", award_id=" " + "C" * 41 + " ")
+    )
+    assert too_wide.status_code == 422, too_wide.text
 
 
 @pytest.mark.parametrize(

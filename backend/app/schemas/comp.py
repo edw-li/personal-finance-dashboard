@@ -185,7 +185,7 @@ class RsuGrantIn(BaseModel):
     # column and the id bounds the int4 FK, so neither can reach asyncpg as a 500.
     grant_date: date | None = None
     grant_value: Decimal | None = None
-    award_id: str | None = Field(default=None, max_length=40)
+    award_id: Annotated[str | None, Trimmed] = Field(default=None, max_length=40)
     comp_event_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
     notes: str | None = None
 
@@ -205,7 +205,7 @@ class RsuGrantUpdate(BaseModel):
     step_pct: Decimal | None = None
     grant_date: date | None = None
     grant_value: Decimal | None = None
-    award_id: str | None = Field(default=None, max_length=40)
+    award_id: Annotated[str | None, Trimmed] = Field(default=None, max_length=40)
     comp_event_id: int | None = Field(default=None, ge=1, le=2**31 - 1)
     notes: str | None = None
 

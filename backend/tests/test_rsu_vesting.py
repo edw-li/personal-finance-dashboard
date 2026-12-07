@@ -65,6 +65,17 @@ def test_vest_count_by_cliff():
         vest_count(Decimal("1.5"))
 
 
+def test_vest_count_refuses_a_cliff_at_or_below_zero():
+    # Hand-edited rows only (the writer fences the cliff into (0, 1]): a -6.25% cliff would vest
+    # 17 tranches of a 16-share grant, and a 0% one would silently drop the stored first vest.
+    # Both refuse like any bad cliff, so every computed GET degrades instead.
+    for cliff in ("0", "-0.0625"):
+        with pytest.raises(ValueError, match=r"^cliff_pct must be in \(0, 1\]$"):
+            vest_count(Decimal(cliff))
+        with pytest.raises(ValueError, match=r"^cliff_pct must be in \(0, 1\]$"):
+            vest_shares(16, Decimal(cliff))
+
+
 def test_vest_dates_quarterly_grid_from_first_vest():
     dates = vest_dates(date(2024, 9, 18), 5)
     # First vest verbatim, then the company grid date of month+3k: the 3rd Wednesday, except
@@ -240,3 +251,25 @@ def test_prior_close_is_the_last_bar_strictly_before_the_vest():
 def test_suggest_first_vest(grant_date, cliff, step, expected):
     assert suggest_first_vest(grant_date, Decimal(cliff), Decimal(step)) == expected
     assert expected.month in COMPANY_VEST_MONTHS
+
+
+def test_suggest_first_vest_lands_on_the_day_the_company_moved_it_to():
+    """A review's grant stores the suggestion as its VERBATIM first vest, which the engine never
+    maps — so the suggestion itself must read the company's exceptions, or that grant would vest
+    on the grid day while every other grant's tranche moved."""
+    q = Decimal("0.0625")
+    # Dec 11 2030 + 3 months = Mar 11 2031 -> the grid day, Mar 19 (Mar 1 2031 is a Saturday).
+    assert suggest_first_vest(date(2030, 12, 11), q, q) == date(2031, 3, 19)
+    assert suggest_first_vest(date(2030, 12, 11), q, q, {date(2031, 3, 19): date(2031, 3, 18)}) == (
+        date(2031, 3, 18)
+    )
+    # An exception on another day changes nothing.
+    assert suggest_first_vest(date(2030, 12, 11), q, q, {date(2031, 6, 18): date(2031, 6, 17)}) == (
+        date(2031, 3, 19)
+    )
+    # A move into another MONTH keeps the grid day: the first vest anchors the quarterly walk
+    # (vest k is the grid day of month(first) + 3k), so a February first vest would put every
+    # later tranche in May, August and November.
+    assert suggest_first_vest(date(2030, 12, 11), q, q, {date(2031, 3, 19): date(2031, 2, 28)}) == (
+        date(2031, 3, 19)
+    )

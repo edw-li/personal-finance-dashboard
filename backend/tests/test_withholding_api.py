@@ -71,6 +71,8 @@ BRACKETS: dict[str, list[tuple[str, str]]] = {
 # the 03-20 bar after it must both lose), and 06-16 is the 06-17 vest's. The 06-17 bar — that
 # vest day's own close, so nobody's FMV — is the newest close on or before Jul 1: the RSU
 # flag's reference close (§W3, at the bottom of this file).
+# The EQUAL 06-16/06-17 closes are deliberate: the March vest is the pin that tells prior-close
+# pricing from vest-day pricing, so June need not.
 BARS: list[tuple[date, str]] = [
     (date(2026, 3, 16), "350.0000"),
     (date(2026, 3, 18), "365.0000"),
@@ -2083,3 +2085,24 @@ async def test_without_any_close_the_reference_is_todays_quote(
     await seed_grants(db)
     row = await rsu_row(auth_client)
     assert (row["facts"]["reference_price"], row["facts"]["reference_date"]) == ("500.0000", None)
+
+
+async def test_a_vest_moved_into_next_year_leaves_this_years_vest_leg(
+    auth_client, world, frozen_today
+):
+    """The tracker schedules every grant through the company's vest-date exceptions (2026-12-06
+    spec §2.4). Dec 9 2026 moved to Jan 5 2027 takes that day's two tranches — 25 sh of the
+    Offer letter + 10 of the FY26 refresh — out of this year's projection: 35 sh x the 500
+    quote = 17500 less, 85000 -> 67500. The past legs are untouched."""
+    before = await get_withholding(auth_client)
+    moved = await auth_client.post(
+        "/api/v1/comp/vest-date-exceptions",
+        json={"scheduled_date": "2026-12-09", "actual_date": "2027-01-05"},
+    )
+    assert moved.status_code == 201, moved.text
+    after = await get_withholding(auth_client)
+    assert (before["vest"]["income_projected"], after["vest"]["income_projected"]) == (
+        "85000.00",
+        "67500.00",
+    )
+    assert after["vest"]["income_ytd"] == before["vest"]["income_ytd"] == "50000.00"

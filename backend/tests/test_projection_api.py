@@ -2027,6 +2027,38 @@ async def test_by_year_and_the_next_twelve_months_sum_the_kept_vests(auth_client
     assert body["vests"]["next_12_months"] == str(expected)
 
 
+async def test_a_moved_vest_day_moves_its_lump_and_its_year(auth_client, db, monkeypatch):
+    """The projection schedules every grant through the company's vest-date exceptions (2026-12-06
+    spec §2.4): Dec 8 2027 moved to Jan 5 2028 takes that tranche's lump out of December 2027
+    and out of 2027's row, into January and 2028."""
+    monkeypatch.setattr(clock, "product_today", lambda: SEP_23)
+    await _seed_book(db)
+    # 1600 sh at 6.25% from Dec 9 2026: 100 sh on every company vest day (Dec 8 2027 included).
+    await _seed_vests(db, first=date(2026, 12, 9), cliff=Decimal("0.0625"))
+    before = (await auth_client.get(f"/api/v1/projection?{Z}")).json()
+    moved = await auth_client.post(
+        "/api/v1/comp/vest-date-exceptions",
+        json={"scheduled_date": "2027-12-08", "actual_date": "2028-01-05"},
+    )
+    assert moved.status_code == 201, moved.text
+    after = (await auth_client.get(f"/api/v1/projection?{Z}")).json()
+
+    december = before["months"].index("2027-12-01")
+    # Flat assumptions (Z): nothing before December moves, December is short exactly the
+    # tranche's 100 sh x $100 after sell-to-cover, and January has it back.
+    assert after["projected"][:december] == before["projected"][:december]
+    assert Decimal(before["projected"][december]) - Decimal(after["projected"][december]) == _net(
+        100
+    )
+    assert after["projected"][december + 1] == before["projected"][december + 1]
+    gross = {row["year"]: Decimal(row["gross"]) for row in before["vests"]["by_year"]}
+    moved_gross = {row["year"]: Decimal(row["gross"]) for row in after["vests"]["by_year"]}
+    assert (moved_gross[2027], moved_gross[2028]) == (
+        gross[2027] - Decimal("10000.00"),
+        gross[2028] + Decimal("10000.00"),
+    )
+
+
 async def test_the_primarys_retirement_stops_the_vests(auth_client, db):
     this_month = await _seed_book(db)
     alex = await _seed_person(db, "Alex", primary=True)

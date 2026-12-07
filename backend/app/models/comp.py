@@ -15,7 +15,7 @@ class EsppLot(Base):
     qualifying_date: Mapped[date] = mapped_column(Date)
     shares: Mapped[Decimal] = mapped_column(Numeric(12, 4))
     # Numeric(14,5), not (14,4): the sheet's purchase price genuinely carries 5 dp
-    # (0.85 x 48.509 = 41.23265) — 4 dp would break cent-exact cost-basis reconciliation.
+    # (0.85 x 52.347 = 44.49495) — 4 dp would break cent-exact cost-basis reconciliation.
     subscription_price: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     purchase_fmv: Mapped[Decimal] = mapped_column(Numeric(14, 5))
     purchase_price: Mapped[Decimal] = mapped_column(Numeric(14, 5))

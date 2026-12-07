@@ -70,6 +70,24 @@ def test_compose_runs_every_family_folds_overlays_and_sorts():
     }
 
 
+def test_compose_hands_the_sources_vest_exceptions_to_the_generator():
+    # No pre-resolved schedules: the generator resolves them itself, through the moved days the
+    # sources carry — the Sep 16 vest lands on the 15th.
+    grant = SimpleNamespace(
+        label="A",
+        shares=400,
+        cliff_pct=Decimal("0.25"),
+        step_pct=Decimal("0.0625"),
+        first_vest_date=date(2026, 3, 18),
+        vest_quantum=1,
+    )
+    sources = Sources(grants=[grant], vest_exceptions={date(2026, 9, 16): date(2026, 9, 15)})
+    events = compose(Window(date(2026, 9, 14), date(2026, 9, 16)), today=TODAY, sources=sources)
+    assert [(e.event_date, e.key) for e in events if e.type == "rsu_vest"] == [
+        (date(2026, 9, 15), "rsu:vest:2026-09-15")
+    ]
+
+
 def test_compose_with_empty_sources_yields_only_the_always_on_families():
     events = compose(Window(date(2026, 9, 1), date(2026, 9, 30)), today=TODAY, sources=Sources())
     # Tax Q3 + the monthly reminder on Sep 1, asking an empty book for its first balances

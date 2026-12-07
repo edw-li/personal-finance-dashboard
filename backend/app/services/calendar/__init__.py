@@ -34,6 +34,10 @@ class Sources:
     # generators.rsu.resolve's parallel list, when the ROUTER already resolved the
     # schedules for its health footer; None = let the generator resolve them.
     vest_schedules: list | None = None
+    # The company's moved vest days ({scheduled: actual}, 2026-12-06 spec §2.4) — what
+    # `vest_schedules` was resolved through, and what the generator resolves through when it
+    # does so itself. Empty = none moved.
+    vest_exceptions: dict = field(default_factory=dict)
     quote: Decimal | None = None  # latest employer quote; None = vests unpriced
     stored_periods: list[StoredPeriod] = field(default_factory=list)
     offerings: list[OfferingInfo] = field(default_factory=list)
@@ -69,7 +73,11 @@ def compose(
     reminders by their month (`_order`)."""
     events: list[Event] = []
     events += rsu.vest_events(
-        sources.grants, window, quote=sources.quote, schedules=sources.vest_schedules
+        sources.grants,
+        window,
+        quote=sources.quote,
+        exceptions=sources.vest_exceptions,
+        schedules=sources.vest_schedules,
     )
     events += espp.espp_events(
         sources.stored_periods, sources.offerings, sources.unsold_lots, window

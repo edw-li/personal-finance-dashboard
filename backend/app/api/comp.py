@@ -781,11 +781,14 @@ NOT_A_GRID_DATE = (
 
 def _validated_exception(scheduled_date: date, actual_date: date) -> None:
     """The WHOLE row (`_validated_grant`'s posture): a PATCH hands over the merged pair. A
-    scheduled day off the grid could never match a computed tranche — the row would silently
-    move nothing — so it is refused rather than stored."""
+    scheduled day that is not a company vest date — off the grid, or a 3rd Wednesday outside
+    March, June and September — could never match a grid tranche: the row would silently move
+    nothing, so it is refused rather than stored."""
     require_reasonable_date(scheduled_date, "scheduled_date")
     require_reasonable_date(actual_date, "actual_date")
-    if scheduled_date != rsu_vesting.vest_grid_date(scheduled_date.year, scheduled_date.month):
+    if scheduled_date.month not in rsu_vesting.COMPANY_VEST_MONTHS or (
+        scheduled_date != rsu_vesting.vest_grid_date(scheduled_date.year, scheduled_date.month)
+    ):
         raise HTTPException(status_code=422, detail=NOT_A_GRID_DATE)
     if actual_date == scheduled_date:
         raise HTTPException(
@@ -1141,10 +1144,13 @@ async def vesting_schedule(db: AsyncSession = Depends(get_db)) -> VestingSchedul
         ):
             continue
         try:
+            # Through the payload's one exception map: the seed becomes a verbatim first vest.
             first_vest = (
-                rsu_vesting.suggest_first_vest(review.grant_date, QUARTERLY, QUARTERLY)
+                rsu_vesting.suggest_first_vest(review.grant_date, QUARTERLY, QUARTERLY, exceptions)
                 if review.grant_date is not None
-                else rsu_vesting.vest_grid_date(review.focal_year, 6)
+                else rsu_vesting.actual_vest_day(
+                    rsu_vesting.vest_grid_date(review.focal_year, 6), exceptions
+                )
             )
         except (ValueError, OverflowError):
             # Only a hand-edited grant date near year 9999 lands here (the writer fences 2100):
