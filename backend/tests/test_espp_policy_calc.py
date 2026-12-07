@@ -734,6 +734,27 @@ def test_run_modeler_clamps_a_recorded_purchase_its_period_could_not_have_paid_f
     ]
 
 
+def test_run_modeler_never_plans_negative_shares_after_a_recorded_purchase_over_the_limit():
+    # The February lot typed with a zero too many (625 x 10 shares at 40.00): a fact the
+    # chain counts in full, so nothing of the limit is left for the stored Mar–Aug period.
+    typo = replace(LOT_FEB, shares=D("625") * 10)
+    stored = [stored_period(2, H2_2031, date(2031, 3, 1), date(2031, 8, 29))]
+    rows, _ = calc.plan_year_rows(2031, stored, [FIRST], None, None, lots=[typo], today=WATCH_TODAY)
+    result = calc.run_modeler(
+        rows, purchase_fmv=D("36.00"), carry_forward=D("0.00"), discount=DISCOUNT
+    )
+    h1, h2 = result.periods
+    assert h1.period.recorded == typo
+    # H2: 15000.00 put in buys floor(15000.00 / 30.60) = 490 shares of cash, but no share
+    # of the limit: 0 shares at 0.00, and all of the 15000.00 is refunded.
+    assert h2.shares_before_limit == 490
+    assert figures(h2) == "36.00 30.60 15000.00 0 0 True 0.00 0.00 0.00 15000.00"
+    assert result.warnings == [
+        "Sep 2030–Feb 2031: the recorded purchase counts $250,000.00 toward the $25,000.00 "
+        "limit, more than the $25,000.00 left — check the lot's shares and subscription price"
+    ]
+
+
 def test_run_modeler_refuses_a_row_without_an_fmv():
     rows, _ = calc.plan_year_rows(2032, [], [FIRST], None, None)
     with pytest.raises(ValueError, match="without an FMV"):

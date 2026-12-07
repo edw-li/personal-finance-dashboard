@@ -689,7 +689,9 @@ def run_modeler(
     A RECORDED row is a fact, not a model: it takes the lot's shares and price, and its
     25k value is lot shares x lot subscription price, so the rows after it continue from
     what was bought. Its cash fields come from its stored period; without one they are
-    None (contribution_known False) and nothing carries out of it.
+    None (contribution_known False) and nothing carries out of it. A recorded purchase
+    worth more than the limit left warns, and the rows after it buy 0 shares and refund
+    what was put in.
     """
     unused = ANNUAL_LIMIT
     carry = carry_forward
@@ -704,13 +706,24 @@ def run_modeler(
         eligible = row.semi_annual_base + row.additional_payments
         # The 25k limit is valued at the SUBSCRIPTION price, never at the discounted
         # purchase price — that is what makes max_shares_25k bite before the cash does.
-        max_shares = floor_int(unused / row.subscription_price)
+        # Never below 0: a recorded purchase over the limit leaves `unused` negative, and
+        # the rows after it then buy nothing rather than a negative count.
+        max_shares = max(0, floor_int(unused / row.subscription_price))
         cap = min(max_shares, MAX_SHARES_PER_PURCHASE)
         if row.recorded is not None:
             lot = row.recorded
             purchase_price = lot.purchase_price
             shares: int | Decimal = _whole(lot.shares)
             value_25k = half_up2(lot.shares * lot.subscription_price)
+            if unused >= 0 and value_25k > unused:
+                # Said once, on the purchase that crosses the limit: the rows after it are
+                # over because of it. A fact still counts in full (unused_25k and
+                # remaining_25k go negative), so the typo shows where it is.
+                warnings.append(
+                    f"{row.label}: the recorded purchase counts {price_text(value_25k)} toward "
+                    f"the {price_text(ANNUAL_LIMIT)} limit, more than the {price_text(unused)} "
+                    "left — check the lot's shares and subscription price"
+                )
             if row.contribution_known:
                 contribution = half_up2(eligible * row.contribution_pct)
                 available = contribution + carry
