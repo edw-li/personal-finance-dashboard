@@ -203,6 +203,11 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
   if (refund > 0) cashClauses.push(`${formatCurrency(totals.total_refund)} refunded`)
   if (carryOut > 0 && last !== null)
     cashClauses.push(`${formatCurrency(last.carry_forward_out)} carries forward`)
+  // A recorded purchase whose contributions were never stored (2026-12-06 spec §6) counts on the
+  // limit row — its shares are real — but has no cash to draw, and the figures say so by name.
+  const unrecorded = periods.filter((p) => p.contribution_known === false)
+  if (totals.contributions_complete === false && unrecorded.length > 0)
+    cashClauses.push(`${unrecorded.map((p) => p.label).join(', ')} contributions not recorded`)
 
   const limitParts: Part[] = periods.map((p, i) => ({
     key: `limit-${i}`,
@@ -221,12 +226,13 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
           },
         ]
       : []),
-    ...periods.map((p, i) => ({
-      key: `cash-${i}`,
-      className: `chain-seg ${tone(i)}`,
-      width: pct(Number(p.cost), scale),
-      lines: cashLines(p),
-    })),
+    // No cost, no cash segment — never a 0-wide part whose tooltip is all dashes. The index still
+    // picks the tone, so each period keeps one colour across the two rows.
+    ...periods.flatMap((p, i) =>
+      p.cost === null
+        ? []
+        : [{ key: `cash-${i}`, className: `chain-seg ${tone(i)}`, width: pct(Number(p.cost), scale), lines: cashLines(p) }],
+    ),
     ...(refund > 0
       ? [
           {
@@ -315,7 +321,9 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
       {/* Advisory, never the error banner: the chain still ran (espp.css's espp-warning register). */}
       {capped.map((p) => (
         <p key={p.label} className="drill-hint espp-warning">
-          {`Cap reached in ${p.label} — ${formatCurrency(p.refund)} refunded.`}
+          {p.refund === null
+            ? `Cap reached in ${p.label}.`
+            : `Cap reached in ${p.label} — ${formatCurrency(p.refund)} refunded.`}
         </p>
       ))}
     </div>

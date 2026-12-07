@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { EsppModelerOut, EsppModelerPeriod } from '../../types/api'
 import LimitChainMeter from './LimitChainMeter'
+import { ACME_MODELER_2031, ACME_ROW_AUG_2031, ACME_ROW_FEB_2031 } from '../../testing/esppPolicyFixtures'
 
 afterEach(cleanup)
 
@@ -237,5 +238,27 @@ describe('LimitChainMeter', () => {
       fireEvent.focus(limit)
       expect((screen.getByRole('tooltip') as HTMLElement).style.left).toBe('50%')
     })
+  })
+})
+
+describe('LimitChainMeter — recorded purchases with unknown contributions (2026-12-06 spec §6)', () => {
+  it('counts the recorded purchase on the limit row only, and says its contributions are missing', () => {
+    render(<LimitChainMeter data={ACME_MODELER_2031} />)
+    const [limit, cash] = screen.getAllByRole('meter')
+    expect(widths(limit)).toEqual(['25.08%', '16.72%']) // 6270 and 4180 of 25,000
+    expect(widths(cash)).toEqual(['12.95%']) // the known purchase only: 3236.80 of 25,000
+    expect(screen.getByText('$10,450.00 used · $14,550.00 left')).toBeTruthy()
+    expect(
+      screen.getByText('$3,236.80 contributed · Sep 2030–Feb 2031 contributions not recorded'),
+    ).toBeTruthy()
+  })
+
+  it('reports a cap reached on a recorded purchase without inventing its refund', () => {
+    render(
+      <LimitChainMeter
+        data={{ ...ACME_MODELER_2031, periods: [{ ...ACME_ROW_FEB_2031, over_limit: true }, ACME_ROW_AUG_2031] }}
+      />,
+    )
+    expect(screen.getByText('Cap reached in Sep 2030–Feb 2031.')).toBeTruthy()
   })
 })
