@@ -636,7 +636,7 @@ async def _review_conflicts(
 @router.post("/reviews/preview", response_model=ReviewPreviewOut)
 async def preview_review(body: ReviewIn, db: AsyncSession = Depends(get_db)) -> ReviewPreviewOut:
     """What Save would store and what the statement checks would say — written nowhere (spec
-    §5.2). A review-level error is the create's 422; a grant row the writer would refuse is
+    §5.1). A review-level error is the create's 422; a grant row the writer would refuse is
     listed among `problems` instead, keeps its dates, and computes nothing else; a conflict is
     listed rather than a 409. The statement's grants stand in as transient rows (review id 0,
     grant ids -1, -2, …) for the same `comp_calc` functions the stored review reads."""
@@ -697,7 +697,7 @@ async def create_review(
     batch: ChangeBatch = Depends(change_batch),
 ) -> ReviewCreatedOut:
     """The review and the grants its statement made, in ONE batch, so one Undo removes them all
-    (spec §5.1). Each grant links to the review. A refused grant row is a 422 with its sentence;
+    (spec §5.2). Each grant links to the review. A refused grant row is a 422 with its sentence;
     then a conflict is a 409 naming the first — `/reviews/preview`'s `problems[0]` either way."""
     exceptions = await load_vest_exceptions(db)
     plan = await _review_plan(db, body, exceptions)
