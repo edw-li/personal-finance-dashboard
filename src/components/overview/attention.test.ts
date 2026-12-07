@@ -25,6 +25,7 @@ import {
   timeStatus,
 } from '../../testing/timeFixtures'
 import { setServerToday } from '../../utils/productToday'
+import { ACME_LOTS } from '../../testing/esppPolicyFixtures'
 
 // The clock is INJECTED (todayIso param), so unlike the page tests nothing here depends
 // on the run's real date. Aug 18: past the day-7 nudge, current month '2026-08-01'.
@@ -355,6 +356,34 @@ describe('attentionItems — ESPP qualifying window', () => {
       lot(31, { id: 3 }),
     ]
     expect(keys(inputs({ lots: lotsOut(quiet) }))).toEqual([])
+  })
+})
+
+describe('attentionItems — ESPP price reset watch (2026-12-06 spec §5)', () => {
+  // ACME's next purchase is Fri 2032-02-27, and the quote sits below its subscription price.
+  // Found by key: the 2026 baseline around it has its own opinions about a 2031 "today".
+  const reset = (today: string, lots: EsppLotsResponse = ACME_LOTS) =>
+    attentionItems(inputs({ lots }), today).find((item) => item.key === 'espp-reset')
+
+  it('flags the purchase when it is within 75 days', () => {
+    // Dec 20 → Feb 27: 11 + 31 + 27 = 69 days.
+    expect(reset('2031-12-20')).toEqual({
+      key: 'espp-reset',
+      text: 'Your ESPP may reset after the Feb 27, 2032 purchase',
+      to: '/espp',
+    })
+  })
+
+  it('counts both ends of the window — 75 days ahead and the purchase day itself', () => {
+    expect(reset('2031-12-14')).toBeDefined() // 17 + 31 + 27 = 75
+    expect(reset('2032-02-27')).toBeDefined() // 0
+    expect(reset('2031-12-13')).toBeUndefined() // 76
+    expect(reset('2032-02-28')).toBeUndefined() // the purchase has passed
+  })
+
+  it('stays quiet when the quote is not below, and on a payload from before the watch', () => {
+    expect(reset('2031-12-20', { ...ACME_LOTS, reset_watch: { below_subscription: null, suggested_offerings: [] } })).toBeUndefined()
+    expect(reset('2031-12-20', { ...ACME_LOTS, reset_watch: undefined })).toBeUndefined()
   })
 })
 
