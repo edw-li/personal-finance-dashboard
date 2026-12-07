@@ -15,7 +15,7 @@ import type {
 import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import EsppPage from './EsppPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
-import { ACME_AUG_LOT, ACME_LOTS, ACME_OFFERING } from '../testing/esppPolicyFixtures'
+import { ACME_AUG_LOT, ACME_BARS, ACME_LOTS, ACME_OFFERING, HOLIDAY_OFFERING } from '../testing/esppPolicyFixtures'
 
 // Every request is stubbed. echarts needs a real canvas and is NEVER rendered in jsdom (house
 // law): since the 2026-09-07 visuals this page mounts two ChartCards, and two live echarts
@@ -74,6 +74,7 @@ import {
   updateLot,
   updateLotLogged,
   updateOffering,
+  updateOfferingLogged,
   updatePeriod,
 } from '../api/espp'
 import { fetchPriceHistory } from '../api/prices'
@@ -951,14 +952,14 @@ describe('EsppPage — offerings', () => {
     expect(within(card).getByText('through Sep 2, 2027')).toBeTruthy()
   })
 
-  it('offers the close-on-date chip and applies it only on click', async () => {
+  it('offers the first-trading-day close chip and applies it only on click', async () => {
     renderPage('/espp?section=lots')
     const heading = await screen.findByRole('heading', { name: /Subscription offerings/ })
     const card = heading.closest('section') as HTMLElement
     fireEvent.change(within(card).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
-    const chip = await within(card).findByText(/close on/)
+    const chip = await within(card).findByText(/first trading day close/)
     expect(chip.textContent).toContain('48.509')
     const priceBox = within(card).getByLabelText('Subscription price') as HTMLInputElement
     expect(priceBox.value).toBe('') // never auto-applied
@@ -980,22 +981,7 @@ describe('EsppPage — offerings', () => {
     fireEvent.change(within(card).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
-    expect(within(card).queryByText(/close on/)).toBeNull()
-  })
-
-  it('offers no chip when every bar is AFTER the typed start date', async () => {
-    renderPage('/espp?section=lots')
-    await screen.findByRole('heading', { name: /Subscription offerings/ })
-    await waitFor(() => expect(vi.mocked(fetchPriceHistory)).toHaveBeenCalledTimes(1))
-    const card = offeringsCard()
-
-    // The suggestion is the last close ON OR BEFORE the date, and the fixture's only bar is
-    // the day AFTER — so there is nothing to suggest, and no later bar is offered in its
-    // place (a close from after the enrollment is not the price that enrollment fixed).
-    fireEvent.change(within(card).getByLabelText('Offering start'), {
-      target: { value: '2023-08-31' },
-    })
-    expect(within(card).queryByText(/close on/)).toBeNull()
+    expect(within(card).queryByText(/first trading day close/)).toBeNull()
   })
 
   it('posts a canonical price, returns the caret to the start date and re-runs the model', async () => {
@@ -1851,5 +1837,111 @@ describe('EsppPage — lot checks with one-click fixes (2026-12-06 spec §2, §4
     renderPage('/espp?section=lots')
     await screen.findByRole('button', { name: 'Add lot' })
     expect(screen.queryByRole('list', { name: 'Lot checks' })).toBeNull()
+  })
+})
+
+describe('EsppPage — offerings key on the first trading day (2026-12-06 spec §3)', () => {
+  it('says what an offering start is, in the card and in its hint', async () => {
+    renderPage('/espp?section=lots')
+    await screen.findByRole('heading', { name: /Subscription offerings/ })
+    const card = offeringsCard()
+    expect(card.textContent).toContain(
+      "Offering start = the offering's first trading day (not the enrollment window). Each purchase is priced from the offering covering its purchase date.",
+    )
+    expect(card.textContent).not.toContain('on or before')
+    fireEvent.click(within(card).getByRole('button', { name: /^About Each offering fixes your/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain('at the close of its first trading day')
+  })
+
+  it('offers the first close ON OR AFTER the typed start, up to 10 days on, and can move the start', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
+    vi.mocked(fetchPriceHistory).mockResolvedValue({ ticker: 'ACME', points: ACME_BARS })
+    renderPage('/espp?section=lots')
+    await screen.findByRole('heading', { name: /Subscription offerings/ })
+    await waitFor(() => expect(vi.mocked(fetchPriceHistory)).toHaveBeenCalledTimes(1))
+    const card = offeringsCard()
+    const start = within(card).getByLabelText('Offering start') as HTMLInputElement
+    const price = within(card).getByLabelText('Subscription price') as HTMLInputElement
+
+    // Labor Day: the grant date is the next session, Tuesday.
+    fireEvent.change(start, { target: { value: '2030-09-02' } })
+    expect((await within(card).findByText(/first trading day close/)).textContent).toContain(
+      'first trading day close, Sep 3, 2030: 104.50',
+    )
+    expect(price.value).toBe('') // never auto-applied
+    fireEvent.click(
+      within(card).getByRole('button', {
+        name: 'Use Sep 3, 2030 as the offering start and its close as the subscription price',
+      }),
+    )
+    expect(start.value).toBe('2030-09-03')
+    expect(price.value).toBe('104.50')
+    // On the day itself, the chip only copies the price.
+    expect(within(card).getByRole('button', { name: 'Use the Sep 3, 2030 close as the subscription price' })).toBeTruthy()
+
+    // Nothing on or after within 10 days (the next bar is 20 days on; none after the 4th): no chip.
+    for (const day of ['2030-08-10', '2030-09-20']) {
+      fireEvent.change(start, { target: { value: day } })
+      expect(within(card).queryByText(/first trading day close/)).toBeNull()
+    }
+  })
+
+  it('lists an offering the server flags, and moves its start with one logged, undoable click', async () => {
+    vi.mocked(fetchOfferings).mockResolvedValue([HOLIDAY_OFFERING])
+    vi.mocked(updateOfferingLogged).mockResolvedValue({ data: ACME_OFFERING, batchId: 'offering-fix' })
+    renderWithToasts('/espp?section=lots')
+    const checks = await screen.findByRole('list', { name: 'Offering checks' })
+    expect(checks.textContent).toContain(
+      "Sep 2, 2030 offering: Sep 2, 2030 was not a trading day — the offering's grant date is its first trading day, Sep 3, 2030 · Subscription price is the close on the grant date: $104.50 on Sep 3, 2030",
+    )
+    fireEvent.click(
+      within(checks).getByRole('button', { name: 'Use Sep 3, 2030 as the start of the Sep 2, 2030 offering' }),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(updateOfferingLogged)).toHaveBeenCalledWith(22, { offering_start: '2030-09-03' }),
+    )
+    expect(await screen.findByText('Moved the Sep 2, 2030 offering to Sep 3, 2030')).toBeTruthy()
+    // The chain re-prices AND the lots re-check: a lot's first qualifying day hangs off its offering.
+    expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText("Restored the Sep 2, 2030 offering's start")).toBeTruthy()
+    expect(undoBatch).toHaveBeenCalledWith('offering-fix')
+  })
+
+  it('sets the subscription price to the grant-date close with the other chip', async () => {
+    vi.mocked(fetchOfferings).mockResolvedValue([HOLIDAY_OFFERING])
+    vi.mocked(updateOfferingLogged).mockResolvedValue({ data: ACME_OFFERING, batchId: 'offering-fix' })
+    renderWithToasts('/espp?section=lots')
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Use 104.50000 as the subscription price of the Sep 2, 2030 offering',
+      }),
+    )
+    await waitFor(() =>
+      expect(vi.mocked(updateOfferingLogged)).toHaveBeenCalledWith(22, { subscription_price: '104.50000' }),
+    )
+    expect(await screen.findByText("Set the Sep 2, 2030 offering's subscription price to 104.50000")).toBeTruthy()
+  })
+
+  it('lists a warning without a chip when the suggestion only echoes the stored value', async () => {
+    // The server sends a suggestion only when it differs; the chips keep their own belt anyway.
+    vi.mocked(fetchOfferings).mockResolvedValue([
+      { ...ACME_OFFERING, warnings: ['An advisory'], suggested_start: '2030-09-03', suggested_price: '104.50' },
+    ])
+    renderPage('/espp?section=lots')
+    const checks = await screen.findByRole('list', { name: 'Offering checks' })
+    expect(checks.textContent).toContain('Sep 3, 2030 offering: An advisory')
+    expect(within(checks).queryByRole('button')).toBeNull()
+  })
+
+  it('points an empty book at offerings by their first trading day', async () => {
+    vi.mocked(fetchOfferings).mockResolvedValue([])
+    renderPage('/espp?section=lots')
+    expect(
+      await screen.findByText(/add each offering's first trading day and its close to drive the/),
+    ).toBeTruthy()
   })
 })

@@ -27,6 +27,7 @@ import {
   updateLot,
   updateLotLogged,
   updateOffering,
+  updateOfferingLogged,
   updatePeriod,
 } from '../api/espp'
 import type { ModelerParams } from '../api/espp'
@@ -58,6 +59,7 @@ import type {
 } from '../types/api'
 import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
+import { addDays } from '../utils/months'
 import { shiftPoint } from '../utils/percent'
 import { anniversary, differsByMoreThanHalfCent, firstQualifyingDay } from '../utils/espp'
 import '../components/panels.css'
@@ -710,9 +712,11 @@ interface OfferingFormState {
 const EMPTY_OFFERING: OfferingFormState = { offering_start: '', subscription_price: '', notes: '' }
 
 /**
- * The enrollment windows: one row per subscription-price reset. Coverage is display-only
- * client math — "→ the next offering" or "through start + 24 mo" (approximate for an
- * off-cycle hire-month enrollment, which ends at its 4th purchase; spec "Plan mechanics").
+ * The offerings: one row per offering, keyed on its FIRST TRADING DAY — the grant date whose close
+ * is the subscription price (2026-12-06 spec §3). Each purchase is priced from the offering
+ * covering its purchase date. Coverage is display-only client math — "→ the next offering" or
+ * "through start + 24 mo" (approximate for an off-cycle hire-month enrollment, which ends at its
+ * 4th purchase; spec "Plan mechanics").
  */
 function OfferingsPanel({
   offerings,
@@ -734,6 +738,10 @@ function OfferingsPanel({
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, offerings, 'data-offering-id')
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
+  // The server's first-trading-day checks (2026-12-06 spec §3); absent on a pre-batch payload.
+  const fix = useLoggedFix()
+  const checkedOfferings = offerings.filter((offering) => (offering.warnings ?? []).length > 0)
+  const quietFix = (key: string) => busy || (fix.pending !== null && fix.pending !== key)
   const cancelEdit = () => {
     if (busy) return
     feedback.focusRow(editingId)
@@ -747,15 +755,13 @@ function OfferingsPanel({
   const set = (field: keyof OfferingFormState) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
 
-  // The last bar on/before the typed start date — the chip's suggestion. Never
-  // auto-applied (house suggestion posture).
+  // The first stored close ON OR AFTER the typed start, at most 10 days on (2026-12-06 spec §3):
+  // the grant date is the offering's first trading day, so a start typed on a weekend or a
+  // holiday is offered the next session. Never auto-applied (house suggestion posture).
   const closeBar = (() => {
     if (!form.offering_start) return null
-    let found: PricePoint | null = null
-    for (const bar of bars) {
-      if (bar.d <= form.offering_start) found = bar
-    }
-    return found
+    const last = addDays(form.offering_start, 10)
+    return bars.find((bar) => bar.d >= form.offering_start && bar.d <= last) ?? null
   })()
 
   const startEdit = (offering: EsppOfferingOut) => {
@@ -831,13 +837,68 @@ function OfferingsPanel({
     <section className="card">
       <h2 className="eyebrow">
         Subscription offerings
-        <InfoHint text="Each enrollment window fixes your subscription price at its start-date close for up to two years (four purchases). The modeler prices each period from the offering covering it; a reset is just a new row." />
+        <InfoHint text="Each offering fixes your subscription price at the close of its first trading day, for up to two years (four purchases). Each purchase is priced from the offering covering its purchase date; a reset is just a new row." />
       </h2>
       <p className="drill-hint">
-        One row per enrollment: the offering start date and the closing price that became
-        your subscription price. Periods resolve to the latest offering starting on or
-        before them — adding a reset re-prices everything after it automatically.
+        Offering start = the offering&apos;s first trading day (not the enrollment window). Each
+        purchase is priced from the offering covering its purchase date.
       </p>
+      {/* The stored rows' checks sit above the form, like the lots' (spec decisions 4, 13). */}
+      {checkedOfferings.length > 0 && (
+        <ul className="espp-checks espp-warning" aria-label="Offering checks">
+          {checkedOfferings.map((offering) => {
+            const start = formatDate(offering.offering_start)
+            const day = offering.suggested_start ?? null
+            const price = offering.suggested_price ?? null
+            const reload = () => Promise.resolve(current.current.onChanged())
+            return (
+              <li key={offering.id}>
+                {`${start} offering: ${(offering.warnings ?? []).join(' · ')} `}
+                {day !== null && day !== offering.offering_start && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use ${formatDate(day)} as the start of the ${start} offering`}
+                    busy={fix.pending === `s${offering.id}`}
+                    inert={quietFix(`s${offering.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `s${offering.id}`,
+                        request: () => updateOfferingLogged(offering.id, { offering_start: day }),
+                        reload,
+                        done: `Moved the ${start} offering to ${formatDate(day)}`,
+                        undone: `Restored the ${start} offering's start`,
+                      })
+                    }
+                  >
+                    {`Use ${formatDate(day)}`}
+                  </BusyButton>
+                )}
+                {price !== null && differsByMoreThanHalfCent(price, offering.subscription_price) && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use ${price} as the subscription price of the ${start} offering`}
+                    busy={fix.pending === `p${offering.id}`}
+                    inert={quietFix(`p${offering.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `p${offering.id}`,
+                        request: () => updateOfferingLogged(offering.id, { subscription_price: price }),
+                        reload,
+                        done: `Set the ${start} offering's subscription price to ${price}`,
+                        undone: `Restored the ${start} offering's subscription price`,
+                      })
+                    }
+                  >
+                    {`Use ${price}`}
+                  </BusyButton>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
@@ -902,20 +963,35 @@ function OfferingsPanel({
       </form>
       {closeBar !== null && (
         <p className="drill-hint" role="status">
-          {`close on ${formatDate(closeBar.d)}: ${closeBar.c} `}
-          <button
-            type="button"
-            className="button"
-            aria-label={`Use the ${formatDate(closeBar.d)} close as the subscription price`}
-            onClick={() => set('subscription_price')(closeBar.c)}
-          >
-            Use
-          </button>
+          {`first trading day close, ${formatDate(closeBar.d)}: ${closeBar.c} `}
+          {closeBar.d === form.offering_start ? (
+            <button
+              type="button"
+              className="button"
+              aria-label={`Use the ${formatDate(closeBar.d)} close as the subscription price`}
+              onClick={() => set('subscription_price')(closeBar.c)}
+            >
+              Use
+            </button>
+          ) : (
+            // The typed day was not a trading day: the chip names the day it would move the
+            // start to, and sets both boxes (spec decision 13).
+            <button
+              type="button"
+              className="button"
+              aria-label={`Use ${formatDate(closeBar.d)} as the offering start and its close as the subscription price`}
+              onClick={() =>
+                setForm((f) => ({ ...f, offering_start: closeBar.d, subscription_price: closeBar.c }))
+              }
+            >
+              {`Use ${formatDate(closeBar.d)}`}
+            </button>
+          )}
         </p>
       )}
       {offerings.length === 0 ? (
         <p className="empty-note">
-          No offerings yet — add your enrollment date and its closing price to drive the
+          No offerings yet — add each offering&apos;s first trading day and its close to drive the
           Purchase model view.{' '}
           <button type="button" className="button" onClick={() => goTo('purchase')}>
             Open Purchase model
@@ -1615,13 +1691,18 @@ export default function EsppPage() {
   // row (its shares, price and 25k value), so the model re-runs with the current knobs and year.
   const onLotsChanged = () => Promise.all([reloadLots(), runModeler()]).then(() => {})
 
-  // An offering write re-prices the chain; a modeler-row save moves it. Both re-run with
-  // the CURRENT knobs and year.
-  const onOfferingsChanged = () => {
+  // The offerings and the chain they price, together: a fresh offerings list re-prices every row.
+  // Both re-run with the CURRENT knobs and year.
+  const reloadOfferings = () => {
     setOfferingsBusy(true)
     setOfferingsError(null)
     return Promise.all([loadOfferings(), runModeler()]).then(() => {})
   }
+
+  // An offering WRITE also re-checks the lots: a lot's first qualifying day derives from the
+  // offering covering it (2026-12-06 spec §2), so its warning can appear or go. The lots reload
+  // quietly (no busy flip): the table is not changing shape, only its checks.
+  const onOfferingsChanged = () => Promise.all([reloadOfferings(), loadLots()]).then(() => {})
 
   // ONE banner for three parallel loads (spec §9): only the parts that failed, and only the
   // ones still showing earlier data.
@@ -1632,10 +1713,12 @@ export default function EsppPage() {
   ])
 
   // …and ONE Retry for every part that failed: the user asked for the page, not for a feed.
-  // An offerings retry re-prices the chain, so it covers the modeler too.
+  // An offerings retry re-prices the chain, so it covers the modeler too. A retry changes nothing
+  // on the server, so unlike an offering write it re-checks no lots — the first line reloads
+  // them when they failed.
   const retryFailedLoads = () => {
     if (lotsError !== null) reloadLots()
-    if (offeringsError !== null) onOfferingsChanged()
+    if (offeringsError !== null) reloadOfferings()
     else if (modelerError !== null) runModeler()
   }
 
