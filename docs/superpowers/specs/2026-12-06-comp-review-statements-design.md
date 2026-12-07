@@ -80,7 +80,8 @@ def vest_grid_date(year: int, month: int) -> date:
 
 - `vest_dates()` uses it for every computed date. The first vest stays verbatim, as stored.
 - `third_wednesday()` stays as a helper.
-- The module docstring and every "3rd Wednesday" sentence in code, UI and guide gain "(2nd in December)".
+- The module docstring and every "3rd Wednesday" sentence in code, UI and guide name the months: "the 3rd
+  Wednesday of March, June and September, and the 2nd Wednesday of December".
 
 ### 2.2 Step per grant
 
@@ -151,8 +152,9 @@ def vest_grid_date(year: int, month: int) -> date:
   - The change log logs the table, and `test_changelog_pin` is updated.
   - Writes go through `ChangeBatch`, so Undo and the Activity card cover them.
 - **Validation:**
-  - `scheduled_date` must equal `vest_grid_date(its year, its month)`. Otherwise 422: "Scheduled date
-    must be a company vest date — the 3rd Wednesday, or the 2nd in December".
+  - `scheduled_date` must fall in a company vest month (March, June, September, December) and equal
+    `vest_grid_date(its year, its month)`. Otherwise 422: "Scheduled date must be a company vest
+    date — the 3rd Wednesday of March, June or September, or the 2nd Wednesday of December".
   - `actual_date` must differ from `scheduled_date` and lie within 45 days of it (422).
   - A duplicate `scheduled_date` is a 409.
 - **Endpoints:**
@@ -601,8 +603,9 @@ The fields follow the statement's reading order, so it copies top to bottom:
 
 ### 8.5 Vesting view and Summary chart
 
-- **Schedule hint:** "Every vest from your grants — quarterly on the 3rd Wednesday (2nd in December).
-  Past vests at the prior trading day's close (the taxable value), future vests at <quote> …"
+- **Schedule hint:** "Every vest from your grants — the 3rd Wednesday of March, June and September, and
+  the 2nd Wednesday of December. Past vests at the prior trading day's close (the taxable value),
+  future vests at <quote> …"
 - **Moved dates:** a day row moved by an exception shows "moved from <date>".
 - **Past tranches:** the FMV cell's title reads "<fmv_date> close".
 - **TC chart** (`compChartOptions`):
