@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EChartsOption } from '../../charts/echarts'
 import { TC_EVENTS } from '../../charts/fixtures/tcTrajectory.fixture'
-import { GRID_VARIANTS } from '../../charts/grammar'
+import { GRID_VARIANTS, fitMonthAxes } from '../../charts/grammar'
 import { ENTITY } from '../../charts/entities'
 import { INK, PALETTE } from '../../charts/theme'
 import { compReview } from '../../testing/compFixtures'
@@ -41,6 +41,18 @@ function categoriesOf(option: EChartsOption | null): string[] {
   return (option as unknown as { xAxis: { data: string[] } }).xAxis.data
 }
 
+interface CategoryAxis {
+  data: string[]
+  axisLabel: { formatter: (value: string, index: number) => string; interval?: unknown }
+}
+
+/** What the x axis PRINTS once EChart has fitted the option to a card `width` pixels wide. */
+function printedLabels(option: EChartsOption | null, width: number): { labels: string[]; axis: CategoryAxis } {
+  const fitted = fitMonthAxes(option as object, width).option as unknown as { xAxis: CategoryAxis }
+  const axis = fitted.xAxis
+  return { labels: axis.data.map((value, index) => axis.axisLabel.formatter(value, index)), axis }
+}
+
 function moneyAxisLabelOf(option: EChartsOption | null): (value: number) => string {
   return (option as unknown as { yAxis: { axisLabel: { formatter: (v: number) => string } } })
     .yAxis.axisLabel.formatter
@@ -72,6 +84,30 @@ describe('tcTrajectoryOption', () => {
     expect(line.data).toEqual([130000, 150000, 177000])
     // ...and the stack does sum to it, which is the invariant the chart is drawn on.
     expect(base.data?.map((b, i) => (b as number) + (equity.data?.[i] as number))).toEqual(line.data)
+  })
+
+  it('prints every review WITH its year at any width — reviews are events, not a month series', () => {
+    // Six invented reviews: a March focal a year, then a December accelerated one. As a month
+    // axis, the fit kept the year on the first label only: "Mar '26 | Mar | Mar | Mar | Mar | Dec".
+    const reviews = [2026, 2027, 2028, 2029, 2030].map((year, i) =>
+      compReview({ id: i + 1, label: `FY${year - 1999} Focal`, base_effective_date: `${year}-03-01`, focal_year: year }),
+    )
+    reviews.push(compReview({ id: 6, label: 'FY32 Accelerated Focal', base_effective_date: '2030-12-01', focal_year: 2030 }))
+    const option = tcTrajectoryOption(reviews)
+    for (const width of [360, 420, 1200]) {
+      const { labels, axis } = printedLabels(option, width)
+      expect(labels, `${width}px`).toEqual(["Mar '26", "Mar '27", "Mar '28", "Mar '29", "Mar '30", "Dec '30"])
+      expect(labels.every((label) => /'\d{2}$/.test(label)), `${width}px`).toBe(true)
+      // Every label is offered; only the overlap guard may thin them, never the year.
+      expect(axis.axisLabel.interval).toBe(0)
+    }
+    // The category keeps the full month: the tooltip's head reads it, not the printed label.
+    expect(categoriesOf(option)[5]).toBe('Dec 2030')
+  })
+
+  it('prints an undated review as its focal year, untouched', () => {
+    const option = tcTrajectoryOption([{ ...FY30, base_effective_date: null }, FY31])
+    expect(printedLabels(option, 360).labels).toEqual(['2029', "Mar '30"])
   })
 
   it('falls back to the focal year when a review has no effective date', () => {

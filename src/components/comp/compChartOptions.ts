@@ -8,7 +8,7 @@
 // posture as src/components/taxes/taxChartOptions.ts).
 import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY } from '../../charts/entities'
-import { BAR_MARKS, grid, moneyAxis, monthAxis, roundTo, stagger } from '../../charts/grammar'
+import { BAR_MARKS, grid, moneyAxis, monthTick, roundTo, stagger } from '../../charts/grammar'
 import { FOCUS, legendFor } from '../../charts/legend'
 import { INK } from '../../charts/theme'
 import { axisTooltip } from '../../charts/tooltip'
@@ -51,8 +51,9 @@ function trajectoryRows(events: CompEventOut[]) {
     return {
       label: e.label,
       effective: e.base_effective_date,
-      // The month the review took effect names its bar ("Mar 2030"); one recorded without a
-      // date falls back to its focal year rather than to a month nobody stated.
+      // The month the review took effect names its bar ("Mar 2030", printed "Mar '30" by
+      // reviewAxis); one recorded without a date falls back to its focal year rather than to a
+      // month nobody stated.
       category: e.base_effective_date === null ? String(e.focal_year) : formatMonth(e.base_effective_date),
       base,
       total,
@@ -64,10 +65,38 @@ function trajectoryRows(events: CompEventOut[]) {
 }
 
 /**
+ * The reviews' category axis: every label carries its year — "Mar '29 | Mar '30 | Dec '30".
+ *
+ * Reviews are events, not a monthly series, so this is NOT monthAxis. A month axis is fitted to
+ * its card (monthLabels' fitMonthAxes), and the fitted forms keep the year on the first label and
+ * on each January only — right for twelve consecutive months, wrong here: six yearly March
+ * reviews read "Mar '26 | Mar | Mar | Mar | Mar | Dec" on a narrow card, and no bar says which
+ * year it is. This formatter is a plain function the fit never touches; it prints the grammar's
+ * short "Mmm 'YY" form (monthTick's sparse form) for every bar, and an undated review's focal
+ * year ("2030") as it is. The category itself stays "Mar 2030": the tooltip's head reads it.
+ *
+ * Every label is shown while they fit (`interval: 0`); past that the overlap guard thins them
+ * rather than printing one over another — but a label that IS shown always names its year. The
+ * 2px a side is the month axes' own (monthLabels' MONTH_TEXT_MARGIN), not echarts' 3px default.
+ */
+function reviewAxis(categories: string[]) {
+  return {
+    type: 'category' as const,
+    data: categories,
+    axisLabel: {
+      formatter: (value: string) => monthTick(value, 0, 'sparse'),
+      interval: 0,
+      hideOverlap: true,
+      textMargin: [0, 2],
+    },
+  }
+}
+
+/**
  * One stacked bar per comp review — base at the floor, the statement's unvested value above
  * it — with the server's `tc_after` drawn as a line across the tops. The axis names the month
- * a review took effect; the tooltip's head adds the review's own name, because two bars can
- * sit in one year and the month alone does not say which review a bar is.
+ * and year a review took effect (reviewAxis); the tooltip's head adds the review's own name,
+ * because two bars can sit in one year and the month alone does not say which review a bar is.
  *
  * The floor is `new_base ?? current_base`, which is the SAME selection `tc_after` was
  * built from (see CompEventOut's note): taking `current_base` instead would report a
@@ -111,10 +140,7 @@ export function tcTrajectoryOption(
       pointer: 'shadow',
       headNote: (index) => rows[index]?.label ?? null,
     }),
-    xAxis: monthAxis(
-      rows.map((r) => r.category),
-      { gap: true },
-    ),
+    xAxis: reviewAxis(rows.map((r) => r.category)),
     yAxis: moneyAxis(),
     series: [
       stack(
