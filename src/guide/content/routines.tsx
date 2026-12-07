@@ -400,7 +400,10 @@ export const ROUTINE_CARDS: GuideCard[] = [
           'Then the chips under it: **Add paycheck profile** and **Update ESPP eligible pay**.',
         ],
         to: '/comp?section=manage',
-        watch: ['The chips appear only where there is work — a paycheck chip needs a new base, an ESPP chip an offering window still open.'],
+        watch: [
+          'The chips appear only where there is work — a paycheck chip needs a new base, an ESPP chip an offering window still open.',
+          'A profile already dated the raise day is not added twice: its chip reads **Update paycheck profile** and moves only the salary.',
+        ],
       },
       {
         id: 'review-tax-inputs',

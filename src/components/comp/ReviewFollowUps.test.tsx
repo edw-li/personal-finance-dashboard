@@ -7,13 +7,13 @@ import ToastProvider from '../ToastProvider'
 import ReviewFollowUps from './ReviewFollowUps'
 
 vi.mock('../../api/comp', () => ({ fetchFollowUps: vi.fn() }))
-vi.mock('../../api/paycheck', () => ({ createProfileLogged: vi.fn() }))
+vi.mock('../../api/paycheck', () => ({ createProfileLogged: vi.fn(), updateProfileLogged: vi.fn() }))
 vi.mock('../../api/espp', () => ({ updatePeriodLogged: vi.fn() }))
 vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn() }))
 import { fetchFollowUps } from '../../api/comp'
 import { updatePeriodLogged } from '../../api/espp'
 import { undoBatch } from '../../api/lifecycle'
-import { createProfileLogged } from '../../api/paycheck'
+import { createProfileLogged, updateProfileLogged } from '../../api/paycheck'
 
 // --- fixtures (every figure invented — the repository is public) ----------------------
 // A raise to 125,000 from Dec 1, 2030: the earner's profile in force that day, copied with the
@@ -26,6 +26,7 @@ const PAYCHECK: PaycheckFollowUpOut = {
   effective_date: '2030-12-01',
   annual_salary: '125000.00',
   exists: false,
+  existing_profile_id: null,
   body: {
     person_id: 1,
     effective_date: '2030-12-01',
@@ -50,6 +51,10 @@ const ESPP: EsppFollowUpOut = {
 
 const FOLLOW_UPS: ReviewFollowUpsOut = { paycheck: PAYCHECK, espp_periods: [ESPP], tax_year: 2030 }
 
+// Sam already has a profile dated Dec 1, 2030 at another salary: a POST of `body` would 409 on
+// the date, so the step is to move that profile's salary instead.
+const SAME_DAY: PaycheckFollowUpOut = { ...PAYCHECK, existing_profile_id: 9 }
+
 function renderStrip(eventId = 4, label = 'FY32 Accelerated Focal') {
   return render(
     <MemoryRouter>
@@ -66,6 +71,7 @@ const polite = () => document.querySelector('.toast-region:not(.toast-region-ale
 beforeEach(() => {
   vi.mocked(fetchFollowUps).mockReset()
   vi.mocked(createProfileLogged).mockReset()
+  vi.mocked(updateProfileLogged).mockReset()
   vi.mocked(updatePeriodLogged).mockReset()
   vi.mocked(undoBatch).mockReset()
   vi.mocked(fetchFollowUps).mockResolvedValue(FOLLOW_UPS)
@@ -109,6 +115,40 @@ describe('ReviewFollowUps — what a saved review implies elsewhere', () => {
     await waitFor(() => expect(polite()).toContain('Undone — the Dec 1, 2030 paycheck profile is gone'))
     expect(undoBatch).toHaveBeenCalledWith('pay-batch')
     expect(await screen.findByRole('button', { name: /^Add paycheck profile/ })).toBeTruthy()
+  })
+
+  it('updates the profile already dated on the raise day to the new salary, with an Undo', async () => {
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: SAME_DAY })
+    vi.mocked(updateProfileLogged).mockResolvedValue({ data: {} as never, batchId: 'salary-batch' })
+    renderStrip()
+    const update = await screen.findByRole('button', { name: /^Update paycheck profile/ })
+    expect(update.textContent).toBe('Update paycheck profile · Sam: the Dec 1, 2030 profile to $125,000')
+
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: { ...SAME_DAY, exists: true } })
+    fireEvent.click(update)
+    await waitFor(() =>
+      expect(polite()).toContain('Updated the Dec 1, 2030 paycheck profile to $125,000 — review its withholding on Paycheck'),
+    )
+    // Only the salary moves: the profile keeps the elections it already holds.
+    expect(updateProfileLogged).toHaveBeenCalledWith(9, { annual_salary: '125000.00' })
+    expect(createProfileLogged).not.toHaveBeenCalled()
+    // The server now finds the date AND the salary: the same done state an added profile reaches.
+    expect(await within(strip()).findByText('Paycheck profile added')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Update paycheck profile/ })).toBeNull()
+
+    vi.mocked(undoBatch).mockResolvedValue({} as never)
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: SAME_DAY })
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(polite()).toContain('Undone — the Dec 1, 2030 paycheck profile is back to its earlier salary'))
+    expect(undoBatch).toHaveBeenCalledWith('salary-batch')
+    expect(await screen.findByRole('button', { name: /^Update paycheck profile/ })).toBeTruthy()
+  })
+
+  it('never offers an Add the date would refuse once a profile already holds the raise day', async () => {
+    vi.mocked(fetchFollowUps).mockResolvedValue({ ...FOLLOW_UPS, paycheck: SAME_DAY })
+    renderStrip()
+    expect(await screen.findByRole('button', { name: /^Update paycheck profile/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Add paycheck profile/ })).toBeNull()
   })
 
   it('moves the ESPP window’s eligible pay to the suggestion, with an Undo', async () => {

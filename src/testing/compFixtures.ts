@@ -63,6 +63,7 @@ export function rsuGrant(over: Partial<RsuGrantOut> & Pick<RsuGrantOut, 'id'>): 
     unvested_shares: 100,
     pending: false,
     value_at_grant: '10000.00',
+    warnings: [],
     ...over,
   }
 }

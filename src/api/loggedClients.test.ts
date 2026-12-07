@@ -13,7 +13,7 @@ import {
 } from './creditCards'
 import { deleteLot, deleteOffering, deletePeriod, updatePeriod, updatePeriodLogged } from './espp'
 import { deleteAccount, updateAccount, updateAccountLogged } from './netWorth'
-import { createProfile, createProfileLogged, deleteProfile } from './paycheck'
+import { createProfile, createProfileLogged, deleteProfile, updateProfile, updateProfileLogged } from './paycheck'
 import { deleteDividend, deleteSecurity, deleteTransaction } from './portfolio'
 import { deleteCategory, deleteCategoryBudget, updateCategory, updateCategoryLogged } from './spending'
 import { putTaxInputs, putTaxInputsLogged } from './taxes'
@@ -117,6 +117,7 @@ const PROFILE: PaycheckProfileCreate = {
   notes: null,
 }
 const PERIOD = { semi_annual_base: '53500.00' }
+const SALARY = { annual_salary: '115000.00' }
 
 /** [name, the logged sibling, its unlogged original, verb, path, body] */
 const SIBLINGS: [string, () => Promise<unknown>, () => Promise<unknown>, string, string, unknown][] = [
@@ -168,7 +169,7 @@ const SIBLINGS: [string, () => Promise<unknown>, () => Promise<unknown>, string,
     '/taxes/years/2026/inputs',
     INPUTS,
   ],
-  // The comp review follow-up chips (2026-12-06 spec §5.4) write through these two from Comp.
+  // The comp review follow-up chips (2026-12-06 spec §5.4) write through these three from Comp.
   [
     'createProfileLogged',
     () => createProfileLogged(PROFILE),
@@ -184,6 +185,14 @@ const SIBLINGS: [string, () => Promise<unknown>, () => Promise<unknown>, string,
     'PATCH',
     '/espp/periods/8',
     PERIOD,
+  ],
+  [
+    'updateProfileLogged',
+    () => updateProfileLogged(9, SALARY),
+    () => updateProfile(9, SALARY),
+    'PATCH',
+    '/paycheck/profiles/9',
+    SALARY,
   ],
 ]
 

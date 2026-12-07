@@ -38,6 +38,7 @@ function grant(over: Partial<RsuGrantOut> & Pick<RsuGrantOut, 'id' | 'label'>): 
     unvested_shares: 100,
     pending: false,
     value_at_grant: '6250.00',
+    warnings: [],
     ...over,
   }
 }

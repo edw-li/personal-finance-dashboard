@@ -42,6 +42,19 @@ export function updateProfile(
   })
 }
 
+// updateProfile plus the change batch it recorded (contract C2): when a profile already holds a
+// review's raise day, the follow-up chip moves that profile's salary from outside the Paycheck
+// page, so its toast needs the batch for an Undo.
+export function updateProfileLogged(
+  id: number,
+  body: PaycheckProfileUpdate,
+): Promise<Logged<PaycheckProfileOut>> {
+  return apiLogged<PaycheckProfileOut>(`/paycheck/profiles/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
 // Logged (2026-09-25 polish spec §6.1): the answer names the batch an Undo reverts.
 export function deleteProfile(id: number): Promise<{ batchId: string | null }> {
   return apiDeleteLogged(`/paycheck/profiles/${id}`)

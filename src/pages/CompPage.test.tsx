@@ -172,6 +172,7 @@ const GRANT_NEW_HIRE: RsuGrantOut = {
   pending: false,
   // No target value stated, so the server's shares × price.
   value_at_grant: '40100.00',
+  warnings: [],
 }
 
 const GRANT_FOCAL: RsuGrantOut = {
@@ -196,6 +197,7 @@ const GRANT_FOCAL: RsuGrantOut = {
   unvested_shares: 280,
   pending: false,
   value_at_grant: '20000.00',
+  warnings: [],
 }
 
 const GRANT_SPECIAL: RsuGrantOut = {
@@ -219,6 +221,7 @@ const GRANT_SPECIAL: RsuGrantOut = {
   unvested_shares: 80,
   pending: true,
   value_at_grant: '6000.00',
+  warnings: [],
 }
 
 const VESTS: VestOut[] = [
@@ -811,6 +814,26 @@ describe('CompPage — RSU grant writes', () => {
     const newHire = within(grantRow('FY29 new hire grant'))
     expect(newHire.queryByText('Add award ID')).toBeNull()
     expect(newHire.queryByText('Pending')).toBeNull()
+  })
+
+  it('says on its row why the vest engine refuses a stored grant, beside the zero shares it lists', async () => {
+    // Invented sentence: the server's words, shown verbatim.
+    const REFUSAL = 'The vest engine cannot schedule this grant: its cliff and step pass 100% before its last vest.'
+    const refused: RsuGrantOut = {
+      ...GRANT_SPECIAL,
+      pending: false,
+      vest_count: 0,
+      vested_shares: 0,
+      unvested_shares: 0,
+      warnings: [REFUSAL],
+    }
+    vi.mocked(fetchVestingSchedule).mockResolvedValue({ ...SCHEDULE, grants: [GRANT_NEW_HIRE, refused] })
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    expect(within(grantRow('FY32 Special grant')).getByText(REFUSAL)).toBeTruthy()
+    // A grant the engine schedules carries no sentence at all.
+    expect(within(grantRow('FY29 new hire grant')).queryByText(/cannot schedule/)).toBeNull()
   })
 
   it('prefills the form from a seed chip — its review link and vest rounding too — and saves nothing', async () => {

@@ -1981,6 +1981,10 @@ export interface RsuGrantOut {
   pending: boolean
   /** grant_value, else shares × grant_price (2dp). */
   value_at_grant: string | null
+  /** Why the vest engine refuses this stored grant, in the server's words — always present,
+   *  empty for every grant it can schedule. A refused grant still lists, with zero computed
+   *  shares; these sentences are the reason. */
+  warnings: string[]
 }
 
 // POST, and PATCH takes a Partial of it. The null split lands differently from CompEventCreate
@@ -2199,6 +2203,9 @@ export interface PaycheckFollowUpOut {
   annual_salary: string
   /** A profile of that person already has this date AND salary. */
   exists: boolean
+  /** That person's profile dated `effective_date`, whatever its salary; null when there is none.
+   *  With `exists` false it is the profile to update — a POST of `body` would 409 on the date. */
+  existing_profile_id: number | null
   /** The person's profile in force on the effective date, copied with the new date and salary —
    *  ready for POST /paycheck/profiles as it stands. */
   body: PaycheckProfileCreate

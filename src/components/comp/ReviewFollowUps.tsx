@@ -4,7 +4,7 @@ import { describeError, errorDetail } from '../../api/client'
 import { fetchFollowUps } from '../../api/comp'
 import { updatePeriodLogged } from '../../api/espp'
 import { undoBatch } from '../../api/lifecycle'
-import { createProfileLogged } from '../../api/paycheck'
+import { createProfileLogged, updateProfileLogged } from '../../api/paycheck'
 import BusyButton from '../feedback/BusyButton'
 import { FeedBanner } from '../shell/Feed'
 import { useToast } from '../ToastProvider'
@@ -18,8 +18,9 @@ type Loaded = { eventId: number; data: ReviewFollowUpsOut } | { eventId: number;
 
 /**
  * What a saved review implies elsewhere (2026-12-06 spec §5.4, §8.1): a paycheck profile at the
- * new salary from its effective date, each open ESPP window's eligible pay recomputed across the
- * raise, and the tax year whose inputs it moves. The server drafts every write; a chip only
+ * new salary from its effective date — added, or, when a profile already holds that day, moved to
+ * the new salary — each open ESPP window's eligible pay recomputed across the raise, and the tax
+ * year whose inputs it moves. The server drafts every write; a chip only
  * sends it, through that page's own logged write, so the toast's Undo is that page's Undo too.
  * Tax inputs stay manual — that one is a link, never a write.
  */
@@ -84,6 +85,27 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
       ),
     )
 
+  /** A profile already holds the raise day at another salary — a POST of `body` would 409 on
+   *  the date — so the step is that profile's salary, and nothing else on it moves. */
+  const updateSalary = (paycheck: PaycheckFollowUpOut, profileId: number) =>
+    run('paycheck', () => updateProfileLogged(profileId, { annual_salary: paycheck.body.annual_salary }), (batchId) =>
+      toast.success(
+        `Updated the ${formatDate(paycheck.effective_date)} paycheck profile to ${formatCurrencyWhole(paycheck.annual_salary)} — review its withholding on Paycheck`,
+        batchId === null
+          ? undefined
+          : {
+              action: {
+                label: 'Undo',
+                onAction: () =>
+                  undoBatch(batchId).then(() => {
+                    refresh()
+                    toast.success(`Undone — the ${formatDate(paycheck.effective_date)} paycheck profile is back to its earlier salary`)
+                  }),
+              },
+            },
+      ),
+    )
+
   const updateEligiblePay = (period: EsppFollowUpOut) =>
     run(
       `espp-${period.period_id}`,
@@ -113,6 +135,9 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
   if ('error' in current) return <p className="hint comp-followups">{current.error}</p>
   const { paycheck, espp_periods: periods, tax_year: taxYear } = current.data
   if (paycheck === null && periods.length === 0 && taxYear === null) return null
+  // The paycheck step, by what the server found on the raise day: a profile at the new salary
+  // already (done), a profile there at another salary (update it), or none yet (add one).
+  const sameDay = paycheck?.existing_profile_id ?? null
 
   const quiet = (key: string) => busy !== null && busy !== key
   return (
@@ -131,6 +156,17 @@ export default function ReviewFollowUps({ eventId, label }: { eventId: number; l
                 </span>{' '}
                 <Link to="/paycheck">Review its withholding on Paycheck</Link>
               </p>
+            ) : sameDay !== null ? (
+              <BusyButton
+                type="button"
+                className="button"
+                busy={busy === 'paycheck'}
+                inert={quiet('paycheck')}
+                onClick={() => updateSalary(paycheck, sameDay)}
+              >
+                Update paycheck profile ·{' '}
+                {`${paycheck.person_name}: the ${formatDate(paycheck.effective_date)} profile to ${formatCurrencyWhole(paycheck.annual_salary)}`}
+              </BusyButton>
             ) : (
               <BusyButton
                 type="button"

@@ -594,6 +594,14 @@ export default function RsuGrantsPanel({
                         Add award ID
                       </span>
                     )}
+                    {/* A stored grant the vest engine refuses still lists, with zero computed
+                        shares; the server's sentences say why, on its own row, in the words the
+                        schedule card uses for its notes. */}
+                    {grant.warnings.map((warning) => (
+                      <p className="hint" key={warning}>
+                        {warning}
+                      </p>
+                    ))}
                   </td>
                   <td>
                     <span className="badge">{KIND_LABELS[grant.kind]}</span>

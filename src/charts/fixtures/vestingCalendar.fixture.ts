@@ -23,6 +23,7 @@ const grant = (id: number, label: string) => ({
   unvested_shares: 100,
   pending: false,
   value_at_grant: '6250.00',
+  warnings: [],
 })
 
 const fixture: ChartFixture = {
