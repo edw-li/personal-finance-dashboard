@@ -2,11 +2,11 @@
 // no React, no fetching. Values are the SERVER'S wire vocabulary throughout (fractions for
 // the five pcts, money strings, the coverage tier as stored); the percent shift lives in
 // SliderBox's box and in the Apply seed, which speaks the profile form's percent grammar.
-import { compareDecimals, divideDecimals, subtractDecimals } from '../../sandbox/decimal'
+import { compareDecimals, divideDecimals, multiplyDecimals, subtractDecimals } from '../../sandbox/decimal'
 import type { Preset } from '../../sandbox/PresetRow'
 import { formatEntry, isWireDecimal, lastWins, parseEntry, parseKnob } from '../../sandbox/scenarioUrl'
 import type { HsaCoverage, PaycheckPreviewOverrides, PaycheckProfileOut } from '../../types/api'
-import { formatCurrency, formatPct } from '../../utils/format'
+import { formatCurrency, formatCurrencyWhole, formatPct } from '../../utils/format'
 import { addMonths } from '../../utils/months'
 import { shiftPoint } from '../../utils/percent'
 
@@ -49,10 +49,12 @@ export const HSA_LIMIT_KEY: Record<Exclude<HsaCoverage, 'none'>, string> = {
   self: 'limit_hsa_self',
   family: 'limit_hsa_family',
 }
-// The §423 ceiling on the ESPP slider (spec §9): 15 % of salary.
-export const ESPP_MAX_PCT = '0.15'
+// The plan's contribution range (2026-12-06 ESPP policy spec §7): 0, or 1–25 % of eligible pay.
+// 15 % is the plan's maximum DISCOUNT, never a ceiling on the rate.
+export const ESPP_MAX_PCT = '0.25'
+export const ESPP_MIN_PCT = '0.01'
 
-/** Each knob's own ceiling (spec §9): trad/Roth/after-tax 0–50 %, ESPP the §423 15 %, HSA
+/** Each knob's own ceiling (spec §9): trad/Roth/after-tax 0–50 %, ESPP the plan's 25 %, HSA
  *  $0–500, withholding 0–60 %. ONE number per track, read by the slider that draws it and
  *  by the presets that aim at it — a preset may not park a knob off its own track, and the
  *  server's [0, 1] bound is a wider fence behind these, not a substitute for them. */
@@ -207,6 +209,27 @@ export function esppPlanReason(participants: readonly string[]): string {
   return `ESPP presets model the household's ESPP plan (${list}).`
 }
 
+/** Max ESPP's election (2026-12-06 spec §7): the cap ÷ salary floored to a WHOLE percent inside
+ *  the plan's 1–25%. The reason names what the next whole percent would cost: the contribution
+ *  dollars over the cap, which the plan refunds after the purchase. That "about" figure is display
+ *  arithmetic on the chip's own two inputs (the lane's decision 7), never a figure the server sent.
+ *  null when there is no salary, or not even 1% fits. */
+export function maxEsppPlan(salary: string, cap: string): { pct: string; reason: string } | null {
+  if (compareDecimals(salary, '0') <= 0) return null
+  const ratio = divideDecimals(cap, salary, 2)
+  if (ratio === null) return null
+  if (compareDecimals(ratio, ESPP_MAX_PCT) >= 0) {
+    return { pct: ESPP_MAX_PCT, reason: "Max ESPP sets 25%, the plan's maximum." }
+  }
+  if (compareDecimals(ratio, ESPP_MIN_PCT) < 0) return null
+  const next = subtractDecimals(ratio, '-0.01') // one whole percent up
+  const over = subtractDecimals(multiplyDecimals(salary, next), cap)
+  return {
+    pct: ratio,
+    reason: `Max ESPP stops at ${Number(shiftPoint(ratio, 2))}% — ${Number(shiftPoint(next, 2))}% would put about ${formatCurrencyWhole(over)} over the cap, refunded after the purchase.`,
+  }
+}
+
 const LIMITS_HINT = 'in Settings › Limits'
 const AT_THE_CAP = 'Already at the cap'
 const ROTH_ALONE = 'Your Roth percentage alone reaches the cap'
@@ -278,12 +301,12 @@ export function paycheckPresets(
           )
   const espp = ctx.limitFor(LIMIT_ESPP_423)
   const softEspp = ctx.softLimitFor(LIMIT_ESPP_423)
-  // Two ceilings, both real: the knob's own track and the server's [0, 1]. A limit larger
-  // than the salary (a part-year hire, a partner's smaller base) would otherwise ask for a
-  // percentage the slider cannot show and the box would refuse — the chip must land ON the
-  // track it moves.
-  const clamp = (value: string, max: string) => (compareDecimals(value, max) > 0 ? max : value)
-  const fraction = (limit: string) => clamp(divideDecimals(limit, ctx.salary, 9) ?? '0', '1')
+  // The PRACTICAL cap where the row has one: the §423 limit buys fewer contribution dollars
+  // than itself at a plan discount, so sizing from 25,000 would build the very scenario the
+  // pace strip beside this chip grades "over". The statutory figure is the fallback, for a row
+  // (or a warm pre-batch snapshot) that carries no practical cap.
+  const esppCap = softEspp ?? espp
+  const esppPlan = esppCap === null ? null : maxEsppPlan(ctx.salary, esppCap)
   // Both ESPP chips model the household's ONE plan (2026-09-23 spec §B1): for someone outside
   // it, Max ESPP would size an enrolment from another person's purchases and cap, and Stop
   // ESPP would stop a plan they are not in. The first refusal on either chip.
@@ -313,22 +336,19 @@ export function paycheckPresets(
     {
       id: 'maxespp',
       label: 'Max ESPP',
-      disabled: planRefusal !== undefined || espp === null,
+      disabled: planRefusal !== undefined || espp === null || esppPlan === null,
       title:
         planRefusal ??
         (espp === null
           ? `Enter this year's ESPP §423 limit ${LIMITS_HINT} (the ESPP pace row appears once ESPP is above 0%)`
-          : undefined),
+          : esppPlan === null
+            ? 'Less than 1% of salary fits the cap'
+            : esppPlan.reason),
       apply: () => {
-        if (planRefusal !== undefined || espp === null) return
-        // The PRACTICAL cap where the row has one: the §423 limit buys fewer contribution
-        // dollars than itself at a plan discount, so sizing from 25,000 would build the very
-        // scenario the pace strip beside this chip grades "over". The statutory figure is the
-        // fallback, for a row (or a warm pre-batch snapshot) that carries no practical cap.
-        const cap = softEspp ?? espp
-        // The lesser of the §423 ceiling and the cap ÷ salary — the same clamp as the
-        // other two chips, since the ESPP track's max IS the ceiling.
-        apply({ espp_pct: clamp(fraction(cap), KNOB_MAX.espp_pct) })
+        if (planRefusal !== undefined || esppPlan === null) return
+        // A whole percent inside the plan's 1–25% (2026-12-06 spec §7), so the chip always lands
+        // on the slider's own track.
+        apply({ espp_pct: esppPlan.pct })
       },
     },
     {

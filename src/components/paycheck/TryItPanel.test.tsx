@@ -214,10 +214,10 @@ describe('TryItPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Max HSA' }))
     expect(url()).toBe('/paycheck?whatif=hsa_per_check%3A337.50&whatif=trad_401k_pct%3A0.475')
     fireEvent.click(screen.getByRole('button', { name: 'Max ESPP' }))
-    expect(url()).toContain('whatif=espp_pct%3A0.15')
+    expect(url()).toContain('whatif=espp_pct%3A0.25')
     fireEvent.click(screen.getByRole('button', { name: 'Stop ESPP' }))
     expect(url()).toContain('whatif=espp_pct%3A0')
-    expect(url()).not.toContain('0.15')
+    expect(url()).not.toContain('espp_pct%3A0.25')
     cleanup()
     // Without an ESPP pace row the limit is unknown: disabled, with the sentence.
     render(
@@ -418,5 +418,46 @@ describe('TryItPanel', () => {
     expect(screen.getByRole('heading', { name: /Try changes — effective Jan 1, 2026/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Reset to actual' })).toBeTruthy()
     expect(screen.getByLabelText('Traditional 401(k)')).toBeTruthy()
+  })
+})
+
+describe('TryItPanel — the plan range (2026-12-06 spec §7)', () => {
+  it("runs the ESPP slider to the plan's 25%, a whole percent a step", async () => {
+    mount()
+    fireEvent.click(toggle())
+    const slider = await screen.findByRole('slider', { name: 'ESPP slider' })
+    expect(slider.getAttribute('max')).toBe('0.25')
+    expect(slider.getAttribute('step')).toBe('0.01')
+    fireEvent.click(screen.getByRole('button', { name: 'About Plan range: 1–25% of…' }))
+    expect(screen.getByRole('tooltip').textContent).toBe('Plan range: 1–25% of eligible pay')
+  })
+
+  it('says why Max ESPP stopped short of the next whole percent', async () => {
+    // A practical cap on the check's own pace row and on the preview's: 11,000 of 21,250 is 0.5176.
+    const soft = (rows: PaceItem[]): PaceItem[] =>
+      rows.map((row) =>
+        row.key === 'limit_espp_423' ? { ...row, soft_limit: '21250.00', soft_ratio: '0.5176' } : row,
+      )
+    vi.mocked(previewPaycheck).mockImplementation(async () => {
+      const out = previewOut()
+      return { ...out, pace: { baseline: soft(out.pace.baseline), scenario: soft(out.pace.scenario) } }
+    })
+    render(
+      <MemoryRouter initialEntries={['/paycheck']}>
+        <TryItPanel profileId={null} personId={null} breakdown={{ ...breakdown, pace: soft(pace()) }} onApply={vi.fn()} />
+        <Url />
+      </MemoryRouter>,
+    )
+    fireEvent.click(toggle())
+    await waitFor(() => expect(previewPaycheck).toHaveBeenCalledTimes(1))
+    // 21,250 / 100,000 = 0.2125 → 21 %; 22 % of 100,000 is 22,000, which is 750 over the cap.
+    const reason = 'Max ESPP stops at 21% — 22% would put about $750 over the cap, refunded after the purchase.'
+    const chip = screen.getByRole('button', { name: 'Max ESPP' }) as HTMLButtonElement
+    expect(chip.title).toBe(reason)
+    // On the card only once the scenario sits on the chip's rate.
+    expect(screen.queryByText(reason)).toBeNull()
+    fireEvent.click(chip)
+    expect(url()).toBe('/paycheck?whatif=espp_pct%3A0.21')
+    expect(await screen.findByText(reason)).toBeTruthy()
   })
 })

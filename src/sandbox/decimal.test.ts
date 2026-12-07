@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareDecimals, decimalsIn, divideDecimals, subtractDecimals, trimZeros } from './decimal'
+import { compareDecimals, decimalsIn, divideDecimals, multiplyDecimals, subtractDecimals, trimZeros } from './decimal'
 
 describe('decimal helpers', () => {
   it('subtracts exactly across scales and signs', () => {
@@ -19,6 +19,14 @@ describe('decimal helpers', () => {
     expect(divideDecimals('4300', '24', 2)).toBe('179.16')
     expect(divideDecimals('1', '3', 4)).toBe('0.3333')
     expect(divideDecimals('5', '0', 2)).toBeNull()
+  })
+
+  it('multiplies exactly, the two scales adding', () => {
+    expect(multiplyDecimals('150000.00', '0.15')).toBe('22500')
+    expect(multiplyDecimals('0.1', '0.2')).toBe('0.02') // never 0.020000000000000004
+    expect(multiplyDecimals('-1.5', '2')).toBe('-3')
+    expect(multiplyDecimals('104.5', '0')).toBe('0')
+    expect(multiplyDecimals('100000', '0.22')).toBe('22000')
   })
 
   it('compares numerically', () => {
