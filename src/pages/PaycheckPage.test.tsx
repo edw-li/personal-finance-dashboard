@@ -829,20 +829,92 @@ describe('PaycheckPage — the profile form', () => {
     await screen.findByLabelText('Effective date')
 
     type('Effective date', '2026-07-01')
-    type('ESPP %', '110')
+    type('Traditional 401(k) %', '110')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
 
-    // NOT the server's "espp_pct must be between 0 and 1": this box is labelled "ESPP %"
-    // and holds 11 for 11%, so the stored fraction's sentence would call a perfectly good
-    // 11 out of range and wave a 0.5 (half a percent) through.
-    expect(await screen.findByText('ESPP % must be between 0 and 100')).toBeTruthy()
+    // NOT the server's "trad_401k_pct must be between 0 and 1": this box holds 13 for 13%, so the
+    // stored fraction's sentence would call a perfectly good 13 out of range and wave a 0.5 (half a
+    // percent) through.
+    expect(await screen.findByText('Traditional 401(k) % must be between 0 and 100')).toBeTruthy()
     expect(vi.mocked(createProfile)).not.toHaveBeenCalled()
 
-    // The guard is a range, not a suspicion: the whole 100 is a legal contribution.
-    type('ESPP %', '100')
+    // The guard is a range, not a suspicion: the whole 100 is a legal deferral.
+    type('Traditional 401(k) %', '100')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(createProfile).mock.calls[0][0].espp_pct).toBe('1')
+    expect(vi.mocked(createProfile).mock.calls[0][0].trad_401k_pct).toBe('1')
+  })
+
+  it("holds the ESPP box to the plan's 1–25%, in the server's words (2026-12-06 spec §7)", async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByLabelText('Effective date')
+    type('Effective date', '2026-07-01')
+
+    // 30 is past the plan's top; 0.5 is half a percent, under its floor.
+    for (const typed of ['30', '0.5']) {
+      type('ESPP %', typed)
+      fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+      expect(
+        await screen.findByText('ESPP contributions are 1–25% of eligible pay — or 0 to not participate'),
+      ).toBeTruthy()
+    }
+    expect(vi.mocked(createProfile)).not.toHaveBeenCalled()
+
+    type('ESPP %', '25')
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(createProfile).mock.calls[0][0].espp_pct).toBe('0.25')
+  })
+
+  // The server's reach (lane E2): the range meets a rate that CHANGES. A row stored outside it — an
+  // import, a save from before the rule — must stay editable, salary and all. Invented: 0.5%.
+  const LEGACY = [{ ...profile2026, espp_pct: '0.005000000' }, profile2025]
+
+  it("keeps a stored rate outside the plan's range editable while it goes back unchanged", async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByLabelText('Effective date')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
+
+    type('Annual salary', '120000')
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    await waitFor(() => expect(vi.mocked(updateProfile)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(updateProfile).mock.calls[0][1].espp_pct).toBe('0.005')
+    expect(screen.queryByText('ESPP contributions are 1–25% of eligible pay — or 0 to not participate')).toBeNull()
+  })
+
+  it('holds a CHANGED rate to the range on an edit, and every rate on a new profile', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByLabelText('Effective date')
+
+    // A new profile carries the latest row's 0.5% over, and a POST meets the range every time.
+    type('Effective date', '2026-07-01')
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    expect(
+      await screen.findByText('ESPP contributions are 1–25% of eligible pay — or 0 to not participate'),
+    ).toBeTruthy()
+    expect(vi.mocked(createProfile)).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
+    type('ESPP %', '0.75')
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
+    expect(
+      await screen.findByText('ESPP contributions are 1–25% of eligible pay — or 0 to not participate'),
+    ).toBeTruthy()
+    expect(vi.mocked(updateProfile)).not.toHaveBeenCalled()
+  })
+
+  it('says when an ESPP rate can change, under the box and outside its label', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    const box = await screen.findByLabelText('ESPP %')
+    const note = screen.getByText(
+      'Raise your rate in open enrollment for the next period; outside it you may lower it once per period. A change never moves your subscription price.',
+    )
+    expect(note.className).toBe('paycheck-field-note')
+    expect(note.closest('.paycheck-count-field')).toBe(box.closest('.paycheck-count-field'))
+    // Outside the label: a label's text is the box's accessible name.
+    expect(note.closest('label')).toBeNull()
   })
 
   it('refuses exponent notation in a percent box, client-side', async () => {

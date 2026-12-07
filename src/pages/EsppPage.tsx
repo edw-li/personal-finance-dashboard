@@ -4,12 +4,13 @@ import { SaveStatus } from '../components/feedback/SaveStatus'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../components/feedback/reveal'
 import { undoBatch } from '../api/lifecycle'
 import { useToast } from '../components/ToastProvider'
-import { nextFrame } from '../components/reorder/reorderDom'
+import { cancelFrame, nextFrame } from '../components/reorder/reorderDom'
 import { useSaveState } from '../components/feedback/useSaveState'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
 import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
+import { useLocalSectionVisible } from '../components/shell/localSectionContext'
 import Segmented from '../components/shell/Segmented'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -24,9 +25,13 @@ import {
   fetchLots,
   fetchModeler,
   fetchOfferings,
+  fetchPeriods,
   updateLot,
+  updateLotLogged,
   updateOffering,
+  updateOfferingLogged,
   updatePeriod,
+  updatePeriodLogged,
 } from '../api/espp'
 import type { ModelerParams } from '../api/espp'
 import { fetchPriceHistory } from '../api/prices'
@@ -38,6 +43,8 @@ import EsppPriceCard from '../components/espp/EsppPriceCard'
 import LimitChainMeter from '../components/espp/LimitChainMeter'
 import LotAnatomyCard from '../components/espp/LotAnatomyCard'
 import PositionStrip from '../components/espp/PositionStrip'
+import ResetWatchBanner from '../components/espp/ResetWatchBanner'
+import { useLoggedFix } from '../components/espp/useLoggedFix'
 import Feed, { FeedBanner } from '../components/shell/Feed'
 import { useScrollEdges } from '../components/useScrollEdges'
 import PageFrame from '../components/shell/PageFrame'
@@ -51,12 +58,23 @@ import type {
   EsppModelerPeriod,
   EsppOfferingCreate,
   EsppOfferingOut,
+  EsppFmvSource,
   EsppPeriodCreate,
+  EsppPeriodOut,
+  EsppResetSuggestion,
   PricePoint,
 } from '../types/api'
 import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
+import { addDays } from '../utils/months'
 import { shiftPoint } from '../utils/percent'
+import {
+  ESPP_RATE_RANGE,
+  PURCHASE_COST_HINT,
+  anniversary,
+  differsByMoreThanHalfCent,
+  isPlanRate,
+} from '../utils/espp'
 import '../components/panels.css'
 import '../components/espp/espp.css'
 import '../components/espp/charts.css'
@@ -99,16 +117,6 @@ function disposition(lot: EsppLotOut): string {
   return `Qualifying in ${days} ${days === 1 ? 'day' : 'days'}`
 }
 
-// ISO date-string year math for prefills (display/entry only — the server re-validates).
-// Feb 29 + n years can land on a non-leap year; clamp to the 28th.
-function addYearsIso(iso: string, years: number): string {
-  const [y, m, d] = iso.split('-')
-  const year = Number(y) + years
-  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
-  const day = m === '02' && d === '29' && !leap ? '28' : d
-  return `${year}-${m}-${day}`
-}
-
 // The covering offering: greatest offering_start <= the date (ISO strings compare as
 // dates). Mirrors espp_calc._resolve_subscription so the prefill and the model agree.
 function coveringOffering(offerings: EsppOfferingOut[], isoDate: string): EsppOfferingOut | null {
@@ -131,8 +139,8 @@ function LotsPanel({
   onChanged,
 }: {
   data: EsppLotsResponse
-  // The prefill source for a new lot's subscription price and qualifying date; empty
-  // until the offerings feed answers (a prefill nobody has data for simply does not run).
+  // The prefill source for a new lot's subscription price; empty until the offerings feed
+  // answers (a prefill nobody has data for simply does not run).
   offerings: EsppOfferingOut[]
   // The lot the anatomy chart is pointing at (spec §5.6), or null.
   highlightId: number | null
@@ -146,6 +154,12 @@ function LotsPanel({
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, data.lots, 'data-lot-id')
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
+  // The server's checks (2026-12-06 spec §2, §4): a stored date earlier than the first qualifying
+  // day, an FMV that is not the purchase-day close, a price off the rounded plan price. Absent on a
+  // pre-batch payload, which simply lists nothing.
+  const fix = useLoggedFix()
+  const checkedLots = data.lots.filter((lot) => (lot.warnings ?? []).length > 0)
+  const quietFix = (key: string) => busy || (fix.pending !== null && fix.pending !== key)
   const cancelEdit = () => {
     if (busy) return
     feedback.focusRow(editingId)
@@ -181,27 +195,20 @@ function LotsPanel({
     feedback.reveal('#lot-purchase-date')
   }
 
-  // Prefill-only, untouched-box guard (spec §6.4): typing a purchase date fills the
-  // subscription price from the covering offering and the qualifying date from the §423
-  // rule — max(offering start + 2y, purchase + 1y). Both editable; edits never clobbered.
+  // Prefill-only, untouched-box guard (spec §6.4): typing a purchase date fills the subscription
+  // price from the covering offering — editable, and an edit is never clobbered. NEVER the
+  // qualifying date (2026-12-06 spec §2): rule H counts from the offering's first TRADING day,
+  // which only the server knows, and a stored start that was not one makes any client guess the
+  // one-day-early date the server refuses. A new lot sends the box blank and the server derives
+  // the first qualifying day; the lot checks read it back as `derived_qualifying_date`.
   const onPurchaseDateChange = (value: string) => {
     setForm((f) => {
       const next = { ...f, purchase_date: value }
       if (editingId === null && value !== '') {
         const covering = coveringOffering(offerings, value)
-        // No covering offering → NO prefill at all, neither box (spec §6.4). purchase + 1y
-        // on its own is only the §423 LOWER bound: without the offering's start + 2y to
-        // measure it against, seeding it would put an optimistically early qualifying date
-        // in a box the user has every reason to accept as computed for them.
-        if (covering !== null) {
-          if (f.subscription_price === '') {
-            next.subscription_price = covering.subscription_price
-          }
-          if (f.qualifying_date === '') {
-            const byPurchase = addYearsIso(value, 1)
-            const byOffering = addYearsIso(covering.offering_start, 2)
-            next.qualifying_date = byOffering > byPurchase ? byOffering : byPurchase
-          }
+        // No covering offering → no prefill (spec §6.4).
+        if (covering !== null && f.subscription_price === '') {
+          next.subscription_price = covering.subscription_price
         }
       }
       return next
@@ -224,15 +231,24 @@ function LotsPanel({
     const shares = canonicalAmount(form.shares.trim(), { expressions: false })
     const subscription = canonicalAmount(form.subscription_price.trim(), { expressions: false })
     const fmv = canonicalAmount(form.purchase_fmv.trim(), { expressions: false })
-    if (!form.purchase_date || !form.qualifying_date || !shares || !subscription || !fmv) {
+    // A NEW lot may leave the qualifying date blank: the server derives the first qualifying day
+    // from the covering offering (2026-12-06 spec §2). An edit keeps the date it has — "blank =
+    // derive" is the create contract only.
+    const needsQualifying = editingId !== null
+    if (!form.purchase_date || (needsQualifying && !form.qualifying_date) || !shares || !subscription || !fmv) {
       // An empty string reaches the API as `""` and 422s as an opaque decimal-parse error
       // (TransactionsPanel's Task 14 review M2 lesson).
-      setError('Purchase date, qualifying date, shares, subscription and FMV are required')
-      feedback.reveal(!form.purchase_date ? '#lot-purchase-date' : !form.qualifying_date ? '#lot-qualifying-date'
-        : !shares ? '#lot-shares' : !subscription ? '#lot-subscription' : '#lot-fmv')
+      setError(
+        needsQualifying
+          ? 'Purchase date, qualifying date, shares, subscription and FMV are required'
+          : 'Purchase date, shares, subscription and FMV are required',
+      )
+      feedback.reveal(!form.purchase_date ? '#lot-purchase-date'
+        : needsQualifying && !form.qualifying_date ? '#lot-qualifying-date'
+          : !shares ? '#lot-shares' : !subscription ? '#lot-subscription' : '#lot-fmv')
       return
     }
-    if (form.qualifying_date < form.purchase_date) {
+    if (form.qualifying_date !== '' && form.qualifying_date < form.purchase_date) {
       // The server's own sentence, and it is already date-phrased — it reads fine on
       // screen. Both boxes are <input type="date">, so these are ISO strings and a string
       // compare IS the date compare (no Date parsing, no timezone to get wrong).
@@ -255,15 +271,19 @@ function LotsPanel({
     setError(null)
     let request: Promise<EsppLotOut>
     if (editingId !== null) {
+      // The two dates travel only when they CHANGED (2026-12-06 spec §2): the server re-checks the
+      // qualifying date whenever a body carries either, so a stored early date must never block an
+      // edit to the shares or the notes. Every other column still travels on every save.
+      const stored = data.lots.find((lot) => lot.id === editingId)
       const body: EsppLotUpdate = {
-        purchase_date: form.purchase_date,
-        qualifying_date: form.qualifying_date,
+        ...(stored?.purchase_date === form.purchase_date ? {} : { purchase_date: form.purchase_date }),
+        ...(stored?.qualifying_date === form.qualifying_date ? {} : { qualifying_date: form.qualifying_date }),
         shares,
         subscription_price: subscription,
         purchase_fmv: fmv,
         // Blank means "derive it". On PATCH that is an explicit null: the one null the
-        // server does NOT treat as a no-op — it re-derives 0.85 x min(sub, fmv) from the
-        // merged row (Task 3 ratification).
+        // server does NOT treat as a no-op — it re-derives the plan-discount price, rounded up
+        // to the cent, from the merged row (Task 3 ratification).
         purchase_price: price === '' ? null : price,
         // Both or neither; both null CLEARS a disposition (nullable columns).
         sold_date: soldDate === '' ? null : soldDate,
@@ -274,12 +294,13 @@ function LotsPanel({
     } else {
       const body: EsppLotCreate = {
         purchase_date: form.purchase_date,
-        qualifying_date: form.qualifying_date,
         shares,
         subscription_price: subscription,
         purchase_fmv: fmv,
         notes,
       }
+      // OMITTED when blank: the server derives the first qualifying day (2026-12-06 spec §2).
+      if (form.qualifying_date !== '') body.qualifying_date = form.qualifying_date
       // OMITTED, not null: `purchase_price: null` would also derive the default, but the
       // create body simply never mentions a column the server owns.
       if (price !== '') body.purchase_price = price
@@ -351,6 +372,65 @@ function LotsPanel({
       <p className="drill-hint">
         A sold lot is measured against its sale price; every other row against the quote above.
       </p>
+      {/* Above the form: the fixes are for rows already stored, not the row being typed.
+          A chip appears only when it would change something (spec decisions 4–6): a later
+          date, or a close more than half a cent from the stored FMV. A price warning has no
+          chip — lots carry no suggested price, and Form 3922 is the authority. */}
+      {checkedLots.length > 0 && (
+        <ul className="espp-checks espp-warning" aria-label="Lot checks">
+          {checkedLots.map((lot) => {
+            const day = formatDate(lot.purchase_date)
+            const derived = lot.derived_qualifying_date ?? null
+            const close = lot.suggested_fmv ?? null
+            const reload = () => Promise.resolve(current.current.onChanged())
+            return (
+              <li key={lot.id}>
+                {`${day} lot: ${(lot.warnings ?? []).join(' · ')} `}
+                {derived !== null && derived > lot.qualifying_date && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use ${formatDate(derived)} as the qualifying date of the ${day} lot`}
+                    busy={fix.pending === `q${lot.id}`}
+                    inert={quietFix(`q${lot.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `q${lot.id}`,
+                        request: () => updateLotLogged(lot.id, { qualifying_date: derived }),
+                        reload,
+                        done: `Set the ${day} lot's qualifying date to ${formatDate(derived)}`,
+                        undone: `Restored the ${day} lot's qualifying date`,
+                      })
+                    }
+                  >
+                    {`Use ${formatDate(derived)}`}
+                  </BusyButton>
+                )}
+                {close !== null && differsByMoreThanHalfCent(close, lot.purchase_fmv) && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use close ${close} as the FMV of the ${day} lot`}
+                    busy={fix.pending === `f${lot.id}`}
+                    inert={quietFix(`f${lot.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `f${lot.id}`,
+                        request: () => updateLotLogged(lot.id, { purchase_fmv: close }),
+                        reload,
+                        done: `Set the ${day} lot's FMV to ${close}`,
+                        undone: `Restored the ${day} lot's FMV`,
+                      })
+                    }
+                  >
+                    Use close
+                  </BusyButton>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
@@ -372,16 +452,25 @@ function LotsPanel({
             onChange={(e) => onPurchaseDateChange(e.target.value)}
           />
         </label>
-        <label>
-          Qualifying date
-          <input
-            id="lot-qualifying-date"
-            className="field-input"
-            type="date"
-            value={form.qualifying_date}
-            onChange={(e) => set('qualifying_date')(e.target.value)}
-          />
-        </label>
+        {/* A box with its own note (the Purchase price field's shape below): the note lives
+            OUTSIDE the label, because a label's text is the box's accessible name. */}
+        <div className="espp-field">
+          <label>
+            Qualifying date
+            <input
+              id="lot-qualifying-date"
+              className="field-input"
+              type="date"
+              value={form.qualifying_date}
+              onChange={(e) => set('qualifying_date')(e.target.value)}
+            />
+          </label>
+          <span className="espp-field-note">
+            On a new lot, leave it blank and the server sets the first qualifying day: the day after
+            the later of 2 years from the offering&apos;s first trading day and 1 year from the
+            purchase.
+          </span>
+        </div>
         {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur. No
             data-entry-scope on this form — it is one lot row, so Enter stays the browser's
             own implicit submit.
@@ -424,8 +513,8 @@ function LotsPanel({
           </label>
           <span className="espp-field-note">
             Leave the purchase price blank and the server derives it from the lower of
-            subscription price and purchase FMV, less the plan discount (Settings → Plan
-            assumptions).
+            subscription price and purchase FMV, less the plan discount, rounded up to the cent
+            (Settings → Plan assumptions).
           </span>
         </div>
         {/* The two boxes that travel together share one note. */}
@@ -491,7 +580,10 @@ function LotsPanel({
                 <th className="num">Subscription</th>
                 <th className="num">FMV</th>
                 <th className="num">Paid</th>
-                <th className="num">Cost basis</th>
+                <th className="num">
+                  Purchase cost
+                  <InfoHint text={PURCHASE_COST_HINT} />
+                </th>
                 <th className="num">Price</th>
                 <th className="num">Market value</th>
                 <th className="num">Gain</th>
@@ -630,15 +722,18 @@ interface OfferingFormState {
 const EMPTY_OFFERING: OfferingFormState = { offering_start: '', subscription_price: '', notes: '' }
 
 /**
- * The enrollment windows: one row per subscription-price reset. Coverage is display-only
- * client math — "→ the next offering" or "through start + 24 mo" (approximate for an
- * off-cycle hire-month enrollment, which ends at its 4th purchase; spec "Plan mechanics").
+ * The offerings: one row per offering, keyed on its FIRST TRADING DAY — the grant date whose close
+ * is the subscription price (2026-12-06 spec §3). Each purchase is priced from the offering
+ * covering its purchase date. Coverage is display-only client math — "→ the next offering" or
+ * "through start + 24 mo" (approximate for an off-cycle hire-month enrollment, which ends at its
+ * 4th purchase; spec "Plan mechanics").
  */
 function OfferingsPanel({
   offerings,
   bars,
   onChanged,
   goTo,
+  initialForm,
 }: {
   offerings: EsppOfferingOut[]
   // Employer daily closes for the "use close" chip; empty when the ticker/bars are absent.
@@ -646,14 +741,21 @@ function OfferingsPanel({
   onChanged: () => void | Promise<void>
   /** The page's view switch — the empty note's door into the Purchase model view (spec §14). */
   goTo: (section: EsppSection) => void
+  /** "Add reset offering" from the Summary banner (2026-12-06 spec §5): the form opens on these
+   *  values through a keyed remount (the page's `offeringSeed`). Unsaved until Add offering. */
+  initialForm?: OfferingFormState
 }) {
-  const [form, setForm] = useState<OfferingFormState>(EMPTY_OFFERING)
+  const [form, setForm] = useState<OfferingFormState>(() => initialForm ?? EMPTY_OFFERING)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, offerings, 'data-offering-id')
+  const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, offerings, 'data-offering-id', EMPTY_OFFERING)
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
+  // The server's first-trading-day checks (2026-12-06 spec §3); absent on a pre-batch payload.
+  const fix = useLoggedFix()
+  const checkedOfferings = offerings.filter((offering) => (offering.warnings ?? []).length > 0)
+  const quietFix = (key: string) => busy || (fix.pending !== null && fix.pending !== key)
   const cancelEdit = () => {
     if (busy) return
     feedback.focusRow(editingId)
@@ -663,19 +765,38 @@ function OfferingsPanel({
     setError(null)
   }
   useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  // A seeded mount reveals the form and focuses its first box once its view is showing — DOM
+  // calls only, no state (ProfilesPanel's seeded mount). `visible` is the wait: the seed and the
+  // view switch can land in different commits, and a hidden box takes no focus. Two frames: the
+  // switch's own scroll restore (useLocalSections) runs on the first, and the reveal must land
+  // after it. The ref is written in the frame callback, so a StrictMode re-run still reveals.
+  const visible = useLocalSectionVisible()
+  const revealedSeed = useRef(false)
+  useEffect(() => {
+    if (initialForm === undefined || !visible || revealedSeed.current) return
+    let inner = 0
+    const outer = nextFrame(() => {
+      inner = nextFrame(() => {
+        revealedSeed.current = true
+        revealEditor(editorRef.current, '#offering-start')
+      })
+    })
+    return () => {
+      cancelFrame(outer)
+      cancelFrame(inner)
+    }
+  }, [initialForm, visible, editorRef])
 
   const set = (field: keyof OfferingFormState) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
 
-  // The last bar on/before the typed start date — the chip's suggestion. Never
-  // auto-applied (house suggestion posture).
+  // The first stored close ON OR AFTER the typed start, at most 10 days on (2026-12-06 spec §3):
+  // the grant date is the offering's first trading day, so a start typed on a weekend or a
+  // holiday is offered the next session. Never auto-applied (house suggestion posture).
   const closeBar = (() => {
     if (!form.offering_start) return null
-    let found: PricePoint | null = null
-    for (const bar of bars) {
-      if (bar.d <= form.offering_start) found = bar
-    }
-    return found
+    const last = addDays(form.offering_start, 10)
+    return bars.find((bar) => bar.d >= form.offering_start && bar.d <= last) ?? null
   })()
 
   const startEdit = (offering: EsppOfferingOut) => {
@@ -744,20 +865,75 @@ function OfferingsPanel({
   const coverage = (offering: EsppOfferingOut, index: number): string => {
     const next = offerings[index + 1]
     if (next) return `→ ${formatDate(next.offering_start)}`
-    return `through ${formatDate(addYearsIso(offering.offering_start, 2))}`
+    return `through ${formatDate(anniversary(offering.offering_start, 2))}`
   }
 
   return (
     <section className="card">
       <h2 className="eyebrow">
         Subscription offerings
-        <InfoHint text="Each enrollment window fixes your subscription price at its start-date close for up to two years (four purchases). The modeler prices each period from the offering covering it; a reset is just a new row." />
+        <InfoHint text="Each offering fixes your subscription price at the close of its first trading day, for up to two years (four purchases). Each purchase is priced from the offering covering its purchase date; a reset is just a new row." />
       </h2>
       <p className="drill-hint">
-        One row per enrollment: the offering start date and the closing price that became
-        your subscription price. Periods resolve to the latest offering starting on or
-        before them — adding a reset re-prices everything after it automatically.
+        Offering start = the offering&apos;s first trading day (not the enrollment window). Each
+        purchase is priced from the offering covering its purchase date.
       </p>
+      {/* The stored rows' checks sit above the form, like the lots' (spec decisions 4, 13). */}
+      {checkedOfferings.length > 0 && (
+        <ul className="espp-checks espp-warning" aria-label="Offering checks">
+          {checkedOfferings.map((offering) => {
+            const start = formatDate(offering.offering_start)
+            const day = offering.suggested_start ?? null
+            const price = offering.suggested_price ?? null
+            const reload = () => Promise.resolve(current.current.onChanged())
+            return (
+              <li key={offering.id}>
+                {`${start} offering: ${(offering.warnings ?? []).join(' · ')} `}
+                {day !== null && day !== offering.offering_start && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use ${formatDate(day)} as the start of the ${start} offering`}
+                    busy={fix.pending === `s${offering.id}`}
+                    inert={quietFix(`s${offering.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `s${offering.id}`,
+                        request: () => updateOfferingLogged(offering.id, { offering_start: day }),
+                        reload,
+                        done: `Moved the ${start} offering to ${formatDate(day)}`,
+                        undone: `Restored the ${start} offering's start`,
+                      })
+                    }
+                  >
+                    {`Use ${formatDate(day)}`}
+                  </BusyButton>
+                )}
+                {price !== null && differsByMoreThanHalfCent(price, offering.subscription_price) && (
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={`Use ${price} as the subscription price of the ${start} offering`}
+                    busy={fix.pending === `p${offering.id}`}
+                    inert={quietFix(`p${offering.id}`)}
+                    onClick={() =>
+                      fix.run({
+                        key: `p${offering.id}`,
+                        request: () => updateOfferingLogged(offering.id, { subscription_price: price }),
+                        reload,
+                        done: `Set the ${start} offering's subscription price to ${price}`,
+                        undone: `Restored the ${start} offering's subscription price`,
+                      })
+                    }
+                  >
+                    {`Use ${price}`}
+                  </BusyButton>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
@@ -822,20 +998,35 @@ function OfferingsPanel({
       </form>
       {closeBar !== null && (
         <p className="drill-hint" role="status">
-          {`close on ${formatDate(closeBar.d)}: ${closeBar.c} `}
-          <button
-            type="button"
-            className="button"
-            aria-label={`Use the ${formatDate(closeBar.d)} close as the subscription price`}
-            onClick={() => set('subscription_price')(closeBar.c)}
-          >
-            Use
-          </button>
+          {`first trading day close, ${formatDate(closeBar.d)}: ${closeBar.c} `}
+          {closeBar.d === form.offering_start ? (
+            <button
+              type="button"
+              className="button"
+              aria-label={`Use the ${formatDate(closeBar.d)} close as the subscription price`}
+              onClick={() => set('subscription_price')(closeBar.c)}
+            >
+              Use
+            </button>
+          ) : (
+            // The typed day was not a trading day: the chip names the day it would move the
+            // start to, and sets both boxes (spec decision 13).
+            <button
+              type="button"
+              className="button"
+              aria-label={`Use ${formatDate(closeBar.d)} as the offering start and its close as the subscription price`}
+              onClick={() =>
+                setForm((f) => ({ ...f, offering_start: closeBar.d, subscription_price: closeBar.c }))
+              }
+            >
+              {`Use ${formatDate(closeBar.d)}`}
+            </button>
+          )}
         </p>
       )}
       {offerings.length === 0 ? (
         <p className="empty-note">
-          No offerings yet — add your enrollment date and its closing price to drive the
+          No offerings yet — add each offering&apos;s first trading day and its close to drive the
           Purchase model view.{' '}
           <button type="button" className="button" onClick={() => goTo('purchase')}>
             Open Purchase model
@@ -913,21 +1104,58 @@ function rowKey(row: EsppModelerPeriod): string {
   return row.id !== null ? `p${row.id}` : `d${row.label}`
 }
 
+// Where each purchase's FMV came from (2026-12-06 spec §6): the FMV column's sub-line…
+const FMV_ROW_WORDS: Record<EsppFmvSource, string> = {
+  lot: 'recorded lot',
+  close: 'purchase-day close',
+  override: 'your FMV',
+  quote: 'latest quote',
+}
+// …and the provenance line's clauses ("quote" is dated there, so it is spelled at the call).
+const FMV_LINE_WORDS: Record<Exclude<EsppFmvSource, 'quote'>, string> = {
+  lot: 'recorded purchases',
+  close: 'purchase-day closes',
+  override: 'your FMV',
+}
+
+// ONE provenance badge per row (2026-12-06 spec §6). A recorded purchase is the strongest claim,
+// an illustrative repeat the weakest; "derived" stays for a slot-filler from a payload that
+// predates the flags. A pre-batch row carries neither flag and keeps today's badge.
+function provenanceBadge(row: EsppModelerPeriod): string | null {
+  if (row.recorded === true) return 'recorded'
+  if (row.illustrative === true) return 'illustrative'
+  return row.stored ? null : 'derived'
+}
+
 // What the blank knobs resolved to — the provenance line under the form. Blank is the
 // smart default here, so the user needs telling which default answered.
 function sourceLine(data: EsppModelerOut): string {
-  const sub =
-    data.subscription_source === 'override'
+  // An assumed reset (2026-12-06 spec §5) leads: it is the one subscription source the user
+  // switched on. Otherwise the year-level summary, as before.
+  const sub = data.periods.some((row) => row.subscription_source === 'assumed_reset')
+    ? 'subscription from your offerings, then an assumed reset'
+    : data.subscription_source === 'override'
       ? 'custom subscription price'
       : data.subscription_source === 'offering'
         ? 'subscription from your offerings'
         : data.subscription_source === 'mixed'
           ? 'subscription mixed — offerings where they cover, latest quote elsewhere'
           : `subscription from the latest ${data.espp_ticker ?? 'ESPP ticker'} quote`
+  // Per purchase since 2026-12-06 spec §6: each row's source, in row order. A pre-batch payload
+  // carries no row sources and keeps the year-level wording. The quote is dated only when one
+  // priced something: a lot-only year answers quoted_at null and names no quote at all.
+  const asOf = data.quoted_at ? ` (as of ${formatDate(data.quoted_at)})` : ''
+  const sources = [
+    ...new Set(data.periods.flatMap((row) => (row.fmv_source === undefined ? [] : [row.fmv_source]))),
+  ]
   const fmv =
-    data.fmv_source === 'override'
-      ? 'custom FMV'
-      : `FMV from the latest quote${data.quoted_at ? ` (as of ${formatDate(data.quoted_at)})` : ''}`
+    sources.length > 0
+      ? `FMV from ${sources
+          .map((source) => (source === 'quote' ? `the latest quote${asOf}` : FMV_LINE_WORDS[source]))
+          .join(', then ')}`
+      : data.fmv_source === 'override'
+        ? 'custom FMV'
+        : `FMV from the latest quote${asOf}`
   return `${sub} · ${fmv}`
 }
 
@@ -945,6 +1173,9 @@ function ModelerCard({
   onYearSelect,
   onRowsSaved,
   onDirtyChange,
+  assumeReset,
+  onAssumeResetChange,
+  periods,
   busy,
 }: {
   data: EsppModelerOut | null
@@ -955,6 +1186,11 @@ function ModelerCard({
   onRowsSaved: () => void | Promise<void>
   /** The page-top $25k tile must not assert a figure this card is disclaiming. */
   onDirtyChange?: (dirty: boolean) => void
+  /** "Assume a price reset" (2026-12-06 spec §5) — the page's run-time state, like the year. */
+  assumeReset: boolean
+  onAssumeResetChange: (value: boolean) => void
+  /** The stored periods with their paycheck-rate checks (2026-12-06 spec §7); [] hides them. */
+  periods: EsppPeriodOut[]
   busy: boolean
 }) {
   const [edits, setEdits] = useState<RowEdits>({})
@@ -963,6 +1199,14 @@ function ModelerCard({
   const saving = action !== null
   const toast = useToast()
   const current = useLatest({ onRowsSaved, onRun })
+  // A period not yet purchased whose stored rate differs from the paycheck's (2026-12-06 spec §7).
+  // The paycheck's rate is one logged, undoable PATCH away; the election itself stays the user's.
+  const fix = useLoggedFix()
+  const rateChecks = periods.flatMap((period) =>
+    period.rate_warning && period.profile_pct
+      ? [{ period, warning: period.rate_warning, pct: period.profile_pct }]
+      : [],
+  )
   const saveButton = useRef<HTMLButtonElement>(null)
   const periodElement = (label: string) => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-period-label]') ?? [])
     .find((element) => element.dataset.periodLabel === label) ?? null
@@ -1049,12 +1293,11 @@ function ModelerCard({
         focusPeriodField(row.label, !base || !isAmount(base) ? 'base' : !isAmount(additional) ? 'additional' : 'pct')
         return
       }
-      const pctNumber = Number(pct)
-      if (pctNumber < 0 || pctNumber > 100) {
-        // NOT the server's "contribution_pct must be between 0 and 1": that sentence is in
-        // the STORED fraction's vocabulary, and this cell holds 14 for 14%. Quoting it
-        // would call a perfectly good 14 out of range and wave a 0.5 through.
-        setError(`${row.label}: contribution % must be between 0 and 100`)
+      // The plan's range (2026-12-06 spec §7), on the box's own scale ("7" = 7%) and in the
+      // server's 422 words, so the belt and the backstop say one sentence: 0 sits a period out,
+      // else 1–25. A 0.5 typed for half a percent is refused here, not shifted into 0.005.
+      if (!isPlanRate(pct)) {
+        setError(`${row.label}: ${ESPP_RATE_RANGE}`)
         focusPeriodField(row.label, 'pct')
         return
       }
@@ -1154,7 +1397,7 @@ function ModelerCard({
       <h2 className="eyebrow">
         Purchase model{data === null ? '' : ` — ${data.year}`}
         <InfoHint
-          text={`What each period buys: your entered base and contribution % chained against the $25k IRS limit, priced at each period's offering subscription price and ${discountWords} on the lower of it and the FMV.`}
+          text={`What each period buys: your entered base and contribution % chained against the $25k IRS limit, priced at the subscription price of the offering covering its purchase date and ${discountWords} on the lower of it and the FMV.`}
         />
       </h2>
       {data !== null && data.available_years.length > 1 && (
@@ -1162,10 +1405,11 @@ function ModelerCard({
           options={data.available_years.map(value => ({ value: String(value), label: value }))} />
       )}
       <p className="drill-hint">
-        Leave the knobs blank and the model uses your offerings for each period&apos;s
-        subscription price and the latest quote for the FMV — type a value to override the
-        whole year. Base, additional and contribution % are saved per period. Hover or focus a
-        meter bar below for each period&apos;s figures.
+        Leave the knobs blank and the model prices each purchase from the offering covering its
+        purchase date, and takes its FMV from the recorded lot, the purchase-day close or — for
+        purchases still ahead — the latest quote. A typed subscription price overrides the whole
+        year; a typed FMV only the purchases still ahead. Base, additional and contribution % are
+        saved per period. Hover or focus a meter bar below for each period&apos;s figures.
       </p>
       <form
         className="espp-form espp-knobs"
@@ -1199,7 +1443,7 @@ function ModelerCard({
         </label>
         <label>
           Carry-forward
-          <AmountInput value={knobs.carry} onValueChange={setKnob('carry')} placeholder="0" />
+          <AmountInput value={knobs.carry} onValueChange={setKnob('carry')} placeholder="last year's carry" />
         </label>
         <div className="espp-form-actions">
           <BusyButton ref={saveButton}
@@ -1211,6 +1455,21 @@ function ModelerCard({
           <FeedBanner error={saveState.error ? null : error} />
         </div>
       </form>
+      {/* A what-if, not a setting (2026-12-06 spec §5): off by default, never saved, and its note
+          says whose rule a reset is. */}
+      <label className="espp-reset-toggle">
+        <input
+          type="checkbox"
+          checked={assumeReset}
+          onChange={(e) => onAssumeResetChange(e.target.checked)}
+        />
+        Assume a price reset
+      </label>
+      <p className="drill-hint">
+        When a future purchase&apos;s FMV falls below its subscription price, price the later
+        purchases of the year from a new offering at that FMV. Whether a reset happens is your
+        plan&apos;s rule — the plan documents only link to it.
+      </p>
       {dirtyRows.length > 0 && (
         <p className="drill-hint" role="status">
           {`${dirtyRows.length} ${
@@ -1218,10 +1477,44 @@ function ModelerCard({
             } unsaved edits — the chain below is stale until you save & recalculate.`}
         </p>
       )}
+      {/* Outside the data gate: a check is about a stored period, not the chain on screen. */}
+      {rateChecks.length > 0 && (
+        <ul className="espp-checks espp-warning" aria-label="Rate checks">
+          {rateChecks.map(({ period, warning, pct }) => {
+            const rate = `${Number(shiftPoint(pct, 2))}%`
+            const key = `r${period.id}`
+            return (
+              <li key={period.id}>
+                {`${period.label}: ${warning} `}
+                <BusyButton
+                  type="button"
+                  className="button"
+                  aria-label={`Use ${rate} for ${period.label}`}
+                  busy={fix.pending === key}
+                  inert={working || (fix.pending !== null && fix.pending !== key)}
+                  onClick={() =>
+                    fix.run({
+                      key,
+                      request: () => updatePeriodLogged(period.id, { contribution_pct: pct }),
+                      reload: () => Promise.resolve(current.current.onRowsSaved()),
+                      done: `Set ${period.label} to ${rate}`,
+                      undone: `Restored ${period.label}'s rate`,
+                    })
+                  }
+                >
+                  {`Use ${rate}`}
+                </BusyButton>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {data !== null && (
         <>
           <p className="drill-hint">{sourceLine(data)}</p>
-          {/* Advisory, not an error: the chain still ran (net-worth-projection precedent). */}
+          {/* Advisory, not an error: the chain still ran (net-worth-projection precedent).
+              Rendered generically, never matched on text: the price reset line rides in here
+              too (2026-12-06 spec §5) — the server composes it, so the card adds none. */}
           {data.warnings.map((warning) => (
             <p key={warning} className="drill-hint espp-warning">
               {warning}
@@ -1251,14 +1544,23 @@ function ModelerCard({
               hint="Cash the cap sent back — nothing carries when a purchase is capped."
             />
           </div>
+          {data.totals.contributions_complete === false && (
+            <p className="drill-hint">
+              Out of pocket and Refunded count only the periods whose contributions are known.
+            </p>
+          )}
           <div className="espp-scroll" ref={scrollRef}>
             <table className="data-table">
               <thead>
                 <tr>
                   <th className="col-identity">Period</th>
                   <th className="num">Subscription</th>
+                  <th className="num">FMV</th>
                   <th className="num">Base</th>
-                  <th className="num">Additional</th>
+                  <th className="num">
+                    Additional
+                    <InfoHint text="Eligible variable cash in this period — overtime, commissions, performance bonuses. Not a signing bonus or stock income." />
+                  </th>
                   <th className="num">Contrib %</th>
                   <th className="num">Contribution</th>
                   <th className="num">Available</th>
@@ -1276,7 +1578,7 @@ function ModelerCard({
                   <tr key={rowKey(row)} data-period-id={row.id ?? undefined} data-period-label={row.label}>
                     <td className="col-identity">
                       {row.label}
-                      {!row.stored && <span className="badge">derived</span>}
+                      {provenanceBadge(row) !== null && <span className="badge">{provenanceBadge(row)}</span>}
                       {row.over_limit && <span className="badge">Over limit</span>}
                       <span className="drill-hint espp-period-dates">
                         {`${formatDate(row.period_start)} – ${formatDate(row.period_end)}`}
@@ -1286,12 +1588,28 @@ function ModelerCard({
                       {/* 5dp column — verbatim. Provenance under it. */}
                       {row.subscription_price}
                       <span className="drill-hint espp-period-dates">
-                        {row.offering_start !== null
-                          ? `${formatDate(row.offering_start)} offering`
-                          : data.subscription_source === 'override'
-                            ? 'override'
-                            : 'latest quote'}
+                        {/* A recorded purchase keeps the lot's own subscription price; with no
+                            offering covering it there is no offering to name, and it was never the
+                            quote (2026-12-06 spec §6). */}
+                        {row.subscription_source === 'assumed_reset' && row.offering_start !== null
+                          ? `assumed reset · ${formatDate(row.offering_start)}`
+                          : row.offering_start !== null
+                            ? `${formatDate(row.offering_start)} offering`
+                            : row.recorded === true
+                              ? 'recorded lot'
+                              : data.subscription_source === 'override'
+                                ? 'override'
+                                : 'latest quote'}
                       </span>
+                    </td>
+                    <td className="num">
+                      {/* Verbatim, like the subscription beside it (a lot's FMV is 5dp). Per
+                          purchase since 2026-12-06 spec §6; a pre-batch row has only the year's
+                          FMV, and no provenance to print. */}
+                      {row.purchase_fmv ?? data.purchase_fmv}
+                      {row.fmv_source !== undefined && (
+                        <span className="drill-hint espp-period-dates">{FMV_ROW_WORDS[row.fmv_source]}</span>
+                      )}
                     </td>
                     <td className="num espp-cell" data-period-field="base">
                       <AmountInput
@@ -1343,6 +1661,19 @@ function ModelerCard({
               </tbody>
             </table>
           </div>
+          {data.periods.some((row) => row.contribution_known === false) && (
+            <p className="drill-hint">
+              — marks a recorded purchase whose contributions were never stored: its shares, price
+              and 25k value come from the lot. Type the period&apos;s base and rate, then save, to
+              fill in the rest.
+            </p>
+          )}
+          {data.periods.some((row) => row.illustrative === true) && (
+            <p className="drill-hint">
+              Illustrative rows: nothing is stored or recorded for these purchases yet, so they
+              repeat your latest stored period.
+            </p>
+          )}
         </>
       )}
     </section>
@@ -1388,6 +1719,9 @@ export default function EsppPage() {
   const [knobs, setKnobs] = useState<Knobs>({ subscription: '', fmv: '', carry: '' })
   // null = the server's default (the current calendar year).
   const [year, setYear] = useState<number | null>(null)
+  // The "Assume a price reset" what-if (2026-12-06 spec §5): run-time state like the knobs and the
+  // year — off on arrival, never saved.
+  const [assumeReset, setAssumeReset] = useState(false)
   // The chart-to-table ring (spec §5.6): the hovered lot's id, or the clicked one held for 2s.
   const [highlightLotId, setHighlightLotId] = useState<number | null>(null)
   const highlightHold = useRef<number | undefined>(undefined)
@@ -1401,6 +1735,23 @@ export default function EsppPage() {
   }
   // A click within 2s of leaving the page would otherwise setState on an unmounted tree.
   useEffect(() => () => window.clearTimeout(highlightHold.current), [])
+
+  // "Add reset offering" (2026-12-06 spec §5) seeds the offerings form through a keyed remount —
+  // PaycheckPage's Apply seed. An explicit click, so replacing a half-typed offering is the
+  // asked-for outcome; the form's own Add offering stays the only write.
+  const [offeringSeed, setOfferingSeed] = useState<{ form: OfferingFormState; nonce: number } | null>(null)
+  const addResetOffering = (suggestion: EsppResetSuggestion) => {
+    setOfferingSeed((current) => ({
+      form: {
+        offering_start: suggestion.offering_start,
+        subscription_price: suggestion.subscription_price ?? '',
+        notes: `Reset after the ${formatDate(suggestion.after_purchase)} purchase`,
+      },
+      nonce: (current?.nonce ?? 0) + 1,
+    }))
+    views.setSection('lots')
+  }
+  const resetWatch = lots?.reset_watch ?? null
 
   // Three INDEPENDENT loads: a modeler 422 must not blank the lots table, so each carries
   // its own sequence guard, its own banner and its own busy flag.
@@ -1496,10 +1847,26 @@ export default function EsppPage() {
       })
   }
 
+  // Each stored period's paycheck-rate check (2026-12-06 spec §7) — best-effort, like the bars: a
+  // failure hides the checks and nothing else, so it has no banner, busy flag or snapshot.
+  const [periods, setPeriods] = useState<EsppPeriodOut[]>([])
+  const periodsSeq = useRef(0)
+  const loadPeriods = () => {
+    const seq = ++periodsSeq.current
+    return fetchPeriods()
+      .then((data) => {
+        if (seq === periodsSeq.current) setPeriods(data)
+      })
+      .catch(() => {
+        if (seq === periodsSeq.current) setPeriods([])
+      })
+  }
+
   useEffect(() => {
     loadLots()
     loadOfferings()
     loadModeler({}, 'espp:modeler:default')
+    loadPeriods()
   }, [])
 
   // "We are fetching" flips live in the handlers that cause a fetch, never in the effect.
@@ -1513,8 +1880,11 @@ export default function EsppPage() {
   // smart default, which is the whole point of the offerings feature. The canonical belt
   // is here, at the read site: a knob typed and saved without a blur must not put
   // "$170.79" in the URL for Decimal() to choke on.
-  const runModeler = (yearOverride?: number | null) => {
+  const runModeler = (yearOverride?: number | null, resetOverride?: boolean) => {
     const target = yearOverride !== undefined ? yearOverride : year
+    // The toggle's value travels with ITS run, like the year chip's: setAssumeReset only lands on
+    // the next render. Omitted when off, so an unticked run asks exactly what it asked before.
+    const reset = resetOverride ?? assumeReset
     setModelerBusy(true)
     setModelerError(null)
     return loadModeler({
@@ -1522,7 +1892,13 @@ export default function EsppPage() {
       purchaseFmv: canonicalAmount(knobs.fmv.trim(), { expressions: false }),
       carryForward: canonicalAmount(knobs.carry.trim()),
       year: target ?? undefined,
+      ...(reset ? { assumeReset: true } : {}),
     })
+  }
+
+  const toggleAssumeReset = (value: boolean) => {
+    setAssumeReset(value)
+    runModeler(undefined, value)
   }
 
   // The chip's year has to travel with THIS run: setYear only lands on the next render.
@@ -1531,13 +1907,22 @@ export default function EsppPage() {
     runModeler(value)
   }
 
-  // An offering write re-prices the chain; a modeler-row save moves it. Both re-run with
-  // the CURRENT knobs and year.
-  const onOfferingsChanged = () => {
+  // A lot write moves the chain too since 2026-12-06 spec §6: a recorded purchase IS a modeler
+  // row (its shares, price and 25k value), so the model re-runs with the current knobs and year.
+  const onLotsChanged = () => Promise.all([reloadLots(), runModeler()]).then(() => {})
+
+  // The offerings and the chain they price, together: a fresh offerings list re-prices every row.
+  // Both re-run with the CURRENT knobs and year.
+  const reloadOfferings = () => {
     setOfferingsBusy(true)
     setOfferingsError(null)
     return Promise.all([loadOfferings(), runModeler()]).then(() => {})
   }
+
+  // An offering WRITE also re-checks the lots: a lot's first qualifying day derives from the
+  // offering covering it (2026-12-06 spec §2), so its warning can appear or go. The lots reload
+  // quietly (no busy flip): the table is not changing shape, only its checks.
+  const onOfferingsChanged = () => Promise.all([reloadOfferings(), loadLots()]).then(() => {})
 
   // ONE banner for three parallel loads (spec §9): only the parts that failed, and only the
   // ones still showing earlier data.
@@ -1548,10 +1933,12 @@ export default function EsppPage() {
   ])
 
   // …and ONE Retry for every part that failed: the user asked for the page, not for a feed.
-  // An offerings retry re-prices the chain, so it covers the modeler too.
+  // An offerings retry re-prices the chain, so it covers the modeler too. A retry changes nothing
+  // on the server, so unlike an offering write it re-checks no lots — the first line reloads
+  // them when they failed.
   const retryFailedLoads = () => {
     if (lotsError !== null) reloadLots()
-    if (offeringsError !== null) onOfferingsChanged()
+    if (offeringsError !== null) reloadOfferings()
     else if (modelerError !== null) runModeler()
   }
 
@@ -1567,7 +1954,9 @@ export default function EsppPage() {
           modelerDirty={modelerDirty}
         />
         <LocalSectionPanel state={views} section="summary">
-
+          {lots !== null && resetWatch !== null && (
+            <ResetWatchBanner ticker={lots.espp_ticker} watch={resetWatch} onAdd={addResetOffering} />
+          )}
           {lots !== null && (
             <div className="card-grid">
               <LotAnatomyCard data={lots} onHoverLot={setHighlightLotId} onSelectLot={selectLot} />
@@ -1592,7 +1981,7 @@ export default function EsppPage() {
                 data={data}
                 offerings={offerings ?? []}
                 highlightId={highlightLotId}
-                onChanged={reloadLots}
+                onChanged={onLotsChanged}
               />
             )}
           </Feed>
@@ -1604,10 +1993,12 @@ export default function EsppPage() {
           >
             {(rows) => (
               <OfferingsPanel
+                key={offeringSeed?.nonce ?? 0}
                 offerings={rows}
                 bars={bars ?? []}
                 onChanged={onOfferingsChanged}
                 goTo={(section) => views.setSection(section)}
+                initialForm={offeringSeed?.form}
               />
             )}
           </Feed>
@@ -1622,8 +2013,12 @@ export default function EsppPage() {
               onKnobChange={setKnobs}
               onRun={runModeler}
               onYearSelect={selectYear}
-              onRowsSaved={() => runModeler()}
+              // A period write moves the chain AND its rate check.
+              onRowsSaved={() => Promise.all([runModeler(), loadPeriods()]).then(() => {})}
               onDirtyChange={setModelerDirty}
+              assumeReset={assumeReset}
+              onAssumeResetChange={toggleAssumeReset}
+              periods={periods}
               busy={modelerBusy}
             />
           </div>

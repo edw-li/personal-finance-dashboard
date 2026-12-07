@@ -10,6 +10,7 @@ import { fetchHoldings } from '../../api/portfolio'
 import { runWhatIf } from '../../api/whatif'
 import CompareTable from '../../sandbox/CompareTable'
 import { inverted } from '../../sandbox/DeltaChip'
+import { compareDecimals, trimZeros } from '../../sandbox/decimal'
 import PresetRow from '../../sandbox/PresetRow'
 import SandboxPanel from '../../sandbox/SandboxPanel'
 import {
@@ -35,6 +36,7 @@ import type {
   WhatIfOut,
 } from '../../types/api'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatPct, formatShares } from '../../utils/format'
+import { useProductToday } from '../../utils/productToday'
 import { toneOf } from '../../utils/tone'
 import type { Tone } from '../../utils/tone'
 import AmountInput from '../AmountInput'
@@ -48,6 +50,7 @@ import { whatIfDeltaBarOption } from './taxChartOptions'
 import {
   COMPARE_ROWS,
   decodeTax,
+  defaultEsppSaleDate,
   deltaValue,
   encodeTax,
   isEmptyTax,
@@ -89,8 +92,9 @@ function saleLegFor(holding: HoldingOut): SaleEntry {
   }
 }
 
-// The lot's whole share count is implied (the API sells the lot, not a slice of it), so the
-// only knob is the price — prefilled from the quote the lots table itself was priced at.
+// A new leg sells the whole lot on the default day (2026-12-06 spec §9). Both are omitted, so
+// the URL stays `espp:<lot>:<price>`; the price is prefilled from the quote the lots table
+// itself was priced at.
 function esppLegFor(lot: EsppLotOut, quote: string | null): EsppEntry {
   return { lot_id: lot.id, ...(quote === null ? {} : { sale_price: quote }) }
 }
@@ -283,10 +287,9 @@ export default function WhatIfPanel({
                 sale === undefined
                   ? current.sales
                   : [...current.sales.filter((s) => s.security_id !== sale.security_id), sale],
-              espp:
-                espp === undefined
-                  ? current.espp
-                  : [...current.espp.filter((e) => e.lot_id !== espp.lot_id), espp],
+              // Appended, never deduped against a leg on the same lot: one lot may sell in
+              // several legs (2026-12-06 spec §9), and the server's oversell fence sums them.
+              espp: espp === undefined ? current.espp : [...current.espp, espp],
             }),
             { immediate: true, drop: ['whatif-lot'] },
           )
@@ -309,6 +312,11 @@ export default function WhatIfPanel({
   }, [open])
 
   const unsoldLots = lots?.lots.filter((lot) => !lot.is_sold) ?? []
+  // The default ESPP sale day (2026-12-06 spec §9), the server's own rule: inside the what-if
+  // year when that year is the current one or later. Each leg's date box shows it (floored at its
+  // lot's purchase, as the server floors it), and it is never written to the URL: the server
+  // picks the same day when the field is omitted.
+  const today = useProductToday()
   // Feed state can land before the router commits a legacy alias's replacement. Keep the
   // first body together until that normalized scenario has answered, rather than painting
   // an empty form and moving its result twice. The codec also drops an unusable legacy leg.
@@ -349,7 +357,11 @@ export default function WhatIfPanel({
   // a mis-click, and the server classifies each leg against the FULL position — so the pair
   // would sell the same shares twice without ever tripping the oversell fence.
   const nextHolding = () => held.find((h) => !scenario.sales.some((s) => s.security_id === h.security_id))
-  const nextLot = () => unsoldLots.find((lot) => !scenario.espp.some((e) => e.lot_id === lot.id))
+  // A lot no leg sells yet, when there is one; else the first unsold lot. One lot may sell in
+  // several legs (2026-12-06 spec §9) — 4 shares now, 6 after the qualifying day — so a lot that
+  // already has a leg never blocks Add, and the server's oversell fence judges the legs' sum.
+  const nextLot = () =>
+    unsoldLots.find((lot) => !scenario.espp.some((e) => e.lot_id === lot.id)) ?? unsoldLots[0]
   const canAddOverride = canAddRow(overrideRows.state, definitions.map((d) => d.key))
 
   const addSale = () => {
@@ -374,8 +386,37 @@ export default function WhatIfPanel({
     )
   }
   const removeSale = (index: number) => patch((s) => ({ ...s, sales: s.sales.filter((_, i) => i !== index) }), true)
-  const setEspp = (index: number, change: Partial<EsppEntry>, immediate: boolean) =>
-    patch((s) => ({ ...s, espp: s.espp.map((leg, i) => (i === index ? { ...leg, ...change } : leg)) }), immediate)
+  // Switching the lot drops a typed share count (the lane's decision 17): it belonged to the old
+  // lot, and keeping it is an oversell one click from happening. The price and the day stay.
+  const setEsppLot = (index: number, lotId: number) =>
+    patch(
+      (s) => ({
+        ...s,
+        espp: s.espp.map((leg, i) => {
+          if (i !== index) return leg
+          const next: EsppEntry = { ...leg, lot_id: lotId }
+          delete next.shares
+          return next
+        }),
+      }),
+      true,
+    )
+  // One optional field of one ESPP leg: a value writes it, undefined deletes it — the omit case,
+  // which the server reads as its default (spec §9: the whole lot, the default day).
+  const setEsppField = (index: number, key: 'shares' | 'sale_date', value: string | undefined, immediate: boolean) =>
+    patch(
+      (s) => ({
+        ...s,
+        espp: s.espp.map((leg, i) => {
+          if (i !== index) return leg
+          const next: EsppEntry = { ...leg }
+          if (value === undefined) delete next[key]
+          else next[key] = value
+          return next
+        }),
+      }),
+      immediate,
+    )
   const removeEspp = (index: number) => patch((s) => ({ ...s, espp: s.espp.filter((_, i) => i !== index) }), true)
 
   // Reset to actual empties the scenario AND the unfinished rows: the card goes back to what the
@@ -673,10 +714,12 @@ export default function WhatIfPanel({
                   <thead>
                     <tr>
                       <th>Lot</th>
+                      <th>Sale date</th>
                       <th className="num">Shares</th>
                       <th className="num">Sale price</th>
                       <th className="num">Proceeds</th>
                       <th className="num">Ordinary income</th>
+                      <th className="num">Adjusted basis</th>
                       <th className="num">Capital gain</th>
                       <th>Term</th>
                       <th>Disposition</th>
@@ -686,10 +729,12 @@ export default function WhatIfPanel({
                     {esppSaleDetails.map((detail, i) => (
                       <tr key={i}>
                         <td>{formatDate(detail.purchase_date)}</td>
+                        <td>{formatDate(detail.sale_date)}</td>
                         <td className="num">{formatShares(detail.shares)}</td>
                         <td className="num">{formatCurrency(detail.sale_price)}</td>
                         <td className="num">{formatCurrency(detail.proceeds)}</td>
                         <td className="num">{formatCurrency(detail.ordinary_income)}</td>
+                        <td className="num">{formatCurrency(detail.adjusted_basis)}</td>
                         <td className="num">{formatCurrency(detail.capital_gain)}</td>
                         <td>{detail.term}</td>
                         <td>{detail.disposition}</td>
@@ -863,6 +908,7 @@ export default function WhatIfPanel({
               })}
               {scenario.espp.map((leg, index) => {
                 const lot = unsoldLots.find((row) => row.id === leg.lot_id)
+                const saleDay = defaultEsppSaleDate(year, today, lot?.purchase_date)
                 return (
                   <div key={index} className="whatif-form">
                     <label htmlFor={`whatif-espp-lot-${index}`}>ESPP lot</label>
@@ -870,7 +916,7 @@ export default function WhatIfPanel({
                       id={`whatif-espp-lot-${index}`}
                       className="field-input whatif-select"
                       value={String(leg.lot_id)}
-                      onChange={(e) => setEspp(index, { lot_id: Number(e.target.value) }, true)}
+                      onChange={(e) => setEsppLot(index, Number(e.target.value))}
                     >
                       {lot === undefined && (
                         <option value={String(leg.lot_id)}>Lot {leg.lot_id} (not available)</option>
@@ -908,6 +954,47 @@ export default function WhatIfPanel({
                         )
                       }}
                       onInvalid={setFormError}
+                    />
+                    <DraftInput
+                      ariaLabel={`ESPP sale ${index + 1} shares`}
+                      placeholder="whole lot"
+                      // The lot's own count until one is typed: the default, shown (spec §9).
+                      value={leg.shares ?? (lot === undefined ? '' : trimZeros(lot.shares))}
+                      validate={(text) => {
+                        const shares = text.trim()
+                        if (shares === '') return null // blank is the whole lot
+                        const name = lot === undefined ? String(leg.lot_id) : formatDate(lot.purchase_date)
+                        // The codec's fence (parseEspp), never a looser Number() test.
+                        if (!isWireDecimal(shares) || !(Number(shares) > 0))
+                          return `Lot ${name}: shares must be a number greater than 0, or blank for the whole lot — like 12.5`
+                        // The server's oversell refusal, in this box's words — for THIS leg. A lot
+                        // sold in several legs is judged on their sum by the server, whose 422
+                        // names it: a client sum would deadlock two whole-lot legs.
+                        if (lot !== undefined && compareDecimals(shares, lot.shares) > 0)
+                          return `Lot ${name}: selling ${shares} shares — only ${formatShares(lot.shares)} in the lot`
+                        return null
+                      }}
+                      onCommit={(text, immediate) => {
+                        const shares = text.trim()
+                        // Blank, or the lot's own count, is the default and leaves the URL (decision 17).
+                        const whole = shares === '' || (lot !== undefined && compareDecimals(shares, lot.shares) === 0)
+                        setEsppField(index, 'shares', whole ? undefined : shares, immediate)
+                      }}
+                      onInvalid={setFormError}
+                    />
+                    <input
+                      type="date"
+                      className="field-input"
+                      aria-label={`ESPP sale ${index + 1} date`}
+                      // The default day until another is picked (spec §9). Picking the default
+                      // again, or clearing the box, leaves the URL (decision 12). Never clamped to
+                      // the what-if year: a day past it is the reader's to pick, and the server
+                      // says which year's return counts it.
+                      value={leg.sale_date ?? saleDay}
+                      onChange={(e) => {
+                        const picked = e.target.value
+                        setEsppField(index, 'sale_date', picked === '' || picked === saleDay ? undefined : picked, true)
+                      }}
                     />
                     <button
                       type="button"

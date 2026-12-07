@@ -27,6 +27,7 @@ import {
   HSA_TIERS,
   KNOB_MAX,
   LIMIT_401K_ELECTIVE,
+  LIMIT_ESPP_423,
   MAX_PAY_PERIODS,
   MIN_PAY_PERIODS,
   acceptKnob,
@@ -36,6 +37,7 @@ import {
   esppPlanReason,
   isEmptyPaycheck,
   labelForPaycheck,
+  maxEsppPlan,
   paycheckPresets,
   toOverrides,
   type ApplySeed,
@@ -227,6 +229,17 @@ export default function TryItPanel({
   // stored ESPP purchases. Absent (a pre-batch payload) is today's behaviour: a participant.
   const esppParticipant = breakdown.espp_participant ?? true
   const esppParticipants = breakdown.espp_participants ?? []
+  // Max ESPP's whole-percent election (2026-12-06 spec §7), off the same cap and salary the chip
+  // sizes from, so the line under the chips and the chip's title can never disagree.
+  const esppCap = softLimitFor(LIMIT_ESPP_423) ?? limitFor(LIMIT_ESPP_423)
+  const esppPlan =
+    esppParticipant && esppCap !== null
+      ? maxEsppPlan(scenario.annual_salary ?? profile.annual_salary, esppCap)
+      : null
+  const atEsppPlan =
+    esppPlan !== null &&
+    scenario.espp_pct !== undefined &&
+    compareDecimals(scenario.espp_pct, esppPlan.pct) === 0
   const presets = paycheckPresets(
     {
       salary: scenario.annual_salary ?? profile.annual_salary,
@@ -278,6 +291,9 @@ export default function TryItPanel({
           {/* Said on the card, not only in the chips' titles (2026-09-23 spec §B1): a disabled
               chip whose reason is hover-only reads as broken. */}
           {!esppParticipant && <p className="drill-hint">{esppPlanReason(esppParticipants)}</p>}
+          {/* Why Max ESPP stopped where it did, said on the card once the scenario sits on its
+              rate (2026-12-06 spec §7) — a hover-only reason is invisible to most readers. */}
+          {esppPlan !== null && atEsppPlan && <p className="drill-hint">{esppPlan.reason}</p>}
         </>
       }
       staleNoun="this scenario"
@@ -335,7 +351,7 @@ export default function TryItPanel({
       <SliderBox id="tryit-trad" label="Traditional 401(k)" kind="percent" value={scenario.trad_401k_pct ?? ''} actual={profile.trad_401k_pct} min="0" max={KNOB_MAX.trad_401k_pct} step="0.005" onChange={knob('trad_401k_pct')} />
       <SliderBox id="tryit-roth" label="Roth 401(k)" kind="percent" value={scenario.roth_401k_pct ?? ''} actual={profile.roth_401k_pct} min="0" max={KNOB_MAX.roth_401k_pct} step="0.005" onChange={knob('roth_401k_pct')} />
       <SliderBox id="tryit-after" label="After-tax 401(k)" kind="percent" value={scenario.after_tax_401k_pct ?? ''} actual={profile.after_tax_401k_pct} min="0" max={KNOB_MAX.after_tax_401k_pct} step="0.005" onChange={knob('after_tax_401k_pct')} />
-      <SliderBox id="tryit-espp" label="ESPP" kind="percent" hint="Capped at 15% — the §423 ceiling." value={scenario.espp_pct ?? ''} actual={profile.espp_pct} min="0" max={ESPP_MAX_PCT} step="0.005" onChange={knob('espp_pct')} />
+      <SliderBox id="tryit-espp" label="ESPP" kind="percent" hint="Plan range: 1–25% of eligible pay" value={scenario.espp_pct ?? ''} actual={profile.espp_pct} min="0" max={ESPP_MAX_PCT} step="0.01" onChange={knob('espp_pct')} />
       <SliderBox id="tryit-hsa" label="HSA per check" kind="money" value={scenario.hsa_per_check ?? ''} actual={profile.hsa_per_check} min="0" max={KNOB_MAX.hsa_per_check} step="5" onChange={knob('hsa_per_check')} />
       <div className="slider-box">
         <div className="slider-box-head">

@@ -13,6 +13,7 @@ import type {
 import { insideBalancesWindow } from './freshness'
 import type { MonthReview } from '../../api/monthReview'
 import { formatDate, formatMonth } from '../../utils/format'
+import { daysBetween } from '../../utils/months'
 import { dayName, dueByName, monthName } from '../../utils/timeWords'
 import { backupAge, isStaleQuote } from '../../utils/staleness'
 
@@ -39,6 +40,9 @@ export interface AttentionInputs {
 }
 
 const ESPP_WINDOW_DAYS = 30
+// The price reset watch's Overview line (2026-12-06 spec §5): from 75 days before the next
+// purchase through the purchase day itself.
+const ESPP_RESET_WINDOW_DAYS = 75
 
 function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many
@@ -262,6 +266,20 @@ export function attentionItems(data: AttentionInputs, todayIso: string): Attenti
           : `${qualifying.length} ESPP lots qualify within ${ESPP_WINDOW_DAYS} days — next ${when}`,
       to: '/espp',
     })
+  }
+
+  // ESPP — the server's reset watch: the quote sits below the next purchase's subscription price.
+  // Whether a reset follows is the plan's rule, so the line says "may".
+  const below = data.lots?.reset_watch?.below_subscription ?? null
+  if (below !== null) {
+    const days = daysBetween(todayIso, below.purchase_date)
+    if (days >= 0 && days <= ESPP_RESET_WINDOW_DAYS) {
+      items.push({
+        key: 'espp-reset',
+        text: `Your ESPP may reset after the ${formatDate(below.purchase_date)} purchase`,
+        to: '/espp',
+      })
+    }
   }
 
   // Taxes — the current year should exist (brackets clone in one click) and have inputs.

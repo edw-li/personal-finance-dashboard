@@ -57,6 +57,8 @@ export const EVENT_TYPE_LABELS: Record<CalendarEventType, string> = {
   card_fee: 'Card annual fee',
   card_credit: 'Card credit resets',
   card_anniversary: 'Card anniversary',
+  espp_withdrawal: 'ESPP withdrawal deadline',
+  espp_enrollment: 'ESPP open enrollment',
 }
 
 // Which chips win a crowded cell (spec §7); ties by |amount| descending.
@@ -67,6 +69,8 @@ export const CHIP_PRIORITY: CalendarEventType[] = [
   'card_fee',
   'rsu_vest',
   'espp_purchase',
+  'espp_withdrawal',
+  'espp_enrollment',
   'payday',
   'card_credit',
   'card_anniversary',

@@ -268,7 +268,8 @@ it('sends the reader to the profile for the employer money, and to the ESPP page
   expect(text).not.toContain('not a year-to-date total')
   // The old sentence said the HSA deposit was unmodelled. It is on the profile now.
   expect(text).not.toContain('not modeled')
-  expect(text).toContain('autumn checks count toward next year')
+  expect(text).toContain("so from September it grades next year's")
+  expect(text).toContain("at today's price when it is below your subscription price")
 })
 
 
@@ -538,4 +539,36 @@ it('lights up a tick the same way', () => {
   expect(tick.className).toContain('is-hot')
   fireEvent.mouseOut(meter)
   expect(meter.querySelector('.is-hot')).toBeNull()
+})
+
+// Invented (the repo is public): a plan with a $100.00 subscription price and an $80.00 quote —
+// 25,000 × ceil2(0.85 × 80.00) ÷ 100.00 = 17,000.00 of contributions buys the whole §423 cap.
+const ACME_PACE: PaceItem = {
+  key: 'limit_espp_423',
+  label: 'ESPP §423 annual',
+  annualized: '15000.00',
+  limit: '25000.00',
+  ratio: '0.6000',
+  tone: 'ok',
+  soft_limit: '17000.00',
+  soft_ratio: '0.8824',
+  soft_limit_basis: 'quote',
+}
+
+it('says the practical cap is priced at today’s quote when that is below the subscription price', () => {
+  renderPanel([ACME_PACE])
+  const meter = screen.getByRole('meter')
+  expect(meter.getAttribute('aria-valuetext')).toBe(
+    "$15,000.00 of $17,000.00 practical cap at today's price; §423 cap $25,000.00",
+  )
+  fireEvent.mouseOver(meter.querySelector('.pace-soft-tick') as HTMLElement)
+  expect(tipText()).toBe("Practical cap $17,000.00 at today's price, of the $25,000.00 §423 cap")
+})
+
+it('says the practical cap holds while the price stays above the subscription price', () => {
+  // 25,000 × 0.85 = 21,250 when the subscription price is the lower of the two; 15,000 ÷ 21,250 = 0.7059.
+  renderPanel([{ ...ACME_PACE, soft_limit: '21250.00', soft_ratio: '0.7059', soft_limit_basis: 'subscription' }])
+  expect(screen.getByRole('meter').getAttribute('aria-valuetext')).toBe(
+    '$15,000.00 of $21,250.00 practical cap while the price stays above your subscription price; §423 cap $25,000.00',
+  )
 })

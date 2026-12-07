@@ -11,7 +11,17 @@ import {
   updateRewardCategory,
   updateRewardCategoryLogged,
 } from './creditCards'
-import { deleteLot, deleteOffering, deletePeriod, updatePeriod, updatePeriodLogged } from './espp'
+import {
+  deleteLot,
+  deleteOffering,
+  deletePeriod,
+  updateLot,
+  updateLotLogged,
+  updateOffering,
+  updateOfferingLogged,
+  updatePeriod,
+  updatePeriodLogged,
+} from './espp'
 import { deleteAccount, updateAccount, updateAccountLogged } from './netWorth'
 import { createProfile, createProfileLogged, deleteProfile, updateProfile, updateProfileLogged } from './paycheck'
 import { deleteDividend, deleteSecurity, deleteTransaction } from './portfolio'
@@ -152,6 +162,22 @@ const SIBLINGS: [string, () => Promise<unknown>, () => Promise<unknown>, string,
     'PATCH',
     '/credit-cards/categories/7',
     { is_active: false },
+  ],
+  [
+    'updateLotLogged',
+    () => updateLotLogged(31, { qualifying_date: '2032-09-04' }),
+    () => updateLot(31, { qualifying_date: '2032-09-04' }),
+    'PATCH',
+    '/espp/lots/31',
+    { qualifying_date: '2032-09-04' },
+  ],
+  [
+    'updateOfferingLogged',
+    () => updateOfferingLogged(22, { offering_start: '2030-09-03' }),
+    () => updateOffering(22, { offering_start: '2030-09-03' }),
+    'PATCH',
+    '/espp/offerings/22',
+    { offering_start: '2030-09-03' },
   ],
   [
     'putCalendarOverrideLogged',

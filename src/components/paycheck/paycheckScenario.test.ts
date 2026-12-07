@@ -9,6 +9,7 @@ import {
   encodePaycheck,
   isEmptyPaycheck,
   labelForPaycheck,
+  maxEsppPlan,
   paycheckPresets,
   toOverrides,
 } from './paycheckScenario'
@@ -204,10 +205,10 @@ describe('paycheck scenario codec', () => {
     expect(apply).toHaveBeenLastCalledWith({ trad_401k_pct: '0.129033021' })
     presets[1].apply()
     expect(apply).toHaveBeenLastCalledWith({ hsa_per_check: '179.16' })
-    // The ESPP chips are unchanged: that row is measured over a purchase window, not a
-    // calendar year of paydays, so the §423 share of salary is still the right question.
+    // Max ESPP still divides the cap by the salary — that row is measured over a purchase window,
+    // not a calendar year of paydays — but floors to a whole percent inside the plan's 1–25%.
     presets[2].apply()
-    expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0.15' })
+    expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0.25' })
     presets[3].apply()
     expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0' })
 
@@ -276,9 +277,9 @@ describe('paycheck scenario codec', () => {
     presets[0].apply()
     presets[1].apply()
     expect(apply).not.toHaveBeenCalled()
-    // The ESPP chip still clamps rather than refusing: its ceiling IS the §423 15 %.
+    // The ESPP chip still stops rather than refusing: its track ends at the plan's 25%.
     paycheckPresets(ctx({ salary: '20000', esppPct: '0.2', limitFor: () => '24500' }), apply)[2].apply()
-    expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0.15' })
+    expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0.25' })
   })
 
   it('sizes Max ESPP from the PRACTICAL cap when the row carries one', () => {
@@ -288,17 +289,30 @@ describe('paycheck scenario codec', () => {
     // "over" — a chip that walks straight into the warning it exists to avoid.
     const presets = paycheckPresets(
       ctx({
-        salary: '250000.00',
+        salary: '150000.00',
         coverage: 'none',
-        esppPct: '0.11',
+        esppPct: '0.05',
         limitFor: (key: string) => (key === LIMIT_ESPP_423 ? '25000.00' : null),
         softLimitFor: (key: string) => (key === LIMIT_ESPP_423 ? '21250.00' : null),
       }),
       apply,
     )
+    expect(presets[2].title).toBe(
+      'Max ESPP stops at 14% — 15% would put about $1,250 over the cap, refunded after the purchase.',
+    )
     presets[2].apply()
-    // 21250 / 250000 = 0.085, well inside the 15 % track — the §423 figure would have been 0.1.
-    expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0.085' })
+    // 21250 / 150000 = 0.1416…, floored to a whole 14 % — the §423 figure would have been 16 %.
+    expect(apply).toHaveBeenLastCalledWith({ espp_pct: '0.14' })
+  })
+
+  it('disables Max ESPP when not even 1% of the salary fits the cap', () => {
+    const apply = vi.fn()
+    // 800 / 100,000 = 0.008: under the plan's 1% floor, so there is no election to offer.
+    const presets = paycheckPresets(ctx({ limitFor: () => '800.00' }), apply)
+    expect(presets[2].disabled).toBe(true)
+    expect(presets[2].title).toBe('Less than 1% of salary fits the cap')
+    presets[2].apply()
+    expect(apply).not.toHaveBeenCalled()
   })
 
   it('builds the Apply seed: the profile with the scenario applied, percents shifted, dated next month', () => {
@@ -330,5 +344,27 @@ describe('paycheck scenario codec', () => {
       state_withholding_pct: '',
       notes: '',
     })
+  })
+})
+
+describe('maxEsppPlan (2026-12-06 spec §7)', () => {
+  it('floors the cap ÷ salary to a whole percent and names what the next one would cost', () => {
+    // 21250 / 150000 = 0.1416… → 14 %; 15 % would contribute 22,500, which is 1,250 over.
+    expect(maxEsppPlan('150000', '21250')).toEqual({
+      pct: '0.14',
+      reason: 'Max ESPP stops at 14% — 15% would put about $1,250 over the cap, refunded after the purchase.',
+    })
+  })
+
+  it("stops at the plan's 25%", () => {
+    expect(maxEsppPlan('100000.00', '25000.00')).toEqual({
+      pct: '0.25',
+      reason: "Max ESPP sets 25%, the plan's maximum.",
+    })
+  })
+
+  it('has no election when not even 1% fits, or there is no salary', () => {
+    expect(maxEsppPlan('100000', '800')).toBeNull()
+    expect(maxEsppPlan('0', '21250')).toBeNull()
   })
 })

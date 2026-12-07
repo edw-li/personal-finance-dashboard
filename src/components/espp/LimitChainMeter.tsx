@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import type { EsppModelerOut, EsppModelerPeriod } from '../../types/api'
+import { limitRoom } from '../../utils/espp'
 import { formatCurrency, formatShares } from '../../utils/format'
 import '../panels.css'
 import './espp.css'
 
 // The IRS §423 ceiling the chain is modeled against (backend espp_calc: unused_25k starts
 // here). Exactly as on the gauge it replaces, nothing here is DERIVED from it: it sizes the
-// limit row's track and the meter's aria range, and "remaining" is the server's own number.
+// limit row's track and the meter's aria range, and "remaining" is the server's own number —
+// printed as $0 left and an overage when a recorded purchase took it below zero (`limitRoom`).
 export const LIMIT_25K = 25000
 
 /** A width on the shared scale — clamped so a rounding hair can never overflow the row. */
@@ -153,12 +155,16 @@ function MeterBar({
 
 /** The limit row's lines for one period: what it used, how, and where the cap stood. */
 function limitLines(p: EsppModelerPeriod): string[] {
+  // Below zero when a recorded purchase before this one went over the limit: nothing was left,
+  // and the clause says how far over the chain already was.
+  const room = limitRoom(p.unused_25k)
+  const atStart = `${formatCurrency(room.left)} of limit was left at the start${
+    room.over === null ? '' : `, already over it by ${formatCurrency(room.over)}`
+  }`
   return [
     `${p.label} — ${formatCurrency(p.value_25k)} of the limit`,
     `${formatShares(p.shares)} sh × ${formatCurrency(p.subscription_price)} subscription price`,
-    p.over_limit
-      ? `Cap reached — capped at ${formatShares(p.max_shares_25k)} sh; ${formatCurrency(p.unused_25k)} of limit was left at the start`
-      : `${formatCurrency(p.unused_25k)} of limit was left at the start`,
+    p.over_limit ? `Cap reached — capped at ${formatShares(p.max_shares_25k)} sh; ${atStart}` : atStart,
   ]
 }
 
@@ -193,9 +199,14 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
   const carryIn = Number(data.carry_forward)
   const last = periods.length === 0 ? null : periods[periods.length - 1]
   const carryOut = last === null ? 0 : Number(last.carry_forward_out)
-  // The chain can never exceed the limit by construction (each period is capped at
-  // max_shares_25k), so the scale only ever grows past $25k on the cash side.
-  const scale = Math.max(LIMIT_25K, contribution === null ? 0 : contribution + carryIn)
+  const used = Number(totals.total_25k_value)
+  // A modeled period is capped at max_shares_25k, but a RECORDED purchase is a fact and counts in
+  // full (2026-12-06 spec §6) — a lot over the limit, usually a typo the server's warning names,
+  // takes the chain past $25k. The scale then grows to hold what was counted, and the $25k track
+  // and tick end short of it; otherwise only the cash side grows it.
+  const scale = Math.max(LIMIT_25K, used, contribution === null ? 0 : contribution + carryIn)
+  const room = limitRoom(totals.remaining_25k)
+  const overBy = room.over === null ? null : formatCurrency(room.over)
   const capped = periods.filter((p) => p.over_limit)
   const refunded = periods.filter((p) => Number(p.refund) > 0)
 
@@ -203,6 +214,11 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
   if (refund > 0) cashClauses.push(`${formatCurrency(totals.total_refund)} refunded`)
   if (carryOut > 0 && last !== null)
     cashClauses.push(`${formatCurrency(last.carry_forward_out)} carries forward`)
+  // A recorded purchase whose contributions were never stored (2026-12-06 spec §6) counts on the
+  // limit row — its shares are real — but has no cash to draw, and the figures say so by name.
+  const unrecorded = periods.filter((p) => p.contribution_known === false)
+  if (totals.contributions_complete === false && unrecorded.length > 0)
+    cashClauses.push(`${unrecorded.map((p) => p.label).join(', ')} contributions not recorded`)
 
   const limitParts: Part[] = periods.map((p, i) => ({
     key: `limit-${i}`,
@@ -221,12 +237,13 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
           },
         ]
       : []),
-    ...periods.map((p, i) => ({
-      key: `cash-${i}`,
-      className: `chain-seg ${tone(i)}`,
-      width: pct(Number(p.cost), scale),
-      lines: cashLines(p),
-    })),
+    // No cost, no cash segment — never a 0-wide part whose tooltip is all dashes. The index still
+    // picks the tone, so each period keeps one colour across the two rows.
+    ...periods.flatMap((p, i) =>
+      p.cost === null
+        ? []
+        : [{ key: `cash-${i}`, className: `chain-seg ${tone(i)}`, width: pct(Number(p.cost), scale), lines: cashLines(p) }],
+    ),
     ...(refund > 0
       ? [
           {
@@ -252,14 +269,21 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
         <MeterBar
           ariaLabel={`${formatCurrency(LIMIT_25K)} limit used in ${data.year}`}
           valueMax={LIMIT_25K}
-          valueNow={Number(totals.total_25k_value)}
-          valueText={`${formatCurrency(totals.total_25k_value)} of ${formatCurrency(LIMIT_25K)} used`}
+          // Inside its own range, as a meter must be; the words carry any overage.
+          valueNow={Math.min(used, LIMIT_25K)}
+          valueText={`${formatCurrency(totals.total_25k_value)} of ${formatCurrency(LIMIT_25K)} used${
+            overBy === null ? '' : ` — over the limit by ${overBy}`
+          }`}
           parts={limitParts}
           track={{
             key: 'remaining',
             className: 'chain-track',
             width: pct(LIMIT_25K, scale),
-            lines: [`Remaining ${formatCurrency(totals.remaining_25k)} of the ${formatCurrency(LIMIT_25K)} limit`],
+            lines: [
+              `Remaining ${formatCurrency(room.left)} of the ${formatCurrency(LIMIT_25K)} limit${
+                overBy === null ? '' : ` — over it by ${overBy}`
+              }`,
+            ],
           }}
           tick={{
             key: 'tick',
@@ -269,7 +293,7 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
           }}
         />
         <span className="chain-figures">
-          {`${formatCurrency(totals.total_25k_value)} used · ${formatCurrency(totals.remaining_25k)} left`}
+          {`${formatCurrency(totals.total_25k_value)} used · ${formatCurrency(room.left)} left`}
         </span>
       </div>
       {contribution !== null && (
@@ -313,9 +337,12 @@ export default function LimitChainMeter({ data }: { data: EsppModelerOut }) {
         </span>
       </div>
       {/* Advisory, never the error banner: the chain still ran (espp.css's espp-warning register). */}
+      {overBy !== null && <p className="drill-hint espp-warning">{`Over the limit by ${overBy}.`}</p>}
       {capped.map((p) => (
         <p key={p.label} className="drill-hint espp-warning">
-          {`Cap reached in ${p.label} — ${formatCurrency(p.refund)} refunded.`}
+          {p.refund === null
+            ? `Cap reached in ${p.label}.`
+            : `Cap reached in ${p.label} — ${formatCurrency(p.refund)} refunded.`}
         </p>
       ))}
     </div>

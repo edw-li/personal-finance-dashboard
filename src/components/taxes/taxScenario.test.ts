@@ -5,6 +5,7 @@ import type { HoldingOut, LimitsOut, TaxBracketsOut, TaxInputsOut, TaxSummaryOut
 import {
   COMPARE_ROWS,
   decodeTax,
+  defaultEsppSaleDate,
   deltaValue,
   encodeTax,
   isEmptyTax,
@@ -62,16 +63,38 @@ describe('tax scenario codec', () => {
     expect(encodeTax(scenario)).toEqual(taxes.entries)
   })
 
-  it('drops garbage and legacy tickers, keeps the last leg per security / lot / key', () => {
+  it('drops garbage and legacy tickers, keeps the last leg per security / key — and every ESPP leg', () => {
     expect(
       decodeTax(['NVDA', 'sale:x:1', 'sale:7:40', 'sale:7:50', 'espp:3', 'espp:3:99', 'bad key:1', 'ltcg_total:abc', 'ltcg_total:1', 'ltcg_total:2']),
     ).toEqual({
       sales: [{ security_id: 7, shares: '50', term: 'long' }],
-      espp: [{ lot_id: 3, sale_price: '99' }],
+      // One lot may sell in several legs (2026-12-06 spec §9, lane E2): a leg is its own, never
+      // a duplicate of another on the same lot. The server's oversell fence sums them.
+      espp: [{ lot_id: 3 }, { lot_id: 3, sale_price: '99' }],
       overrides: { ltcg_total: '2' },
     })
     expect(isEmptyTax({ sales: [], espp: [], overrides: {} })).toBe(true)
     expect(isEmptyTax({ sales: [], espp: [], overrides: { x: null } })).toBe(false)
+  })
+
+  it('copies an ESPP leg’s shares and sale date into the body (2026-12-06 spec §9)', () => {
+    expect(toWhatIfBody(2031, decodeTax(['espp:3::12.5:2031-06-02'])).espp_sales).toEqual([
+      { lot_id: 3, shares: '12.5', sale_date: '2031-06-02' },
+    ])
+  })
+
+  it('round-trips two legs of ONE lot — 4 shares now and 6 after the qualifying day — in their order', () => {
+    const entries = ['espp:3::4', 'espp:3::6:2032-09-04']
+    const scenario = decodeTax(entries)
+    expect(scenario.espp).toEqual([
+      { lot_id: 3, shares: '4' },
+      { lot_id: 3, shares: '6', sale_date: '2032-09-04' },
+    ])
+    expect(encodeTax(scenario)).toEqual(entries)
+    expect(toWhatIfBody(2031, scenario).espp_sales).toEqual([
+      { lot_id: 3, shares: '4' },
+      { lot_id: 3, shares: '6', sale_date: '2032-09-04' },
+    ])
   })
 
   it('copies the scenario into the what-if body, omitting overrides when there are none', () => {
@@ -244,5 +267,18 @@ describe('storedHouseholdValue — the override row prefill', () => {
 
   it('keeps a stored zero as a value', () => {
     expect(storedHouseholdValue(inputs, 'other_w2_income')).toBe('0')
+  })
+})
+
+describe('defaultEsppSaleDate (2026-12-06 spec §9)', () => {
+  it('is today in the current year, Jan 1 of a later one, and never earlier than today', () => {
+    expect(defaultEsppSaleDate(2031, '2031-03-10')).toBe('2031-03-10')
+    expect(defaultEsppSaleDate(2030, '2031-03-10')).toBe('2031-03-10')
+    expect(defaultEsppSaleDate(2032, '2031-03-10')).toBe('2032-01-01')
+  })
+
+  it('never sells a lot before it was bought — the server floors the day at the purchase', () => {
+    expect(defaultEsppSaleDate(2031, '2031-03-10', '2031-08-29')).toBe('2031-08-29')
+    expect(defaultEsppSaleDate(2031, '2031-03-10', '2026-02-28')).toBe('2031-03-10')
   })
 })
