@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.models import EsppLot
+from app.models import EsppLot, PaycheckProfile, Person
 from tests.espp_factories import pin_today, seed_acme
 
 LOTS = "/api/v1/espp/lots"
@@ -543,3 +543,76 @@ async def test_modeler_carries_the_previous_years_last_carry_in_by_default(
     typed = (await auth_client.get(MODELER, params={"year": 2032, "carry_forward": "0"})).json()
     assert typed["carry_forward"] == "0.00"  # a typed carry, 0 included, still wins
     assert typed["periods"][0]["available"] == "9000.00"
+
+
+# --- periods: the plan's range and the paycheck rate (spec §7) ---
+
+PCT_RANGE = "ESPP contributions are 1–25% of eligible pay — or 0 to not participate"
+
+
+def period_body(label: str, pct: str, start: str = "2031-09-01", end: str = "2032-02-27") -> dict:
+    return {
+        "label": label,
+        "period_start": start,
+        "period_end": end,
+        "semi_annual_base": "60000",
+        "contribution_pct": pct,
+    }
+
+
+async def seed_participant(db, *profiles: tuple[date, str]) -> None:
+    """The primary person and their paycheck profiles, as (effective_date, espp_pct)."""
+    me = Person(name="Me", is_primary=True)
+    db.add(me)
+    await db.flush()
+    for effective, pct in profiles:
+        db.add(
+            PaycheckProfile(
+                person_id=me.id,
+                effective_date=effective,
+                annual_salary=D("120000.00"),
+                espp_pct=D(pct),
+            )
+        )
+    await db.commit()
+
+
+async def test_period_rates_are_0_or_1_to_25_percent(auth_client):
+    for pct in ("0", "0.01", "0.25"):
+        resp = await auth_client.post(PERIODS, json=period_body(f"At {pct}", pct))
+        assert resp.status_code == 201, resp.text
+    above = await auth_client.post(PERIODS, json=period_body("Above", "0.26"))
+    assert above.status_code == 422
+    assert above.json()["detail"] == PCT_RANGE
+    period_id = (await auth_client.get(PERIODS)).json()[0]["id"]
+    patched = await auth_client.patch(f"{PERIODS}/{period_id}", json={"contribution_pct": "0.005"})
+    assert patched.status_code == 422
+    assert patched.json()["detail"] == PCT_RANGE
+
+
+async def test_periods_carry_the_paycheck_rate_beside_a_period_that_has_not_purchased(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_participant(db, (date(2031, 1, 1), "0.10"), (date(2032, 1, 1), "0.20"))
+    await add_period(auth_client, "Mar–Aug 2031", "2031-03-01", "2031-08-29", "60000", "0.08")
+    await add_period(auth_client, "Sep 2031–Feb 2032", "2031-09-01", "2032-02-27", "60000", "0.08")
+    await add_period(auth_client, "Mar–Aug 2032", "2032-03-01", "2032-08-31", "60000", "0.20")
+
+    past, coming, later = (await auth_client.get(PERIODS)).json()
+    assert (past["profile_pct"], past["rate_warning"]) == (None, None)  # purchased Aug 29
+    assert coming["profile_pct"] == "0.100000000"  # the profile in force on Sep 1, 2031
+    assert coming["rate_warning"] == "This period is stored at 8% but your paycheck deducts 10%"
+    assert (later["profile_pct"], later["rate_warning"]) == ("0.200000000", None)
+
+    # "Use 10%" PATCHes the period; the answer carries the same check.
+    fixed = await auth_client.patch(f"{PERIODS}/{coming['id']}", json={"contribution_pct": "0.10"})
+    assert fixed.status_code == 200, fixed.text
+    assert (fixed.json()["profile_pct"], fixed.json()["rate_warning"]) == ("0.100000000", None)
+
+
+async def test_period_rate_is_null_without_anyone_on_the_roster(auth_client, monkeypatch):
+    pin_today(monkeypatch, TODAY)
+    created = await auth_client.post(PERIODS, json=period_body("Sep 2031–Feb 2032", "0.08"))
+    assert created.status_code == 201, created.text
+    assert (created.json()["profile_pct"], created.json()["rate_warning"]) == (None, None)

@@ -44,6 +44,11 @@ HALF_CENT = Decimal("0.005")
 # An offering stored within this many days after a purchase is that purchase's reset
 # offering already, so the watch suggests nothing for it (spec §5).
 RESET_WINDOW_DAYS = 45
+# Rule F: a contribution rate is 0 (not participating) or 1–25 % of eligible pay. The API
+# refuses anything else on WRITE; stored values are never rejected on read (spec §7).
+ESPP_PCT_MIN = Decimal("0.01")
+ESPP_PCT_MAX = Decimal("0.25")
+ESPP_PCT_RANGE_MESSAGE = "ESPP contributions are 1–25% of eligible pay — or 0 to not participate"
 # A recorded purchase with no stored period has no contribution inputs; they cross the wire
 # at their columns' scale (Numeric(12,2), Numeric(10,9)), as a stored zero would.
 PCT9_ZERO = Decimal("0.000000000")
@@ -1135,4 +1140,30 @@ def reset_watch_warning(below: BelowSubscription, ticker: str | None) -> str:
         f"{price_text(below.subscription_price)} subscription price. If the "
         f"{long_day(below.purchase_date)} purchase closes below it, the plan's reset rule may "
         "move you to the next offering"
+    )
+
+
+def period_rate_check(
+    period_start: date,
+    period_end: date,
+    contribution_pct: Decimal,
+    timeline: Sequence[tuple[date, Decimal]],
+    today: date,
+) -> tuple[Decimal | None, str | None]:
+    """Spec §7: a period that has not purchased yet (period_end >= today) beside the ESPP
+    participant's paycheck rate in force on the period's start. `timeline` is that
+    person's (effective_date, espp_pct) pairs, any order. A profile that starts after the
+    period does has funded none of it, so there is no fallback to the earliest one
+    (pace_walk.in_force has one; this deliberately does not)."""
+    if period_end < today:
+        return None, None
+    in_force = [pair for pair in timeline if pair[0] <= period_start]
+    if not in_force:
+        return None, None
+    profile_pct = max(in_force, key=lambda pair: pair[0])[1]
+    if profile_pct == contribution_pct:
+        return profile_pct, None
+    return profile_pct, (
+        f"This period is stored at {pct_text(contribution_pct)} but your paycheck deducts "
+        f"{pct_text(profile_pct)}"
     )

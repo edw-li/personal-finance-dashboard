@@ -222,6 +222,11 @@ class PeriodOut(BaseModel):
     semi_annual_base: Decimal
     additional_payments: Decimal
     contribution_pct: Pct9
+    # 2026-12-06 spec §7, on a period that has not purchased yet (null otherwise): the ESPP
+    # participant's paycheck rate in force on the period's start, and the sentence when the
+    # stored rate differs from it.
+    profile_pct: Pct9 | None
+    rate_warning: str | None
 
 
 class ModelerPeriodOut(BaseModel):

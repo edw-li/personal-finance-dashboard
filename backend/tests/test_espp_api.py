@@ -24,6 +24,7 @@ LOTS = "/api/v1/espp/lots"
 PERIODS = "/api/v1/espp/periods"
 OFFERINGS = "/api/v1/espp/offerings"
 MODELER = "/api/v1/espp/modeler"
+PCT_RANGE = "ESPP contributions are 1–25% of eligible pay — or 0 to not participate"
 
 D = Decimal
 
@@ -665,11 +666,15 @@ async def test_create_period_rejects_a_duplicate_label(auth_client):
         ({"semi_annual_base": "-1"}, "semi_annual_base must be >= 0"),
         ({"semi_annual_base": "-0.001"}, "semi_annual_base must be >= 0"),  # -0.00 after 2dp
         ({"additional_payments": "-5"}, "additional_payments must be >= 0"),
-        ({"contribution_pct": "1.000000001"}, "contribution_pct must be between 0 and 1"),
-        ({"contribution_pct": "-0.01"}, "contribution_pct must be between 0 and 1"),
+        # Rule F (2026-12-06 spec §7): 0, or 1–25 % of eligible pay.
+        ({"contribution_pct": "1.000000001"}, PCT_RANGE),
+        ({"contribution_pct": "-0.01"}, PCT_RANGE),
         # -0.000000000 after the 9dp quantize — the raw value is what still says "negative".
-        ({"contribution_pct": "-0.0000000001"}, "contribution_pct must be between 0 and 1"),
-        ({"contribution_pct": "14"}, "contribution_pct must be between 0 and 1"),  # 14%, mis-scaled
+        ({"contribution_pct": "-0.0000000001"}, PCT_RANGE),
+        ({"contribution_pct": "14"}, PCT_RANGE),  # 14%, mis-scaled
+        ({"contribution_pct": "0.30"}, PCT_RANGE),  # above the plan's 25 %
+        ({"contribution_pct": "0.251"}, PCT_RANGE),
+        ({"contribution_pct": "0.005"}, PCT_RANGE),  # between "not participating" and 1 %
         ({"period_start": "1026-09-01"}, "period_start: date must be between"),
         ({"semi_annual_base": "10000000000"}, "semi_annual_base: |value| must be below 10^10"),
     ],

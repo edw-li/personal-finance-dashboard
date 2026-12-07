@@ -33,7 +33,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.app_settings import read_espp_discount
 from app.api.deps import get_current_user
 from app.database import get_db
-from app.models import EsppLot, EsppOffering, EsppPeriod, LatestPrice, PriceHistory, Security
+from app.models import (
+    EsppLot,
+    EsppOffering,
+    EsppPeriod,
+    LatestPrice,
+    PaycheckProfile,
+    PriceHistory,
+    Security,
+)
 from app.schemas.espp import (
     BelowSubscriptionOut,
     HeldTotalsOut,
@@ -60,6 +68,9 @@ from app.services.changelog import ChangeBatch, batch_header, change_batch, row_
 from app.services.day_labels import long_day
 from app.services.employer_ticker import read_employer_ticker
 from app.services.espp_calc import (
+    ESPP_PCT_MAX,
+    ESPP_PCT_MIN,
+    ESPP_PCT_RANGE_MESSAGE,
     EmployerCloses,
     LotCheck,
     OfferingInfo,
@@ -75,6 +86,7 @@ from app.services.espp_calc import (
     lot_checks,
     lot_metrics,
     offering_checks,
+    period_rate_check,
     plan_year_rows,
     position_totals,
     price_row_fmvs,
@@ -108,9 +120,9 @@ MODELER_PRICE_MAX_ABS = MONEY_MAX_ABS_14_4
 # espp_lots.shares: Numeric(12,4) keeps 8.
 SHARES_MAX_ABS = Decimal(10) ** 8
 PCT_QUANTUM_9 = Decimal("0.000000001")
-# Numeric(10,9) really only holds ONE integer digit, but the 0..1 check below is what
+# Numeric(10,9) really only holds ONE integer digit, but the plan-range check below is what
 # enforces that — this bound is only the NaN/absurd-magnitude fence, kept loose so a
-# `contribution_pct=14` (meaning 14%) reports the mis-scale, not a "10^1" complaint.
+# `contribution_pct=14` (meaning 14%) reports the plan's range, not a "10^1" complaint.
 PCT_INPUT_MAX_ABS = Decimal(10) ** 10
 
 # Both PKs are int4: an out-of-range id would reach asyncpg as a bare DataError (a 500),
@@ -160,11 +172,12 @@ def _non_negative_money(value: Decimal, field: str) -> Decimal:
 
 
 def _validated_pct(value: Decimal, field: str) -> Decimal:
+    """Rule F (2026-12-06 spec §7): 0 (not participating) or 1–25 % of eligible pay. It
+    is also the Plan 1 mis-scale guard: a 14 meant as 14% must never reach the chain."""
     quantized = _quantize_bounded(value, field, PCT_QUANTUM_9, PCT_INPUT_MAX_ABS) + ZERO
-    if value < 0 or not 0 <= quantized <= 1:
-        # The Plan 1 mis-scale guard, ESPP flavour: a 14 meant as 14% must never reach
-        # the chain (and Numeric(10,9) could not store it anyway).
-        raise HTTPException(status_code=422, detail=f"{field} must be between 0 and 1")
+    # The RAW value too: "-0.0000000001" quantizes to a zero that would pass.
+    if value < 0 or not (quantized == 0 or ESPP_PCT_MIN <= quantized <= ESPP_PCT_MAX):
+        raise HTTPException(status_code=422, detail=ESPP_PCT_RANGE_MESSAGE)
     return quantized
 
 
@@ -581,6 +594,49 @@ async def _get_period(db: AsyncSession, period_id: int) -> EsppPeriod:
     return period
 
 
+async def _rate_timeline(db: AsyncSession, today: date) -> list[tuple[date, Decimal]]:
+    """The ESPP participant's (effective_date, espp_pct) pairs — the person the stored
+    periods belong to (api/paycheck.py's _espp_participants, primary first). Empty when
+    the roster is."""
+    # Imported here, not at the top: api/paycheck.py's pace reads this module's quote, and
+    # a top-level import each way would make the two routers a circular import.
+    from app.api.paycheck import _espp_participants
+
+    participants = await _espp_participants(db, today)
+    if not participants:
+        return []
+    rows = (
+        await db.execute(
+            select(PaycheckProfile.effective_date, PaycheckProfile.espp_pct).where(
+                PaycheckProfile.person_id == participants[0].id
+            )
+        )
+    ).all()
+    return [(row[0], row[1]) for row in rows]
+
+
+def _period_out(period: EsppPeriod, timeline: list[tuple[date, Decimal]], today: date) -> PeriodOut:
+    profile_pct, rate_warning = period_rate_check(
+        period.period_start, period.period_end, period.contribution_pct, timeline, today
+    )
+    return PeriodOut(
+        id=period.id,
+        label=period.label,
+        period_start=period.period_start,
+        period_end=period.period_end,
+        semi_annual_base=period.semi_annual_base,
+        additional_payments=period.additional_payments,
+        contribution_pct=period.contribution_pct,
+        profile_pct=profile_pct,
+        rate_warning=rate_warning,
+    )
+
+
+async def _period_response(db: AsyncSession, period: EsppPeriod) -> PeriodOut:
+    today = clock.product_today()
+    return _period_out(period, await _rate_timeline(db, today), today)
+
+
 async def _require_free_label(db: AsyncSession, label: str) -> None:
     taken = (
         (await db.execute(select(EsppPeriod).where(EsppPeriod.label == label))).scalars().first()
@@ -590,12 +646,13 @@ async def _require_free_label(db: AsyncSession, label: str) -> None:
 
 
 @router.get("/periods", response_model=list[PeriodOut])
-async def list_periods(db: AsyncSession = Depends(get_db)) -> list[EsppPeriod]:
-    return list(
-        (
-            await db.execute(select(EsppPeriod).order_by(EsppPeriod.period_end, EsppPeriod.id))
-        ).scalars()
-    )
+async def list_periods(db: AsyncSession = Depends(get_db)) -> list[PeriodOut]:
+    today = clock.product_today()
+    timeline = await _rate_timeline(db, today)
+    periods = (
+        await db.execute(select(EsppPeriod).order_by(EsppPeriod.period_end, EsppPeriod.id))
+    ).scalars()
+    return [_period_out(period, timeline, today) for period in periods]
 
 
 @router.post("/periods", response_model=PeriodOut, status_code=201)
@@ -604,7 +661,7 @@ async def create_period(
     response: Response,
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
-) -> EsppPeriod:
+) -> PeriodOut:
     """The modeler's Save on a derived row is what lands here — the row materializes — so the
     Activity label says "Saved", not "Added"."""
     fields = _validated_period(
@@ -622,7 +679,7 @@ async def create_period(
     batch.record_insert(period)
     batch.label = f"Saved the {period.label} purchase period"
     response.headers.update(batch_header(await batch.commit()))
-    return period
+    return await _period_response(db, period)
 
 
 @router.patch("/periods/{period_id}", response_model=PeriodOut)
@@ -632,7 +689,7 @@ async def update_period(
     response: Response,
     db: AsyncSession = Depends(get_db),
     batch: ChangeBatch = Depends(change_batch),
-) -> EsppPeriod:
+) -> PeriodOut:
     period = await _get_period(db, period_id)
     provided = body.model_dump(exclude_unset=True)
     fields = _validated_period(
@@ -651,7 +708,7 @@ async def update_period(
     batch.record_update(period, before)
     batch.label = f"Edited the {period.label} purchase period"
     response.headers.update(batch_header(await batch.commit()))
-    return period
+    return await _period_response(db, period)
 
 
 @router.delete("/periods/{period_id}", status_code=204)

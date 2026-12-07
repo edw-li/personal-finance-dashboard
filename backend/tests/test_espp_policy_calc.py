@@ -807,3 +807,40 @@ def test_carry_into_year_is_zero_when_the_last_carry_is_not_known():
     assert carry_into_2032(CARRY_PERIODS[:1], []) == D("0")
     # Nothing can price 2031: no offering and no quote.
     assert carry_into_2032(CARRY_PERIODS, [], offerings=[], quote=None) == D("0")
+
+
+# --- the period's rate against the paycheck (spec §7) ---
+
+# The participant's paycheck rate: 10% from Jan 1, 2031, then 20% from Jan 1, 2032. Any order.
+TIMELINE = [(date(2032, 1, 1), D("0.200000000")), (date(2031, 1, 1), D("0.100000000"))]
+
+
+def test_period_rate_check_names_a_coming_period_stored_at_another_rate():
+    # Sep 2031–Feb 2032 starts under the 10% profile and is stored at 8%.
+    profile_pct, warning = calc.period_rate_check(
+        date(2031, 9, 1), date(2032, 2, 27), D("0.080000000"), TIMELINE, WATCH_TODAY
+    )
+    assert profile_pct == D("0.100000000")
+    assert warning == "This period is stored at 8% but your paycheck deducts 10%"
+
+
+def test_period_rate_check_is_quiet_when_the_rates_agree():
+    # Mar–Aug 2032 starts under the 20% profile and is stored at 20%.
+    assert calc.period_rate_check(
+        date(2032, 3, 1), date(2032, 8, 31), D("0.200000000"), TIMELINE, WATCH_TODAY
+    ) == (D("0.200000000"), None)
+
+
+def test_period_rate_check_is_null_for_a_purchased_period_or_no_profile_in_force():
+    # Aug 29, 2031 is before Dec 8, 2031: that period has purchased.
+    assert calc.period_rate_check(
+        date(2031, 3, 1), date(2031, 8, 29), D("0.080000000"), TIMELINE, WATCH_TODAY
+    ) == (None, None)
+    # Only the 2032 profile exists, and it starts after Sep 1, 2031: it funded none of it.
+    later_only = TIMELINE[:1]
+    assert calc.period_rate_check(
+        date(2031, 9, 1), date(2032, 2, 27), D("0.080000000"), later_only, WATCH_TODAY
+    ) == (None, None)
+    assert calc.period_rate_check(
+        date(2031, 9, 1), date(2032, 2, 27), D("0.080000000"), [], WATCH_TODAY
+    ) == (None, None)
