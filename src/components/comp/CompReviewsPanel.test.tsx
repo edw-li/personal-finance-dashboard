@@ -413,11 +413,11 @@ describe('CompReviewsPanel — editing a review', () => {
     expect(vi.mocked(updateEvent).mock.calls[0][0]).toBe(1)
     const body = vi.mocked(updateEvent).mock.calls[0][1]
     expect(Object.keys(body)).toContain('new_base')
+    // No focal_year: the effective date did not move, and the stored year is not re-derived.
     expect(body).toEqual({
       label: 'FY31 Focal',
       cycle: 'off_cycle',
       level: null,
-      focal_year: 2030,
       base_effective_date: '2030-03-01',
       grant_date: '2030-03-12',
       current_base: '100000.00',

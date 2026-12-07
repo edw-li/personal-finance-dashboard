@@ -77,7 +77,6 @@ describe('reviewUpdateBody — the FULL row, an explicit null clears', () => {
       label: 'FY31 Focal',
       cycle: 'accelerated',
       level: null,
-      focal_year: 2030,
       base_effective_date: '2030-03-01',
       grant_date: '2030-03-12',
       current_base: '100000.00',
@@ -93,11 +92,31 @@ describe('reviewUpdateBody — the FULL row, an explicit null clears', () => {
     })
   })
 
-  it('moves the focal year with the effective date, and keeps the stored one without a date', () => {
+  it('moves the focal year only with an effective date moved into another year', () => {
     const moved = reviewUpdateBody({ ...draftFromReview(STORED), base_effective_date: '2031-01-05' }, STORED)
     expect(moved.focal_year).toBe(2031)
+    // A cleared date keeps the stored year: nothing is sent, so nothing moves.
     const undated = reviewUpdateBody({ ...draftFromReview(STORED), base_effective_date: '' }, STORED)
-    expect(undated).toMatchObject({ focal_year: 2030, base_effective_date: null })
+    expect(undated.base_effective_date).toBeNull()
+    expect('focal_year' in undated).toBe(false)
+    // A first date on an undated review names its year.
+    const dated = reviewUpdateBody(
+      { ...draftFromReview({ ...STORED, base_effective_date: null }), base_effective_date: '2030-03-01' },
+      { ...STORED, base_effective_date: null },
+    )
+    expect(dated.focal_year).toBe(2030)
+  })
+
+  it('sends no focal year for a notes-only edit, nor a date fixed within its year', () => {
+    // An imported row: FY31 by its name and year, dated March 2030. Re-deriving the year from the
+    // date on every save would rename it 2030 — and the next import would add "2031 focal" again.
+    const imported = { ...STORED, focal_year: 2031 }
+    const notes = reviewUpdateBody({ ...draftFromReview(imported), notes: 'letter filed' }, imported)
+    expect(notes.notes).toBe('letter filed')
+    expect('focal_year' in notes).toBe(false)
+    const fixed = reviewUpdateBody({ ...draftFromReview(imported), base_effective_date: '2030-03-04' }, imported)
+    expect(fixed.base_effective_date).toBe('2030-03-04')
+    expect('focal_year' in fixed).toBe(false)
   })
 
   it('canonicalizes the money boxes (expressions evaluate) and leaves the fine ones verbatim', () => {

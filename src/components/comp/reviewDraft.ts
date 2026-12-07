@@ -137,15 +137,19 @@ export function reviewFields(draft: ReviewDraft): Omit<CompEventCreate, 'focal_y
  * the router validates the MERGED review, so a delta would 422 on a stored field the form never
  * touched — and every nullable column a blank box CLEARS travels as an explicit null.
  *
- * The focal year has no box: it is the calendar year the review took effect, which is exactly
- * what the server derives on create, so an edit that moves the date across a new year moves it
- * too. Without a date the stored year stands.
+ * The focal year has no box: it is the calendar year the review took effect, which is what the
+ * server derives on create. So it travels ONLY when an edit moves the effective date into
+ * another year, and is left out otherwise — a notes-only edit, a same-year date fix, a cleared
+ * date all keep the stored year. Re-derived on every PATCH, it would rename a review whose year
+ * is not its date's (an imported "FY31" dated 2030: the next import then adds a second one) and
+ * move the first vests of the grants it seeds.
  */
 export function reviewUpdateBody(draft: ReviewDraft, stored: CompEventOut): CompEventUpdate {
-  const effective = draft.base_effective_date
+  const yearOf = (iso: string | null) => (iso === null || iso === '' ? null : Number(iso.slice(0, 4)))
+  const year = yearOf(draft.base_effective_date)
   return {
     ...reviewFields(draft),
-    focal_year: effective === '' ? stored.focal_year : Number(effective.slice(0, 4)),
+    ...(year !== null && year !== yearOf(stored.base_effective_date) ? { focal_year: year } : {}),
     refresh_rsus: fine(draft.refresh_rsus),
   }
 }
