@@ -13,6 +13,7 @@ import type {
   WhatIfOut,
 } from '../../types/api'
 import WhatIfPanel from './WhatIfPanel'
+import { setServerToday } from '../../utils/productToday'
 
 // Every request this panel makes is stubbed — the four modules it owns end to end.
 vi.mock('../../api/whatif', () => ({ runWhatIf: vi.fn() }))
@@ -1265,5 +1266,211 @@ describe('WhatIfPanel', () => {
     expect(screen.getByRole('heading', { name: /What-if — 2024/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Reset to actual' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Apply \d+ override/ })).toBeNull()
+  })
+})
+
+describe('WhatIfPanel — an ESPP leg sells a slice on a day (2026-12-06 spec §9)', () => {
+  // "Today" is in 2031 and so is the what-if year, so the default day is today. The file's lot 3
+  // (invented): 30 shares bought Feb 28, 2026 at $85.00 from a $100.00 subscription price.
+  const arrive = async (entry = '/taxes?whatif=espp%3A3%3A150.00000') => {
+    setServerToday('2031-03-10')
+    mount(entry, { year: 2031 })
+    await formReady()
+  }
+
+  it('prefills the whole lot and the default day, writes only what moved, and drops it again', async () => {
+    await arrive()
+    const shares = field('ESPP sale 1 shares')
+    const day = field('ESPP sale 1 date')
+    expect(shares.value).toBe('30')
+    expect(shares.placeholder).toBe('whole lot')
+    expect(day.value).toBe('2031-03-10')
+
+    fireEvent.change(shares, { target: { value: '12.5' } })
+    fireEvent.blur(shares)
+    fireEvent.change(day, { target: { value: '2031-06-02' } })
+    await waitFor(() => expect(url()).toBe('/taxes?whatif=espp%3A3%3A150.00000%3A12.5%3A2031-06-02'))
+    await waitFor(() =>
+      expect(lastBody()?.espp_sales).toEqual([
+        { lot_id: 3, sale_price: '150.00000', shares: '12.5', sale_date: '2031-06-02' },
+      ]),
+    )
+
+    // Back on the defaults — the lot's own count, the default day — the leg is what it was.
+    fireEvent.change(shares, { target: { value: '30' } })
+    fireEvent.blur(shares)
+    fireEvent.change(day, { target: { value: '2031-03-10' } })
+    await waitFor(() => expect(url()).toBe('/taxes?whatif=espp%3A3%3A150.00000'))
+  })
+
+  it("refuses more shares than the lot holds, in the oversell 422's shape", async () => {
+    await arrive()
+    const before = url()
+    fireEvent.change(field('ESPP sale 1 shares'), { target: { value: '31' } })
+    fireEvent.blur(field('ESPP sale 1 shares'))
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Lot Feb 28, 2026: selling 31 shares — only 30 in the lot',
+    )
+    expect(url()).toBe(before)
+  })
+
+  it('drops a typed share count when the leg moves to another lot', async () => {
+    vi.mocked(fetchLots).mockResolvedValue({
+      ...lotsFixture(),
+      lots: [lot(3, '2026-02-28', false), lot(5, '2025-08-29', false)],
+    })
+    await arrive('/taxes?whatif=espp%3A3%3A150.00000%3A12.5')
+    fireEvent.change(screen.getByLabelText('ESPP lot'), { target: { value: '5' } })
+    await waitFor(() => expect(url()).toBe('/taxes?whatif=espp%3A5%3A150.00000'))
+  })
+
+  it('names the sale day and the adjusted basis on each ESPP leg', async () => {
+    // 12.5 sh × $150.00 = $1,875.00. Qualifying (more than 2 years after the grant, 1 after the
+    // purchase), so the ordinary income is the lesser of the gain, 1,875.00 − 12.5 × 85.00 = 812.50,
+    // and the grant-date discount, 12.5 × 15 % × 100.00 = 187.50. Adjusted basis 1,062.50 + 187.50 =
+    // 1,250.00; capital gain 1,875.00 − 1,250.00 = 625.00.
+    vi.mocked(runWhatIf).mockResolvedValue(
+      resultFixture({
+        espp_sale_details: [
+          {
+            lot_id: 3,
+            purchase_date: '2026-02-28',
+            shares: '12.5000',
+            sale_price: '150.00000',
+            proceeds: '1875.00',
+            ordinary_income: '187.50',
+            capital_gain: '625.00',
+            term: 'long',
+            disposition: 'qualifying',
+            warnings: [],
+            sale_date: '2031-06-02',
+            adjusted_basis: '1250.00',
+          },
+        ],
+      }),
+    )
+    await arrive('/taxes?whatif=espp%3A3%3A150.00000%3A12.5%3A2031-06-02')
+    const section = (await screen.findByRole('heading', { name: 'ESPP legs' })).closest('.tax-section') as HTMLElement
+    expect(within(section).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Lot',
+      'Sale date',
+      'Shares',
+      'Sale price',
+      'Proceeds',
+      'Ordinary income',
+      'Adjusted basis',
+      'Capital gain',
+      'Term',
+      'Disposition',
+    ])
+    expect(within(section).getAllByRole('cell').map((c) => c.textContent)).toEqual([
+      'Feb 28, 2026',
+      'Jun 2, 2031',
+      '12.5',
+      '$150.00',
+      '$1,875.00',
+      '$187.50',
+      '$1,250.00',
+      '$625.00',
+      'long',
+      'qualifying',
+    ])
+  })
+
+  // Lane E2: one lot may sell in several legs — 4 shares now, 6 after the qualifying day — and the
+  // server refuses only when a lot's legs sum past what it holds. Nothing here keys a leg by its lot.
+  it('keeps two legs of ONE lot through the URL, the form, the body and the legs table', async () => {
+    const detail = (shares: string, saleDate: string, proceeds: string) => ({
+      lot_id: 3,
+      purchase_date: '2026-02-28',
+      shares,
+      sale_price: '150.00000',
+      proceeds,
+      ordinary_income: '0.00',
+      capital_gain: '0.00',
+      term: 'long' as const,
+      disposition: 'qualifying' as const,
+      warnings: [],
+      sale_date: saleDate,
+      adjusted_basis: '0.00',
+    })
+    vi.mocked(runWhatIf).mockResolvedValue(
+      resultFixture({
+        espp_sale_details: [detail('4.0000', '2031-03-10', '600.00'), detail('6.0000', '2031-09-02', '900.00')],
+      }),
+    )
+    await arrive('/taxes?whatif=espp%3A3%3A150.00000%3A4&whatif=espp%3A3%3A150.00000%3A6%3A2031-09-02')
+
+    // Both legs, each on lot 3, each with its own slice and day.
+    const selects = screen.getAllByLabelText('ESPP lot') as HTMLSelectElement[]
+    expect(selects.map((select) => select.value)).toEqual(['3', '3'])
+    expect(field('ESPP sale 1 shares').value).toBe('4')
+    expect(field('ESPP sale 2 shares').value).toBe('6')
+    expect(field('ESPP sale 1 date').value).toBe('2031-03-10')
+    expect(field('ESPP sale 2 date').value).toBe('2031-09-02')
+    await waitFor(() =>
+      expect(lastBody()?.espp_sales).toEqual([
+        { lot_id: 3, sale_price: '150.00000', shares: '4' },
+        { lot_id: 3, sale_price: '150.00000', shares: '6', sale_date: '2031-09-02' },
+      ]),
+    )
+    const section = (await screen.findByRole('heading', { name: 'ESPP legs' })).closest('.tax-section') as HTMLElement
+    expect(within(section).getAllByRole('row')).toHaveLength(3) // the header and both legs
+
+    // An edit to one leg leaves the other where it was.
+    fireEvent.change(field('ESPP sale 1 shares'), { target: { value: '5' } })
+    fireEvent.blur(field('ESPP sale 1 shares'))
+    await waitFor(() =>
+      expect(url()).toBe('/taxes?whatif=espp%3A3%3A150.00000%3A5&whatif=espp%3A3%3A150.00000%3A6%3A2031-09-02'),
+    )
+    // Removing the first leg keeps the second, on its own lot and day.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove ESPP sale 1' }))
+    await waitFor(() => expect(url()).toBe('/taxes?whatif=espp%3A3%3A150.00000%3A6%3A2031-09-02'))
+    expect(field('ESPP sale 1 shares').value).toBe('6')
+  })
+
+  it('adds a second leg on a lot that already has one — a sold-in-parts lot never blocks Add', async () => {
+    await arrive()
+    expect(addEsppSale().disabled).toBe(false)
+    fireEvent.click(addEsppSale())
+    await waitFor(() =>
+      expect(url()).toBe('/taxes?whatif=espp%3A3%3A150.00000&whatif=espp%3A3%3A150.00000'),
+    )
+    expect((screen.getAllByLabelText('ESPP lot') as HTMLSelectElement[]).map((select) => select.value)).toEqual([
+      '3',
+      '3',
+    ])
+  })
+
+  it("prints a leg's out-of-year sentence with the other warnings, in the server's words, once", async () => {
+    const outOfYear = "Lot 3 sells on Sep 3, 2032 — in 2032; this what-if counts it in 2031's return."
+    vi.mocked(runWhatIf).mockResolvedValue(
+      resultFixture({
+        espp_sale_details: [
+          {
+            lot_id: 3,
+            purchase_date: '2026-02-28',
+            shares: '30.0000',
+            sale_price: '150.00000',
+            proceeds: '4500.00',
+            ordinary_income: '450.00',
+            capital_gain: '1500.00',
+            term: 'long',
+            disposition: 'qualifying',
+            warnings: [outOfYear],
+            sale_date: '2032-09-03',
+            adjusted_basis: '3000.00',
+          },
+        ],
+        // The server copies each leg's warnings into the response's own list.
+        warnings: [outOfYear],
+      }),
+    )
+    // A day past the what-if year is the reader's to pick: the box takes it, unclamped.
+    await arrive('/taxes?whatif=espp%3A3%3A150.00000%3A%3A2032-09-03')
+    expect(field('ESPP sale 1 date').value).toBe('2032-09-03')
+    const note = await screen.findByText(outOfYear)
+    expect(note.closest('.tax-warnings')).not.toBeNull()
+    expect(screen.getAllByText(outOfYear)).toHaveLength(1)
   })
 })

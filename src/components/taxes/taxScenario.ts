@@ -59,7 +59,10 @@ export function decodeTax(entries: string[]): TaxScenario {
   }
   const scenario: TaxScenario = {
     sales: lastWins(sales, (s) => String(s.security_id)),
-    espp: lastWins(espp, (e) => String(e.lot_id)),
+    // Every ESPP leg is its own (2026-12-06 spec §9): one lot may sell in several legs — 4
+    // shares now, 6 after the qualifying day — so two legs on one lot are never a duplicate to
+    // drop. The server's oversell fence sums a lot's legs; nothing here keys a leg by its lot.
+    espp,
     overrides: {},
   }
   for (const o of lastWins(overrides, (o) => o.key).sort((a, b) => a.key.localeCompare(b.key))) {
@@ -99,6 +102,9 @@ export function toWhatIfBody(year: number, scenario: TaxScenario): WhatIfBody {
   const espp_sales: EsppSaleIn[] = scenario.espp.map((e) => ({
     lot_id: e.lot_id,
     ...(e.sale_price === undefined ? {} : { sale_price: e.sale_price }),
+    // 2026-12-06 spec §9: omitted = the whole lot, sold on the server's default day.
+    ...(e.shares === undefined ? {} : { shares: e.shares }),
+    ...(e.sale_date === undefined ? {} : { sale_date: e.sale_date }),
   }))
   const keys = Object.keys(scenario.overrides)
   return {
@@ -107,6 +113,16 @@ export function toWhatIfBody(year: number, scenario: TaxScenario): WhatIfBody {
     espp_sales,
     ...(keys.length === 0 ? {} : { overrides: { ...scenario.overrides } }),
   }
+}
+
+/** The what-if's default ESPP sale day — the server's own rule (2026-12-06 spec §9): today when
+ *  the what-if year is the current one, else Jan 1 of that year, but never earlier than today —
+ *  and never before the lot was bought (a future-dated lot sells the day it was bought). The
+ *  panel shows it in each leg's date box and leaves it out of the URL. */
+export function defaultEsppSaleDate(year: number, today: string, purchaseDate?: string): string {
+  const jan1 = `${year}-01-01`
+  const day = jan1 > today ? jan1 : today
+  return purchaseDate !== undefined && purchaseDate > day ? purchaseDate : day
 }
 
 /** "Sell 40 VTI · ESPP lot 3" — the first two legs (spec §8.5). */

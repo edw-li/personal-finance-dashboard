@@ -102,6 +102,29 @@ describe('sale / espp / retire / override / knob round trips', () => {
     expect(formatEspp({ lot_id: 3 })).toBe('espp:3')
   })
 
+  it('espp: shares and a sale date ride after the price, by position (2026-12-06 spec §9)', () => {
+    expect(parseEspp(['3', '', '12.5'])).toEqual({ lot_id: 3, shares: '12.5' })
+    expect(parseEspp(['3', '150', '12.5', '2031-06-02'])).toEqual({
+      lot_id: 3,
+      sale_price: '150',
+      shares: '12.5',
+      sale_date: '2031-06-02',
+    })
+    expect(parseEspp(['3', '', '', '2031-06-02'])).toEqual({ lot_id: 3, sale_date: '2031-06-02' })
+    expect(parseEspp(['3', '', '0'])).toBeNull() // selling nothing is not a sale
+    expect(parseEspp(['3', '', '.5'])).toBeNull() // the wire spelling only
+    expect(parseEspp(['3', '', '', '2031-13-01'])).toBeNull()
+    expect(parseEspp(['3', '', '', '06/02/2031'])).toBeNull()
+    expect(parseEspp(['3', '', '', '', ''])).toBeNull() // five fields
+    // Positional: an empty placeholder keeps a later field in its slot; trailing empties drop, so a
+    // lot-only leg is still `espp:3`, byte for byte.
+    expect(formatEspp({ lot_id: 3, shares: '12.5' })).toBe('espp:3::12.5')
+    expect(formatEspp({ lot_id: 3, sale_price: '150', shares: '12.5', sale_date: '2031-06-02' })).toBe(
+      'espp:3:150:12.5:2031-06-02',
+    )
+    expect(formatEspp({ lot_id: 3, sale_date: '2031-06-02' })).toBe('espp:3:::2031-06-02')
+  })
+
   it('retire: person id and YYYY-MM', () => {
     expect(parseRetire(['2', '2035-06'])).toEqual({ person_id: 2, month: '2035-06' })
     expect(parseRetire(['2', '2035-13'])).toBeNull()

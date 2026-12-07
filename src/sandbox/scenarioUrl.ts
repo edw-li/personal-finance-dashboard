@@ -65,6 +65,9 @@ export function isPositiveInt(text: string): boolean {
 
 export const MONTH_TOKEN = /^\d{4}-(?:0[1-9]|1[0-2])$/
 
+/** `YYYY-MM-DD` with a plausible month and day; the server judges the rest. */
+export const DAY_TOKEN = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/
+
 export function readEntries(params: URLSearchParams): string[] {
   return params.getAll(WHATIF_PARAM)
 }
@@ -140,26 +143,37 @@ export function formatSale(sale: SaleEntry): string {
   return formatEntry('sale', ...fields)
 }
 
-/** `espp:<lot_id>[:<price>]` — an ESPP lot sale; empty price = the ESPP quote. */
+/** `espp:<lot_id>[:<price>[:<shares>[:<sale_date>]]]` — an ESPP lot sale (2026-12-06 spec §9).
+ *  An empty field is the API's omit case: the ESPP quote, the whole lot, the default day.
+ *  Mirrors EsppSaleIn. One lot may sell in several legs (4 shares now, 6 after the qualifying
+ *  day), so a leg is never identified by its lot: two `espp:3…` entries are two legs. */
 export interface EsppEntry {
   lot_id: number
   sale_price?: string
+  shares?: string
+  sale_date?: string
 }
 
 export function parseEspp(fields: string[]): EsppEntry | null {
-  if (fields.length < 1 || fields.length > 2) return null
-  const [id, price = ''] = fields
+  if (fields.length < 1 || fields.length > 4) return null
+  const [id, price = '', shares = '', date = ''] = fields
   if (!isPositiveInt(id)) return null
   if (price !== '' && (!isWireDecimal(price) || Number(price) <= 0)) return null
+  if (shares !== '' && (!isWireDecimal(shares) || Number(shares) <= 0)) return null
+  if (date !== '' && !DAY_TOKEN.test(date)) return null
   const espp: EsppEntry = { lot_id: Number(id) }
   if (price !== '') espp.sale_price = price
+  if (shares !== '') espp.shares = shares
+  if (date !== '') espp.sale_date = date
   return espp
 }
 
 export function formatEspp(espp: EsppEntry): string {
-  return espp.sale_price === undefined
-    ? formatEntry('espp', String(espp.lot_id))
-    : formatEntry('espp', String(espp.lot_id), espp.sale_price)
+  // Positional: a later field keeps the earlier ones as empty placeholders, and trailing empties
+  // drop — so a leg on its defaults is spelled exactly as it was before the batch.
+  const fields = [String(espp.lot_id), espp.sale_price ?? '', espp.shares ?? '', espp.sale_date ?? '']
+  while (fields.length > 1 && fields[fields.length - 1] === '') fields.pop()
+  return formatEntry('espp', ...fields)
 }
 
 /** `retire:<person_id>:<YYYY-MM>` — mirrors the projection API's `retire=` spelling. */
