@@ -92,29 +92,6 @@
   text-overflow: ellipsis;
 }
 
-/* The orphaned-operand sentences. Deliberately NOT an .error-banner: nothing failed, the
-   save is not blocked, and a legal half-filled pair must not read as broken. Same shape as
-   taxes.css's .tax-warnings, which is scoped to the taxes components and does not reach
-   here. */
-.comp-warnings {
-  display: grid;
-  gap: 0.3rem;
-  margin: 0 0 0.9rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--muted);
-  border-radius: 6px;
-  background: var(--surface-2);
-}
-
-.comp-warnings p {
-  margin: 0;
-  font-size: 0.78rem;
-  line-height: 1.45;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
 /* The column-set toggle sits between the form and the table (2026-09-13 polish spec §7). */
 .comp-column-set {
   display: flex;
