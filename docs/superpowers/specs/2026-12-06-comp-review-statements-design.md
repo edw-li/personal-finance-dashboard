@@ -80,7 +80,8 @@ def vest_grid_date(year: int, month: int) -> date:
 
 - `vest_dates()` uses it for every computed date. The first vest stays verbatim, as stored.
 - `third_wednesday()` stays as a helper.
-- The module docstring and every "3rd Wednesday" sentence in code, UI and guide gain "(2nd in December)".
+- The module docstring and every "3rd Wednesday" sentence in code, UI and guide name the months: "the 3rd
+  Wednesday of March, June and September, and the 2nd Wednesday of December".
 
 ### 2.2 Step per grant
 
@@ -151,8 +152,9 @@ def vest_grid_date(year: int, month: int) -> date:
   - The change log logs the table, and `test_changelog_pin` is updated.
   - Writes go through `ChangeBatch`, so Undo and the Activity card cover them.
 - **Validation:**
-  - `scheduled_date` must equal `vest_grid_date(its year, its month)`. Otherwise 422: "Scheduled date
-    must be a company vest date — the 3rd Wednesday, or the 2nd in December".
+  - `scheduled_date` must fall in a company vest month (March, June, September, December) and equal
+    `vest_grid_date(its year, its month)`. Otherwise 422: "Scheduled date must be a company vest
+    date — the 3rd Wednesday of March, June or September, or the 2nd Wednesday of December".
   - `actual_date` must differ from `scheduled_date` and lie within 45 days of it (422).
   - A duplicate `scheduled_date` is a 409.
 - **Endpoints:**
@@ -437,6 +439,9 @@ stored date stays verbatim.
     existing_profile_id: int | null,
                                // that person's profile dated the raise day, whatever its
                                // salary; null when there is none (additive field)
+    existing_salary: decimal | null,
+                               // that profile's annual salary, which an update overwrites;
+                               // null exactly when existing_profile_id is (additive field)
     body: { ...ProfileIn }     // the person's profile in force on the raise date (else their
                                // earliest), copied; effective_date and annual_salary
                                // replaced, notes cleared — ready for POST /paycheck/profiles
@@ -542,8 +547,8 @@ stored date stays verbatim.
 
   | Chip | Action |
   |---|---|
-  | **Add paycheck profile** ($X from <date>), or ✓ "Paycheck profile added" when `exists` | POST, then a toast with Undo |
-  | **Update the <date> profile** ($X), instead of Add, when `existing_profile_id` is set and `exists` is false | PATCH `{annual_salary}`, then a toast with Undo |
+  | **Add paycheck profile** ($X from <date>), or ✓ "Paycheck profile in place — <name>: $X from <date>" when `exists` | POST, then a toast with Undo |
+  | **Update the <date> profile** ($A → $X, from `existing_salary`), instead of Add, when `existing_profile_id` is set and `exists` is false | PATCH `{annual_salary}`, then a toast with Undo |
   | **Update ESPP eligible pay**, one chip per period: "<label>: $A → $B" | PATCH, then a toast with Undo |
   | **Review <year> tax inputs** | A link to `/taxes?view=inputs&year=<year>` (whatever route form the Taxes page already accepts) |
 
@@ -594,12 +599,13 @@ The fields follow the statement's reading order, so it copies top to bottom:
 
 - A small table (Scheduled · Actual · Note) and an add form: Scheduled date, Actual date, Note.
 - Delete acts at once, with Undo.
-- Empty state: "None — every vest follows the company grid (3rd Wednesday; 2nd in December)."
+- Empty state: "None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December."
 
 ### 8.5 Vesting view and Summary chart
 
-- **Schedule hint:** "Every vest from your grants — quarterly on the 3rd Wednesday (2nd in December).
-  Past vests at the prior trading day's close (the taxable value), future vests at <quote> …"
+- **Schedule hint:** "Every vest from your grants — the 3rd Wednesday of March, June and September, and
+  the 2nd Wednesday of December. Past vests at the prior trading day's close (the taxable value),
+  future vests at <quote> …"
 - **Moved dates:** a day row moved by an exception shows "moved from <date>".
 - **Past tranches:** the FMV cell's title reads "<fmv_date> close".
 - **TC chart** (`compChartOptions`):

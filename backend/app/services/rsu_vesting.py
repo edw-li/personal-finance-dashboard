@@ -2,10 +2,11 @@
 no HTTP, no clock (tax_whatif's posture).
 
 Whole-share tranches by CUMULATIVE FLOOR so every grant's vests sum exactly to its share count.
-Dates ride the company vest grid — the 3rd Wednesday of the month, except December, which vests
-on the 2nd (verified against four consecutive Decembers of broker records) — except the stored
-first_vest_date, which is always taken verbatim (off-convention grants stay expressible), and
-any company-wide exception the caller passes in (a grid day the company moved).
+Dates ride the company vest grid — the 3rd Wednesday of March, June and September, and the 2nd
+Wednesday of December (December's day verified against four consecutive Decembers of broker
+records) — except the stored first_vest_date, which is always taken verbatim (off-convention
+grants stay expressible; their later vests keep the same day rule in their own months), and any
+company-wide exception the caller passes in (a grid day the company moved).
 
 Each grant carries its own step (2026-12-06 spec §2.2): the cumulative share at vest k is
 cliff + step x k. 6.25%/6.25% is the 4-year quarterly grant, 25%/6.25% the 1-year cliff,

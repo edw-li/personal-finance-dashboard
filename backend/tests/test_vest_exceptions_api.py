@@ -17,7 +17,8 @@ EXCEPTIONS = "/api/v1/comp/vest-date-exceptions"
 GRANTS = "/api/v1/comp/rsu-grants"
 SCHEDULE = "/api/v1/comp/vesting-schedule"
 NOT_A_GRID_DATE = (
-    "Scheduled date must be a company vest date — the 3rd Wednesday, or the 2nd in December"
+    "Scheduled date must be a company vest date — the 3rd Wednesday of March, June or "
+    "September, or the 2nd Wednesday of December"
 )
 
 

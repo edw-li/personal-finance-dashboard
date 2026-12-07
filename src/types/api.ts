@@ -1814,107 +1814,215 @@ export interface PaycheckPreviewOut {
 }
 
 // --- comp ---
+// A comp REVIEW is one employer "Total Pay" statement (2026-12-06 spec §4): it stores what the
+// statement SAYS — in the statement's own units — and the server computes the rest on every read,
+// including the checks of the statement against the grants. Grants store TODAY's units, because
+// the vest engine vests grants.
+
+export type GrantKind = 'new_hire' | 'refresh' | 'special'
+export type ReviewCycle = 'standard' | 'accelerated' | 'off_cycle'
+export type CheckStatus = 'match' | 'differs'
+export type UnvestedCheckStatus = 'match' | 'differs' | 'incomplete'
+
+/** One linked grant's RSU count against the statement's math (spec §4.3). Both counts are in
+ *  today's units: the grant holds them, and the expectation is scaled by the review's split. */
+export interface RsuCheckOut {
+  grant_id: number
+  label: string
+  /** ceil(value ÷ conversion price) in statement units × the split factor — today's shares. */
+  expected_shares: number
+  shares: number
+  status: CheckStatus
+}
+
+export interface UnvestedGrantOut {
+  grant_id: number
+  label: string
+  unvested_shares: number
+}
+
+/** The statement's "total unvested" vs the dashboard's count on the same day (spec §4.3). */
+export interface UnvestedCheckOut {
+  as_of: string
+  /** unvested_rsus × split_factor — today's units. */
+  stated_shares: number
+  dashboard_shares: number
+  /** dashboard − stated. */
+  difference: number
+  /** 'incomplete' while any grant is left out of the sum: those are listed in `undated_grants`. */
+  status: UnvestedCheckStatus
+  by_grant: UnvestedGrantOut[]
+  /** The grants left out: an undated one whose first vest is after the as-of day, named by its
+   *  label (the fix is its grant date), or a hand-edited row the vest engine refuses, named
+   *  "<label> (cannot be scheduled)" (the fix is its vesting). */
+  undated_grants: string[]
+}
 
 export interface CompEventOut {
   id: number
+  /** The review's name (unique) — "FY31 Focal". */
+  label: string
+  cycle: ReviewCycle
+  level: string | null
+  /** The calendar year the review took effect in — no longer unique: an accelerated focal can
+   *  share its year with that year's standard one. */
   focal_year: number
+  base_effective_date: string | null
+  /** The equity effective date. */
+  grant_date: string | null
   current_base: string
   new_base: string | null
+  /** Statement units (pre-split when split_factor > 1). */
   unvested_rsus: string | null
-  unvested_price: string | null
+  unvested_value: string | null
+  unvested_as_of: string | null
+  /** The focal grant's RSUs, statement units (specials excluded). */
   refresh_rsus: string | null
+  /** The statement's conversion price, statement units. */
   grant_price: string | null
+  /** 1 statement share = N shares today. */
+  split_factor: number
+  stated_annual_pay: string | null
   notes: string | null
-  // --- computed (comp_calc.metrics): 2dp money, 6dp percentages, null wherever an input
-  // is missing — and equity_delta_pct is also null on a zero denominator (rsus 0 is a
-  // legal write) or a ratio past 1e12.
+  // --- computed (comp_calc.metrics): 2dp money, 6dp percentages, null wherever an input is
+  // missing — and equity_delta_pct is also null on a zero denominator (nothing was unvested
+  // before the review) or a ratio past 1e12.
   base_delta: string | null
   base_delta_pct: string | null
+  /** = unvested_value, as stated (it already includes this review's grants). */
   unvested_equity: string | null
+  /** The equity already on the table before this review: unvested_value − equity_delta, floored at 0. */
+  unvested_before: string | null
+  /** This review's new equity: its linked grants' values, specials included. */
   equity_delta: string | null
   equity_delta_pct: string | null
-  // Total comp proxy = base + unvested equity (+ the refresh grant, after). The "after"
-  // base is (new_base ?? current_base) — chart math deriving equity as tc_after - base
-  // must use that same selection or a raise silently folds into the equity stack.
-  // Never null: current_base is NOT NULL and every missing side contributes 0.
+  /** (new_base ?? current_base) + the focal grants' value — specials are excluded, as the
+   *  statement's own "Annual pay" excludes them. */
+  annual_pay: string
+  /** Against stated_annual_pay, within a dollar; null when the statement's figure is not entered. */
+  annual_pay_status: CheckStatus | null
+  // Total comp proxy = base + the stated unvested value. The "after" base is (new_base ??
+  // current_base) — chart math deriving equity as tc_after - base must use that same selection
+  // or a raise silently folds into the equity stack. The stated value already includes this
+  // review's grants, so nothing is added on top of it (the old double count). Never null:
+  // current_base is NOT NULL and every missing side contributes 0.
   tc_before: string
   tc_after: string
+  /** The grants linked to this review (rsu_grants.comp_event_id). */
+  grant_ids: number[]
+  rsu_checks: RsuCheckOut[]
+  unvested_check: UnvestedCheckOut | null
 }
 
 export interface CompEventCreate {
-  focal_year: number
+  /** Absent → "<focal_year> focal". */
+  label?: string | null
+  cycle?: ReviewCycle
+  level?: string | null
+  /** Absent → the year of base_effective_date; a 422 when both are missing. */
+  focal_year?: number | null
+  base_effective_date?: string | null
+  grant_date?: string | null
   current_base: string
   new_base?: string | null
   unvested_rsus?: string | null
-  unvested_price?: string | null
+  unvested_value?: string | null
+  unvested_as_of?: string | null
   refresh_rsus?: string | null
   grant_price?: string | null
+  split_factor?: number
+  stated_annual_pay?: string | null
   notes?: string | null
 }
 
-// PATCH, and the one place the house null convention splits: focal_year / current_base
-// are NOT NULL (send a value or omit — a null there is a no-op), while an explicit null
-// on any other field really CLEARS that column (a raise that never happened, a grant
-// that was withdrawn). That is the deliberate difference from EsppLotUpdate.
+/** PATCH. Explicit nulls CLEAR the nullable columns (a raise that never happened, a grant that
+ *  was withdrawn); label/cycle/focal_year/current_base/split_factor are NOT NULL, so a null there
+ *  is a no-op. That split is the deliberate difference from EsppLotUpdate. */
 export type CompEventUpdate = Partial<CompEventCreate>
 
 // --- comp: RSU grants + the vesting schedule ---
 // Grants store PARAMETERS only: vest rows are never persisted, so every read recomputes the
-// schedule (a cliff, then 6.25% quarterly steps) and the vested split moves on its own
-// between reads. Prices and percentages are 4dp Decimal strings — grant_price Numeric(14,4),
-// cliff_pct Numeric(7,4) in (0, 1] — while `shares` here is a whole-share INT, not a string,
+// schedule (a cliff, then step_pct per quarter) and the vested split moves on its own between
+// reads. The grant carries its own schedule — its KIND is descriptive and implies none of it.
+// Prices and percentages are 4dp Decimal strings — grant_price Numeric(14,4), cliff_pct and
+// step_pct Numeric(7,4) in (0, 1] — while `shares` here is a whole-share INT, not a string,
 // because the column is one (the seed candidates below are the exception).
 
 export interface RsuGrantOut {
   id: number
   // Router-validated membership, exactly as AccountGroup/HoldingType narrow their own plain
   // String columns; anything else is a 422 on the way in.
-  kind: 'new_hire' | 'refresh'
+  kind: GrantKind
   label: string // unique, <= 60 chars after trim — a duplicate is a 409
   focal_year: number | null
   shares: number
   grant_price: string
   first_vest_date: string
   cliff_pct: string
-  // Shares-per-vest rounding (spec §8.2): each vest floors the cumulative entitlement to a
-  // multiple of this, the final vest trues up. 1 = single shares (the refreshes); the real
-  // offer grant vests in tens — both broker-verified.
+  step_pct: string
+  // Shares-per-vest rounding: each vest floors the cumulative entitlement to a multiple of this,
+  // and the final vest trues up. A grant made before a stock split vests in whole PRE-split
+  // shares, so its quantum is the split factor (2026-12-06 spec §1); 1 = single shares.
   vest_quantum: number
   notes: string | null
+  /** The equity effective date. */
+  grant_date: string | null
+  /** The statement's target value. */
+  grant_value: string | null
+  /** The broker's award ID — unique; a duplicate is a 409. */
+  award_id: string | null
+  /** The comp review this grant came from (ON DELETE SET NULL: deleting a review keeps it). */
+  comp_event_id: number | null
   // --- computed (rsu_vesting), judged against the SERVER's day: never re-derive these on
   // the client, and never carry them across an edit — re-read the row instead.
+  /** The grant's TERM in grid dates — a zero-share quarter still counts here. */
   vest_count: number
   vested_shares: number
   unvested_shares: number
+  /** grant_date is still ahead: committed by the statement, not yet at the broker. */
+  pending: boolean
+  /** grant_value, else shares × grant_price (2dp). */
+  value_at_grant: string | null
+  /** Why the vest engine refuses this stored grant, in the server's words — always present,
+   *  empty for every grant it can schedule. A refused grant still lists, with zero computed
+   *  shares; these sentences are the reason. */
+  warnings: string[]
 }
 
 // POST, and PATCH takes a Partial of it. The null split lands differently from CompEventCreate
-// above: only focal_year and notes are nullable columns, so only their explicit null CLEARS —
-// on every other field a null is a server-side no-op (send a value or leave it out).
+// above: focal_year, notes, grant_date, grant_value, award_id and comp_event_id are the nullable
+// columns, so only their explicit null CLEARS — on every other field a null is a server-side
+// no-op (send a value or leave it out).
 export interface RsuGrantCreate {
-  kind: 'new_hire' | 'refresh'
+  kind: GrantKind
   label: string
   focal_year?: number | null
   shares: number
   grant_price: string
   first_vest_date: string
   cliff_pct: string
-  // Optional so pre-§8.2 callers keep working: the server defaults an omitted value to 1.
+  /** Absent → "0.0625" (quarterly 6.25%). */
+  step_pct?: string
+  // Optional so older callers keep working: the server defaults an omitted value to 1.
   vest_quantum?: number
   notes?: string | null
+  grant_date?: string | null
+  grant_value?: string | null
+  award_id?: string | null
+  comp_event_id?: number | null
 }
 
 // PATCH, and the split is RsuGrantCreate's own (NOT CompEventUpdate's): kind, label, shares,
-// grant_price, first_vest_date and cliff_pct are NOT NULL — send a value or omit, because an
-// explicit null on one of them is a server-side no-op. Only focal_year and notes are nullable
-// columns, where a null really CLEARS. The merged row is re-validated, so a PATCH gets a
-// POST's rules and a delta body must still satisfy them.
+// grant_price, first_vest_date, cliff_pct, step_pct and vest_quantum are NOT NULL — send a value
+// or omit, because an explicit null on one of them is a server-side no-op. The merged row is
+// re-validated, so a PATCH gets a POST's rules and a delta body must still satisfy them.
 export type RsuGrantUpdate = Partial<RsuGrantCreate>
 
-// One tranche of one grant. A past vest is priced at the stored close ON OR BEFORE its date
-// (what the stock was worth THEN); a future one is left unpriced here and valued at the
-// latest quote by the tiles only. Both money fields are null when no such bar exists, and a
-// zero-share tranche is a real event that stays in the list.
+// One tranche of one grant. A past vest is priced at the last stored close BEFORE its date — the
+// prior trading day's close, the employer's taxable value (2026-12-06 spec §2.5); a future one is
+// left unpriced here and valued at the latest quote by the tiles only. Both money fields are null
+// when no such bar exists. A zero-share quarter (a small grant rounding to its quantum) is not a
+// vest and is not in the list.
 export interface VestOut {
   vest_date: string
   grant_id: number
@@ -1922,7 +2030,11 @@ export interface VestOut {
   shares: number
   fmv: string | null
   value: string | null // fmv x shares, 2dp
+  /** The day of the close `fmv` is — so the UI can say "Dec 8 close". Null when unpriced or future. */
+  fmv_date: string | null
   is_past: boolean
+  /** The grid day a vest-date exception moved this vest from; null when it is on the grid. */
+  moved_from: string | null
 }
 
 // One vest DATE across every grant — the table's summary row (2026-08-21 revision). Every
@@ -1940,18 +2052,27 @@ export interface VestDayOut {
   fmv: string | null
   value: string | null
   value_is_estimate: boolean
+  /** The grid day a vest-date exception moved this day from (spec §2.4). */
+  moved_from: string | null
 }
 
-// A prefill for a focal year that has refresh RSUs on its comp event but no grant yet — the
-// chips above the grants form, never a row the server wrote. `shares` is comp_events.refresh_rsus
-// verbatim at its 4dp scale (a string, unlike the whole-share ints above); the grant writer is
-// what enforces whole shares, so the chip's prefill has to land an integer in the box.
+// A prefill for a comp review whose statement lists focal RSUs and a conversion price but has no
+// linked grant yet — the chips above the grants form, never a row the server wrote. `shares` is
+// refresh_rsus × split_factor at 4dp (a string, unlike the whole-share ints above); the grant
+// writer is what enforces whole shares, so the chip's prefill has to land an integer in the box.
 export interface SeedCandidateOut {
+  comp_event_id: number
+  review_label: string
   focal_year: number
+  label: string
+  kind: GrantKind
   shares: string
+  /** The conversion price ÷ split_factor (4dp) — today's units. */
   grant_price: string
-  suggested_first_vest_date: string
-  suggested_label: string
+  /** The split factor: a pre-split grant vests in whole pre-split shares. */
+  vest_quantum: number
+  grant_date: string | null
+  first_vest_date: string
 }
 
 // GET /comp/vesting-schedule — the whole Comp card set in one read-only payload, computed
@@ -1977,10 +2098,141 @@ export interface VestingScheduleOut {
     vested_this_year_income: string | null
   }
   seed_candidates: SeedCandidateOut[]
-  // Informational only: focal history and a grant disagreeing is a hint, never an error —
-  // the grant is the vesting truth. Kept apart from `warnings` so the UI can tone them apart.
+  // Informational only: a review's focal grants disagreeing with its statement is a hint, never
+  // an error — the grant is the vesting truth. Kept apart from `warnings` so the UI can tone
+  // them apart.
   drift_warnings: string[]
   warnings: string[]
+}
+
+// --- comp: vest-date exceptions (2026-12-06 spec §2.4) ---
+// "The company vested on actual_date instead of the grid's scheduled_date": one row moves EVERY
+// grant's tranche on that day, because a company vest day is shared by all grants.
+
+export interface VestDateExceptionOut {
+  id: number
+  scheduled_date: string
+  actual_date: string
+  note: string | null
+}
+
+export interface VestDateExceptionCreate {
+  scheduled_date: string
+  actual_date: string
+  note?: string | null
+}
+
+// PATCH: the two dates are NOT NULL (a null is a no-op); `note: null` clears.
+export type VestDateExceptionUpdate = Partial<VestDateExceptionCreate>
+
+// --- comp: recording a statement in one step (2026-12-06 spec §5) ---
+
+export interface ReviewGrantIn {
+  label: string
+  kind: GrantKind
+  /** Statement units. */
+  shares: number
+  grant_value?: string | null
+  /** Null → the server suggests one. */
+  first_vest_date?: string | null
+  cliff_pct: string
+  step_pct: string
+  award_id?: string | null
+  notes?: string | null
+}
+
+/** POST /comp/reviews and its /preview: the review's columns plus its grants (0–10). */
+export interface ReviewIn extends CompEventCreate {
+  grants: ReviewGrantIn[]
+}
+
+export interface VestPreviewOut {
+  vest_date: string
+  shares: number
+}
+
+export interface ReviewGrantPreviewOut {
+  label: string
+  kind: GrantKind
+  /** Today's units — what Save will store. */
+  shares: number
+  grant_price: string
+  vest_quantum: number
+  first_vest_date: string
+  /** Always the suggestion, even when a date was given — the form's "(suggested)" prefill. */
+  suggested_first_vest_date: string
+  /** Today's units; null without a stated value. */
+  expected_shares: number | null
+  shares_status: CheckStatus | null
+  vest_count: number
+  vests: VestPreviewOut[]
+}
+
+/** CompEventOut's computed half, as if the review were saved. */
+export interface ReviewMetricsOut {
+  base_delta: string | null
+  base_delta_pct: string | null
+  unvested_equity: string | null
+  unvested_before: string | null
+  equity_delta: string | null
+  equity_delta_pct: string | null
+  annual_pay: string
+  annual_pay_status: CheckStatus | null
+  tc_before: string
+  tc_after: string
+}
+
+export interface ReviewPreviewOut {
+  review: ReviewMetricsOut
+  grants: ReviewGrantPreviewOut[]
+  /** Existing grants plus these, as if saved. */
+  unvested_check: UnvestedCheckOut | null
+  /** What would block a save — a taken review name, grant name or award ID. Never a 409 here. */
+  problems: string[]
+}
+
+export interface ReviewCreatedOut {
+  event: CompEventOut
+  grants: RsuGrantOut[]
+}
+
+// --- comp: the follow-ups a saved review implies (spec §5.4) ---
+
+export interface PaycheckFollowUpOut {
+  person_id: number
+  person_name: string
+  effective_date: string
+  annual_salary: string
+  /** A profile of that person already has this date AND salary. */
+  exists: boolean
+  /** That person's profile dated `effective_date`, whatever its salary; null when there is none.
+   *  With `exists` false it is the profile to update — a POST of `body` would 409 on the date. */
+  existing_profile_id: number | null
+  /** That profile's annual salary — what an update overwrites; null exactly when
+   *  `existing_profile_id` is. */
+  existing_salary: string | null
+  /** The person's profile in force on the effective date, copied with the new date and salary —
+   *  ready for POST /paycheck/profiles as it stands. */
+  body: PaycheckProfileCreate
+}
+
+export interface EsppFollowUpOut {
+  period_id: number
+  label: string
+  start_date: string
+  end_date: string
+  /** The period's stored semi_annual_base. */
+  current_base: string
+  /** Eligible pay over the window with the raise from its effective date. */
+  suggested_base: string
+  contribution_pct: string
+}
+
+export interface ReviewFollowUpsOut {
+  paycheck: PaycheckFollowUpOut | null
+  espp_periods: EsppFollowUpOut[]
+  /** The year whose tax inputs the raise moves — they stay manual, so this is a link, not a write. */
+  tax_year: number | null
 }
 
 // --- calendar ---

@@ -92,29 +92,6 @@
   text-overflow: ellipsis;
 }
 
-/* The orphaned-operand sentences. Deliberately NOT an .error-banner: nothing failed, the
-   save is not blocked, and a legal half-filled pair must not read as broken. Same shape as
-   taxes.css's .tax-warnings, which is scoped to the taxes components and does not reach
-   here. */
-.comp-warnings {
-  display: grid;
-  gap: 0.3rem;
-  margin: 0 0 0.9rem;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--muted);
-  border-radius: 6px;
-  background: var(--surface-2);
-}
-
-.comp-warnings p {
-  margin: 0;
-  font-size: 0.78rem;
-  line-height: 1.45;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
 /* The column-set toggle sits between the form and the table (2026-09-13 polish spec §7). */
 .comp-column-set {
   display: flex;
@@ -183,3 +160,266 @@
 .comp-form-actions { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; }
 .comp-form-actions .button { white-space: nowrap; }
 .comp-form-actions .error-banner { flex-basis: 100%; margin: 0; }
+
+/* ── Comp reviews ──────────────────────────────────────────────────── */
+
+/* The card's title row and its one action — a near-twin of portfolio.css's .card-title-row,
+   which travels with the portfolio page (this file's header rule). */
+.comp-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 0.5rem;
+}
+
+.comp-card-head .eyebrow {
+  margin: 0;
+}
+
+/* Verdicts. The words carry every one ("matches", "differs by"), so a tone only echoes them —
+   nothing here is read from colour alone. */
+.comp-glyph {
+  margin-right: 0.3em;
+}
+
+.comp-glyph-ok,
+.comp-check-ok {
+  color: var(--positive);
+}
+
+.comp-glyph-warn,
+.comp-check-warn {
+  color: var(--warn);
+}
+
+.comp-check-incomplete,
+.comp-check-none {
+  color: var(--muted);
+}
+
+/* A row's expansion: its grants and the unvested breakdown, side by side where they fit. The
+   table is nowrap for its figures; the sentences here wrap. */
+.comp-review-detail td {
+  background: var(--surface-2);
+  white-space: normal;
+}
+
+.comp-review-detail-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.75rem 1.5rem;
+  max-width: 1100px;
+}
+
+/* A pre-split review's units note spans both columns, above the checks it explains. */
+.comp-review-units {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.comp-detail-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.comp-detail-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: 0.82rem;
+}
+
+.comp-detail-list li > .sub {
+  display: block;
+}
+
+.comp-detail-line {
+  margin: 0 0 0.35rem;
+  font-size: 0.82rem;
+}
+
+/* ── The comp review form ──────────────────────────────────────────── */
+
+/* Fieldsets in the statement's reading order, two columns of boxes once there is room for two
+   and one below (2026-12-06 spec §8.2). Labels are the form's small caps, like .comp-form's. */
+.comp-review-form {
+  display: grid;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.comp-review-form-title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.comp-review-form fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+@media (min-width: 900px) {
+  .comp-review-form fieldset {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.comp-review-form legend {
+  margin-bottom: 0.45rem;
+  padding: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.comp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.comp-field > label,
+.comp-review-form .comp-units legend {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.comp-field-wide {
+  grid-column: 1 / -1;
+}
+
+.comp-field-hint {
+  font-size: 0.72rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Words, not figures: the monospaced right-aligned .field-input is for the numbers. */
+.comp-review-form .comp-text,
+.comp-form .comp-text {
+  text-align: left;
+  font-family: inherit;
+}
+
+/* The share-units choice: a radio pair on one line, under its own small-caps legend. */
+.comp-review-form .comp-units {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+}
+
+.comp-units label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+/* The statement's grants: one bordered row per grant, stacked, each its own small grid — four
+   boxes a line where there is room, so a row reads like the statement's grant table. */
+.comp-review-form .comp-grants {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.comp-review-form .comp-grant-row {
+  padding: 0.65rem 0.75rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+@media (min-width: 1200px) {
+  .comp-review-form .comp-grant-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.comp-review-form .comp-grant-row legend {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.comp-grant-actions {
+  display: flex;
+  justify-content: flex-end;
+  grid-column: 1 / -1;
+}
+
+/* The live checks. "Checking…" sits above the announced region, never inside it. */
+.comp-checks-box {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+}
+
+.comp-checks-box .hint {
+  margin: 0;
+}
+
+.comp-checks {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.comp-checks .comp-detail-line {
+  margin: 0;
+}
+
+.comp-problems-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+/* The header button's note that a closed statement form still holds what was typed. */
+.comp-draft-kept {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* The next steps a saved review implies, under the table: a quiet strip, set off by a rule. */
+.comp-followups {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.comp-followups .chip-row,
+.comp-followup-done,
+.comp-followup-taxes {
+  margin: 0;
+}
+
+.comp-followup-done,
+.comp-followup-taxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  font-size: 0.85rem;
+}

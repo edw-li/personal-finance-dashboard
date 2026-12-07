@@ -150,6 +150,9 @@ export default function TaxesPage() {
   // The year the page was ARRIVED at, pinned: `loadYears` runs from a mount effect and must
   // open the year the link named, not whatever the param has since become.
   const [arrivalYear] = useState(urlYear)
+  // Whether the page still stands where it arrived — cleared by the first year the user picks
+  // (enterYear), so the missing-year notice below speaks only about the arrival.
+  const [arrivalNoted, setArrivalNoted] = useState(true)
 
   // The seeded selection replicates loadYears' pick (the URL's year, else the latest), and
   // the seeded detail reads that year's key using ITS OWN filing status from the cached row.
@@ -237,6 +240,8 @@ export default function TaxesPage() {
   const enterYear = (year: number) => {
     setBusy(true)
     setError(null)
+    // The user moved the page to a year themselves: the arrival notice has said its piece.
+    setArrivalNoted(false)
     setYearError(null)
     // A create error is about the form above, and the form's own state moved on the moment
     // the user navigated — leaving the sentence there would answer a question nobody asked.
@@ -271,6 +276,16 @@ export default function TaxesPage() {
   }
 
   const selectedYear = selection?.year ?? null
+  // A link can name a year this book has no tax year for — the comp follow-ups' "Review 2031
+  // tax inputs" before anyone made 2031. loadYears opens the latest instead and leaves the URL
+  // alone; this says so, rather than showing another year in silence, until a door of the
+  // user's own moves the page (enterYear) — or the year is made and the list carries it.
+  const missingArrival =
+    arrivalNoted && arrivalYear !== null && selectedYear !== null && years.length > 0 && !years.some((y) => y.year === arrivalYear)
+      ? arrivalYear
+      : null
+  // "Yet" only for a year after the book's newest: a past year missing is not waiting on anyone.
+  const arrivalAhead = missingArrival !== null && missingArrival > (latestOf(years)?.year ?? missingArrival)
   // The selected year's ROW, so the selector reads the same list the chips do — one source
   // for "how is this year filed". A year the list has not caught up with (the optimistic
   // chip a create just pushed) reads as 'single', which is the column's own default.
@@ -1052,6 +1067,13 @@ export default function TaxesPage() {
         {/* The selected year's own failures — a load, a status flip, a totals refresh, a
             delete — stay an assertive banner beside the year they are about, never the
             frame's "showing earlier data" line, which is the year LIST's grammar. */}
+        {missingArrival !== null && (
+          <p className="drill-hint" role="status">
+            {arrivalAhead
+              ? `${missingArrival} has no tax year yet — showing ${selectedYear}. Add it with New tax year… above.`
+              : `${missingArrival} has no tax year — showing ${selectedYear}.`}
+          </p>
+        )}
         <FeedBanner error={yearError} retry={retry} />
         <Feed
           data={detail}

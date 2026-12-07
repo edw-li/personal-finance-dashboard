@@ -136,7 +136,7 @@ export default function ActivityCard() {
     <section ref={cardRef} tabIndex={-1} className="card span-12" id="activity" role="region" aria-label="Activity">
       <h2 className="eyebrow">
         Activity
-        <InfoHint text="Every money-bearing change — month saves and deletes; account, category and budget edits; portfolio transactions, dividends and securities; credit cards and reward categories, multipliers, credits and limits; ESPP lots, offerings and periods; paycheck profiles; comp events and RSU grants; calendar events and overrides; reorders; imports, restores and snapshots — newest first. Undo replays one change in reverse while nothing later touched the same rows; imports and restores are summaries and are undone by restoring a snapshot instead." />
+        <InfoHint text="Every money-bearing change — month saves and deletes; account, category and budget edits; portfolio transactions, dividends and securities; credit cards and reward categories, multipliers, credits and limits; ESPP lots, offerings and periods; paycheck profiles; comp reviews, RSU grants and vest-date exceptions; calendar events and overrides; reorders; imports, restores and snapshots — newest first. Undo replays one change in reverse while nothing later touched the same rows; imports and restores are summaries and are undone by restoring a snapshot instead." />
       </h2>
       <FeedBanner error={error} retry={() => load()} retryLabel="Retry loading activity" />
       {entries === null && error === null && <SettingsGhost height={487} />}

@@ -48,6 +48,10 @@ function DayRows({
           >
             {formatDate(day.vest_date)}
           </button>
+          {/* A company vest-date exception moved this day (spec §2.4): it is dated by when it
+              really vested, and says which grid day it left — the one a broker statement or an
+              older schedule may still show. */}
+          {day.moved_from !== null && <span className="sub"> moved from {formatDate(day.moved_from)}</span>}
           {isNext && <span className="badge">next</span>}
         </td>
         <td className="num">{day.tranche_count}</td>
@@ -75,7 +79,13 @@ function DayRows({
           <td className="vest-tranche-label">{vest.label}</td>
           <td className="num" />
           <td className="num">{formatShares(vest.shares)}</td>
-          <td className="num">
+          {/* A past tranche's price is the PRIOR trading day's close (spec §2.5 — the employer's
+              taxable value), so its title names that day: the figure is never the vest day's
+              own. A future one is the quote, which is no one day's close. */}
+          <td
+            className="num"
+            title={vest.is_past && vest.fmv_date !== null ? `${formatDate(vest.fmv_date)} close` : undefined}
+          >
             {vest.is_past ? (
               formatCurrency(vest.fmv)
             ) : latestPrice === null ? (
@@ -144,7 +154,7 @@ export function VestingTiles({ schedule }: { schedule: VestingScheduleOut }) {
             ? undefined
             : formatCurrencyWhole(tiles.vested_this_year_income)
         }
-        hint="This year's vests, each valued at its own vest-date close — the priced subset only."
+        hint="This year's vests, each valued at the prior trading day's close — the taxable value. The priced subset only."
       />
     </div>
   )
@@ -207,8 +217,8 @@ export default function VestingSchedulePanel({
   // Rendered in BOTH branches below: a grant too broken to schedule is dropped from `grants`
   // with a warning naming it, so the zero-grant empty state is exactly where a warning is most
   // likely to be the only evidence that the grant exists at all. Drift first — it is
-  // informational (focal history disagreeing with a grant is a hint, never an error) and the
-  // two lists stay apart so they can be toned apart later.
+  // informational (a review's statement disagreeing with its grants is a hint, never an
+  // error) and the two lists stay apart so they can be toned apart later.
   const warningNotes = (
     <>
       {schedule.drift_warnings.map((warning) => (
@@ -227,7 +237,9 @@ export default function VestingSchedulePanel({
   return (
     <ChartCard
       title="Vesting schedule"
-      hint={`Every vest from your grants — quarterly on the 3rd Wednesday. Past dates at their own close, future dates at ${quoteSource} (hatched, marked est.); the dashed rule is today.`}
+      // The company's grid (spec §2.1) and the employer's taxable value (§2.5), in one sentence.
+      // The estimate's mark is named the way the footnote names it: a fade under Chart patterns.
+      hint={`Every vest from your grants — the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December. Past vests at the prior trading day's close (the taxable value), future vests at ${quoteSource} (${patterns ? 'faded' : 'hatched'}, marked est.); the dashed rule is today.`}
       ariaLabel="Stacked bar chart of vest value per vest date by grant, future dates at today’s quote"
       option={schedule.grants.length === 0 ? null : calendar}
       empty={
@@ -274,9 +286,9 @@ export default function VestingSchedulePanel({
           {schedule.grants.length > 0 && (
             <>
               <p className="drill-hint">
-                One row per vest date, every grant summed (past days at their own close, future
-                days at today&apos;s quote, marked est.). Click a date to expand its per-grant
-                tranches — opening another date folds the first.
+                One row per vest date, every grant summed (past days at the prior trading
+                day&apos;s close, future days at today&apos;s quote, marked est.). Click a date to
+                expand its per-grant tranches — opening another date folds the first.
               </p>
               <div className="vest-scroll">
                 <table className="data-table">

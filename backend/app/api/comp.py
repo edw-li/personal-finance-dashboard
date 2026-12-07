@@ -747,8 +747,9 @@ async def review_follow_ups(
     comp is household-level and the first earner is the review's subject:
       - `paycheck`: a new profile from the raise's effective date at the new base, copied from the
         profile in force that day (else the earliest), when the person has a profile at all —
-        or, when a profile is already dated that day (`existing_profile_id`), that profile to
-        update instead, since a second one on the date is the paycheck router's 409;
+        or, when a profile is already dated that day (`existing_profile_id`, with the salary
+        it holds as `existing_salary`), that profile to update instead, since a second one on
+        the date is the paycheck router's 409;
       - `espp_periods`: the periods still open once the raise lands (ending on or after both
         today and its effective date) whose eligible pay it moves by a cent or more;
       - `tax_year`: the year to revisit — tax inputs stay manual (a standing user rule), so only
@@ -788,6 +789,7 @@ async def review_follow_ups(
             annual_salary=new_base,
             exists=same_day is not None and same_day.annual_salary == new_base,
             existing_profile_id=None if same_day is None else same_day.id,
+            existing_salary=None if same_day is None else same_day.annual_salary,
             body=ProfileIn(
                 **{name: getattr(source, name) for name in PROFILE_COPY},
                 person_id=person.id,
@@ -1154,7 +1156,8 @@ async def delete_grant(
 
 EXCEPTION_WINDOW_DAYS = 45
 NOT_A_GRID_DATE = (
-    "Scheduled date must be a company vest date — the 3rd Wednesday, or the 2nd in December"
+    "Scheduled date must be a company vest date — the 3rd Wednesday of March, June or "
+    "September, or the 2nd Wednesday of December"
 )
 
 

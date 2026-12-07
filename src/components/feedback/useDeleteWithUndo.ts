@@ -3,13 +3,17 @@ import { errorDetail } from '../../api/client'
 import { undoBatch } from '../../api/lifecycle'
 import { nextFrame } from '../reorder/reorderDom'
 import { useToast } from '../ToastProvider'
-import { FOCUSABLE, focusablesIn } from './focusable'
+import { FOCUSABLE, caretLost, focusablesIn } from './focusable'
 import { flashElement, revealRow } from './reveal'
 import './feedback.css'
 
 export interface DeleteWithUndoOptions {
   /** "security VOO" → toast "Deleted security VOO" */
   name: string
+  /** What the delete left standing, said once on the Deleted toast — "its grants stay" →
+   *  "Deleted … — its grants stay". Not on the Restored toast: once the row is back there is
+   *  nothing left behind to reassure about. */
+  consequence?: string
   /** Takes data-leaving (fade/collapse) while the request runs. */
   row?: HTMLElement | null
   request: () => Promise<{ batchId: string | null }>
@@ -42,12 +46,6 @@ function focusIn(root: Element | null, asked: number): void {
   const controls = focusablesIn(root)
   const target = controls[asked] ?? controls[0]
   target?.focus()
-}
-
-/** The caret fell out of the page: onto <body>, or out with the element that held it. */
-function caretLost(): boolean {
-  const active = document.activeElement
-  return active === null || active === document.body || !active.isConnected
 }
 
 /** A reload the caller runs after a write. Its failure is the caller's to show (its load path's
@@ -142,6 +140,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
   return useCallback(
     async (options: DeleteWithUndoOptions): Promise<boolean> => {
       const { name, request } = options
+      const deleted = `Deleted ${name}${options.consequence ? ` — ${options.consequence}` : ''}`
       const row = options.row ?? null
       if (row !== null && leaving.has(row)) return false
       // Which of the row's controls asked, so the caret can land on the same one — in the row an Undo
@@ -186,7 +185,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
       // Only a caret that fell with the row moves to the neighbour: one the user put elsewhere stays.
       handBack(true)
       if (batchId === null) {
-        toast.success(`Deleted ${name}`)
+        toast.success(deleted)
         return true
       }
       const batch = batchId
@@ -210,7 +209,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
         } else if (returnFocus()) handBack(false)
         toast.success(`Restored ${name}`)
       }
-      toast.success(`Deleted ${name}`, { action: { label: 'Undo', onAction: undo } })
+      toast.success(deleted, { action: { label: 'Undo', onAction: undo } })
       return true
     },
     [toast, afterCommit],

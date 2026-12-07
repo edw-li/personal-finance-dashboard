@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deleteCustomEvent, putCalendarOverride, putCalendarOverrideLogged } from './calendar'
-import { deleteEvent, deleteRsuGrant } from './comp'
+import { createReview, createVestException, deleteEvent, deleteRsuGrant, deleteVestException } from './comp'
 import {
   deleteCardCredit,
   deleteCreditCard,
@@ -11,19 +11,19 @@ import {
   updateRewardCategory,
   updateRewardCategoryLogged,
 } from './creditCards'
-import { deleteLot, deleteOffering, deletePeriod } from './espp'
+import { deleteLot, deleteOffering, deletePeriod, updatePeriod, updatePeriodLogged } from './espp'
 import { deleteAccount, updateAccount, updateAccountLogged } from './netWorth'
-import { deleteProfile } from './paycheck'
+import { createProfile, createProfileLogged, deleteProfile, updateProfile, updateProfileLogged } from './paycheck'
 import { deleteDividend, deleteSecurity, deleteTransaction } from './portfolio'
 import { deleteCategory, deleteCategoryBudget, updateCategory, updateCategoryLogged } from './spending'
 import { putTaxInputs, putTaxInputsLogged } from './taxes'
-import type { CreditCardIn } from '../types/api'
+import type { CreditCardIn, PaycheckProfileCreate, ReviewIn, VestDateExceptionCreate } from '../types/api'
 
 // The logged clients (2026-09-25 polish spec §6.2, contract C2) through the REAL transport: only fetch
 // is stubbed (client.test.ts's posture), so each case pins the request its client builds AND the
 // change batch read back off the response — the id a wave-2 Undo toast hands to
-// POST /activity/batches/{id}/undo. The two tables ARE the contract's lists: a client that joins C2
-// joins its table.
+// POST /activity/batches/{id}/undo. The three tables ARE the contract's lists: a client that joins C2
+// joins its table — a DELETE, a logged sibling of an unlogged write, or a write logged from birth.
 
 const fetchMock = vi.fn()
 
@@ -69,6 +69,7 @@ const DELETES: [string, () => Promise<{ batchId: string | null }>, string][] = [
   ['deleteProfile', () => deleteProfile(13), '/paycheck/profiles/13'],
   ['deleteEvent', () => deleteEvent(14), '/comp/events/14'],
   ['deleteRsuGrant', () => deleteRsuGrant(15), '/comp/rsu-grants/15'],
+  ['deleteVestException', () => deleteVestException(19), '/comp/vest-date-exceptions/19'],
   ['deleteCustomEvent', () => deleteCustomEvent(16), '/calendar/events/16'],
   ['deleteAccount', () => deleteAccount(17), '/net-worth/accounts/17'],
   ['deleteCategory', () => deleteCategory(18), '/spending/categories/18'],
@@ -107,6 +108,16 @@ const CARD: CreditCardIn = {
 }
 const OVERRIDE = { done: true, hidden: false, note: null, amount: null }
 const INPUTS = { values: { qualified_dividends: '100' } }
+// Invented figures (the repository is public).
+const PROFILE: PaycheckProfileCreate = {
+  person_id: 1,
+  effective_date: '2030-03-01',
+  annual_salary: '110000.00',
+  pay_periods_per_year: 24,
+  notes: null,
+}
+const PERIOD = { semi_annual_base: '53500.00' }
+const SALARY = { annual_salary: '115000.00' }
 
 /** [name, the logged sibling, its unlogged original, verb, path, body] */
 const SIBLINGS: [string, () => Promise<unknown>, () => Promise<unknown>, string, string, unknown][] = [
@@ -158,6 +169,31 @@ const SIBLINGS: [string, () => Promise<unknown>, () => Promise<unknown>, string,
     '/taxes/years/2026/inputs',
     INPUTS,
   ],
+  // The comp review follow-up chips (2026-12-06 spec §5.4) write through these three from Comp.
+  [
+    'createProfileLogged',
+    () => createProfileLogged(PROFILE),
+    () => createProfile(PROFILE),
+    'POST',
+    '/paycheck/profiles',
+    PROFILE,
+  ],
+  [
+    'updatePeriodLogged',
+    () => updatePeriodLogged(8, PERIOD),
+    () => updatePeriod(8, PERIOD),
+    'PATCH',
+    '/espp/periods/8',
+    PERIOD,
+  ],
+  [
+    'updateProfileLogged',
+    () => updateProfileLogged(9, SALARY),
+    () => updateProfile(9, SALARY),
+    'PATCH',
+    '/paycheck/profiles/9',
+    SALARY,
+  ],
 ]
 
 describe.each(SIBLINGS)('%s', (_name, logged, original, method, path, body) => {
@@ -176,5 +212,40 @@ describe.each(SIBLINGS)('%s', (_name, logged, original, method, path, body) => {
     expect(await logged()).toEqual({ data: { echoed: true }, batchId: 'b-9' })
     answer(200, { echoed: true })
     expect(await logged()).toEqual({ data: { echoed: true }, batchId: null })
+  })
+})
+
+// Writes logged from birth (2026-12-06 spec §5.2, §2.4): no unlogged original to compare with, so
+// each pins its own request and the batch read back — the id the create's Undo toast hands on.
+const REVIEW: ReviewIn = {
+  label: 'FY31 Focal',
+  current_base: '100000',
+  base_effective_date: '2030-03-01',
+  grant_date: '2030-03-11',
+  grant_price: '250',
+  grants: [{ label: 'FY31 Focal grant', kind: 'refresh', shares: 80, cliff_pct: '0.0625', step_pct: '0.0625' }],
+}
+const EXCEPTION: VestDateExceptionCreate = {
+  scheduled_date: '2031-06-18',
+  actual_date: '2031-06-17',
+  note: null,
+}
+
+/** [name, the logged write, verb, path, body] */
+const LOGGED_WRITES: [string, () => Promise<{ data: unknown; batchId: string | null }>, string, string, unknown][] = [
+  ['createReview', () => createReview(REVIEW), 'POST', '/comp/reviews', REVIEW],
+  ['createVestException', () => createVestException(EXCEPTION), 'POST', '/comp/vest-date-exceptions', EXCEPTION],
+]
+
+describe.each(LOGGED_WRITES)('%s', (_name, run, method, path, body) => {
+  it('sends its body to its path and answers the batch the header names', async () => {
+    answer(201, { echoed: true }, 'b-11')
+    expect(await run()).toEqual({ data: { echoed: true }, batchId: 'b-11' })
+    expect(sent()).toEqual({ url: `/api/v1${path}`, method, body })
+  })
+
+  it('answers null when the write recorded nothing — no Undo to offer', async () => {
+    answer(201, { echoed: true })
+    expect(await run()).toEqual({ data: { echoed: true }, batchId: null })
   })
 })

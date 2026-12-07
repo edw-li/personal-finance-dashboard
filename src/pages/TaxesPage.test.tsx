@@ -1841,6 +1841,8 @@ describe('?year= selected tax year', () => {
     // A bare /taxes is left bare: this page writes the param from its own doors only, so it
     // never races the what-if card for the search string on arrival.
     expect(screen.getByTestId('location').textContent).toBe('/taxes')
+    // Nothing was asked for, so nothing is said about it.
+    expect(screen.queryByText(/has no tax year/)).toBeNull()
     cleanup()
 
     renderPage('/taxes?year=banana')
@@ -1849,12 +1851,29 @@ describe('?year= selected tax year', () => {
     )
     cleanup()
 
-    // A year the list does not carry: the latest, the way a bare /taxes goes.
+    // A year the list does not carry: the latest, the way a bare /taxes goes — and said, since
+    // the link asked for another. A past year is not "yet" to come.
     renderPage('/taxes?year=1999')
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '2024' }).getAttribute('aria-pressed')).toBe('true'),
     )
     expect(vi.mocked(fetchTaxInputs)).not.toHaveBeenCalledWith(1999)
+    expect(screen.getByText('1999 has no tax year — showing 2024.').getAttribute('role')).toBe('status')
+  })
+
+  it('says so when a link names a year not made yet — the comp follow-ups’ — until the user picks one', async () => {
+    renderPage('/taxes?section=inputs&year=2025')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '2024' }).getAttribute('aria-pressed')).toBe('true'),
+    )
+    expect(screen.getByText('2025 has no tax year yet — showing 2024. Add it with New tax year… above.')).toBeTruthy()
+    // Left in the URL, as every unknown year is: the page writes the param from its own doors.
+    expect(screen.getByTestId('location').textContent).toBe('/taxes?section=inputs&year=2025')
+
+    // A chip the user picks moves the page on; the notice was about the arrival only.
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2023))
+    expect(screen.queryByText(/has no tax year/)).toBeNull()
   })
 
   it('mirrors a chip pick into the URL, replace-style, beside the sibling params', async () => {

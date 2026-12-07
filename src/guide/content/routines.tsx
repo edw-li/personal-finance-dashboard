@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import type { GuideCard } from '../types'
 
 // Chapter: Routines (2026-09-14 guide spec §5.1) — routine-monthly (to: '/update', so this
-// card is the wizard's home for the completeness fence), routine-tax-season, routine-health.
+// card is the wizard's home for the completeness fence), routine-tax-season, routine-comp-review
+// (2026-12-06 comp review spec §9), routine-health.
 export const ROUTINE_CARDS: GuideCard[] = [
   {
     id: 'routine-monthly',
@@ -356,6 +357,75 @@ export const ROUTINE_CARDS: GuideCard[] = [
       'The tab inside Tax tables only says which tables you are editing — a married year left on the Single toggle in the scope row still computes as Single.',
       'With no tables for the year’s filing status every figure reads “—”, never 0, and the card offers **Open Tax tables**.',
       'Married filing separately carries a standing caveat — California is community property, and this calculator does not split community income.',
+    ],
+  },
+  {
+    id: 'routine-comp-review',
+    title: 'After a comp review',
+    purpose:
+      'When a review statement arrives: copy it in, read its checks, then the work it sets off — paycheck, ESPP, tax inputs and, once the grants reach your broker, their award IDs and vest dates.',
+    keywords: ['comp review', 'raise', 'promotion', 'focal', 'statement', 'total pay', 'special grant', 'new grant'],
+    // A numbered rail like tax season's, in the order the work comes (2026-12-06 comp review spec
+    // §9): the statement first, the broker last — its grants can take weeks to appear there.
+    numbered: true,
+    tasks: [
+      {
+        id: 'review-copy-statement',
+        title: 'Copy the statement in',
+        where: 'Comp → Manage → Comp reviews',
+        steps: [
+          'Open Comp → **Manage** and press **Record a comp review**.',
+          'Copy the statement top to bottom: **Review name**, **Type**, the base salary, then **Grant date** and **Conversion price**.',
+          'Each grant’s **RSUs**, **Target value** and **Vesting**, then the **Statement totals**.',
+        ],
+        to: '/comp?section=manage',
+        watch: ['A statement from before a stock split counts pre-split shares — pick **Pre-split** and give the **Split factor**.'],
+      },
+      {
+        id: 'review-read-checks',
+        title: 'Read the checks',
+        where: 'Comp → Manage → Comp reviews',
+        steps: [
+          'Read **Checks** — each line says in words whether the statement and your grants agree.',
+          'A difference usually means a missing pre-split **Split factor**, a wrong **Vesting** choice or a grant without a **Grant date**.',
+        ],
+        to: '/comp?section=manage',
+      },
+      {
+        id: 'review-follow-ups',
+        title: 'Save it, then the follow-ups',
+        where: 'Comp → Manage → Comp reviews',
+        steps: [
+          'Press **Save review** — the review and its grants are one save, and the toast’s **Undo** takes them all back.',
+          'Then the chips under it: **Add paycheck profile** and **Update ESPP eligible pay**.',
+        ],
+        to: '/comp?section=manage',
+        watch: [
+          'The chips appear only where there is work — a paycheck chip needs a new base, an ESPP chip an offering window still open.',
+          'A profile already dated the raise day is not added twice: its chip reads **Update paycheck profile** and moves only the salary.',
+        ],
+      },
+      {
+        id: 'review-tax-inputs',
+        title: 'Update that year’s tax inputs',
+        where: 'Taxes → Inputs',
+        steps: [
+          'Open Taxes → Inputs for the year the raise lands in — **Review <year> tax inputs** under the chips goes there.',
+          'Update the salary, the pay periods left and the checkpoint — tax inputs stay manual.',
+        ],
+        to: '/taxes?section=inputs',
+      },
+      {
+        id: 'review-broker-check',
+        title: 'Check the grants at your broker',
+        where: 'Comp → Manage → RSU grants',
+        steps: [
+          'When the grants appear at your broker, press **Edit** on each, add its **Award ID** and compare the vest dates.',
+          'If a real date differs from the dashboard’s, add it under **Vest-date exceptions**.',
+        ],
+        to: '/comp?section=manage',
+        watch: ['Broker dates more than about two years out are placeholders — often the 15th, sometimes a Saturday. They are not real dates.'],
+      },
     ],
   },
   {

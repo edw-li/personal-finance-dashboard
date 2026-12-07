@@ -1,4 +1,5 @@
-import { api, apiDeleteLogged } from './client'
+import { api, apiDeleteLogged, apiLogged } from './client'
+import type { Logged } from './client'
 import type {
   EsppLotCreate,
   EsppLotOut,
@@ -72,6 +73,12 @@ export function createPeriod(body: EsppPeriodCreate): Promise<EsppPeriodOut> {
 
 export function updatePeriod(id: number, body: EsppPeriodUpdate): Promise<EsppPeriodOut> {
   return api<EsppPeriodOut>(`/espp/periods/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+}
+
+// updatePeriod plus the change batch it recorded (contract C2): the comp review follow-up chip
+// moves a period's eligible pay from outside the ESPP page, so its toast needs the batch for an Undo.
+export function updatePeriodLogged(id: number, body: EsppPeriodUpdate): Promise<Logged<EsppPeriodOut>> {
+  return apiLogged<EsppPeriodOut>(`/espp/periods/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
 }
 
 // A period's "Reset" (the row goes back to its derived values) — logged like the other deletes.

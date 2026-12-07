@@ -249,7 +249,7 @@ export const START_CARDS: GuideCard[] = [
         id: 'setup-comp-espp',
         title: 'Add grants and ESPP offerings',
         where: 'Comp → Manage · ESPP → Lots',
-        steps: ['Comp → **Manage** for grants and focal history.', 'ESPP → **Lots** for offerings and lots.'],
+        steps: ['Comp → **Manage** for comp reviews and grants.', 'ESPP → **Lots** for offerings and lots.'],
         to: '/comp?section=manage',
       },
       {
@@ -320,9 +320,10 @@ export const START_CARDS: GuideCard[] = [
         <div className="guide-fact">
           <h4>Whenever</h4>
           <p>
-            A raise or an election change: a new{' '}
-            <Link to="/paycheck?section=profiles">paycheck profile</Link>. A grant:{' '}
-            <Link to="/comp?section=manage">Comp</Link>. An enrollment window:{' '}
+            A comp review — a raise, a promotion, new grants:{' '}
+            <Link to="/guide?section=routines#routine-comp-review">After a comp review</Link>. An election
+            change: a new <Link to="/paycheck?section=profiles">paycheck profile</Link>. A grant outside a
+            review: <Link to="/comp?section=manage">Comp</Link>. An enrollment window:{' '}
             <Link to="/espp?section=lots">ESPP</Link>. A new card:{' '}
             <Link to="/credit-cards?section=manage">Credit cards</Link>. A question about the future:{' '}
             <Link to="/guide?section=reference#ref-sandboxes">the sandboxes</Link> on{' '}

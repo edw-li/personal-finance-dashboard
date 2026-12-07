@@ -93,7 +93,10 @@ export const NAV_SECTIONS: NavSection[] = [
         to: '/comp',
         label: 'Comp',
         icon: Briefcase,
-        keywords: ['rsu', 'vest', 'vesting', 'grant', 'equity', 'tc', 'focal'],
+        // No 'statement': as an alias it would tie "state" with Taxes' 'state tax' (14 each, the
+        // most any alias hit of five letters scores), and a tie goes to sidebar order — Comp.
+        // "statement" still finds the guide's comp-review how-tos ("Copy the statement in").
+        keywords: ['rsu', 'vest', 'vesting', 'grant', 'equity', 'tc', 'focal', 'review', 'raise', 'promotion', 'special'],
       },
       {
         to: '/espp',
@@ -110,7 +113,7 @@ export const NAV_SECTIONS: NavSection[] = [
         to: '/taxes',
         label: 'Taxes',
         icon: Receipt,
-        keywords: ['what-if', 'brackets', 'withholding', 'refund', 'irs', 'filing'],
+        keywords: ['what-if', 'brackets', 'withholding', 'refund', 'irs', 'filing', 'state tax'],
       },
       {
         to: '/projection',

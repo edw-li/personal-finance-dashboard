@@ -1,4 +1,5 @@
-import { api, apiDeleteLogged, apiReadOnly } from './client'
+import { api, apiDeleteLogged, apiLogged, apiReadOnly } from './client'
+import type { Logged } from './client'
 import type {
   PaycheckBreakdownOut,
   PaycheckPreviewIn,
@@ -22,11 +23,33 @@ export function createProfile(body: PaycheckProfileCreate): Promise<PaycheckProf
   })
 }
 
+// createProfile plus the change batch it recorded (contract C2): the comp review follow-up chip
+// creates a profile from outside the Paycheck page, so its toast needs the batch for an Undo.
+export function createProfileLogged(body: PaycheckProfileCreate): Promise<Logged<PaycheckProfileOut>> {
+  return apiLogged<PaycheckProfileOut>('/paycheck/profiles', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export function updateProfile(
   id: number,
   body: PaycheckProfileUpdate,
 ): Promise<PaycheckProfileOut> {
   return api<PaycheckProfileOut>(`/paycheck/profiles/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+// updateProfile plus the change batch it recorded (contract C2): when a profile already holds a
+// review's raise day, the follow-up chip moves that profile's salary from outside the Paycheck
+// page, so its toast needs the batch for an Undo.
+export function updateProfileLogged(
+  id: number,
+  body: PaycheckProfileUpdate,
+): Promise<Logged<PaycheckProfileOut>> {
+  return apiLogged<PaycheckProfileOut>(`/paycheck/profiles/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(body),
   })
