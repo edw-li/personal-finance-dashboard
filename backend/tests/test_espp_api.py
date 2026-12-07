@@ -637,6 +637,7 @@ async def test_a_zero_contribution_pct_crosses_the_wire_in_plain_notation(auth_c
         "total_shares": "0",
         "total_contribution": "0.00",
         "total_refund": "0.00",
+        "contributions_complete": True,
     }
 
 
@@ -828,6 +829,7 @@ async def test_modeler_golden_chain_over_the_two_real_periods(auth_client, price
         "total_shares": "146",
         "total_contribution": "21731.15",
         "total_refund": "534.87",
+        "contributions_complete": True,
     }
 
 

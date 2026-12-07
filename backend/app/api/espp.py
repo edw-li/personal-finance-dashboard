@@ -63,6 +63,7 @@ from app.services.espp_calc import (
     EmployerCloses,
     LotCheck,
     OfferingInfo,
+    RecordedLot,
     ResetWatch,
     StoredPeriod,
     ceil2,
@@ -74,6 +75,7 @@ from app.services.espp_calc import (
     offering_checks,
     plan_year_rows,
     position_totals,
+    price_row_fmvs,
     purchase_dates,
     reset_watch,
     reset_watch_warning,
@@ -782,6 +784,26 @@ async def delete_offering(
 # --- modeler ---
 
 
+def _recorded(lot: EsppLot) -> RecordedLot:
+    return RecordedLot(
+        purchase_date=lot.purchase_date,
+        shares=lot.shares,
+        subscription_price=lot.subscription_price,
+        purchase_fmv=lot.purchase_fmv,
+        purchase_price=lot.purchase_price,
+    )
+
+
+def _summary(sources: set[str | None], words: dict[str, str]) -> str:
+    """One payload-level word for the rows' own sources: the shared one when every row
+    agrees and the payload vocabulary has a word for it, else "mixed"."""
+    if len(sources) == 1:
+        (source,) = sources
+        if source in words:
+            return words[source]
+    return "mixed"
+
+
 @router.get("/modeler", response_model=ModelerOut)
 async def modeler(
     subscription_price: Decimal | None = None,
@@ -791,10 +813,13 @@ async def modeler(
     db: AsyncSession = Depends(get_db),
 ) -> ModelerOut:
     """One calendar year chained against the 25k limit, rows planned by stored-wins /
-    derive-to-fill (spec 2026-08-23 §3.3, §5.2). Nothing here is stored; a derived row
-    materializes only when the user saves it. Knobs: blank subscription = per-period
-    offering resolution (quote fallback + warning); blank FMV = latest quote; blank
-    carry = 0. The old 404s are gone — derived rows always exist.
+    recorded-is-fact / derive-to-fill (spec 2026-08-23 §3.3, §5.2; 2026-12-06 §6).
+    Nothing here is stored; a derived row materializes only when the user saves it.
+
+    Knobs: blank subscription = per-purchase offering resolution (quote fallback +
+    warning); blank FMV = the latest quote. Either FMV moves only purchases that have not
+    happened — a recorded lot keeps its FMV and a past purchase takes its stored close.
+    Blank carry = 0.
     """
     stored = list(
         (
@@ -802,7 +827,7 @@ async def modeler(
         ).scalars()
     )
     offerings = await _offering_infos(db)
-    lot_dates = [lot.purchase_date for lot in await _ordered_lots(db)]
+    lots = [_recorded(lot) for lot in await _ordered_lots(db)]
     today = clock.product_today()
     discount = await read_espp_discount(db)
     target_year = year if year is not None else today.year
@@ -836,24 +861,22 @@ async def modeler(
     carry = _non_negative_money(
         carry_forward if carry_forward is not None else ZERO, "carry_forward"
     )
+    closes = await _employer_closes(db, ticker)
+    stored_periods = [
+        StoredPeriod(
+            id=row.id,
+            label=row.label,
+            period_start=row.period_start,
+            period_end=row.period_end,
+            semi_annual_base=row.semi_annual_base,
+            additional_payments=row.additional_payments,
+            contribution_pct=row.contribution_pct,
+        )
+        for row in stored
+    ]
 
     rows, warnings = plan_year_rows(
-        target_year,
-        [
-            StoredPeriod(
-                id=row.id,
-                label=row.label,
-                period_start=row.period_start,
-                period_end=row.period_end,
-                semi_annual_base=row.semi_annual_base,
-                additional_payments=row.additional_payments,
-                contribution_pct=row.contribution_pct,
-            )
-            for row in stored
-        ],
-        offerings,
-        latest_price,
-        sub_override,
+        target_year, stored_periods, offerings, latest_price, sub_override, lots=lots, today=today
     )
     unpriced = [row.label for row in rows if row.subscription_price is None]
     if unpriced:
@@ -864,12 +887,17 @@ async def modeler(
                 f"{ticker or 'the espp ticker'}; pass subscription_price"
             ),
         )
+    rows, fmv_warnings = price_row_fmvs(
+        rows, closes, fmv, "override" if fmv_override is not None else "quote"
+    )
+    warnings.extend(fmv_warnings)
 
     result = run_modeler(rows, purchase_fmv=fmv, carry_forward=carry, discount=discount)
+    warnings.extend(result.warnings)
     watch = reset_watch(
         offerings,
-        purchase_dates(lot_dates, [p.period_end for p in stored], today),
-        await _employer_closes(db, ticker),
+        purchase_dates([lot.purchase_date for lot in lots], [p.period_end for p in stored], today),
+        closes,
         latest_price,
         today,
     )
@@ -877,8 +905,13 @@ async def modeler(
     if below is not None and target_year >= below.purchase_date.year:
         warnings.append(reset_watch_warning(below, ticker))
 
-    # Year chips (spec §5.2): stored years ∪ offering-covered purchase years ∪ now/next.
-    years = {row.period_end.year for row in stored} | {today.year, today.year + 1}
+    # Year chips (spec §5.2): stored years ∪ recorded years ∪ offering-covered purchase
+    # years ∪ now/next.
+    years = (
+        {row.period_end.year for row in stored}
+        | {lot.purchase_date.year for lot in lots}
+        | {today.year, today.year + 1}
+    )
     if offerings:
         first = offerings[0].offering_start
         # An offering's first purchase is the first Feb/Aug purchase on or after its start
@@ -889,29 +922,35 @@ async def modeler(
         )
         years.update(range(first_purchase_year, today.year + 1))
 
-    sub_sources = {"offering" if row.offering_start is not None else "latest_price" for row in rows}
-    subscription_source = (
-        "override"
-        if sub_override is not None
-        else (sub_sources.pop() if len(sub_sources) == 1 else "mixed")
+    subscription_source = _summary(
+        {row.period.subscription_source for row in result.periods},
+        {"override": "override", "offering": "offering", "latest_price": "latest_price"},
     )
-    fmv_source = "override" if fmv_override is not None else "latest_price"
+    fmv_source = _summary(
+        {row.period.fmv_source for row in result.periods},
+        {"override": "override", "quote": "latest_price"},
+    )
+    if sub_override is not None and fmv_source == "override":
+        price_source = "params"
+    elif fmv_source == "mixed":
+        price_source = "mixed"
+    else:
+        price_source = "latest_price"
     # Provenance, not data: the quote is only behind these numbers when a value actually
     # fell back to it.
-    used_quote = fmv_override is None or (
-        sub_override is None and any(row.offering_start is None for row in rows)
+    used_quote = any(
+        row.period.fmv_source == "quote" or row.period.subscription_source == "latest_price"
+        for row in result.periods
     )
     return ModelerOut(
         year=target_year,
         espp_ticker=ticker,
-        price_source=(
-            "params" if sub_override is not None and fmv_override is not None else "latest_price"
-        ),
+        price_source=price_source,
         subscription_source=subscription_source,
         fmv_source=fmv_source,
         quoted_at=quoted_at if used_quote else None,
         subscription_price=sub_override,
-        purchase_fmv=result.purchase_fmv,
+        purchase_fmv=fmv,
         carry_forward=result.carry_forward,
         discount_pct=discount,
         available_years=sorted(years),
@@ -928,6 +967,12 @@ async def modeler(
                 contribution_pct=row.period.contribution_pct,
                 subscription_price=row.period.subscription_price,
                 offering_start=row.period.offering_start,
+                subscription_source=row.period.subscription_source,
+                purchase_fmv=row.purchase_fmv,
+                fmv_source=row.period.fmv_source,
+                recorded=row.period.recorded is not None,
+                contribution_known=row.period.contribution_known,
+                illustrative=row.period.illustrative,
                 eligible_earnings=row.eligible_earnings,
                 contribution=row.contribution,
                 available=row.available,
@@ -952,6 +997,7 @@ async def modeler(
             total_shares=Decimal(result.totals.total_shares),
             total_contribution=result.totals.total_contribution,
             total_refund=result.totals.total_refund,
+            contributions_complete=result.totals.contributions_complete,
         ),
         reset_watch=_reset_watch_out(watch),
     )

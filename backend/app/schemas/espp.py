@@ -240,19 +240,31 @@ class ModelerPeriodOut(BaseModel):
     # the row fell back to the latest quote or an override priced it.
     subscription_price: Decimal
     offering_start: date | None
+    subscription_source: Literal["override", "offering", "latest_price"]
+    # The FMV THIS row was priced at (spec §6): a recorded lot's, the purchase-date close,
+    # the typed knob or the latest quote.
+    purchase_fmv: Decimal
+    fmv_source: Literal["lot", "close", "override", "quote"]
+    # A recorded purchase is a fact: the lot's shares, prices and 25k value. Its cash
+    # fields come from its stored period; without one contribution_known is false and
+    # contribution, available, cost, carry_forward_out and refund are null.
+    recorded: bool
+    contribution_known: bool
+    # A derived row, seeded from the latest stored period rather than stored or recorded.
+    illustrative: bool
     # --- computed chain (espp_calc.run_modeler)
     eligible_earnings: Decimal
-    contribution: Decimal
-    available: Decimal
+    contribution: Decimal | None
+    available: Decimal | None
     purchase_price: Decimal
     shares_before_limit: Decimal
     unused_25k: Decimal  # remaining limit at the START of this period
     max_shares_25k: Decimal
     over_limit: bool
     shares: Decimal
-    cost: Decimal
-    carry_forward_out: Decimal
-    refund: Decimal
+    cost: Decimal | None
+    carry_forward_out: Decimal | None
+    refund: Decimal | None
     value_25k: Decimal
 
 
@@ -264,18 +276,24 @@ class ModelerTotalsOut(BaseModel):
     # 2026-09-07 spec §3.3: the meter's labels and tiles, so the client sums nothing. Share
     # counts are Decimals on this wire, like the periods' — the module's one numeric type.
     total_shares: Decimal
+    # The cash sums cover the rows whose contributions are known (2026-12-06 spec §6);
+    # false when a recorded purchase had no stored period behind it.
     total_contribution: Decimal
     total_refund: Decimal
+    contributions_complete: bool
 
 
 class ModelerOut(BaseModel):
     year: int
     espp_ticker: str | None
     # LEGACY, kept one deploy cycle as stale-tab armor (spec §5.2): "params" iff BOTH
-    # prices were overridden, else "latest_price". New UI reads the two sources below.
-    price_source: Literal["params", "latest_price"]
+    # prices were overridden, "mixed" when the rows' FMVs came from different places, else
+    # "latest_price". New UI reads the two sources below.
+    price_source: Literal["params", "latest_price", "mixed"]
+    # Summaries of the rows' own sources: the shared one, else "mixed" (2026-12-06 spec §6).
+    # fmv_source "mixed" also covers rows priced from lots and closes — the rows say which.
     subscription_source: Literal["override", "offering", "latest_price", "mixed"]
-    fmv_source: Literal["override", "latest_price"]
+    fmv_source: Literal["override", "latest_price", "mixed"]
     # Non-null whenever any value fell back to the stored quote.
     quoted_at: datetime | None
     # The OVERRIDE echo — null when offerings/quote drive per-period (the knob box's
@@ -286,9 +304,9 @@ class ModelerOut(BaseModel):
     # The plan discount these purchase prices were computed with (2026-09-06 spec §1.5), so
     # the page prints the figure it was priced with instead of a hardcoded 15 %.
     discount_pct: Decimal
-    # Server-owned year-chip list: stored period years ∪ offering-covered purchase years
-    # ∪ {current, current + 1}, sorted (the frontend has no other source once
-    # fetchPeriods is gone).
+    # Server-owned year-chip list: stored period years ∪ recorded purchase years ∪
+    # offering-covered purchase years ∪ {current, current + 1}, sorted (the frontend has no
+    # other source once fetchPeriods is gone).
     available_years: list[int]
     warnings: list[str]
     periods: list[ModelerPeriodOut]

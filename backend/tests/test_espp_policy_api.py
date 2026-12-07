@@ -16,6 +16,7 @@ from tests.espp_factories import pin_today, seed_acme
 LOTS = "/api/v1/espp/lots"
 OFFERINGS = "/api/v1/espp/offerings"
 MODELER = "/api/v1/espp/modeler"
+PERIODS = "/api/v1/espp/periods"
 
 D = Decimal
 TODAY = date(2031, 12, 8)
@@ -287,3 +288,185 @@ async def test_lots_and_modeler_carry_the_reset_watch(auth_client, db, monkeypat
     below = after["below_subscription"]
     # (37.50 - 36.00) / 37.50 = 0.04
     assert (below["subscription_price"], below["gap_pct"]) == ("37.50000", "0.040000")
+
+
+# --- the modeler: recorded purchases and per-row FMVs (spec §6) ---
+
+# Fri Feb 28, 2031 closed at 52.30 and Fri Aug 29, 2031 at 38.00.
+LOT_CLOSES = {"2031-02-28": "52.3000", "2031-08-29": "38.0000"}
+
+
+async def add_lots(auth_client, feb_shares: str = "441", aug_shares: str = "184") -> None:
+    """The two recorded purchases under the 40.00 offering, at the plan's prices:
+    ceil2(0.85 x min(40.00, 52.30)) = 34.00 and ceil2(0.85 x min(40.00, 38.00)) = 32.30."""
+    for day, shares, fmv in (
+        ("2031-02-28", feb_shares, "52.30"),
+        ("2031-08-29", aug_shares, "38.00"),
+    ):
+        resp = await auth_client.post(
+            LOTS,
+            json={
+                "purchase_date": day,
+                "shares": shares,
+                "subscription_price": "40.00",
+                "purchase_fmv": fmv,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+
+
+async def add_period(auth_client, label: str, start: str, end: str, base: str, pct: str) -> None:
+    resp = await auth_client.post(
+        PERIODS,
+        json={
+            "label": label,
+            "period_start": start,
+            "period_end": end,
+            "semi_annual_base": base,
+            "contribution_pct": pct,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def chain_row(row: dict) -> str:
+    """A modeler row's chain in one line: FMV, price, available, shares, 25k max, over the
+    limit, cost, 25k value, carry out, refund."""
+    keys = (
+        "purchase_fmv",
+        "purchase_price",
+        "available",
+        "shares",
+        "max_shares_25k",
+        "over_limit",
+        "cost",
+        "value_25k",
+        "carry_forward_out",
+        "refund",
+    )
+    return " ".join(str(row[key]) for key in keys)
+
+
+async def test_modeler_models_a_lot_only_year_from_the_recorded_purchases(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000", closes=LOT_CLOSES)
+    await add_offering(auth_client)
+    await add_lots(auth_client)
+
+    body = (await auth_client.get(MODELER)).json()  # 2031: lots, no stored periods
+    assert body["subscription_source"] == "offering"
+    assert (body["fmv_source"], body["price_source"]) == ("mixed", "mixed")  # the lots'
+    assert body["quoted_at"] is None  # the quote priced nothing
+    assert body["purchase_fmv"] == "36.0000"  # the fallback, unused by these rows
+    assert body["available_years"] == [2031, 2032]
+    assert body["warnings"] == []
+    feb, aug = body["periods"]
+    assert feb["recorded"] is True and feb["contribution_known"] is False
+    assert feb["illustrative"] is False and feb["stored"] is False and feb["id"] is None
+    assert (feb["subscription_source"], feb["fmv_source"]) == ("offering", "lot")
+    assert (feb["semi_annual_base"], feb["contribution_pct"]) == ("0.00", "0.000000000")
+    assert chain_row(feb) == "52.30000 34.00000 None 441 625 False None 17640.00 None None"
+    # floor((25000 - 17640) / 40.00) = 184: the August lot reaches the limit exactly.
+    assert chain_row(aug) == "38.00000 32.30000 None 184 184 True None 7360.00 None None"
+    assert body["totals"] == {
+        "total_25k_value": "25000.00",
+        "out_of_pocket_cost": "0.00",
+        "fmv_of_shares": "30056.30",  # 441 x 52.30 + 184 x 38.00 = 23064.30 + 6992.00
+        "remaining_25k": "0.00",
+        "total_shares": "625",
+        "total_contribution": "0.00",
+        "total_refund": "0.00",
+        "contributions_complete": False,
+    }
+
+
+async def test_modeler_chains_stored_periods_through_their_recorded_purchases(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000", closes=LOT_CLOSES)
+    await add_offering(auth_client)
+    await add_lots(auth_client)
+    # 60000.00 a half at 25% puts 15000.00 into each purchase.
+    await add_period(auth_client, "Sep 2030–Feb 2031", "2030-09-01", "2031-02-28", "60000", "0.25")
+    await add_period(auth_client, "Mar–Aug 2031", "2031-03-01", "2031-08-29", "60000", "0.25")
+
+    body = (await auth_client.get(MODELER)).json()
+    assert body["warnings"] == []
+    feb, aug = body["periods"]
+    assert (feb["stored"], feb["recorded"], feb["contribution_known"]) == (True, True, True)
+    # 441 x 34.00 = 14994.00 of 15000.00: 6.00 carries.
+    assert chain_row(feb) == "52.30000 34.00000 15000.00 441 625 False 14994.00 17640.00 6.00 0.00"
+    # The lot's 184 shares reach the limit: 184 x 32.30 = 5943.20 of 15006.00, and the
+    # other 9062.80 is refunded.
+    assert chain_row(aug) == "38.00000 32.30000 15006.00 184 184 True 5943.20 7360.00 0.00 9062.80"
+    assert body["totals"] == {
+        "total_25k_value": "25000.00",
+        "out_of_pocket_cost": "20937.20",  # 14994.00 + 5943.20
+        "fmv_of_shares": "30056.30",
+        "remaining_25k": "0.00",
+        "total_shares": "625",
+        "total_contribution": "30000.00",
+        "total_refund": "9062.80",
+        "contributions_complete": True,
+    }
+
+
+# Both 2031 purchases are behind Dec 8 and have closes: 52.30, then 36.00.
+KNOB_CLOSES = {"2031-02-28": "52.3000", "2031-08-29": "36.0000"}
+
+
+async def test_the_fmv_knob_moves_only_purchases_that_have_not_happened(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000", closes=KNOB_CLOSES)
+    await add_offering(auth_client)
+    # 50000.00 a half at 10% puts 5000.00 into each purchase.
+    await add_period(auth_client, "Sep 2030–Feb 2031", "2030-09-01", "2031-02-28", "50000", "0.10")
+    await add_period(auth_client, "Mar–Aug 2031", "2031-03-01", "2031-08-29", "50000", "0.10")
+
+    body = (await auth_client.get(MODELER, params={"purchase_fmv": "45"})).json()
+    assert body["purchase_fmv"] == "45.00000"  # the knob's echo ...
+    feb, aug = body["periods"]
+    assert [row["fmv_source"] for row in (feb, aug)] == ["close", "close"]  # ... unused here
+    # ceil2(0.85 x min(40.00, 52.30)) = 34.00: 147 shares for 4998.00; 2.00 carries.
+    assert chain_row(feb) == "52.3000 34.00 5000.00 147 625 False 4998.00 5880.00 2.00 0.00"
+    # ceil2(0.85 x min(40.00, 36.00)) = 30.60: 163 shares for 4987.80 of 5002.00.
+    assert chain_row(aug) == "36.0000 30.60 5002.00 163 478 False 4987.80 6520.00 14.20 0.00"
+    assert (body["fmv_source"], body["price_source"]) == ("mixed", "mixed")
+    assert body["quoted_at"] is None
+    assert body["totals"]["fmv_of_shares"] == "13556.10"  # 147 x 52.30 + 163 x 36.00
+
+    # 2032's purchases have not happened: the knob prices them.
+    ahead = (await auth_client.get(MODELER, params={"purchase_fmv": "45", "year": 2032})).json()
+    assert [(row["purchase_fmv"], row["fmv_source"]) for row in ahead["periods"]] == [
+        ("45.00000", "override"),
+        ("45.00000", "override"),
+    ]
+    assert ahead["fmv_source"] == "override"
+
+
+async def test_modeler_takes_a_lot_inside_a_period_stored_with_its_calendar_end(
+    auth_client, db, monkeypatch
+):
+    pin_today(monkeypatch, TODAY)
+    await seed_acme(db, quote="36.0000", closes=LOT_CLOSES)
+    await add_offering(auth_client)
+    await add_lots(auth_client)
+    # The August period is stored with its calendar end, Sun Aug 31, 2031; the lot was
+    # bought Fri Aug 29. The lot falls inside the period, so it is that period's purchase.
+    await add_period(auth_client, "Sep 2030–Feb 2031", "2030-09-01", "2031-02-28", "60000", "0.25")
+    await add_period(auth_client, "Mar–Aug 2031", "2031-03-01", "2031-08-31", "60000", "0.25")
+
+    body = (await auth_client.get(MODELER)).json()
+    assert body["warnings"] == []
+    feb, aug = body["periods"]
+    assert (aug["stored"], aug["recorded"], aug["contribution_known"]) == (True, True, True)
+    # The row echoes the STORED end: the page saves a row's dates back, and a Save must
+    # not move the period to the purchase day.
+    assert (aug["period_start"], aug["period_end"]) == ("2031-03-01", "2031-08-31")
+    assert chain_row(aug) == "38.00000 32.30000 15006.00 184 184 True 5943.20 7360.00 0.00 9062.80"
+    assert body["totals"]["contributions_complete"] is True
