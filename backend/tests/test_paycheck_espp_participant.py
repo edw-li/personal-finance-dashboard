@@ -18,14 +18,15 @@ PROFILES = "/api/v1/paycheck/profiles"
 BREAKDOWN = "/api/v1/paycheck/breakdown"
 PREVIEW = "/api/v1/paycheck/preview"
 ESPP = "limit_espp_423"
-TODAY = date(2026, 9, 23)
+TODAY = date(2025, 8, 30)  # a Saturday, the day after the Fri Aug 29 purchase
 D = Decimal
 
 
 @pytest.fixture(autouse=True)
 def frozen_today(monkeypatch):
     # Both stored purchases are behind this day, so both halves are "entered" whatever day
-    # the suite runs on, and the limits year is 2026.
+    # the suite runs on, and the limits year is 2025. Still August: from September 1 the strip
+    # models NEXT year's window (2026-12-06 spec §8), which these two purchases are not in.
     monkeypatch.setattr("app.services.clock.product_today", lambda: TODAY)
 
 
@@ -34,21 +35,21 @@ async def household(db):
     edward = Person(name="Edward", is_primary=True)
     grace = Person(name="Grace")
     db.add_all([edward, grace])
-    db.add(ContributionLimit(year=2026, key=ESPP, value=D("25000.00")))
+    db.add(ContributionLimit(year=2025, key=ESPP, value=D("25000.00")))
     db.add_all(
         [
             EsppPeriod(
-                label="February 2026 Purchase",
-                period_start=date(2025, 9, 1),
-                period_end=date(2026, 2, 27),
+                label="February 2025 Purchase",
+                period_start=date(2024, 9, 1),
+                period_end=date(2025, 2, 28),
                 semi_annual_base=D("81000.00"),
                 additional_payments=D("0"),
                 contribution_pct=D("0.140000000"),
             ),
             EsppPeriod(
-                label="August 2026 Purchase",
-                period_start=date(2026, 3, 1),
-                period_end=date(2026, 8, 31),
+                label="August 2025 Purchase",
+                period_start=date(2025, 3, 1),
+                period_end=date(2025, 8, 29),
                 semi_annual_base=D("94465.00"),
                 additional_payments=D("0"),
                 contribution_pct=D("0.110000000"),
@@ -62,7 +63,7 @@ async def household(db):
 async def add_profile(auth_client, person: Person, **fields) -> dict:
     body = {
         "person_id": person.id,
-        "effective_date": "2026-01-01",
+        "effective_date": "2025-01-01",
         "annual_salary": "188930",
         "pay_periods_per_year": 24,
         **fields,
@@ -92,8 +93,8 @@ async def test_the_participant_keeps_every_stored_purchase_byte_for_byte(auth_cl
     assert after == before
     row = espp_row(after["pace"])
     assert [(half["label"], half["amount"], half["source"]) for half in row["halves"]] == [
-        ("February 2026 Purchase", "11340.00", "entered"),
-        ("August 2026 Purchase", "10391.15", "entered"),
+        ("February 2025 Purchase", "11340.00", "entered"),
+        ("August 2025 Purchase", "10391.15", "entered"),
     ]
     assert row["annualized"] == "21731.15"
     assert after["espp_participant"] is True
@@ -148,7 +149,7 @@ async def test_a_future_enrollment_is_not_participation_yet(auth_client, househo
     await add_profile(auth_client, edward, espp_pct="0.11")
     await add_profile(auth_client, grace, annual_salary="24000", espp_pct="0")
     await add_profile(
-        auth_client, grace, annual_salary="24000", espp_pct="0.05", effective_date="2027-01-01"
+        auth_client, grace, annual_salary="24000", espp_pct="0.05", effective_date="2026-01-01"
     )
     body = await breakdown_for(auth_client, grace)
     assert espp_row(body["pace"]) is None
@@ -164,7 +165,7 @@ async def test_only_a_future_enrollment_leaves_the_primary_holding_the_purchases
     await add_profile(auth_client, edward, espp_pct="0")
     await add_profile(auth_client, grace, annual_salary="24000", espp_pct="0")
     await add_profile(
-        auth_client, grace, annual_salary="24000", espp_pct="0.05", effective_date="2027-01-01"
+        auth_client, grace, annual_salary="24000", espp_pct="0.05", effective_date="2026-01-01"
     )
     # Nobody is enrolled TODAY, so the fallback holds: the primary keeps the purchases.
     mine = await breakdown_for(auth_client, edward)

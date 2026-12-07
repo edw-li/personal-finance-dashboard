@@ -37,7 +37,7 @@ from app.api.app_settings import read_espp_discount
 from app.api.deps import get_current_user
 from app.database import get_db
 from app.limit_keys import LIMIT_401K_ELECTIVE, LIMIT_ESPP_423
-from app.models import ContributionLimit, EsppPeriod, PaycheckProfile, Person
+from app.models import ContributionLimit, EsppOffering, EsppPeriod, PaycheckProfile, Person
 from app.schemas.paycheck import (
     BreakdownOut,
     ChangedField,
@@ -55,8 +55,8 @@ from app.schemas.paycheck import (
 from app.services import clock
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
-from app.services.espp_calc import StoredPeriod, plan_year_rows
-from app.services.espp_pace import espp_pace_item
+from app.services.espp_calc import OfferingInfo, StoredPeriod, plan_year_rows
+from app.services.espp_pace import covering_subscription_price, espp_pace_item, purchase_year
 from app.services.limit_check import PaceItem, employer_match, paycheck_pace
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
@@ -790,6 +790,10 @@ class PaceInputs:
     # The participants' names, primary first: the Try-changes reason line says whose plan
     # the ESPP presets model, so the client never re-derives the rule.
     espp_participants: list[str]
+    # What prices the ESPP row's practical cap at today's price (2026-12-06 spec §8): every
+    # offering (plan-wide, no owner) and the employer's latest quote, None unless positive.
+    offerings: list[OfferingInfo]
+    quote: Decimal | None
 
 
 async def _espp_participants(db: AsyncSession, today: date) -> list[Person]:
@@ -821,8 +825,8 @@ async def _espp_participants(db: AsyncSession, today: date) -> list[Person]:
 
 async def _pace_inputs(db: AsyncSession, person_id: int, today: date) -> PaceInputs:
     """Everything the pace strip reads from the database, ONCE: the person's profile
-    timeline, the stored ESPP periods (a participant's only — spec §B1) and the plan
-    discount.
+    timeline, the stored ESPP periods (a participant's only — spec §B1), the plan discount,
+    the ESPP offerings and the employer's latest quote.
 
     A preview builds two strips from one request, and they read exactly the same rows — so
     the reads live here and `_pace_rows` below is pure. SELECTs only, on both doors
@@ -863,12 +867,26 @@ async def _pace_inputs(db: AsyncSession, person_id: int, today: date) -> PaceInp
         )
         for row in stored
     ]
+    # Imported here, not at the top: api/espp.py may come to read this module's participant
+    # rule (2026-12-06 spec §7's profile_pct), and two routers importing each other at load
+    # time is a cycle (portfolio.employer_exposure's precedent).
+    from app.api.espp import _espp_quote
+
+    _ticker, quote, _quoted_at = await _espp_quote(db)
+    offerings = [
+        OfferingInfo(offering_start=row.offering_start, subscription_price=row.subscription_price)
+        for row in (
+            await db.execute(select(EsppOffering).order_by(EsppOffering.offering_start))
+        ).scalars()
+    ]
     return PaceInputs(
         profiles=profiles,
         periods=periods,
         discount=await read_espp_discount(db),
         espp_participant=participant,
         espp_participants=[person.name for person in participants],
+        offerings=offerings,
+        quote=quote if quote is not None and quote > 0 else None,
     )
 
 
@@ -887,6 +905,11 @@ def _pace_rows(
     exactly as the calendar generator plans them — `plan_year_rows(Y, stored, [], None,
     None)`, pricing inputs deliberately empty — so the strip and the calendar can never
     disagree about which halves exist. Pure: every read happened in `_pace_inputs`.
+
+    The ESPP window is the purchase year today's paychecks fund — next year's from September 1
+    (2026-12-06 spec §8) — while its limit stays the entered cap for today's calendar year,
+    the one `limits` was read for: the §423 figure is statutory, and next year's row is rarely
+    entered by September.
     """
     # The window is the CALENDAR YEAR of the limits these rows are measured against — the
     # ESPP row is the one with a window of its own (§1.2). A person with no stored profile
@@ -902,7 +925,7 @@ def _pace_rows(
     # never a sandbox knob and never a profile that only takes effect today (spec §2.5).
     paid_by = in_force(profiles, today - timedelta(days=1)) if profiles else None
     items = paycheck_pace(profile, limits, profile.hsa_coverage, walked, paid_by)
-    rows, _warnings = plan_year_rows(today.year, inputs.periods, [], None, None)
+    rows, _warnings = plan_year_rows(purchase_year(today), inputs.periods, [], None, None)
     espp = espp_pace_item(
         rows=rows,
         profiles=profiles,
@@ -910,6 +933,8 @@ def _pace_rows(
         limit=limits.get(LIMIT_ESPP_423),
         discount=inputs.discount,
         today=today,
+        subscription_price=covering_subscription_price(inputs.offerings, rows, today),
+        quote=inputs.quote,
     )
     # limit_check already emits ESPP last, so appending keeps the display order intact.
     kept = [item for item in items if item.key != LIMIT_ESPP_423]
