@@ -12,6 +12,7 @@ import type {
 } from '../types/api'
 import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { DECALS_KEY } from '../components/useChartDecals'
+import { hintLabel } from '../components/InfoHint'
 import { TC_CHART_LABEL } from '../components/comp/compChartOptions'
 import CompPage from './CompPage'
 import { compReview } from '../testing/compFixtures'
@@ -283,6 +284,12 @@ const SCHEDULE: VestingScheduleOut = {
   drift_warnings: ['FY31 Focal: its focal grants hold 320 shares; the statement lists 400.'],
   warnings: ['no stored close before 2029-06-20 — that vest is unpriced.'],
 }
+
+// The vesting card's hint and the Vested-this-year tile's, as the tests read them back.
+const SCHEDULE_HINT =
+  "Every vest from your grants — quarterly on the 3rd Wednesday (2nd in December). Past vests at the prior trading day's close (the taxable value), future vests at the latest ACME quote (hatched, marked est.); the dashed rule is today."
+const VESTED_THIS_YEAR_HINT =
+  "This year's vests, each valued at the prior trading day's close — the taxable value. The priced subset only."
 
 // --- helpers --------------------------------------------------------------------------
 
@@ -584,6 +591,55 @@ describe('CompPage — vesting schedule', () => {
     // Five tranches, four distinct days: the last two share one bar.
     expect(dates).toContain('Sep 18, 2030')
     expect(dates.split(/,(?=[A-Z])/)).toHaveLength(4)
+  })
+
+  it('says when the company vests and what a past vest is valued at', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
+    await screen.findByText('Vesting schedule')
+
+    // December's vest day is the 2nd Wednesday, and a vest's taxable value is the PRIOR trading
+    // day's close (2026-12-06 spec §2.1, §2.5) — said on the card, the table and the tile alike.
+    fireEvent.click(screen.getByRole('button', { name: hintLabel(SCHEDULE_HINT) }))
+    expect(screen.getByRole('tooltip').textContent).toBe(SCHEDULE_HINT)
+    expect(screen.getByText(/past days at the prior trading day's close/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: hintLabel(VESTED_THIS_YEAR_HINT) }))
+    expect(screen.getAllByRole('tooltip').map((tip) => tip.textContent)).toContain(VESTED_THIS_YEAR_HINT)
+  })
+
+  it('marks a day a vest-date exception moved, with the grid day it left', async () => {
+    // The company moved its 2030-03-20 vest day to the 19th: the server dates the day by when it
+    // really vested, and says where it came from.
+    const moved = (vest_date: string) =>
+      vest_date === '2030-03-20' ? { vest_date: '2030-03-19', moved_from: '2030-03-20' } : {}
+    vi.mocked(fetchVestingSchedule).mockResolvedValue({
+      ...SCHEDULE,
+      vests: VESTS.map((vest) => ({ ...vest, ...moved(vest.vest_date) })),
+      vest_days: VEST_DAYS.map((day) => ({ ...day, ...moved(day.vest_date) })),
+    })
+    render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
+    await screen.findByText('Vesting schedule')
+
+    const row = screen.getByRole('button', { name: 'Toggle the Mar 19, 2030 tranches' }).closest('tr')!
+    expect(within(row).getByText('moved from Mar 20, 2030')).toBeTruthy()
+    // Only the day that moved says so.
+    expect(screen.getAllByText(/^moved from/)).toHaveLength(1)
+  })
+
+  it('names the close a past tranche was valued at', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
+    await screen.findByText('Vesting schedule')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Mar 21, 2029 tranches' }))
+    const price = document.querySelector('tr.vest-tranche td:nth-child(4)') as HTMLElement
+    expect(price.textContent).toBe('$48.00')
+    // The prior trading day's close — the date the value is, so "48.00" is never read as the
+    // vest day's own price.
+    expect(price.getAttribute('title')).toBe('Mar 20, 2029 close')
+
+    // A future tranche is valued at the quote, which is no one day's close.
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Sep 18, 2030 tranches' }))
+    const future = document.querySelector('tr.vest-tranche td:nth-child(4)') as HTMLElement
+    expect(future.hasAttribute('title')).toBe(false)
   })
 
   it('groups the table one row per date, badges the next day, and scrolls', async () => {

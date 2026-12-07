@@ -14,55 +14,63 @@ import {
 
 // --- the golden schedule ----------------------------------------------------------------
 // Wire shape of GET /comp/vesting-schedule's `grants` / `vests` halves. Two grants, four
-// tranches: two already vested and priced at their own stored closes, two still ahead and
-// valued only by the latest quote. The prices are the ones the rest of the comp fixtures
-// carry (112.0750 / 129.5651 / 183.2508), so the two files describe one company.
+// tranches: two already vested and priced at the stored closes before their days, two still
+// ahead and valued only by the latest quote. Every figure is invented (the repository is
+// public); the labels and dates are the ones the comp page's own fixtures carry.
 
 function grant(over: Partial<RsuGrantOut> & Pick<RsuGrantOut, 'id' | 'label'>): RsuGrantOut {
   return {
     kind: 'refresh',
     focal_year: null,
     shares: 100,
-    grant_price: '129.5651',
-    first_vest_date: '2024-11-20',
+    grant_price: '62.5000',
+    first_vest_date: '2029-03-21',
     cliff_pct: '0.0625',
+    step_pct: '0.0625',
     vest_quantum: 1,
     notes: null,
+    grant_date: null,
+    grant_value: null,
+    award_id: null,
+    comp_event_id: null,
     vest_count: 16,
     vested_shares: 0,
     unvested_shares: 100,
+    pending: false,
+    value_at_grant: '6250.00',
     ...over,
   }
 }
 
 function vest(over: Partial<VestOut> & Pick<VestOut, 'vest_date' | 'grant_id' | 'label'>): VestOut {
-  return { shares: 0, fmv: null, value: null, is_past: false, ...over }
+  return { shares: 0, fmv: null, value: null, fmv_date: null, is_past: false, moved_from: null, ...over }
 }
 
-const NEW_HIRE = grant({ id: 1, label: 'FY24 new hire', kind: 'new_hire', cliff_pct: '0.25' })
-const REFRESH = grant({ id: 2, label: 'FY26 refresh', focal_year: 2026 })
+const NEW_HIRE = grant({ id: 1, label: 'FY29 new hire', kind: 'new_hire', cliff_pct: '0.25' })
+const REFRESH = grant({ id: 2, label: 'FY31 Focal grant', focal_year: 2030 })
 
 // Two past tranches of the new-hire grant, then a day both grants vest on.
-const PAST_2024 = vest({
-  vest_date: '2024-11-20', grant_id: 1, label: 'FY24 new hire',
-  shares: 100, fmv: '112.0750', value: '11207.50', is_past: true,
+const PAST_MARCH = vest({
+  vest_date: '2029-03-21', grant_id: 1, label: 'FY29 new hire',
+  shares: 100, fmv: '48.0000', value: '4800.00', fmv_date: '2029-03-20', is_past: true,
 })
-const PAST_2025 = vest({
-  vest_date: '2025-02-19', grant_id: 1, label: 'FY24 new hire',
-  shares: 25, fmv: '129.5651', value: '3239.13', is_past: true,
+// 25 x 52.1234 = 1303.085, which the server's Decimal rounds half up to 1303.09.
+const PAST_JUNE = vest({
+  vest_date: '2029-06-20', grant_id: 1, label: 'FY29 new hire',
+  shares: 25, fmv: '52.1234', value: '1303.09', fmv_date: '2029-06-19', is_past: true,
 })
 const FUTURE_NEW_HIRE = vest({
-  vest_date: '2026-11-18', grant_id: 1, label: 'FY24 new hire', shares: 25,
+  vest_date: '2030-09-18', grant_id: 1, label: 'FY29 new hire', shares: 25,
 })
 const FUTURE_REFRESH = vest({
-  vest_date: '2026-11-18', grant_id: 2, label: 'FY26 refresh', shares: 38,
+  vest_date: '2030-09-18', grant_id: 2, label: 'FY31 Focal grant', shares: 38,
 })
 
-const GOLDEN_VESTS = [PAST_2024, PAST_2025, FUTURE_NEW_HIRE, FUTURE_REFRESH]
+const GOLDEN_VESTS = [PAST_MARCH, PAST_JUNE, FUTURE_NEW_HIRE, FUTURE_REFRESH]
 const GOLDEN_GRANTS = [NEW_HIRE, REFRESH]
-const QUOTE = '183.2508'
-// Nov 18, 2026 is the one date in the golden schedule still ahead of this day.
-const TODAY = '2026-09-03'
+const QUOTE = '57.2208'
+// Sep 18, 2030 is the one date in the golden schedule still ahead of this day.
+const TODAY = '2030-08-21'
 
 // --- option readers ---------------------------------------------------------------------
 // EChartsOption is a wide union; these narrow it once so the assertions stay about the
@@ -109,7 +117,7 @@ describe('vestingChartOption', () => {
     const series = seriesOf(option)
 
     expect(series).toHaveLength(2)
-    expect(series.map((s) => s.name)).toEqual(['FY24 new hire', 'FY26 refresh'])
+    expect(series.map((s) => s.name)).toEqual(['FY29 new hire', 'FY31 Focal grant'])
     // "Index IS the slot" (theme.ts): the fixed order is the CVD-safety mechanism, so the
     // first grant takes the first validated hue and no hue is invented here.
     expect(series.map((s) => s.color)).toEqual([PALETTE[0], PALETTE[1]])
@@ -130,34 +138,34 @@ describe('vestingChartOption', () => {
     const option = vestingChartOption(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE, { todayIso: TODAY })
     // Three columns for four tranches: the last two share a day, and a shared day is one
     // bar with two segments — that IS the question the chart answers.
-    expect(categoriesOf(option)).toEqual(['Nov 20, 2024', 'Feb 19, 2025', 'Nov 18, 2026'])
+    expect(categoriesOf(option)).toEqual(['Mar 21, 2029', 'Jun 20, 2029', 'Sep 18, 2030'])
     const [newHire, refresh] = seriesOf(option)
     // A grant with nothing on a column contributes a real 0, so the stack stays aligned.
-    expect(refresh.data).toEqual([0, 0, expect.objectContaining({ value: 6963.53 })])
+    expect(refresh.data).toEqual([0, 0, expect.objectContaining({ value: 2174.39 })])
     expect(newHire.data?.length).toBe(3)
   })
 
   it('values a past vest at its stored close and a future one at the latest quote', () => {
     const [newHire] = seriesOf(vestingChartOption(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE, { todayIso: TODAY }))
     // The first two are the server's own `value` (fmv x shares at the time), verbatim.
-    // The third is 25 x 183.2508 = 4581.27 — the only figure this file computes, and it is
+    // The third is 25 x 57.2208 = 1430.52 — the only figure this file computes, and it is
     // chart geometry, not a reported number.
-    expect(newHire.data).toEqual([11207.5, 3239.13, expect.objectContaining({ value: 4581.27 })])
+    expect(newHire.data).toEqual([4800, 1303.09, expect.objectContaining({ value: 1430.52 })])
   })
 
   it('rounds a future bar back to cents rather than shipping float dust', () => {
-    // 38 x 183.2508 is 6963.530399999999 in binary; an axis label must not carry it.
+    // 38 x 57.2208 is 2174.3903999999998 in binary; an axis label must not carry it.
     const [, refresh] = seriesOf(vestingChartOption(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE, { todayIso: TODAY }))
-    expect(String((refresh.data![2] as { value: number }).value)).toBe('6963.53')
+    expect(String((refresh.data![2] as { value: number }).value)).toBe('2174.39')
   })
 
   it('omits the FUTURE columns entirely when there is no quote to value them at', () => {
     const option = vestingChartOption(GOLDEN_VESTS, GOLDEN_GRANTS, null, { todayIso: TODAY })
-    // A zero-height bar over Nov 2026 would say "this vest is worth nothing", which is a
+    // A zero-height bar over Sep 2030 would say "this vest is worth nothing", which is a
     // different claim from "we do not know what it is worth" — so the day is not drawn.
-    expect(categoriesOf(option)).toEqual(['Nov 20, 2024', 'Feb 19, 2025'])
+    expect(categoriesOf(option)).toEqual(['Mar 21, 2029', 'Jun 20, 2029'])
     const [newHire, refresh] = seriesOf(option)
-    expect(newHire.data).toEqual([11207.5, 3239.13])
+    expect(newHire.data).toEqual([4800, 1303.09])
     // The refresh grant is entirely in the future, so it keeps its legend slot and draws
     // nothing — its colour must not shift onto a grant that IS drawn.
     expect(refresh.color).toBe(PALETTE[1])
@@ -168,22 +176,22 @@ describe('vestingChartOption', () => {
     // A vest that happened on a day the price history has no bar for: it is real, its value
     // is unknown, and the payload's `warnings` is where that is said. Here it is a 0.
     const unpriced = vest({
-      vest_date: '2025-05-21', grant_id: 1, label: 'FY24 new hire', shares: 25, is_past: true,
+      vest_date: '2029-09-19', grant_id: 1, label: 'FY29 new hire', shares: 25, is_past: true,
     })
     const [newHire] = seriesOf(
-      vestingChartOption([PAST_2024, PAST_2025, unpriced], [NEW_HIRE], QUOTE, { todayIso: TODAY }),
+      vestingChartOption([PAST_MARCH, PAST_JUNE, unpriced], [NEW_HIRE], QUOTE, { todayIso: TODAY }),
     )
-    expect(newHire.data).toEqual([11207.5, 3239.13, 0])
+    expect(newHire.data).toEqual([4800, 1303.09, 0])
   })
 
   it('keeps a zero-share tranche as a real, zero-height column', () => {
     const empty = vest({
-      vest_date: '2025-05-21', grant_id: 1, label: 'FY24 new hire', shares: 0,
-      fmv: '150.0000', value: '0.00', is_past: true,
+      vest_date: '2029-09-19', grant_id: 1, label: 'FY29 new hire', shares: 0,
+      fmv: '55.0000', value: '0.00', fmv_date: '2029-09-18', is_past: true,
     })
-    const option = vestingChartOption([PAST_2024, PAST_2025, empty], [NEW_HIRE], QUOTE, { todayIso: TODAY })
-    expect(categoriesOf(option)).toEqual(['Nov 20, 2024', 'Feb 19, 2025', 'May 21, 2025'])
-    expect(seriesOf(option)[0].data).toEqual([11207.5, 3239.13, 0])
+    const option = vestingChartOption([PAST_MARCH, PAST_JUNE, empty], [NEW_HIRE], QUOTE, { todayIso: TODAY })
+    expect(categoriesOf(option)).toEqual(['Mar 21, 2029', 'Jun 20, 2029', 'Sep 19, 2029'])
+    expect(seriesOf(option)[0].data).toEqual([4800, 1303.09, 0])
   })
 
   it('returns null when every past tranche is unpriced and nothing else draws', () => {
@@ -192,21 +200,21 @@ describe('vestingChartOption', () => {
     // "no stored close" means. The caller's empty note (with the payload's warnings beside it)
     // is the honest answer instead.
     const first = vest({
-      vest_date: '2025-02-19', grant_id: 1, label: 'FY24 new hire', shares: 25, is_past: true,
+      vest_date: '2029-06-20', grant_id: 1, label: 'FY29 new hire', shares: 25, is_past: true,
     })
     const second = vest({
-      vest_date: '2025-05-21', grant_id: 1, label: 'FY24 new hire', shares: 25, is_past: true,
+      vest_date: '2029-09-19', grant_id: 1, label: 'FY29 new hire', shares: 25, is_past: true,
     })
     expect(vestingChartOption([first, second], [NEW_HIRE], QUOTE, { todayIso: TODAY })).toBeNull()
 
     // One PRICED zero among them is a figure the server actually computed, so the chart is
     // drawn — the zero-share-tranche rule above, seen from the other side.
     const priced = vest({
-      vest_date: '2025-08-20', grant_id: 1, label: 'FY24 new hire', shares: 0,
-      fmv: '150.0000', value: '0.00', is_past: true,
+      vest_date: '2029-12-12', grant_id: 1, label: 'FY29 new hire', shares: 0,
+      fmv: '55.0000', value: '0.00', fmv_date: '2029-12-11', is_past: true,
     })
     const option = vestingChartOption([first, second, priced], [NEW_HIRE], QUOTE, { todayIso: TODAY })
-    expect(categoriesOf(option)).toEqual(['Feb 19, 2025', 'May 21, 2025', 'Aug 20, 2025'])
+    expect(categoriesOf(option)).toEqual(['Jun 20, 2029', 'Sep 19, 2029', 'Dec 12, 2029'])
     expect(seriesOf(option)[0].data).toEqual([0, 0, 0])
   })
 
@@ -243,7 +251,7 @@ describe('vestingChartOption', () => {
 
   it('returns null under two vests so the caller can render an empty note', () => {
     expect(vestingChartOption([], [], QUOTE, { todayIso: TODAY })).toBeNull()
-    expect(vestingChartOption([PAST_2024], [NEW_HIRE], QUOTE, { todayIso: TODAY })).toBeNull()
+    expect(vestingChartOption([PAST_MARCH], [NEW_HIRE], QUOTE, { todayIso: TODAY })).toBeNull()
   })
 
   it('returns null when the quote leaves nothing at all to draw', () => {
@@ -255,9 +263,9 @@ describe('vestingChartOption', () => {
   it('ignores a vest whose grant is not in the echo', () => {
     // The router drops an unschedulable grant from BOTH lists, so this is a torn feed only —
     // but a series-less vest must not open a column no bar can reach.
-    const orphan = vest({ vest_date: '2027-02-17', grant_id: 99, label: 'gone', shares: 10 })
+    const orphan = vest({ vest_date: '2030-12-11', grant_id: 99, label: 'gone', shares: 10 })
     const option = vestingChartOption([...GOLDEN_VESTS, orphan], GOLDEN_GRANTS, QUOTE, { todayIso: TODAY })
-    expect(categoriesOf(option)).toEqual(['Nov 20, 2024', 'Feb 19, 2025', 'Nov 18, 2026'])
+    expect(categoriesOf(option)).toEqual(['Mar 21, 2029', 'Jun 20, 2029', 'Sep 18, 2030'])
   })
 
   it('F7: grant rows by value, a Total, "(est.)" on future rows; shadow pointer', () => {
@@ -267,21 +275,21 @@ describe('vestingChartOption', () => {
     expect(option.tooltip.axisPointer).toEqual({ type: 'shadow' })
     const parsed = tooltipRows(
       option.tooltip.formatter([
-        { seriesName: 'FY24 new hire', seriesType: 'bar', axisValueLabel: 'Nov 18, 2026', value: 4581.27, color: PALETTE[0], data: { value: 4581.27, estimate: true } },
-        { seriesName: 'FY26 refresh', seriesType: 'bar', value: 6963.53, color: PALETTE[1], data: { value: 6963.53, estimate: true } },
+        { seriesName: 'FY29 new hire', seriesType: 'bar', axisValueLabel: 'Sep 18, 2030', value: 1430.52, color: PALETTE[0], data: { value: 1430.52, estimate: true } },
+        { seriesName: 'FY31 Focal grant', seriesType: 'bar', value: 2174.39, color: PALETTE[1], data: { value: 2174.39, estimate: true } },
       ]),
     )
     expect(parsed.rows.map((r) => [r.kind, r.label, r.value])).toEqual([
-      ['row', 'FY26 refresh (est.)', '$6,963.53'],
-      ['row', 'FY24 new hire (est.)', '$4,581.27'],
-      ['total', 'Total', '$11,544.80'],
+      ['row', 'FY31 Focal grant (est.)', '$2,174.39'],
+      ['row', 'FY29 new hire (est.)', '$1,430.52'],
+      ['total', 'Total', '$3,604.91'],
     ])
     const past = tooltipRows(
       option.tooltip.formatter([
-        { seriesName: 'FY24 new hire', seriesType: 'bar', axisValueLabel: 'Nov 20, 2024', value: 11207.5, data: 11207.5 },
+        { seriesName: 'FY29 new hire', seriesType: 'bar', axisValueLabel: 'Mar 21, 2029', value: 4800, data: 4800 },
       ]),
     )
-    expect(past.rows[0].label).toBe('FY24 new hire')
+    expect(past.rows[0].label).toBe('FY29 new hire')
   })
 })
 
@@ -304,20 +312,20 @@ describe('F6', () => {
     })
     expect(typeof option.series[0].data[0]).toBe('number') // past columns are plain values
     expect(option.series[0].markLine?.data).toEqual([
-      { xAxis: 'Nov 18, 2026', label: { formatter: 'Today' } },
+      { xAxis: 'Sep 18, 2030', label: { formatter: 'Today' } },
     ])
     expect(option.series[1].markLine).toBeUndefined()
     // Everything past → no rule to draw.
-    const allPast = vestingChartOption([PAST_2024, PAST_2025], [NEW_HIRE], QUOTE, { todayIso: TODAY })! as unknown as {
+    const allPast = vestingChartOption([PAST_MARCH, PAST_JUNE], [NEW_HIRE], QUOTE, { todayIso: TODAY })! as unknown as {
       series: { markLine?: unknown }[]
     }
     expect(allPast.series[0].markLine).toBeUndefined()
   })
 
   it('vestingTotals: vested at stored closes only — the unvested figure is the server’s', () => {
-    expect(vestingTotals(GOLDEN_VESTS)).toEqual({ vested: 14446.63 })
+    expect(vestingTotals(GOLDEN_VESTS)).toEqual({ vested: 6103.09 })
     // An unpriced past tranche contributes nothing rather than inventing a figure.
-    expect(vestingTotals([PAST_2024])).toEqual({ vested: 11207.5 })
+    expect(vestingTotals([PAST_MARCH])).toEqual({ vested: 4800 })
   })
 
   it('fades an estimate instead of hatching it when Chart patterns are on', () => {
@@ -340,17 +348,17 @@ describe('F6', () => {
   it('vestingCsv lists every tranche with its value and whether it is an estimate', () => {
     const csv = vestingCsv(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE)
     expect(csv.headers).toEqual(['Vest date', 'Grant', 'Shares', 'Value', 'Estimate'])
-    expect(csv.rows[0]).toEqual(['2024-11-20', 'FY24 new hire', 100, '11207.50', 'no'])
-    expect(csv.rows[3]).toEqual(['2026-11-18', 'FY26 refresh', 38, '6963.53', 'yes'])
+    expect(csv.rows[0]).toEqual(['2029-03-21', 'FY29 new hire', 100, '4800.00', 'no'])
+    expect(csv.rows[3]).toEqual(['2030-09-18', 'FY31 Focal grant', 38, '2174.39', 'yes'])
     expect(vestingCsv(GOLDEN_VESTS, GOLDEN_GRANTS, null).rows[3][3]).toBe('')
   })
 
   it('feeds the panel’s legend picks back in and staggers the stack', () => {
     const option = vestingChartOption(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE, {
       todayIso: TODAY,
-      selected: { 'FY26 refresh': false },
+      selected: { 'FY31 Focal grant': false },
     })! as unknown as { legend: { selected: unknown }; series: { animationDelay: () => number }[] }
-    expect(option.legend.selected).toEqual({ 'FY26 refresh': false })
+    expect(option.legend.selected).toEqual({ 'FY31 Focal grant': false })
     expect(option.series[1].animationDelay()).toBe(12)
   })
 })
