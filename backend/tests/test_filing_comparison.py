@@ -793,3 +793,25 @@ def test_an_unmarried_year_is_the_summarys_single_return():
     assert (only.inputs, only.earners) == (summary.inputs, summary.earners)
     # Partner's rows are not on an unmarried year's return.
     assert only.inputs["latest_w2_income"] == D("155000")
+
+
+def test_a_spouses_separate_return_names_only_the_spouses_own_gaps():
+    """Spec §11.2: the household's rows ride on the primary's return by design, so the
+    spouse's separate return is not "missing" them. It names Partner's own gaps alone, on
+    hand-built feeds and through the router's assembly, and no figure moves."""
+    partners = tax_service.MISSING_INPUTS_WARNING.format(
+        keys=(
+            "other_w2_income, trad_401k_contributions, hsa_contributions, "
+            "hsa_contributions_employer, other_pretax_deductions"
+        )
+    )
+    for scenarios in (married_scenarios(), assembled()):
+        columns = by_status(fc.compare(YEAR, scenarios, married=True))
+        for status in (MARRIED_SEPARATE, SINGLE):
+            assert partners in columns[status].warnings, status
+        # The totals every other test pins.
+        assert [column.total_tax for column in columns.values()] == [
+            D("55337.50"),
+            D("56107.50"),
+            D("55837.50"),
+        ]

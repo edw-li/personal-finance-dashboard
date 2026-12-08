@@ -46,6 +46,7 @@ from app.tax_keys import (
     PER_WORKER_JURISDICTIONS,
     SINGLE,
     STATUS_FIGURE_KEYS,
+    TAX_INPUT_DEFINITIONS,
 )
 
 ROLE_OPTION = "option"
@@ -84,6 +85,17 @@ CAPITAL_LOSS_CLAMP_NOTE = "Capital loss limited to ${limit} on {whose} separate 
 # it touches the separate columns alone: MFJ and an unmarried Single stay the Summary's.
 STATE_CREDIT_FLOOR_NOTE = (
     "State exemption credits limited to the state tax on {whose} separate return."
+)
+
+# The household's STORED keys: every input definition that is neither derived nor a
+# person's. They ride on the primary's separate return alone (spec §11.2), so their absence
+# from anyone else's return is by design rather than a gap. `_run` lays them in as zeros
+# UNDER such a return's own inputs, so the engine's missing-inputs warning names only that
+# person's gaps; no figure moves, since the engine reads an absent key as 0 anyway.
+HOUSEHOLD_KEYS: tuple[str, ...] = tuple(
+    key
+    for key, _label, _section, _order, derived in TAX_INPUT_DEFINITIONS
+    if not derived and key not in PER_PERSON_KEYS
 )
 
 CENT = Decimal("0.01")
@@ -287,7 +299,13 @@ def _whose(feed: ReturnFeed) -> str:
 
 
 def _run(
-    year: int, scenario: ScenarioFeed, feed: ReturnFeed, deduction: str, *, separate: bool
+    year: int,
+    scenario: ScenarioFeed,
+    feed: ReturnFeed,
+    deduction: str,
+    *,
+    separate: bool,
+    primary: bool,
 ) -> _Run:
     """One return through the engine, under its scenario's status and tables.
 
@@ -296,10 +314,15 @@ def _run(
     total, worked on the engine's raw figures before the cents, and the engine's negative-
     state warning goes with it, since it no longer applies. The floor sits HERE, inside the
     run, so the MFS coupling compares floored sums.
+
+    Every return but a scenario's first (`primary`) is a separate return the household's
+    rows do not ride on, so it runs with `HOUSEHOLD_KEYS` at zero beneath its own inputs:
+    the status figures merged into those still win.
     """
+    inputs = feed.inputs if primary else {**dict.fromkeys(HOUSEHOLD_KEYS, ZERO), **feed.inputs}
     breakdown = compute_breakdown(
         year,
-        feed.inputs,
+        inputs,
         scenario.tables,
         filing_status=scenario.filing_status,
         earners=feed.earners,
@@ -339,7 +362,8 @@ def _each_best(
     """Every return takes its own better deduction: a joint return chooses for itself, and
     so does each single filer of the Single reference (spec §11.2)."""
     runs = [
-        _run(year, scenario, feed, DEDUCTION_BEST, separate=separate) for feed in scenario.returns
+        _run(year, scenario, feed, DEDUCTION_BEST, separate=separate, primary=index == 0)
+        for index, feed in enumerate(scenario.returns)
     ]
     return runs, RULE_EACH_BEST, _notes_of(runs)
 
@@ -376,8 +400,14 @@ def _separately(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, lis
     priced with every state line floored at zero (`_run`).
     """
     returns, notes = _clamp_capital_loss(scenario.returns)
-    standard = [_run(year, scenario, feed, DEDUCTION_STANDARD, separate=True) for feed in returns]
-    itemized = [_run(year, scenario, feed, DEDUCTION_ITEMIZED, separate=True) for feed in returns]
+    standard = [
+        _run(year, scenario, feed, DEDUCTION_STANDARD, separate=True, primary=index == 0)
+        for index, feed in enumerate(returns)
+    ]
+    itemized = [
+        _run(year, scenario, feed, DEDUCTION_ITEMIZED, separate=True, primary=index == 0)
+        for index, feed in enumerate(returns)
+    ]
     if _total(itemized) < _total(standard):
         return itemized, RULE_BOTH_ITEMIZED, notes + _notes_of(itemized)
     return standard, RULE_BOTH_STANDARD, notes + _notes_of(standard)
