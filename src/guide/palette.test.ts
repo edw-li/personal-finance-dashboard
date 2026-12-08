@@ -48,3 +48,13 @@ describe('guideEntries', () => {
     expect(entries[1].keywords).toEqual(expect.arrayContaining(['task word', 'card word', 'how to', 'guide', 'W S.']))
   })
 })
+
+describe('the guide’s palette entries (2026-12-07 filing-status spec §14)', () => {
+  it('brings Compare filing statuses with its own aliases and its anchor', () => {
+    const entry = guideEntries().find((e) => e.id === 'guide:taxes-filing-compare')
+    expect(entry?.label).toBe('Compare filing statuses')
+    expect(entry?.sub).toBe('Guide · Taxes')
+    expect(entry?.to).toBe('/guide?section=pages#taxes-filing-compare')
+    expect(entry?.keywords).toEqual(expect.arrayContaining(['mfs', 'which status']))
+  })
+})

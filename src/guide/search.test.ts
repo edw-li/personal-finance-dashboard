@@ -26,3 +26,10 @@ describe('Guide search coverage and destinations', () => {
     expect(searchGuide('impossible-flux-capacitor', entries)).toEqual([])
   })
 })
+
+describe('the filing-status comparison by its abbreviations (2026-12-07 filing-status spec §14)', () => {
+  it('answers mfs and mfj with Compare filing statuses', () => {
+    expect(searchGuide('mfs', entries)[0].id).toBe('taxes-filing-compare')
+    expect(searchGuide('mfj', entries)[0].id).toBe('taxes-filing-compare')
+  })
+})

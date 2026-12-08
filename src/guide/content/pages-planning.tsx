@@ -375,7 +375,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         where: 'Settings → Household → Household',
         steps: [
           'Type the **Marriage date** and press **Save marriage date** — the net-worth chart marks that month.',
-          'Filing status is a separate choice, made per year on Taxes.',
+          'It also decides which filing statuses each tax year can use; the status itself is still chosen per year on Taxes.',
         ],
         to: '/settings?section=household#household',
         keywords: ['marriage', 'married', 'wedding'],
