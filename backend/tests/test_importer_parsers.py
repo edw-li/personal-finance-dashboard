@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from app.importer.parsers import SHEET_TAX_INPUT_SEQUENCE
-from app.tax_keys import TAX_INPUT_DEFINITIONS
+from app.tax_keys import STATUS_FIGURE_KEYS, TAX_INPUT_DEFINITIONS
 from tests.workbook_builder import (
     build_workbook,
     default_espp_rows,
@@ -47,14 +47,19 @@ def test_builder_produces_loadable_workbook_with_all_sheets():
 def test_sheet_tax_sequence_matches_tax_keys():
     sequence_keys = [key for _, entries in SHEET_TAX_INPUT_SEQUENCE for _, key in entries]
     definition_keys = [key for key, *_ in TAX_INPUT_DEFINITIONS]
-    # The sheet block covers exactly the 41 original definitions: the 2 state keys from
-    # Task 2 are parsed out of the STATE bracket section instead, and the 3 withholding
-    # tracker keys (2026-08-26 spec §5.6, 2026-09-09 audit item 4c) are dashboard-only —
-    # the workbook carries no column for them, so the parser must never expect them.
+    # The sheet block covers 41 rows: every input definition except the 3 withholding
+    # tracker keys (2026-08-26 spec §5.6, 2026-09-09 audit item 4c), which are dashboard-only
+    # — the workbook carries no column for them, so the parser must never expect them — plus
+    # the standard deduction. That row is a per-status figure since 2026-12-07, not an input
+    # definition (filing-status spec §6): the importer routes it, and the two state figures
+    # parsed out of the STATE bracket section, to the year's Single figures.
     non_sheet_keys = {"w2_fed_withholding", "w2_state_withholding", "w2_bonus_withholding"}
-    assert sequence_keys == [
-        key for key in definition_keys if not key.startswith("state_") and key not in non_sheet_keys
+    assert [key for key in sequence_keys if key not in STATUS_FIGURE_KEYS] == [
+        key for key in definition_keys if key not in non_sheet_keys
     ]
+    assert [key for key in sequence_keys if key in STATUS_FIGURE_KEYS] == ["standard_deduction"]
+    # ...in the row its definition sat in, right after the pre-tax vision row.
+    assert sequence_keys[sequence_keys.index("pretax_vision") + 1] == "standard_deduction"
     assert len(sequence_keys) == 41
 
 

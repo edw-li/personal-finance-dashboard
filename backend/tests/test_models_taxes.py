@@ -48,7 +48,8 @@ async def test_one_value_per_year_per_key(db):
 
 
 async def test_definitions_constant_is_complete():
-    assert len(TAX_INPUT_DEFINITIONS) == 46
+    # 46 until the three per-status figures left on 2026-12-07 (filing-status spec §6).
+    assert len(TAX_INPUT_DEFINITIONS) == 43
     keys = [d[0] for d in TAX_INPUT_DEFINITIONS]
     assert len(keys) == len(set(keys)), "duplicate keys"
 
@@ -59,7 +60,7 @@ async def test_seed_inserts_definitions(db):
     await seed_tax_definitions(db)
     await db.commit()
     count = (await db.execute(select(func.count(TaxInputDefinition.key)))).scalar_one()
-    assert count == 46
+    assert count == 43
     # payload fidelity, not just count — a transposed tuple in tax_keys.py fits the columns
     row = await db.get(TaxInputDefinition, "gross_paycheck")
     assert (row.label, row.section, row.sort_order, row.is_derived) == (
@@ -72,7 +73,7 @@ async def test_seed_inserts_definitions(db):
     await seed_tax_definitions(db)
     await db.commit()
     count = (await db.execute(select(func.count(TaxInputDefinition.key)))).scalar_one()
-    assert count == 46
+    assert count == 43
 
 
 async def test_tax_input_value_keeps_four_decimal_places(db):

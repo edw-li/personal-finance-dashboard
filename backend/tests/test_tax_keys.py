@@ -134,6 +134,14 @@ def test_the_status_figures_are_three_named_household_keys():
     assert not set(STATUS_FIGURE_KEYS) & set(DERIVED_KEYS)
 
 
+def test_the_status_figures_left_the_input_definitions():
+    """Stored per (year, filing status) since 2026-12-07 (spec §6), so they are not input
+    definitions: the seed no longer offers them and the inputs PUT refuses them. 46
+    definitions became 43."""
+    assert not set(STATUS_FIGURE_KEYS) & _DEFINED
+    assert len(TAX_INPUT_DEFINITIONS) == 43
+
+
 def test_the_data_migration_deletes_exactly_the_nine_this_file_names():
     """b8e1c5f7a204 SPELLS OUT the keys it deletes rather than importing them — a migration
     is a record of what ran against a database on a day, and it must keep meaning the same
