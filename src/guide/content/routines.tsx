@@ -280,19 +280,20 @@ export const ROUTINE_CARDS: GuideCard[] = [
         where: 'Taxes → New tax year…',
         steps: [
           '**New tax year…** → type the year → **Create year**.',
-          'The tables arrive as copies of the newest year you have, so every figure still needs this year’s published number.',
+          'The Single tables and their deductions & credits arrive as copies of the newest year you have, so every figure still needs this year’s published number.',
         ],
         to: '/taxes',
       },
       {
         id: 'season-status',
-        title: 'Set the filing status',
+        title: 'Compare filing statuses, then set the year’s status',
         where: 'Taxes → Filing status',
         steps: [
-          'In the scope row, **Filing status** names the status this year is filed as; press **Change…**, pick another and confirm with **Change to <status>**.',
+          'Open **Filing status**: it prices the year under each status it can use, once the tables and inputs below are in.',
+          'Press **Change <year> to <status>** if it recommends another — or **Change…** in the scope row picks another status, confirmed with **Change to <status>**.',
         ],
-        to: '/taxes',
-        watch: ['Every year starts Single.'],
+        to: '/taxes?section=filing',
+        watch: ['A year you create starts as Married filing jointly when the marriage date says you were married on its Dec 31, otherwise Single.'],
       },
       {
         id: 'season-tables',
@@ -301,6 +302,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         steps: [
           'Enter or refresh Federal, State, Medicare, Social Security, Disability and Capital gains for that status.',
           'Rates go in as percents, thresholds ascend from 0, and no table takes more than twelve rows.',
+          'Each status tab opens with its deductions & credits — an empty box offers last year’s figure for the same status.',
         ],
         to: '/taxes?section=tables',
       },
@@ -312,6 +314,8 @@ export const ROUTINE_CARDS: GuideCard[] = [
           'A married year: while its status tab is still empty, press **Clone from <year> single tables**.',
           'Then edit the tables badged “review thresholds”.',
           'Social Security and Disability come across verbatim — they are per worker, not per filing status.',
+          'Deductions & credits come across too, into a tab that has none: joint figures are normally twice Single’s, and separate ones equal Single’s.',
+          'Separate returns differ from Single in three thresholds, each half the joint figure: federal 37%, capital gains 20%, Medicare 0.9%.',
         ],
         to: '/taxes?section=tables',
       },
@@ -328,7 +332,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         where: 'Taxes → Inputs',
         steps: [
           'The year’s line items. A row badged “derived” computes itself.',
-          'An **Apply** chip fills a box with its suggestion — last year’s figure, or a formula’s.',
+          'An **Apply** chip fills a box with its suggestion — a formula’s, or the paycheck profile’s.',
           'Finish with **Save inputs**.',
         ],
         to: '/taxes?section=inputs',
@@ -354,7 +358,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
       },
     ],
     watch: [
-      'The tab inside Tax tables only says which tables you are editing — a married year left on the Single toggle in the scope row still computes as Single.',
+      'The tab inside Tax tables only says which tables you are editing — the year still computes under the status the scope row names.',
       'With no tables for the year’s filing status every figure reads “—”, never 0, and the card offers **Open Tax tables**.',
       'Married filing separately carries a standing caveat — California is community property, and this calculator does not split community income.',
     ],
