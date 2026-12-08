@@ -312,6 +312,20 @@ describe('SummaryPanel — the filing-status note and the deduction door (2026-1
     expect(note?.querySelector('button')).toBeNull()
   })
 
+  it('measures a year filed separately against both its returns, not the one the tiles show', () => {
+    // The tiles above are the primary's return alone (spec §2.7); the amount is the whole
+    // separate column's, both returns — the same reason a Single year reads "two Single returns".
+    render(
+      <SummaryPanel
+        summary={summaryFixture()}
+        filingStatus="married_separate"
+        cheaper={{ status: 'married_joint', saves: '1250.00' }}
+      />,
+    )
+    const note = document.querySelector('.tax-filing-note')
+    expect(note?.textContent).toBe('Married filing jointly would cost $1,250.00 less than two separate returns for 2026.')
+  })
+
   it('gives the missing-deduction alert a door to the year’s own status tab', () => {
     const openTables = vi.fn()
     render(

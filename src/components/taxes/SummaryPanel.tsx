@@ -175,11 +175,14 @@ export default function SummaryPanel({
         {/* A cheaper status this year could use (2026-12-07 filing-status spec §13): one line, and a
             door to the comparison behind it; nothing when the year is already the cheapest. Under
             the tiles, not above them: the comparison usually lands after the Summary, and arriving
-            here it pushes nothing the eye is already on. A married year still filed Single is
-            measured against the reference column — two Single returns, never this one. */}
+            here it pushes nothing the eye is already on. The amount is the year's whole column,
+            every return in it, so the note names what was measured: a married year still filed
+            Single against the reference column — two Single returns, never this one — and a year
+            filed separately against both its returns, while the tiles above are the primary's
+            return alone (spec §2.7). */}
         {cheaper !== null && (
           <p className={`tax-filing-note loading-dim${cheaperBusy ? ' is-loading' : ''}`} aria-busy={cheaperBusy || undefined}>
-            {`${FILING_STATUS_LABELS[cheaper.status]} would cost ${formatCurrency(cheaper.saves)} less than ${filingStatus === 'single' ? 'two Single returns' : FILING_STATUS_LABELS[filingStatus]} for ${summary.year}.`}
+            {`${FILING_STATUS_LABELS[cheaper.status]} would cost ${formatCurrency(cheaper.saves)} less than ${filingStatus === 'single' ? 'two Single returns' : filingStatus === 'married_separate' ? 'two separate returns' : FILING_STATUS_LABELS[filingStatus]} for ${summary.year}.`}
             {goTo !== undefined && (
               <>
                 {' '}
