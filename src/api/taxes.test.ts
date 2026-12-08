@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cloneBrackets,
+  fetchFilingComparison,
   fetchStatusOptions,
   fetchTaxBrackets,
   FILING_STATUSES,
@@ -178,5 +179,17 @@ describe('taxes client', () => {
         '"figures":{"standard_deduction":"14600","state_exemption_credits":null}}',
     )
     expect(out).toEqual({ data: echo, batchId: 'batch-9' })
+  })
+})
+
+describe('filing-status comparison client (2026-12-07 filing spec §11.1)', () => {
+  it('GETs the year’s comparison by path alone', async () => {
+    // Every column is computed server-side from the year's stored inputs, tables and figures, so
+    // the request carries nothing but the year — no status, no body.
+    vi.mocked(api).mockResolvedValueOnce({ year: 2026 })
+    await fetchFilingComparison(2026)
+    const [path, options] = vi.mocked(api).mock.calls[0]
+    expect(path).toBe('/taxes/years/2026/filing-comparison')
+    expect(options).toBeUndefined()
   })
 })

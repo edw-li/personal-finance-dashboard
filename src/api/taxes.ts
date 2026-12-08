@@ -2,6 +2,7 @@ import { api, apiLogged, apiWithHeaders } from './client'
 import type { Logged } from './client'
 import type {
   DerivedPreviewOut,
+  FilingComparison,
   FilingStatus,
   StatusFiguresUpdate,
   TaxBracketsCloneOut,
@@ -193,6 +194,13 @@ export function putStatusFigures(
 
 export function fetchTaxSummary(year: number): Promise<TaxSummaryOut> {
   return api<TaxSummaryOut>(`/taxes/years/${year}/summary`)
+}
+
+// The year priced under every status it can use (2026-12-07 filing-status spec §11): the
+// Filing status view's feed, and the Summary's one-line note. A 404 for an unknown year; it never
+// refuses stored data — a column it cannot compute says what it is missing instead.
+export function fetchFilingComparison(year: number): Promise<FilingComparison> {
+  return api<FilingComparison>(`/taxes/years/${year}/filing-comparison`)
 }
 
 // The trend feed: one summary per year that has at least one stored input.

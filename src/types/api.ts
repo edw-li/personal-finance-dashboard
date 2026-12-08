@@ -1152,6 +1152,87 @@ export interface TaxSummariesOut {
   incomplete?: TaxIncompleteYearOut[]
 }
 
+// --- taxes: filing-status comparison ---
+// GET /taxes/years/{year}/filing-comparison (2026-12-07 filing-status spec §11): the year priced
+// under each status it can use, from the same stored inputs. Money arrives as 2dp Decimal strings
+// and is rendered verbatim — the browser takes no difference of its own.
+
+/** One column's tax, line by line — summed over its returns. The state line is floored at 0 on
+ *  every return (its credits are nonrefundable), so no line here is negative. */
+export interface ComparisonLines {
+  federal: string
+  capital_gains: string
+  niit: string
+  state: string
+  medicare: string
+  social_security: string
+  disability: string
+}
+
+/** One return behind a column: the joint return, or one person's separate (or Single) return. */
+export interface ComparisonReturn {
+  /** null on the joint return, and on a roster-less database's one return. */
+  person_id: number | null
+  name: string | null
+  total_tax: string
+  lines: ComparisonLines
+  /** The federal line's AGI; it can be negative. */
+  agi: string
+  deduction_method: 'standard' | 'itemized'
+  deduction_amount: string
+}
+
+/** One column: an option the year can be filed under, or the unmarried reference. */
+export interface ComparisonScenario {
+  filing_status: FilingStatus
+  /** FILING_STATUS_LABELS[status]; the reference column is labelled by the client. */
+  label: string
+  role: 'option' | 'reference'
+  /** The year's own status. */
+  is_current: boolean
+  /** Status-sensitive tables this status lacks, in the server's order: federal, state, medicare, capital_gains. */
+  tables_missing: string[]
+  /** Deductions & credits keys this status lacks. */
+  figures_missing: string[]
+  /** False when any table is missing: no totals at all. */
+  computable: boolean
+  /** False when anything is missing: the column takes no part in the recommendation. */
+  comparable: boolean
+  total_tax: string | null
+  /** This total minus the recommended total; null without a recommendation or a total. Negative
+   *  only on the reference (two Single returns cheaper: a marriage penalty). Can be set on a
+   *  column that is not comparable (the reference with its figures missing); the view never
+   *  shows it there. */
+  difference: string | null
+  lines: ComparisonLines | null
+  deduction_rule: 'each_best' | 'both_standard' | 'both_itemized'
+  returns: ComparisonReturn[]
+  /** Sentences about this column, rendered verbatim: one per return whose state line was floored
+   *  at 0 (on any column, the joint one included) and the capital-loss clamp on a separate return. */
+  notes: string[]
+  /** Engine warnings, de-duplicated across the column's returns; a spouse's separate return
+   *  names only that spouse's own missing per-person inputs. */
+  warnings: string[]
+}
+
+export interface FilingComparison {
+  year: number
+  /** The year's own STORED status: a plain string on the wire (an odd stored value is served
+   *  rather than refused). Check it with isFilingStatus before labelling or linking it. */
+  filing_status: string
+  married_at_year_end: boolean
+  /** What decided `married_at_year_end`: the marriage date, or the status when none is entered. */
+  married_basis: 'marriage_date' | 'filing_status'
+  marriage_date: string | null
+  /** The cheaper of MFJ and MFS when both are comparable (a tie goes to MFJ); 'single' on an
+   *  unmarried year; null otherwise. */
+  recommended: FilingStatus | null
+  /** Social Security / disability DEFAULT tables the year's own status lacks. Every column walks the year status' payroll, so the line is the same in every column — $0 for anyone without a table of their own. */
+  payroll_tables_missing: string[]
+  /** Married: [married_joint, married_separate, single (reference)]. Otherwise: [single]. */
+  scenarios: ComparisonScenario[]
+}
+
 // --- taxes: what-if ---
 // POST /taxes/what-if — a scenario run against a STORED year; nothing is written. The
 // request halves mirror backend/app/schemas/taxes.py's WhatIfIn field-for-field (an
