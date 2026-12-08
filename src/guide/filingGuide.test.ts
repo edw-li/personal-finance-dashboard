@@ -165,14 +165,20 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     expect(text).not.toContain('half the joint figure')
   })
 
-  it('warns the page tasks about a spouse’s table, a table saved before a clone, and the badges a tab switch clears', () => {
+  it('warns the page tasks about a spouse’s table, a table saved before a clone and the way past it, and the badges a status tab switch clears', () => {
     // The same traps the routine steps around, for a reader who comes in through the Taxes card.
     const perPerson = lines('taxes-per-person-table')
-    expect(perPerson).toContain('only the Married filing jointly tab offers a table for a spouse')
+    // The status TABS cover the primary alone — a year filed separately still has two returns.
+    expect(perPerson).toContain(
+      'The Single and Married filing separately tabs cover the primary alone, so only the Married filing jointly tab offers a table for a spouse',
+    )
+    expect(perPerson).not.toContain('separate returns cover the primary alone')
     expect(perPerson).toContain('a table saved before it blocks the clone')
     const clone = lines('taxes-tables-clone')
-    expect(clone).toContain('Opening another tab clears the badges')
+    // A status tab, not a page view: the views keep the editor, and its badges, mounted.
+    expect(clone).toContain('Opening another status tab clears the badges')
     expect(clone).toContain('A per-person table saved on the tab before the clone blocks it')
+    expect(clone).toContain('**Remove — use the default**, then clone')
   })
 
   it('names the import’s reach: the taxes inputs, and the Single brackets and deductions & credits', () => {

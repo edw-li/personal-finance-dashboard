@@ -603,8 +603,8 @@ export const INCOME_CARDS: GuideCard[] = [
         ],
         to: '/taxes?section=tables',
         watch: [
-          'Opening another tab clears the badges, so edit the badged tables before you leave this one.',
-          'A per-person table saved on the tab before the clone blocks it, though the button still shows.',
+          'Opening another status tab clears the badges, so edit the badged tables before you leave this one.',
+          'A per-person table saved on the tab before the clone blocks it, though the button still shows — **Remove — use the default**, then clone.',
         ],
         keywords: ['clone tables', 'married tables'],
       },
@@ -620,7 +620,7 @@ export const INCOME_CARDS: GuideCard[] = [
         ],
         to: '/taxes?section=tables',
         watch: [
-          'Single and separate returns cover the primary alone, so only the Married filing jointly tab offers a table for a spouse.',
+          'The Single and Married filing separately tabs cover the primary alone, so only the Married filing jointly tab offers a table for a spouse.',
           'On a married tab still empty, press **Clone from <year> single tables** first — a table saved before it blocks the clone.',
         ],
         keywords: ['per person', 'social security table', 'disability table'],
