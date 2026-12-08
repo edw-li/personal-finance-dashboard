@@ -87,13 +87,26 @@ export default function SummaryPanel({
   summary,
   filingStatus,
   goTo,
+  cheaper = null,
+  cheaperBusy = false,
+  openTables,
 }: {
   summary: TaxSummaryOut
   /** The YEAR's status — what the missing-tables call-to-action names. */
   filingStatus: FilingStatus
   /** The page's view switch: the missing-tables call to action opens Tax tables through it
-   *  (2026-09-13 polish spec §14). Absent → the sentence alone. */
+   *  (2026-09-13 polish spec §14), and the filing-status note opens Filing status. Absent → the
+   *  sentences alone. */
   goTo?: (section: TaxSection) => void
+  /** A cheaper status the year could be filed under, and what it saves (2026-12-07 filing-status
+   *  spec §13): the page reads it off the comparison. Null or absent → no note. */
+  cheaper?: { status: FilingStatus; saves: string } | null
+  /** The comparison behind `cheaper` is being asked again (a save moved it): the note dims and
+   *  says it is busy, as the Filing status view does, rather than read as settled. */
+  cheaperBusy?: boolean
+  /** Opens Tax tables on one status' tab: the missing-deduction alert's door (spec §13).
+   *  Absent → the engine's sentence alone. */
+  openTables?: (status: FilingStatus) => void
 }) {
   // Non-empty means the engine REFUSED to compute this year against another status' tables
   // (design §5.3), and the payload then carries NO sections at all — the figures are absent,
@@ -128,7 +141,7 @@ export default function SummaryPanel({
       <section className="card">
         <h2 className="eyebrow">
           Totals — {summary.year}
-          <InfoHint text="The engine&apos;s answer for this year, computed from the stored inputs (the Inputs view) and bracket tables (the Tax tables view)." />
+          <InfoHint text="The engine&apos;s answer for this year, computed from the stored inputs (the Inputs view) and tax tables." />
         </h2>
         <div className="kpi-row">
           {/* Every figure is the engine's, rendered as it arrived (global rule 9). */}
@@ -159,6 +172,32 @@ export default function SummaryPanel({
             hint="Total tax ÷ gross income."
           />
         </div>
+        {/* A cheaper status this year could use (2026-12-07 filing-status spec §13): one line, and a
+            door to the comparison behind it; nothing when the year is already the cheapest. Under
+            the tiles, not above them: the comparison usually lands after the Summary, and arriving
+            here it pushes nothing the eye is already on. The amount is the year's whole column,
+            every return in it, so the note names what was measured: a married year still filed
+            Single against the reference column — two Single returns, never this one — and a year
+            filed separately against both its returns, while the tiles above are the primary's
+            return alone (spec §2.7). */}
+        {cheaper !== null && (
+          <p className={`tax-filing-note loading-dim${cheaperBusy ? ' is-loading' : ''}`} aria-busy={cheaperBusy || undefined}>
+            {`${FILING_STATUS_LABELS[cheaper.status]} would cost ${formatCurrency(cheaper.saves)} less than ${filingStatus === 'single' ? 'two Single returns' : filingStatus === 'married_separate' ? 'two separate returns' : FILING_STATUS_LABELS[filingStatus]} for ${summary.year}.`}
+            {goTo !== undefined && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="button"
+                  aria-label={`Compare filing statuses for ${summary.year}`}
+                  onClick={() => goTo('filing')}
+                >
+                  Compare →
+                </button>
+              </>
+            )}
+          </p>
+        )}
 
         {/* Gated with the waterfall: a refusal year carries NULL sections on the wire, and
             the missing-tables call to action below is that state's whole answer. */}
@@ -246,6 +285,15 @@ export default function SummaryPanel({
             {alerts.map((warning, i) => (
               <p key={i}>{warning}</p>
             ))}
+            {/* The way in (2026-12-07 filing-status spec §13): the deductions are entered on each
+                status' tab in Tax tables now, and this opens the year's own. */}
+            {openTables !== undefined && (
+              <p>
+                <button type="button" className="button" onClick={() => openTables(filingStatus)}>
+                  Set the standard deduction in Tax tables
+                </button>
+              </p>
+            )}
           </div>
         )}
         {notes.length > 0 && (

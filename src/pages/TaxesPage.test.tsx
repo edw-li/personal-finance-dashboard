@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../api/client'
+import { ApiError, invalidateForMutation } from '../api/client'
 import type {
+  FilingStatus,
+  StatusFigure,
   TaxBracketsCloneOut,
   TaxBracketsOut,
   TaxInputsOut,
@@ -17,6 +19,7 @@ import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import TaxesPage from './TaxesPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate } from '../testing/filingFixtures'
 import { ConfirmProvider } from '../components/feedback/confirm'
 
 // Page tests choose answers to discard questions; the year-delete popover stays real so
@@ -44,6 +47,7 @@ vi.mock('../api/taxes', async (importOriginal) => ({
   fetchTaxSummary: vi.fn(),
   fetchAllTaxSummaries: vi.fn(),
   fetchWithholding: vi.fn(),
+  fetchFilingComparison: vi.fn(),
   putTaxInputs: vi.fn(),
   putTaxInputsLogged: vi.fn(),
   putTaxBrackets: vi.fn(),
@@ -147,6 +151,7 @@ import {
   cloneBrackets,
   deleteTaxYear,
   fetchAllTaxSummaries,
+  fetchFilingComparison,
   fetchTaxBrackets,
   fetchTaxInputs,
   fetchTaxSummary,
@@ -219,6 +224,8 @@ function bracketsFor(year: number): TaxBracketsOut {
     },
     people: [],
     per_person: [],
+    figures: [],
+    married_at_year_end: false,
   }
 }
 
@@ -412,9 +419,10 @@ function statusOptionsFor(year: number, current: TaxYearOut['filing_status']): T
 }
 const saveInputs = () => screen.getByRole('button', { name: /save inputs/i }) as HTMLButtonElement
 const deleteYearButton = () => { openYearManagement(); return screen.getByRole('button', { name: /^Delete (year|\d{4})…$/ }) as HTMLButtonElement }
-// The one question the delete door asks — worded for a row of tables nobody can get back.
+// The one question the delete door asks — worded for a row of tables nobody can get back, and
+// (2026-12-07 filing-status spec §6.1) for the deductions & credits the delete takes with them.
 const DELETE_2024_CONFIRM =
-  'All of its inputs and brackets will be deleted. This cannot be undone.'
+  'All of its inputs, brackets and deductions & credits will be deleted. This cannot be undone.'
 // The trend chart is found through its own card, never by chart index: the marginal
 // ladder mounts a marker too, and the 2026-08-31 reorder moved the card — position is
 // not identity. The heading swaps to "Tax breakdown — YYYY" while a year is drilled, so
@@ -479,6 +487,10 @@ beforeEach(() => {
   // year's numbers; the tests that are ABOUT the trend fill it in.
   vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [] })
   vi.mocked(fetchWithholding).mockImplementation(async (year: number) => withholdingFor(year))
+  // The Filing status view's feed (2026-12-07 filing-status spec §12): a Single year with no
+  // marriage date, which recommends Single — the year's own status — so no test meets a Summary
+  // note it did not ask for.
+  vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => noDateSingle(year))
   vi.mocked(cloneBrackets).mockImplementation(async (year: number) => cloneFor(year))
   vi.mocked(putTaxInputs).mockImplementation(async (year: number) => inputsFor(year))
   vi.mocked(putTaxBrackets).mockImplementation(async (year: number) => bracketsFor(year))
@@ -500,6 +512,29 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  // clearAllMocks keeps what a test queued with mock…Once (Vitest 3.2), so one that fails early
+  // would hand its deferreds to the next, and one failure would read as several. A reset drops
+  // them; the beforeEach above sets every implementation (and the confirm's answer) again.
+  for (const mock of [
+    fetchTaxYears,
+    fetchTaxInputs,
+    fetchTaxBrackets,
+    fetchTaxSummary,
+    fetchAllTaxSummaries,
+    fetchWithholding,
+    fetchFilingComparison,
+    fetchStatusOptions,
+    putTaxInputs,
+    putTaxInputsLogged,
+    putTaxBrackets,
+    patchTaxYear,
+    cloneBrackets,
+    deleteTaxYear,
+    undoBatch,
+  ]) {
+    vi.mocked(mock).mockReset()
+  }
+  confirmSpy.mockReset()
   // Typed-but-unsaved work is mirrored to sessionStorage (§W9): no test inherits a draft.
   sessionStorage.clear()
 })
@@ -1206,7 +1241,10 @@ describe('TaxesPage', () => {
     renderPage('/taxes?section=summary')
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe(DEDUCTION_WARNING)
+    // The alert carries a door now (2026-12-07 filing-status spec §13); the engine's sentence is
+    // still its first paragraph, verbatim.
+    expect(alert.querySelector('p')?.textContent).toBe(DEDUCTION_WARNING)
+    expect(within(alert).getByRole('button', { name: 'Set the standard deduction in Tax tables' })).toBeTruthy()
     expect(alert.className).toContain('is-alert')
     // Everything the engine said is still on screen, in the register it belongs to.
     const muted = screen.getByText(MISSING_KEYS_LINE)
@@ -2034,9 +2072,12 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     fireEvent.click(changeTo(label))
   }
 
+  // Since 2026-12-07 (filing-status spec §13) the caveat names whose separate return the Summary
+  // shows — the payload's primary, Alex here — and says the Filing status view compares both.
   const CA_CAVEAT =
-    'California is a community-property state; true MFS requires 50/50 community-income ' +
-    'splitting (Form 8958), which this calculator does not model.'
+    'California is a community-property state; a true separate return splits community income 50/50 ' +
+    '(Form 8958), which this calculator does not model. Summary shows Alex’s separate return; ' +
+    'Filing status compares both returns.'
 
   it('reads the selected year’s status as text with a Change… door, never a one-click toggle', async () => {
     renderPage('/taxes?section=summary')
@@ -2120,6 +2161,9 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
       expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'married_separate'),
     )
     const listLoads = vi.mocked(fetchTaxYears).mock.calls.length
+    // The toast's Undo button leaves with its toast, so focus has fallen to the body.
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    expect(document.activeElement).toBe(document.body)
 
     options.action.onAction()
     expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('batch-status')
@@ -2128,6 +2172,8 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     await waitFor(() => expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'single'))
     await waitFor(() => expect(statusText()).toBe('Filing status: Single · Change…'))
     expect(toast.success).toHaveBeenLastCalledWith('Undone — 2024 is filed Single again.')
+    // …and lands on the year's chip, never left on the body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '2024' })))
   })
 
   it('the Undo asks about unsaved work on the year it reloads, and an accepted answer forgets its drafts', async () => {
@@ -2544,6 +2590,56 @@ describe('TaxesPage — snapshot cache (2026-08-27 spec §1)', () => {
     expect(screen.getByText('$11,111.11')).toBeTruthy()
   })
 
+  it('paints a compared year’s Filing status view at once on a revisit, and still asks again', () => {
+    seedBoth()
+    setSnapshot('taxes:comparison:2024:single', unmarriedByDate(2024))
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    renderPage('/taxes?section=filing')
+    expect(screen.getByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    expect(screen.getByText('You weren’t married on Dec 31, 2024, so Single is your only filing status.')).toBeTruthy()
+    expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    expect(fetchFilingComparison).toHaveBeenCalledWith(2024)
+  })
+
+  it('paints a compared year’s answer at once when its chip is clicked', async () => {
+    seedBoth()
+    setSnapshot('taxes:detail:2023:single', detailFor(2023, '11111.11'))
+    setSnapshot('taxes:comparison:2023:single', unmarriedByDate(2023))
+    renderPage('/taxes?section=filing')
+    expect(await screen.findByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    // The 2023 requests never answer, so only the snapshots can put its answer on screen.
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(screen.getByRole('heading', { name: /^Filing status — 2023/ })).toBeTruthy()
+    expect(screen.getByText('You weren’t married on Dec 31, 2023, so Single is your only filing status.')).toBeTruthy()
+    expect(fetchFilingComparison).toHaveBeenLastCalledWith(2023)
+  })
+
+  it('never paints a snapshot taken under another status', () => {
+    seedBoth()
+    // The same year, compared while it was filed jointly.
+    setSnapshot('taxes:comparison:2024:married_joint', separateWins(2024))
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    renderPage('/taxes?section=filing')
+    expect(screen.getByText('Loading the filing-status comparison…')).toBeTruthy()
+    expect(screen.queryByText(/^File separately for 2024/)).toBeNull()
+  })
+
+  it('keeps the newest answer as the year’s snapshot', async () => {
+    renderPage('/taxes?section=filing')
+    expect(await screen.findByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    cleanup()
+    // A revisit, with every request held: the answer the first visit landed is what paints.
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    renderPage('/taxes?section=filing')
+    expect(screen.getByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    expect(screen.getByText(/^Married on or before Dec 31, 2024\?/)).toBeTruthy()
+  })
+
   it('settles a byte-identical EMPTY year list instead of waiting forever', async () => {
     setSnapshot('taxes:years', [])
     vi.mocked(fetchTaxYears).mockResolvedValue([])
@@ -2632,8 +2728,13 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     expect(dialog.classList.contains('popover-surface')).toBe(true)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect((within(dialog).getByLabelText('New year') as HTMLInputElement).value).toBe('2025')
-    // The create hint names the view the values are edited in — nothing is "below" any more.
-    expect(within(dialog).getByText(/the values are then edited in Tax tables/)).toBeTruthy()
+    // The create hint names what is copied: the newest year's Single tables and their deductions
+    // & credits (2026-12-07 filing-status spec §10.3; createYear clones Single only).
+    expect(
+      within(dialog).getByText(
+        'Copies the newest year’s Single tables and deductions & credits; update both for the new year in Tax tables.',
+      ),
+    ).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create year' }))
     await waitFor(() => expect(vi.mocked(cloneBrackets)).toHaveBeenCalledWith(2025, 2024))
@@ -2698,3 +2799,1159 @@ function createYearButton() { openYearManagement(); return screen.getByRole('but
 /** The arm-and-confirm's second button: the delete itself (TaxYearMenu). */
 function confirmDeleteButton() { return screen.getByRole('button', { name: /^Delete \d{4}$/ }) as HTMLButtonElement }
 async function readyInputs() { const current = (await screen.findByRole('tab', { selected: true })).textContent!; fireEvent.click(screen.getByRole('tab', { name: 'Inputs' })); const field = await screen.findByLabelText('Annual Salary'); fireEvent.click(screen.getByRole('tab', { name: current })); return field }
+
+describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §12)', () => {
+  const searchOf = () =>
+    new URLSearchParams(screen.getByTestId('location').textContent?.split('?')[1] ?? '')
+  const filingHeading = (year: number) =>
+    screen.findByRole('heading', { name: new RegExp(`^Filing status — ${year}`) })
+
+  it('lists five views: Filing status second, What-if last', async () => {
+    renderPage('/taxes?section=summary')
+    await readyInputs()
+    const views = within(screen.getByRole('tablist', { name: 'Taxes views' }))
+    expect(views.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Summary',
+      'Filing status',
+      'Inputs',
+      'Tax tables',
+      'What-if',
+    ])
+  })
+
+  it('opens on ?section=filing and asks for the selected year’s comparison', async () => {
+    renderPage('/taxes?section=filing')
+    expect(await filingHeading(2024)).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Filing status' }).getAttribute('aria-selected')).toBe('true')
+    // The default answer: a Single year with no marriage date asks for one.
+    const line = screen.getByText(/^Married on or before Dec 31, 2024\?/)
+    expect(within(line).getByRole('link', { name: 'Open Settings → Household' }).getAttribute('href')).toBe(
+      '/settings?section=household#household',
+    )
+    expect(fetchFilingComparison).toHaveBeenCalledWith(2024)
+  })
+
+  it.each(['?whatif=sale%3A7%3A40', '?whatif-lot=7', '?sale_ticker=ACME', '?espp_lot=7'])(
+    'still lands %s on What-if',
+    async (query) => {
+      renderPage(`/taxes${query}`)
+      expect(await screen.findByTestId('whatif-panel')).toBeTruthy()
+      expect(screen.getByRole('tab', { name: 'What-if' }).getAttribute('aria-selected')).toBe('true')
+    },
+  )
+
+  it('asks for the new year’s comparison on a year switch', async () => {
+    renderPage('/taxes?section=filing')
+    expect(await filingHeading(2024)).toBeTruthy()
+    expect(fetchFilingComparison).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(await filingHeading(2023)).toBeTruthy()
+    expect(fetchFilingComparison).toHaveBeenLastCalledWith(2023)
+  })
+
+  it('drops an answer for a year it has left', async () => {
+    const old = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison).mockImplementation((year: number) =>
+      year === 2024 ? old.promise : Promise.resolve(noDateSingle(year)),
+    )
+    renderPage('/taxes?section=filing')
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledWith(2024))
+    fireEvent.click(await screen.findByRole('button', { name: '2023' }))
+    expect(await filingHeading(2023)).toBeTruthy()
+
+    await act(async () => old.resolve(separateWins(2024)))
+    expect(screen.queryByRole('heading', { name: /^Filing status — 2024/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: /^Filing status — 2023/ })).toBeTruthy()
+  })
+
+  it('asks again after an inputs save, and after a table save on another status’ tab', async () => {
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) => ({
+      ...bracketsFor(year),
+      filing_status: status,
+      statuses_with_rows: ['single', 'married_joint'],
+    }))
+    vi.mocked(putTaxBrackets).mockImplementation(async (year, body) => ({
+      ...bracketsFor(year),
+      filing_status: body.filing_status,
+      statuses_with_rows: ['single', 'married_joint'],
+    }))
+    renderPage('/taxes?section=inputs')
+    await readyInputs()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+
+    fireEvent.change(salary(), { target: { value: '$250,000' } })
+    fireEvent.click(saveInputs())
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+    // Married filing jointly is not the year's status: its tables move only its own column.
+    fireEvent.click(screen.getByRole('tab', { name: 'Tax tables' }))
+    const tabs = within(screen.getByRole('group', { name: 'Tables for status' }))
+    fireEvent.click(tabs.getByRole('button', { name: /^Married filing jointly/ }))
+    await waitFor(() =>
+      expect(tabs.getByRole('button', { name: /^Married filing jointly/ }).getAttribute('aria-pressed')).toBe(
+        'true',
+      ),
+    )
+    await waitFor(() => expect(tabs.getByRole('button', { name: /^Single/ }).getAttribute('aria-disabled')).toBeNull())
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+    expect(fetchFilingComparison).toHaveBeenLastCalledWith(2024)
+  })
+
+  it('keeps the answer up, dimmed rather than ghosted, while a save’s refetch is in flight', async () => {
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => noDateSingle(year))
+      .mockImplementationOnce(() => refetch.promise)
+    renderPage('/taxes?section=inputs')
+    await readyInputs()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(salary(), { target: { value: '$250,000' } })
+    fireEvent.click(saveInputs())
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    const heading = await filingHeading(2024)
+    expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    expect(heading.closest('.loading-dim')?.classList.contains('is-loading')).toBe(true)
+    await act(async () => refetch.resolve(noDateSingle(2024)))
+    expect((await filingHeading(2024)).closest('.loading-dim')?.classList.contains('is-loading')).toBe(false)
+  })
+
+  describe('only the newest comparison request lands', () => {
+    type Answer = Awaited<ReturnType<typeof fetchFilingComparison>>
+    // Two invented single-year answers that read differently: the older one asks for a marriage
+    // date, the newer one knows the year was not married.
+    const ASKS_FOR_DATE = /^Married on or before Dec 31, 2024\?/
+    const SINGLE_ONLY = 'You weren’t married on Dec 31, 2024, so Single is your only filing status.'
+    const dimmed = async () =>
+      (await filingHeading(2024)).closest('.loading-dim')?.classList.contains('is-loading')
+
+    async function saveTwice() {
+      const first = deferred<Answer>()
+      const second = deferred<Answer>()
+      vi.mocked(fetchFilingComparison)
+        .mockImplementationOnce(async (year: number) => noDateSingle(year))
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementationOnce(() => second.promise)
+      renderPage('/taxes?section=inputs')
+      await readyInputs()
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+      fireEvent.change(salary(), { target: { value: '$250,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+      fireEvent.change(salary(), { target: { value: '$260,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      return { first, second }
+    }
+
+    it('keeps the second save’s answer when the first one’s lands last', async () => {
+      const { first, second } = await saveTwice()
+      await act(async () => second.resolve(unmarriedByDate(2024)))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+      await act(async () => first.resolve(noDateSingle(2024)))
+      expect(screen.getByText(SINGLE_ONLY)).toBeTruthy()
+      expect(screen.queryByText(ASKS_FOR_DATE)).toBeNull()
+      expect(await dimmed()).toBe(false)
+    })
+
+    it('keeps the second save’s answer, with no banner, when the first one fails last', async () => {
+      const { first, second } = await saveTwice()
+      await act(async () => second.resolve(unmarriedByDate(2024)))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+      await act(async () => first.reject(new ApiError('comparison unavailable', 503)))
+      expect(screen.getByText(SINGLE_ONLY)).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    })
+
+    it('stays dimmed while the second save’s request is out, though the first one’s has landed', async () => {
+      const { first, second } = await saveTwice()
+      expect(await dimmed()).toBe(true)
+      await act(async () => first.resolve(noDateSingle(2024)))
+      expect(await dimmed()).toBe(true)
+      await act(async () => second.resolve(unmarriedByDate(2024)))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+      expect(await dimmed()).toBe(false)
+    })
+
+    it('asks a save’s refetch under the status as it stands when the save lands', async () => {
+      // The list follows the PATCH, so the save's chip-count reload keeps the new status.
+      let filed: FilingStatus = 'single'
+      vi.mocked(fetchTaxYears).mockImplementation(async () => [year2023, { ...year2024, filing_status: filed }])
+      vi.mocked(patchTaxYear).mockImplementation(async (year: number, body: TaxYearUpdate) => {
+        filed = body.filing_status
+        return { year: { ...year2024, year, filing_status: filed }, batchId: 'batch-status' }
+      })
+      const save = deferred<TaxInputsOut>()
+      vi.mocked(putTaxInputs).mockImplementationOnce(() => save.promise)
+      renderPage('/taxes?section=inputs')
+      await readyInputs()
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+      fireEvent.change(salary(), { target: { value: '$250,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(putTaxInputs).toHaveBeenCalledTimes(1))
+
+      // The status moves while the save is out: the form's save still holds the page's old handler.
+      fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+      const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Married filing separately/ }))
+      const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Married filing separately' })
+      await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+      fireEvent.click(confirmChange())
+      await waitFor(() => expect(patchTaxYear).toHaveBeenCalledWith(2024, { filing_status: 'married_separate' }))
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+      await act(async () => save.resolve(inputsFor(2024)))
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      expect(await filingHeading(2024)).toBeTruthy()
+      expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    })
+
+    it('keeps the new status’ answer when a refetch asked before the change lands after it', async () => {
+      const stale = deferred<Answer>()
+      vi.mocked(fetchFilingComparison)
+        .mockImplementationOnce(async (year: number) => noDateSingle(year))
+        .mockImplementationOnce(() => stale.promise)
+        .mockImplementation(async (year: number) => unmarriedByDate(year))
+      renderPage('/taxes?section=inputs')
+      await readyInputs()
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+      fireEvent.change(salary(), { target: { value: '$250,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+      const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Married filing separately/ }))
+      const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Married filing separately' })
+      await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+      fireEvent.click(confirmChange())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+
+      await act(async () => stale.resolve(noDateSingle(2024)))
+      expect(screen.getByText(SINGLE_ONLY)).toBeTruthy()
+      expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    })
+  })
+
+  it('changes the year to the recommended status through the change-logged PATCH', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => separateWins(year))
+    renderPage('/taxes?section=filing')
+
+    expect(await screen.findByText('File separately for 2024: $1,250.00 less than filing jointly.')).toBeTruthy()
+    const change = screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    await waitFor(() => expect(change.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(change)
+
+    await waitFor(() => expect(patchTaxYear).toHaveBeenCalledWith(2024, { filing_status: 'married_separate' }))
+    // The flip re-runs the year's load, and the comparison with it.
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+    expect(toast.success).toHaveBeenCalledWith(
+      'Changed 2024 filing status to Married filing separately',
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Undo' }) }),
+    )
+    // Its Undo restores the status through the list reload, and the comparison follows it.
+    const options = toast.success.mock.calls[0][1] as { action: { onAction: () => void } }
+    options.action.onAction()
+    await waitFor(() => expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('batch-status'))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+  })
+
+  describe('a status already seen this session', () => {
+    // The server's answer follows the year's stored status: the totals of a separate year differ.
+    let filed: FilingStatus = 'married_joint'
+    beforeEach(() => {
+      filed = 'married_joint'
+      vi.mocked(fetchTaxYears).mockImplementation(async () => [{ ...year2024, filing_status: filed }])
+      vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+      vi.mocked(fetchTaxSummary).mockImplementation(async (year: number) => {
+        const summary = summaryFor(year)
+        return filed === 'married_separate'
+          ? { ...summary, totals: { ...summary.totals, total_tax: '120000.00' } }
+          : summary
+      })
+      vi.mocked(patchTaxYear).mockImplementation(async (year: number, body: TaxYearUpdate) => {
+        filed = body.filing_status
+        return {
+          year: { year, notes: null, input_count: 21, bracket_count: 42, filing_status: filed },
+          batchId: 'batch-status',
+        }
+      })
+      vi.mocked(undoBatch).mockImplementation(async () => {
+        filed = 'married_joint'
+        return {} as Awaited<ReturnType<typeof undoBatch>>
+      })
+      vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) =>
+        filed === 'married_separate' ? jointWins(year, { filing_status: 'married_separate', recommended: 'married_joint' }) : separateWins(year),
+      )
+    })
+
+    it('comes back on screen after the change’s Undo, though its snapshot already matches', async () => {
+      renderPage('/taxes?section=summary')
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      const change = await screen.findByRole('button', { name: 'Change 2024 to Married filing separately' })
+      await waitFor(() => expect(change.getAttribute('aria-disabled')).toBeNull())
+      fireEvent.click(change)
+      fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+      expect(await screen.findByText('$120,000.00')).toBeTruthy()
+
+      const options = toast.success.mock.calls[0][1] as { action: { onAction: () => void } }
+      options.action.onAction()
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Undone — 2024 is filed Married filing jointly again.'))
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+      expect(screen.queryByText('$120,000.00')).toBeNull()
+    })
+
+    it('comes back on screen when the dialog changes the year back to it', async () => {
+      vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, filed))
+      renderPage('/taxes?section=summary')
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+
+      const changeTo = async (radio: RegExp, label: string) => {
+        fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+        const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+        fireEvent.click(within(dialog).getByRole('radio', { name: radio }))
+        const confirmChange = () => within(dialog).getByRole('button', { name: `Change to ${label}` })
+        await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+        fireEvent.click(confirmChange())
+      }
+      await changeTo(/^Married filing separately/, 'Married filing separately')
+      expect(await screen.findByText('$120,000.00')).toBeTruthy()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Change…' }).getAttribute('aria-disabled')).toBeNull())
+
+      await changeTo(/^Married filing jointly/, 'Married filing jointly')
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+      expect(screen.queryByText('$120,000.00')).toBeNull()
+    })
+  })
+
+  it('hands focus to the scope row’s selected chip after a change from the view, as the Undo does', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => separateWins(year))
+    renderPage('/taxes?section=filing')
+
+    expect(await screen.findByText('File separately for 2024: $1,250.00 less than filing jointly.')).toBeTruthy()
+    const change = screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    await waitFor(() => expect(change.getAttribute('aria-disabled')).toBeNull())
+    change.focus()
+    fireEvent.click(change)
+    await waitFor(() => expect(patchTaxYear).toHaveBeenCalledWith(2024, { filing_status: 'married_separate' }))
+    // The button unmounts with the answer it read: focus lands on the year's chip, never the body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '2024' })))
+  })
+
+  it('shows the ghost, never the old answer, while a status change reloads the comparison', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    const after = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => after.promise)
+    renderPage('/taxes?section=filing')
+    expect(await screen.findByText('File separately for 2024: $1,250.00 less than filing jointly.')).toBeTruthy()
+    const change = screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    await waitFor(() => expect(change.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(change)
+    expect(await screen.findByText('Loading the filing-status comparison…')).toBeTruthy()
+    expect(screen.queryByText('File separately for 2024: $1,250.00 less than filing jointly.')).toBeNull()
+    await act(async () => after.resolve(separateWins(2024)))
+  })
+
+  it('keeps the comparison and lets go of the button when the change fails', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => separateWins(year))
+    vi.mocked(patchTaxYear).mockRejectedValueOnce(new Error('offline'))
+    renderPage('/taxes?section=filing')
+    expect(await screen.findByText('File separately for 2024: $1,250.00 less than filing jointly.')).toBeTruthy()
+    const change = screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    await waitFor(() => expect(change.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(change)
+    expect((await screen.findByRole('alert')).textContent).toContain('Failed to set the filing status for 2024')
+    await waitFor(() => expect(change.getAttribute('aria-busy')).toBeNull())
+    expect(screen.getByText('File separately for 2024: $1,250.00 less than filing jointly.')).toBeTruthy()
+    expect(fetchFilingComparison).toHaveBeenCalledTimes(1)
+  })
+
+  it('banners a failed comparison with its own Retry, and leaves the year alone', async () => {
+    vi.mocked(fetchFilingComparison).mockRejectedValueOnce(new Error('comparison unavailable'))
+    renderPage('/taxes?section=filing')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain("Couldn't load the 2024 filing-status comparison — comparison unavailable")
+    // The year itself loaded: the Summary has its totals, and the comparison's banner stays on its own view.
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    expect(await screen.findByText('Totals — 2024')).toBeTruthy()
+    expect(screen.queryAllByRole('alert').map((a) => a.textContent).join(' ')).not.toContain('filing-status comparison')
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }))
+    expect(await filingHeading(2024)).toBeTruthy()
+    expect(fetchFilingComparison).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('opens Tax tables from a column’s door, keeping the year in the address', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?year=2024&section=filing')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Tax tables' }).getAttribute('aria-selected')).toBe('true'),
+    )
+    expect(searchOf().get('section')).toBe('tables')
+    expect(searchOf().get('year')).toBe('2024')
+  })
+
+  it('names the primary’s return generically on a year with no roster', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_separate' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => ({
+      ...marriedNoRosterFor(year),
+      filing_status: 'married_separate',
+    }))
+    renderPage('/taxes?section=summary')
+    await screen.findByText('Totals — 2024')
+    expect(document.querySelector('.filing-status-caveat')?.textContent).toBe(
+      'California is a community-property state; a true separate return splits community income 50/50 (Form 8958), which this calculator does not model. Summary shows the primary’s separate return; Filing status compares both returns.',
+    )
+  })
+})
+
+describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 filing-status spec §12.1, §13)', () => {
+  const searchOf = () =>
+    new URLSearchParams(screen.getByTestId('location').textContent?.split('?')[1] ?? '')
+  // A married year with tables for all three statuses, each answered under the status asked.
+  const marriedBrackets = (year: number, status: FilingStatus): TaxBracketsOut => ({
+    ...bracketsFor(year),
+    filing_status: status,
+    statuses_with_rows: ['single', 'married_joint', 'married_separate'],
+    married_at_year_end: true,
+  })
+  function marriedYear() {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) => marriedBrackets(year, status))
+    vi.mocked(putTaxBrackets).mockImplementation(async (year, body) => marriedBrackets(year, body.filing_status))
+  }
+  const statusTab = (label: string) =>
+    within(screen.getByRole('group', { name: 'Tables for status' })).getByRole('button', {
+      name: new RegExp(`^${label}`),
+    })
+  const pressed = (label: string) => statusTab(label).getAttribute('aria-pressed')
+  // A tab load holds the editor's single flight: wait it out before pressing anything else.
+  const tabsIdle = () =>
+    waitFor(() => expect(statusTab('Single').getAttribute('aria-disabled')).toBeNull())
+
+  it('opens the asked tab on arrival, and consumes the ask from the address', async () => {
+    marriedYear()
+    renderPage('/taxes?section=tables&status=married_separate')
+
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    expect(pressed('Married filing jointly')).toBe('false')
+    expect(fetchTaxBrackets).toHaveBeenCalledWith(2024, 'married_separate')
+    expect(searchOf().get('status')).toBeNull()
+    expect(searchOf().get('section')).toBe('tables')
+    expect(navType()).toBe('REPLACE')
+  })
+
+  it('strips a status it does not know, and stays on the year’s own tab', async () => {
+    marriedYear()
+    renderPage('/taxes?section=tables&status=head_of_household')
+
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    expect(searchOf().get('status')).toBeNull()
+    expect(vi.mocked(fetchTaxBrackets).mock.calls.every(([, status]) => status === 'married_joint')).toBe(true)
+  })
+
+  it('honours a later ask over an editor already mounted, even for a tab it has since left', async () => {
+    marriedYear()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=filing')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(statusTab('Married filing jointly'))
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+
+    // A visit without an ask leaves the editor on the tab it was on…
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Tax tables' }))
+    expect(pressed('Married filing jointly')).toBe('true')
+
+    // …and the door asks again.
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+  })
+
+  it('never remounts the editor over unsaved work', async () => {
+    marriedYear()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+
+    // Consumed, not honoured: the typed rate is still on the year's own tab.
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+    expect(searchOf().get('section')).toBe('tables')
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2024, 'married_separate')
+    expect((screen.getByLabelText('Federal bracket 1 rate (%)') as HTMLInputElement).value).toMatch(/^12/)
+  })
+
+  it('never remounts the editor over typed deductions & credits, which keep no draft', async () => {
+    marriedYear()
+    const figures: StatusFigure[] = [
+      { key: 'standard_deduction', label: 'Standard deduction', value: null, last_year: null },
+      { key: 'state_standard_deduction', label: 'State standard deduction', value: null, last_year: null },
+      { key: 'state_exemption_credits', label: 'State exemption credits', value: null, last_year: null },
+    ]
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) => ({ ...marriedBrackets(year, status), figures }))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.change(screen.getByLabelText('Standard deduction'), { target: { value: '30000' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2024, 'married_separate')
+    expect((screen.getByLabelText('Standard deduction') as HTMLInputElement).value).toMatch(/30,?000/)
+  })
+
+  // A door refused over unsaved tables says why, in one muted line above the editor.
+  const refusedLine = (label: string) =>
+    `Tax tables has unsaved changes — save or discard them, then open the ${label} tab.`
+  const rateOne = () => screen.getByLabelText('Federal bracket 1 rate (%)') as HTMLInputElement
+  // Types over the year's own tab, then follows the comparison's door to the separate tables.
+  async function refuseSeparateDoor() {
+    fireEvent.change(rateOne(), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Tax tables' }).getAttribute('aria-selected')).toBe('true')
+  }
+  const emptyTables = { federal: [], state: [], medicare: [], social_security: [], disability: [], capital_gains: [] }
+
+  it('says why a door refused over unsaved tables left the editor where it was, until they are saved', async () => {
+    marriedYear()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+
+    await refuseSeparateDoor()
+    const line = screen.getByText(refusedLine('Married filing separately'))
+    expect(line.getAttribute('role')).toBe('status')
+    expect(line.className).toBe('drill-hint')
+    // Above the editor, which stayed on the tab holding the typed rate.
+    const editor = screen.getByRole('group', { name: 'Tables for status' })
+    expect(line.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(rateOne().value).toMatch(/^12/)
+
+    // Saved: the line has said its piece, and the next keystroke does not bring it back.
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(screen.queryByText(refusedLine('Married filing separately'))).toBeNull())
+    fireEvent.change(rateOne(), { target: { value: '13' } })
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+  })
+
+  it('drops the line when a later door asks for the tab on screen, the typing kept', async () => {
+    marriedYear()
+    withDeductionsPointer()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await refuseSeparateDoor()
+    expect(screen.getByText(refusedLine('Married filing separately'))).toBeTruthy()
+
+    // The Inputs pointer asks for the year's own tab — the one on screen, so the page answers it.
+    await followPointer()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(rateOne().value).toMatch(/^12/)
+  })
+
+  it('drops the line once its tab is on screen, though a restored draft keeps the tables unsaved', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) =>
+      status === 'married_separate'
+        ? { ...marriedBrackets(year, status), statuses_with_rows: ['single', 'married_joint'], jurisdictions: emptyTables }
+        : marriedBrackets(year, status),
+    )
+    sessionStorage.setItem(
+      'finance-tax-brackets-draft:2024:married_separate',
+      JSON.stringify({ loaded: emptyTables, edited: { ...emptyTables, federal: [{ rate: '12', threshold: '0.00' }] } }),
+    )
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await refuseSeparateDoor()
+    expect(screen.getByText(refusedLine('Married filing separately'))).toBeTruthy()
+
+    // Pressed by hand: the typed rate is discarded (the confirm says yes) and the asked tab opens
+    // on the draft it was left with — unsaved still, but there is no tab left to open.
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+    expect(screen.getByText(/^Restored unsaved tax tables for 2024/)).toBeTruthy()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+  })
+
+  it('drops the line on a year switch, before the next year lands', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, filing_status: 'married_joint' },
+      { ...year2024, filing_status: 'married_joint' },
+    ])
+    const brackets2023 = deferred<TaxBracketsOut>()
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) =>
+      year === 2023 ? brackets2023.promise : marriedBrackets(year, status),
+    )
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await refuseSeparateDoor()
+    expect(screen.getByText(refusedLine('Married filing separately'))).toBeTruthy()
+
+    // The confirm says yes; 2024's editor stays up, dimmed, until 2023's tables land.
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    await waitFor(() => expect(fetchTaxBrackets).toHaveBeenCalledWith(2023, 'married_joint'))
+    expect(screen.getByRole('heading', { name: /^Bracket tables — 2024/ })).toBeTruthy()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+
+    await act(async () => brackets2023.resolve(marriedBrackets(2023, 'married_joint')))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+  })
+
+  it('notes a cheaper status on the Summary, and its door opens the comparison', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => separateWins(year))
+    renderPage('/taxes?section=summary')
+
+    const note = await screen.findByText(
+      'Married filing separately would cost $1,250.00 less than Married filing jointly for 2024.',
+    )
+    fireEvent.click(within(note).getByRole('button', { name: 'Compare filing statuses for 2024' }))
+    expect(await screen.findByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    expect(searchOf().get('section')).toBe('filing')
+    expect(navType()).toBe('PUSH')
+  })
+
+  it('shows no note when the year is already on its cheapest status', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => jointWins(year))
+    renderPage('/taxes?section=filing')
+
+    // The comparison has landed before the Summary is read.
+    expect(await screen.findByText('File jointly for 2024: $1,250.00 less than filing separately.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    await screen.findByText('Totals — 2024')
+    expect(screen.queryByText(/would cost/)).toBeNull()
+  })
+
+  it('never shows the note’s amount stale: dimmed while a save’s refetch is out, gone when it fails until a fresh answer lands', async () => {
+    marriedYear()
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const firstRetry = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const secondRetry = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    // The Retry's answer: filing separately now saves more.
+    const retried = separateWins(2024)
+    retried.scenarios = retried.scenarios.map((s) => (s.is_current ? { ...s, difference: '2000.00' } : s))
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementationOnce(() => firstRetry.promise)
+      .mockImplementationOnce(() => secondRetry.promise)
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const note = () => document.querySelector('.tax-filing-note')
+    expect(note()?.textContent).toContain(
+      'Married filing separately would cost $1,250.00 less than Married filing jointly for 2024.',
+    )
+    expect(note()?.classList.contains('is-loading')).toBe(true)
+    expect(note()?.getAttribute('aria-busy')).toBe('true')
+
+    // The refetch failed: the amount on screen may be the one the save just moved.
+    await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
+    expect(note()).toBeNull()
+
+    // The banner's Retry clears the banner, not the doubt: while it is out the answer still up is
+    // the one that failed to refresh, so the note stays gone — and stays gone when it fails again.
+    const retry = async (calls: number) => {
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      fireEvent.click(
+        within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }),
+      )
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(calls))
+      fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    }
+    await retry(3)
+    expect(note()).toBeNull()
+    await act(async () => firstRetry.reject(new ApiError('comparison unavailable', 503)))
+    expect(note()).toBeNull()
+    await retry(4)
+    expect(note()).toBeNull()
+
+    // A fresh answer lands: its amount, undimmed.
+    await act(async () => secondRetry.resolve(retried))
+    await waitFor(() =>
+      expect(note()?.textContent).toContain(
+        'Married filing separately would cost $2,000.00 less than Married filing jointly for 2024.',
+      ),
+    )
+    expect(note()?.classList.contains('is-loading')).toBe(false)
+    expect(note()?.getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('brings the note back when a fresh answer confirms the very amount that failed to refresh', async () => {
+    marriedYear()
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+    await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
+
+    // The Retry's answer is the one already up, to the byte: still a fresh answer, so the mark goes.
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(
+      within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }),
+    )
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const note = () => document.querySelector('.tax-filing-note')
+    await waitFor(() =>
+      expect(note()?.textContent).toContain(
+        'Married filing separately would cost $1,250.00 less than Married filing jointly for 2024.',
+      ),
+    )
+    expect(note()?.classList.contains('is-loading')).toBe(false)
+  })
+
+  it('dims an answer that failed to refresh when a year round trip brings it back without its banner', async () => {
+    twoMarriedYears()
+    // The real client drops every taxes snapshot once a write returns; this mocked one must too,
+    // or the way back to 2024 would paint the pre-save answer from its snapshot.
+    vi.mocked(putTaxBrackets).mockImplementation(async (year, body) => {
+      invalidateForMutation(`/taxes/years/${year}/brackets`)
+      return marriedBrackets(year, body.filing_status)
+    })
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const away = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const back = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementationOnce(() => away.promise)
+      .mockImplementationOnce(() => back.promise)
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+    await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    const heading = () => screen.getByRole('heading', { name: /^Filing status — 2024/ })
+    // Under its banner the answer is not being asked again, so nothing dims: the banner says it all.
+    expect(heading().closest('.loading-dim')?.classList.contains('is-loading')).toBe(false)
+
+    // To 2023 and back before either year's comparison returns: each year door clears the banner,
+    // and the answer that failed to refresh is the one up again — dimmed while its reload is out,
+    // and its Change button quiet.
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByRole('button', { name: '2024' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(4))
+    await waitFor(() => expect(heading()).toBeTruthy())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(heading().closest('.loading-dim')?.classList.contains('is-loading')).toBe(true)
+    const change = () => screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    expect(change().getAttribute('aria-disabled')).toBe('true')
+
+    // The reload lands: a fresh answer, undimmed. (2023's, superseded, lands on nobody.)
+    await act(async () => back.resolve(separateWins(2024)))
+    await waitFor(() => expect(heading().closest('.loading-dim')?.classList.contains('is-loading')).toBe(false))
+    expect(change().getAttribute('aria-disabled')).toBeNull()
+    await act(async () => away.resolve(separateWins(2023)))
+    expect(heading()).toBeTruthy()
+  })
+
+  it('opens the year’s own status tab from the missing-deduction alert, whichever tab was open', async () => {
+    marriedYear()
+    const sparse = summaryFor(2024)
+    sparse.warnings = [DEDUCTION_WARNING]
+    vi.mocked(fetchTaxSummary).mockResolvedValue(sparse)
+    renderPage('/taxes?section=tables')
+
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const alert = await screen.findByRole('alert')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Set the standard deduction in Tax tables' }))
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Tax tables' }).getAttribute('aria-selected')).toBe('true'),
+    )
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    expect(statusTab('Married filing jointly').textContent).toContain('(this year’s status)')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(searchOf().get('status')).toBeNull()
+  })
+
+  it('drops the ask when the year’s status changes, and opens the new status’ own tab', async () => {
+    marriedYear()
+    vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, 'married_joint'))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=filing')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+    const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Single/ }))
+    const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Single' })
+    await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+    fireEvent.click(confirmChange())
+
+    await waitFor(() => expect(fetchTaxBrackets).toHaveBeenLastCalledWith(2024, 'single'))
+    await waitFor(() => expect(pressed('Single')).toBe('true'))
+    // An editor remounted with the ask still alive shows Single only until the asked tab's load
+    // lands: the verdict is read once the tabs are idle.
+    await tabsIdle()
+    expect(pressed('Single')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+  })
+
+  it('drops the ask on a year switch: the new year opens on its own tab', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, filing_status: 'married_joint' },
+      { ...year2024, filing_status: 'married_joint' },
+    ])
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=filing')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2023, 'married_separate')
+  })
+
+  it('drops an ask that arrives off the Tax tables view: the editor opens on the year’s own tab', async () => {
+    marriedYear()
+    renderPage('/taxes?section=summary&status=married_separate')
+    await screen.findByText('Totals — 2024')
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Tax tables' }))
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2024, 'married_separate')
+  })
+
+  it('drops the ask when a status Undo moves the tables, which no year door does', async () => {
+    marriedYear()
+    vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, 'married_joint'))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+
+    // Filed Single for now; the change's toast carries the Undo that files the year jointly again.
+    fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+    const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Single/ }))
+    const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Single' })
+    await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+    fireEvent.click(confirmChange())
+    // The Single payload has landed: the editor stands on the year's new own tab.
+    await waitFor(() => expect(pressed('Single')).toBe('true'))
+    await tabsIdle()
+
+    // The ask is made over the Single tables…
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+    const separateLoads = () =>
+      vi.mocked(fetchTaxBrackets).mock.calls.filter(([, status]) => status === 'married_separate').length
+    const asked = separateLoads()
+
+    // …and the Undo's list reload carries the year back to jointly: no year door, no enterYear.
+    const change = toast.success.mock.calls.find(([message]) => message === 'Changed 2024 filing status to Single')
+    const options = change?.[1] as { action: { onAction: () => void } }
+    options.action.onAction()
+    await waitFor(() => expect(statusTab('Married filing jointly').textContent).toContain('(this year’s status)'))
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(separateLoads()).toBe(asked)
+  })
+
+  it('serves the Inputs view’s pointer: the year’s own tab, even after another was open', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => {
+      const inputs = marriedInputsFor(year)
+      // The pointer sits under the Deductions heading, which shows even with no rows left in it.
+      return { ...inputs, sections: [...inputs.sections, { section: 'deductions', items: [] }] }
+    })
+    renderPage('/taxes?section=tables')
+
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Inputs' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Tax tables' }))
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(searchOf().get('status')).toBeNull()
+  })
+
+  // The Inputs view's pointer asks for the year's own tab; the pointer sits under the Deductions
+  // heading, which shows even with no rows left in it.
+  function withDeductionsPointer() {
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => {
+      const inputs = marriedInputsFor(year)
+      return { ...inputs, sections: [...inputs.sections, { section: 'deductions', items: [] }] }
+    })
+  }
+  async function followPointer() {
+    fireEvent.click(screen.getByRole('tab', { name: 'Inputs' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Tax tables' }))
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Tax tables' }).getAttribute('aria-selected')).toBe('true')
+  }
+
+  // The year's own tab is empty, so it offers the clone; the clone fills it and flags a table.
+  function emptyJointTab() {
+    marriedYear()
+    withDeductionsPointer()
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) =>
+      status === 'married_joint'
+        ? {
+            ...marriedBrackets(year, status),
+            statuses_with_rows: ['single', 'married_separate'],
+            jurisdictions: { federal: [], state: [], medicare: [], social_security: [], disability: [], capital_gains: [] },
+          }
+        : marriedBrackets(year, status),
+    )
+  }
+  const jointClone = (year: number): TaxBracketsCloneOut => ({
+    ...marriedBrackets(year, 'married_joint'),
+    review_flags: { verbatim_ok: [], review: ['federal'] },
+  })
+
+  it('leaves the editor alone when the ask is for the tab on screen: a clone’s review notes stay', async () => {
+    emptyJointTab()
+    vi.mocked(cloneBrackets).mockImplementation(async (year: number) => jointClone(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+    expect(await screen.findByText('review thresholds')).toBeTruthy()
+    await tabsIdle()
+    const loads = vi.mocked(fetchTaxBrackets).mock.calls.length
+
+    await followPointer()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(screen.getByText('review thresholds')).toBeTruthy()
+    expect(fetchTaxBrackets).toHaveBeenCalledTimes(loads)
+  })
+
+  it('leaves the editor alone when the ask is for the tab a clone is still filling', async () => {
+    emptyJointTab()
+    const cloned = deferred<TaxBracketsCloneOut>()
+    vi.mocked(cloneBrackets).mockImplementation(() => cloned.promise)
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+
+    await followPointer()
+    await act(async () => cloned.resolve(jointClone(2024)))
+    expect(await screen.findByText('review thresholds')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clone from 2024 single tables' })).toBeNull()
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2024, 'married_separate')
+  })
+
+  it('still moves an editor the user pressed onto another tab — landed, or still loading', async () => {
+    marriedYear()
+    withDeductionsPointer()
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+    await followPointer()
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    expect(pressed('Married filing separately')).toBe('false')
+
+    // A press still loading shows nothing yet: the tab it leaves is not the tab on screen.
+    const held = deferred<TaxBracketsOut>()
+    vi.mocked(fetchTaxBrackets).mockImplementation((year, status) =>
+      status === 'married_separate' ? held.promise : Promise.resolve(marriedBrackets(year, status)),
+    )
+    await tabsIdle()
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(statusTab('Single').getAttribute('aria-disabled')).toBe('true'))
+    await followPointer()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    await act(async () => held.resolve(marriedBrackets(2024, 'married_separate')))
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+  })
+
+  // Two married years, so the separate tab exists in both and a surviving ask would open it.
+  function twoMarriedYears() {
+    marriedYear()
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, filing_status: 'married_joint' },
+      { ...year2024, filing_status: 'married_joint' },
+    ])
+  }
+
+  it('drops a cold arrival’s ask when its year fails to load: the next year opens on its own tab', async () => {
+    twoMarriedYears()
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => {
+      if (year === 2024) throw new ApiError('tax year unavailable', 503)
+      return marriedInputsFor(year)
+    })
+    renderPage('/taxes?section=tables&status=married_separate')
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't load tax year 2024")
+    expect(searchOf().get('status')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2023, 'married_separate')
+  })
+
+  it('drops a cold arrival’s ask when the year is switched before its payload lands', async () => {
+    twoMarriedYears()
+    const first = deferred<TaxInputsOut>()
+    vi.mocked(fetchTaxInputs).mockImplementation((year: number) =>
+      year === 2024 ? first.promise : Promise.resolve(marriedInputsFor(year)),
+    )
+    renderPage('/taxes?section=tables&status=married_separate')
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+
+    fireEvent.click(await screen.findByRole('button', { name: '2023' }))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2023, 'married_separate')
+    // The superseded load lands on nobody.
+    await act(async () => first.resolve(marriedInputsFor(2024)))
+    expect(screen.getByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+  })
+
+  it('drops a cold arrival’s ask when its first load fails, before a revalidated list reloads the year', async () => {
+    marriedYear()
+    // An earlier visit's list, seeded, and no detail snapshot: the arrival waits on its first load.
+    setSnapshot('taxes:years', [{ ...year2024, filing_status: 'married_joint', input_count: 1 }])
+    const list = deferred<TaxYearOut[]>()
+    vi.mocked(fetchTaxYears).mockImplementationOnce(() => list.promise)
+    vi.mocked(fetchTaxInputs).mockRejectedValueOnce(new ApiError('inputs unavailable', 503))
+    renderPage('/taxes?section=tables&status=married_separate')
+    await screen.findByText(/load tax year 2024/)
+    // The list differs from the seed, so loadYears re-selects the year: a reload outside enterYear.
+    await act(async () => list.resolve([{ ...year2024, filing_status: 'married_joint' }]))
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Tables for status' })).toBeTruthy())
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(vi.mocked(fetchTaxBrackets).mock.calls.some(([, status]) => status === 'married_separate')).toBe(false)
+  })
+
+  it('drops an ask without remounting the editor over the year it leaves', async () => {
+    twoMarriedYears()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=filing')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    const next = deferred<TaxInputsOut>()
+    vi.mocked(fetchTaxInputs).mockImplementation((year: number) =>
+      year === 2023 ? next.promise : Promise.resolve(marriedInputsFor(year)),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    // 2023 is on its way: the 2024 editor stays exactly as it was, dimmed under the load.
+    expect(screen.getByRole('heading', { name: /^Bracket tables — 2024/ })).toBeTruthy()
+    expect(pressed('Married filing separately')).toBe('true')
+    expect(statusTab('Single').getAttribute('aria-disabled')).toBeNull()
+
+    await act(async () => next.resolve(marriedInputsFor(2023)))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+  })
+})

@@ -127,6 +127,10 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
         </form>
         <form className="settings-card-form household-date" onSubmit={(event) => { event.preventDefault(); saveDate() }}>
           <label>Marriage date<input className="field-input" type="date" value={dateBox} readOnly={dateState.status === 'saving'} onChange={(event) => { setDateBox(event.target.value); dateState.clearError() }} /></label>
+          {/* Since 2026-12-07 (filing-status spec §13) the date also decides each tax year's
+              statuses: with a date, married on its Dec 31 → the married statuses, after it →
+              Single; blank → all three (spec §5). */}
+          <p className="settings-note">Also decides which filing statuses each tax year can use.</p>
           <p className="settings-note">Blank = not set. Nothing is backfilled — partner accounts and balances start when you enter them.</p>
           <div className="settings-card-actions">
             <SaveButton type="submit" className="button button-primary" state={dateState}>Save marriage date</SaveButton>

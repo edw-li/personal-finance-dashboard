@@ -110,15 +110,15 @@
   white-space: nowrap;
 }
 
-/* Married-joint years only. The auto-fill masonry collapses to ONE grid column so a section's
-   person header sits directly over the boxes it names — at two grid columns the header would
-   line up with the left one and lie about the right. A one-column year never gets this class,
-   so its two-up layout is untouched. */
+/* Two-column years only: married at year-end, MFJ or MFS (2026-12-07 spec §9). The auto-fill
+   masonry collapses to ONE grid column so a section's person header sits directly over the boxes
+   it names — at two grid columns the header would line up with the left one and lie about the
+   right. A one-column year never gets this class, so its two-up layout is untouched. */
 .tax-input-grid.is-split {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Married-joint rows: the label track is CAPPED and the row left-justified (2026-09-13 polish
+/* Two-column rows: the label track is CAPPED and the row left-justified (2026-09-13 polish
    spec §12; audit W4: a minmax(0, 1fr) track stretched to 675px and put 604px of nothing between
    the label and its box on 46 rows). 40ch holds the longest label — "Sec 199A QBI deduction (20%
    of qualified REIT/PTP dividends)" already ellipsises with a title fallback. */
@@ -894,6 +894,38 @@
   cursor: pointer;
 }
 
+/* A status the year cannot use (2026-12-07 spec §5): its radio is disabled, so the row goes muted
+   and stops promising a click. */
+.filing-status-option.is-unavailable {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* The server's reason under a disabled status, set in from the radio so it reads as that option's
+   fine print rather than as another option. */
+.filing-status-reason {
+  margin: -0.15rem 0 0.15rem 1.45rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+/* The year's OWN status is one it cannot use (stored before the marriage date was entered or
+   moved): the page's MFS-caveat recipe (TaxesPage.css .filing-status-caveat), in the text colour
+   because it is the dialog's one warning. Copied, not imported — a component never depends on the
+   page sheet. */
+.filing-status-warning {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 /* What the chosen status would mean: the server's rules, in the text colour — these sentences
    are the reason the dialog exists, not fine print. */
 .filing-status-consequences {
@@ -937,4 +969,81 @@
   border-radius: 8px;
   background: var(--surface-2);
   font-size: 0.85rem;
+}
+
+/* The Filing status view (2026-12-07 filing-status spec §12): layout only, on existing tokens.
+   The headline block sits under the card's title, one sentence per line. */
+.filing-headline {
+  margin: 0.2rem 0 0.9rem;
+}
+
+.filing-headline-line {
+  margin: 0 0 0.4rem;
+  font-size: 0.9rem;
+}
+
+/* The caution under a recommendation to file separately: the advisory amber, never an error. */
+.filing-headline-caution {
+  margin: 0 0 0.5rem;
+  padding-left: 8px;
+  border-left: 3px solid var(--warn);
+  font-size: 0.8rem;
+}
+
+/* The unmarried reference is never an option on a married year: its figure is muted. */
+.filing-reference .stat-value-figure {
+  color: var(--muted);
+}
+
+/* A door for a column no headline line names (the reference, an unmarried year's Single). */
+.filing-door {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
+
+/* The breakdown and the per-return tables scroll sideways rather than squeeze. */
+.filing-table-scroll {
+  overflow-x: auto;
+  margin-top: 0.4rem;
+}
+
+/* Each box is a named stop the arrow keys scroll (role="region", tabIndex 0). Its ring is drawn
+   inset: the per-return box sits flush inside a Disclosure whose content clips (disclosure.css),
+   where index.css's outside ring would be cut at both sides. */
+.filing-table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row labels are row headers (<th scope="row">) so a screen reader names each figure's row,
+   but they read as the body text beside them: none of .data-table th's small header caps. */
+.filing-table tbody th {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+}
+
+/* Total is the row the columns are compared on — its label as well as its figures. */
+.filing-table .filing-total-row :is(th, td) {
+  font-weight: 600;
+}
+
+.filing-returns {
+  margin-top: 0.75rem;
+}
+
+/* The standing notes sit apart from the table they qualify. */
+.filing-notes {
+  margin-top: 1rem;
+}
+
+/* The Summary's filing-status note (2026-12-07 filing-status spec §13): one line under the totals'
+   tile row, the comparison's door at its end. The margins are .marginal-sentence's; the top one
+   folds into the row's own bottom margin, and the jurisdiction table's 1.1rem top margin takes
+   over below it. */
+.tax-filing-note {
+  margin: 0.2rem 0 0.9rem;
+  font-size: 0.9rem;
 }

@@ -94,4 +94,12 @@ export const FEED_SKELETON = {
   // The offerings card, measured the same way with two offerings: 335.8 tall (the hint, the add form,
   // Add offering, the table header + two rows) less the chrome. It was 18 + 6 × 33 (216).
   esppOfferings: 276,
+  // The Filing status card (2026-12-07 filing-status spec §12.6), measured at 1440 in Edge on a real
+  // married year after its first-run setup — three comparable columns, the three standing notes and
+  // one engine-warning line: 809.7 tall, less the chrome (the ghost of a 710 body measured 770.2, so
+  // 60.2), and a 750 body's ghost stands 810.2. It was a term-by-term sum (710) worked out before any
+  // real comparison existed, 39.5px short. An unmarried year's card lands about 220px shorter and a
+  // married year missing its tables about 110px taller; the card is alone in its view, so either way
+  // only the page's height moves, never anything above it.
+  taxesFiling: 750,
 } as const

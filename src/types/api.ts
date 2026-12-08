@@ -811,24 +811,39 @@ export interface TaxStatusOption {
   /** Whose withholding the Will I owe? card would count under this status — the card's own
    *  rule; empty off the card's year. Optional on older payloads (none then moves). */
   withholding_people?: TaxPersonOut[]
+  /** Whether the year may be filed under this status (2026-12-07 spec §5): not Single for a
+   *  household married on Dec 31, not MFJ or MFS for one whose marriage date is after the year.
+   *  Optional on older payloads — and absent means available. */
+  available?: boolean
+  /** The server's sentence for an unavailable status, shown under its disabled radio; null while
+   *  available. */
+  unavailable_reason?: string | null
 }
 
 export interface TaxStatusOptions {
   year: number
   current: FilingStatus
   options: TaxStatusOption[]
+  /** Was the household married on Dec 31 of the year (2026-12-07 spec §4)? Optional on older
+   *  payloads. */
+  married_at_year_end?: boolean
+  /** What decided it: the marriage date in Settings → Household, or — with none entered — the
+   *  year's own status. */
+  married_basis?: 'marriage_date' | 'filing_status'
 }
 
 // PATCH /taxes/years/{year} — the year row's one mutable field. Flipping it changes which
-// bracket tables the engine walks, whether the per-person inputs split into two columns,
-// and therefore every figure on the page: the caller reloads the year afterwards.
+// bracket tables the engine walks, and therefore every figure on the page: the caller reloads
+// the year afterwards. The Inputs columns follow whether the household was married on Dec 31
+// (2026-12-07 spec §4, §9), which the status decides only while no marriage date is entered.
 export interface TaxYearUpdate {
   filing_status: FilingStatus
 }
 
-// One person COLUMN of a year's return, in render order (primary first). Not the household
-// roster: the server has already narrowed it to the people THIS year's status covers —
-// everybody under married-joint, the primary alone under single and MFS.
+// One person on a year's payload, in render order (primary first). Not the household roster
+// as such: each list is narrowed by its own payload's rule, documented where it is used — the
+// Inputs columns by the year-end marriage fact (2026-12-07 spec §9), a status option and a tax
+// tables tab by the people that status' return covers.
 export interface TaxPersonOut {
   id: number
   name: string
@@ -865,9 +880,10 @@ export interface TaxInputItemOut {
   // Present-ness (not is_derived) is what a chip renders on. Always null on a derived key:
   // a computed total is shown, not offered.
   suggested: string | null
-  // Where `suggested` came from when it is NOT this key's sheet formula — "last year's" for
-  // the deduction rows carried forward from the prior year. Null means the formula, and the
-  // chip keeps its default "suggested" wording.
+  // Where `suggested` came from when it is NOT this key's sheet formula. Always null since
+  // 2026-12-07 (filing-status spec §9): the one source it ever named — "last year's", for the
+  // deduction rows carried forward — moved with those rows to Tax tables (StatusFigure.last_year).
+  // Still on the wire, so still in the type.
   suggestion_source: string | null
   // The server's human caption for a computed line ("Annual Salary ÷ 24"), null on an
   // editable one. Presentation owned by the code that owns the formula (tax_keys'
@@ -883,13 +899,18 @@ export interface TaxInputSectionOut {
 
 export interface TaxInputsOut {
   year: number
-  // The status these columns were assembled under — the payload's own answer, so the form
-  // can never draw two columns for a year the engine is reading as one return.
+  // The YEAR's own status (the year row's) — the tab the Deductions pointer opens in Tax tables.
+  // The columns no longer follow it alone (2026-12-07 spec §9).
   filing_status: FilingStatus
-  // The person columns, primary first. Empty on a roster-less database, which reproduces
-  // the pre-household payload exactly.
+  // The person columns, primary first: everyone on the roster when the household was married on
+  // Dec 31 — MFS years too, so both returns can be filled — and the primary alone otherwise.
+  // Empty on a roster-less database, which reproduces the pre-household payload exactly.
   people: TaxPersonOut[]
   sections: TaxInputSectionOut[]
+  // Was the household married on Dec 31 of the year (spec §4)? The YEAR fact the columns follow,
+  // and what the one-column hint asks. Optional: on a payload without it the year's status stands
+  // in — married unless Single — as the server's own rule does when no marriage date is entered.
+  married_at_year_end?: boolean
 }
 
 // One computed total, for one column. `person_id` is null on a household key and on a
@@ -972,6 +993,13 @@ export interface TaxBracketsOut {
   // defaults. Always present, so a person with no table of their own is an entry of empty
   // lists rather than an absence.
   per_person: PersonBracketsOut[]
+  // THIS status' deductions & credits for the year (2026-12-07 filing-status spec §10.2): always
+  // the three, in STATUS_FIGURE_KEYS order (backend app/tax_keys.py), each with its stored value
+  // and the same status' figure for the year before.
+  figures: StatusFigure[]
+  // Was the household married on Dec 31 of the year (spec §4)? A YEAR fact, the same on every
+  // status' payload: it puts both married tabs in the editor (spec §10.1).
+  married_at_year_end: boolean
 }
 
 // Per-jurisdiction FULL REPLACE within ONE status: a jurisdiction absent from the body is
@@ -994,10 +1022,41 @@ export interface TaxBracketsUpdate {
 export interface BracketCloneReviewFlags {
   verbatim_ok: string[]
   review: string[]
+  // What the clone did to the DEDUCTIONS & CREDITS (2026-12-07 spec §10.3), which it copies from
+  // the source year's Single figures into a status that has none: 'verbatim_ok' only for a year's
+  // own Single figures into MFS (separate figures equal Single's), 'review' otherwise (joint
+  // figures are normally twice Single's; another year's belong to that year), null — or absent,
+  // from an older server — when it copied none.
+  figures?: 'verbatim_ok' | 'review' | null
 }
 
 export interface TaxBracketsCloneOut extends TaxBracketsOut {
   review_flags: BracketCloneReviewFlags
+}
+
+// The three published figures that move with filing status (2026-12-07 filing-status spec §6.1):
+// stored per (year, status) in their own table, never among the inputs. Mirrors the backend's
+// STATUS_FIGURE_KEYS (app/tax_keys.py), whose order every payload keeps.
+export type StatusFigureKey =
+  | 'standard_deduction'
+  | 'state_standard_deduction'
+  | 'state_exemption_credits'
+
+export interface StatusFigure {
+  key: StatusFigureKey
+  label: string
+  // The stored figure for (year, this status), 4dp; null when none is stored.
+  value: string | null
+  // The same status' figure for the year before, 4dp — what the "last year's" chip offers an
+  // empty box. Null when that year holds none.
+  last_year: string | null
+}
+
+// PUT /taxes/years/{year}/figures. Only the keys named are touched, and null deletes that figure;
+// an unknown key, a negative value or one past the money bound is a 422.
+export interface StatusFiguresUpdate {
+  filing_status: FilingStatus
+  figures: Partial<Record<StatusFigureKey, string | null>>
 }
 
 export interface IncomeTaxOut {
@@ -1091,6 +1150,87 @@ export interface TaxSummariesOut {
   // and a null-sectioned entry would be a landmine in every consumer. Optional here so the
   // repo's existing `{ years: [...] }` fixtures keep compiling; read it with `?? []`.
   incomplete?: TaxIncompleteYearOut[]
+}
+
+// --- taxes: filing-status comparison ---
+// GET /taxes/years/{year}/filing-comparison (2026-12-07 filing-status spec §11): the year priced
+// under each status it can use, from the same stored inputs. Money arrives as 2dp Decimal strings
+// and is rendered verbatim — the browser takes no difference of its own.
+
+/** One column's tax, line by line — summed over its returns. The state line is floored at 0 on
+ *  every return (its credits are nonrefundable), so no line here is negative. */
+export interface ComparisonLines {
+  federal: string
+  capital_gains: string
+  niit: string
+  state: string
+  medicare: string
+  social_security: string
+  disability: string
+}
+
+/** One return behind a column: the joint return, or one person's separate (or Single) return. */
+export interface ComparisonReturn {
+  /** null on the joint return, and on a roster-less database's one return. */
+  person_id: number | null
+  name: string | null
+  total_tax: string
+  lines: ComparisonLines
+  /** The federal line's AGI; it can be negative. */
+  agi: string
+  deduction_method: 'standard' | 'itemized'
+  deduction_amount: string
+}
+
+/** One column: an option the year can be filed under, or the unmarried reference. */
+export interface ComparisonScenario {
+  filing_status: FilingStatus
+  /** FILING_STATUS_LABELS[status]; the reference column is labelled by the client. */
+  label: string
+  role: 'option' | 'reference'
+  /** The year's own status. */
+  is_current: boolean
+  /** Status-sensitive tables this status lacks, in the server's order: federal, state, medicare, capital_gains. */
+  tables_missing: string[]
+  /** Deductions & credits keys this status lacks. */
+  figures_missing: string[]
+  /** False when any table is missing: no totals at all. */
+  computable: boolean
+  /** False when anything is missing: the column takes no part in the recommendation. */
+  comparable: boolean
+  total_tax: string | null
+  /** This total minus the recommended total; null without a recommendation or a total. Negative
+   *  only on the reference (two Single returns cheaper: a marriage penalty). Can be set on a
+   *  column that is not comparable (the reference with its figures missing); the view never
+   *  shows it there. */
+  difference: string | null
+  lines: ComparisonLines | null
+  deduction_rule: 'each_best' | 'both_standard' | 'both_itemized'
+  returns: ComparisonReturn[]
+  /** Sentences about this column, rendered verbatim: one per return whose state line was floored
+   *  at 0 (on any column, the joint one included) and the capital-loss clamp on a separate return. */
+  notes: string[]
+  /** Engine warnings, de-duplicated across the column's returns; a spouse's separate return
+   *  names only that spouse's own missing per-person inputs. */
+  warnings: string[]
+}
+
+export interface FilingComparison {
+  year: number
+  /** The year's own STORED status: a plain string on the wire (an odd stored value is served
+   *  rather than refused). Check it with isFilingStatus before labelling or linking it. */
+  filing_status: string
+  married_at_year_end: boolean
+  /** What decided `married_at_year_end`: the marriage date, or the status when none is entered. */
+  married_basis: 'marriage_date' | 'filing_status'
+  marriage_date: string | null
+  /** The cheaper of MFJ and MFS when both are comparable (a tie goes to MFJ); 'single' on an
+   *  unmarried year; null otherwise. */
+  recommended: FilingStatus | null
+  /** Social Security / disability DEFAULT tables the year's own status lacks. Every column walks the year status' payroll, so the line is the same in every column — $0 for anyone without a table of their own. */
+  payroll_tables_missing: string[]
+  /** Married: [married_joint, married_separate, single (reference)]. Otherwise: [single]. */
+  scenarios: ComparisonScenario[]
 }
 
 // --- taxes: what-if ---

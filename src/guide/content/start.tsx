@@ -141,7 +141,7 @@ export const START_CARDS: GuideCard[] = [
         where: 'Settings → Household → Household',
         steps: [
           'Press **Add member** for each person.',
-          'Then **Marriage date** if you are married — it marks the net-worth trend and nothing else; filing status is chosen per year on Taxes.',
+          'Then **Marriage date** if you are married — it marks the net-worth trend and decides which filing statuses each tax year can use.',
           'Adding a person backfills nothing: their accounts and balances start where you enter them.',
         ],
         to: '/settings?section=household#household',

@@ -448,9 +448,9 @@ export const INCOME_CARDS: GuideCard[] = [
     id: 'page-taxes',
     title: 'Taxes',
     purpose:
-      'The year’s tax as the engine computes it from your inputs and bracket tables — totals, marginal rates, will-I-owe, and a what-if sandbox.',
+      'The year’s tax as the engine computes it from your inputs and tax tables — totals, a filing-status comparison, marginal rates, will-I-owe, and a what-if sandbox.',
     to: '/taxes',
-    views: ['Summary', 'What-if', 'Inputs', 'Tax tables'],
+    views: ['Summary', 'Filing status', 'Inputs', 'Tax tables', 'What-if'],
     keywords: ['taxes', 'tax', 'brackets', 'irs', 'refund', 'owe', 'filing', 'calculate taxes'],
     tasks: [
       {
@@ -459,37 +459,62 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Taxes → New tax year…',
         steps: [
           'Press **New tax year…** in the title row, type the year, and press **Create year**.',
-          'Then set its filing status and check the copied figures against this year’s published tables.',
+          'Then check its filing status, and the copied Single tables and deductions & credits against this year’s published figures.',
         ],
         to: '/taxes',
         keywords: ['new tax year', 'create year', 'next year'],
+      },
+      {
+        id: 'taxes-filing-compare',
+        title: 'Compare filing statuses',
+        where: 'Taxes → Filing status',
+        steps: [
+          'Open **Filing status**: the year’s tax as one joint return, as two separate returns, and as two Single returns for reference.',
+          'Add whatever a column says it is missing — its door opens that status’ tab in Tax tables.',
+          'Separate returns: on the Married filing separately tab, while it’s empty, press **Clone from <year> single tables**.',
+          'Then set three thresholds to the published separate figures, about half the joint ones: federal 37%, capital gains 20%, Medicare 0.9% (its 2.35% row).',
+          'The rest match Single, deductions & credits included.',
+          'Read the recommendation: the cheaper of filing jointly and separately, with an exact tie going to jointly.',
+          'If it differs from the year’s status, press **Change <year> to <status>** — the toast offers Undo.',
+        ],
+        to: '/taxes?section=filing',
+        watch: [
+          'Household lines (investments, itemized deductions, 1099 income) sit on the primary’s return in the separate columns.',
+          'California community-income splitting is not modeled: confirm a separate filing with a tax preparer.',
+        ],
+        keywords: ['married', 'joint', 'separate', 'mfj', 'mfs', 'compare', 'which status'],
       },
       {
         id: 'taxes-filing-status',
         title: 'Set the filing status',
         where: 'Taxes → Filing status',
         steps: [
-          'Press **Change…** beside the filing status in the sticky row, and pick **Single**, **Married filing jointly** or **Married filing separately**.',
+          'Compare first: **Filing status** shows the year’s tax under each status it can use, and **Change <year> to <status>** applies its recommendation.',
+          'Or press **Change…** beside the filing status in the sticky row, and pick **Single**, **Married filing jointly** or **Married filing separately**.',
           'Read what it would mean — whose inputs count, missing tables, next year’s safe harbor — then press **Change to <status>**.',
           'The change is logged: **Undo** on the toast puts the old status back.',
-          'The year then needs bracket tables for that status before the engine will price it.',
+          'The year then needs that status’ Tax tables before the engine prices it, and its deductions & credits before the total is right.',
         ],
-        to: '/taxes',
-        watch: ['Married filing separately does not model California community-income splitting — treat its state figures as unreliable.'],
+        to: '/taxes?section=filing',
+        watch: [
+          'Married filing separately does not model California community-income splitting — treat its figures, federal and state, as unreliable.',
+          'A status the marriage date rules out is greyed out in the dialog, with the reason beneath it.',
+        ],
         keywords: ['married', 'joint', 'single', 'filing status'],
       },
       {
         id: 'taxes-tables',
-        title: 'Enter bracket tables',
+        title: 'Enter tax tables',
         where: 'Taxes → Tax tables',
         steps: [
           'Pick the status tab, then the jurisdiction: **Federal**, **State**, **Medicare**, **Social Security**, **Disability** or **Capital gains**.',
           'Press **Add bracket** per row, then type the rate as a percent and the income it starts at.',
           'Press **Save** — each table saves on its own, and twelve rows is the most one holds.',
           'Saving a table with no rows deletes it, after a confirm.',
+          'Each status tab also holds that status’ deductions & credits — the standard deductions and the state exemption credits.',
         ],
         to: '/taxes?section=tables',
-        keywords: ['brackets', 'bracket tables', 'rates', 'thresholds', 'ftb'],
+        keywords: ['brackets', 'bracket tables', 'rates', 'thresholds', 'ftb', 'standard deduction', 'exemption credits'],
       },
       {
         id: 'taxes-inputs',
@@ -553,6 +578,8 @@ export const INCOME_CARDS: GuideCard[] = [
         to: '/taxes?section=whatif',
         keywords: ['override', 'max 401k', 'scenario', 'what if input'],
       },
+    ],
+    more: [
       {
         id: 'taxes-whatif-apply',
         title: 'Apply overrides to the stored year',
@@ -565,8 +592,6 @@ export const INCOME_CARDS: GuideCard[] = [
         to: '/taxes?section=whatif',
         keywords: ['apply overrides', 'write scenario'],
       },
-    ],
-    more: [
       {
         id: 'taxes-tables-clone',
         title: 'Clone tables into a married status',
@@ -574,8 +599,13 @@ export const INCOME_CARDS: GuideCard[] = [
         steps: [
           'On the empty married tab, press **Clone from <year> single tables**.',
           'Then edit every table badged review thresholds; the ones badged copied verbatim are already right.',
+          'The deductions & credits come across too, into a tab that has none: joint ones are normally twice Single’s, separate ones equal Single’s.',
         ],
         to: '/taxes?section=tables',
+        watch: [
+          'Opening another status tab clears the badges, so edit the badged tables before you leave this one.',
+          'A per-person table saved on the tab before the clone blocks it, though the button still shows — **Remove — use the default**, then clone.',
+        ],
         keywords: ['clone tables', 'married tables'],
       },
       {
@@ -589,6 +619,10 @@ export const INCOME_CARDS: GuideCard[] = [
           '**Remove — use the default** deletes a stored table; that person falls back to the default rows.',
         ],
         to: '/taxes?section=tables',
+        watch: [
+          'The Single and Married filing separately tabs cover the primary alone, so only the Married filing jointly tab offers a table for a spouse.',
+          'On a married tab still empty, press **Clone from <year> single tables** first — a table saved before it blocks the clone.',
+        ],
         keywords: ['per person', 'social security table', 'disability table'],
       },
       {
@@ -627,7 +661,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Taxes → New tax year…',
         steps: [
           'Open **New tax year…**, press the delete entry, then confirm inside the popover.',
-          'The year’s inputs and its bracket tables go with it.',
+          'The year’s inputs and its tax tables go with it.',
         ],
         to: '/taxes',
       },
@@ -640,10 +674,10 @@ export const INCOME_CARDS: GuideCard[] = [
       },
     ],
     watch: [
-      'In Tax tables, **Tables for status** picks which tables you edit — the year’s own is marked, and editing another status moves no totals.',
+      'In Tax tables, **Tables for status** picks which tables you edit — the year’s own is marked; another status’ tables move only its Filing status column, never the Summary.',
       'With no tables for the year’s status every figure reads as a dash rather than 0, and the summary offers the way in.',
       'Applying overrides is refused on a two-column year — a per-person input has to be edited in Tax inputs, which says which person.',
-      'Deleting a tax year takes its inputs and its bracket tables with it, and cannot be undone.',
+      'Deleting a tax year takes its inputs and its tax tables with it, and cannot be undone.',
     ],
   },
 ]

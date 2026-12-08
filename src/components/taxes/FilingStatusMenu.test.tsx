@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { FilingStatus, TaxStatusOptions } from '../../types/api'
@@ -217,5 +217,133 @@ describe('FilingStatusMenu (2026-09-23 spec §W8)', () => {
     fireEvent.click(radio(/^Single/))
     const change = within(dialog()).getByRole('button', { name: 'Change to Single' }) as HTMLButtonElement
     expect(change.getAttribute('aria-disabled') === 'true').toBe(true)
+  })
+})
+
+// 2024 for a household married on Dec 31 of it (2026-12-07 spec §5): the server refuses Single, in
+// its own words. The date is invented.
+const SINGLE_REFUSED =
+  "Single isn't available for 2024: you were married on Dec 31 (marriage date March 3, 2024)."
+
+function marriedOptions(current: FilingStatus): TaxStatusOptions {
+  const rules = optionsFor(current, false)
+  return {
+    ...rules,
+    married_at_year_end: true,
+    married_basis: 'marriage_date',
+    options: rules.options.map((option) =>
+      option.status === 'single'
+        ? { ...option, available: false, unavailable_reason: SINGLE_REFUSED }
+        : { ...option, available: true, unavailable_reason: null },
+    ),
+  }
+}
+
+describe('FilingStatusMenu — statuses the year cannot use (2026-12-07 spec §5)', () => {
+  const settled = () => waitFor(() => expect(dialog().textContent).not.toMatch(/Reading what/))
+
+  it('renders a refused status as a disabled radio with the server’s reason under it', async () => {
+    vi.mocked(fetchStatusOptions).mockResolvedValue(marriedOptions('married_joint'))
+    mount('married_joint')
+    fireEvent.click(trigger())
+    await settled()
+    const single = radio(/^Single/)
+    expect(single.disabled).toBe(true)
+    // The reason sits under the option, and is the radio's description for a reader.
+    const reason = document.getElementById(single.getAttribute('aria-describedby') ?? '')
+    expect(reason?.textContent).toBe(SINGLE_REFUSED)
+    expect(within(dialog()).getByText(SINGLE_REFUSED)).toBe(reason)
+    expect(radio(/^Married filing jointly/).disabled).toBe(false)
+    expect(radio(/^Married filing separately/).disabled).toBe(false)
+    // The year's own status is usable, so there is nothing to warn about.
+    expect(dialog().querySelector('.filing-status-warning')).toBeNull()
+  })
+
+  it('warns when the year’s own status is one it cannot use, and still lets it change', async () => {
+    vi.mocked(fetchStatusOptions).mockResolvedValue(marriedOptions('single'))
+    const { onChange } = mount('single')
+    fireEvent.click(trigger())
+    await settled()
+    // Announced as it arrives: the warning lives in the dialog's polite live region.
+    const warning = dialog().querySelector('[aria-live="polite"] > .filing-status-warning')
+    expect(warning?.textContent).toBe(SINGLE_REFUSED)
+    // Stored before the marriage date was entered: the radio stays reachable — the caret is on
+    // it — and the warning is what describes it.
+    const single = radio(/^Single/)
+    expect(single.disabled).toBe(false)
+    expect(single.checked).toBe(true)
+    expect(single.getAttribute('aria-describedby')).toBe(warning?.id)
+    fireEvent.click(radio(/^Married filing jointly/))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Change to Married filing jointly' }))
+    expect(onChange).toHaveBeenCalledWith('married_joint', expect.any(HTMLButtonElement))
+  })
+
+  it('drops a choice the arriving rules refuse, back to the year’s own status', async () => {
+    let answer: (rules: TaxStatusOptions) => void = () => {}
+    vi.mocked(fetchStatusOptions).mockReturnValue(
+      new Promise<TaxStatusOptions>((resolve) => {
+        answer = resolve
+      }),
+    )
+    mount('married_joint')
+    fireEvent.click(trigger())
+    // Chosen while the rules were still on their way.
+    fireEvent.click(radio(/^Single/))
+    expect(radio(/^Single/).checked).toBe(true)
+    answer(marriedOptions('married_joint'))
+    await settled()
+    // A disabled radio is never the checked one, and the PATCH would only 422.
+    expect(radio(/^Single/).checked).toBe(false)
+    expect(radio(/^Married filing jointly/).checked).toBe(true)
+    const change = within(dialog()).getByRole('button', { name: 'Change to…' })
+    expect(change.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('moves the caret off a choice the arriving rules disable, onto the radio checked now (review nit)', async () => {
+    let answer: (rules: TaxStatusOptions) => void = () => {}
+    vi.mocked(fetchStatusOptions).mockReturnValue(
+      new Promise<TaxStatusOptions>((resolve) => {
+        answer = resolve
+      }),
+    )
+    mount('married_joint')
+    fireEvent.click(trigger())
+    // Chosen from the keyboard's position while the rules were on their way: the caret is on it.
+    act(() => radio(/^Single/).focus())
+    fireEvent.click(radio(/^Single/))
+    answer(marriedOptions('married_joint'))
+    await settled()
+    // Disabled now, so the caret would be stranded on it: it moves to the year's own status.
+    expect(radio(/^Single/).disabled).toBe(true)
+    expect(document.activeElement).toBe(radio(/^Married filing jointly/))
+  })
+
+  it('leaves the caret where it is when it was not on the choice the rules disable', async () => {
+    let answer: (rules: TaxStatusOptions) => void = () => {}
+    vi.mocked(fetchStatusOptions).mockReturnValue(
+      new Promise<TaxStatusOptions>((resolve) => {
+        answer = resolve
+      }),
+    )
+    mount('married_joint')
+    fireEvent.click(trigger())
+    fireEvent.click(radio(/^Single/))
+    const keep = within(dialog()).getByRole('button', { name: 'Keep Married filing jointly' })
+    act(() => keep.focus())
+    answer(marriedOptions('married_joint'))
+    await settled()
+    expect(radio(/^Married filing jointly/).checked).toBe(true)
+    expect(document.activeElement).toBe(keep)
+  })
+
+  it('treats an older payload without the rule as every status available', async () => {
+    mount('married_joint')
+    fireEvent.click(trigger())
+    await settled()
+    for (const name of [/^Single/, /^Married filing jointly/, /^Married filing separately/]) {
+      expect(radio(name).disabled).toBe(false)
+      expect(radio(name).getAttribute('aria-describedby')).toBeNull()
+    }
+    expect(dialog().querySelector('.filing-status-reason, .filing-status-warning')).toBeNull()
   })
 })

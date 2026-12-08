@@ -241,12 +241,15 @@ const STALE_FILE_HINT = 'If you changed the workbook after choosing it, pick the
 // Not "This cannot be undone" any more (2026-09-23 spec §B3): the apply saves a restore point
 // first, and the sentence points at the control that restores it. Comp reviews and paycheck
 // profiles are create-only since the 2026-12-06 comp review spec (§7), so it says they are kept.
+// The import writes each sheet-covered year's Single deductions & credits too (2026-12-07
+// filing-status spec §13), so it names them beside the taxes inputs and brackets — and, since
+// the brackets it writes are Single's alone, "Single" qualifies both.
 const CLOBBER_WARNING =
   'Apply this workbook to the live database? Sheet values overwrite imported rows — ' +
-  'taxes inputs and brackets you edited in the UI for sheet-covered years WILL be ' +
-  'reset to the sheet. Comp reviews and paycheck profiles you already have are never ' +
-  'overwritten (the report lists any differences). A restore point of your current data ' +
-  'is saved first — you can roll back from Settings › Data › Restore.'
+  'taxes inputs, and the Single brackets and deductions & credits, you edited in the UI for ' +
+  'sheet-covered years WILL be reset to the sheet. Comp reviews and paycheck profiles you ' +
+  'already have are never overwritten (the report lists any differences). A restore point ' +
+  'of your current data is saved first — you can roll back from Settings › Data › Restore.'
 const APPLIED_NOTE = 'Other pages load the new data on their next visit.'
 
 const xlsx = (name = 'finances.xlsx') => new File(['xlsx bytes'], name)
@@ -531,6 +534,22 @@ describe('SettingsPage — xlsx import', () => {
     // possibly after the user picked a 14 MB workbook — is not worth offering.
     expect(screen.queryByLabelText('Workbook (.xlsx)')).toBeNull()
     expect(screen.queryByRole('button', { name: /^dry run/i })).toBeNull()
+  })
+
+  it('notes that an apply resets the taxes inputs, and only Single’s brackets and deductions & credits', async () => {
+    renderPage('data')
+    await screen.findByLabelText('Workbook (.xlsx)')
+    // The same words as the clobber warning: the importer never writes a married table.
+    expect(
+      screen.getByText(
+        /taxes inputs, and the Single brackets and deductions & credits, edited here for sheet-covered years are reset to the sheet\./,
+      ),
+    ).toBeTruthy()
+    // ...and the card's ⓘ, once opened, says the same.
+    fireEvent.click(within(importCard()).getByRole('button', { name: /^About Dry run/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'taxes inputs, and the Single brackets and deductions & credits, of sheet-covered years reset to the sheet.',
+    )
   })
 
   it('arms Dry run with a chosen file, and Apply only with a clean dry-run report', async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { previewTaxInputs, putTaxInputs } from '../../api/taxes'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
@@ -15,6 +16,7 @@ import type {
 import { isAmount } from '../../utils/amount'
 import { classifyPaste, matchLabel } from '../../utils/paste'
 import { UNIT_KINDS, figureText, isEntry, isWholeCount, toBox, toWire } from './inputUnits'
+import SuggestionChip from './SuggestionChip'
 import {
   clearTaxDraft,
   inputsDraftKey,
@@ -92,8 +94,6 @@ interface Cell {
   computed: boolean
   value: string | null
   suggested: string | null
-  /** "last year's" when the suggestion is a carry-forward rather than a sheet formula. */
-  suggestionSource: string | null
 }
 
 /** One line of the grid: a key, and the one-or-two cells it is shown through. */
@@ -154,9 +154,9 @@ function cellIdOf(key: string, owner: number | null): string {
 }
 
 /**
- * One item's box. The server already narrowed the payload to the columns THIS year's status
- * covers and stamped each item with its `person_id`, so the only decision left here is
- * whether to QUALIFY it: with a single column — a single-status year, an MFS return, or a
+ * One item's box. The server already narrowed the payload to the columns THIS year shows and
+ * stamped each item with its `person_id`, so the only decision left here is whether to
+ * QUALIFY it: with a single column — a year the household was not married at the end of, or a
  * roster-less database — the id stays the bare key and the write stays unqualified, which is
  * what keeps that year's DOM, paste targets and PUT body identical to today's.
  */
@@ -172,7 +172,6 @@ function cellOf(item: TaxInputItemOut, names: Map<number, string>, split: boolea
     computed: item.is_derived,
     value: item.value,
     suggested: item.suggested,
-    suggestionSource: item.suggestion_source,
   }
 }
 
@@ -203,9 +202,10 @@ function rowsOf(section: TaxInputSectionOut, names: Map<number, string>, split: 
 }
 
 function modelOf(inputs: TaxInputsOut): FormModel {
-  // `people` is the server's own column list, already primary-first and already narrowed to
-  // the people this year's return covers — everybody under married-joint, the primary alone
-  // under single and MFS. Two boxes therefore need nothing but two columns.
+  // `people` is the server's own column list, already primary-first and already narrowed —
+  // everybody on the roster when the household was married at year-end, MFS years included
+  // (2026-12-07 spec §9: the comparison fills both returns from here), the primary alone
+  // otherwise. Two boxes therefore need nothing but two columns.
   const columns = inputs.people.map((person, index) => ({
     id: person.id,
     name: columnName(person, index),
@@ -297,6 +297,14 @@ export default function InputsForm({
 }) {
   const { columns, split, sections, flatCells, allCells } = modelOf(inputs)
   const draftKey = inputsDraftKey(inputs.year)
+  // The Deductions pointer's door (2026-12-07 spec §9): Tax tables, on the YEAR's own status tab.
+  // This payload's `filing_status` is the year row's (the server reads it there), so no prop is
+  // needed. The page's own params ride along — the year above all, which a bare link would drop —
+  // like every door on the page; the hash does not (it addresses an Inputs box).
+  const location = useLocation()
+  const tablesDoor = new URLSearchParams(location.search)
+  tablesDoor.set('section', 'tables')
+  tablesDoor.set('status', inputs.filing_status)
 
   // What the last sitting left unsaved (2026-09-23 spec §W9), read ONCE per mount: restored
   // while the server still returns the values it was typed over, dropped (and said so) once
@@ -662,10 +670,13 @@ export default function InputsForm({
         field unsets that input. Enter the whole year’s figures, including paychecks and vests
         still to come.
       </p>
-      {/* Married-JOINT alone: an MFS return is one person's by design (the CA caveat in the
-          year card is exactly about what that does not model), so its single column is the
-          right answer rather than a roster that needs fixing. */}
-      {inputs.filing_status === 'married_joint' && !split && (
+      {/* A married year with one column is a roster missing its second person: since
+          2026-12-07 (spec §9) the columns list everyone once the household was married on Dec 31 —
+          MFS years too, the comparison fills both returns from here — so the hint asks that YEAR
+          fact, not the stored status (review M6): a year stored Single before the marriage date
+          was entered still wants two columns, and one stored married whose date falls after it
+          keeps its one column by design. A payload without the fact leaves the status to stand in. */}
+      {(inputs.married_at_year_end ?? inputs.filing_status !== 'single') && !split && (
         <p className="drill-hint">
           One column: add the second person in Settings → Household to split the per-person
           lines (salary, W-2, 401k, HSA, pre-tax deductions) into two. Until then these values
@@ -703,6 +714,17 @@ export default function InputsForm({
         {sections.map((section) => (
           <div key={section.name} className="tax-section">
             <h3 className="eyebrow">{sectionLabel(section.name)}</h3>
+            {section.name === 'deductions' && (
+              // The three published deduction rows left this form (2026-12-07 spec §9): they
+              // depend on filing status, so each status' tab in Tax tables holds its own.
+              <p className="drill-hint">
+                Standard deductions and exemption credits depend on filing status. Set them in{' '}
+                <Link to={{ pathname: '/taxes', search: `?${tablesDoor.toString()}` }} preventScrollReset>
+                  Tax tables
+                </Link>
+                .
+              </p>
+            )}
             <div className={`tax-input-grid${split ? ' is-split' : ''}`}>
               {section.headed && (
                 // aria-hidden: every box already carries the person in its own aria-label,
@@ -745,8 +767,6 @@ export default function InputsForm({
                   suggestionCell.suggested === null || applies === shown || storedMatches
                     ? null
                     : figureText(suggestionCell.unit, suggestionCell.suggested)
-                // "last year's $15,750" for a carry-forward, "suggested …" for a formula.
-                const suggestionWord = suggestionCell.suggestionSource ?? 'suggested'
                 return (
                   <div key={row.key} className="tax-input-row">
                     <span className="tax-input-label">
@@ -831,25 +851,20 @@ export default function InputsForm({
                         </span>
                       )}
                       {!row.computed && suggestion !== null && (
-                        <>
-                          <span className="tax-suggestion-value" title={suggestion}>
-                            {suggestionWord} {suggestion}
-                          </span>
-                          <button
-                            type="button"
-                            className="chip"
-                            aria-label={`Apply suggestion for ${row.label}`}
-                            title={`Apply ${suggestion}`}
-                            onClick={() =>
-                              edit((current) => ({
-                                ...current,
-                                [suggestionCell.id]: applies ?? '',
-                              }))
-                            }
-                          >
-                            Apply
-                          </button>
-                        </>
+                        // A sheet formula's figure or the paycheck profile's offer. Last year's
+                        // deductions left this form for Tax tables (2026-12-07 spec §9), and with
+                        // them the only chip that ever said anything but "suggested".
+                        <SuggestionChip
+                          word="suggested"
+                          figure={suggestion}
+                          label={row.label}
+                          onApply={() =>
+                            edit((current) => ({
+                              ...current,
+                              [suggestionCell.id]: applies ?? '',
+                            }))
+                          }
+                        />
                       )}
                     </span>
                   </div>

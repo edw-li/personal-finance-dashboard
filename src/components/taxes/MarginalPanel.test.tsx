@@ -52,6 +52,8 @@ function bracketsFixture(
     },
     people: [],
     per_person: [],
+    figures: [],
+    married_at_year_end: false,
   }
 }
 

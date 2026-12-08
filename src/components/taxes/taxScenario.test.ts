@@ -165,6 +165,8 @@ describe('tax scenario codec', () => {
       },
       people: [],
       per_person: [],
+      figures: [],
+      married_at_year_end: false,
     }
     const holdings = [holding(7, 'VTI', '100.0000', '62.50'), holding(9, 'QQQ', '10.0000', null), holding(11, 'BND', '50.0000', '40.00', '45.0000')]
     const lowSummary: TaxSummaryOut = { ...summary, capital_gains: { taxable_income: '30000.00', gains_amount: '2000.00', tax: '0.00', effective_rate: null } }

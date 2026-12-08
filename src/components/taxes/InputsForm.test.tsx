@@ -1,5 +1,7 @@
 import { StrictMode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { DerivedPreviewOut, TaxInputsOut } from '../../types/api'
@@ -15,6 +17,10 @@ vi.mock('../../api/taxes', async (importOriginal) => ({
 }))
 import { previewTaxInputs, putTaxInputs } from '../../api/taxes'
 import { expectInDocumentOrder } from '../../testing/domOrder'
+
+// The Deductions pointer is a router Link (2026-12-07 spec §9), so every form renders inside a
+// router, as it does on the page. One wrapper for the whole file; `rerender` keeps it.
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
 
 // A fresh object per call: two tests mutate their copy into the PUT echo. Three of the four
 // keys are per-person (the real definitions flag salary, the W-2 family, 401k, HSA and
@@ -550,31 +556,6 @@ describe('InputsForm', () => {
     await waitFor(() =>
       expect(vi.mocked(putTaxInputs)).toHaveBeenCalledWith(2025, {
         values: { pay_periods: '21', unq_div_state_exempt_pct: '0.98' },
-      }),
-    )
-  })
-
-  it("labels a carried-forward suggestion as last year's", async () => {
-    // 4e (2026-09-09): the three published deduction rows are suggested from the prior
-    // year, and a chip that just said "suggested $14,600" would look like a sheet formula.
-    const carried = inputsFixture()
-    carried.sections[1].items.push({
-      key: 'standard_deduction', label: 'Standard Deduction', sort_order: 80,
-      is_derived: false, unit: 'money', value: null, formula: null,
-      suggested: '14600.0000', suggestion_source: "last year's",
-      is_per_person: false, person_id: null,
-    })
-    render(<InputsForm inputs={carried} onSaved={vi.fn()} />)
-
-    expect(screen.getByText("last year's $14,600.00")).toBeTruthy()
-    // A profile offer keeps the default word.
-    expect(screen.getByText('suggested $210,000.00')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion for Standard Deduction' }))
-    fireEvent.click(saveButton())
-    await waitFor(() =>
-      expect(vi.mocked(putTaxInputs)).toHaveBeenCalledWith(2024, {
-        values: { standard_deduction: '14600.0000' },
       }),
     )
   })
@@ -1242,5 +1223,69 @@ describe('InputsForm', () => {
       bar.querySelector('kbd') as HTMLElement,
       screen.getByRole('button', { name: 'Save inputs' }),
     )
+  })
+})
+
+describe('InputsForm — filing-status comparison (2026-12-07 spec §9)', () => {
+  it('points the Deductions section at the year’s own status tab in Tax tables', () => {
+    render(
+      <InputsForm inputs={{ ...marriedInputs(), filing_status: 'married_separate' }} onSaved={vi.fn()} />,
+    )
+    // The three published deductions left this form: they depend on filing status, so each
+    // status' tab holds its own — and the door opens the YEAR's status, which this payload names.
+    const link = screen.getByRole('link', { name: 'Tax tables' })
+    expect(link.getAttribute('href')).toBe('/taxes?section=tables&status=married_separate')
+    const line = link.closest('p') as HTMLElement
+    expect(line.textContent).toBe(
+      'Standard deductions and exemption credits depend on filing status. Set them in Tax tables.',
+    )
+    // Under the Deductions heading, and not a row of the grid (rows are boxes; this is a note).
+    const section = line.closest('.tax-section') as HTMLElement
+    expect(within(section).getByRole('heading', { level: 3 }).textContent).toBe('Deductions')
+    expect(line.closest('.tax-input-row')).toBeNull()
+    // Once: the other sections carry no pointer.
+    expect(screen.getAllByRole('link', { name: 'Tax tables' })).toHaveLength(1)
+  })
+
+  it('keeps the page’s own params on the door — the year above all', () => {
+    rtlRender(<InputsForm inputs={inputsFixture()} onSaved={vi.fn()} />, {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={['/taxes?year=2024&section=inputs']}>{children}</MemoryRouter>
+      ),
+    })
+    expect(screen.getByRole('link', { name: 'Tax tables' }).getAttribute('href')).toBe(
+      '/taxes?year=2024&section=tables&status=single',
+    )
+  })
+
+  it('shows both people’s columns on an MFS year — the server lists everyone once married', () => {
+    render(
+      <InputsForm inputs={{ ...marriedInputs(), filing_status: 'married_separate' }} onSaved={vi.fn()} />,
+    )
+    // The comparison fills the joint AND the separate returns from these columns.
+    expect(field('Annual Salary — Alex').value).toBe('$200,000.00')
+    expect(field('Annual Salary — Sam').value).toBe('$90,000.00')
+    expect(screen.queryByText(/One column:/)).toBeNull()
+  })
+
+  it('says where to fix a single column on an MFS year too', () => {
+    render(
+      <InputsForm inputs={{ ...marriedNoRoster(), filing_status: 'married_separate' }} onSaved={vi.fn()} />,
+    )
+    // An MFS year now lists both people, so one column is a roster missing its second person.
+    expect(screen.getByText(/One column: add the second person in Settings → Household/)).toBeTruthy()
+  })
+
+  it('asks the year-end marriage fact, not the stored status, whether one column is missing a person (review M6)', () => {
+    // Married on Dec 31 by the marriage date, on a year stored Single (it predates the date): the
+    // columns list everyone, so one column is still a roster missing its second person.
+    const { unmount } = render(
+      <InputsForm inputs={{ ...marriedNoRoster(), filing_status: 'single', married_at_year_end: true }} onSaved={vi.fn()} />,
+    )
+    expect(screen.getByText(/One column: add the second person in Settings → Household/)).toBeTruthy()
+    unmount()
+    // Stored married-joint, but the marriage date falls after the year: one column is right.
+    render(<InputsForm inputs={{ ...marriedNoRoster(), married_at_year_end: false }} onSaved={vi.fn()} />)
+    expect(screen.queryByText(/One column:/)).toBeNull()
   })
 })

@@ -136,7 +136,7 @@ describe('SummaryPanel — per-earner payroll rows', () => {
             effective_rate: '0.010000',
             per_person: [
               {
-                person_id: 1, name: 'Edward', w2_income: '420000.00',
+                person_id: 1, name: 'Alex', w2_income: '420000.00',
                 taxable_wages: '420000.00', tax: '4200.00', effective_rate: '0.010000',
                 table: 'own',
               },
@@ -150,7 +150,7 @@ describe('SummaryPanel — per-earner payroll rows', () => {
     // produced it, which is the only place that fact appears.
     const rows = subRows(container)
     expect(rows).toHaveLength(1)
-    expect(within(rows[0]).getByText('Edward')).toBeTruthy()
+    expect(within(rows[0]).getByText('Alex')).toBeTruthy()
     expect(within(rows[0]).getByText('own table')).toBeTruthy()
   })
 
@@ -163,7 +163,7 @@ describe('SummaryPanel — per-earner payroll rows', () => {
             effective_rate: '0.000000',
             per_person: [
               {
-                person_id: 1, name: 'Edward', w2_income: '420000.00',
+                person_id: 1, name: 'Alex', w2_income: '420000.00',
                 taxable_wages: '0.00', tax: '0.00', effective_rate: '0.000000',
                 table: 'own',
               },
@@ -178,7 +178,7 @@ describe('SummaryPanel — per-earner payroll rows', () => {
     // base the walk stopped at — "capped at $0.00" would name a cap that does not exist.
     const rows = subRows(container)
     expect(rows).toHaveLength(1)
-    expect(within(rows[0]).getByText('Edward')).toBeTruthy()
+    expect(within(rows[0]).getByText('Alex')).toBeTruthy()
     expect(within(rows[0]).getByText('own table')).toBeTruthy()
     expect(rows[0].textContent).not.toContain('capped at')
   })
@@ -192,7 +192,7 @@ describe('SummaryPanel — per-earner payroll rows', () => {
             effective_rate: '0.044950',
             per_person: [
               {
-                person_id: 1, name: 'Edward', w2_income: '420000.00',
+                person_id: 1, name: 'Alex', w2_income: '420000.00',
                 taxable_wages: '304500.00', tax: '18879.00', effective_rate: '0.044950',
                 table: 'default',
               },
@@ -206,7 +206,7 @@ describe('SummaryPanel — per-earner payroll rows', () => {
     // explain: that year reads exactly as it did before per-person tables existed.
     expect(subRows(container)).toHaveLength(0)
     expect(screen.getByText('Social Security')).toBeTruthy()
-    expect(screen.queryByText('Edward')).toBeNull()
+    expect(screen.queryByText('Alex')).toBeNull()
   })
 
   it('renders no sub-rows for a stored payload that predates per_person', () => {
@@ -247,5 +247,103 @@ describe('SummaryPanel — per-earner payroll rows', () => {
     )
     expect(screen.getByText(/Enter 2026's rates in Tax tables/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open Tax tables' })).toBeNull()
+  })
+})
+
+describe('SummaryPanel — the filing-status note and the deduction door (2026-12-07 filing-status spec §13)', () => {
+  const DEDUCTION = 'No standard or itemized deduction entered for 2026 — federal tax is overstated'
+
+  it('names a cheaper status, and its door opens the comparison', () => {
+    const goTo = vi.fn()
+    render(
+      <SummaryPanel
+        summary={summaryFixture()}
+        filingStatus="married_joint"
+        goTo={goTo}
+        cheaper={{ status: 'married_separate', saves: '1250.00' }}
+      />,
+    )
+    const note = screen.getByText(
+      'Married filing separately would cost $1,250.00 less than Married filing jointly for 2026.',
+    )
+    expect(note.classList.contains('tax-filing-note')).toBe(true)
+    // At rest: nothing about it says it is being refreshed.
+    expect(note.classList.contains('is-loading')).toBe(false)
+    expect(note.getAttribute('aria-busy')).toBeNull()
+    // Under the tiles, so its late arrival never pushes them down.
+    expect(note.previousElementSibling?.className).toBe('kpi-row')
+    const compare = within(note).getByRole('button', { name: 'Compare filing statuses for 2026' })
+    expect(compare.textContent).toBe('Compare →')
+    fireEvent.click(compare)
+    expect(goTo).toHaveBeenCalledWith('filing')
+  })
+
+  it('dims the note, and says it is busy, while the comparison behind it is asked again', () => {
+    render(
+      <SummaryPanel
+        summary={summaryFixture()}
+        filingStatus="married_joint"
+        goTo={vi.fn()}
+        cheaper={{ status: 'married_separate', saves: '1250.00' }}
+        cheaperBusy
+      />,
+    )
+    const note = document.querySelector('.tax-filing-note')
+    expect(note?.classList.contains('loading-dim')).toBe(true)
+    expect(note?.classList.contains('is-loading')).toBe(true)
+    expect(note?.getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('says nothing when the year is already on its cheapest status', () => {
+    render(<SummaryPanel summary={summaryFixture()} filingStatus="married_joint" goTo={vi.fn()} />)
+    expect(document.querySelector('.tax-filing-note')).toBeNull()
+  })
+
+  it('measures a married year still filed Single against two Single returns, without a view switch', () => {
+    render(
+      <SummaryPanel
+        summary={summaryFixture()}
+        filingStatus="single"
+        cheaper={{ status: 'married_joint', saves: '1550.00' }}
+      />,
+    )
+    const note = document.querySelector('.tax-filing-note')
+    expect(note?.textContent).toBe('Married filing jointly would cost $1,550.00 less than two Single returns for 2026.')
+    expect(note?.querySelector('button')).toBeNull()
+  })
+
+  it('measures a year filed separately against both its returns, not the one the tiles show', () => {
+    // The tiles above are the primary's return alone (spec §2.7); the amount is the whole
+    // separate column's, both returns — the same reason a Single year reads "two Single returns".
+    render(
+      <SummaryPanel
+        summary={summaryFixture()}
+        filingStatus="married_separate"
+        cheaper={{ status: 'married_joint', saves: '1250.00' }}
+      />,
+    )
+    const note = document.querySelector('.tax-filing-note')
+    expect(note?.textContent).toBe('Married filing jointly would cost $1,250.00 less than two separate returns for 2026.')
+  })
+
+  it('gives the missing-deduction alert a door to the year’s own status tab', () => {
+    const openTables = vi.fn()
+    render(
+      <SummaryPanel
+        summary={summaryFixture({ warnings: [DEDUCTION] })}
+        filingStatus="married_joint"
+        openTables={openTables}
+      />,
+    )
+    const alert = screen.getByRole('alert')
+    // The engine's sentence stays verbatim, as the alert's first paragraph.
+    expect(alert.querySelector('p')?.textContent).toBe(DEDUCTION)
+    fireEvent.click(within(alert).getByRole('button', { name: 'Set the standard deduction in Tax tables' }))
+    expect(openTables).toHaveBeenCalledWith('married_joint')
+  })
+
+  it('keeps the alert to the engine’s sentence when there is no door to offer', () => {
+    render(<SummaryPanel summary={summaryFixture({ warnings: [DEDUCTION] })} filingStatus="single" />)
+    expect(screen.getByRole('alert').textContent).toBe(DEDUCTION)
   })
 })

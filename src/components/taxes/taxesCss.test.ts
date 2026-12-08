@@ -23,3 +23,18 @@ describe('Tax tables in two independent columns (taxes.css)', () => {
     expect(CSS).not.toContain('.bracket-grid')
   })
 })
+
+// jsdom computes no :focus-visible and no outline (focusCss.test.ts's note): the Filing status
+// tables' focus stop and row headers are pinned here.
+describe('the Filing status tables (taxes.css)', () => {
+  it('rings a focused scroll box inset, in the accent, so a clipping Disclosure cannot cut it', () => {
+    expect(CSS).toContain('.filing-table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }')
+  })
+
+  it('reads the row headers as body text, and keeps the Total row’s label as bold as its figures', () => {
+    expect(CSS).toContain(
+      '.filing-table tbody th { font-size: inherit; font-weight: inherit; letter-spacing: normal; text-transform: none; color: inherit; }',
+    )
+    expect(CSS).toContain('.filing-table .filing-total-row :is(th, td) { font-weight: 600; }')
+  })
+})

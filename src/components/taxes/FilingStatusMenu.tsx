@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { describeError } from '../../api/client'
 import { fetchStatusOptions, FILING_STATUS_LABELS, FILING_STATUSES } from '../../api/taxes'
 import type { FilingStatus, TaxStatusOptions } from '../../types/api'
@@ -86,8 +86,12 @@ export default function FilingStatusMenu({
   const checkedRef = useRef<HTMLInputElement>(null)
   // Stale answers never land: a close, a reopen or another year makes the older read moot.
   const seqRef = useRef(0)
+  // The caret was on a radio the arriving rules just disabled (review nit): the effect after the
+  // answer's render moves it to the radio that is checked now, rather than leave it stranded.
+  const strandedRef = useRef(false)
   const nowId = useId()
   const radioName = useId()
+  const warningId = useId()
 
   // Stable, so usePopoverDismiss does not re-add its listeners every render.
   const close = useCallback(() => {
@@ -102,7 +106,22 @@ export default function FilingStatusMenu({
     setError(null)
     fetchStatusOptions(year)
       .then((answer) => {
-        if (seq === seqRef.current) setOptions(answer)
+        if (seq !== seqRef.current) return
+        const focused = document.activeElement
+        strandedRef.current =
+          focused instanceof HTMLInputElement &&
+          focused.name === radioName &&
+          focused.value !== status &&
+          answer.options.find((option) => option.status === focused.value)?.available === false
+        setOptions(answer)
+        // A choice made while the rules were loading that the server now refuses (2026-12-07
+        // spec §5) falls back to the year's own status: a disabled radio is never the checked one.
+        setSelected((current) =>
+          current !== status &&
+          answer.options.find((option) => option.status === current)?.available === false
+            ? status
+            : current,
+        )
       })
       .catch((err: unknown) => {
         if (seq === seqRef.current) setError(describeError(err, `the filing statuses for ${year}`))
@@ -126,9 +145,25 @@ export default function FilingStatusMenu({
     if (open) checkedRef.current?.focus()
   }, [open])
 
+  // …and back on the checked radio when the rules disabled the one it was on (see `load`).
+  useEffect(() => {
+    if (!strandedRef.current) return
+    strandedRef.current = false
+    surfaceRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus()
+  }, [options])
+
   const label = FILING_STATUS_LABELS[status]
   const chosen = selected !== status
-  const lines = chosen ? consequences(year, status, selected, options) : []
+  // Which statuses the year may use (2026-12-07 spec §5), in the server's words. `available` is
+  // absent before the rules load and on a payload from before the rule — and absent means
+  // available, so such a dialog behaves exactly as it always did.
+  const optionFor = (candidate: FilingStatus) =>
+    options?.options.find((option) => option.status === candidate)
+  const refused = (candidate: FilingStatus) => optionFor(candidate)?.available === false
+  // The year's OWN status may be one it cannot use — stored before the marriage date was entered
+  // or moved. Its radio stays enabled (the caret lands on it) and its reason is a warning line.
+  const currentReason = refused(status) ? (optionFor(status)?.unavailable_reason ?? null) : null
+  const lines = chosen && !refused(selected) ? consequences(year, status, selected, options) : []
 
   return (
     <div className="scope-bar-group filing-status-menu">
@@ -149,7 +184,7 @@ export default function FilingStatusMenu({
       >
         Change…
       </button>
-      <InfoHint text="Which bracket tables the engine walks for this year, and whether the per-person inputs in the Inputs view split into two columns. Every year starts as Single." />
+      <InfoHint text="Which bracket tables the engine walks for this year, and whose inputs count on its return. A year you add starts as Married filing jointly when your marriage date (Settings → Household) is on or before its Dec 31, and as Single otherwise." />
       {open && (
         <div
           ref={surfaceRef}
@@ -159,26 +194,52 @@ export default function FilingStatusMenu({
         >
           <fieldset className="filing-status-options">
             <legend className="eyebrow">How {year} is filed</legend>
-            {FILING_STATUSES.map((candidate) => (
-              <label key={candidate} className="filing-status-option">
-                <input
-                  ref={candidate === status ? checkedRef : undefined}
-                  type="radio"
-                  name={radioName}
-                  value={candidate}
-                  checked={selected === candidate}
-                  onChange={() => setSelected(candidate)}
-                />
-                {FILING_STATUS_LABELS[candidate]}
-                {candidate === status ? ' (current)' : ''}
-              </label>
-            ))}
+            {FILING_STATUSES.map((candidate) => {
+              const isCurrent = candidate === status
+              // A status the year cannot use is a disabled radio with the server's reason under it
+              // (2026-12-07 spec §5), tied to it for a reader by aria-describedby. Never the year's
+              // own status: that one stays reachable, described by the warning line below.
+              const blocked = !isCurrent && refused(candidate)
+              const reason = blocked ? (optionFor(candidate)?.unavailable_reason ?? null) : null
+              const reasonId = `${radioName}-${candidate}-reason`
+              const describedBy =
+                reason !== null ? reasonId : isCurrent && currentReason !== null ? warningId : undefined
+              return (
+                <Fragment key={candidate}>
+                  <label className={blocked ? 'filing-status-option is-unavailable' : 'filing-status-option'}>
+                    <input
+                      ref={isCurrent ? checkedRef : undefined}
+                      type="radio"
+                      name={radioName}
+                      value={candidate}
+                      checked={selected === candidate}
+                      disabled={blocked}
+                      aria-describedby={describedBy}
+                      onChange={() => setSelected(candidate)}
+                    />
+                    {FILING_STATUS_LABELS[candidate]}
+                    {isCurrent ? ' (current)' : ''}
+                  </label>
+                  {reason !== null && (
+                    <span id={reasonId} className="filing-status-reason">
+                      {reason}
+                    </span>
+                  )}
+                </Fragment>
+              )
+            })}
           </fieldset>
           {loading && <p className="drill-hint">Reading what each status means for {year}…</p>}
           <FeedBanner error={error} retry={load} />
           {/* A live region that is always there, so a reader hears what a status would mean
-              the moment it is chosen (review nit) — the list inside it comes and goes. */}
+              the moment it is chosen (review nit) — the list inside it comes and goes — and the
+              warning about the year's own status the moment the rules arrive. */}
           <div aria-live="polite">
+            {currentReason !== null && (
+              <p id={warningId} className="filing-status-warning">
+                {currentReason}
+              </p>
+            )}
             {lines.length > 0 && (
               <ul className="filing-status-consequences">
                 {lines.map((line) => (
@@ -192,9 +253,10 @@ export default function FilingStatusMenu({
               type="button"
               className="button button-primary"
               // Not while the rules are still being read — the point of the dialog is that the
-              // change is made with its consequences on screen — and not while the page is busy.
+              // change is made with its consequences on screen — not while the page is busy, and
+              // never onto a status the server says the year cannot use (its PATCH would 422).
               busy={saving}
-              inert={!chosen || loading || disabled}
+              inert={!chosen || loading || disabled || refused(selected)}
               onClick={(event) => {
                 const finish = (accepted: boolean | void) => {
                   if (accepted === false) return

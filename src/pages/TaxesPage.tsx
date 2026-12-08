@@ -1,15 +1,17 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, describeError } from '../api/client'
 import { undoBatch } from '../api/lifecycle'
 import {
   cloneBrackets,
   deleteTaxYear,
+  fetchFilingComparison,
   fetchTaxBrackets,
   fetchTaxInputs,
   fetchTaxSummary,
   fetchTaxYears,
+  FILING_STATUSES,
   FILING_STATUS_LABELS,
   patchTaxYear,
   putTaxInputs,
@@ -23,6 +25,8 @@ import Segmented from '../components/shell/Segmented'
 import BracketsEditor from '../components/taxes/BracketsEditor'
 import CompositionPanel from '../components/taxes/CompositionPanel'
 import FilingStatusMenu from '../components/taxes/FilingStatusMenu'
+import FilingStatusPanel from '../components/taxes/FilingStatusPanel'
+import { cheaperStatus } from '../components/taxes/filingComparison'
 import InputsForm from '../components/taxes/InputsForm'
 import { figureText } from '../components/taxes/inputUnits'
 import MarginalPanel from '../components/taxes/MarginalPanel'
@@ -40,10 +44,12 @@ import { useToast } from '../components/ToastProvider'
 import { useConfirm } from '../components/feedback/confirm'
 import { flashElement } from '../components/feedback/reveal'
 import { useLatest } from '../components/reorder/useLatest'
+import { useArrivalParam } from '../components/useArrivalParam'
 import { currentYear } from '../utils/months'
 import { useProductToday } from '../utils/productToday'
 import type {
   ChangedInput,
+  FilingComparison,
   FilingStatus,
   TaxBracketsOut,
   TaxInputsOut,
@@ -128,7 +134,28 @@ function detailKey(year: number, filingStatus: FilingStatus): string {
   return `taxes:detail:${year}:${filingStatus}`
 }
 
-const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"whatif","label":"What-if"},{"id":"inputs","label":"Inputs"},{"id":"tables","label":"Tax tables"}] as const
+// The year's filing-status comparison, per (year, status) like the detail: the answer is stamped
+// with the status it was asked under, and so is its snapshot.
+function comparisonKey(year: number, filingStatus: FilingStatus): string {
+  return `taxes:comparison:${year}:${filingStatus}`
+}
+
+// Five views (2026-12-07 filing-status spec §12): Filing status sits beside the Summary it
+// qualifies, and What-if moves to the end. The legacy resolver below still lands the what-if
+// params on What-if, and guideContent.test.ts reads this literal for the guide's `views`.
+const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"filing","label":"Filing status"},{"id":"inputs","label":"Inputs"},{"id":"tables","label":"Tax tables"},{"id":"whatif","label":"What-if"}] as const
+
+// The standing MFS caveat (2026-12-07 filing-status spec §13), naming whose separate return the
+// Summary shows: the inputs payload lists the primary first, and "the primary’s" stands in
+// without a roster or before the year's payloads land.
+function mfsCaveat(primary: string | null): string {
+  const whose = primary === null ? 'the primary’s' : `${primary}’s`
+  return (
+    'California is a community-property state; a true separate return splits community income 50/50 ' +
+    `(Form 8958), which this calculator does not model. Summary shows ${whose} separate return; ` +
+    'Filing status compares both returns.'
+  )
+}
 
 export default function TaxesPage() {
   const navigate = useNavigate()
@@ -221,6 +248,31 @@ export default function TaxesPage() {
   // card reloads its feed (2026-09-23 spec §W4 — the strip must show a fix made in Inputs). Bumped
   // in the same batch as the card's own post-Apply reload, so an Apply spends one request.
   const [withholdingRefresh, setWithholdingRefresh] = useState(0)
+  // The year's filing-status comparison (2026-12-07 filing-status spec §12): the Filing status
+  // view's feed, and the Summary note's. Stamped with the status it was ASKED under, so an answer
+  // that outlived a status flip is never shown as the new status' (see `filing` below). Seeded like
+  // the detail, from the snapshot of the year and status the page opens on. Marked `stale` when a
+  // load meant to replace it fails, until a fresh answer lands: a save may have moved its amount.
+  const [comparison, setComparison] = useState<{
+    status: FilingStatus
+    data: FilingComparison
+    stale?: boolean
+  } | null>(() => {
+    if (!cachedPick) return null
+    const data = getSnapshot<FilingComparison>(comparisonKey(cachedPick.year, cachedPick.filing_status))
+    return data === undefined ? null : { status: cachedPick.filing_status, data }
+  })
+  // Its own failure, stamped the same way. It is the comparison's banner, never the year's.
+  const [comparisonError, setComparisonError] = useState<{
+    year: number
+    status: FilingStatus
+    message: string
+  } | null>(null)
+  // A refetch is in flight — after a save, or from the comparison banner's Retry: the panel dims
+  // over the answer it replaces, and so does the Summary's note, unless that answer is `stale`.
+  const [comparisonRefreshing, setComparisonRefreshing] = useState(false)
+  // Only the newest comparison request may land — two saves in a row are two requests.
+  const comparisonSeqRef = useRef(0)
   // Year chips can be clicked faster than three requests come back — a slow earlier year
   // must never overwrite a later one (PortfolioPage's guard).
   const seqRef = useRef(0)
@@ -232,6 +284,17 @@ export default function TaxesPage() {
   // editor is still holding (its closure remembers the year it was rendered for).
   const currentYearRef = useRef<number | null>(null)
   useEffect(() => () => { currentYearRef.current = null }, [])
+  // The `?status=` ask (arriveOnStatus, below): the tab the last honoured ask opens, and how many
+  // asks have been honoured — the count rides the editor's key, so asking again remounts it.
+  // Declared here, above enterYear, because enterYear drops the ask and runs during render.
+  const [ask, setAsk] = useState<FilingStatus | null>(null)
+  const [askSeq, setAskSeq] = useState(0)
+  // An ask refused over unsaved tables: the tab it asked for, so the Tax tables view can say why
+  // the editor stayed where it was (the line above the editor). It lives and dies like an ask —
+  // a year switch, a failed load and the tables moving drop it — and it also goes once the
+  // tables are clean (saved or discarded: it has said its piece, and must not come back with the
+  // next keystroke), once its tab is on screen, and when a later ask is answered.
+  const [refusedAsk, setRefusedAsk] = useState<FilingStatus | null>(null)
 
   // Everything entering a year does EXCEPT the URL write. Two callers: `loadYear` below
   // (which writes ?year= too) and the in-page navigate above, which arrives with the URL
@@ -243,10 +306,18 @@ export default function TaxesPage() {
     // The user moved the page to a year themselves: the arrival notice has said its piece.
     setArrivalNoted(false)
     setYearError(null)
+    // The comparison's banner is about the year being left.
+    setComparisonError(null)
     // A create error is about the form above, and the form's own state moved on the moment
     // the user navigated — leaving the sentence there would answer a question nobody asked.
     setCreateError(null)
     setApplyError(null)
+    // An ask belongs to the tables it was made over (2026-12-07 spec §12.1), so every door into a
+    // year drops it — a cold arrival's too, when the year moves before its payload lands. The ask
+    // alone: the count stays, so the editor is not remounted over the year being left, and the
+    // next payload's own key opens it on that year's own tab.
+    setAsk(null)
+    setRefusedAsk(null)
     // Already-seen year: paint its detail instantly and revalidate underneath.
     const status = years.find((y) => y.year === year)?.filing_status ?? 'single'
     const peeked = getSnapshot<YearDetail>(detailKey(year, status))
@@ -291,9 +362,94 @@ export default function TaxesPage() {
   // chip a create just pushed) reads as 'single', which is the column's own default.
   const filingStatus: FilingStatus =
     years.find((y) => y.year === selectedYear)?.filing_status ?? 'single'
+  // A refresh asks under the status as it stands when it is asked, not the one its handler was
+  // rendered with: a save's echo can land after a status flip.
+  const filingStatusRef = useLatest(filingStatus)
+  // A year and status this tab has compared before paints its answer at once and revalidates
+  // underneath, like the year's detail (2026-08-27 spec §1): peeked whenever the pair moves — a
+  // chip, the in-page navigate, a status change or its Undo alike — and stamped with the status
+  // it is keyed by, so the rule below is unchanged. A write to /taxes drops every taxes snapshot,
+  // so a status change, which is one, usually finds none. Adjusted during render (react-hooks 7).
+  const comparisonScope = selectedYear === null ? null : comparisonKey(selectedYear, filingStatus)
+  const [seenComparisonScope, setSeenComparisonScope] = useState(comparisonScope)
+  if (comparisonScope !== seenComparisonScope) {
+    setSeenComparisonScope(comparisonScope)
+    const peeked = comparisonScope === null ? undefined : getSnapshot<FilingComparison>(comparisonScope)
+    if (peeked !== undefined) setComparison({ status: filingStatus, data: peeked })
+  }
+  // The comparison on screen: only an answer asked under the year's CURRENT status, for the
+  // selected year, while that year's own payloads are up. A year switch or a status flip shows
+  // the ghost until the new answer lands — or its snapshot, above — never the previous one.
+  const filing =
+    comparison !== null &&
+    comparison.status === filingStatus &&
+    comparison.data.year === selectedYear &&
+    detail !== null &&
+    detail.summary.year === selectedYear
+      ? comparison.data
+      : null
+  // The answer on screen failed its last refresh. The Summary's note stays away until a fresh one
+  // lands — through a Retry's flight too, which clears the banner but not the doubt.
+  const filingStale = filing !== null && comparison?.stale === true
+  const filingError =
+    comparisonError !== null && comparisonError.year === selectedYear && comparisonError.status === filingStatus
+      ? comparisonError.message
+      : null
+  // The ghost while nothing is up and nothing failed; the dim over an answer being refreshed —
+  // and over a stale answer up without its banner, which always has a load out: every path that
+  // clears the banner starts one (a year door, the Retry), and an answer landing clears the mark.
+  const filingBusy =
+    filing === null ? filingError === null : comparisonRefreshing || (filingStale && filingError === null)
   // Only while the editors are mounted: a failed load unmounts them, and their last
   // reported flag must not outlive them into a spurious confirm.
   const dirty = detail !== null && (inputsDirty || bracketsDirty)
+  // The tab the editor shows, as it reports it (`onTabShown`): null while a pressed or linked tab
+  // is loading — the tab it leaves is not the one about to show — and while no editor is mounted.
+  // A ref: only the ask reads it, and nothing on screen follows it.
+  const shownTabRef = useRef<FilingStatus | null>(null)
+  const onTabShown = useCallback((status: FilingStatus | null) => {
+    shownTabRef.current = status
+    // A refused ask's tab, opened some other way (pressed after a discard): nothing left to open.
+    if (status !== null) setRefusedAsk((current) => (current === status ? null : current))
+  }, [])
+  // `?status=` (2026-12-07 filing-status spec §12.1, §13): the Filing status view's doors, the
+  // Summary's deduction door and the Inputs view's pointer open Tax tables on one status' tab.
+  // The param is consumed on arrival (replace: Back and reload never replay it; an unknown value
+  // is stripped) and honoured only on the Tax tables view, for a tab the editor is not already
+  // showing, over an editor with nothing unsaved — refused over unsaved work, it leaves a line
+  // above the editor saying why (`refusedAsk`). Honouring it REMOUNTS the editor onto the asked
+  // tab — `initialStatus` is read once, at mount — and a remount drops what the editor holds:
+  // typed deductions & credits, a clone's review notes. Each honoured ask bumps `askSeq`, which
+  // rides the editor's key, so asking again for a tab the editor has left still remounts.
+  const arriveOnStatus = useCallback(
+    (status: FilingStatus) => {
+      if (views.section !== 'tables') return
+      // Each ask the Tax tables view hears replaces the last refusal's line: refused over
+      // unsaved work, it names the tab it asked for; answered, it clears.
+      setRefusedAsk(bracketsDirty && status !== shownTabRef.current ? status : null)
+      // Already on screen: there is nothing to open, and a remount would only lose things.
+      if (status === shownTabRef.current) return
+      if (bracketsDirty) return
+      setAsk(status)
+      setAskSeq((n) => n + 1)
+    },
+    [views.section, bracketsDirty],
+  )
+  useArrivalParam('status', FILING_STATUSES, arriveOnStatus)
+  // An ask belongs to the tables it was made over. Every door into a year drops it (enterYear),
+  // and so does a load that fails; this catches the tables moving under no door at all — a status
+  // change's Undo, through the list reload. The first payload a cold arrival waits for keeps it:
+  // that is the payload it was made for. Adjusted during render, never in an effect (react-hooks 7).
+  const tablesKey = detail === null ? null : bracketsKey(detail.brackets)
+  const [askTables, setAskTables] = useState(tablesKey)
+  if (tablesKey !== askTables) {
+    setAskTables(tablesKey)
+    if (askTables !== null && ask !== null) setAsk(null)
+    if (askTables !== null && refusedAsk !== null) setRefusedAsk(null)
+  }
+  // A refusal's line asks for a save or a discard: once the tables are clean it has been
+  // answered, and goes for good. Adjusted during render, like the guard above.
+  if (refusedAsk !== null && !bracketsDirty) setRefusedAsk(null)
   // The Will I owe? card answers for the SERVER's year only (its endpoint refuses any other —
   // 2026-09-23 spec §W11), so the card's mount and the status dialog's "withholding joins /
   // leaves the card" line read one value, and on New Year's Eve evening in Pacific time it is the
@@ -395,6 +551,42 @@ export default function TaxesPage() {
     loadYears(arrivalYear)
   }, [arrivalYear])
 
+  // The year's comparison, asked under `status` and stamped with it. Setters and a ref only,
+  // like loadYears, so the load effect below can call it without listing it. A failure is the
+  // comparison's own banner: the year's payloads and editors are not touched.
+  const loadComparison = (year: number, status: FilingStatus) => {
+    const seq = ++comparisonSeqRef.current
+    fetchFilingComparison(year)
+      .then((data) => {
+        if (seq !== comparisonSeqRef.current) return
+        setSnapshot(comparisonKey(year, status), data)
+        // Identical to the answer on screen (a revalidated snapshot): nothing re-renders — unless
+        // it was marked stale, which only a fresh answer clears.
+        setComparison((current) =>
+          current !== null &&
+          current.status === status &&
+          current.stale !== true &&
+          JSON.stringify(current.data) === JSON.stringify(data)
+            ? current
+            : { status, data },
+        )
+        setComparisonError(null)
+      })
+      .catch((err: unknown) => {
+        if (seq !== comparisonSeqRef.current) return
+        // The answer this load was meant to replace stays up, marked: its amount is unconfirmed.
+        setComparison((current) =>
+          current !== null && current.status === status && current.data.year === year && current.stale !== true
+            ? { ...current, stale: true }
+            : current,
+        )
+        setComparisonError({ year, status, message: describeError(err, `the ${year} filing-status comparison`) })
+      })
+      .finally(() => {
+        if (seq === comparisonSeqRef.current) setComparisonRefreshing(false)
+      })
+  }
+
   // The chain lives inline rather than in a useCallback: this component owns eleven
   // setters, and manual memoization React Compiler cannot preserve drops the whole
   // component out of compilation (MonthlyUpdatePage's note).
@@ -410,6 +602,8 @@ export default function TaxesPage() {
     // the handlers, so every door into a year gets it — including the render adjust above,
     // where a ref write would be illegal — and so a filing-status flip drops one too.
     summarySeqRef.current += 1
+    // The comparison follows every door into a year, and a status flip (2026-12-07 spec §12).
+    loadComparison(year, filingStatus)
     const seq = ++seqRef.current
     Promise.all([
       fetchTaxInputs(year),
@@ -419,13 +613,18 @@ export default function TaxesPage() {
       .then(([inputs, brackets, summary]) => {
         if (seq !== seqRef.current) return
         const payload: YearDetail = { inputs, brackets, summary }
-        const key = detailKey(year, filingStatus)
-        const previous = getSnapshot<YearDetail>(key)
-        setSnapshot(key, payload)
-        // Identical payload: nothing re-renders (spec §1).
-        if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(payload))
-          return
-        setDetail(payload)
+        setSnapshot(detailKey(year, filingStatus), payload)
+        // Identical to what is on screen: nothing re-renders (spec §1). The rule: a skip must match
+        // the screen, never a snapshot, which a mutation may or may not have dropped. The case that
+        // reaches it: another session flips the year's status back to one this tab has seen, and
+        // this tab's list revalidation reloads the year under it. That status' old snapshot still
+        // matches the payload while the screen holds the other status' totals and tables. This
+        // tab's own change and its Undo cannot set that up — the PATCH drops every taxes snapshot,
+        // and the Undo's POST /activity the whole cache, before their callers go on — so the page
+        // tests that pin it model a cache that was never invalidated (their client is mocked).
+        setDetail((current) =>
+          current !== null && JSON.stringify(current) === JSON.stringify(payload) ? current : payload,
+        )
         // No setError(null) here: every path that selects a year already cleared the
         // banner, and clearing it again would wipe a message raised meanwhile by the
         // list reconcile that runs ALONGSIDE this load (the create flow's).
@@ -434,6 +633,14 @@ export default function TaxesPage() {
         if (seq !== seqRef.current) return
         // Drop the previous year's data: left on screen it would read as this year's.
         setDetail(null)
+        // …and an ask still waiting for this payload (a cold arrival's): the load never brought
+        // the tables it was made for. Most doors to a later payload drop it in enterYear, but one
+        // does not: a revalidated year list that differs from its cached copy re-selects the year
+        // in loadYears, and with no tables ever up the tables-key adjust has nothing to drop it on.
+        setAsk(null)
+        // A refused ask's line needs a mounted editor holding unsaved tables, and the tables-key
+        // adjust drops it when those tables go: this one is a defensive backstop only.
+        setRefusedAsk(null)
         setYearError(describeError(err, `tax year ${year}`))
       })
       .finally(() => {
@@ -511,6 +718,16 @@ export default function TaxesPage() {
     loadYear(year)
   }
 
+  // Where focus goes after an action whose own control has gone — a toast's Undo, the Change button
+  // the comparison unmounts: the scope row's selected chip, a frame later, unless the user has
+  // already moved focus somewhere of their own (it is still on the anchor, or fell to the body).
+  const landOnYearChip = (anchor: HTMLElement) => {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== anchor && document.activeElement !== document.body) return
+      pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
+    })
+  }
+
   // The status change's Undo (2026-09-23 spec §W8): the activity log restores the row, and
   // the list reload carries the restored status into `filingStatus` — which is a key of the
   // load effect, so the year reloads under it without touching the URL from a stale closure.
@@ -537,21 +754,19 @@ export default function TaxesPage() {
       })
       .finally(() => {
         setStatusSaving(false)
-        requestAnimationFrame(() => {
-          if (document.activeElement !== anchor && document.activeElement !== document.body) return
-          pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
-        })
+        landOnYearChip(anchor)
       })
   }
 
   // The FIFTH reload door (chips, Retry, create, delete, status). Everything the engine
-  // reads moves with the status — bracket tables are stored per (jurisdiction, status), the
-  // per-person inputs split into two columns, and the summary is computed against the
-  // status-selected tables — so it goes through the SAME discard gate and the same
-  // loadYear(), whose fresh `{year}` object (together with the row this replaces) is what
-  // re-runs the load effect for the year already on screen. Reached only through the
-  // Change… dialog's confirm (2026-09-23 spec §W8), and change-logged: the Undo rides the
-  // standard toast.
+  // reads moves with the status — bracket tables and deductions & credits are stored per
+  // status, and the summary is computed against the status-selected ones (the inputs' columns
+  // follow the marriage at year-end, not the status, since the 2026-12-07 filing-status spec
+  // §9) — so it goes through the SAME discard gate and the same loadYear(), whose fresh
+  // `{year}` object (together with the row this replaces) is what re-runs the load effect for
+  // the year already on screen. Reached through the Change… dialog's confirm (2026-09-23 spec
+  // §W8) and the Filing status view's Change button (2026-12-07 spec §12.4), and change-logged:
+  // the Undo rides the standard toast.
   const changeFilingStatus = async (next: FilingStatus, anchor: HTMLElement) => {
     if (selectedYear === null || next === filingStatus || statusSaving) return false
     if (dirtyRef.current && !await confirmDiscard(anchor)) return false
@@ -597,6 +812,16 @@ export default function TaxesPage() {
       .finally(() => setStatusSaving(false))
   }
 
+  // The Filing status view's Change (2026-12-07 filing-status spec §12.4). Its button unmounts
+  // with the answer it read — the ghost stands in while the comparison is asked again under the
+  // new status — so a change that went through hands focus to the scope row's selected chip,
+  // where the status Undo lands it too, unless the user has already moved it somewhere else.
+  const changeFromComparison = async (next: FilingStatus, anchor: HTMLElement) => {
+    const changed = await changeFilingStatus(next, anchor)
+    if (changed) landOnYearChip(anchor)
+    return changed
+  }
+
   // Saving inputs or brackets moves the engine's answer, so the totals line is refetched.
   // Guarded twice: by SEQUENCE, so two saves in a row cannot let the slower one's totals
   // land last (or its failure raise a banner over the newer one's success), and by YEAR,
@@ -621,6 +846,20 @@ export default function TaxesPage() {
       })
   }
 
+  // A save moved the engine's answer for `year`: the comparison is asked again under the
+  // year's status as it stands NOW, and the panel dims over the answer it replaces.
+  const refreshComparison = (year: number) => {
+    setComparisonRefreshing(true)
+    loadComparison(year, filingStatusRef.current)
+  }
+
+  // The comparison banner's Retry: the year's payloads are fine, so only the comparison reloads.
+  const retryComparison = () => {
+    if (selectedYear === null) return
+    setComparisonError(null)
+    refreshComparison(selectedYear)
+  }
+
   // A save that outlived a year switch echoes for a year nobody is looking at: the updaters
   // below drop it, and so must its side effects — refetching that year's totals would spend
   // a request whose only possible outcomes are "ignored" and "a banner about a dead year".
@@ -633,6 +872,8 @@ export default function TaxesPage() {
     if (isStaleEcho(echo.year)) return
     setWithholdingRefresh((n) => n + 1)
     refreshSummary(echo.year)
+    // Every column prices the same stored inputs, so the comparison moves with them.
+    refreshComparison(echo.year)
     // The chips carry input/bracket counts, and this save just moved one of them.
     refreshYearCounts()
   }
@@ -674,10 +915,7 @@ export default function TaxesPage() {
       // Both success and refusal consume this toast action. Its anchor must give focus
       // to a surviving control before the toast leaves; a declined confirmation returns
       // above and keeps the action available for another attempt.
-      requestAnimationFrame(() => {
-        if (document.activeElement !== anchor && document.activeElement !== document.body) return
-        pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
-      })
+      landOnYearChip(anchor)
     }
   }
 
@@ -757,6 +995,9 @@ export default function TaxesPage() {
     // Only the year's OWN status' tables are the ones the engine walks.
     if (echo.filing_status === filingStatus) setWithholdingRefresh((n) => n + 1)
     refreshSummary(echo.year)
+    // …but the comparison walks every status' tables and deductions & credits: a table save on
+    // any tab, a clone, a figures save and its Undo's re-read each move one of its columns.
+    refreshComparison(echo.year)
     refreshYearCounts()
   }
 
@@ -829,12 +1070,12 @@ export default function TaxesPage() {
       .finally(() => setCreating(false))
   }
 
-  // The FOURTH reload door (chips, Retry, create, delete). The question — "delete the year and
-  // all of its inputs and brackets?" — is asked INSIDE the year menu's popover (TaxYearMenu's
-  // arm-and-confirm, 2026-09-13 polish spec §11), so by the time this runs it has been answered.
-  // No confirmDiscard() either: deleting the year throws away the SAVED inputs and brackets as
-  // well as the typed ones, so "discard unsaved changes?" is a weaker question with nothing left
-  // to add. One question, never two.
+  // The FOURTH reload door (chips, Retry, create, delete). The question — "Delete tax year 2024?
+  // All of its inputs, brackets and deductions & credits will be deleted." — is asked INSIDE the
+  // year menu's popover (TaxYearMenu's arm-and-confirm, 2026-09-13 polish spec §11), so by the time
+  // this runs it has been answered. No confirmDiscard() either: deleting the year throws away the
+  // SAVED inputs, brackets and deductions & credits as well as the typed ones, so "discard unsaved
+  // changes?" is a weaker question with nothing left to add. One question, never two.
   const deleteYear = () => {
     if (selectedYear === null) return
     const year = selectedYear
@@ -930,6 +1171,15 @@ export default function TaxesPage() {
     next.set('section', section)
     navigate({ pathname: location.pathname, search: `?${next.toString()}`, hash: `#${encodeURIComponent(id)}` }, { preventScrollReset: true })
   }
+  // The Filing status view's doors, and the Summary's missing-deduction door (2026-12-07 spec
+  // §12.1, §13): Tax tables on one status' tab. A push like a tab's, keeping the page's params —
+  // the year among them — and dropping any input anchor.
+  const openTables = (status: FilingStatus) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('section', 'tables')
+    next.set('status', status)
+    navigate({ pathname: location.pathname, search: `?${next.toString()}` }, { preventScrollReset: true })
+  }
   useEffect(() => {
     if (views.section !== 'inputs' || !location.hash.startsWith('#tax-input-')) return
     let id: string
@@ -1012,7 +1262,7 @@ export default function TaxesPage() {
             disabled={loading}
             yearMin={YEAR_MIN}
             yearMax={YEAR_MAX}
-            createHint="Copies the newest year's bracket tables; the values are then edited in Tax tables."
+            createHint="Copies the newest year’s Single tables and deductions & credits; update both for the new year in Tax tables."
             selectedYear={selectedYear}
             onDelete={deleteYear}
             deleteDisabled={busy || creating}
@@ -1021,12 +1271,13 @@ export default function TaxesPage() {
         // Standing, never dismissible: MFS brackets without Form-8958 community-income splitting
         // are wrong in California, and the sentence has to sit wherever the number does (audit
         // §3.2, design decision log "MFS"). The frame's subheader is where a page-wide caveat
-        // goes — under the title, above the sticky row that names the status it is about.
+        // goes — under the title, above the sticky row that names the status it is about. Since
+        // 2026-12-07 (filing-status spec §13) it names whose separate return the Summary shows,
+        // and that the Filing status view compares both.
         subheader={
           selectedYear !== null && filingStatus === 'married_separate' ? (
             <p className="filing-status-caveat" role="note">
-              California is a community-property state; true MFS requires 50/50
-              community-income splitting (Form 8958), which this calculator does not model.
+              {mfsCaveat(detail?.inputs.people[0]?.name ?? null)}
             </p>
           ) : undefined
         }
@@ -1094,7 +1345,17 @@ export default function TaxesPage() {
           {(d) => (
             <>
               <LocalSectionPanel state={views} section="summary">
-                <SummaryPanel summary={d.summary} filingStatus={filingStatus} goTo={goTo} />
+                <SummaryPanel
+                  summary={d.summary}
+                  filingStatus={filingStatus}
+                  goTo={goTo}
+                  // Never a stale amount: nothing while the answer up failed its last refresh (it
+                  // may be the one a save just moved) — a Retry's flight included — or while the
+                  // comparison's banner is up; dimmed while a refetch is out over a sound answer.
+                  cheaper={filing === null || filingError !== null || filingStale ? null : cheaperStatus(filing)}
+                  cheaperBusy={comparisonRefreshing}
+                  openTables={openTables}
+                />
                 {d.summary.year === cardYear && (
                   <WithholdingPanel
                     key={`withholding-${d.summary.year}`}
@@ -1109,6 +1370,20 @@ export default function TaxesPage() {
                 )}
                 <MarginalPanel summary={d.summary} brackets={d.brackets} />
                 <CompositionPanel refreshKey={trendRefresh} />
+              </LocalSectionPanel>
+              <LocalSectionPanel state={views} section="filing">
+                {/* The year priced under each status it can use (2026-12-07 filing-status spec
+                    §12). The feed is the page's: the Summary's note reads the same answer. */}
+                <FilingStatusPanel
+                  comparison={filing}
+                  busy={filingBusy}
+                  error={filingError}
+                  onRetry={retryComparison}
+                  onChangeStatus={changeFromComparison}
+                  changing={statusSaving}
+                  locked={statusSaving || busy}
+                  onOpenTables={openTables}
+                />
               </LocalSectionPanel>
               <LocalSectionPanel state={views} section="whatif">
                 {/* The What-if tab IS the sandbox (2026-09-13 polish spec §8): open on arrival. */}
@@ -1134,10 +1409,22 @@ export default function TaxesPage() {
                 />
               </LocalSectionPanel>
               <LocalSectionPanel state={views} section="tables">
+                {/* A door refused over unsaved work (spec §12.1) says why the editor stayed on
+                    the tab holding it, rather than leave the user to type into the wrong one. */}
+                {refusedAsk !== null && bracketsDirty && (
+                  <p className="drill-hint" role="status">
+                    {`Tax tables has unsaved changes — save or discard them, then open the ${FILING_STATUS_LABELS[refusedAsk]} tab.`}
+                  </p>
+                )}
                 <BracketsEditor
-                  key={bracketsKey(d.brackets)}
+                  // An honoured `?status=` ask (above) remounts the editor onto the asked tab:
+                  // `initialStatus` is read once, at mount, so the count of asks rides the key. A
+                  // dropped ask leaves the count alone — a drop never remounts by itself.
+                  key={`${bracketsKey(d.brackets)}:ask-${askSeq}`}
                   brackets={d.brackets}
                   yearStatus={filingStatus}
+                  initialStatus={ask ?? undefined}
+                  onTabShown={onTabShown}
                   onSaved={onBracketsSaved}
                   onDirtyChange={setBracketsDirty}
                 />

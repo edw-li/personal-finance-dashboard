@@ -66,7 +66,7 @@ export const FIXTURE_GUIDE: readonly GuideChapter[] = [
         title: 'Taxes fixture',
         purpose: 'A second page card so the chip row has two links.',
         to: '/taxes',
-        views: ['Summary', 'What-if', 'Inputs', 'Tax tables'],
+        views: ['Summary', 'Filing status', 'Inputs', 'Tax tables', 'What-if'],
         tasks: [{ id: 'taxes-fixture', title: 'Do a tax thing', where: 'Summary', steps: ['Read the totals.'] }],
       },
     ],

@@ -2,7 +2,9 @@ import { api, apiLogged, apiWithHeaders } from './client'
 import type { Logged } from './client'
 import type {
   DerivedPreviewOut,
+  FilingComparison,
   FilingStatus,
+  StatusFiguresUpdate,
   TaxBracketsCloneOut,
   TaxBracketsOut,
   TaxBracketsUpdate,
@@ -161,7 +163,9 @@ export function putTaxBrackets(year: number, body: TaxBracketsUpdate): Promise<T
 // a merge). Two callers: the new-year form, which names no status and gets the server's
 // 'single' default — the query is omitted entirely so that wire is byte-identical to what it
 // was before statuses existed — and the brackets editor's empty-tab button, which seeds a
-// married status from the SAME year's single tables (source year === target year).
+// married status from the SAME year's single tables (source year === target year). The source's
+// Single deductions & credits come along into a target that has none (2026-12-07 spec §10.3);
+// `review_flags.figures` says how far to trust them.
 export function cloneBrackets(
   year: number,
   sourceYear: number,
@@ -174,8 +178,29 @@ export function cloneBrackets(
   )
 }
 
+// One status' deductions & credits (2026-12-07 filing-status spec §10.2): only the keys named
+// are written, and null deletes one. Change-logged like the inputs PUT, so the batch rides
+// X-Change-Batch for the card's Undo; the answer is that status' whole BracketsOut, figures
+// included, so the editor adopts it without a second read.
+export function putStatusFigures(
+  year: number,
+  body: StatusFiguresUpdate,
+): Promise<Logged<TaxBracketsOut>> {
+  return apiLogged<TaxBracketsOut>(`/taxes/years/${year}/figures`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  })
+}
+
 export function fetchTaxSummary(year: number): Promise<TaxSummaryOut> {
   return api<TaxSummaryOut>(`/taxes/years/${year}/summary`)
+}
+
+// The year priced under every status it can use (2026-12-07 filing-status spec §11): the
+// Filing status view's feed, and the Summary's one-line note. A 404 for an unknown year; it never
+// refuses stored data — a column it cannot compute says what it is missing instead.
+export function fetchFilingComparison(year: number): Promise<FilingComparison> {
+  return api<FilingComparison>(`/taxes/years/${year}/filing-comparison`)
 }
 
 // The trend feed: one summary per year that has at least one stored input.

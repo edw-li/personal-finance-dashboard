@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { HouseholdOut, PersonOut } from '../../types/api'
+import { expectInDocumentOrder } from '../../testing/domOrder'
 import HouseholdCard from './HouseholdCard'
 
 vi.mock('../../api/household', async (importOriginal) => ({
@@ -23,7 +24,7 @@ function household(over: Partial<HouseholdOut> = {}): HouseholdOut {
 beforeEach(() => {
   vi.mocked(fetchHousehold).mockResolvedValue(household())
   vi.mocked(createPerson).mockResolvedValue(PARTNER)
-  vi.mocked(updatePerson).mockResolvedValue({ ...ME, name: 'Ed' })
+  vi.mocked(updatePerson).mockResolvedValue({ ...ME, name: 'Jordan' })
   vi.mocked(putMarriageDate).mockResolvedValue({ marriage_date: '2026-09-19' })
 })
 
@@ -69,10 +70,10 @@ it('renames a member through the inline editor', async () => {
   await screen.findByText('Me')
 
   fireEvent.click(screen.getByRole('button', { name: 'Rename Me' }))
-  fireEvent.change(screen.getByLabelText('New name for Me'), { target: { value: 'Ed' } })
+  fireEvent.change(screen.getByLabelText('New name for Me'), { target: { value: 'Jordan' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
 
-  await waitFor(() => expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(1, 'Ed'))
+  await waitFor(() => expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(1, 'Jordan'))
   await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalledTimes(2))
 })
 
@@ -175,4 +176,14 @@ it('adding a member leaves a separately edited marriage date intact', async () =
   await waitFor(() => expect(fetchHousehold).toHaveBeenCalledTimes(2))
   expect(date.value).toBe('2027-01-01')
   expect(screen.getByRole('button', { name: 'Save marriage date' }).getAttribute('aria-disabled')).toBeNull()
+})
+
+it('says the marriage date also decides each tax year’s filing statuses (2026-12-07 filing-status spec §13)', async () => {
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  const date = await screen.findByLabelText('Marriage date')
+  const hint = screen.getByText('Also decides which filing statuses each tax year can use.')
+  expect(hint.closest('form')).toBe(date.closest('form'))
+  expect(hint.closest('form')?.className).toContain('household-date')
+  // Directly under the date box, above the form's "Blank = not set" note.
+  expectInDocumentOrder(date, hint, screen.getByText(/^Blank = not set\./))
 })
