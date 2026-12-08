@@ -395,8 +395,11 @@ export default function TaxesPage() {
     comparisonError !== null && comparisonError.year === selectedYear && comparisonError.status === filingStatus
       ? comparisonError.message
       : null
-  // The ghost while nothing is up and nothing failed; the dim over an answer being refreshed.
-  const filingBusy = filing === null ? filingError === null : comparisonRefreshing
+  // The ghost while nothing is up and nothing failed; the dim over an answer being refreshed —
+  // and over a stale answer up without its banner, which always has a load out: every path that
+  // clears the banner starts one (a year door, the Retry), and an answer landing clears the mark.
+  const filingBusy =
+    filing === null ? filingError === null : comparisonRefreshing || (filingStale && filingError === null)
   // Only while the editors are mounted: a failed load unmounts them, and their last
   // reported flag must not outlive them into a spurious confirm.
   const dirty = detail !== null && (inputsDirty || bracketsDirty)
@@ -630,11 +633,13 @@ export default function TaxesPage() {
         if (seq !== seqRef.current) return
         // Drop the previous year's data: left on screen it would read as this year's.
         setDetail(null)
-        // …and an ask still waiting for this payload (a cold arrival's), with a refused ask's line.
-        // A defensive backstop, pinned by no test: every later payload arrives through a door that
-        // drops both in enterYear — a chip, Retry, the in-page navigate, a status change. It stays
-        // so an ask can never outlive a load that never brought the tables it was made for.
+        // …and an ask still waiting for this payload (a cold arrival's): the load never brought
+        // the tables it was made for. Most doors to a later payload drop it in enterYear, but one
+        // does not: a revalidated year list that differs from its cached copy re-selects the year
+        // in loadYears, and with no tables ever up the tables-key adjust has nothing to drop it on.
         setAsk(null)
+        // A refused ask's line needs a mounted editor holding unsaved tables, and the tables-key
+        // adjust drops it when those tables go: this one is a defensive backstop only.
         setRefusedAsk(null)
         setYearError(describeError(err, `tax year ${year}`))
       })

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../api/client'
+import { ApiError, invalidateForMutation } from '../api/client'
 import type {
   FilingStatus,
   StatusFigure,
@@ -3547,6 +3547,57 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     expect(note()?.classList.contains('is-loading')).toBe(false)
   })
 
+  it('dims an answer that failed to refresh when a year round trip brings it back without its banner', async () => {
+    twoMarriedYears()
+    // The real client drops every taxes snapshot once a write returns; this mocked one must too,
+    // or the way back to 2024 would paint the pre-save answer from its snapshot.
+    vi.mocked(putTaxBrackets).mockImplementation(async (year, body) => {
+      invalidateForMutation(`/taxes/years/${year}/brackets`)
+      return marriedBrackets(year, body.filing_status)
+    })
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const away = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const back = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementationOnce(() => away.promise)
+      .mockImplementationOnce(() => back.promise)
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+    await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    const heading = () => screen.getByRole('heading', { name: /^Filing status — 2024/ })
+    // Under its banner the answer is not being asked again, so nothing dims: the banner says it all.
+    expect(heading().closest('.loading-dim')?.classList.contains('is-loading')).toBe(false)
+
+    // To 2023 and back before either year's comparison returns: each year door clears the banner,
+    // and the answer that failed to refresh is the one up again — dimmed while its reload is out,
+    // and its Change button quiet.
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByRole('button', { name: '2024' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(4))
+    await waitFor(() => expect(heading()).toBeTruthy())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(heading().closest('.loading-dim')?.classList.contains('is-loading')).toBe(true)
+    const change = () => screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    expect(change().getAttribute('aria-disabled')).toBe('true')
+
+    // The reload lands: a fresh answer, undimmed. (2023's, superseded, lands on nobody.)
+    await act(async () => back.resolve(separateWins(2024)))
+    await waitFor(() => expect(heading().closest('.loading-dim')?.classList.contains('is-loading')).toBe(false))
+    expect(change().getAttribute('aria-disabled')).toBeNull()
+    await act(async () => away.resolve(separateWins(2023)))
+    expect(heading()).toBeTruthy()
+  })
+
   it('opens the year’s own status tab from the missing-deduction alert, whichever tab was open', async () => {
     marriedYear()
     const sparse = summaryFor(2024)
@@ -3837,6 +3888,23 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     // The superseded load lands on nobody.
     await act(async () => first.resolve(marriedInputsFor(2024)))
     expect(screen.getByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+  })
+
+  it('drops a cold arrival’s ask when its first load fails, before a revalidated list reloads the year', async () => {
+    marriedYear()
+    // An earlier visit's list, seeded, and no detail snapshot: the arrival waits on its first load.
+    setSnapshot('taxes:years', [{ ...year2024, filing_status: 'married_joint', input_count: 1 }])
+    const list = deferred<TaxYearOut[]>()
+    vi.mocked(fetchTaxYears).mockImplementationOnce(() => list.promise)
+    vi.mocked(fetchTaxInputs).mockRejectedValueOnce(new ApiError('inputs unavailable', 503))
+    renderPage('/taxes?section=tables&status=married_separate')
+    await screen.findByText(/load tax year 2024/)
+    // The list differs from the seed, so loadYears re-selects the year: a reload outside enterYear.
+    await act(async () => list.resolve([{ ...year2024, filing_status: 'married_joint' }]))
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Tables for status' })).toBeTruthy())
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(vi.mocked(fetchTaxBrackets).mock.calls.some(([, status]) => status === 'married_separate')).toBe(false)
   })
 
   it('drops an ask without remounting the editor over the year it leaves', async () => {
