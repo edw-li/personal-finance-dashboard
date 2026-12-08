@@ -524,13 +524,15 @@ export default function TaxesPage() {
       .then(([inputs, brackets, summary]) => {
         if (seq !== seqRef.current) return
         const payload: YearDetail = { inputs, brackets, summary }
-        const key = detailKey(year, filingStatus)
-        const previous = getSnapshot<YearDetail>(key)
-        setSnapshot(key, payload)
-        // Identical payload: nothing re-renders (spec §1).
-        if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(payload))
-          return
-        setDetail(payload)
+        setSnapshot(detailKey(year, filingStatus), payload)
+        // Identical to what is on screen: nothing re-renders (spec §1). Compared with the screen,
+        // never with the snapshot: a status change back to a status already seen — the dialog's,
+        // or a change's Undo through the list reload — finds that status' snapshot matching while
+        // the screen still holds the status being left, and skipping then left the old status'
+        // totals and tables up under the restored one.
+        setDetail((current) =>
+          current !== null && JSON.stringify(current) === JSON.stringify(payload) ? current : payload,
+        )
         // No setError(null) here: every path that selects a year already cleared the
         // banner, and clearing it again would wipe a message raised meanwhile by the
         // list reconcile that runs ALONGSIDE this load (the create flow's).

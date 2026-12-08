@@ -2863,6 +2863,76 @@ describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §
     await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
   })
 
+  describe('a status already seen this session', () => {
+    // The server's answer follows the year's stored status: the totals of a separate year differ.
+    let filed: FilingStatus = 'married_joint'
+    beforeEach(() => {
+      filed = 'married_joint'
+      vi.mocked(fetchTaxYears).mockImplementation(async () => [{ ...year2024, filing_status: filed }])
+      vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
+      vi.mocked(fetchTaxSummary).mockImplementation(async (year: number) => {
+        const summary = summaryFor(year)
+        return filed === 'married_separate'
+          ? { ...summary, totals: { ...summary.totals, total_tax: '120000.00' } }
+          : summary
+      })
+      vi.mocked(patchTaxYear).mockImplementation(async (year: number, body: TaxYearUpdate) => {
+        filed = body.filing_status
+        return {
+          year: { year, notes: null, input_count: 21, bracket_count: 42, filing_status: filed },
+          batchId: 'batch-status',
+        }
+      })
+      vi.mocked(undoBatch).mockImplementation(async () => {
+        filed = 'married_joint'
+        return {} as Awaited<ReturnType<typeof undoBatch>>
+      })
+      vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) =>
+        filed === 'married_separate' ? jointWins(year, { filing_status: 'married_separate', recommended: 'married_joint' }) : separateWins(year),
+      )
+    })
+
+    it('comes back on screen after the change’s Undo, though its snapshot already matches', async () => {
+      renderPage('/taxes?section=summary')
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      const change = await screen.findByRole('button', { name: 'Change 2024 to Married filing separately' })
+      await waitFor(() => expect(change.getAttribute('aria-disabled')).toBeNull())
+      fireEvent.click(change)
+      fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+      expect(await screen.findByText('$120,000.00')).toBeTruthy()
+
+      const options = toast.success.mock.calls[0][1] as { action: { onAction: () => void } }
+      options.action.onAction()
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Undone — 2024 is filed Married filing jointly again.'))
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+      expect(screen.queryByText('$120,000.00')).toBeNull()
+    })
+
+    it('comes back on screen when the dialog changes the year back to it', async () => {
+      vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, filed))
+      renderPage('/taxes?section=summary')
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+
+      const changeTo = async (radio: RegExp, label: string) => {
+        fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+        const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+        fireEvent.click(within(dialog).getByRole('radio', { name: radio }))
+        const confirmChange = () => within(dialog).getByRole('button', { name: `Change to ${label}` })
+        await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+        fireEvent.click(confirmChange())
+      }
+      await changeTo(/^Married filing separately/, 'Married filing separately')
+      expect(await screen.findByText('$120,000.00')).toBeTruthy()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Change…' }).getAttribute('aria-disabled')).toBeNull())
+
+      await changeTo(/^Married filing jointly/, 'Married filing jointly')
+      expect(await screen.findByText('$123,456.78')).toBeTruthy()
+      expect(screen.queryByText('$120,000.00')).toBeNull()
+    })
+  })
+
   it('hands focus to the scope row’s selected chip after a change from the view, as the Undo does', async () => {
     vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
     vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
