@@ -271,9 +271,11 @@ export const ROUTINE_CARDS: GuideCard[] = [
       'Once a year, when the IRS and the Franchise Tax Board publish the figures: a new tax year, its tables, this year’s contribution limits.',
     keywords: ['tax season', 'new year', 'brackets', 'yearly'],
     // The yearly sequence is a numbered rail, not prose (2026-09-15 polish spec §5.2): the
-    // eight steps of the ordered list, one task each, read in order — Single's tables, per-worker
-    // ones included, before the married clone that copies them, and the filing-status comparison
-    // after the tables and inputs it prices.
+    // eight steps of the ordered list, one task each, read in order — Single's tables before the
+    // married clone that copies them, the primary's per-worker tables included (a Single return
+    // covers the primary alone, so its tab offers no one else); a spouse's own table goes on the
+    // joint tab after its clone, since one saved before it blocks the clone. The filing-status
+    // comparison comes after the tables and inputs it prices.
     numbered: true,
     tasks: [
       {
@@ -302,18 +304,22 @@ export const ROUTINE_CARDS: GuideCard[] = [
         id: 'season-per-person',
         title: 'Add a per-worker table',
         where: 'Taxes → Tax tables',
-        steps: ['An earner on a different plan: **Add a table for <person>** under Social Security or Disability.'],
+        steps: ['An earner on a different plan: on the Single tab, **Add a table for <person>** under Social Security or Disability — a married year’s clone copies it.'],
         to: '/taxes?section=tables',
       },
       {
         id: 'season-clone',
         title: 'Clone for a married year',
         where: 'Taxes → Tax tables',
+        // One married tab at a time: opening another tab clears the clone's review badges. Payroll
+        // tables are read from the year's own status, so a spouse's goes on the joint tab — after
+        // its clone, which a table saved there first would block.
         steps: [
-          'A married year: on each married tab still empty — Married filing jointly, then Married filing separately — press **Clone from <year> single tables**.',
-          'Then edit the tables badged “review thresholds”.',
+          'A married year: on the empty Married filing jointly tab, press **Clone from <year> single tables**, then edit the tables it badges “review thresholds”.',
           'Social Security and Disability come across verbatim — they are per worker, not per filing status.',
           'Deductions & credits come across too, into a tab that has none: joint figures are normally twice Single’s, and separate ones equal Single’s.',
+          'A spouse on a different plan: **Add a table for <person>** on the Married filing jointly tab after its clone — saved before it, a table blocks the clone.',
+          'Then clone and review the empty Married filing separately tab the same way — the badges go when another tab opens, so finish each tab before the next.',
           'Separate returns differ from Single in three thresholds: federal 37%, capital gains 20%, Medicare 0.9% (its 2.35% row).',
           'Set each to the published separate figure, about half the joint one.',
         ],
