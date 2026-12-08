@@ -94,4 +94,12 @@ export const FEED_SKELETON = {
   // The offerings card, measured the same way with two offerings: 335.8 tall (the hint, the add form,
   // Add offering, the table header + two rows) less the chrome. It was 18 + 6 × 33 (216).
   esppOfferings: 276,
+  // The Filing status card (2026-12-07 filing-status spec §12.6), derived rather than measured — no
+  // real comparison existed to measure: the header's 7px over the ghost label CARD_CHROME counts; the
+  // headline 46 (a 0.9rem line 21.6, its 0.4rem gap 6.4, the block's 0.2rem top 3.2 and 0.9rem bottom
+  // 14.4); the tile row — a tile, its unit line 19 and the 1rem under the row; the table's 0.4rem top
+  // and eleven rows (header, seven lines, Total, Difference, Deduction); the "Show each return" summary
+  // 28 and its 0.75rem margin 12; the three standing notes (1rem margin, four hint lines, 0.5rem
+  // between paragraphs × 3). A one-column unmarried year is shorter, and the ghost errs tall there.
+  taxesFiling: 7 + 46 + (STAT_TILE + 19 + 16) + (6 + 11 * TABLE_ROW) + (28 + 12) + (16 + 4 * HINT_LINE + 3 * 8),
 } as const
