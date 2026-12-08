@@ -82,8 +82,9 @@ LOGGED: dict[str, set[str]] = {
     # The Data-health card repairs a year's itemized total through this route (2026-09-09
     # taxes spec 4h), and a repair that rewrites money has to be undoable. The filing status
     # joined on 2026-09-23 (spec §W8): it moves every figure the year computes, so it is a
-    # deliberate setting with an Undo, not a toggle.
-    "taxes.py": {"put_inputs", "update_year"},
+    # deliberate setting with an Undo, not a toggle. The per-status figures joined on
+    # 2026-12-07 (filing-status spec §10.2): they were logged input rows until then.
+    "taxes.py": {"put_inputs", "update_year", "put_figures"},
     # Exact undo everywhere (2026-09-25 polish spec §6.1, D1): every user-intent write in these
     # records its rows, and a delete images what hangs off the row it removes. The two
     # allocation routes have logged since 2026-09-13 and are pinned here now too.

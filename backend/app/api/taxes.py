@@ -26,7 +26,7 @@ from itertools import zip_longest
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Cross-router borrows, on app_settings.py's precedent (it imports portfolio.py's
@@ -80,6 +80,8 @@ from app.schemas.taxes import (
     SafeHarborOut,
     SaleDetailOut,
     SaleSummaryOut,
+    StatusFigureOut,
+    StatusFiguresIn,
     TaxInputItemOut,
     TaxInputRowIn,
     TaxInputSectionOut,
@@ -115,6 +117,7 @@ from app.services.espp_calc import (
     covering_offering,
     qualifying_bounds,
 )
+from app.services.filing_status import married_at_year_end
 from app.services.limit_check import employer_hsa
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
@@ -126,7 +129,7 @@ from app.services.money import (
     quantize_shares,
     require_reasonable_date,
 )
-from app.services.people import load_people, primary_person
+from app.services.people import load_people, primary_person, read_marriage_date
 from app.services.portfolio_calc import SHARE_Q, fold_transactions, load_portfolio
 from app.services.read_cache import cached_withholding
 from app.services.tax_reconciliation import (
@@ -182,6 +185,8 @@ from app.tax_keys import (
     PERCENT,
     SECTIONS,
     SINGLE,
+    STATUS_FIGURE_KEYS,
+    STATUS_FIGURE_LABELS,
     TAX_INPUT_DEFINITIONS,
     component_labels,
     is_derived_key,
@@ -363,6 +368,19 @@ def _return_people(people: list[Person], filing_status: str) -> list[Person]:
     if not people:
         return []
     return list(people) if filing_status == MARRIED_JOINT else people[:1]
+
+
+async def _married_for_year(
+    db: AsyncSession, year: int, filing_status: str
+) -> tuple[bool, str, date | None]:
+    """(married on Dec 31, on what basis, the marriage date) for `year` filed as
+    `filing_status`: `services.filing_status.married_at_year_end` over the household's stored
+    date (2026-12-07 filing-status spec §4). Pass the YEAR's own stored status whenever the
+    answer describes the year rather than one tab of it: with no marriage date on file, that
+    status is the only evidence there is."""
+    marriage_date = await read_marriage_date(db)
+    married, basis = married_at_year_end(year, marriage_date, filing_status)
+    return married, basis, marriage_date
 
 
 # One spelling of "that id is on nobody's roster", shared by the two editors on the
@@ -930,21 +948,19 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
 
 
 async def _statuses_with_rows(db: AsyncSession, year: int) -> list[str]:
-    """Every filing status this YEAR has at least one stored bracket row for, sorted.
+    """Every filing status this YEAR has at least one stored bracket row or per-status
+    figure for, sorted.
 
     The editor's status tabs read it: "which tables have I already entered" is a question
     about the year, not about the tab currently open, so it rides on every brackets
-    payload rather than being re-derived per tab.
+    payload rather than being re-derived per tab. A status' deductions & credits live on
+    its tab too (2026-12-07 filing-status spec §10.2), so figures alone keep a tab open.
     """
-    return sorted(
-        (
-            await db.execute(
-                select(TaxBracket.filing_status).where(TaxBracket.year == year).distinct()
-            )
-        )
-        .scalars()
-        .all()
+    statuses = union(
+        select(TaxBracket.filing_status).where(TaxBracket.year == year),
+        select(TaxStatusFigure.filing_status).where(TaxStatusFigure.year == year),
     )
+    return sorted((await db.execute(statuses)).scalars().all())
 
 
 async def _brackets_payload(
@@ -971,6 +987,13 @@ async def _brackets_payload(
     # feed builds its columns from, so the strip shows exactly the earners whose tables that
     # status would walk. A person with rows under another status is not one of them.
     people = _return_people(await load_people(db), filing_status)
+    # This status' deductions & credits beside last year's for the same status (2026-12-07
+    # filing-status spec §10.2), and whether the YEAR is a married one. That flag reads the
+    # year's own stored status, never this tab's: without a marriage date the status is the
+    # only evidence, and the married tabs must not come and go with the tab being opened.
+    current = await _status_figures(db, year, filing_status)
+    prior = await _status_figures(db, year - 1, filing_status)
+    married, _basis, _date = await _married_for_year(db, year, await _filing_status(db, year))
     return BracketsOut(
         year=year,
         filing_status=filing_status,
@@ -988,6 +1011,16 @@ async def _brackets_payload(
             )
             for person in people
         ],
+        figures=[
+            StatusFigureOut(
+                key=key,
+                label=STATUS_FIGURE_LABELS[key],
+                value=current.get(key),
+                last_year=prior.get(key),
+            )
+            for key in STATUS_FIGURE_KEYS
+        ],
+        married_at_year_end=married,
     )
 
 
@@ -1120,9 +1153,10 @@ async def delete_year(year: YearPath, db: AsyncSession = Depends(get_db)) -> Res
     """Remove a tax year and everything under it — the exit for a typo'd year.
 
     Every write auto-creates its year (`_ensure_year`), so a mistyped 2103 would otherwise
-    linger forever. Core DELETE, not an ORM cascade: both child FKs carry ondelete=CASCADE
-    in Postgres and `TaxYear` declares no relationships, so one statement removes the whole
-    year vertical (put_brackets' core-statement precedent). `tax_input_definitions` is
+    linger forever. Core DELETE, not an ORM cascade: all three child FKs (inputs, brackets,
+    status figures) carry ondelete=CASCADE in Postgres and `TaxYear` declares no
+    relationships, so one statement removes the whole year vertical (put_brackets'
+    core-statement precedent). `tax_input_definitions` is
     year-independent seed data and is untouched. Deletion is not a tombstone either — any
     write path recreates the year, so empty-PUT-creates stays law. Re-import interplay: same
     sheet-wins posture as the PUTs — deleting an IMPORTED year is undone by the next workbook
@@ -1565,6 +1599,87 @@ async def put_brackets(
     return await _brackets_payload(db, year, body.filing_status)
 
 
+# The figures PUT's refusals beside the money bound (2026-12-07 filing-status spec §10.2), in
+# the inputs PUT's vocabulary: an unknown key is named, a bad value is addressed by its field.
+UNKNOWN_FIGURE_MESSAGE = "unknown figure key(s): {keys}"
+NEGATIVE_FIGURE_MESSAGE = "figures.{key} must not be negative"
+
+
+def _validated_figure(key: str, value: Decimal | None) -> Decimal | None:
+    """One figure at the column scale, Numeric(14,4); null stays null (it deletes).
+
+    `quantize_price` is the inputs PUT's own bound and rounding, so a figure is rounded or
+    refused exactly as the input row it used to be; `+ ZERO` collapses a signed zero
+    (`_validated_input_value` says why). A deduction or a credit is never negative, and the
+    check runs AFTER rounding, so a value that rounds to zero is a zero.
+    """
+    if value is None:
+        return None
+    quantized = quantize_price(value, f"figures.{key}", max_abs=MONEY_MAX_ABS_14_4) + ZERO
+    if quantized < 0:
+        raise HTTPException(status_code=422, detail=NEGATIVE_FIGURE_MESSAGE.format(key=key))
+    return quantized
+
+
+@router.put("/years/{year}/figures", response_model=BracketsOut)
+async def put_figures(
+    year: YearPath,
+    body: StatusFiguresIn,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    batch: ChangeBatch = Depends(change_batch),
+) -> BracketsOut:
+    """Upsert one status' deductions & credits (2026-12-07 filing-status spec §10.2). A null
+    deletes a figure, and a key the body leaves out is untouched.
+
+    Everything that can refuse runs BEFORE the first write, as in the inputs PUT: an unknown
+    key, a negative value, a value past the money bound. The year is auto-created like every
+    editor's (`_ensure_year`). CHANGE-LOGGED like the input rows these figures were until
+    this batch, so a save offers Undo; an unchanged save records nothing and sends no batch
+    header. Re-import interplay: a SINGLE figure of an imported year is the sheet's, so the
+    next workbook import overwrites it (spec §13); other statuses' figures are invisible to
+    the importer. Answers with the brackets payload for that status, which carries the card.
+    """
+    unknown = sorted(set(body.figures) - set(STATUS_FIGURE_KEYS))
+    if unknown:
+        raise HTTPException(status_code=422, detail=UNKNOWN_FIGURE_MESSAGE.format(keys=unknown))
+    validated = {key: _validated_figure(key, value) for key, value in body.figures.items()}
+
+    await _ensure_year(db, year)
+    existing = {
+        row.key: row
+        for row in (
+            await db.execute(
+                select(TaxStatusFigure).where(
+                    TaxStatusFigure.year == year,
+                    TaxStatusFigure.filing_status == body.filing_status,
+                )
+            )
+        ).scalars()
+    }
+    for key, value in validated.items():
+        row = existing.get(key)
+        if value is None:
+            if row is not None:
+                batch.record_delete(row)  # the image is needed BEFORE the delete
+                await db.delete(row)
+        elif row is None:
+            fresh = TaxStatusFigure(
+                year=year, filing_status=body.filing_status, key=key, value=value
+            )
+            db.add(fresh)
+            await db.flush()  # the image needs the generated id
+            batch.record_insert(fresh)
+        else:
+            before = row_image(row)
+            row.value = value
+            batch.record_update(row, before)  # an unchanged value records nothing
+    label = FILING_STATUS_LABELS[body.filing_status]
+    batch.label = f"Changed {year} {label} deductions & credits"
+    response.headers.update(batch_header(await batch.commit()))
+    return await _brackets_payload(db, year, body.filing_status)
+
+
 @router.post("/years/{year}/clone-brackets-from/{source_year}", response_model=ClonedBracketsOut)
 async def clone_brackets(
     year: YearPath,
@@ -1633,6 +1748,8 @@ async def clone_brackets(
         jurisdictions=payload.jurisdictions,
         people=payload.people,
         per_person=payload.per_person,
+        figures=payload.figures,
+        married_at_year_end=payload.married_at_year_end,
         # The FIXED six-table classification, not "what happened to be in the source": the
         # flags describe which tables are status-SENSITIVE, which is a property of the tax
         # code rather than of this particular clone.

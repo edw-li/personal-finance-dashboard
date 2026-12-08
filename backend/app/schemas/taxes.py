@@ -183,6 +183,26 @@ class PersonBracketsOut(BaseModel):
     jurisdictions: dict[str, list[BracketOut]]
 
 
+class StatusFigureOut(BaseModel):
+    """One of a status' deductions & credits on the Tax tables card (2026-12-07
+    filing-status spec §10.2)."""
+
+    key: str
+    label: str
+    # The stored figure for (year, this payload's status), 4dp; null when none is stored.
+    value: Decimal | None
+    # The stored figure for (year - 1, the same status), 4dp: the "last year's" chip. Served
+    # whether or not `value` is set; the card offers it only beside an empty field.
+    last_year: Decimal | None
+
+
+class StatusFiguresIn(BaseModel):
+    # PUT /taxes/years/{year}/figures: one status' figures by key. Null deletes a stored one,
+    # and a key the body leaves out is untouched.
+    filing_status: FilingStatus
+    figures: dict[str, Decimal | None]
+
+
 class BracketsOut(BaseModel):
     # All six jurisdictions always present, possibly with empty tables.
     year: int
@@ -199,6 +219,12 @@ class BracketsOut(BaseModel):
     # One entry per person above, always — a person with no table of their own is an entry
     # of empty lists rather than an absence, so the editor can offer to add one.
     per_person: list[PersonBracketsOut]
+    # THIS status' deductions & credits (2026-12-07 filing-status spec §10.2): always all
+    # three, in tax_keys.STATUS_FIGURE_KEYS order, with a null value where nothing is stored.
+    figures: list[StatusFigureOut]
+    # Was the household married on the YEAR's Dec 31 (services.filing_status)? A fact about
+    # the year, not about this tab: the editor shows both married tabs when it is true.
+    married_at_year_end: bool
 
 
 class BracketsIn(BaseModel):
