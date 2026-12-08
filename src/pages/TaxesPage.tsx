@@ -1,5 +1,5 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, describeError } from '../api/client'
 import { undoBatch } from '../api/lifecycle'
@@ -11,6 +11,7 @@ import {
   fetchTaxInputs,
   fetchTaxSummary,
   fetchTaxYears,
+  FILING_STATUSES,
   FILING_STATUS_LABELS,
   patchTaxYear,
   putTaxInputs,
@@ -25,6 +26,7 @@ import BracketsEditor from '../components/taxes/BracketsEditor'
 import CompositionPanel from '../components/taxes/CompositionPanel'
 import FilingStatusMenu from '../components/taxes/FilingStatusMenu'
 import FilingStatusPanel from '../components/taxes/FilingStatusPanel'
+import { cheaperStatus } from '../components/taxes/filingComparison'
 import InputsForm from '../components/taxes/InputsForm'
 import { figureText } from '../components/taxes/inputUnits'
 import MarginalPanel from '../components/taxes/MarginalPanel'
@@ -42,6 +44,7 @@ import { useToast } from '../components/ToastProvider'
 import { useConfirm } from '../components/feedback/confirm'
 import { flashElement } from '../components/feedback/reveal'
 import { useLatest } from '../components/reorder/useLatest'
+import { useArrivalParam } from '../components/useArrivalParam'
 import { currentYear } from '../utils/months'
 import { useProductToday } from '../utils/productToday'
 import type {
@@ -348,6 +351,32 @@ export default function TaxesPage() {
   // Only while the editors are mounted: a failed load unmounts them, and their last
   // reported flag must not outlive them into a spurious confirm.
   const dirty = detail !== null && (inputsDirty || bracketsDirty)
+  // `?status=` (2026-12-07 filing-status spec §12.1, §13): the Filing status view's doors, the
+  // Summary's deduction door and the Inputs view's pointer open Tax tables on one status' tab.
+  // The param is consumed on arrival (replace: Back and reload never replay it; an unknown value
+  // is stripped) and honoured only on the Tax tables view over an editor with nothing unsaved.
+  // Honouring it REMOUNTS the editor onto the asked tab — `initialStatus` is read once, at
+  // mount — and a remount would drop typed deductions & credits. Each honoured ask bumps `seq`,
+  // which rides the editor's key, so asking again for a tab the editor has left still remounts.
+  const [ask, setAsk] = useState<{ status: FilingStatus; seq: number } | null>(null)
+  const arriveOnStatus = useCallback(
+    (status: FilingStatus) => {
+      if (views.section !== 'tables' || bracketsDirty) return
+      setAsk((prev) => ({ status, seq: (prev?.seq ?? 0) + 1 }))
+    },
+    [views.section, bracketsDirty],
+  )
+  useArrivalParam('status', FILING_STATUSES, arriveOnStatus)
+  // An ask belongs to the tables it was made over: a year switch, a status change or a failed
+  // load drops it, and the editor opens on the year's own status again. The first payload a cold
+  // arrival waits for keeps it — that is the payload it was made for. Adjusted during render,
+  // never in an effect (react-hooks 7).
+  const tablesKey = detail === null ? null : bracketsKey(detail.brackets)
+  const [askTables, setAskTables] = useState(tablesKey)
+  if (tablesKey !== askTables) {
+    setAskTables(tablesKey)
+    if (askTables !== null && ask !== null) setAsk(null)
+  }
   // The Will I owe? card answers for the SERVER's year only (its endpoint refuses any other —
   // 2026-09-23 spec §W11), so the card's mount and the status dialog's "withholding joins /
   // leaves the card" line read one value, and on New Year's Eve evening in Pacific time it is the
@@ -1215,7 +1244,13 @@ export default function TaxesPage() {
           {(d) => (
             <>
               <LocalSectionPanel state={views} section="summary">
-                <SummaryPanel summary={d.summary} filingStatus={filingStatus} goTo={goTo} />
+                <SummaryPanel
+                  summary={d.summary}
+                  filingStatus={filingStatus}
+                  goTo={goTo}
+                  cheaper={filing === null ? null : cheaperStatus(filing)}
+                  openTables={openTables}
+                />
                 {d.summary.year === cardYear && (
                   <WithholdingPanel
                     key={`withholding-${d.summary.year}`}
@@ -1270,9 +1305,12 @@ export default function TaxesPage() {
               </LocalSectionPanel>
               <LocalSectionPanel state={views} section="tables">
                 <BracketsEditor
-                  key={bracketsKey(d.brackets)}
+                  // An honoured `?status=` ask (above) remounts the editor onto the asked tab:
+                  // `initialStatus` is read once, at mount, so the ask's seq rides the key.
+                  key={ask === null ? bracketsKey(d.brackets) : `${bracketsKey(d.brackets)}:ask-${ask.seq}`}
                   brackets={d.brackets}
                   yearStatus={filingStatus}
+                  initialStatus={ask?.status}
                   onSaved={onBracketsSaved}
                   onDirtyChange={setBracketsDirty}
                 />
