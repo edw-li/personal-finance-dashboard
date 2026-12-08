@@ -12,6 +12,7 @@ import re
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
 
 from app.api import taxes as taxes_api
 from app.models import Person, TaxBracket, TaxInput, TaxYear
@@ -282,6 +283,23 @@ async def test_married_at_year_end_on_both_bases(
     )
 
 
+async def test_a_stored_status_outside_the_three_is_served(auth_client, db, definitions):
+    """Every write path validates the status, but raw SQL or a hand-edited restore can still
+    store another: the year's own status is a plain str on the wire, as on the Summary, so
+    the GET answers rather than failing its response model."""
+    await seed_year(db, auth_client, SINGLE)
+    await db.execute(
+        text("UPDATE tax_years SET filing_status = 'head_of_household' WHERE year = :year"),
+        {"year": YEAR},
+    )
+    await db.commit()
+    body = await get_json(auth_client, URL)
+    assert body["filing_status"] == "head_of_household"
+    # Not MFJ or MFS and no marriage date: unmarried, with no column of its own status.
+    assert (body["married_at_year_end"], body["recommended"]) == (False, "single")
+    assert [(s["filing_status"], s["is_current"]) for s in body["scenarios"]] == [("single", False)]
+
+
 async def test_an_unmarried_year_is_single_alone_and_equals_the_summary(
     auth_client, db, definitions
 ):
@@ -412,12 +430,23 @@ async def test_missing_figures_leave_totals_but_no_recommendation(auth_client, d
 
 
 async def test_the_comparison_reads_each_table_family_once(auth_client, db, definitions):
-    """Spec §11.5: a handful of queries — one for every status' tables, one for every
-    status' figures, one for the rows — however many columns and returns there are."""
+    """Spec §11.5: a handful of queries, however many columns and returns there are — SIX,
+    one per table: the year (read once, though the 404 and the status both need it), the
+    marriage date, the roster, the rows, every status' tables and every status' figures."""
     await seed_year(db, auth_client, MARRIED_JOINT)
     await set_marriage_date(auth_client, "2025-06-14")
     with recorded_sql(db) as statements:
         await get_json(auth_client, URL)
-    for table in ("tax_brackets", "tax_status_figures", "tax_inputs"):
+    tables = (
+        "tax_years",
+        "app_settings",
+        "people",
+        "tax_inputs",
+        "tax_brackets",
+        "tax_status_figures",
+    )
+    for table in tables:
         pattern = re.compile(rf"\bFROM {table}\b")
         assert sum(1 for sql, _ in statements if pattern.search(sql)) == 1, table
+    # Nothing else: the session already holds the signed-in user (conftest's `seeded_user`).
+    assert len(statements) == len(tables)

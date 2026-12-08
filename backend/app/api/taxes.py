@@ -234,9 +234,14 @@ ANNUAL_SALARY_KEY = "annual_salary"
 # filing-status spec §9-§10.2).
 
 
-async def _require_year(db: AsyncSession, year: int) -> None:
-    if await db.get(TaxYear, year) is None:
+async def _require_year(db: AsyncSession, year: int) -> TaxYear:
+    """The year's row, or the 404. Returned for a caller that needs the row as well: the
+    session's identity map holds a row only while something references it, so a caller that
+    drops it and asks again reads it again."""
+    row = await db.get(TaxYear, year)
+    if row is None:
         raise HTTPException(status_code=404, detail=f"tax year {year} not found")
+    return row
 
 
 async def _ensure_year(db: AsyncSession, year: int) -> None:
@@ -2254,8 +2259,9 @@ async def get_filing_comparison(
     4, Single 2). An unknown year is the Summary's 404; nothing STORED ever refuses, and a
     gap is reported in the column it affects.
     """
-    await _require_year(db, year)
-    filing_status = await _filing_status(db, year)
+    # ONE read of the year row: the 404 and the status both come from it, where
+    # `_require_year` then `_filing_status` would read it twice.
+    filing_status = (await _require_year(db, year)).filing_status
     married, basis, marriage_date = await _married_for_year(db, year, filing_status)
     roster = await load_people(db)
     rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())

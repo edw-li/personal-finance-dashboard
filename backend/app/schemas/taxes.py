@@ -426,8 +426,8 @@ class ComparisonScenarioOut(BaseModel):
 
 class FilingComparisonOut(BaseModel):
     year: int
-    # The year's own status.
-    filing_status: FilingStatus
+    # The year's own STORED status: a plain str, as on TaxSummaryOut, so an odd one never 500s.
+    filing_status: str
     married_at_year_end: bool
     married_basis: Literal["marriage_date", "filing_status"]
     marriage_date: date | None
