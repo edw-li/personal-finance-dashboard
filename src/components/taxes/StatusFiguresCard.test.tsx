@@ -1,0 +1,289 @@
+import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/client'
+import type { FilingStatus, StatusFigure, TaxBracketsOut } from '../../types/api'
+import StatusFiguresCard from './StatusFiguresCard'
+
+// The labels stay real; the figures PUT and the Undo's re-read are stubbed (BracketsEditor.test's
+// posture), and so is the activity log's undo (TaxesPage.test's).
+vi.mock('../../api/taxes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/taxes')>()),
+  putStatusFigures: vi.fn(),
+  fetchTaxBrackets: vi.fn(),
+}))
+vi.mock('../../api/lifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/lifecycle')>()),
+  undoBatch: vi.fn(),
+}))
+// Toasts are an ambient layer (a NOOP outside the provider): spied here, so a test can read what
+// a save said and press the Undo it offered.
+const toast = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }))
+vi.mock('../ToastProvider', () => ({ useToast: () => toast }))
+import { fetchTaxBrackets, putStatusFigures } from '../../api/taxes'
+import { undoBatch } from '../../api/lifecycle'
+
+// Statutory-style round figures, in STATUS_FIGURE_KEYS order: a stored federal deduction (last
+// year's behind it), an empty state deduction last year's return can fill, and empty credits with
+// nothing to offer.
+function figures(): StatusFigure[] {
+  return [
+    { key: 'standard_deduction', label: 'Standard deduction', value: '29200.0000', last_year: '28000.0000' },
+    { key: 'state_standard_deduction', label: 'State standard deduction', value: null, last_year: '11000.0000' },
+    { key: 'state_exemption_credits', label: 'State exemption credits', value: null, last_year: null },
+  ]
+}
+
+/** 2026 married-joint as the PUT and the Undo's re-read answer it, with some figures moved. */
+function payload(moved: Partial<Record<string, string | null>> = {}): TaxBracketsOut {
+  return {
+    year: 2026,
+    filing_status: 'married_joint',
+    statuses_with_rows: ['single', 'married_joint'],
+    jurisdictions: {},
+    people: [],
+    per_person: [],
+    married_at_year_end: true,
+    figures: figures().map((figure) =>
+      figure.key in moved ? { ...figure, value: moved[figure.key] ?? null } : figure,
+    ),
+  }
+}
+
+type CardProps = Parameters<typeof StatusFiguresCard>[0]
+
+/** The editor's half, in miniature: it holds the payload's figures and adopts every answer the
+ *  card hands up — a save's echo, an Undo's re-read — as BracketsEditor's adoptFigures does. */
+function Harness({ initial, onSaved, ...rest }: Omit<CardProps, 'figures'> & { initial: StatusFigure[] }) {
+  const [current, setCurrent] = useState(initial)
+  return (
+    <StatusFiguresCard
+      {...rest}
+      figures={current}
+      onSaved={(echo) => {
+        setCurrent(echo.figures)
+        onSaved(echo)
+      }}
+    />
+  )
+}
+
+function mount(props: Partial<Omit<CardProps, 'figures'>> = {}) {
+  const handlers = { onSavingChange: vi.fn(), onDirtyChange: vi.fn(), onSaved: vi.fn() }
+  const view = render(
+    <Harness initial={figures()} year={2026} status="married_joint" busy={false} {...handlers} {...props} />,
+  )
+  return { ...view, ...handlers }
+}
+
+const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+const saveButton = () =>
+  screen.getByRole('button', { name: 'Save Married filing jointly deductions & credits' }) as HTMLButtonElement
+/** Presses the Undo the latest success toast offered — the provider's job, done by hand. */
+const pressUndo = () => {
+  const options = toast.success.mock.lastCall?.[1] as { action: { onAction: () => Promise<unknown> } }
+  return options.action.onAction()
+}
+
+beforeEach(() => {
+  vi.mocked(putStatusFigures).mockResolvedValue({ data: payload(), batchId: 'batch-1' })
+  vi.mocked(fetchTaxBrackets).mockResolvedValue(payload())
+  vi.mocked(undoBatch).mockResolvedValue({} as never)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
+
+describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
+  it('shows the stored figures, and offers last year’s only to an empty box', () => {
+    mount()
+    expect(screen.getByText('Deductions & credits')).toBeTruthy()
+    // A stored figure reads as money while its box is not being edited (AmountInput's echo).
+    expect(box('Standard deduction').value).toBe('$29,200.00')
+    expect(box('State standard deduction').value).toBe('')
+    expect(box('State exemption credits').value).toBe('')
+    // The chip is for an EMPTY box whose figure last year (same status) is known — never over a
+    // stored figure, never without one to offer.
+    expect(screen.getByText("last year's $11,000.00")).toBeTruthy()
+    expect(screen.queryByText("last year's $28,000.00")).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Apply suggestion for State exemption credits' })).toBeNull()
+  })
+
+  it('fills a box only when its chip is pressed', () => {
+    const { onDirtyChange } = mount()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion for State standard deduction' }))
+    expect(box('State standard deduction').value).toBe('$11,000.00')
+    // The box is no longer empty: the offer has been taken, and goes.
+    expect(screen.queryByText("last year's $11,000.00")).toBeNull()
+    // Filled, not saved: unsaved work for the page's discard gate, and no request yet.
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
+  })
+
+  it('saves only what moved — canonical, blank as a deletion — and tells the editor', async () => {
+    const echo = payload({ standard_deduction: null, state_exemption_credits: '1250.0000' })
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({ data: echo, batchId: 'batch-1' })
+    const { onSaved, onSavingChange, onDirtyChange } = mount()
+    fireEvent.change(box('Standard deduction'), { target: { value: '' } })
+    fireEvent.change(box('State exemption credits'), { target: { value: '$1,250' } })
+    fireEvent.click(saveButton())
+    // The two boxes that moved, and only those: an untouched box is never sent — blank, it would
+    // DELETE a figure nobody looked at.
+    expect(vi.mocked(putStatusFigures)).toHaveBeenCalledWith(2026, {
+      filing_status: 'married_joint',
+      figures: { standard_deduction: null, state_exemption_credits: '1250' },
+    })
+    // The editor's single flight is held for exactly the request.
+    expect(onSavingChange).toHaveBeenCalledWith(true)
+    await waitFor(() => expect(onSavingChange).toHaveBeenLastCalledWith(false))
+    expect(onSaved).toHaveBeenCalledWith(echo)
+    // The echo is what is stored now (4dp): the boxes show it and nothing is left to save.
+    expect(box('State exemption credits').value).toBe('$1,250.00')
+    expect(box('Standard deduction').value).toBe('')
+    expect(within(saveButton().parentElement as HTMLElement).getByRole('status').textContent).toContain('Saved')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('offers Undo for the change batch, and restores through a re-read of the status', async () => {
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({
+      data: payload({ state_exemption_credits: '150.0000' }),
+      batchId: 'batch-1',
+    })
+    const { onSaved } = mount()
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveButton())
+    // The change log's own words; the batch is what Undo reverts.
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Changed 2026 Married filing jointly deductions & credits', {
+        action: { label: 'Undo', onAction: expect.any(Function) },
+      }),
+    )
+    expect(box('State exemption credits').value).toBe('$150.00')
+
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(payload())
+    await act(async () => {
+      expect(await pressUndo()).toBe(true)
+    })
+    expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('batch-1')
+    // The status' own payload, re-read: the Undo's truth is the server's, not a local rewind.
+    expect(vi.mocked(fetchTaxBrackets)).toHaveBeenCalledWith(2026, 'married_joint')
+    expect(onSaved).toHaveBeenLastCalledWith(payload())
+    expect(box('State exemption credits').value).toBe('')
+    expect(toast.success).toHaveBeenLastCalledWith('Restored the 2026 Married filing jointly deductions & credits.')
+  })
+
+  it('says the Undo happened when only the refresh after it failed', async () => {
+    mount()
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+
+    vi.mocked(fetchTaxBrackets).mockRejectedValueOnce(new ApiError('offline', 0))
+    await act(async () => {
+      await expect(pressUndo()).rejects.toThrow(
+        'The 2026 Married filing jointly deductions & credits were restored, but their refresh failed. Reload the year to see them.',
+      )
+    })
+    // A refused Undo is the toast's to report (the provider shows the rejection's own sentence).
+    vi.mocked(undoBatch).mockRejectedValueOnce(new ApiError('already undone', 409))
+    await act(async () => {
+      await expect(pressUndo()).rejects.toThrow('already undone')
+    })
+  })
+
+  it('offers no Undo when the save recorded no change', async () => {
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({ data: payload(), batchId: null })
+    mount()
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveButton())
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Changed 2026 Married filing jointly deductions & credits', undefined),
+    )
+  })
+
+  it('refuses a non-number and a negative before any request, in the Inputs form’s words', () => {
+    mount()
+    fireEvent.change(box('State standard deduction'), { target: { value: 'lots' } })
+    fireEvent.change(box('State exemption credits'), { target: { value: '-150' } })
+    fireEvent.click(saveButton())
+    expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Enter a number for: State standard deduction · Enter zero or more for: State exemption credits',
+    )
+    // The sentence described the boxes as they were; the next keystroke may be the fix.
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('renders a server 422 verbatim beside Save', async () => {
+    vi.mocked(putStatusFigures).mockRejectedValueOnce(
+      new ApiError('standard_deduction: |value| must be below 10^10', 422),
+    )
+    const { onSavingChange } = mount()
+    // Past the money bound, which only the server checks.
+    fireEvent.change(box('Standard deduction'), { target: { value: '99999999999' } })
+    fireEvent.click(saveButton())
+    expect((await screen.findByRole('alert')).textContent).toBe('standard_deduction: |value| must be below 10^10')
+    expect(onSavingChange).toHaveBeenLastCalledWith(false)
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('leaves nothing unsaved behind when it goes', () => {
+    const { onDirtyChange, unmount } = mount()
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    // A tab switch remounts the card: the editor must not keep counting work that is gone.
+    unmount()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('follows a newer payload in the boxes nobody typed in, and keeps the typed ones', () => {
+    const props = {
+      year: 2026,
+      status: 'married_joint' as const,
+      busy: false,
+      onSavingChange: vi.fn(),
+      onDirtyChange: vi.fn(),
+      onSaved: vi.fn(),
+    }
+    const { rerender } = render(<StatusFiguresCard {...props} figures={figures()} />)
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    // A clone, or an Undo's re-read, lands under the typing.
+    const newer = figures().map((figure) => ({
+      ...figure,
+      value: figure.key === 'standard_deduction' ? '29500.0000' : '9000.0000',
+    }))
+    rerender(<StatusFiguresCard {...props} figures={newer} />)
+    expect(box('Standard deduction').value).toBe('$29,500.00')
+    expect(box('State standard deduction').value).toBe('$9,000.00')
+    // Typed work is never overwritten by a payload that arrives under it.
+    expect(box('State exemption credits').value).toBe('$150.00')
+  })
+
+  it('holds Save while the editor is busy with another write', () => {
+    mount({ busy: true })
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    expect(saveButton().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(saveButton())
+    expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
+  })
+})
+
+describe('StatusFiguresCard — what a clone did to the figures (2026-12-07 spec §10.3)', () => {
+  it.each<[FilingStatus, 'verbatim_ok' | 'review', string]>([
+    ['married_separate', 'verbatim_ok', "Deductions & credits copied from Single — separate returns use Single's figures."],
+    ['married_joint', 'review', "Deductions & credits copied from Single — check them: joint figures are normally twice Single's."],
+    ['married_separate', 'review', "Deductions & credits copied — check them against this year's published figures."],
+  ])('on a %s tab, a %s flag says so in one line', (status, flag, sentence) => {
+    mount({ status, cloneFlag: flag })
+    expect(screen.getByText(sentence)).toBeTruthy()
+  })
+
+  it('says nothing when the clone copied no figures', () => {
+    mount({ cloneFlag: null })
+    expect(screen.queryByText(/^Deductions & credits copied/)).toBeNull()
+  })
+})
