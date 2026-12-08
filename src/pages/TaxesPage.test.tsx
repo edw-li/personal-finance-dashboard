@@ -512,6 +512,29 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  // clearAllMocks keeps what a test queued with mock…Once (Vitest 3.2), so one that fails early
+  // would hand its deferreds to the next, and one failure would read as several. A reset drops
+  // them; the beforeEach above sets every implementation (and the confirm's answer) again.
+  for (const mock of [
+    fetchTaxYears,
+    fetchTaxInputs,
+    fetchTaxBrackets,
+    fetchTaxSummary,
+    fetchAllTaxSummaries,
+    fetchWithholding,
+    fetchFilingComparison,
+    fetchStatusOptions,
+    putTaxInputs,
+    putTaxInputsLogged,
+    putTaxBrackets,
+    patchTaxYear,
+    cloneBrackets,
+    deleteTaxYear,
+    undoBatch,
+  ]) {
+    vi.mocked(mock).mockReset()
+  }
+  confirmSpy.mockReset()
   // Typed-but-unsaved work is mirrored to sessionStorage (§W9): no test inherits a draft.
   sessionStorage.clear()
 })
