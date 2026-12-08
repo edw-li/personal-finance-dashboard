@@ -1,18 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
+import type { Logged } from '../../api/client'
 import type { FilingStatus, StatusFigure, TaxBracketsOut } from '../../types/api'
+import { expectInDocumentOrder } from '../../testing/domOrder'
 import BracketsEditor from './BracketsEditor'
 
 // JURISDICTIONS, the labels and the status vocabulary stay real (they drive render order and
-// wording); only the two writers and the tab reader are stubbed.
+// wording); only the writers and the tab reader are stubbed.
 vi.mock('../../api/taxes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/taxes')>()),
   fetchTaxBrackets: vi.fn(),
   putTaxBrackets: vi.fn(),
   cloneBrackets: vi.fn(),
+  // The deductions & credits card's write (2026-12-07 spec §10.2).
+  putStatusFigures: vi.fn(),
 }))
-import { cloneBrackets, fetchTaxBrackets, putTaxBrackets } from '../../api/taxes'
+import { cloneBrackets, fetchTaxBrackets, putStatusFigures, putTaxBrackets } from '../../api/taxes'
 
 it('enables only the changed table, keeps its Save focused, and reports success beside it', async () => {
   const echo = bracketsFixture()
@@ -149,6 +153,8 @@ describe('BracketsEditor', () => {
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
     const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     expect(headings).toEqual([
+      // The tab's deductions & credits head it (2026-12-07 spec §10.2); the six tables follow.
+      'Deductions & credits',
       'Federal brackets',
       'State brackets',
       'Medicare brackets',
@@ -1227,5 +1233,207 @@ describe('BracketsEditor — per-person tables', () => {
     expect(stacks()).toEqual([3, 3])
     for (let i = 0; i < 6; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Add Federal bracket' }))
     expect(stacks()).toEqual([3, 3])
+  })
+})
+
+describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () => {
+  const tab = (name: string) =>
+    screen.getByRole('button', { name: new RegExp(`^${name}( \\(this year’s status\\))?$`) }) as HTMLButtonElement
+  const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+  const saveFigures = (status: string) =>
+    screen.getByRole('button', { name: `Save ${status} deductions & credits` }) as HTMLButtonElement
+  const NOTE_JOINT =
+    "Deductions & credits copied from Single — check them: joint figures are normally twice Single's."
+  const NOTE_SEPARATE = "Deductions & credits copied from Single — separate returns use Single's figures."
+
+  it('heads every tab with its status’ deductions & credits, above the tables', () => {
+    render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
+    expectInDocumentOrder(
+      screen.getByRole('group', { name: 'Tables for status' }),
+      screen.getByText('Deductions & credits'),
+      screen.getByRole('heading', { level: 3, name: 'Federal brackets' }),
+    )
+    // The payload's figures as the card shows them: stored, empty with last year's offer, empty.
+    expect(box('Standard deduction').value).toBe('$14,600.00')
+    expect(box('State standard deduction').value).toBe('')
+    expect(screen.getByText("last year's $5,500.00")).toBeTruthy()
+    expect(saveFigures('Single')).toBeTruthy()
+  })
+
+  it('draws no card for a payload without figures (a server from before them)', () => {
+    render(<BracketsEditor brackets={{ ...bracketsFixture(), figures: [] }} onSaved={vi.fn()} />)
+    expect(screen.queryByText('Deductions & credits')).toBeNull()
+  })
+
+  it('saves through the editor’s single flight: the tabs and the tables wait for it', async () => {
+    let settle: (answer: Logged<TaxBracketsOut>) => void = () => {}
+    vi.mocked(putStatusFigures).mockReturnValue(
+      new Promise<Logged<TaxBracketsOut>>((resolve) => {
+        settle = resolve
+      }),
+    )
+    render(
+      <BracketsEditor
+        brackets={statusFixture('single', ['single', 'married_joint'])}
+        yearStatus="single"
+        onSaved={vi.fn()}
+      />,
+    )
+    // A table with work in it, so its Save has something to go quiet ABOUT.
+    fireEvent.change(rate('Federal', 1), { target: { value: '11' } })
+    expect(save('Federal').getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion for State standard deduction' }))
+    fireEvent.click(saveFigures('Single'))
+    expect(vi.mocked(putStatusFigures)).toHaveBeenCalledWith(2024, {
+      filing_status: 'single',
+      figures: { state_standard_deduction: '5500.0000' },
+    })
+    // One write at a time across the whole editor: a tab switch would replace the payload the
+    // echo is about to land in, and a table save would race it.
+    expect(save('Federal').getAttribute('aria-disabled')).toBe('true')
+    expect(tab('Married filing jointly').getAttribute('aria-disabled')).toBe('true')
+
+    const echo = bracketsFixture()
+    echo.figures[1] = { ...echo.figures[1], value: '5500.0000' }
+    settle({ data: echo, batchId: 'b-1' })
+    await waitFor(() => expect(save('Federal').getAttribute('aria-disabled')).not.toBe('true'))
+    expect(tab('Married filing jointly').getAttribute('aria-disabled')).not.toBe('true')
+  })
+
+  it('takes the echo’s figures into the payload, so nothing reads as unsaved, and tells the page', async () => {
+    const echo = bracketsFixture()
+    echo.figures[1] = { ...echo.figures[1], value: '5500.0000' }
+    vi.mocked(putStatusFigures).mockResolvedValue({ data: echo, batchId: 'b-1' })
+    const onSaved = vi.fn()
+    const onDirtyChange = vi.fn()
+    render(<BracketsEditor brackets={bracketsFixture()} onSaved={onSaved} onDirtyChange={onDirtyChange} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion for State standard deduction' }))
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(saveFigures('Single'))
+    // The page refreshes what the figures feed — the estimate, the year's chips — through the
+    // door a table save uses.
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(echo))
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expect(box('State standard deduction').value).toBe('$5,500.00')
+  })
+
+  it('asks before a tab switch would drop typed figures, and names what would go', () => {
+    confirmSpy.mockReturnValue(false)
+    render(
+      <BracketsEditor
+        brackets={statusFixture('single', ['single', 'married_joint'])}
+        yearStatus="single"
+        onSaved={vi.fn()}
+      />,
+    )
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(tab('Married filing jointly'))
+    expect(confirmSpy).toHaveBeenLastCalledWith('Discard unsaved Single deductions & credits for 2024?')
+    expect(vi.mocked(fetchTaxBrackets)).not.toHaveBeenCalled()
+    expect(box('State exemption credits').value).toBe('$150.00')
+
+    fireEvent.change(rate('Federal', 2), { target: { value: '12' } })
+    fireEvent.click(tab('Married filing jointly'))
+    expect(confirmSpy).toHaveBeenLastCalledWith(
+      'Discard unsaved Single deductions & credits and bracket changes for 2024?',
+    )
+  })
+
+  it('an accepted switch drops the typed figures and stops reporting them', async () => {
+    // The pressed status answers with rows of its own — as it must have, to be offered as a tab.
+    // (The file's default reader answers ['single'], and a status without rows on a year that is
+    // neither its own nor married at year-end leaves the tab set once loaded.)
+    vi.mocked(fetchTaxBrackets).mockResolvedValue(statusFixture('married_joint', ['single', 'married_joint']))
+    const onDirtyChange = vi.fn()
+    render(
+      <BracketsEditor
+        brackets={statusFixture('single', ['single', 'married_joint'])}
+        yearStatus="single"
+        onSaved={vi.fn()}
+        onDirtyChange={onDirtyChange}
+      />,
+    )
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    // Typed figures are unsaved work to the page too: its year-switch confirm asks about them.
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(tab('Married filing jointly'))
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-pressed')).toBe('true'))
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expect(box('State exemption credits').value).toBe('')
+    expect(saveFigures('Married filing jointly')).toBeTruthy()
+  })
+
+  it('copies the figures with a clone, says what it did, and retires the note on their own save', async () => {
+    const cloned = statusFixture('married_joint', ['single', 'married_joint'])
+    vi.mocked(cloneBrackets).mockResolvedValue({
+      ...cloned,
+      review_flags: {
+        verbatim_ok: ['social_security', 'disability'],
+        review: ['federal', 'state', 'capital_gains', 'medicare'],
+        figures: 'review',
+      },
+    })
+    vi.mocked(putTaxBrackets).mockResolvedValue(cloned)
+    vi.mocked(putStatusFigures).mockResolvedValue({
+      data: {
+        ...cloned,
+        figures: cloned.figures.map((figure) =>
+          figure.key === 'standard_deduction' ? { ...figure, value: '29200.0000' } : figure,
+        ),
+      },
+      batchId: null,
+    })
+    render(
+      <BracketsEditor
+        brackets={{
+          ...statusFixture('married_joint'),
+          jurisdictions: EMPTY_TABLES,
+          // An untouched status: no tables, and no figures of its own either.
+          figures: figuresFixture().map((figure) => ({ ...figure, value: null })),
+        }}
+        yearStatus="married_joint"
+        onSaved={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/deductions & credits come across too/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+    expect(await screen.findByText(NOTE_JOINT)).toBeTruthy()
+    // Single's figures landed in the boxes nobody had typed in.
+    expect(box('Standard deduction').value).toBe('$14,600.00')
+
+    // A table's save answers that table's badge — not the figures'.
+    fireEvent.change(rate('Federal', 1), { target: { value: '11' } })
+    fireEvent.click(save('Federal'))
+    await waitFor(() => expect(screen.getAllByText('review thresholds')).toHaveLength(3))
+    expect(screen.getByText(NOTE_JOINT)).toBeTruthy()
+
+    // Saving the figures is their review.
+    fireEvent.change(box('Standard deduction'), { target: { value: '29200' } })
+    fireEvent.click(saveFigures('Married filing jointly'))
+    await waitFor(() => expect(screen.queryByText(NOTE_JOINT)).toBeNull())
+    expect(vi.mocked(putStatusFigures)).toHaveBeenCalledWith(2024, {
+      filing_status: 'married_joint',
+      figures: { standard_deduction: '29200' },
+    })
+  })
+
+  it('clears the clone’s figures note with the badges when another tab is opened', async () => {
+    vi.mocked(cloneBrackets).mockResolvedValue({
+      ...statusFixture('married_separate', ['single', 'married_separate']),
+      review_flags: { verbatim_ok: [], review: ['federal'], figures: 'verbatim_ok' },
+    })
+    render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('married_separate'), jurisdictions: EMPTY_TABLES }}
+        yearStatus="married_separate"
+        onSaved={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+    expect(await screen.findByText(NOTE_SEPARATE)).toBeTruthy()
+    await waitFor(() => expect(tab('Single').getAttribute('aria-disabled')).not.toBe('true'))
+    fireEvent.click(tab('Single'))
+    await waitFor(() => expect(tab('Single').getAttribute('aria-pressed')).toBe('true'))
+    expect(screen.queryByText(NOTE_SEPARATE)).toBeNull()
   })
 })

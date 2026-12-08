@@ -31,6 +31,7 @@ import BusyButton from '../feedback/BusyButton'
 import { useConfirm } from '../feedback/confirm'
 import { useLatest } from '../reorder/useLatest'
 import BracketForm from './BracketForm'
+import StatusFiguresCard from './StatusFiguresCard'
 import {
   bracketsDraftKey,
   clearTaxDraft,
@@ -51,6 +52,10 @@ const MAX_BRACKETS = 12
 // The 1rem between two tables in a column (taxes.css .bracket-column): the split charges each column
 // its own, so a column of many short tables is not mistaken for a short column.
 const STACK_GAP = 16
+
+// The key the deductions & credits card's save holds the editor's single flight under. Never a
+// table's: a table key is a jurisdiction name, or one with ":<person id>" after it.
+const FIGURES_SAVE_KEY = ':figures'
 
 interface RowState {
   rate: string // percent form — "37", never "0.3700"
@@ -326,6 +331,8 @@ export default function BracketsEditor({
   const [tabBusy, setTabBusy] = useState(false)
   const [tabAction, setTabAction] = useState<FilingStatus | 'clone' | null>(null)
   const [tabError, setTabError] = useState<string | null>(null)
+  // The deductions & credits card's own unsaved work, as it reports it: one half of `unsaved`.
+  const [figuresDirty, setFiguresDirty] = useState(false)
   const confirm = useConfirm()
   const sectionRef = useRef<HTMLElement>(null)
   const latest = useLatest({ activeStatus, saving, tabBusy })
@@ -377,9 +384,13 @@ export default function BracketsEditor({
   // Compared as text because that IS what is in the boxes ("10." is not yet "10"), and the
   // page turns this into the confirm that guards a year switch.
   const dirty = serialize(tables) !== serialize(tablesOf(payload))
+  // The page's discard gate asks about BOTH halves of a tab: the tables, and the deductions &
+  // credits card's typed-but-unsaved figures (2026-12-07 spec §10.2). The draft below stays the
+  // tables' alone — the card's three boxes keep no draft.
+  const unsaved = dirty || figuresDirty
   useEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
+    onDirtyChange?.(unsaved)
+  }, [unsaved, onDirtyChange])
 
   // The tab's draft mirrors "what would be lost" continuously (§W9): the tables on screen
   // with the payload they were typed over, forgotten the moment they match it again — after a
@@ -406,11 +417,20 @@ export default function BracketsEditor({
   // status' tables the tab switch had meanwhile put on screen.
   const openStatus = async (status: FilingStatus, anchor: HTMLElement) => {
     if (status === activeStatus || tabBusy || saving !== null) return
-    if (dirty) {
+    if (dirty || figuresDirty) {
+      // Named by what would be lost: the tables, the card's figures, or both (spec §10.2).
+      const lost =
+        dirty && figuresDirty
+          ? 'deductions & credits and bracket changes'
+          : figuresDirty
+            ? 'deductions & credits'
+            : 'bracket changes'
       if (!await confirm({
         anchor,
-        title: `Discard unsaved ${FILING_STATUS_LABELS[activeStatus]} bracket changes for ${brackets.year}?`,
-        body: 'The tables on this tab will be replaced by the stored values.',
+        title: `Discard unsaved ${FILING_STATUS_LABELS[activeStatus]} ${lost} for ${brackets.year}?`,
+        body: figuresDirty
+          ? 'Everything on this tab will be replaced by the stored values.'
+          : 'The tables on this tab will be replaced by the stored values.',
         confirmLabel: 'Discard changes',
         tone: 'default',
       })) return
@@ -540,6 +560,24 @@ export default function BracketsEditor({
       return <span className="badge">copied verbatim — usually correct</span>
     }
     return null
+  }
+
+  // A figures save — or the payload its Undo re-read — landed (2026-12-07 spec §10.2). Only THAT
+  // status' figures move, and only while it is the tab on screen: an Undo pressed after a tab
+  // switch belongs to a card that has gone. The tables' dirty baseline is the table saves'
+  // business, so the rest of the payload stays. A save of the figures answers the clone's note
+  // about them, and the page refreshes what the figures feed (the estimate, the year's chips)
+  // through the door a table save uses.
+  const adoptFigures = (echo: TaxBracketsOut) => {
+    setPayload((current) =>
+      current.year === echo.year && current.filing_status === echo.filing_status
+        ? { ...current, figures: echo.figures }
+        : current,
+    )
+    if (latest.current.activeStatus === echo.filing_status) {
+      setReviewFlags((current) => (current?.figures ? { ...current, figures: null } : current))
+    }
+    onSaved(echo)
   }
 
   // A table's error describes it as it was when Save was pressed; the first keystroke
@@ -699,6 +737,8 @@ export default function BracketsEditor({
             current === null
               ? null
               : {
+                  // The figures' note is the card's to retire, by a save of the figures.
+                  ...current,
                   verbatim_ok: current.verbatim_ok.filter((j) => j !== name),
                   review: current.review.filter((j) => j !== name),
                 },
@@ -842,6 +882,23 @@ export default function BracketsEditor({
         <InfoHint text="Which status' tables this card's Saves rewrite. The year's own filing status — the tables the engine walks — is changed with Change… in the scope row at the top of the page." />
       </div>
       <FeedBanner error={tabError} />
+      {/* The status' deductions & credits (2026-12-07 spec §10.2), at the top of every tab: the
+          three published figures that move with filing status, saved on their own and undoable.
+          Keyed by the tab, so a switch starts the card afresh from that status' payload. The
+          server always sends the three; an empty list (a server from before them) draws no card. */}
+      {(payload.figures ?? []).length > 0 && (
+        <StatusFiguresCard
+          key={activeStatus}
+          year={brackets.year}
+          status={activeStatus}
+          figures={payload.figures}
+          cloneFlag={reviewFlags?.figures ?? null}
+          busy={saving !== null || tabBusy}
+          onSavingChange={(on) => setSaving(on ? { key: FIGURES_SAVE_KEY, removing: false } : null)}
+          onDirtyChange={setFiguresDirty}
+          onSaved={adoptFigures}
+        />
+      )}
       {/* Advisory, never an error: nothing failed — work was preserved (the wizard's note). */}
       {draftNote?.kind === 'restored' && draftNote.status === activeStatus && dirty && (
         <div className="tax-draft-note" role="status">
@@ -867,7 +924,8 @@ export default function BracketsEditor({
             this year&apos;s single-filer tables gives every jurisdiction the right shape —
             Social Security and Disability are per-person parameters and come across correct,
             including any per-person tables, while the thresholds that move with filing status
-            are then edited below.
+            are then edited below. Single&apos;s deductions &amp; credits come across too when
+            this status has none of its own.
           </p>
           <BusyButton type="button" className="button button-primary" busy={tabBusy && tabAction === 'clone'} inert={tabBusy || saving !== null} onClick={clone}>
             Clone from {brackets.year} single tables
