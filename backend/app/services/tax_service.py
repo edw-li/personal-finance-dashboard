@@ -81,6 +81,19 @@ NIIT_WARNING = (
     "NIIT is computed as its own line; store the base rates 0.15/0.2"
 )
 
+# Which deduction a return takes (2026-12-07 filing-status spec §7.1). `best` is the rule
+# the engine has always applied — the larger of the two, the choice any filer makes for
+# themselves. The forced modes exist for married filing separately, where the statute takes
+# the choice away: if one spouse itemizes, the other must too (IRC §63(c)(6)(A)), so the
+# comparison prices every separate return under BOTH rules and keeps the cheaper pair.
+DEDUCTION_BEST = "best"
+DEDUCTION_STANDARD = "standard"
+DEDUCTION_ITEMIZED = "itemized"
+DEDUCTION_MODES = (DEDUCTION_BEST, DEDUCTION_STANDARD, DEDUCTION_ITEMIZED)
+# A programming error, not a data state: callers pass one of the constants above, never a
+# stored value, so an unknown mode raises instead of degrading to a guess.
+UNKNOWN_DEDUCTION_MESSAGE = "deduction must be one of {modes}; got {mode!r}"
+
 # NIIT (2026-08-31 spec C2): 3.8% of the smaller of net investment income and the MAGI
 # excess over the status threshold — an explicit line since this batch. The sheet instead
 # folded the surcharge into CG bracket rates 2/3 (15 -> 18.8, 20 -> 23.8, cached from an
@@ -476,6 +489,12 @@ class TaxBreakdown:
     niit: JurisdictionResult
     totals: TaxTotals
     warnings: list[str] = field(default_factory=list)
+    # The deduction the federal line took, and its size BEFORE §199A (2026-12-07
+    # filing-status spec §7.2). Under `best`, itemized is reported only when it EXCEEDS
+    # standard, so a tie reads standard — the way max() has always resolved it. Defaulted,
+    # so nothing that builds a breakdown elsewhere has to change.
+    deduction_method: str = DEDUCTION_STANDARD
+    deduction_amount: Decimal = ZERO
 
 
 def _rate(tax: Decimal, base: Decimal) -> Decimal | None:
@@ -573,6 +592,7 @@ def compute_breakdown(
     *,
     filing_status: str = SINGLE,
     earners: list[EarnerWages] | None = None,
+    deduction: str = DEDUCTION_BEST,
 ) -> TaxBreakdown:
     """The canonical model, per the Plan 5 Workbook reference.
 
@@ -596,7 +616,16 @@ def compute_breakdown(
     did, so the whole default path — and the golden suite — is byte-identical. An EMPTY
     list is not "one earner with nothing": it means no wage data at all, and reads like a
     year with no W-2.
+
+    `deduction` picks the federal deduction (2026-12-07 filing-status spec §7.1). `best`,
+    the default, is the larger of standard and itemized — the path every golden pins;
+    `standard` and `itemized` force that figure, for the separate-return comparison. §199A
+    is added on top in every mode. An unknown mode raises ValueError.
     """
+    if deduction not in DEDUCTION_MODES:
+        raise ValueError(
+            UNKNOWN_DEDUCTION_MESSAGE.format(modes=", ".join(DEDUCTION_MODES), mode=deduction)
+        )
     # A copy of the WHOLE dict, not just the engine's keys: materialization below reads
     # the components (annual_salary, pretax_dental, itemized_salt, ...), which are inputs
     # the engine itself never walks.
@@ -671,10 +700,19 @@ def compute_breakdown(
     # it inside the itemized total — where it vanished for every year the standard deduction
     # won. It is added to the below-the-line total rather than to the itemized figure so a
     # standard-deduction year gets it too.
-    fed_deduction = (
-        max(values["standard_deduction"], values["itemized_deduction"])
-        + values["itemized_sec199a_div"]
-    )
+    #
+    # WHICH deduction (2026-12-07 filing-status spec §7.1): `best` is the max() this line
+    # has always taken, spelled as a choice so the breakdown can say which one won —
+    # itemized only when it EXCEEDS standard, so a tie reads standard exactly as max()
+    # resolved it and the default path stays byte-identical. A forced mode takes its figure
+    # whatever the other one is: a separate return whose spouse itemizes must itemize too.
+    standard = values["standard_deduction"]
+    itemized = values["itemized_deduction"]
+    if deduction == DEDUCTION_ITEMIZED or (deduction == DEDUCTION_BEST and itemized > standard):
+        deduction_method, deduction_amount = DEDUCTION_ITEMIZED, itemized
+    else:
+        deduction_method, deduction_amount = DEDUCTION_STANDARD, standard
+    fed_deduction = deduction_amount + values["itemized_sec199a_div"]
     # 4a (2026-09-09 spec): the deduction is spent on ordinary income FIRST, and whatever it
     # cannot use comes off the preferential income below rather than evaporating. `walk`
     # clamps a negative income to 0 and `stack` clamps a negative base to 0, so before this
@@ -869,6 +907,8 @@ def compute_breakdown(
             effective_rate=_rate(total_tax, gross_income),
         ),
         warnings=warnings,
+        deduction_method=deduction_method,
+        deduction_amount=deduction_amount,
     )
 
 
