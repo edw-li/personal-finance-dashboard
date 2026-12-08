@@ -3310,4 +3310,173 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     expect(pressed('Married filing separately')).toBe('false')
     expect(searchOf().get('status')).toBeNull()
   })
+
+  // The Inputs view's pointer asks for the year's own tab; the pointer sits under the Deductions
+  // heading, which shows even with no rows left in it.
+  function withDeductionsPointer() {
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => {
+      const inputs = marriedInputsFor(year)
+      return { ...inputs, sections: [...inputs.sections, { section: 'deductions', items: [] }] }
+    })
+  }
+  async function followPointer() {
+    fireEvent.click(screen.getByRole('tab', { name: 'Inputs' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Tax tables' }))
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Tax tables' }).getAttribute('aria-selected')).toBe('true')
+  }
+
+  // The year's own tab is empty, so it offers the clone; the clone fills it and flags a table.
+  function emptyJointTab() {
+    marriedYear()
+    withDeductionsPointer()
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) =>
+      status === 'married_joint'
+        ? {
+            ...marriedBrackets(year, status),
+            statuses_with_rows: ['single', 'married_separate'],
+            jurisdictions: { federal: [], state: [], medicare: [], social_security: [], disability: [], capital_gains: [] },
+          }
+        : marriedBrackets(year, status),
+    )
+  }
+  const jointClone = (year: number): TaxBracketsCloneOut => ({
+    ...marriedBrackets(year, 'married_joint'),
+    review_flags: { verbatim_ok: [], review: ['federal'] },
+  })
+
+  it('leaves the editor alone when the ask is for the tab on screen: a clone’s review notes stay', async () => {
+    emptyJointTab()
+    vi.mocked(cloneBrackets).mockImplementation(async (year: number) => jointClone(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+    expect(await screen.findByText('review thresholds')).toBeTruthy()
+    await tabsIdle()
+    const loads = vi.mocked(fetchTaxBrackets).mock.calls.length
+
+    await followPointer()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(screen.getByText('review thresholds')).toBeTruthy()
+    expect(fetchTaxBrackets).toHaveBeenCalledTimes(loads)
+  })
+
+  it('leaves the editor alone when the ask is for the tab a clone is still filling', async () => {
+    emptyJointTab()
+    const cloned = deferred<TaxBracketsCloneOut>()
+    vi.mocked(cloneBrackets).mockImplementation(() => cloned.promise)
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+
+    await followPointer()
+    await act(async () => cloned.resolve(jointClone(2024)))
+    expect(await screen.findByText('review thresholds')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clone from 2024 single tables' })).toBeNull()
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2024, 'married_separate')
+  })
+
+  it('still moves an editor the user pressed onto another tab — landed, or still loading', async () => {
+    marriedYear()
+    withDeductionsPointer()
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+    await followPointer()
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    expect(pressed('Married filing separately')).toBe('false')
+
+    // A press still loading shows nothing yet: the tab it leaves is not the tab on screen.
+    const held = deferred<TaxBracketsOut>()
+    vi.mocked(fetchTaxBrackets).mockImplementation((year, status) =>
+      status === 'married_separate' ? held.promise : Promise.resolve(marriedBrackets(year, status)),
+    )
+    await tabsIdle()
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(statusTab('Single').getAttribute('aria-disabled')).toBe('true'))
+    await followPointer()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    await act(async () => held.resolve(marriedBrackets(2024, 'married_separate')))
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+  })
+
+  // Two married years, so the separate tab exists in both and a surviving ask would open it.
+  function twoMarriedYears() {
+    marriedYear()
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, filing_status: 'married_joint' },
+      { ...year2024, filing_status: 'married_joint' },
+    ])
+  }
+
+  it('drops a cold arrival’s ask when its year fails to load: the next year opens on its own tab', async () => {
+    twoMarriedYears()
+    vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => {
+      if (year === 2024) throw new ApiError('tax year unavailable', 503)
+      return marriedInputsFor(year)
+    })
+    renderPage('/taxes?section=tables&status=married_separate')
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't load tax year 2024")
+    expect(searchOf().get('status')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2023, 'married_separate')
+  })
+
+  it('drops a cold arrival’s ask when the year is switched before its payload lands', async () => {
+    twoMarriedYears()
+    const first = deferred<TaxInputsOut>()
+    vi.mocked(fetchTaxInputs).mockImplementation((year: number) =>
+      year === 2024 ? first.promise : Promise.resolve(marriedInputsFor(year)),
+    )
+    renderPage('/taxes?section=tables&status=married_separate')
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+
+    fireEvent.click(await screen.findByRole('button', { name: '2023' }))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2023, 'married_separate')
+    // The superseded load lands on nobody.
+    await act(async () => first.resolve(marriedInputsFor(2024)))
+    expect(screen.getByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+  })
+
+  it('drops an ask without remounting the editor over the year it leaves', async () => {
+    twoMarriedYears()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=filing')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    const next = deferred<TaxInputsOut>()
+    vi.mocked(fetchTaxInputs).mockImplementation((year: number) =>
+      year === 2023 ? next.promise : Promise.resolve(marriedInputsFor(year)),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    // 2023 is on its way: the 2024 editor stays exactly as it was, dimmed under the load.
+    expect(screen.getByRole('heading', { name: /^Bracket tables — 2024/ })).toBeTruthy()
+    expect(pressed('Married filing separately')).toBe('true')
+    expect(statusTab('Single').getAttribute('aria-disabled')).toBeNull()
+
+    await act(async () => next.resolve(marriedInputsFor(2023)))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+  })
 })

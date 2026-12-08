@@ -295,6 +295,7 @@ export default function BracketsEditor({
   brackets,
   yearStatus = brackets.filing_status,
   initialStatus,
+  onTabShown,
   onSaved,
   onDirtyChange,
 }: {
@@ -311,6 +312,13 @@ export default function BracketsEditor({
    * page that wants a later value honoured remounts the editor.
    */
   initialStatus?: FilingStatus
+  /**
+   * Lane D's (2026-12-07 filing-status spec §12.1): told the tab on screen whenever it changes —
+   * null while a tab load holds the flight (the tab being left is not the one about to show) and
+   * at unmount. The page refuses an ask for the tab already shown rather than remount over it.
+   * A clone fills the tab it is on, so a clone in flight still reports that tab.
+   */
+  onTabShown?: (status: FilingStatus | null) => void
   onSaved: (updated: TaxBracketsOut) => void
   onDirtyChange?: (dirty: boolean) => void
 }) {
@@ -529,6 +537,14 @@ export default function BracketsEditor({
   useEffect(() => {
     if (initialTab !== null) loadTab(initialTab)
   }, [initialTab, loadTab])
+
+  // The tab on screen, for the page (lane D, `onTabShown`): a press's or a link's load in flight
+  // shows nothing yet, while a clone fills the tab it is on.
+  const shownTab = tabBusy && tabAction !== 'clone' ? null : activeStatus
+  useEffect(() => {
+    onTabShown?.(shownTab)
+    return () => onTabShown?.(null)
+  }, [shownTab, onTabShown])
 
   // A status tab with no rows at all. Six empty tables are not an editing surface — they are
   // 42 rows of hand transcription — so the tab offers the clone instead.

@@ -267,6 +267,11 @@ export default function TaxesPage() {
   // editor is still holding (its closure remembers the year it was rendered for).
   const currentYearRef = useRef<number | null>(null)
   useEffect(() => () => { currentYearRef.current = null }, [])
+  // The `?status=` ask (arriveOnStatus, below): the tab the last honoured ask opens, and how many
+  // asks have been honoured — the count rides the editor's key, so asking again remounts it.
+  // Declared here, above enterYear, because enterYear drops the ask and runs during render.
+  const [ask, setAsk] = useState<FilingStatus | null>(null)
+  const [askSeq, setAskSeq] = useState(0)
 
   // Everything entering a year does EXCEPT the URL write. Two callers: `loadYear` below
   // (which writes ?year= too) and the in-page navigate above, which arrives with the URL
@@ -284,6 +289,11 @@ export default function TaxesPage() {
     // the user navigated — leaving the sentence there would answer a question nobody asked.
     setCreateError(null)
     setApplyError(null)
+    // An ask belongs to the tables it was made over (2026-12-07 spec §12.1), so every door into a
+    // year drops it — a cold arrival's too, when the year moves before its payload lands. The ask
+    // alone: the count stays, so the editor is not remounted over the year being left, and the
+    // next payload's own key opens it on that year's own tab.
+    setAsk(null)
     // Already-seen year: paint its detail instantly and revalidate underneath.
     const status = years.find((y) => y.year === year)?.filing_status ?? 'single'
     const peeked = getSnapshot<YearDetail>(detailKey(year, status))
@@ -351,26 +361,37 @@ export default function TaxesPage() {
   // Only while the editors are mounted: a failed load unmounts them, and their last
   // reported flag must not outlive them into a spurious confirm.
   const dirty = detail !== null && (inputsDirty || bracketsDirty)
+  // The tab the editor shows, as it reports it (`onTabShown`): null while a pressed or linked tab
+  // is loading — the tab it leaves is not the one about to show — and while no editor is mounted.
+  // A ref: only the ask reads it, and nothing on screen follows it.
+  const shownTabRef = useRef<FilingStatus | null>(null)
+  const onTabShown = useCallback((status: FilingStatus | null) => {
+    shownTabRef.current = status
+  }, [])
   // `?status=` (2026-12-07 filing-status spec §12.1, §13): the Filing status view's doors, the
   // Summary's deduction door and the Inputs view's pointer open Tax tables on one status' tab.
   // The param is consumed on arrival (replace: Back and reload never replay it; an unknown value
-  // is stripped) and honoured only on the Tax tables view over an editor with nothing unsaved.
-  // Honouring it REMOUNTS the editor onto the asked tab — `initialStatus` is read once, at
-  // mount — and a remount would drop typed deductions & credits. Each honoured ask bumps `seq`,
-  // which rides the editor's key, so asking again for a tab the editor has left still remounts.
-  const [ask, setAsk] = useState<{ status: FilingStatus; seq: number } | null>(null)
+  // is stripped) and honoured only on the Tax tables view, for a tab the editor is not already
+  // showing, over an editor with nothing unsaved. Honouring it REMOUNTS the editor onto the asked
+  // tab — `initialStatus` is read once, at mount — and a remount drops what the editor holds:
+  // typed deductions & credits, a clone's review notes. Each honoured ask bumps `askSeq`, which
+  // rides the editor's key, so asking again for a tab the editor has left still remounts.
   const arriveOnStatus = useCallback(
     (status: FilingStatus) => {
-      if (views.section !== 'tables' || bracketsDirty) return
-      setAsk((prev) => ({ status, seq: (prev?.seq ?? 0) + 1 }))
+      if (views.section !== 'tables') return
+      // Already on screen: there is nothing to open, and a remount would only lose things.
+      if (status === shownTabRef.current) return
+      if (bracketsDirty) return
+      setAsk(status)
+      setAskSeq((n) => n + 1)
     },
     [views.section, bracketsDirty],
   )
   useArrivalParam('status', FILING_STATUSES, arriveOnStatus)
-  // An ask belongs to the tables it was made over: a year switch, a status change or a failed
-  // load drops it, and the editor opens on the year's own status again. The first payload a cold
-  // arrival waits for keeps it — that is the payload it was made for. Adjusted during render,
-  // never in an effect (react-hooks 7).
+  // An ask belongs to the tables it was made over. Every door into a year drops it (enterYear),
+  // and so does a load that fails; this catches the tables moving under no door at all — a status
+  // change's Undo, through the list reload. The first payload a cold arrival waits for keeps it:
+  // that is the payload it was made for. Adjusted during render, never in an effect (react-hooks 7).
   const tablesKey = detail === null ? null : bracketsKey(detail.brackets)
   const [askTables, setAskTables] = useState(tablesKey)
   if (tablesKey !== askTables) {
@@ -541,6 +562,9 @@ export default function TaxesPage() {
         if (seq !== seqRef.current) return
         // Drop the previous year's data: left on screen it would read as this year's.
         setDetail(null)
+        // …and an ask still waiting for this payload (a cold arrival's): the load never brought
+        // the tables it was made for, so whatever opens next opens on its own tab.
+        setAsk(null)
         setYearError(describeError(err, `tax year ${year}`))
       })
       .finally(() => {
@@ -1308,11 +1332,13 @@ export default function TaxesPage() {
               <LocalSectionPanel state={views} section="tables">
                 <BracketsEditor
                   // An honoured `?status=` ask (above) remounts the editor onto the asked tab:
-                  // `initialStatus` is read once, at mount, so the ask's seq rides the key.
-                  key={ask === null ? bracketsKey(d.brackets) : `${bracketsKey(d.brackets)}:ask-${ask.seq}`}
+                  // `initialStatus` is read once, at mount, so the count of asks rides the key. A
+                  // dropped ask leaves the count alone — a drop never remounts by itself.
+                  key={`${bracketsKey(d.brackets)}:ask-${askSeq}`}
                   brackets={d.brackets}
                   yearStatus={filingStatus}
-                  initialStatus={ask?.status}
+                  initialStatus={ask ?? undefined}
+                  onTabShown={onTabShown}
                   onSaved={onBracketsSaved}
                   onDirtyChange={setBracketsDirty}
                 />

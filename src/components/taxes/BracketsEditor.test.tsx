@@ -1323,6 +1323,46 @@ describe('BracketsEditor — the tab a link asks for (initialStatus)', () => {
     expect(tab('Single').getAttribute('aria-disabled')).not.toBe('true')
   })
 
+  it('tells the page the tab on screen: none while a tab loads, the tab a clone fills, none at unmount', async () => {
+    const shown = vi.fn<(status: FilingStatus | null) => void>()
+    let land: (next: TaxBracketsOut) => void = () => {}
+    vi.mocked(fetchTaxBrackets).mockReturnValueOnce(
+      new Promise<TaxBracketsOut>((resolve) => {
+        land = resolve
+      }),
+    )
+    const separate = { ...statusFixture('married_separate', ['single', 'married_joint']), married_at_year_end: true }
+    const { unmount } = render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('married_joint', ['single', 'married_joint']), married_at_year_end: true }}
+        yearStatus="married_joint"
+        initialStatus="married_separate"
+        onTabShown={shown}
+        onSaved={vi.fn()}
+      />,
+    )
+    // The requested tab is on its way: the payload's own tab is the one being left.
+    expect(shown).toHaveBeenLastCalledWith(null)
+    await act(async () => land({ ...separate, jurisdictions: EMPTY_TABLES }))
+    expect(shown).toHaveBeenLastCalledWith('married_separate')
+
+    let fill: (next: Awaited<ReturnType<typeof cloneBrackets>>) => void = () => {}
+    vi.mocked(cloneBrackets).mockReturnValueOnce(
+      new Promise((resolve) => {
+        fill = resolve
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+    // A clone fills the tab it is on: that tab is still the one on screen while it runs.
+    expect(screen.getByRole('button', { name: 'Clone from 2024 single tables' }).getAttribute('aria-busy')).toBe('true')
+    expect(shown).toHaveBeenLastCalledWith('married_separate')
+    await act(async () => fill({ ...separate, review_flags: { verbatim_ok: [], review: ['federal'] } }))
+    expect(shown).toHaveBeenLastCalledWith('married_separate')
+
+    unmount()
+    expect(shown).toHaveBeenLastCalledWith(null)
+  })
+
   it('keeps the payload’s tab, with the reason, when the requested one fails to load', async () => {
     vi.mocked(fetchTaxBrackets).mockRejectedValue(new ApiError('brackets unavailable', 503))
     render(
