@@ -471,10 +471,11 @@ export const INCOME_CARDS: GuideCard[] = [
         steps: [
           'Open **Filing status**: the year’s tax as one joint return, as two separate returns, and as two Single returns for reference.',
           'Add whatever a column says it is missing — its door opens that status’ tab in Tax tables.',
+          'Separate returns: on the Married filing separately tab, while it’s empty, press **Clone from <year> single tables**.',
+          'Then set three thresholds to the published separate figures, about half the joint ones: federal 37%, capital gains 20%, Medicare 0.9% (its 2.35% row).',
+          'The rest match Single, deductions & credits included.',
           'Read the recommendation: the cheaper of filing jointly and separately, with an exact tie going to jointly.',
           'If it differs from the year’s status, press **Change <year> to <status>** — the toast offers Undo.',
-          'Separate returns: on the Married filing separately tab, press **Clone from <year> single tables**.',
-          'Then set three thresholds to half the joint figure: federal 37%, capital gains 20%, Medicare 0.9%. The rest match Single, deductions & credits included.',
         ],
         to: '/taxes?section=filing',
         watch: [
@@ -496,7 +497,7 @@ export const INCOME_CARDS: GuideCard[] = [
         ],
         to: '/taxes?section=filing',
         watch: [
-          'Married filing separately does not model California community-income splitting — treat its state figures as unreliable.',
+          'Married filing separately does not model California community-income splitting — treat its figures, federal and state, as unreliable.',
           'A status the marriage date rules out is greyed out in the dialog, with the reason beneath it.',
         ],
         keywords: ['married', 'joint', 'single', 'filing status'],

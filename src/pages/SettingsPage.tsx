@@ -280,8 +280,10 @@ export default function SettingsPage() {
       anchor,
       title: 'Apply this workbook to the live database?',
       // The import routes the three deductions & credits keys to each sheet-covered year's Single
-      // figures, sheet wins (2026-12-07 filing-status spec §13), so the warning names them.
-      body: 'Sheet values overwrite imported rows — taxes inputs, brackets and Single deductions & credits you edited in the UI for sheet-covered years WILL be reset to the sheet. Comp reviews and paycheck profiles you already have are never overwritten (the report lists any differences). A restore point of your current data is saved first — you can roll back from Settings › Data › Restore.',
+      // figures, sheet wins (2026-12-07 filing-status spec §13), so the warning names them. The
+      // brackets it writes are Single's too — it never touches a married table — so "Single"
+      // qualifies both.
+      body: 'Sheet values overwrite imported rows — taxes inputs, and the Single brackets and deductions & credits, you edited in the UI for sheet-covered years WILL be reset to the sheet. Comp reviews and paycheck profiles you already have are never overwritten (the report lists any differences). A restore point of your current data is saved first — you can roll back from Settings › Data › Restore.',
       confirmLabel: 'Apply workbook',
     })
     if (!accepted || latestImport.current.file !== chosen || latestImport.current.report !== checked) return
@@ -402,7 +404,7 @@ export default function SettingsPage() {
 <section className="card span-12" id="import">
                 <h2 className="eyebrow">
                   Import workbook
-                  <InfoHint text="Dry run shows the diff without writing. Apply overwrites sheet-owned rows — dividends are never touched; taxes inside sheet-covered years reset to the sheet. Comp reviews and paycheck profiles you already have are never overwritten." />
+                  <InfoHint text="Dry run shows the diff without writing. Apply overwrites sheet-owned rows — dividends are never touched; taxes inputs, and the Single brackets and deductions & credits, of sheet-covered years reset to the sheet. Comp reviews and paycheck profiles you already have are never overwritten." />
                 </h2>
                 <div className="settings-form">
                   <label>
@@ -419,10 +421,10 @@ export default function SettingsPage() {
                   </label>
                   <p className="settings-note">
                     Dry run parses the workbook and shows what would change — nothing is
-                    written. Applying overwrites imported rows: taxes inputs, brackets and Single
-                    deductions & credits edited here for sheet-covered years are reset to the
-                    sheet. Comp reviews and paycheck profiles you already have are never
-                    overwritten — the report lists any differences.
+                    written. Applying overwrites imported rows: taxes inputs, and the Single
+                    brackets and deductions & credits, edited here for sheet-covered years are
+                    reset to the sheet. Comp reviews and paycheck profiles you already have are
+                    never overwritten — the report lists any differences.
                   </p>
                   <div className="settings-actions">
                     <BusyButton

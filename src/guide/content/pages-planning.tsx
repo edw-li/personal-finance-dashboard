@@ -475,7 +475,7 @@ export const PLANNING_CARDS: GuideCard[] = [
           'Press **Apply import** and confirm the sentence it shows.',
         ],
         to: '/settings?section=data#import',
-        watch: ['Sheet values overwrite imported rows: taxes work done here for sheet-covered years is reset to the sheet.'],
+        watch: ['Sheet values overwrite imported rows: taxes inputs, and the Single brackets and deductions & credits, edited here for sheet-covered years are reset to the sheet.'],
         keywords: ['import', 'xlsx', 'spreadsheet', 'workbook', 'migrate'],
       },
       {
