@@ -699,6 +699,18 @@ async def _engine_tables(
             .order_by(TaxBracket.person_id, TaxBracket.jurisdiction, TaxBracket.bracket_index)
         )
     ).scalars()
+    return _partition_tables(rows)
+
+
+# One status' tables, as `_engine_tables` returns them: the defaults everyone on the return
+# walks, then the per-worker tables stored against a person, by person id.
+StatusTables = tuple[dict[str, list[Bracket]], dict[int, dict[str, list[Bracket]]]]
+
+
+def _partition_tables(rows: Iterable[TaxBracket]) -> StatusTables:
+    """Split one status' bracket rows into (defaults, per-person tables) — the
+    `person_id is None` partition `_engine_tables` explains, spelled ONCE so the
+    comparison's every-status loader cannot partition differently from the Summary's."""
     tables: dict[str, list[Bracket]] = {}
     person_tables: dict[int, dict[str, list[Bracket]]] = {}
     for row in rows:
@@ -708,6 +720,32 @@ async def _engine_tables(
             owned = person_tables.setdefault(row.person_id, {})
             owned.setdefault(row.jurisdiction, []).append((row.rate, row.threshold))
     return tables, person_tables
+
+
+async def _engine_tables_by_status(db: AsyncSession, year: int) -> dict[str, StatusTables]:
+    """EVERY status' tables for one year in ONE query (2026-12-07 filing-status spec §11.1),
+    keyed by status; a status with no rows is absent.
+
+    The comparison walks three statuses at once, and three `_engine_tables` calls would be
+    three round trips for one read. Within a status the order is `_engine_tables`' own, so
+    each entry is exactly what the Summary loads for a year filed under that status.
+    """
+    rows = (
+        await db.execute(
+            select(TaxBracket)
+            .where(TaxBracket.year == year)
+            .order_by(
+                TaxBracket.filing_status,
+                TaxBracket.person_id,
+                TaxBracket.jurisdiction,
+                TaxBracket.bracket_index,
+            )
+        )
+    ).scalars()
+    by_status: dict[str, list[TaxBracket]] = {}
+    for row in rows:
+        by_status.setdefault(row.filing_status, []).append(row)
+    return {status: _partition_tables(status_rows) for status, status_rows in by_status.items()}
 
 
 CORE_JURISDICTIONS = ("federal", "state", "capital_gains")
