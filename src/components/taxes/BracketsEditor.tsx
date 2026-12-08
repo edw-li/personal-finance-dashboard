@@ -128,6 +128,24 @@ function serialize(tables: Record<string, RowState[]>): string {
 }
 
 /**
+ * The tab set (2026-12-07 spec §10.1): 'single' ALWAYS (the column default, the only status the
+ * importer writes and the source every clone copies from), the year's own status (the one the
+ * engine walks, even before it has tables), any status that already has rows — so an MFJ table
+ * entered ahead of the wedding stays reachable from a year still filed single — and both married
+ * statuses whenever the household was married on Dec 31, so either return can be set up (and
+ * compared) before the year is filed under it.
+ */
+function tabsOf(payload: TaxBracketsOut, yearStatus: FilingStatus): FilingStatus[] {
+  return FILING_STATUSES.filter(
+    (status) =>
+      status === 'single' ||
+      status === yearStatus ||
+      payload.statuses_with_rows.includes(status) ||
+      payload.married_at_year_end,
+  )
+}
+
+/**
  * One editable rate table: the grid, and nothing around it. A default block and a person's
  * card wear different heads and different buttons, but the rows between them are the same
  * rows — and `title` is what every accessible name in here is built from, so a person's
@@ -353,14 +371,7 @@ export default function BracketsEditor({
       ? null
       : (JURISDICTIONS.find((name) => PER_WORKER_JURISDICTIONS.includes(name)) ?? null)
 
-  // The tab set: 'single' ALWAYS (the column default, the only status the importer writes and
-  // the source every clone copies from), the year's own status (the one the engine walks,
-  // even before it has tables), and any status that already has rows — so an MFJ table
-  // entered ahead of the wedding stays reachable from a year still filed single.
-  const tabs = FILING_STATUSES.filter(
-    (status) =>
-      status === 'single' || status === yearStatus || payload.statuses_with_rows.includes(status),
-  )
+  const tabs = tabsOf(payload, yearStatus)
 
   // Unsaved work = the editable tables no longer read like the payload they came from.
   // Compared as text because that IS what is in the boxes ("10." is not yet "10"), and the

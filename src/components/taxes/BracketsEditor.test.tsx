@@ -668,6 +668,31 @@ describe('BracketsEditor — filing-status tabs', () => {
     expect(tab('Married filing separately')).toBeTruthy()
   })
 
+  it('offers both married statuses on a year the household was married at the end of (2026-12-07 spec §10.1)', () => {
+    render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('married_separate'), married_at_year_end: true }}
+        yearStatus="married_separate"
+        onSaved={vi.fn()}
+      />,
+    )
+    // Either return can be set up — and compared — before the year is filed under it.
+    const group = screen.getByRole('group', { name: 'Tables for status' })
+    expect(within(group).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Single',
+      'Married filing jointly',
+      'Married filing separately (this year’s status)',
+    ])
+  })
+
+  it('adds no married tab to a year the household was not married at the end of', () => {
+    render(<BracketsEditor brackets={bracketsFixture()} yearStatus="single" onSaved={vi.fn()} />)
+    const group = screen.getByRole('group', { name: 'Tables for status' })
+    expect(within(group).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Single (this year’s status)',
+    ])
+  })
+
   it('loads the pressed tab’s tables and edits THAT status', async () => {
     vi.mocked(fetchTaxBrackets).mockResolvedValue({
       ...statusFixture('married_joint'),
