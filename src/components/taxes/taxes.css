@@ -829,7 +829,7 @@ form.bracket-person {
 /* Its focus ring: shell.css draws the accent 2px inside the button, which on the accent fill vanishes
    (1:1) — so the pressed tab's ring is drawn in the fill's own ink, inset so a band of accent frames it
    (6.0:1 dark, 5.1:1 light). Enter on a tab keeps focus there as it becomes pressed, and the figures
-   card's Undo hands focus to it. */
+   card's Undo hands focus to it once the card that offered the Undo has gone. */
 .segmented.bracket-status-tabs button.active:focus-visible {
   outline-color: var(--on-accent);
   outline-offset: -4px;

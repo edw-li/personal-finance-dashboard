@@ -65,13 +65,13 @@ const SECTIONS: readonly { id: string; title: string; names: readonly Jurisdicti
 
 // What the engine applies each table to (app/services/tax_service.py), one muted line under its title
 // (spec §2.8): ordinary taxable income for Federal; state taxable income, less the exemption credits,
-// for State; the netted long-term gains, qualified dividends and other capital gains (`_cg_amount`)
+// for State; the netted long-term and other capital gains with the qualified dividends (`_cg_amount`)
 // stacked on ordinary taxable income for Capital gains; the return's combined wages for Medicare;
 // each earner's own wages for the per-worker two, where Social Security's wage base is the last
 // row's 0% (`_wage_cap`).
 const TABLE_NOTES: Record<Jurisdiction, string> = {
   federal: 'Applies to ordinary taxable income.',
-  capital_gains: 'Long-term gains, qualified dividends and other capital gains, stacked on ordinary taxable income.',
+  capital_gains: 'Net capital gains and qualified dividends, stacked on ordinary taxable income.',
   state: 'Applies to state taxable income; exemption credits come off the tax.',
   social_security: 'Applies to each earner’s wages; a last 0% row sets the wage base.',
   medicare: 'Applies to all wages on the return, combined.',
@@ -163,13 +163,16 @@ function serialize(tables: Record<string, RowState[]>): string {
  * engine walks, even before it has tables), any status that already has rows — so an MFJ table
  * entered ahead of the wedding stays reachable from a year still filed single — and both married
  * statuses whenever the household was married on Dec 31, so either return can be set up (and
- * compared) before the year is filed under it.
+ * compared) before the year is filed under it. And the tab on screen, the payload's own status,
+ * whatever the list says (2026-12-08 redesign spec §2.2): a save or an Undo that empties it marks
+ * it "not set up" rather than taking the pressed tab off the bar.
  */
 function tabsOf(payload: TaxBracketsOut, yearStatus: FilingStatus): FilingStatus[] {
   return FILING_STATUSES.filter(
     (status) =>
       status === 'single' ||
       status === yearStatus ||
+      status === payload.filing_status ||
       payload.statuses_with_rows.includes(status) ||
       payload.married_at_year_end,
   )
@@ -724,20 +727,22 @@ export default function BracketsEditor({
 
   // A figures save — or the payload its Undo re-read — landed (2026-12-07 spec §10.2). Only THAT
   // status' figures move, and only while it is the tab on screen: an Undo pressed after a tab
-  // switch belongs to a card that has gone. That Undo's echo brings the year's list of statuses with
-  // rows instead, fresh from the server: it may have emptied its status, whose tab then wears "not
-  // set up" again at once (2026-12-08 redesign spec §2.2). The tab on screen keeps its list — its
-  // own mark reads its own payload, and a list without it would take the pressed tab off the bar.
-  // The tables' dirty baseline is the table saves' business, so the rest of the payload stays. A
-  // save of the figures answers the clone's note about them, and the page refreshes what the
-  // figures feed (the estimate, the year's chips) through the door a table save uses.
+  // switch belongs to a card that has gone. The year's list of statuses with rows is the year's, so
+  // any echo for the year brings it fresh: an Undo that emptied another tab's status marks that tab
+  // "not set up" again at once (2026-12-08 redesign spec §2.2), and the tab on screen stays on the
+  // bar whatever the list says (tabsOf). The tables' dirty baseline is the table saves' business,
+  // so the rest of the payload stays. A save of the figures answers the clone's note about them,
+  // and the page refreshes what the figures feed (the estimate, the year's chips) through the door
+  // a table save uses.
   const adoptFigures = (echo: TaxBracketsOut) => {
     setPayload((current) =>
       current.year !== echo.year
         ? current
-        : current.filing_status === echo.filing_status
-          ? { ...current, figures: echo.figures }
-          : { ...current, statuses_with_rows: echo.statuses_with_rows },
+        : {
+            ...current,
+            statuses_with_rows: echo.statuses_with_rows,
+            ...(current.filing_status === echo.filing_status ? { figures: echo.figures } : {}),
+          },
     )
     if (latest.current.activeStatus === echo.filing_status) {
       setReviewFlags((current) => (current?.figures ? { ...current, figures: null } : current))

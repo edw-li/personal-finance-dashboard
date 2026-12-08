@@ -983,8 +983,8 @@ export interface TaxBracketsOut {
   filing_status: FilingStatus
   // Every status this YEAR has at least one stored bracket row or deductions & credits figure
   // for, sorted — the editor's tab set, so an MFJ table entered ahead of the wedding stays
-  // reachable from a year still filed single, and a tab drawn for any other reason that it
-  // leaves out wears "not set up".
+  // reachable from a year still filed single. A tab it leaves out wears "not set up", except the
+  // tab on screen, which answers from its own payload.
   statuses_with_rows: FilingStatus[]
   // The DEFAULT tables: what everyone on the return walks unless they have their own.
   jurisdictions: Record<string, TaxBracketOut[]>

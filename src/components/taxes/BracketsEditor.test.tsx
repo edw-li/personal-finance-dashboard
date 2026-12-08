@@ -1272,9 +1272,10 @@ describe('BracketsEditor — per-person tables', () => {
   // other side.
   it('holds the split while rows are added and saved', async () => {
     const echo = bracketsFixture()
+    // What the server stores from the rows sent: State's own 9.3% first, then the six typed below.
     echo.jurisdictions.state = Array.from({ length: 7 }, (_, i) => ({
       bracket_index: i + 1,
-      rate: `0.0${i + 1}00`,
+      rate: i === 0 ? '0.0930' : `0.0${i + 1}00`,
       threshold: `${i * 10000}.00`,
     }))
     vi.mocked(putTaxBrackets).mockResolvedValueOnce(echo)
@@ -1494,7 +1495,8 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     // The card itself stays open to typing: its echo keeps what is typed meanwhile (review M1).
     expect(saveFigures('Single').closest('form')?.hasAttribute('inert')).toBe(false)
 
-    const echo = bracketsFixture()
+    // The server's answer: Single's figure stored, and the year's list as it stands — joint still has rows.
+    const echo = statusFixture('single', ['single', 'married_joint'])
     echo.figures[1] = { ...echo.figures[1], value: '5500.0000' }
     settle({ data: echo, batchId: 'b-1' })
     await waitFor(() => expect(save('Federal').getAttribute('aria-disabled')).not.toBe('true'))
@@ -1800,8 +1802,10 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
     expect(tabNamed('Married filing separately')).toBeTruthy()
 
-    // Away to joint, whose payload lists Separate as set up.
-    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(married('married_joint', ['married_joint', 'married_separate', 'single']))
+    // Away to joint — its own standard deduction, and Separate listed as set up.
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(
+      withFigures(married('married_joint', ['married_joint', 'married_separate', 'single']), { standard_deduction: '29200.0000' }),
+    )
     const joint = () => tabNamed('Married filing jointly (this year’s status)')
     await waitFor(() => expect(joint().getAttribute('aria-disabled')).not.toBe('true'))
     fireEvent.click(joint())
@@ -1817,7 +1821,29 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'married_separate')
     expect(tabNamed('Married filing separately (not set up)')).toBeTruthy()
     expect(joint().getAttribute('aria-pressed')).toBe('true')
-    expect(box('Standard deduction').value).toBe('$14,600.00')
+    expect(box('Standard deduction').value).toBe('$29,200.00')
+  })
+
+  it('keeps the tab on screen on the bar when a save empties its status, and marks it "not set up"', async () => {
+    const tabNamed = (name: string) =>
+      within(screen.getByRole('group', { name: 'Tables for status' })).getByRole('button', { name })
+    // A year filed single, not married at year-end: Separate is a tab only because it holds one figure.
+    const separate: TaxBracketsOut = {
+      ...statusFixture('married_separate', ['married_separate', 'single']),
+      jurisdictions: EMPTY_TABLES,
+    }
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({
+      data: { ...withFigures(separate, { standard_deduction: null }), statuses_with_rows: ['single'] },
+      batchId: 'b-1',
+    })
+    render(<BracketsEditor brackets={separate} yearStatus="single" onSaved={vi.fn()} />)
+    expect(tabNamed('Married filing separately').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.change(box('Standard deduction'), { target: { value: '' } })
+    fireEvent.click(saveFigures('Married filing separately'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    // The year no longer lists Separate; the pressed tab stays, and says what it holds.
+    expect(tabNamed('Married filing separately (not set up)').getAttribute('aria-pressed')).toBe('true')
+    expect(tabNamed('Single (this year’s status)')).toBeTruthy()
   })
 
   /** The page in miniature: a payload per year, the editor keyed as TaxesPage keys it, and an answer
@@ -1980,9 +2006,7 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
       screen.getByRole('heading', { level: 4, name: title }).closest('.bracket-group')?.querySelector('.bracket-card-note')
         ?.textContent
     expect(note('Federal brackets')).toBe('Applies to ordinary taxable income.')
-    expect(note('Capital gains brackets')).toBe(
-      'Long-term gains, qualified dividends and other capital gains, stacked on ordinary taxable income.',
-    )
+    expect(note('Capital gains brackets')).toBe('Net capital gains and qualified dividends, stacked on ordinary taxable income.')
     expect(note('State brackets')).toBe('Applies to state taxable income; exemption credits come off the tax.')
     expect(note('Social Security brackets — default for everyone')).toBe(
       'Applies to each earner’s wages; a last 0% row sets the wage base.',

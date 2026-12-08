@@ -24,7 +24,7 @@ first draft, the text says so.
   table header: green fill (`--positive`) and `--on-accent` ink. That ink is #0b0e14 in dark and #fff in light:
   7.68:1 and 5.10:1 on the two themes' greens. The text stays "Recommended", so colour is never the only signal.
 - **Breakdown table.** The recommended column's cells get a faint green wash (7%), its status heading a 3px green
-  bar along its top, and its Total row's figure reads in green (6.25:1 dark, 4.65:1 light on the wash). In
+  bar along its top, and its Total row's figure reads in green (6.2:1 dark, 4.65:1 light on the wash). In
   **Show each return**, the recommended status' return columns get the same wash and green Totals; the returns'
   own header row goes without the bar and the badge, because the status heading above already names them.
 - **No change:** the headline sentences, the Change button, unmarried years (no column is recommended there),
@@ -47,7 +47,7 @@ Top to bottom, the card reads:
      outranks shell.css's and panels.css's `.segmented button` rules whatever order the sheets load in.
    - The pressed tab's keyboard focus ring is drawn in `--on-accent`, 4px inside its edge: the house's accent
      ring vanishes on the accent fill. Enter on a tab keeps focus there as it becomes pressed, and the
-     deductions & credits Undo hands focus to the pressed tab.
+     deductions & credits Undo hands focus to the pressed tab once the card that offered it has gone.
    - The year's own status is marked by a small pill reading "this year’s status". *As built:* ONE visually
      hidden run " (this year’s status)" plus an `aria-hidden` pill, so the button's accessible name is unchanged
      ("Married filing jointly (this year’s status)"). A hidden "(" and ")" around the pill computed
@@ -57,8 +57,11 @@ Top to bottom, the card reads:
      dashed "not set up" pill the same way. That is read from `statuses_with_rows` for the other tabs (the year's
      list: bracket rows plus figures, and a cleared figure is deleted, so the two rules agree), and from the
      tab's own saved tables, person tables and figures for the tab on screen, so a clone, a save or a figures
-     save moves its mark at once. An Undo of a figures save pressed after a tab switch brings the year's list
-     with its re-read, so the tab it emptied is marked again at once. Its name gains " (not set up)".
+     save moves its mark at once. Every figures echo for the year brings the year's list, so an Undo pressed
+     after a tab switch marks the tab it emptied again at once. Its name gains " (not set up)".
+   - *As built:* the tab on screen stays on the bar whatever the list says (`tabsOf`). Before, on a year not
+     married at year-end, a save that emptied a status that was neither single nor the year's own took that
+     pressed tab off the bar; now it is marked "not set up" instead.
 3. **Banners and notes**, as today: the tab load error, the restored or discarded draft notes.
 4. **Clone callout** (an empty married tab only). It moves ABOVE the deductions & credits, because the clone
    fills both. It becomes a callout box (accent rule) with the same sentence and the same **Clone from {year}
@@ -88,8 +91,10 @@ Top to bottom, the card reads:
      `tax_service.py`:
      - Federal: "Applies to ordinary taxable income."
      - State: "Applies to state taxable income; exemption credits come off the tax."
-     - Capital gains: "Long-term gains, qualified dividends and other capital gains, stacked on ordinary taxable
-       income." (*As built:* the engine's `_cg_amount` nets the other capital gains in too.)
+     - Capital gains: "Net capital gains and qualified dividends, stacked on ordinary taxable income."
+       (*As built:* the engine's `_cg_amount` nets the long-term and other capital gains with the qualified
+       dividends. A first wording that listed all three wrapped to two lines; measured in Edge, every note is
+       one line at 1280 and 1440, at both densities.)
      - Medicare: "Applies to all wages on the return, combined."
      - Social Security: "Applies to each earner’s wages; a last 0% row sets the wage base."
      - Disability: "Applies to each earner’s wages."
@@ -144,7 +149,8 @@ As built:
   - the recommended tile, both badges and the green column, in the breakdown and in each return
     (FilingStatusPanel);
   - the not-set-up mark: the tab on screen by its own tables, figures and person tables; the others by the
-    year's list; cleared by a clone; marked again by an Undo pressed after a tab switch;
+    year's list; cleared by a clone; marked again by an Undo pressed after a tab switch; the tab on screen
+    kept on the bar, marked, when a save empties its status;
   - the six descriptions; the order (status bar, clone, figures, rules, sections);
   - the × named by its title alone; the + on the add buttons; the status bar drawing no sliding indicator;
   - an importer's extra jurisdiction in **Other (imported)**, on load and arriving through a save's echo;
@@ -163,6 +169,7 @@ Pre-existing, found while building this; each is outside the presentation this s
 
 - An importer's extra jurisdiction that first arrives through a save's echo shows no rows until the tab is next
   loaded: a save adopts only the saved table into the editor's rows.
-- The tab bar does not keep the tab on screen for its own sake: on a year not married at year-end, a table save
-  that empties a status that is neither single nor the year's own drops that pressed tab from the bar.
+- An Undo pressed after the editor was remounted (a year switch away and back) reaches the new editor only
+  through the page's copy of the year's own status — its figures, when that is the tab on screen — and never the
+  year's list, so a tab it emptied shows "not set up" only after the next tab load, table save or clone.
 - In heading navigation, the entry rules line falls under the **Deductions & credits** heading.
