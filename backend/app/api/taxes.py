@@ -2114,7 +2114,8 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
 # every status the household could file, from ONE set of reads. The rules live in
 # `services/filing_comparison`; this router's share is the reads and the assembly. Every
 # return goes through `_engine_feed_from_rows` — the Summary's own pure assembly — so a
-# column and the Summary can only differ by the rows, tables and figures they were handed.
+# column and the Summary can only differ by the rows, tables and figures they were handed,
+# and by the comparison's one rule the Summary lacks: a negative state line floored at zero.
 
 
 def _comparison_return(
@@ -2154,7 +2155,8 @@ def _comparison_scenarios(
 
     MFJ and an unmarried year's Single are each ONE return, built by the Summary's own call
     over the whole roster and every row, so when the year is filed that way the column equals
-    the Summary to the cent. That call's `_return_people` decides who is on the return: MFJ
+    the Summary to the cent — except when the Summary's state line is negative, which the
+    comparison floors at zero. That call's `_return_people` decides who is on the return: MFJ
     covers the whole roster, but the unmarried Single covers the PRIMARY alone, so a
     partner's per-person rows stay off it exactly as they stay off the Summary. The separate
     returns (MFS, and Single as a married year's reference) are one per roster person,

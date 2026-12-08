@@ -302,7 +302,8 @@ Married at year-end: `[MFJ (option), MFS (option), Single (reference)]`. Otherwi
   over each return's combined wages, as the engine already does.
 
 **MFJ.** One joint return covering the whole roster, assembled exactly as the Summary feed assembles an
-MFJ year. When the year is MFJ, this column equals the Summary to the cent.
+MFJ year. When the year is MFJ, this column equals the Summary to the cent, except when the Summary's
+state line is negative (the floor below).
 
 **Separate returns.** These are MFS, and the Single reference on a married year.
 
@@ -316,11 +317,6 @@ MFJ year. When the year is MFJ, this column equals the Summary to the cent.
 - Every return but the primary's runs with the household's stored keys at zero beneath its own rows and
   figures: those lines ride on the primary's return by design, so the engine's "missing inputs" warning
   names only that person's own gaps. No figure changes, since the engine already reads an absent key as 0.
-- A separate return's state line stops at zero: the exemption credit is nonrefundable (Form 540: "If
-  less than zero, enter -0-"). The unusable credit goes back onto that return's total, the engine's
-  negative-state warning is dropped, and the column notes it. The floor applies inside each run, so the
-  MFS coupling compares floored sums. The engine itself still goes negative (the money flow depends
-  on it), so MFJ and an unmarried year's Single keep equalling the Summary.
 
 **MFS rules.**
 
@@ -336,7 +332,20 @@ MFJ year. When the year is MFJ, this column equals the Summary to the cent.
 so no clamp.
 
 **Unmarried year.** The one Single scenario is the primary's return, the same return the Summary
-computes for a Single year.
+computes for a Single year. It equals the Summary to the cent, except when the Summary's state line is
+negative (the floor below).
+
+**The state line's floor, in every column.** The comparison floors each return's state line at zero in
+every column: the state exemption credits are nonrefundable (Form 540: "If less than zero, enter -0-").
+The unusable credit goes back onto that return's total, the engine's negative-state warning is dropped,
+and the column carries a note naming the return: "State exemption credits limited to the state tax on
+{name}’s separate return." on an MFS return, "… on {name}’s return." on a Single return (the
+reference's, and an unmarried year's), and "… on the joint return." on MFJ ("your" in place of
+"{name}’s" on a database with no roster). The floor applies inside each run, so the MFS coupling
+compares floored sums. The engine and the Summary keep the unfloored line (the money flow depends on
+it), so on an MFJ or Single year the year's own column equals its Summary EXCEPT when the Summary's
+state line is negative. (An MFS year's column never equals its Summary, which files the primary's
+return alone.)
 
 ### 11.3 Readiness
 
@@ -542,7 +551,9 @@ Always shown under the table, in the page's muted note style:
   - The goldens are untouched.
   - SALT cap per year: 2024, 2025, 2026, 2027–2029 computed, 2030; MFS halving; phase-down and floor.
 - **`filing_comparison` (pure, invented data):**
-  - The MFJ column equals `compute_breakdown` on the joint feed.
+  - The MFJ column equals `compute_breakdown` on the joint feed while its state line is positive.
+  - Every column floors a negative state line at zero, with its note; the engine and the Summary keep
+    the negative line and its warning.
   - MFS is the sum of two returns.
   - Coupling picks the cheaper set both ways (a household where itemizing wins and one where standard
     wins); a tie keeps standard.
@@ -608,7 +619,8 @@ These use a local copy of production. Production stays read-only: the export is 
 3. Check:
    - the Inputs payloads no longer list the three keys;
    - each year's own-status tab shows its figures;
-   - the comparison's MFJ column equals the Summary on the MFJ years.
+   - the comparison's MFJ column equals the Summary on the MFJ years, except where the Summary's state
+     line is negative: the comparison floors it at zero (§11.2), and the Summary does not.
 4. Downgrade and confirm step 1's figures come back; upgrade again.
 5. Browser smoke against that copy:
    - the Filing status view in each state the data allows;

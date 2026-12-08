@@ -536,7 +536,7 @@ def test_the_capital_loss_clamp_is_mfs_only_and_says_so():
     separate = columns[MARRIED_SEPARATE]
     # Only 1500 of the 2000 is deductible on Me's separate return.
     assert separate.returns[0].agi == D("153500.00")
-    assert separate.notes == ["Capital loss limited to $1,500 on Me's separate return."]
+    assert separate.notes == ["Capital loss limited to $1,500 on Me’s separate return."]
     # Clamped, so the engine's over-the-cap warning has nothing left to say.
     assert not any("exceeds the statutory cap" in warning for warning in separate.warnings)
     # A joint return and a single one deduct all 2000 (their limit is 3000), with no note.
@@ -590,7 +590,14 @@ def test_a_separate_returns_state_tax_stops_at_zero():
         YEAR, partner_feed.inputs, scenarios[1].tables, filing_status=MARRIED_SEPARATE
     )
     assert (engine.state.tax, engine.totals.total_tax) == (D("-150"), D("-150"))
-    note = "State exemption credits limited to the state tax on Partner's separate return."
+    notes = {
+        MARRIED_SEPARATE: (
+            "State exemption credits limited to the state tax on Partner’s separate return."
+        ),
+        # The reference files two SINGLE returns, so its note names a return, not a
+        # separate one.
+        SINGLE: "State exemption credits limited to the state tax on Partner’s return.",
+    }
     for status in (MARRIED_SEPARATE, SINGLE):
         me, partner = columns[status].returns
         assert (partner.lines.state, partner.total_tax) == (D("0.00"), D("0.00"))
@@ -600,9 +607,10 @@ def test_a_separate_returns_state_tax_stops_at_zero():
         # 150 above the engine's 31980 - 150.
         assert columns[status].total_tax == D("31980.00")
         assert columns[status].lines.state == D("5600.00")
-        assert columns[status].notes == [note]
+        assert columns[status].notes == [notes[status]]
         assert tax_service.NEGATIVE_STATE_TAX_WARNING not in columns[status].warnings
-    # The joint return is untouched: 9000 + (5% x 110000 - 300 = 5200) + 1740 + 7440 + 1200.
+    # The joint return's state line is positive, so the floor leaves it as the engine has it:
+    # 9000 + (5% x 110000 - 300 = 5200) + 1740 + 7440 + 1200.
     joint = columns[MARRIED_JOINT]
     assert (joint.total_tax, joint.lines.state, joint.notes) == (D("24580.00"), D("5200.00"), [])
     assert comparison.recommended == MARRIED_JOINT
@@ -815,3 +823,101 @@ def test_a_spouses_separate_return_names_only_the_spouses_own_gaps():
             D("56107.50"),
             D("55837.50"),
         ]
+
+
+# --------------------------------------------------------------------------------------
+# The state line's floor, in every column (spec §11.2)
+# --------------------------------------------------------------------------------------
+
+JOINT_FLOOR_NOTE = "State exemption credits limited to the state tax on the joint return."
+
+
+def floor_note(whose: str, separate: bool) -> str:
+    kind = "separate return" if separate else "return"
+    return f"State exemption credits limited to the state tax on {whose} {kind}."
+
+
+def test_every_columns_state_line_stops_at_zero():
+    """The exemption credits are nonrefundable in every column, MFJ's included. A married
+    year with its tables and figures and not one input row: the engine prices every return
+    at minus its credit, the comparison every column at 0.00 — an exact tie, so MFJ, and
+    no phantom saving of an unusable 300 credit."""
+    scenarios = assembled(rows=[], figures=CREDITS_150)
+    comparison = fc.compare(YEAR, scenarios, married=True)
+    columns = by_status(comparison)
+    [joint_return] = scenarios[0].returns
+    engine = tax_service.compute_breakdown(
+        YEAR,
+        joint_return.inputs,
+        scenarios[0].tables,
+        filing_status=MARRIED_JOINT,
+        earners=joint_return.earners,
+    )
+    assert (engine.state.tax, engine.totals.total_tax) == (D("-300"), D("-300"))
+    assert tax_service.NEGATIVE_STATE_TAX_WARNING in engine.warnings
+    for column in columns.values():
+        assert (column.total_tax, column.lines.state) == (D("0.00"), D("0.00"))
+        assert [(r.total_tax, r.lines.state) for r in column.returns] == [
+            (D("0.00"), D("0.00"))
+        ] * len(column.returns)
+        assert tax_service.NEGATIVE_STATE_TAX_WARNING not in column.warnings
+    # Each return carries its note, naming the return the credit could not be used on.
+    assert columns[MARRIED_JOINT].notes == [JOINT_FLOOR_NOTE]
+    assert columns[MARRIED_SEPARATE].notes == [
+        floor_note("Me’s", separate=True),
+        floor_note("Partner’s", separate=True),
+    ]
+    assert columns[SINGLE].notes == [
+        floor_note("Me’s", separate=False),
+        floor_note("Partner’s", separate=False),
+    ]
+    assert comparison.recommended == MARRIED_JOINT
+    assert [column.difference for column in comparison.scenarios] == [D("0.00")] * 3
+
+
+def test_an_unmarried_years_single_state_line_stops_at_zero():
+    """An unmarried year's Single return is floored too, with the note a Single return
+    reads. 6000 of wages: 5% x (6000 - 5000) - 150 = -100 of state tax in the engine, so
+    the column carries the 100 of unusable credit back: 87 Medicare + 372 Social Security
+    + 60 disability, and no federal tax under the 15000 standard deduction."""
+    [single] = assembled(
+        rows=salary_rows(1, "6000", checks="24"),
+        year_status=SINGLE,
+        married=False,
+        figures=CREDITS_150,
+    )
+    [feed] = single.returns
+    engine = tax_service.compute_breakdown(
+        YEAR, feed.inputs, single.tables, filing_status=SINGLE, earners=feed.earners
+    )
+    # The engine — and so the Summary — still goes negative, and says so.
+    assert (engine.state.tax, engine.totals.total_tax) == (D("-100"), D("419"))
+    assert tax_service.NEGATIVE_STATE_TAX_WARNING in engine.warnings
+    comparison = fc.compare(YEAR, [single], married=False)
+    [column] = comparison.scenarios
+    assert (column.total_tax, column.lines.state) == (D("519.00"), D("0.00"))
+    assert column.notes == [floor_note("Me’s", separate=False)]
+    assert tax_service.NEGATIVE_STATE_TAX_WARNING not in column.warnings
+    assert (comparison.recommended, column.difference) == (SINGLE, D("0.00"))
+
+
+def test_a_positive_state_line_leaves_mfj_and_an_unmarried_single_as_the_engine_has_them():
+    """The floor moves nothing that is not negative: with a positive state line, MFJ and
+    an unmarried year's Single are still the engine's return — and so the Summary's — to
+    the cent on the total and all seven lines, with the engine's warnings and no note."""
+    for scenarios, married in (
+        (assembled(), True),
+        (assembled(year_status=SINGLE, married=False), False),
+    ):
+        own = scenarios[0]
+        [feed] = own.returns
+        engine = tax_service.compute_breakdown(
+            YEAR, feed.inputs, own.tables, filing_status=own.filing_status, earners=feed.earners
+        )
+        assert engine.state.tax > 0
+        column = fc.compare(YEAR, scenarios, married=married).scenarios[0]
+        assert column.filing_status == own.filing_status
+        assert column.total_tax == fc.cents(engine.totals.total_tax)
+        for line in fc.LINE_NAMES:
+            assert getattr(column.lines, line) == fc.cents(getattr(engine, line).tax), line
+        assert (column.notes, column.warnings) == ([], list(engine.warnings))

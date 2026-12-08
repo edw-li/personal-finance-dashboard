@@ -12,7 +12,9 @@ plumbing, so it can be tested without a database:
 - which tables a scenario walks — its own status' four status-sensitive tables, the year's
   own status' payroll tables (`scenario_tables`);
 - the rules separate returns follow: the statute's deduction coupling and halved
-  capital-loss limit, and a nonrefundable state credit that stops the state line at zero;
+  capital-loss limit;
+- the nonrefundable state credit, which stops every return's state line at zero in every
+  column — where the engine, and so the Summary, let it go negative;
 - readiness, the recommendation and the differences.
 
 Money is rounded to cents per RETURN with the Summary's plain quantize (`cents`): a
@@ -20,7 +22,8 @@ return's total and each of its seven lines are rounded on their own, and a scena
 and lines are the sums of its returns' cents. So a column's lines can miss its total by a
 cent or two (25.01 of lines against a 25.02 total, say). That arithmetic stays: the Summary
 rounds its total and each line on its own too, and a one-return column (MFJ) must equal the
-Summary on every one of them to the cent.
+Summary on every one of them to the cent — unless the Summary's state line is negative,
+which the comparison floors.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -82,13 +85,27 @@ CAPITAL_LOSS_KEY = "capital_loss_deductions"
 MFS_CAPITAL_LOSS_LIMIT = CAPITAL_LOSS_LIMIT / MFS_HALF
 CAPITAL_LOSS_CLAMP_NOTE = "Capital loss limited to ${limit} on {whose} separate return."
 
-# A separate return's state line stops at zero (spec §11.2): the exemption credit is
-# nonrefundable (Form 540: "If less than zero, enter -0-"). The engine keeps its negative
-# line on purpose — the money flow refuses on it — so the floor is the comparison's own, and
-# it touches the separate columns alone: MFJ and an unmarried Single stay the Summary's.
+# Every return's state line stops at zero, in every column (spec §11.2): the exemption
+# credits are nonrefundable (Form 540: "If less than zero, enter -0-"). The engine keeps its
+# negative line on purpose — the money flow refuses on it — and so does the Summary, so the
+# floor is the comparison's own: an MFJ or Single year's own column equals its Summary EXCEPT
+# when the Summary's state line is negative. The note names the return the credit was lost
+# on: an MFS return is a separate return, the reference's and an unmarried year's are Single
+# returns.
 STATE_CREDIT_FLOOR_NOTE = (
     "State exemption credits limited to the state tax on {whose} separate return."
 )
+STATE_CREDIT_FLOOR_SINGLE_NOTE = (
+    "State exemption credits limited to the state tax on {whose} return."
+)
+STATE_CREDIT_FLOOR_JOINT_NOTE = (
+    "State exemption credits limited to the state tax on the joint return."
+)
+STATE_CREDIT_FLOOR_NOTES: dict[str, str] = {
+    MARRIED_JOINT: STATE_CREDIT_FLOOR_JOINT_NOTE,
+    MARRIED_SEPARATE: STATE_CREDIT_FLOOR_NOTE,
+    SINGLE: STATE_CREDIT_FLOOR_SINGLE_NOTE,
+}
 
 # The household's STORED keys: every input definition that is neither derived nor a
 # person's. They ride on the primary's separate return alone (spec §11.2), so their absence
@@ -304,8 +321,10 @@ def _total(runs: Sequence[_Run]) -> Decimal:
 
 
 def _whose(feed: ReturnFeed) -> str:
-    """Whose separate return a note names: the person's, or "your" on a roster-less one."""
-    return f"{feed.name}'s" if feed.name else "your"
+    """Whose return a note names: the person's, or "your" on a roster-less one. The
+    possessive takes the TYPOGRAPHIC apostrophe (’, U+2019): the Filing status view shows
+    every note word for word, and its own copy uses ’ throughout."""
+    return f"{feed.name}’s" if feed.name else "your"
 
 
 def _run(
@@ -314,16 +333,16 @@ def _run(
     feed: ReturnFeed,
     deduction: str,
     *,
-    separate: bool,
     primary: bool,
 ) -> _Run:
     """One return through the engine, under its scenario's status and tables.
 
-    On a SEPARATE return (MFS, and the Single reference) the state line stops at zero
-    (`STATE_CREDIT_FLOOR_NOTE`): the unusable part of the credit goes back onto the return's
-    total, worked on the engine's raw figures before the cents, and the engine's negative-
-    state warning goes with it, since it no longer applies. The floor sits HERE, inside the
-    run, so the MFS coupling compares floored sums.
+    On EVERY return, in every column, the state line stops at zero, noted in the words its
+    column's status picks (`STATE_CREDIT_FLOOR_NOTES`): the unusable part of the credit goes
+    back onto the return's total, worked on the engine's raw figures before the cents, and
+    the engine's negative-state warning goes with it, since it no longer applies. The floor
+    sits HERE, inside the run, so the MFS coupling compares floored sums. A state line that
+    is not negative leaves the run exactly the engine's.
 
     Every return but a scenario's first (`primary`) is a separate return the household's
     rows do not ride on, so it runs with `HOUSEHOLD_KEYS` at zero beneath its own inputs:
@@ -342,11 +361,11 @@ def _run(
     lines = _lines_of(breakdown)
     warnings = list(breakdown.warnings)
     notes: list[str] = []
-    if separate and breakdown.state.tax < 0:
+    if breakdown.state.tax < 0:
         total -= breakdown.state.tax
         lines = replace(lines, state=cents(ZERO))
         warnings = [warning for warning in warnings if warning != NEGATIVE_STATE_TAX_WARNING]
-        notes.append(STATE_CREDIT_FLOOR_NOTE.format(whose=_whose(feed)))
+        notes.append(STATE_CREDIT_FLOOR_NOTES[scenario.filing_status].format(whose=_whose(feed)))
     return _Run(
         result=ReturnResult(
             person_id=feed.person_id,
@@ -366,13 +385,12 @@ def _notes_of(runs: Sequence[_Run]) -> list[str]:
     return [note for run in runs for note in run.notes]
 
 
-def _each_best(
-    year: int, scenario: ScenarioFeed, *, separate: bool
-) -> tuple[list[_Run], str, list[str]]:
+def _each_best(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, list[str]]:
     """Every return takes its own better deduction: a joint return chooses for itself, and
-    so does each single filer of the Single reference (spec §11.2)."""
+    so does an unmarried year's Single return and each single filer of the Single reference
+    (spec §11.2)."""
     runs = [
-        _run(year, scenario, feed, DEDUCTION_BEST, separate=separate, primary=index == 0)
+        _run(year, scenario, feed, DEDUCTION_BEST, primary=index == 0)
         for index, feed in enumerate(scenario.returns)
     ]
     return runs, RULE_EACH_BEST, _notes_of(runs)
@@ -411,11 +429,11 @@ def _separately(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, lis
     """
     returns, notes = _clamp_capital_loss(scenario.returns)
     standard = [
-        _run(year, scenario, feed, DEDUCTION_STANDARD, separate=True, primary=index == 0)
+        _run(year, scenario, feed, DEDUCTION_STANDARD, primary=index == 0)
         for index, feed in enumerate(returns)
     ]
     itemized = [
-        _run(year, scenario, feed, DEDUCTION_ITEMIZED, separate=True, primary=index == 0)
+        _run(year, scenario, feed, DEDUCTION_ITEMIZED, primary=index == 0)
         for index, feed in enumerate(returns)
     ]
     if _total(itemized) < _total(standard):
@@ -457,9 +475,7 @@ def _scenario(year: int, scenario: ScenarioFeed) -> ScenarioResult:
     if scenario.filing_status == MARRIED_SEPARATE:
         runs, rule, notes = _separately(year, scenario)
     else:
-        # The Single REFERENCE files separate returns too. MFJ and an unmarried year's
-        # Single are the Summary's own return, so nothing of the comparison's touches them.
-        runs, rule, notes = _each_best(year, scenario, separate=scenario.role == ROLE_REFERENCE)
+        runs, rule, notes = _each_best(year, scenario)
     return ScenarioResult(
         filing_status=scenario.filing_status,
         role=scenario.role,

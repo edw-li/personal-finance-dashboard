@@ -92,23 +92,29 @@ def bracket_rows(
     ]
 
 
-async def seed_year(db, auth_client, status: str, *, leave_out=()) -> tuple[int, int]:
+async def seed_year(
+    db, auth_client, status: str, *, leave_out=(), inputs: bool = True
+) -> tuple[int, int]:
     """Me + Partner, their salaries, every status' default tables and figures, and the year
-    filed as `status`. `leave_out` names (status, jurisdiction) tables NOT to seed."""
+    filed as `status`. `leave_out` names (status, jurisdiction) tables NOT to seed, and
+    `inputs=False` leaves the year without a single input row."""
     me = Person(name="Me", is_primary=True)
     partner = Person(name="Partner", is_primary=False)
     db.add_all([me, partner])
     await db.flush()
     db.add(TaxYear(year=YEAR, filing_status=status))
     await db.flush()
-    db.add_all(
-        [
-            TaxInput(year=YEAR, key="annual_salary", person_id=me.id, value=Decimal("248000")),
-            TaxInput(year=YEAR, key="pay_periods", person_id=me.id, value=Decimal("15")),
-            TaxInput(year=YEAR, key="annual_salary", person_id=partner.id, value=Decimal("72000")),
-            TaxInput(year=YEAR, key="pay_periods", person_id=partner.id, value=Decimal("20")),
-        ]
-    )
+    if inputs:
+        db.add_all(
+            [
+                TaxInput(year=YEAR, key="annual_salary", person_id=me.id, value=Decimal("248000")),
+                TaxInput(year=YEAR, key="pay_periods", person_id=me.id, value=Decimal("15")),
+                TaxInput(
+                    year=YEAR, key="annual_salary", person_id=partner.id, value=Decimal("72000")
+                ),
+                TaxInput(year=YEAR, key="pay_periods", person_id=partner.id, value=Decimal("20")),
+            ]
+        )
     for each in (SINGLE, MARRIED_JOINT, MARRIED_SEPARATE):
         for jurisdiction, pairs in (STATUS_TABLES[each] | PAYROLL_TABLES).items():
             if (each, jurisdiction) not in leave_out:
@@ -379,6 +385,33 @@ async def test_an_mfs_year_compares_both_returns_while_the_summary_files_one(
     # comparison's first separate return, and only Me's wages are on it.
     assert summary["totals"]["total_tax"] == separate["returns"][0]["total_tax"]
     assert summary["medicare"]["w2_income"] == "155000.00"
+
+
+async def test_the_comparison_floors_the_state_line_the_summary_keeps(auth_client, db, definitions):
+    """Spec §11.2: the exemption credits are nonrefundable, so the comparison floors every
+    return's state line at zero; the engine, and so the Summary, keep the line as it walks.
+    A married year with its tables and figures and not one input row: the Summary reads
+    -300.00 with the engine's warning, the MFJ column 0.00 with a note — and with nothing
+    to choose between, MFJ wins the tie rather than a 300 credit nobody can use."""
+    await seed_year(db, auth_client, MARRIED_JOINT, inputs=False)
+    await set_marriage_date(auth_client, "2025-06-14")
+    for status, credits in ((SINGLE, "150"), (MARRIED_JOINT, "300"), (MARRIED_SEPARATE, "150")):
+        await put_figures(
+            auth_client, status, FIGURES[status] | {"state_exemption_credits": credits}
+        )
+    negative = "state tax negative after exemption credits"
+    summary = await get_json(auth_client, f"{YEARS}/{YEAR}/summary")
+    assert (summary["state"]["tax"], summary["totals"]["total_tax"]) == ("-300.00", "-300.00")
+    assert negative in summary["warnings"]
+    body = await get_json(auth_client, URL)
+    joint = columns(body)[MARRIED_JOINT]
+    assert (joint["total_tax"], joint["lines"]["state"]) == ("0.00", "0.00")
+    assert joint["notes"] == [
+        "State exemption credits limited to the state tax on the joint return."
+    ]
+    assert negative not in joint["warnings"]
+    assert body["recommended"] == "married_joint"
+    assert [(s["total_tax"], s["difference"]) for s in body["scenarios"]] == [("0.00", "0.00")] * 3
 
 
 async def test_a_payroll_table_missing_under_the_years_status_is_reported_once(
