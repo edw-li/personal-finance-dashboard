@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
@@ -17,6 +18,15 @@ vi.mock('../../api/taxes', async (importOriginal) => ({
   putStatusFigures: vi.fn(),
 }))
 import { cloneBrackets, fetchTaxBrackets, putStatusFigures, putTaxBrackets } from '../../api/taxes'
+// The deductions & credits card's Undo reverts through the activity log (StatusFiguresCard.test's
+// posture), and its toast is spied so a test can press the Undo a save offered.
+vi.mock('../../api/lifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/lifecycle')>()),
+  undoBatch: vi.fn(),
+}))
+import { undoBatch } from '../../api/lifecycle'
+const toast = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }))
+vi.mock('../ToastProvider', () => ({ useToast: () => toast }))
 
 it('enables only the changed table, keeps its Save focused, and reports success beside it', async () => {
   const echo = bracketsFixture()
@@ -733,7 +743,7 @@ describe('BracketsEditor — filing-status tabs', () => {
     )
   })
 
-  it('asks before a tab switch that would discard typed rows', () => {
+  it('asks before a tab switch that would discard typed rows', async () => {
     confirmSpy.mockReturnValue(false)
     render(
       <BracketsEditor
@@ -746,6 +756,9 @@ describe('BracketsEditor — filing-status tabs', () => {
 
     fireEvent.click(tab('Married filing jointly'))
     expect(confirmSpy).toHaveBeenCalledWith('Discard unsaved Single bracket changes for 2024?')
+    // The answer comes back a microtask later: let it, so "nothing fetched" means the declined
+    // confirm stopped the load — not that the load had not been reached yet (review M7).
+    await act(async () => {})
     expect(vi.mocked(fetchTaxBrackets)).not.toHaveBeenCalled()
     expect(rate('Federal', 2).value).toBe('12%')
   })
@@ -1266,6 +1279,35 @@ describe('BracketsEditor — the tab a link asks for (initialStatus)', () => {
     ).toBeTruthy()
   })
 
+  it('keeps the card on screen closed until the requested tab lands (review M1)', async () => {
+    let land: (next: TaxBracketsOut) => void = () => {}
+    vi.mocked(fetchTaxBrackets).mockReturnValueOnce(
+      new Promise<TaxBracketsOut>((resolve) => {
+        land = resolve
+      }),
+    )
+    render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('married_joint', ['single', 'married_joint']), married_at_year_end: true }}
+        yearStatus="married_joint"
+        initialStatus="married_separate"
+        onSaved={vi.fn()}
+      />,
+    )
+    const card = (status: string) =>
+      screen.getByRole('button', { name: `Save ${status} deductions & credits` }).closest('form') as HTMLFormElement
+    // The payload's own card shows until the requested tab replaces it, and takes no typing meanwhile.
+    expect(card('Married filing jointly').hasAttribute('inert')).toBe(true)
+    await act(async () =>
+      land({
+        ...statusFixture('married_separate', ['single', 'married_joint']),
+        married_at_year_end: true,
+        jurisdictions: EMPTY_TABLES,
+      }),
+    )
+    await waitFor(() => expect(card('Married filing separately').hasAttribute('inert')).toBe(false))
+  })
+
   it('stays put, with no request, when the tab asked for is the one on screen', () => {
     render(<BracketsEditor brackets={bracketsFixture()} yearStatus="single" initialStatus="single" onSaved={vi.fn()} />)
     expect(vi.mocked(fetchTaxBrackets)).not.toHaveBeenCalled()
@@ -1306,6 +1348,16 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
   const NOTE_JOINT =
     "Deductions & credits copied from Single — check them: joint figures are normally twice Single's."
   const NOTE_SEPARATE = "Deductions & credits copied from Single — separate returns use Single's figures."
+  /** Presses the Undo the latest success toast offered — the provider's job, done by hand. */
+  const pressUndo = () =>
+    (toast.success.mock.lastCall?.[1] as { action: { onAction: () => Promise<boolean> } }).action.onAction()
+  /** A payload whose figures moved: `moved` names the stored values that differ. */
+  const withFigures = (base: TaxBracketsOut, moved: Partial<Record<string, string | null>>): TaxBracketsOut => ({
+    ...base,
+    figures: base.figures.map((figure) =>
+      figure.key in moved ? { ...figure, value: moved[figure.key] ?? null } : figure,
+    ),
+  })
 
   it('heads every tab with its status’ deductions & credits, above the tables', () => {
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
@@ -1353,6 +1405,8 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     // echo is about to land in, and a table save would race it.
     expect(save('Federal').getAttribute('aria-disabled')).toBe('true')
     expect(tab('Married filing jointly').getAttribute('aria-disabled')).toBe('true')
+    // The card itself stays open to typing: its echo keeps what is typed meanwhile (review M1).
+    expect(saveFigures('Single').closest('form')?.hasAttribute('inert')).toBe(false)
 
     const echo = bracketsFixture()
     echo.figures[1] = { ...echo.figures[1], value: '5500.0000' }
@@ -1380,7 +1434,7 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     expect(box('State standard deduction').value).toBe('$5,500.00')
   })
 
-  it('asks before a tab switch would drop typed figures, and names what would go', () => {
+  it('asks before a tab switch would drop typed figures, and names what would go', async () => {
     confirmSpy.mockReturnValue(false)
     render(
       <BracketsEditor
@@ -1392,6 +1446,8 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
     fireEvent.click(tab('Married filing jointly'))
     expect(confirmSpy).toHaveBeenLastCalledWith('Discard unsaved Single deductions & credits for 2024?')
+    // Past the confirm's answer (a microtask away), or "nothing fetched" proves nothing (review M7).
+    await act(async () => {})
     expect(vi.mocked(fetchTaxBrackets)).not.toHaveBeenCalled()
     expect(box('State exemption credits').value).toBe('$150.00')
 
@@ -1498,5 +1554,213 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     fireEvent.click(tab('Single'))
     await waitFor(() => expect(tab('Single').getAttribute('aria-pressed')).toBe('true'))
     expect(screen.queryByText(NOTE_SEPARATE)).toBeNull()
+  })
+
+  it('closes the card while a tab load is out, its Save waiting with the rest (review M1)', async () => {
+    let land: (next: TaxBracketsOut) => void = () => {}
+    vi.mocked(fetchTaxBrackets).mockReturnValueOnce(
+      new Promise<TaxBracketsOut>((resolve) => {
+        land = resolve
+      }),
+    )
+    render(
+      <BracketsEditor
+        brackets={statusFixture('single', ['single', 'married_joint'])}
+        yearStatus="single"
+        onSaved={vi.fn()}
+      />,
+    )
+    const card = (status: string) => saveFigures(status).closest('form') as HTMLFormElement
+    expect(card('Single').hasAttribute('inert')).toBe(false)
+    fireEvent.click(tab('Married filing jointly'))
+    // The load's payload replaces the card, boxes and all: nothing typed now could survive it, so
+    // the card takes no typing until it lands — and its Save waits with the rest of the editor.
+    expect(card('Single').hasAttribute('inert')).toBe(true)
+    expect(card('Single').getAttribute('aria-busy')).toBe('true')
+    expect(saveFigures('Single').getAttribute('aria-disabled')).toBe('true')
+    await act(async () => land(statusFixture('married_joint', ['single', 'married_joint'])))
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-pressed')).toBe('true'))
+    await waitFor(() => expect(card('Married filing jointly').hasAttribute('inert')).toBe(false))
+  })
+
+  it('makes the figures’ Undo wait for another write, and hold the flight while it runs (review M3)', async () => {
+    const start = statusFixture('single', ['single', 'married_joint'])
+    const saved = withFigures(start, { state_exemption_credits: '150.0000' })
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({ data: saved, batchId: 'b-1' })
+    render(<BracketsEditor brackets={start} yearStatus="single" onSaved={vi.fn()} />)
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveFigures('Single'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-disabled')).not.toBe('true'))
+
+    // A table save goes out and holds the editor's single flight.
+    let answerTable: (echo: TaxBracketsOut) => void = () => {}
+    vi.mocked(putTaxBrackets).mockReturnValueOnce(
+      new Promise<TaxBracketsOut>((resolve) => {
+        answerTable = resolve
+      }),
+    )
+    fireEvent.change(rate('Federal', 1), { target: { value: '11' } })
+    fireEvent.click(save('Federal'))
+    expect(vi.mocked(putTaxBrackets)).toHaveBeenCalledTimes(1)
+    // The Undo waits: refused for now — the toast keeps it for a later press — and nothing is
+    // reverted under the table save.
+    await act(async () => {
+      expect(await pressUndo()).toBe(false)
+    })
+    expect(vi.mocked(undoBatch)).not.toHaveBeenCalled()
+    await act(async () =>
+      answerTable({
+        ...saved,
+        jurisdictions: {
+          ...saved.jurisdictions,
+          federal: [
+            { bracket_index: 1, rate: '0.1100', threshold: '0.00' },
+            { bracket_index: 2, rate: '0.3700', threshold: '100000.00' },
+          ],
+        },
+      }),
+    )
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-disabled')).not.toBe('true'))
+
+    // Pressed again with the flight free, the Undo holds it for its revert and its re-read: no tab
+    // switch and no table save can land under it.
+    let reverted: () => void = () => {}
+    vi.mocked(undoBatch).mockReturnValueOnce(
+      new Promise((resolve) => {
+        reverted = () => resolve({} as never)
+      }),
+    )
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(start)
+    let undone: Promise<boolean> = Promise.resolve(false)
+    act(() => {
+      undone = pressUndo()
+    })
+    expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('b-1')
+    expect(tab('Married filing jointly').getAttribute('aria-disabled')).toBe('true')
+    fireEvent.change(rate('Federal', 1), { target: { value: '12' } })
+    expect(save('Federal').getAttribute('aria-disabled')).toBe('true')
+    await act(async () => {
+      reverted()
+      expect(await undone).toBe(true)
+    })
+    expect(box('State exemption credits').value).toBe('')
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-disabled')).not.toBe('true'))
+    expect(save('Federal').getAttribute('aria-disabled')).not.toBe('true')
+  })
+
+  it('an Undo pressed after a tab switch restores its own status, not the tab on screen, and hands focus to the tab (review M4, M7)', async () => {
+    const start = statusFixture('single', ['single', 'married_joint'])
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({
+      data: withFigures(start, { state_exemption_credits: '150.0000' }),
+      batchId: 'b-1',
+    })
+    // Married-joint's own figures, which are what that tab must go on showing.
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(
+      withFigures(statusFixture('married_joint', ['single', 'married_joint']), { standard_deduction: '29200.0000' }),
+    )
+    const onSaved = vi.fn()
+    render(<BracketsEditor brackets={start} yearStatus="single" onSaved={onSaved} />)
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveFigures('Single'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-disabled')).not.toBe('true'))
+    fireEvent.click(tab('Married filing jointly'))
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-pressed')).toBe('true'))
+    await waitFor(() => expect(tab('Single').getAttribute('aria-disabled')).not.toBe('true'))
+    expect(box('Standard deduction').value).toBe('$29,200.00')
+
+    // The Single card that offered the Undo has gone with the switch; its toast has not.
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(start)
+    await act(async () => {
+      expect(await pressUndo()).toBe(true)
+    })
+    // Single is reverted and re-read, and the page hears of it (the figures feed its estimate)…
+    expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('b-1')
+    expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'single')
+    expect(onSaved).toHaveBeenLastCalledWith(start)
+    // …while the married-joint tab on screen keeps its own figures.
+    expect(tab('Married filing jointly').getAttribute('aria-pressed')).toBe('true')
+    expect(box('Standard deduction').value).toBe('$29,200.00')
+    // The focus the toast's Undo held lands on the tab on screen rather than on the page.
+    await waitFor(() => expect(document.activeElement).toBe(tab('Married filing jointly')))
+  })
+
+  /** The page in miniature: a payload per year, the editor keyed as TaxesPage keys it, and an answer
+   *  adopted only for the year's own status (TaxesPage's onBracketsSaved). */
+  function Page() {
+    const [year, setYear] = useState(2024)
+    const [detail, setDetail] = useState<Record<number, TaxBracketsOut>>(() => ({
+      2024: bracketsFixture(),
+      2023: { ...bracketsFixture(), year: 2023 },
+    }))
+    const brackets = detail[year]
+    return (
+      <>
+        <button type="button" onClick={() => setYear((current) => (current === 2024 ? 2023 : 2024))}>
+          Other year
+        </button>
+        <BracketsEditor
+          key={`brackets-${brackets.year}-${brackets.filing_status}`}
+          brackets={brackets}
+          onSaved={(echo) =>
+            setDetail((current) =>
+              current[echo.year]?.filing_status === echo.filing_status ? { ...current, [echo.year]: echo } : current,
+            )
+          }
+        />
+      </>
+    )
+  }
+
+  it('an Undo pressed after the editor was remounted lands in the new one (review I2)', async () => {
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({
+      data: withFigures(bracketsFixture(), { standard_deduction: '15000.0000' }),
+      batchId: 'b-1',
+    })
+    render(<Page />)
+    fireEvent.change(box('Standard deduction'), { target: { value: '15000' } })
+    fireEvent.click(saveFigures('Single'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    // Away and back: a new editor, seeded from the page's copy of the save's echo.
+    fireEvent.click(screen.getByRole('button', { name: 'Other year' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Other year' }))
+    expect(box('Standard deduction').value).toBe('$15,000.00')
+
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(bracketsFixture())
+    await act(async () => {
+      expect(await pressUndo()).toBe(true)
+    })
+    expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('b-1')
+    // The re-read reached the page, and the page's newer payload reached the card on screen.
+    expect(box('Standard deduction').value).toBe('$14,600.00')
+  })
+
+  it('an Undo whose editor went while its save was out is not held by that editor’s flight', async () => {
+    let answer: (saved: Logged<TaxBracketsOut>) => void = () => {}
+    vi.mocked(putStatusFigures).mockReturnValueOnce(
+      new Promise<Logged<TaxBracketsOut>>((resolve) => {
+        answer = resolve
+      }),
+    )
+    render(<Page />)
+    fireEvent.change(box('Standard deduction'), { target: { value: '15000' } })
+    fireEvent.click(saveFigures('Single'))
+    // Away while the save is out: the editor that held its flight is gone, holding it for good.
+    fireEvent.click(screen.getByRole('button', { name: 'Other year' }))
+    await act(async () =>
+      answer({ data: withFigures(bracketsFixture(), { standard_deduction: '15000.0000' }), batchId: 'b-1' }),
+    )
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Other year' }))
+    expect(box('Standard deduction').value).toBe('$15,000.00')
+
+    // A gone editor has no flight to refuse with: the Undo goes through, and lands in the new one.
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(bracketsFixture())
+    await act(async () => {
+      expect(await pressUndo()).toBe(true)
+    })
+    expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('b-1')
+    expect(box('Standard deduction').value).toBe('$14,600.00')
   })
 })

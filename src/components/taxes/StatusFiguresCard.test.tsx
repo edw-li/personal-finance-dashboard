@@ -70,7 +70,12 @@ function Harness({ initial, onSaved, ...rest }: Omit<CardProps, 'figures'> & { i
 }
 
 function mount(props: Partial<Omit<CardProps, 'figures'> & { initial: StatusFigure[] }> = {}) {
-  const handlers = { onSavingChange: vi.fn(), onDirtyChange: vi.fn(), onSaved: vi.fn() }
+  const handlers = {
+    // The editor's single flight, free: every claim granted (the editor's own tests refuse some).
+    onSavingChange: vi.fn<(saving: boolean) => boolean>(() => true),
+    onDirtyChange: vi.fn(),
+    onSaved: vi.fn(),
+  }
   const view = render(
     <Harness initial={figures()} year={2026} status="married_joint" busy={false} {...handlers} {...props} />,
   )
@@ -260,7 +265,7 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
   })
 
   it('says the Undo happened when only the refresh after it failed', async () => {
-    mount()
+    const { onSavingChange } = mount()
     fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
     fireEvent.click(saveButton())
     await waitFor(() => expect(toast.success).toHaveBeenCalled())
@@ -271,11 +276,49 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
         'The 2026 Married filing jointly deductions & credits were restored, but their refresh failed. Reload the year to see them.',
       )
     })
+    // A failed Undo still hands the editor's single flight back.
+    expect(onSavingChange).toHaveBeenLastCalledWith(false)
     // A refused Undo is the toast's to report (the provider shows the rejection's own sentence).
     vi.mocked(undoBatch).mockRejectedValueOnce(new ApiError('already undone', 409))
     await act(async () => {
       await expect(pressUndo()).rejects.toThrow('already undone')
     })
+  })
+
+  it('claims the editor’s single flight for an Undo, and waits while another write holds it (review M3)', async () => {
+    const { onSavingChange } = mount()
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    await waitFor(() => expect(onSavingChange).toHaveBeenLastCalledWith(false))
+
+    // Another write, or a tab load, holds the flight: the press is refused — false keeps the Undo
+    // on the toast for a later press — and nothing is reverted under that write.
+    onSavingChange.mockReturnValueOnce(false)
+    await act(async () => {
+      expect(await pressUndo()).toBe(false)
+    })
+    expect(vi.mocked(undoBatch)).not.toHaveBeenCalled()
+
+    // Pressed again with the flight free: held from before the revert until after the re-read.
+    let reverted: () => void = () => {}
+    vi.mocked(undoBatch).mockReturnValueOnce(
+      new Promise((resolve) => {
+        reverted = () => resolve({} as never)
+      }),
+    )
+    let undone: Promise<unknown> = Promise.resolve()
+    act(() => {
+      undone = pressUndo()
+    })
+    expect(onSavingChange).toHaveBeenLastCalledWith(true)
+    expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('batch-1')
+    await act(async () => {
+      reverted()
+      expect(await undone).toBe(true)
+    })
+    expect(vi.mocked(fetchTaxBrackets)).toHaveBeenCalledWith(2026, 'married_joint')
+    expect(onSavingChange).toHaveBeenLastCalledWith(false)
   })
 
   it('offers no Undo when the save recorded no change', async () => {
@@ -370,6 +413,20 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
   })
 
+  it('takes no input while a tab load is out, but keeps taking it while a write is (review M1)', () => {
+    const form = () => saveButton().closest('form') as HTMLFormElement
+    // The load's payload replaces the card, boxes and all: anything typed now would vanish.
+    const loading = mount({ busy: true, loading: true })
+    expect(form().hasAttribute('inert')).toBe(true)
+    expect(form().getAttribute('aria-busy')).toBe('true')
+    expect(saveButton().getAttribute('aria-disabled')).toBe('true')
+    loading.unmount()
+    // A write in flight — this card's own save among them — leaves the boxes open: the echo keeps
+    // what was typed meanwhile.
+    mount({ busy: true })
+    expect(form().hasAttribute('inert')).toBe(false)
+    expect(form().hasAttribute('aria-busy')).toBe(false)
+  })
 })
 
 describe('StatusFiguresCard — what a clone did to the figures (2026-12-07 spec §10.3)', () => {

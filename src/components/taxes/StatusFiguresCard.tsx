@@ -91,7 +91,8 @@ function cloneNote(flag: BracketCloneReviewFlags['figures'], status: FilingStatu
  * their own. A save is change-logged, so its toast offers Undo the way the page's other logged
  * saves do. An empty box offers last year's figure for the same status, applied only when its
  * chip is pressed. The editor owns the payload these come from and the cross-card single flight
- * (`busy` in, `onSavingChange` out); this card owns its boxes, their diff and their checks.
+ * (`busy` and `loading` in, `onSavingChange` both ways); this card owns its boxes, their diff and
+ * their checks.
  */
 export default function StatusFiguresCard({
   year,
@@ -99,9 +100,11 @@ export default function StatusFiguresCard({
   figures,
   cloneFlag = null,
   busy,
+  loading = false,
   onSavingChange,
   onDirtyChange,
   onSaved,
+  fallbackFocus,
 }: {
   year: number
   status: FilingStatus
@@ -111,12 +114,24 @@ export default function StatusFiguresCard({
   cloneFlag?: BracketCloneReviewFlags['figures']
   /** Another write, or a tab load, holds the editor's single flight: Save goes quiet. */
   busy: boolean
-  /** This card's PUT starts (true) and settles (false) — the editor's single flight. */
-  onSavingChange: (saving: boolean) => void
+  /**
+   * A tab load is out (review M1): its payload replaces this card, boxes and all, so the card takes
+   * no input until it lands. Not `busy` — typing goes on while a write is out, this card's own save
+   * included, because an echo keeps what was typed meanwhile.
+   */
+  loading?: boolean
+  /**
+   * The editor's single flight, for this card's writes: `true` claims it for a save or an Undo and
+   * answers whether it could (false while another write or a tab load holds it), `false` hands it
+   * back. A save only asks when `busy` said it may; the toast's Undo asks whenever it is pressed.
+   */
+  onSavingChange: (saving: boolean) => boolean
   /** Typed figures not saved yet: the editor folds them into the page's discard gate. */
   onDirtyChange: (dirty: boolean) => void
   /** A save's echo, or the payload re-read after its Undo. */
   onSaved: (echo: TaxBracketsOut) => void
+  /** Where focus goes when an Undo lands after this card has gone (a tab switch): the editor's pick. */
+  fallbackFocus?: () => HTMLElement | null
 }) {
   const toast = useToast()
   const [values, setValues] = useState(() => textsOf(figures))
@@ -153,10 +168,16 @@ export default function StatusFiguresCard({
   }
 
   // The page's logged-save Undo (TaxesPage's undoAppliedInputs): revert the batch, re-read this
-  // status so the boxes show what is stored again, and say so. A refresh that fails AFTER the
-  // revert says the revert happened; a refused revert rejects with its own sentence, which the
-  // toast provider shows. Focus comes back to this card's Save when the toast was holding it.
+  // status so the boxes show what is stored again, and say so. It is a write like a save, so it
+  // claims the editor's single flight first (review M3): a revert landing under a table save, a
+  // clone or a tab load would race them, so while one holds the flight the press is refused — false
+  // keeps the Undo on the toast for a later press. The editor answers from its own state, because
+  // the toast outlives a card a tab switch took away. A refresh that fails AFTER the revert says
+  // the revert happened; a refused revert rejects with its own sentence, which the toast provider
+  // shows. Focus comes back to this card's Save when the toast was holding it — or, with the card
+  // gone, to the editor's pick (review M4).
   const undo = async (batchId: string): Promise<boolean> => {
+    if (!onSavingChange(true)) return false
     const anchor = document.activeElement
     let undone = false
     try {
@@ -173,9 +194,11 @@ export default function StatusFiguresCard({
       }
       throw err
     } finally {
+      onSavingChange(false)
       requestAnimationFrame(() => {
         if (document.activeElement !== anchor && document.activeElement !== document.body) return
-        saveRef.current?.focus({ preventScroll: true })
+        const target = saveRef.current ?? fallbackFocus?.() ?? null
+        target?.focus({ preventScroll: true })
       })
     }
   }
@@ -204,6 +227,7 @@ export default function StatusFiguresCard({
       body[figure.key] = textOf(figure) === '' ? null : toWire('money', textOf(figure))
     }
     void saveState.run(() => {
+      // Granted: `busy` — the editor's own state, rendered — already let the press through.
       onSavingChange(true)
       return putStatusFigures(year, { filing_status: status, figures: body })
         .then(({ data, batchId }) => {
@@ -238,6 +262,10 @@ export default function StatusFiguresCard({
     <form
       className="tax-section"
       data-entry-scope=""
+      // A tab load replaces this card: nothing typed now could survive it (review M1). The house's
+      // loading card (MonthlyUpdatePage's review step): marked busy, and inert until it lands.
+      aria-busy={loading || undefined}
+      inert={loading || undefined}
       onChangeCapture={clearProblem}
       onSubmit={(event) => {
         event.preventDefault()
