@@ -13,6 +13,7 @@ from app.models import (
     PositionTransaction,
     Security,
     TaxInput,
+    TaxStatusFigure,
 )
 from tests.workbook_builder import build_workbook, default_focal_rows, default_taxes_rows
 
@@ -26,13 +27,16 @@ async def test_dry_run_reports_without_writing(db):
     assert report.dry_run is True and report.applied is False
     assert not report.has_errors
     assert report.sheets["net_worth"].entities["accounts"].creates == 3
-    # 34 ENTERED keys x 2 years: the nine computed totals are parsed and skipped
-    # (2026-09-11 taxes spec §1.5).
-    assert report.sheets["taxes"].entities["tax_inputs"].creates == 68
+    # 31 ENTERED keys x 2 years: the nine computed totals are parsed and skipped
+    # (2026-09-11 taxes spec §1.5), and the three per-status figures are the years' Single
+    # figures (2026-12-07 filing-status spec §13).
+    assert report.sheets["taxes"].entities["tax_inputs"].creates == 62
+    assert report.sheets["taxes"].entities["tax_status_figures"].creates == 6
     assert report.sheets["portfolio"].entities["portfolio_value_history"].creates == 3
     assert await _count(db, Account) == 0
     assert await _count(db, Security) == 0
     assert await _count(db, TaxInput) == 0
+    assert await _count(db, TaxStatusFigure) == 0
 
 
 async def test_dry_run_reports_deletes_without_deleting(db):
@@ -85,7 +89,8 @@ async def test_dry_run_after_apply_reports_no_tax_drift(db):
 
     diff = await run_import(build_workbook(), db, dry_run=True)
     taxes = diff.sheets["taxes"].entities
-    assert taxes["tax_inputs"] == EntityCounts(creates=0, updates=0, skips=68, deletes=0)
+    assert taxes["tax_inputs"] == EntityCounts(creates=0, updates=0, skips=62, deletes=0)
+    assert taxes["tax_status_figures"] == EntityCounts(creates=0, updates=0, skips=6, deletes=0)
     assert taxes["tax_brackets"] == EntityCounts(creates=0, updates=0, skips=14, deletes=0)
     assert taxes["tax_years"] == EntityCounts(creates=0, updates=0, skips=2, deletes=0)
     # The one sample is not drift, it is a standing statement about the sheet's grey cells:
