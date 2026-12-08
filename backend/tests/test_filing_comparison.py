@@ -921,3 +921,84 @@ def test_a_positive_state_line_leaves_mfj_and_an_unmarried_single_as_the_engine_
         for line in fc.LINE_NAMES:
             assert getattr(column.lines, line) == fc.cents(getattr(engine, line).tax), line
         assert (column.notes, column.warnings) == ([], list(engine.warnings))
+
+
+# --------------------------------------------------------------------------------------
+# The MFS SALT phase-down deciding the recommendation (spec §7.3)
+# --------------------------------------------------------------------------------------
+
+
+def test_the_mfs_salt_phase_down_decides_the_recommendation():
+    """Two 300000 earners with 40000 of household SALT and 30000 of gifts, at flat rates,
+    through the router's assembly. Me's separate MAGI of 300000 is 47500 past 2026's halved
+    252500 threshold, so the FULL 40400 cap sheds 30% of that and the return keeps half of
+    the rest: ½ x (40400 - 14250) = 13075 of SALT. That decides it for MFS. Under the old
+    order — half the cap phased down first, to 5950 — MFS came to 278617.50 and MFJ won.
+
+    Payroll per earner, in every column: 1.45% x 300000 = 4350 Medicare, 6.2% = 18600 Social
+    Security, 1% = 3000 disability. State per Single-sized return: 5% x (300000 - 5000) - 100
+    = 14650; every state line is positive, so the floor has nothing to do.
+    """
+    flat = {
+        "federal": table(("0.35", "0")),
+        "state": table(("0.05", "0")),
+        "medicare": table(("0.0145", "0")),
+        "capital_gains": table(("0.15", "0")),
+        "social_security": table(("0.062", "0")),
+        "disability": table(("0.01", "0")),
+    }
+    apart = {
+        "standard_deduction": D("16100"),
+        "state_standard_deduction": D("5000"),
+        "state_exemption_credits": D("100"),
+    }
+    joint = {key: 2 * value for key, value in apart.items()}
+    figures = {SINGLE: apart, MARRIED_JOINT: joint, MARRIED_SEPARATE: apart}
+    rows = [
+        *salary_rows(1, "300000", checks="24"),
+        *salary_rows(2, "300000", checks="24"),
+        stored("itemized_salt", "40000"),
+        stored("itemized_donations", "30000"),
+    ]
+    tables = {status: (flat, {}) for status in figures}
+    comparison = fc.compare(
+        YEAR, assembled(rows=rows, tables=tables, figures=figures), married=True
+    )
+    columns = by_status(comparison)
+
+    # MFS, both itemizing: Me 35% x (300000 - 43075) = 89923.75 federal, Partner 35% x
+    # 300000 = 105000 — 194923.75 against both-standard's 2 x 35% x 283900 = 198730.
+    separate = columns[MARRIED_SEPARATE]
+    assert comparison.recommended == MARRIED_SEPARATE
+    assert (separate.total_tax, separate.difference) == (D("276123.75"), D("0.00"))
+    assert separate.deduction_rule == fc.RULE_BOTH_ITEMIZED
+    assert [
+        (r.name, r.deduction_method, r.deduction_amount, r.total_tax) for r in separate.returns
+    ] == [
+        # 89923.75 + 14650 + 4350 + 18600 + 3000.
+        ("Me", "itemized", D("43075.00"), D("130523.75")),
+        # 105000 + 14650 + 4350 + 18600 + 3000.
+        ("Partner", "itemized", D("0.00"), D("145600.00")),
+    ]
+    # MFJ: MAGI 600000 is 95000 past 505000, so SALT keeps 40400 - 28500 = 11900; 41900
+    # itemized beats 32200. 35% x 558100 = 195335; 5% x 590000 - 200 = 29300; 8700 Medicare;
+    # 37200 Social Security; 6000 disability.
+    [joint_return] = columns[MARRIED_JOINT].returns
+    assert (joint_return.deduction_method, joint_return.deduction_amount) == (
+        "itemized",
+        D("41900.00"),
+    )
+    assert (columns[MARRIED_JOINT].total_tax, columns[MARRIED_JOINT].difference) == (
+        D("276535.00"),
+        D("411.25"),
+    )
+    # Two Single returns: Me's 300000 is under Single's 505000, so all 40000 of SALT counts,
+    # 70000 itemized: 35% x 230000 = 80500 -> 121100; Partner 35% x 283900 = 99365 -> 139965.
+    # Cheaper than either legal option, and never recommended: a negative difference.
+    single = columns[SINGLE]
+    assert [(r.deduction_method, r.deduction_amount) for r in single.returns] == [
+        ("itemized", D("70000.00")),
+        ("standard", D("16100.00")),
+    ]
+    assert (single.total_tax, single.difference) == (D("261065.00"), D("-15058.75"))
+    assert all(column.notes == [] for column in columns.values())
