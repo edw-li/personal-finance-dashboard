@@ -284,6 +284,12 @@ export default function TaxesPage() {
   // Declared here, above enterYear, because enterYear drops the ask and runs during render.
   const [ask, setAsk] = useState<FilingStatus | null>(null)
   const [askSeq, setAskSeq] = useState(0)
+  // An ask refused over unsaved tables: the tab it asked for, so the Tax tables view can say why
+  // the editor stayed where it was (the line above the editor). It lives and dies like an ask —
+  // a year switch, a failed load and the tables moving drop it — and it also goes once the
+  // tables are clean (saved or discarded: it has said its piece, and must not come back with the
+  // next keystroke), once its tab is on screen, and when a later ask is answered.
+  const [refusedAsk, setRefusedAsk] = useState<FilingStatus | null>(null)
 
   // Everything entering a year does EXCEPT the URL write. Two callers: `loadYear` below
   // (which writes ?year= too) and the in-page navigate above, which arrives with the URL
@@ -306,6 +312,7 @@ export default function TaxesPage() {
     // alone: the count stays, so the editor is not remounted over the year being left, and the
     // next payload's own key opens it on that year's own tab.
     setAsk(null)
+    setRefusedAsk(null)
     // Already-seen year: paint its detail instantly and revalidate underneath.
     const status = years.find((y) => y.year === year)?.filing_status ?? 'single'
     const peeked = getSnapshot<YearDetail>(detailKey(year, status))
@@ -391,18 +398,24 @@ export default function TaxesPage() {
   const shownTabRef = useRef<FilingStatus | null>(null)
   const onTabShown = useCallback((status: FilingStatus | null) => {
     shownTabRef.current = status
+    // A refused ask's tab, opened some other way (pressed after a discard): nothing left to open.
+    if (status !== null) setRefusedAsk((current) => (current === status ? null : current))
   }, [])
   // `?status=` (2026-12-07 filing-status spec §12.1, §13): the Filing status view's doors, the
   // Summary's deduction door and the Inputs view's pointer open Tax tables on one status' tab.
   // The param is consumed on arrival (replace: Back and reload never replay it; an unknown value
   // is stripped) and honoured only on the Tax tables view, for a tab the editor is not already
-  // showing, over an editor with nothing unsaved. Honouring it REMOUNTS the editor onto the asked
+  // showing, over an editor with nothing unsaved — refused over unsaved work, it leaves a line
+  // above the editor saying why (`refusedAsk`). Honouring it REMOUNTS the editor onto the asked
   // tab — `initialStatus` is read once, at mount — and a remount drops what the editor holds:
   // typed deductions & credits, a clone's review notes. Each honoured ask bumps `askSeq`, which
   // rides the editor's key, so asking again for a tab the editor has left still remounts.
   const arriveOnStatus = useCallback(
     (status: FilingStatus) => {
       if (views.section !== 'tables') return
+      // Each ask the Tax tables view hears replaces the last refusal's line: refused over
+      // unsaved work, it names the tab it asked for; answered, it clears.
+      setRefusedAsk(bracketsDirty && status !== shownTabRef.current ? status : null)
       // Already on screen: there is nothing to open, and a remount would only lose things.
       if (status === shownTabRef.current) return
       if (bracketsDirty) return
@@ -421,7 +434,11 @@ export default function TaxesPage() {
   if (tablesKey !== askTables) {
     setAskTables(tablesKey)
     if (askTables !== null && ask !== null) setAsk(null)
+    if (askTables !== null && refusedAsk !== null) setRefusedAsk(null)
   }
+  // A refusal's line asks for a save or a discard: once the tables are clean it has been
+  // answered, and goes for good. Adjusted during render, like the guard above.
+  if (refusedAsk !== null && !bracketsDirty) setRefusedAsk(null)
   // The Will I owe? card answers for the SERVER's year only (its endpoint refuses any other —
   // 2026-09-23 spec §W11), so the card's mount and the status dialog's "withholding joins /
   // leaves the card" line read one value, and on New Year's Eve evening in Pacific time it is the
@@ -595,6 +612,7 @@ export default function TaxesPage() {
         // …and an ask still waiting for this payload (a cold arrival's): the load never brought
         // the tables it was made for, so whatever opens next opens on its own tab.
         setAsk(null)
+        setRefusedAsk(null)
         setYearError(describeError(err, `tax year ${year}`))
       })
       .finally(() => {
@@ -1362,6 +1380,13 @@ export default function TaxesPage() {
                 />
               </LocalSectionPanel>
               <LocalSectionPanel state={views} section="tables">
+                {/* A door refused over unsaved work (spec §12.1) says why the editor stayed on
+                    the tab holding it, rather than leave the user to type into the wrong one. */}
+                {refusedAsk !== null && bracketsDirty && (
+                  <p className="drill-hint" role="status">
+                    {`Tax tables has unsaved changes — save or discard them, then open the ${FILING_STATUS_LABELS[refusedAsk]} tab.`}
+                  </p>
+                )}
                 <BracketsEditor
                   // An honoured `?status=` ask (above) remounts the editor onto the asked tab:
                   // `initialStatus` is read once, at mount, so the count of asks rides the key. A

@@ -3310,6 +3310,117 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     expect((screen.getByLabelText('Standard deduction') as HTMLInputElement).value).toMatch(/30,?000/)
   })
 
+  // A door refused over unsaved tables says why, in one muted line above the editor.
+  const refusedLine = (label: string) =>
+    `Tax tables has unsaved changes — save or discard them, then open the ${label} tab.`
+  const rateOne = () => screen.getByLabelText('Federal bracket 1 rate (%)') as HTMLInputElement
+  // Types over the year's own tab, then follows the comparison's door to the separate tables.
+  async function refuseSeparateDoor() {
+    fireEvent.change(rateOne(), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Tax tables' }).getAttribute('aria-selected')).toBe('true')
+  }
+  const emptyTables = { federal: [], state: [], medicare: [], social_security: [], disability: [], capital_gains: [] }
+
+  it('says why a door refused over unsaved tables left the editor where it was, until they are saved', async () => {
+    marriedYear()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+
+    await refuseSeparateDoor()
+    const line = screen.getByText(refusedLine('Married filing separately'))
+    expect(line.getAttribute('role')).toBe('status')
+    expect(line.className).toBe('drill-hint')
+    // Above the editor, which stayed on the tab holding the typed rate.
+    const editor = screen.getByRole('group', { name: 'Tables for status' })
+    expect(line.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(rateOne().value).toMatch(/^12/)
+
+    // Saved: the line has said its piece, and the next keystroke does not bring it back.
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(screen.queryByText(refusedLine('Married filing separately'))).toBeNull())
+    fireEvent.change(rateOne(), { target: { value: '13' } })
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+  })
+
+  it('drops the line when a later door asks for the tab on screen, the typing kept', async () => {
+    marriedYear()
+    withDeductionsPointer()
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await refuseSeparateDoor()
+    expect(screen.getByText(refusedLine('Married filing separately'))).toBeTruthy()
+
+    // The Inputs pointer asks for the year's own tab — the one on screen, so the page answers it.
+    await followPointer()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(rateOne().value).toMatch(/^12/)
+  })
+
+  it('drops the line once its tab is on screen, though a restored draft keeps the tables unsaved', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) =>
+      status === 'married_separate'
+        ? { ...marriedBrackets(year, status), statuses_with_rows: ['single', 'married_joint'], jurisdictions: emptyTables }
+        : marriedBrackets(year, status),
+    )
+    sessionStorage.setItem(
+      'finance-tax-brackets-draft:2024:married_separate',
+      JSON.stringify({ loaded: emptyTables, edited: { ...emptyTables, federal: [{ rate: '12', threshold: '0.00' }] } }),
+    )
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await refuseSeparateDoor()
+    expect(screen.getByText(refusedLine('Married filing separately'))).toBeTruthy()
+
+    // Pressed by hand: the typed rate is discarded (the confirm says yes) and the asked tab opens
+    // on the draft it was left with — unsaved still, but there is no tab left to open.
+    fireEvent.click(statusTab('Married filing separately'))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+    expect(screen.getByText(/^Restored unsaved tax tables for 2024/)).toBeTruthy()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+  })
+
+  it('drops the line on a year switch, before the next year lands', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, filing_status: 'married_joint' },
+      { ...year2024, filing_status: 'married_joint' },
+    ])
+    const brackets2023 = deferred<TaxBracketsOut>()
+    vi.mocked(fetchTaxBrackets).mockImplementation(async (year, status) =>
+      year === 2023 ? brackets2023.promise : marriedBrackets(year, status),
+    )
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await refuseSeparateDoor()
+    expect(screen.getByText(refusedLine('Married filing separately'))).toBeTruthy()
+
+    // The confirm says yes; 2024's editor stays up, dimmed, until 2023's tables land.
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    await waitFor(() => expect(fetchTaxBrackets).toHaveBeenCalledWith(2023, 'married_joint'))
+    expect(screen.getByRole('heading', { name: /^Bracket tables — 2024/ })).toBeTruthy()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+
+    await act(async () => brackets2023.resolve(marriedBrackets(2023, 'married_joint')))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    expect(screen.queryByText(/^Tax tables has unsaved changes/)).toBeNull()
+  })
+
   it('notes a cheaper status on the Summary, and its door opens the comparison', async () => {
     vi.mocked(fetchTaxYears).mockResolvedValue([{ ...year2024, filing_status: 'married_joint' }])
     vi.mocked(fetchTaxInputs).mockImplementation(async (year: number) => marriedInputsFor(year))
