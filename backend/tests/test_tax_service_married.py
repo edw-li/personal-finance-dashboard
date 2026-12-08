@@ -427,9 +427,10 @@ def test_salt_phase_down_boundaries():
     assert salt_year(2025, SINGLE, D("600000")) == D("10000")
     # Far past it: the floor holds rather than going negative.
     assert salt_year(2025, SINGLE, D("900000")) == D("10000")
-    # MFS halves the threshold, the cap AND the floor: 20000 - 30% x 50000 = 5000.
+    # MFS halves the threshold, phases the FULL cap down over it and floors it at 10000,
+    # then halves the result (§164(b)(6)(B), (7)(B)): ½ x (40000 - 30% x 50000) = 12500.
     assert salt_year(2025, MARRIED_SEPARATE, D("250000")) == D("20000")
-    assert salt_year(2025, MARRIED_SEPARATE, D("300000")) == D("5000")
+    assert salt_year(2025, MARRIED_SEPARATE, D("300000")) == D("12500")
     assert salt_year(2025, MARRIED_SEPARATE, D("400000")) == D("5000")
     # Pre-2025 the cap is already the floor, so no phase-down applies at any MAGI.
     assert salt_year(2024, SINGLE, D("900000")) == D("10000")

@@ -51,7 +51,7 @@ from app.models import (
 from app.security import hash_password
 from app.services import clock
 from app.services.portfolio_calc import fold_transactions
-from app.tax_keys import DERIVED_KEYS
+from app.tax_keys import DERIVED_KEYS, STATUS_FIGURE_KEYS
 from tests.portfolio_factories import acct
 from tests.workbook_builder import (
     build_workbook,
@@ -917,9 +917,11 @@ async def test_apply_taxes_years_inputs_brackets(db):
     await apply_taxes(db, parse_taxes(sheets()["Taxes"]), report)
     await db.commit()
     assert report.entities["tax_years"].creates == 2
-    # 34 ENTERED keys x 2 years: the parser still reads the sheet's nine grey cells, and
-    # the importer writes none of them (2026-09-11 taxes spec §1.5).
-    assert report.entities["tax_inputs"].creates == 68
+    # 31 ENTERED keys x 2 years: the parser still reads the sheet's nine grey cells, and
+    # the importer writes none of them (2026-09-11 taxes spec §1.5); the standard deduction
+    # and the two state figures are the years' Single figures since 2026-12-07.
+    assert report.entities["tax_inputs"].creates == 62
+    assert report.entities["tax_status_figures"].creates == 6  # 3 x 2 years
     assert report.entities["tax_brackets"].creates == 14  # 7 x 2 years
     years = (await db.execute(select(TaxYear.year))).scalars().all()
     assert sorted(years) == [2023, 2024]
@@ -942,7 +944,8 @@ async def test_apply_taxes_years_inputs_brackets(db):
     await apply_taxes(db, parse_taxes(sheets()["Taxes"]), report2)
     await db.commit()
     assert report2.entities["tax_inputs"].creates == 0
-    assert report2.entities["tax_inputs"].skips == 68
+    assert report2.entities["tax_inputs"].skips == 62
+    assert report2.entities["tax_status_figures"].skips == 6
     assert report2.entities["tax_brackets"].skips == 14
 
 
@@ -1089,7 +1092,7 @@ async def test_apply_taxes_keeps_inputs_for_keys_the_sheet_does_not_carry(db):
     report = SheetReport()
     await apply_taxes(db, parse_taxes(sheets()["Taxes"]), report)
     await db.commit()
-    assert report.entities["tax_inputs"].creates == 68  # 34 entered keys x 2 years
+    assert report.entities["tax_inputs"].creates == 62  # 31 entered keys x 2 years
 
     hand_edited = (
         await db.execute(
@@ -1111,7 +1114,7 @@ async def test_apply_taxes_keeps_inputs_for_keys_the_sheet_does_not_carry(db):
 
     assert report2.entities["tax_inputs"].deletes == 0
     assert report2.entities["tax_inputs"].updates == 1  # annual_salary 2023 only
-    assert report2.entities["tax_inputs"].skips == 65  # 33 entered sheet keys x 2 years, minus 1
+    assert report2.entities["tax_inputs"].skips == 59  # 30 entered sheet keys x 2 years, minus 1
     survivors = {
         row.year: row.value
         for row in (
@@ -1261,7 +1264,7 @@ async def test_apply_taxes_never_touches_partner_rows_or_married_brackets(db):
     )
     assert len(joint) == 1
     # ...and the sheet-covered single data still synced exactly as before.
-    assert report2.entities["tax_inputs"].skips == 68
+    assert report2.entities["tax_inputs"].skips == 62
     assert report2.entities["tax_brackets"].skips == 14
 
 
@@ -1301,6 +1304,108 @@ async def test_apply_taxes_still_syncs_the_primary_persons_rows(db):
         ).scalars()
     }
     assert remaining == {2024: (await db.execute(select(Person.id))).scalar_one()}
+
+
+async def test_apply_taxes_routes_the_figures_to_single(db):
+    """The parser still emits the standard deduction and the two state figures under their
+    input keys (2026-12-07 filing-status spec §13). They land as the imported years' SINGLE
+    figures, never as inputs, and are routed before the known-keys check that would reject
+    them once they are no longer input definitions. A marriage date that makes both years
+    married changes nothing: the workbook is a single filer's sheet, so its years are
+    created Single."""
+    from app.importer.apply import apply_taxes
+    from app.importer.parsers import parse_taxes
+    from app.models import AppSetting, TaxInput, TaxStatusFigure, TaxYear
+    from app.services.people import MARRIAGE_DATE_KEY
+
+    db.add(AppSetting(key=MARRIAGE_DATE_KEY, value={"value": "2020-06-14"}))  # invented
+    await db.commit()
+    parsed = parse_taxes(sheets()["Taxes"])
+    report = SheetReport()
+    await apply_taxes(db, parsed, report)
+    await db.commit()
+
+    statuses = dict((await db.execute(select(TaxYear.year, TaxYear.filing_status))).all())
+    assert statuses == {2023: "single", 2024: "single"}
+    figures = {
+        (row.year, row.filing_status, row.key): row.value
+        for row in (await db.execute(select(TaxStatusFigure))).scalars()
+    }
+    assert figures == {
+        (item.year, "single", item.key): item.value
+        for item in parsed.inputs
+        if item.key in STATUS_FIGURE_KEYS
+    }
+    assert len(figures) == 6
+    # The workbook builder's statutory California credit for 2024.
+    assert figures[(2024, "single", "state_exemption_credits")] == Decimal("149")
+    assert report.entities["tax_status_figures"].creates == 6
+    stored_keys = set((await db.execute(select(TaxInput.key))).scalars())
+    assert stored_keys
+    assert not stored_keys & set(STATUS_FIGURE_KEYS)
+
+
+async def test_apply_taxes_syncs_the_single_figures_sheet_wins(db):
+    """The inputs' sheet-wins posture, for the Single figures of the imported years: a
+    changed figure is rewritten, a cell that left the sheet deletes that year's figure, and
+    other statuses' figures and other years' are left alone (spec §13)."""
+    from app.importer.apply import apply_taxes
+    from app.importer.parsers import parse_taxes
+    from app.models import TaxStatusFigure, TaxYear
+    from tests.workbook_builder import default_taxes_rows
+
+    await apply_taxes(db, parse_taxes(sheets()["Taxes"]), SheetReport())
+    await db.commit()
+    edited = (
+        await db.execute(
+            select(TaxStatusFigure).where(
+                TaxStatusFigure.year == 2023, TaxStatusFigure.key == "standard_deduction"
+            )
+        )
+    ).scalar_one()
+    edited.value = Decimal("1")
+    db.add(
+        TaxStatusFigure(
+            year=2023, filing_status="married_joint", key="standard_deduction", value=Decimal("2")
+        )
+    )
+    db.add(TaxYear(year=2030))
+    await db.flush()
+    db.add(
+        TaxStatusFigure(
+            year=2030, filing_status="single", key="standard_deduction", value=Decimal("3")
+        )
+    )
+    await db.commit()
+
+    rows = default_taxes_rows()
+    for row in rows:
+        if row[1] == "Exemption Credits":
+            row[2] = None  # 2023's cell leaves the sheet; 2024 still carries the key
+    parsed = parse_taxes(sheets(taxes=rows)["Taxes"])
+    report = SheetReport()
+    await apply_taxes(db, parsed, report)
+    await db.commit()
+
+    counts = report.entities["tax_status_figures"]
+    assert (counts.creates, counts.updates, counts.skips, counts.deletes) == (0, 1, 4, 1)
+    assert (
+        "tax_status_figures[2023/state_exemption_credits]: deleted (cell left sheet)"
+        in report.samples
+    )
+    remaining = {
+        (row.year, row.filing_status, row.key): row.value
+        for row in (await db.execute(select(TaxStatusFigure))).scalars()
+    }
+    sheet_value = next(
+        item.value
+        for item in parsed.inputs
+        if (item.year, item.key) == (2023, "standard_deduction")
+    )
+    assert remaining[(2023, "single", "standard_deduction")] == sheet_value
+    assert (2023, "single", "state_exemption_credits") not in remaining
+    assert remaining[(2023, "married_joint", "standard_deduction")] == Decimal("2")
+    assert remaining[(2030, "single", "standard_deduction")] == Decimal("3")
 
 
 async def test_apply_espp_lots_and_periods(db):

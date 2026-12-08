@@ -42,6 +42,7 @@ from app.tax_keys import (
     DERIVED_KEYS,
     INPUT_UNITS,
     PER_PERSON_DERIVED_KEYS,
+    STATUS_FIGURE_KEYS,
     TAX_INPUT_DEFINITIONS,
     TAX_INPUT_UNITS,
     unit_for,
@@ -1049,8 +1050,10 @@ def test_materialize_household_itemized_reads_magi_from_the_rebuilt_totals():
 
 
 def test_materialize_salt_cap_2024_vs_2025():
-    """The SALT cap is 10000 through 2024 and 40000 from 2025 (the sheet hardcodes it per
-    column). Same items, different year, different answer."""
+    """The SALT cap is 10000 through 2024 and 40000 in 2025 (the sheet hardcodes it per
+    column). Same items, different year, different answer. The later steps — 101% a year
+    through 2029, the MAGI phase-down, 10000 again from 2030, and the separate return's
+    half — are pinned in test_tax_service_filing.py."""
     items = {
         "itemized_salt": Decimal("17488.59"),
         "itemized_donations": Decimal("0"),
@@ -1253,9 +1256,17 @@ def test_deduction_warning_reads_components():
 
 
 def test_engine_keys_are_defined_tax_keys():
+    """Every key the engine reads is an input definition, in definition order, except the
+    three per-status figures (2026-12-07 filing-status spec §6): the engine still reads them
+    from its flat dict under the same keys, but they are stored per status and the feed
+    merges them in, so they are not input definitions."""
     defined = [key for key, *_ in TAX_INPUT_DEFINITIONS]
-    assert set(ENGINE_INPUT_KEYS) <= set(defined)
-    assert list(ENGINE_INPUT_KEYS) == [key for key in defined if key in set(ENGINE_INPUT_KEYS)]
+    figures = set(STATUS_FIGURE_KEYS)
+    assert figures <= set(ENGINE_INPUT_KEYS)
+    assert not figures & set(defined)
+    read = [key for key in ENGINE_INPUT_KEYS if key not in figures]
+    assert set(read) <= set(defined)
+    assert read == [key for key in defined if key in set(read)]
 
 
 def test_suggestion_keys_are_defined_tax_keys():

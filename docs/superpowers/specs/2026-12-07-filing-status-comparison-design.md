@@ -37,9 +37,13 @@ Approved on 2026-12-07:
 5. **The server computes everything.** The browser shows the server's numbers and composes sentences
    from them; it owns no tax rule.
 6. **An exact tie recommends MFJ.**
-7. **The year's own Summary numbers do not change.** A year filed MFS still shows only the primary's
-   return there; the Filing status view is where both separate returns appear. The Summary view gains
-   only a note and a link (§13).
+7. **The year's own Summary numbers do not change**, with one carve-out: §7.3's SALT fixes legitimately
+   move a Summary whose SALT cap binds. From 2026 on, the yearly steps move it where the SALT exceeds
+   either the old cap (40,000) or the new one, or where the MAGI passes EITHER the old 500,000 threshold
+   or the new one, each figure halved on an MFS return. On a year stored MFS, from 2025 on, the
+   statute's order also moves it where the MAGI passes the halved threshold. A year filed MFS still
+   shows only the primary's return there; the Filing status view is where both separate returns appear.
+   The Summary view gains only a note and a link (§13).
 8. **Legal statuses only, when the marriage date is known:** the status menu and the year PATCH refuse a
    status the household could not use that year. A new year for a married household starts as MFJ.
 9. **SALT cap indexing** is fixed as part of this work (the MFS column depends on it).
@@ -190,7 +194,10 @@ every earlier migration.
      figures (then the published ones replace the computed ones);
    - 2030 on: 10,000 cap, no phase-down.
 
-   The 30% phase-down rate and the 10,000 floor stay. MFS halves the cap, threshold and floor, as today.
+   The 30% phase-down rate and the 10,000 floor stay. MFS follows the statute's order (IRC
+   §164(b)(6)(B) and (7)(B), as the IRS 2025 Schedule A SALT worksheet applies them): the threshold is
+   halved, the **full** cap is phased down over it and floored at 10,000, and only the result is halved.
+   The engine used to halve the cap and the floor first, which shed the cap twice as fast as the law.
 4. Nothing else in the engine changes. The NIIT thresholds per status and the halved MFS capital-loss
    limit already exist.
 
@@ -299,7 +306,8 @@ Married at year-end: `[MFJ (option), MFS (option), Single (reference)]`. Otherwi
   over each return's combined wages, as the engine already does.
 
 **MFJ.** One joint return covering the whole roster, assembled exactly as the Summary feed assembles an
-MFJ year. When the year is MFJ, this column equals the Summary to the cent.
+MFJ year. When the year is MFJ, this column equals the Summary to the cent, except when the Summary's
+state line is negative (the floor below).
 
 **Separate returns.** These are MFS, and the Single reference on a married year.
 
@@ -310,6 +318,9 @@ MFJ year. When the year is MFJ, this column equals the Summary to the cent.
   column. A return with its own per-worker table gets a bundle carrying that table.
 - With more than two people on the roster, each non-primary person gets their own return. The MFJ
   column already assumes the roster is the couple.
+- Every return but the primary's runs with the household's stored keys at zero beneath its own rows and
+  figures: those lines ride on the primary's return by design, so the engine's "missing inputs" warning
+  names only that person's own gaps. No figure changes, since the engine already reads an absent key as 0.
 
 **MFS rules.**
 
@@ -325,7 +336,20 @@ MFJ year. When the year is MFJ, this column equals the Summary to the cent.
 so no clamp.
 
 **Unmarried year.** The one Single scenario is the primary's return, the same return the Summary
-computes for a Single year.
+computes for a Single year. It equals the Summary to the cent, except when the Summary's state line is
+negative (the floor below).
+
+**The state line's floor, in every column.** The comparison floors each return's state line at zero in
+every column: the state exemption credits are nonrefundable (Form 540: "If less than zero, enter -0-").
+The unusable credit goes back onto that return's total, the engine's negative-state warning is dropped,
+and the column carries a note naming the return: "State exemption credits limited to the state tax on
+{name}’s separate return." on an MFS return, "… on {name}’s return." on a Single return (the
+reference's, and an unmarried year's), and "… on the joint return." on MFJ ("your" in place of
+"{name}’s" on a database with no roster). The floor applies inside each run, so the MFS coupling
+compares floored sums. The engine and the Summary keep the unfloored line (the money flow depends on
+it), so on an MFJ or Single year the year's own column equals its Summary EXCEPT when the Summary's
+state line is negative. (An MFS year's column doesn't in general equal its Summary, which files the
+primary's return alone, with neither the deduction coupling nor the capital-loss clamp.)
 
 ### 11.3 Readiness
 
@@ -335,9 +359,11 @@ computes for a Single year.
   counts as present. If any is missing, the scenario still computes (totals are shown, flagged) but is
   **not comparable**: a missing standard deduction would inflate that column and skew the
   recommendation.
-- `payroll_tables_missing` (top level): Social Security or disability absent under the year's own
-  status. Every scenario computes with zero for that line, which is the same in all columns, and the
-  response says so.
+- `payroll_tables_missing` (top level): which Social Security or disability DEFAULT tables the year's own
+  status lacks; it is judged on those defaults alone. Every scenario walks the year status' payroll, so
+  the line is the same in every column, and zero only for anyone without their own table under that
+  status (a person with one still walks it), so the differences between columns hold. The response says
+  so.
 
 ### 11.4 Recommendation
 
@@ -353,7 +379,9 @@ computes for a Single year.
 ```
 FilingComparisonOut
   year: int
-  filing_status: FilingStatus              # the year's own status
+  filing_status: str                       # the year's own STORED status: a plain str, as on the
+                                           # Summary, so a stored status outside the three never
+                                           # 500s the GET
   married_at_year_end: bool
   married_basis: "marriage_date" | "filing_status"
   marriage_date: date | null
@@ -362,7 +390,8 @@ FilingComparisonOut
   scenarios: ScenarioOut[]                 # order as in §11.2
 
 ScenarioOut
-  filing_status: FilingStatus
+  filing_status: FilingStatus              # stays the three-value Literal: the columns are the
+                                           # comparison's own
   label: str                               # FILING_STATUS_LABELS; the reference is labelled by the client
   role: "option" | "reference"
   is_current: bool                         # the year's own status
@@ -375,7 +404,8 @@ ScenarioOut
   lines: LinesOut | null                   # summed over the returns
   deduction_rule: "each_best" | "both_standard" | "both_itemized"
   returns: ReturnOut[]                     # one for MFJ and for an unmarried Single; one per person otherwise
-  notes: str[]                             # e.g. the capital-loss clamp
+  notes: str[]                             # the comparison's own rules, per return they touched:
+                                           # the MFS capital-loss clamp, the state-credit floor
   warnings: str[]                          # engine warnings, de-duplicated across returns
 
 ReturnOut
@@ -391,8 +421,10 @@ LinesOut: federal, capital_gains, niit, state, medicare, social_security, disabi
 ```
 
 Money is quantized with the router's plain `_money`, as the Summary is. One request costs up to seven
-engine runs (MFJ 1, MFS 4, Single 2) and a handful of queries; `compute_breakdown` is pure, so this is
-milliseconds.
+engine runs for a couple (MFJ 1, MFS 4, Single 2): 1 + 3·max(n, 1) on a married year with a roster of
+n, since a year with no roster still files one return per column, and one on an unmarried year. The
+route runs six statements: the year (read once), the marriage date, the roster, the rows, every status'
+tables and every status' figures. `compute_breakdown` is pure, so this is milliseconds.
 
 ## 12. The Filing status view (frontend)
 
@@ -449,7 +481,8 @@ Deduction.
 - The recommended column carries a header badge.
 - A "Show each return" disclosure splits the MFS and reference columns into per-person sub-columns,
   showing each return's lines, AGI and deduction (method and amount).
-- Scenario notes, such as the capital-loss clamp, appear under the table with the scenario named.
+- Scenario notes appear under the table with the scenario named: the capital-loss clamp (MFS), and the
+  state-credit floor, which any column can carry (§11.2).
 
 ### 12.4 Action
 
@@ -531,7 +564,9 @@ Always shown under the table, in the page's muted note style:
   - The goldens are untouched.
   - SALT cap per year: 2024, 2025, 2026, 2027–2029 computed, 2030; MFS halving; phase-down and floor.
 - **`filing_comparison` (pure, invented data):**
-  - The MFJ column equals `compute_breakdown` on the joint feed.
+  - The MFJ column equals `compute_breakdown` on the joint feed while its state line is positive.
+  - Every column floors a negative state line at zero, with its note; the engine and the Summary keep
+    the negative line and its warning.
   - MFS is the sum of two returns.
   - Coupling picks the cheaper set both ways (a household where itemizing wins and one where standard
     wins); a tie keeps standard.
@@ -543,7 +578,8 @@ Always shown under the table, in the page's muted note style:
   - The Additional Medicare threshold is per scenario.
   - Tie → MFJ.
   - Readiness states: tables missing → not computable; figures missing → not comparable, no
-    recommendation; payroll tables missing → zero line in every column.
+    recommendation; payroll tables missing → the same payroll line in every column, zero for anyone
+    without their own table under the year's status (§11.3).
   - Unmarried year → Single only.
   - Roster of one; roster of three.
 - **API:**
@@ -593,11 +629,18 @@ These use a local copy of production. Production stays read-only: the export is 
 
 1. Restore a fresh production export into a local database at the current head. Record
    `GET /taxes/summary`, every `GET /taxes/years/{y}/summary` and the current year's What-if baseline.
-2. Upgrade. Record again. The diff must be empty.
+2. Upgrade. Record again. The diff must be empty, except where §7.3's SALT fixes legitimately move a
+   Summary (§2, decision 7): from 2026 on, where the SALT exceeds either the old cap (40,000) or the
+   new one, or the MAGI passes EITHER the old 500,000 threshold or the new one, each figure halved on an
+   MFS return; and on a year stored MFS, from 2025 on, where the MAGI passes the halved threshold. A
+   2026 Single or MFJ year with a MAGI of 502,000 and 39,500 of SALT moves, though its SALT is under
+   both caps: the old 500,000 threshold phased its cap down to 39,400, while the new 505,000 leaves it
+   40,400. Each remaining difference must trace to one of those; any other is a bug.
 3. Check:
    - the Inputs payloads no longer list the three keys;
    - each year's own-status tab shows its figures;
-   - the comparison's MFJ column equals the Summary on the MFJ years.
+   - the comparison's MFJ column equals the Summary on the MFJ years, except where the Summary's state
+     line is negative: the comparison floors it at zero (§11.2), and the Summary does not.
 4. Downgrade and confirm step 1's figures come back; upgrade again.
 5. Browser smoke against that copy:
    - the Filing status view in each state the data allows;

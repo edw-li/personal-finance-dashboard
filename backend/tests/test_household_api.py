@@ -4,7 +4,10 @@ Every test seeds its own primary member: migration f3a91c7e2b45 seeds one on dep
 databases, but this test database is built by Base.metadata.create_all, which never runs
 migrations."""
 
+from datetime import date
+
 from app.models import AppSetting, Person
+from app.services.people import MARRIAGE_DATE_KEY, read_marriage_date
 
 HOUSEHOLD = "/api/v1/household"
 
@@ -143,3 +146,21 @@ async def test_marriage_date_reader_treats_a_malformed_blob_as_absent(auth_clien
     await db.commit()
     # A GET never rejects stored data (house rule): malformed == absent, never a 500.
     assert (await auth_client.get(HOUSEHOLD)).json()["marriage_date"] is None
+
+
+async def test_read_marriage_date_degrades_anything_unreadable_to_none(db):
+    """The shared reader (services.people) that the taxes router's Dec 31 rules read as well:
+    no row, the stored "" of an unset date, an impossible day, a non-string and a non-dict
+    envelope all read as no date; surrounding whitespace is forgiven."""
+    assert await read_marriage_date(db) is None
+    setting = AppSetting(key=MARRIAGE_DATE_KEY, value={"value": ""})
+    db.add(setting)
+    await db.commit()
+    assert await read_marriage_date(db) is None
+    for unreadable in ({"value": "2025-02-30"}, {"value": 20250614}, ["2025-06-14"]):
+        setting.value = unreadable
+        await db.commit()
+        assert await read_marriage_date(db) is None, unreadable
+    setting.value = {"value": " 2025-06-14 "}
+    await db.commit()
+    assert await read_marriage_date(db) == date(2025, 6, 14)

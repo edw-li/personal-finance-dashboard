@@ -52,8 +52,10 @@ INPUT_VALUES = {
     "trad_401k_contributions": "23000",
     "hsa_contributions": "4000",
     "hsa_contributions_employer": "300",
-    "standard_deduction": "15000",
 }
+# The standard deduction is a per-status figure since 2026-12-07 (filing-status spec §6), so
+# it goes through PUT /figures for the year's Single tab rather than through the inputs.
+FIGURES = {"standard_deduction": "15000"}
 
 BRACKET_TABLES = {
     "federal": [{"rate": "0.10", "threshold": "0"}],
@@ -67,6 +69,10 @@ BRACKET_TABLES = {
 
 async def seed_tax_year(auth_client, year: int) -> None:
     resp = await auth_client.put(f"{YEARS}/{year}/inputs", json={"values": INPUT_VALUES})
+    assert resp.status_code == 200, resp.text
+    resp = await auth_client.put(
+        f"{YEARS}/{year}/figures", json={"filing_status": "single", "figures": FIGURES}
+    )
     assert resp.status_code == 200, resp.text
     resp = await auth_client.put(f"{YEARS}/{year}/brackets", json={"jurisdictions": BRACKET_TABLES})
     assert resp.status_code == 200, resp.text

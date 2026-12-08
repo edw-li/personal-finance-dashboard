@@ -16,7 +16,7 @@ from app.main import app
 from app.models import Account, AccountBalance, NetWorthSnapshot, Person
 from app.seed import seed_tax_definitions
 from app.services import clock
-from app.tax_keys import is_derived_key
+from app.tax_keys import STATUS_FIGURE_KEYS, is_derived_key
 from tests.test_tax_service import YEAR_BRACKETS, YEAR_INPUTS
 
 PROFILES = "/api/v1/paycheck/profiles"
@@ -128,11 +128,19 @@ async def seed_everything(auth_client, db) -> None:
     assert resp.status_code == 201, resp.text
     await seed_tax_definitions(db)
     await db.commit()
-    # ENTERED cells only: the nine computed totals are refused by the PUT (taxes spec §1.5).
+    # ENTERED cells only: the nine computed totals are refused by the PUT (taxes spec §1.5),
+    # and the three per-status figures go to the year's Single tab (filing-status spec §6).
     inputs = {
-        key: str(value) for key, value in YEAR_INPUTS[2024].items() if not is_derived_key(key)
+        key: str(value)
+        for key, value in YEAR_INPUTS[2024].items()
+        if not is_derived_key(key) and key not in STATUS_FIGURE_KEYS
     }
     resp = await auth_client.put("/api/v1/taxes/years/2024/inputs", json={"values": inputs})
+    assert resp.status_code == 200, resp.text
+    figures = {key: str(YEAR_INPUTS[2024][key]) for key in STATUS_FIGURE_KEYS}
+    resp = await auth_client.put(
+        "/api/v1/taxes/years/2024/figures", json={"filing_status": "single", "figures": figures}
+    )
     assert resp.status_code == 200, resp.text
     brackets = {
         name: [{"rate": str(rate), "threshold": str(threshold)} for rate, threshold in table]

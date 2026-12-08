@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.services.filing_status import MarriedBasis
 from app.services.withholding_calc import PARTNER_ENTERED
 from app.tax_keys import SINGLE
 
@@ -62,12 +63,21 @@ class TaxStatusOptionOut(BaseModel):
     # rule (`_withholding_people`), so the dialog names who joins or leaves it without one of
     # its own. Empty for any year but the one the card answers for (the product year).
     withholding_people: list[TaxPersonOut] = Field(default_factory=list)
+    # Whether the Dec 31 rule lets the year use this status (2026-12-07 filing-status spec
+    # §5) and, when it does not, the sentence the PATCH refuses it with. Every status is
+    # available while no marriage date is on file.
+    available: bool
+    unavailable_reason: str | None = None
 
 
 class TaxStatusOptionsOut(BaseModel):
     year: int
     current: FilingStatus
     options: list[TaxStatusOptionOut]
+    # Was the household married on the year's Dec 31, and on what evidence: the marriage date
+    # when one is on file, otherwise the year's stored status (services.filing_status).
+    married_at_year_end: bool
+    married_basis: MarriedBasis
 
 
 class TaxInputItemOut(BaseModel):
@@ -88,14 +98,14 @@ class TaxInputItemOut(BaseModel):
     # one on a derived line — or null when the line has nothing behind it in this column
     # (no stored row, or, for a computed line, no stored component). Absent is not zero.
     value: Decimal | None
-    # An OFFER the user may apply, never applied server-side: the capital-loss carryforward,
-    # the salary from a paycheck profile, and the three carried-forward deduction rows.
-    # Always null on a computed line — there is nothing to offer when the figure IS the
-    # answer (2026-09-11 spec §1.6).
+    # An OFFER the user may apply, never applied server-side: the capital-loss carryforward
+    # and the salary from a paycheck profile. Always null on a computed line — there is
+    # nothing to offer when the figure IS the answer (2026-09-11 spec §1.6).
     suggested: Decimal | None
-    # Where `suggested` came from, when it is not this key's own formula: "last year's" for
-    # the three deduction rows carried forward from the prior year (2026-09-09 spec §4e).
-    # Null is the chip's default wording.
+    # Where `suggested` came from, when it is not this key's own formula. Always null since
+    # 2026-12-07: its one user, the "last year's" chip on the three deduction rows, moved with
+    # them to the Tax tables card (filing-status spec §9-§10.2). Kept on the wire so a client
+    # that reads it keeps parsing; null is the chip's default wording.
     suggestion_source: str | None = None
     # The human formula behind a COMPUTED line (tax_keys.FORMULA_CAPTIONS), null on every
     # entered one (2026-09-11 spec §1.6). It takes the chip's place in the form's third
@@ -114,6 +124,11 @@ class TaxInputsOut(BaseModel):
     filing_status: str = SINGLE
     people: list[TaxPersonOut] = Field(default_factory=list)
     sections: list[TaxInputSectionOut]
+    # Was the household married on the year's Dec 31 (2026-12-07 filing-status spec §9): the
+    # brackets payload's flag, read from the year's own stored status. It decides whether
+    # `people` is everyone or the primary alone, so the form can tell "one column because the
+    # roster has one person" from "one column because this was not a married year".
+    married_at_year_end: bool
 
 
 class DerivedPreviewItemOut(BaseModel):
@@ -183,6 +198,26 @@ class PersonBracketsOut(BaseModel):
     jurisdictions: dict[str, list[BracketOut]]
 
 
+class StatusFigureOut(BaseModel):
+    """One of a status' deductions & credits on the Tax tables card (2026-12-07
+    filing-status spec §10.2)."""
+
+    key: str
+    label: str
+    # The stored figure for (year, this payload's status), 4dp; null when none is stored.
+    value: Decimal | None
+    # The stored figure for (year - 1, the same status), 4dp: the "last year's" chip. Served
+    # whether or not `value` is set; the card offers it only beside an empty field.
+    last_year: Decimal | None
+
+
+class StatusFiguresIn(BaseModel):
+    # PUT /taxes/years/{year}/figures: one status' figures by key. Null deletes a stored one,
+    # and a key the body leaves out is untouched.
+    filing_status: FilingStatus
+    figures: dict[str, Decimal | None]
+
+
 class BracketsOut(BaseModel):
     # All six jurisdictions always present, possibly with empty tables.
     year: int
@@ -199,6 +234,12 @@ class BracketsOut(BaseModel):
     # One entry per person above, always — a person with no table of their own is an entry
     # of empty lists rather than an absence, so the editor can offer to add one.
     per_person: list[PersonBracketsOut]
+    # THIS status' deductions & credits (2026-12-07 filing-status spec §10.2): always all
+    # three, in tax_keys.STATUS_FIGURE_KEYS order, with a null value where nothing is stored.
+    figures: list[StatusFigureOut]
+    # Was the household married on the YEAR's Dec 31 (services.filing_status)? A fact about
+    # the year, not about this tab: the editor shows both married tabs when it is true.
+    married_at_year_end: bool
 
 
 class BracketsIn(BaseModel):
@@ -224,6 +265,12 @@ class BracketReviewFlags(BaseModel):
 
     verbatim_ok: list[str]
     review: list[str]
+    # The per-status figures this clone copied (2026-12-07 filing-status spec §10.3):
+    # "verbatim_ok" for a year's own Single figures cloned into MFS (MFS figures equal
+    # Single's), "review" otherwise (joint figures are normally twice Single's, and another
+    # year's belong to that year), None when it copied none (the target already had some,
+    # or the source had none).
+    figures: Literal["verbatim_ok", "review"] | None = None
 
 
 class ClonedBracketsOut(BracketsOut):
@@ -320,6 +367,78 @@ class TaxSummariesOut(BaseModel):
     # Kept OUT of `years` on purpose: the trend chart consumes that list positionally and
     # a null-sectioned entry would be a landmine in every consumer.
     incomplete: list[IncompleteYearOut] = Field(default_factory=list)
+
+
+# --- the filing-status comparison (2026-12-07 filing-status spec §11.5). Money is 2dp, the
+# Summary's plain quantize; every return's and every column's lines are the same seven.
+
+
+class ComparisonLinesOut(BaseModel):
+    federal: Decimal
+    capital_gains: Decimal
+    niit: Decimal
+    state: Decimal
+    medicare: Decimal
+    social_security: Decimal
+    disability: Decimal
+
+
+class ComparisonReturnOut(BaseModel):
+    # Null on the joint return — it is nobody's alone — and on a roster-less database.
+    person_id: int | None
+    name: str | None
+    total_tax: Decimal
+    lines: ComparisonLinesOut
+    # The federal line's AGI: true AGI, gains included (2026-09-09 spec 4f).
+    agi: Decimal
+    deduction_method: Literal["standard", "itemized"]
+    # The deduction taken, BEFORE §199A.
+    deduction_amount: Decimal
+
+
+class ComparisonScenarioOut(BaseModel):
+    filing_status: FilingStatus
+    # FILING_STATUS_LABELS[filing_status]; the client words the reference column itself.
+    label: str
+    role: Literal["option", "reference"]
+    # The year's own status.
+    is_current: bool
+    # Which of this status' federal / state / medicare / capital_gains tables are absent.
+    # Any one makes the column not computable: no totals at all.
+    tables_missing: list[str]
+    # Which of this status' three figures have no stored row. Totals still show, but the
+    # column is not comparable and cannot decide the recommendation.
+    figures_missing: list[str]
+    computable: bool
+    comparable: bool
+    total_tax: Decimal | None
+    # This total minus the recommended one; null with no recommendation or no total.
+    difference: Decimal | None
+    lines: ComparisonLinesOut | None
+    deduction_rule: Literal["each_best", "both_standard", "both_itemized"]
+    # One for MFJ and for an unmarried Single; one per person otherwise, primary first.
+    returns: list[ComparisonReturnOut]
+    # The comparison's own rules, one note per return they touched: the MFS capital-loss
+    # clamp, and the state-credit floor on a return of any column.
+    notes: list[str]
+    # The engine's warnings, each once across the column's returns.
+    warnings: list[str]
+
+
+class FilingComparisonOut(BaseModel):
+    year: int
+    # The year's own STORED status: a plain str, as on TaxSummaryOut, so an odd one never 500s.
+    filing_status: str
+    married_at_year_end: bool
+    married_basis: MarriedBasis
+    marriage_date: date | None
+    recommended: FilingStatus | None
+    # Social Security / disability DEFAULTS absent under the year's own status. Every column
+    # walks the year's own payroll, so the line is identical in every column — and zero only
+    # for anyone without their own table under that status (a person with one still walks it).
+    payroll_tables_missing: list[str]
+    # Married: married_joint, married_separate, single (the reference). Otherwise: single.
+    scenarios: list[ComparisonScenarioOut]
 
 
 class SaleLegIn(BaseModel):

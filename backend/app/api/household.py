@@ -10,8 +10,6 @@ is the accepted single-user TOCTOU class (accounts/securities/taxes precedent).
 There is no person DELETE route at all: rows here are referenced by accounts (and, in
 later waves, tax inputs), and retiring a household member is not a thing this app models."""
 
-from datetime import date
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,28 +26,11 @@ from app.schemas.household import (
     PersonUpdate,
 )
 from app.services.money import require_reasonable_date
+from app.services.people import MARRIAGE_DATE_KEY, read_marriage_date
 
 router = APIRouter(
     prefix="/household", tags=["household"], dependencies=[Depends(get_current_user)]
 )
-
-MARRIAGE_DATE_KEY = "marriage_date"
-
-
-async def _read_marriage_date(db: AsyncSession) -> date | None:
-    """Degrade-to-None on anything unreadable — the app_settings readers' posture
-    (employer_ticker.read_employer_ticker): a malformed stored blob means 'unset', never a 500
-    on a GET."""
-    setting = await db.get(AppSetting, MARRIAGE_DATE_KEY)
-    if setting is None or not isinstance(setting.value, dict):
-        return None
-    raw = setting.value.get("value")
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        return date.fromisoformat(raw.strip())
-    except ValueError:
-        return None
 
 
 async def _list_people(db: AsyncSession) -> list[Person]:
@@ -62,7 +43,7 @@ async def _list_people(db: AsyncSession) -> list[Person]:
 async def get_household(db: AsyncSession = Depends(get_db)) -> HouseholdOut:
     return HouseholdOut(
         people=[PersonOut.model_validate(p) for p in await _list_people(db)],
-        marriage_date=await _read_marriage_date(db),
+        marriage_date=await read_marriage_date(db),
     )
 
 
@@ -118,7 +99,7 @@ async def put_marriage_date(
         # absurd annotation on every trend chart later.
         stored = require_reasonable_date(body.marriage_date, "marriage_date").isoformat()
     # Envelope {"value": ...} is the readers' convention; "" is the stored form of unset,
-    # which _read_marriage_date reports back as null.
+    # which read_marriage_date reports back as null.
     setting = await db.get(AppSetting, MARRIAGE_DATE_KEY)
     if setting is None:
         db.add(AppSetting(key=MARRIAGE_DATE_KEY, value={"value": stored}))

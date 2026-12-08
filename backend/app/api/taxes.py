@@ -1,17 +1,18 @@
 """Taxes API: the inputs/brackets editors, the engine-computed summaries, and the
 nothing-stored what-if sandbox (spec §5).
 
-The stored `tax_inputs` / `tax_brackets` rows are the engine's only feed, so this router is
-deliberately thin: validate at the boundary (money.py's vocabulary), hand full-precision
-Decimals to `tax_service`, and quantize on the way out.
+The stored `tax_inputs` / `tax_brackets` / `tax_status_figures` rows are the engine's only
+feed, so this router is deliberately thin: validate at the boundary (money.py's vocabulary),
+hand full-precision Decimals to `tax_service`, and quantize on the way out.
 
-Write endpoints are bounded by the column families they land in — inputs Numeric(14,4),
-bracket rates Numeric(7,4) with the 0..1 mis-scale guard, thresholds Numeric(12,2) — while
-READ endpoints must never reject stored data: `_money` / `_effective_rate` below explain
-why the summary serializer cannot reuse money.py's bounded quantizers.
+Write endpoints are bounded by the column families they land in — inputs and per-status
+figures Numeric(14,4), bracket rates Numeric(7,4) with the 0..1 mis-scale guard, thresholds
+Numeric(12,2) — while READ endpoints must never reject stored data: `_money` /
+`_effective_rate` below explain why the summary serializer cannot reuse money.py's bounded
+quantizers.
 
 The last endpoint, `/years/{year}/withholding` (2026-08-21 spec §4), is the one place this
-router reaches outside its own two tables: paycheck profiles, RSU grants and employer prices,
+router reaches outside its own three tables: paycheck profiles, RSU grants and employer prices,
 all read through the routers that own them. It is a pure read with four soft links, so it
 degrades where the editors above raise — see its section comment.
 """
@@ -23,10 +24,10 @@ from dataclasses import field as dataclass_field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import zip_longest
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Cross-router borrows, on app_settings.py's precedent (it imports portfolio.py's
@@ -56,6 +57,7 @@ from app.models import (
     TaxBracket,
     TaxInput,
     TaxInputDefinition,
+    TaxStatusFigure,
     TaxYear,
 )
 from app.schemas.taxes import (
@@ -67,9 +69,13 @@ from app.schemas.taxes import (
     CapitalGainsTaxOut,
     ChangedInput,
     ClonedBracketsOut,
+    ComparisonLinesOut,
+    ComparisonReturnOut,
+    ComparisonScenarioOut,
     DerivedPreviewItemOut,
     DerivedPreviewOut,
     EsppSaleDetailOut,
+    FilingComparisonOut,
     FilingStatus,
     IncomeTaxOut,
     IncompleteYearOut,
@@ -79,6 +85,8 @@ from app.schemas.taxes import (
     SafeHarborOut,
     SaleDetailOut,
     SaleSummaryOut,
+    StatusFigureOut,
+    StatusFiguresIn,
     TaxInputItemOut,
     TaxInputRowIn,
     TaxInputSectionOut,
@@ -104,7 +112,7 @@ from app.schemas.taxes import (
     WithholdingPartnerLegOut,
     WithholdingVestOut,
 )
-from app.services import clock, rsu_vesting, withholding_calc
+from app.services import clock, filing_comparison, rsu_vesting, withholding_calc
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
 from app.services.employer_ticker import read_employer_ticker
@@ -113,6 +121,12 @@ from app.services.espp_calc import (
     OfferingInfo,
     covering_offering,
     qualifying_bounds,
+)
+from app.services.filing_status import (
+    MarriedBasis,
+    default_status_for_new_year,
+    married_at_year_end,
+    unavailable_reason,
 )
 from app.services.limit_check import employer_hsa
 from app.services.money import (
@@ -125,7 +139,7 @@ from app.services.money import (
     quantize_shares,
     require_reasonable_date,
 )
-from app.services.people import load_people, primary_person
+from app.services.people import load_people, primary_person, read_marriage_date
 from app.services.portfolio_calc import SHARE_Q, fold_transactions, load_portfolio
 from app.services.read_cache import cached_withholding
 from app.services.tax_reconciliation import (
@@ -181,6 +195,8 @@ from app.tax_keys import (
     PERCENT,
     SECTIONS,
     SINGLE,
+    STATUS_FIGURE_KEYS,
+    STATUS_FIGURE_LABELS,
     TAX_INPUT_DEFINITIONS,
     component_labels,
     is_derived_key,
@@ -212,25 +228,33 @@ ZERO = Decimal("0")
 RATE_MAX_ABS = Decimal("1e12")
 # Spelled once: the ONE per-person key whose suggestion comes from outside tax_inputs.
 ANNUAL_SALARY_KEY = "annual_salary"
-# The household rows that are a FIGURE OF THE YEAR rather than of the filer's own
-# behaviour: the IRS and the FTB publish them, they move a little every year, and a year
-# that never had them entered silently taxed AGI in full (2026-09-09 spec 4e). Absent one,
-# last year's stored value is the honest starting point — offered as a chip labelled for
-# what it is, never applied. `derive_suggestions` has no formula for any of the three, so
-# this is an addition to the map rather than an override of one.
-CARRY_FORWARD_KEYS = ("standard_deduction", "state_standard_deduction", "state_exemption_credits")
-CARRY_FORWARD_SOURCE = "last year's"
+# The standard deduction and the two state figures were offered here as last year's chips
+# until 2026-12-07 (2026-09-09 spec 4e). They are per-status figures now, and the Tax tables
+# card offers last year's value for the same status (`last_year` on the brackets payload,
+# filing-status spec §9-§10.2).
 
 
-async def _require_year(db: AsyncSession, year: int) -> None:
-    if await db.get(TaxYear, year) is None:
+async def _require_year(db: AsyncSession, year: int) -> TaxYear:
+    """The year's row, or the 404. Returned for a caller that needs the row as well: the
+    session's identity map holds a row only while something references it, so a caller that
+    drops it and asks again reads it again."""
+    row = await db.get(TaxYear, year)
+    if row is None:
         raise HTTPException(status_code=404, detail=f"tax year {year} not found")
+    return row
 
 
 async def _ensure_year(db: AsyncSession, year: int) -> None:
-    """Auto-create the parent row so the editors never need a separate "add year" call."""
+    """Auto-create the parent row so the editors never need a separate "add year" call.
+
+    A new year starts on the status the marriage date gives it (2026-12-07 filing-status
+    spec §5): married filing jointly when the household was married on its Dec 31, Single
+    otherwise, and Single whenever no date is on file, exactly as before. An existing year is
+    never touched. The workbook importer creates its own years, always Single.
+    """
     if await db.get(TaxYear, year) is None:
-        db.add(TaxYear(year=year))
+        status = default_status_for_new_year(year, await read_marriage_date(db))
+        db.add(TaxYear(year=year, filing_status=status))
         await db.flush()  # the inputs/brackets FK to it inside this same transaction
 
 
@@ -294,6 +318,11 @@ class EngineFeed:
     # re-assemble through `_engine_feed_from_rows` — one engine run, never another query.
     rows: list = dataclass_field(default_factory=list)
     roster: list[Person] = dataclass_field(default_factory=list)
+    # The per-status figures merged into `inputs` (2026-12-07 filing-status spec §8): the
+    # year's OWN status', kept beside the rows for the same reason as they are. A caller that
+    # re-assembles over overlaid rows hands them back to `_engine_feed_from_rows`, or the
+    # re-run would price the year with no standard deduction at all.
+    figures: dict[str, Decimal] = dataclass_field(default_factory=dict)
 
     @property
     def primary_column(self) -> int | None:
@@ -357,6 +386,44 @@ def _return_people(people: list[Person], filing_status: str) -> list[Person]:
     if not people:
         return []
     return list(people) if filing_status == MARRIED_JOINT else people[:1]
+
+
+async def _married_for_year(
+    db: AsyncSession, year: int, filing_status: str
+) -> tuple[bool, MarriedBasis, date | None]:
+    """(married on Dec 31, on what basis, the marriage date) for `year` filed as
+    `filing_status`: `services.filing_status.married_at_year_end` over the household's stored
+    date (2026-12-07 filing-status spec §4). Pass the YEAR's own stored status whenever the
+    answer describes the year rather than one tab of it: with no marriage date on file, that
+    status is the only evidence there is."""
+    marriage_date = await read_marriage_date(db)
+    married, basis = married_at_year_end(year, marriage_date, filing_status)
+    return married, basis, marriage_date
+
+
+def _input_people(people: list[Person], married: bool) -> list[Person]:
+    """Whose columns the Inputs form and its preview show (2026-12-07 filing-status spec §9):
+    everyone on the roster when the household was married on the year's Dec 31, the primary
+    alone otherwise. A married-separate year therefore shows the spouse's column, which the
+    filing comparison reads. The engine feed behind the Summary keeps `_return_people`."""
+    return list(people) if married else people[:1]
+
+
+def _form_columns(
+    roster: list[Person], filing_status: str, married: bool
+) -> tuple[list[Person], list[int | None], list[int | None]]:
+    """The Inputs form's people, its columns, and the columns of the people ON the return.
+
+    The form shows `_input_people`; the household totals sum the return (`_return_people`,
+    the engine feed's rule), so the form's computed lines are the figures the Summary taxes.
+    The GET and the preview both call this, so they can never disagree about a column. A
+    roster-less database is one NULL column either way, the pre-household spelling.
+    """
+    people = _input_people(roster, married)
+    columns: list[int | None] = [person.id for person in people] or [None]
+    on_return = _return_people(roster, filing_status)
+    return_columns: list[int | None] = [person.id for person in on_return] or [None]
+    return people, columns, return_columns
 
 
 # One spelling of "that id is on nobody's roster", shared by the two editors on the
@@ -441,7 +508,11 @@ def _assemble_inputs(
     totals straight, and they must be the same figures the engine taxed.
 
     A year with NOTHING stored stays empty: five computed zeros would answer "has this year
-    been filled in?" with a confident yes, and the money-flow card asks exactly that.
+    been filled in?" with a confident yes, and the money-flow card asks exactly that. A year
+    holding only its per-status figures is NOT empty here, though: `_input_views` merges them
+    into `household` before this runs (2026-12-07 filing-status spec §8). So the callers that
+    ask the question, the trend feed and the Overview's money flow, read the stored rows
+    (`EngineFeed.rows`) rather than this dict.
     """
     values: dict[str, Decimal] = dict(household)
     for bucket in buckets.values():
@@ -549,16 +620,41 @@ def _input_views(
     rows: Sequence[TaxInput | _InputRow],
     columns: list[int | None],
     filing_status: str,
+    *,
+    figures: Mapping[str, Decimal],
+    return_columns: list[int | None] | None = None,
 ) -> _InputViews:
-    """Bucket, materialize and assemble one year's rows — the whole chain, once."""
-    stored = _person_rows(rows, columns)
-    buckets = _materialized_buckets(stored, columns)
+    """Bucket, materialize and assemble one year's rows — the whole chain, once.
+
+    `figures` are one status' stored per-status figures (2026-12-07 filing-status spec §8),
+    merged into the HOUSEHOLD dict exactly where the three household rows sat before they
+    moved to `tax_status_figures`, so `computed` is the pre-migration dict for every stored
+    year. Only stored figures arrive: a missing one stays absent, and the engine's
+    missing-deduction warning reads as it always has. Required and keyword-only: a caller
+    that forgot them would price the year with no standard deduction and say nothing, so
+    forgetting them is a TypeError instead. The two form paths pass `{}` on purpose, since
+    no computed form line reads a figure.
+
+    `return_columns`, when given, are the columns of the people ON the return, where
+    `columns` are the ones the Inputs form shows (spec §9). The household totals in
+    `computed` sum the return's columns alone, so the form computes what the Summary taxes:
+    a married-separate year shows the spouse's column without the spouse's wages moving the
+    household's SALT cap. Every column of either list is bucketed, so a year stored joint
+    that the marriage date rules out still sums the spouse the form no longer shows. None,
+    which every engine caller passes, means the columns ARE the return."""
+    every = columns if return_columns is None else list(dict.fromkeys(columns + return_columns))
+    stored = _person_rows(rows, every)
+    buckets = _materialized_buckets(stored, every)
     household = {row.key: row.value for row in rows if row.key not in PER_PERSON_KEYS}
+    household.update(figures)
+    summed = buckets
+    if return_columns is not None:
+        summed = {column: buckets[column] for column in return_columns}
     return _InputViews(
         stored=stored,
         buckets=buckets,
         household=household,
-        computed=_assemble_inputs(year, household, buckets, filing_status),
+        computed=_assemble_inputs(year, household, summed, filing_status),
     )
 
 
@@ -567,6 +663,32 @@ async def _filing_status(db: AsyncSession, year: int) -> str:
     every GET-never-rejects path needs for an unknown year."""
     row = await db.get(TaxYear, year)
     return SINGLE if row is None else row.filing_status
+
+
+async def _status_figures(db: AsyncSession, year: int, filing_status: str) -> dict[str, Decimal]:
+    """One (year, status)'s stored per-status figures by key (2026-12-07 filing-status spec
+    §6.1). Only keys with a row: an absent figure stays absent all the way to the engine."""
+    rows = await db.execute(
+        select(TaxStatusFigure.key, TaxStatusFigure.value).where(
+            TaxStatusFigure.year == year, TaxStatusFigure.filing_status == filing_status
+        )
+    )
+    return dict(rows.all())
+
+
+async def _figures_by_status(db: AsyncSession, year: int) -> dict[str, dict[str, Decimal]]:
+    """Every status' stored figures for one year in ONE query: status -> key -> value, with a
+    status that has none absent. The filing comparison prices a year under every status from
+    one set of reads (spec §11)."""
+    rows = await db.execute(
+        select(TaxStatusFigure.filing_status, TaxStatusFigure.key, TaxStatusFigure.value)
+        .where(TaxStatusFigure.year == year)
+        .order_by(TaxStatusFigure.filing_status, TaxStatusFigure.key)
+    )
+    by_status: dict[str, dict[str, Decimal]] = {}
+    for status, key, value in rows.all():
+        by_status.setdefault(status, {})[key] = value
+    return by_status
 
 
 async def _engine_tables(
@@ -595,6 +717,18 @@ async def _engine_tables(
             .order_by(TaxBracket.person_id, TaxBracket.jurisdiction, TaxBracket.bracket_index)
         )
     ).scalars()
+    return _partition_tables(rows)
+
+
+# One status' tables, as `_engine_tables` returns them: the defaults everyone on the return
+# walks, then the per-worker tables stored against a person, by person id.
+StatusTables = tuple[dict[str, list[Bracket]], dict[int, dict[str, list[Bracket]]]]
+
+
+def _partition_tables(rows: Iterable[TaxBracket]) -> StatusTables:
+    """Split one status' bracket rows into (defaults, per-person tables) — the
+    `person_id is None` partition `_engine_tables` explains, spelled ONCE so the
+    comparison's every-status loader cannot partition differently from the Summary's."""
     tables: dict[str, list[Bracket]] = {}
     person_tables: dict[int, dict[str, list[Bracket]]] = {}
     for row in rows:
@@ -604,6 +738,32 @@ async def _engine_tables(
             owned = person_tables.setdefault(row.person_id, {})
             owned.setdefault(row.jurisdiction, []).append((row.rate, row.threshold))
     return tables, person_tables
+
+
+async def _engine_tables_by_status(db: AsyncSession, year: int) -> dict[str, StatusTables]:
+    """EVERY status' tables for one year in ONE query (2026-12-07 filing-status spec §11.1),
+    keyed by status; a status with no rows is absent.
+
+    The comparison walks three statuses at once, and three `_engine_tables` calls would be
+    three round trips for one read. Within a status the order is `_engine_tables`' own, so
+    each entry is exactly what the Summary loads for a year filed under that status.
+    """
+    rows = (
+        await db.execute(
+            select(TaxBracket)
+            .where(TaxBracket.year == year)
+            .order_by(
+                TaxBracket.filing_status,
+                TaxBracket.person_id,
+                TaxBracket.jurisdiction,
+                TaxBracket.bracket_index,
+            )
+        )
+    ).scalars()
+    by_status: dict[str, list[TaxBracket]] = {}
+    for row in rows:
+        by_status.setdefault(row.filing_status, []).append(row)
+    return {status: _partition_tables(status_rows) for status, status_rows in by_status.items()}
 
 
 CORE_JURISDICTIONS = ("federal", "state", "capital_gains")
@@ -660,7 +820,12 @@ async def _engine_feed(
         people = await load_people(db)
     rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
     tables, person_tables = await _engine_tables(db, year, filing_status)
-    return _engine_feed_from_rows(year, filing_status, people, rows, tables, person_tables)
+    # The figures of the status the tables above were selected for (2026-12-07 filing-status
+    # spec §8), so the deduction and the brackets always belong to the same return.
+    figures = await _status_figures(db, year, filing_status)
+    return _engine_feed_from_rows(
+        year, filing_status, people, rows, tables, person_tables, figures=figures
+    )
 
 
 def _engine_feed_from_rows(
@@ -670,13 +835,21 @@ def _engine_feed_from_rows(
     rows: Sequence[TaxInput | _InputRow],
     tables: dict[str, list[Bracket]],
     person_tables: dict[int, dict[str, list[Bracket]]],
+    *,
+    figures: Mapping[str, Decimal],
 ) -> EngineFeed:
     """The feed's pure assembly over rows already in hand — stored rows, or the preview's
     `_InputRow`s laid over them. Everything `_engine_feed` decides beyond the reads is here,
-    so an overlaid feed and the stored one can only differ by the rows."""
+    so an overlaid feed and the stored one can only differ by the rows.
+
+    `figures` are the per-status figures to price the year with (2026-12-07 filing-status
+    spec §8), merged into the household dict by `_input_views`: `_engine_feed` passes the
+    year's own status', a re-assembly passes `feed.figures` back, and the filing comparison
+    passes each status' own. Required and keyword-only, as in `_input_views`: a feed
+    assembled without them would price the year with no standard deduction, silently."""
     on_return = _return_people(people, filing_status)
     columns = [person.id for person in on_return] or [None]
-    views = _input_views(year, rows, columns, filing_status)
+    views = _input_views(year, rows, columns, filing_status, figures=figures)
     assembled = _assemble_earners(views.stored, columns, person_tables)
     names = {person.id: person.name for person in on_return}
     # The bundles and the names beside them are ONE list read twice, so a summary can never
@@ -702,6 +875,7 @@ def _engine_feed_from_rows(
         brackets_missing_for_status=_missing_for_status(tables, filing_status, year),
         rows=list(rows),
         roster=list(people),
+        figures=dict(figures),
     )
 
 
@@ -753,47 +927,36 @@ async def _profile_salaries(
     return salaries
 
 
-async def _carried_forward(
-    db: AsyncSession, year: int, household: dict[str, Decimal]
-) -> dict[str, Decimal]:
-    """Last year's value for each CARRY_FORWARD_KEYS row THIS year has not stored.
-
-    Absent, strictly: a key the user has already answered — even with a zero — is never
-    second-guessed by a chip. All three are household keys, so the prior year holds exactly
-    one row each and no person column is involved.
-    """
-    absent = [key for key in CARRY_FORWARD_KEYS if key not in household]
-    if not absent:
-        return {}
-    rows = (
-        await db.execute(
-            select(TaxInput).where(TaxInput.year == year - 1, TaxInput.key.in_(absent))
-        )
-    ).scalars()
-    return {row.key: row.value for row in rows}
-
-
 async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     """Every definition, one item per PERSON COLUMN, with that column's own figures.
 
-    Columns are the people this year's return covers (`_return_people`): one — the
-    primary — for single and MFS, everybody for married-joint, and a single NULL column on
-    a database with no roster, which reproduces today's payload byte for byte. Household
-    keys always render exactly once, with person_id null.
+    Columns are `_form_columns` (2026-12-07 filing-status spec §9): everybody on the roster
+    when the household was married on the year's Dec 31, so a married-separate year shows
+    the spouse's column the filing comparison reads; the primary alone otherwise; and a
+    single NULL column on a database with no roster, which reproduces the pre-household
+    payload byte for byte. Household keys always render exactly once, with person_id null,
+    and their computed totals sum the RETURN's columns (`_return_people`), as the Summary
+    does. `married_at_year_end` says which case the columns are.
 
     An ENTERED line carries what is stored; a COMPUTED line carries what the engine makes
     of that column's components, a `formula` caption and no chip (2026-09-11 spec §1.6).
+    The per-status figures are not inputs: they live on the Tax tables card, so this payload
+    does not merge them, and no line offers last year's value any more.
     """
     definitions = list((await db.execute(select(TaxInputDefinition))).scalars())
     filing_status = await _filing_status(db, year)
-    people = _return_people(await load_people(db), filing_status)
-    columns: list[int | None] = [person.id for person in people] or [None]
+    # The year's own stored status, so the flag describes the YEAR, as on the brackets payload.
+    married, _basis, _date = await _married_for_year(db, year, filing_status)
+    roster = await load_people(db)
+    people, columns, return_columns = _form_columns(roster, filing_status, married)
 
     rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
     # What is STORED in each column and what each column COMPUTES from it (spec §1.4), in
     # the views the preview reads too — so a cell previewed while the user types is the cell
-    # this payload serves after Save.
-    views = _input_views(year, rows, columns, filing_status)
+    # this payload serves after Save. No figures, on purpose: no computed form line reads one.
+    views = _input_views(
+        year, rows, columns, filing_status, figures={}, return_columns=return_columns
+    )
 
     # ONE suggestion left (spec §1.2) and it is a household key, so it is the same in every
     # column. The nine formulas it used to carry are computed values now, served as `value`
@@ -814,12 +977,6 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     salaries = await _profile_salaries(db, columns, as_of, year_end=date(year, 12, 31))
     for column, salary in salaries.items():
         suggestions[column][ANNUAL_SALARY_KEY] = salary
-    # Household keys, so the same value in every column (a household row renders from the
-    # first one) — and the only suggestions on this payload that are not a sheet formula,
-    # which is what `suggestion_source` tells the chip.
-    carried = await _carried_forward(db, year, views.household)
-    for values in suggestions.values():
-        values.update(carried)
     by_section: dict[str, list[TaxInputItemOut]] = {}
     for definition in sorted(definitions, key=lambda d: (d.sort_order, d.key)):
         key = definition.key
@@ -861,7 +1018,6 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
                             key
                         )
                     ),
-                    suggestion_source=(CARRY_FORWARD_SOURCE if key in carried else None),
                     # The human formula, beside the figure, in place of the chip.
                     formula=FORMULA_CAPTIONS.get(key),
                 )
@@ -874,25 +1030,24 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
         filing_status=filing_status,
         people=[TaxPersonOut(id=person.id, name=person.name) for person in people],
         sections=[TaxInputSectionOut(section=name, items=by_section[name]) for name in ordered],
+        married_at_year_end=married,
     )
 
 
 async def _statuses_with_rows(db: AsyncSession, year: int) -> list[str]:
-    """Every filing status this YEAR has at least one stored bracket row for, sorted.
+    """Every filing status this YEAR has at least one stored bracket row or per-status
+    figure for, sorted.
 
     The editor's status tabs read it: "which tables have I already entered" is a question
     about the year, not about the tab currently open, so it rides on every brackets
-    payload rather than being re-derived per tab.
+    payload rather than being re-derived per tab. A status' deductions & credits live on
+    its tab too (2026-12-07 filing-status spec §10.2), so figures alone keep a tab open.
     """
-    return sorted(
-        (
-            await db.execute(
-                select(TaxBracket.filing_status).where(TaxBracket.year == year).distinct()
-            )
-        )
-        .scalars()
-        .all()
+    statuses = union(
+        select(TaxBracket.filing_status).where(TaxBracket.year == year),
+        select(TaxStatusFigure.filing_status).where(TaxStatusFigure.year == year),
     )
+    return sorted((await db.execute(statuses)).scalars().all())
 
 
 async def _brackets_payload(
@@ -919,6 +1074,13 @@ async def _brackets_payload(
     # feed builds its columns from, so the strip shows exactly the earners whose tables that
     # status would walk. A person with rows under another status is not one of them.
     people = _return_people(await load_people(db), filing_status)
+    # This status' deductions & credits beside last year's for the same status (2026-12-07
+    # filing-status spec §10.2), and whether the YEAR is a married one. That flag reads the
+    # year's own stored status, never this tab's: without a marriage date the status is the
+    # only evidence, and the married tabs must not come and go with the tab being opened.
+    current = await _status_figures(db, year, filing_status)
+    prior = await _status_figures(db, year - 1, filing_status)
+    married, _basis, _date = await _married_for_year(db, year, await _filing_status(db, year))
     return BracketsOut(
         year=year,
         filing_status=filing_status,
@@ -936,6 +1098,16 @@ async def _brackets_payload(
             )
             for person in people
         ],
+        figures=[
+            StatusFigureOut(
+                key=key,
+                label=STATUS_FIGURE_LABELS[key],
+                value=current.get(key),
+                last_year=prior.get(key),
+            )
+            for key in STATUS_FIGURE_KEYS
+        ],
+        married_at_year_end=married,
     )
 
 
@@ -1002,10 +1174,20 @@ async def update_year(
     with an Undo, like the inputs PUT beside it: the row image goes into the batch, the label
     names the change, and the batch id rides `X-Change-Batch`. An unchanged status records
     nothing and so offers no Undo.
+
+    The Dec 31 rule (2026-12-07 filing-status spec §5): a status the marriage date rules out
+    is refused with 422 and the sentence the status options show, before anything is
+    written. That holds when the body repeats the stored status too, because a write says
+    the status is right. With no marriage date nothing is refused. Reads never apply the
+    rule: a year stored before the date was entered keeps its status and keeps computing.
     """
     row = await db.get(TaxYear, year)
     if row is None:
         raise HTTPException(status_code=404, detail=f"tax year {year} not found")
+    # After the 404: a year that does not exist has no status to judge.
+    reason = unavailable_reason(year, await read_marriage_date(db), body.filing_status)
+    if reason is not None:
+        raise HTTPException(status_code=422, detail=reason)
     before = row_image(row)
     row.filing_status = body.filing_status
     batch.record_update(row, before)
@@ -1025,11 +1207,17 @@ async def get_status_options(
     count on the return and which bracket tables the engine would refuse the year without —
     read with the same `_return_people` and `_missing_for_status` the engine feed applies,
     so the Change… dialog states the server's rules rather than a client copy of them. One
-    bracket query for every status."""
+    bracket query for every status.
+
+    Each option also says whether the Dec 31 rule allows it (2026-12-07 filing-status spec
+    §5), with the PATCH's own refusal sentence, and the payload says whether the year was a
+    married one and on what evidence. The CURRENT status may be one the rule rules out
+    (stored before the marriage date was entered): it is reported, never rejected."""
     row = await db.get(TaxYear, year)
     if row is None:
         raise HTTPException(status_code=404, detail=f"tax year {year} not found")
     roster = await load_people(db)
+    married, basis, marriage_date = await _married_for_year(db, year, row.filing_status)
     by_status: dict[str, dict[str, list[Bracket]]] = {}
     for bracket in (
         await db.execute(
@@ -1044,6 +1232,7 @@ async def get_status_options(
     card_year = year == _current_tax_year()
     for status in FILING_STATUSES:
         missing = _missing_for_status(by_status.get(status, {}), status, year)
+        reason = unavailable_reason(year, marriage_date, status)
         options.append(
             TaxStatusOptionOut(
                 status=status,
@@ -1058,9 +1247,17 @@ async def get_status_options(
                     TaxPersonOut(id=person.id, name=person.name)
                     for person in (_withholding_people(roster, status) if card_year else [])
                 ],
+                available=reason is None,
+                unavailable_reason=reason,
             )
         )
-    return TaxStatusOptionsOut(year=year, current=row.filing_status, options=options)
+    return TaxStatusOptionsOut(
+        year=year,
+        current=row.filing_status,
+        options=options,
+        married_at_year_end=married,
+        married_basis=basis,
+    )
 
 
 @router.delete("/years/{year}", status_code=204)
@@ -1068,9 +1265,10 @@ async def delete_year(year: YearPath, db: AsyncSession = Depends(get_db)) -> Res
     """Remove a tax year and everything under it — the exit for a typo'd year.
 
     Every write auto-creates its year (`_ensure_year`), so a mistyped 2103 would otherwise
-    linger forever. Core DELETE, not an ORM cascade: both child FKs carry ondelete=CASCADE
-    in Postgres and `TaxYear` declares no relationships, so one statement removes the whole
-    year vertical (put_brackets' core-statement precedent). `tax_input_definitions` is
+    linger forever. Core DELETE, not an ORM cascade: all three child FKs (inputs, brackets,
+    status figures) carry ondelete=CASCADE in Postgres and `TaxYear` declares no
+    relationships, so one statement removes the whole year vertical (put_brackets'
+    core-statement precedent). `tax_input_definitions` is
     year-independent seed data and is untouched. Deletion is not a tombstone either — any
     write path recreates the year, so empty-PUT-creates stays law. Re-import interplay: same
     sheet-wins posture as the PUTs — deleting an IMPORTED year is undone by the next workbook
@@ -1329,9 +1527,11 @@ async def preview_inputs(
     await _require_year(db, year)
     resolved, people = await _resolve_input_rows(db, body)
     filing_status = await _filing_status(db, year)
-    columns: list[int | None] = [person.id for person in _return_people(people, filing_status)] or [
-        None
-    ]
+    # The GET's own columns (`_form_columns`, `_input_people` inside), so a spouse's computed
+    # lines on a married-separate year move as the user types, and the household's totals
+    # stay the return's.
+    married, _basis, _date = await _married_for_year(db, year, filing_status)
+    _shown, columns, return_columns = _form_columns(people, filing_status, married)
     # The PUT's own column, computed the PUT's way: a body line for the primary lands ON
     # their legacy NULL row, so the overlay below has to take that row out rather than stack
     # a second one beside it and preview the sum of both.
@@ -1352,7 +1552,10 @@ async def preview_inputs(
         for (key, person_id), value in overlaid.items()
     ]
 
-    views = _input_views(year, rows, columns, filing_status)
+    # No figures, as on the GET this previews (`_inputs_payload`): no computed line reads one.
+    views = _input_views(
+        year, rows, columns, filing_status, figures={}, return_columns=return_columns
+    )
     items: list[DerivedPreviewItemOut] = []
     for key in DERIVED_KEYS:
         per_person = key in PER_PERSON_DERIVED_KEYS
@@ -1513,6 +1716,113 @@ async def put_brackets(
     return await _brackets_payload(db, year, body.filing_status)
 
 
+# The figures PUT's refusals beside the money bound (2026-12-07 filing-status spec §10.2), in
+# the inputs PUT's vocabulary: an unknown key is named, a bad value is addressed by its field.
+UNKNOWN_FIGURE_MESSAGE = "unknown figure key(s): {keys}"
+NEGATIVE_FIGURE_MESSAGE = "figures.{key} must not be negative"
+
+
+def _validated_figure(key: str, value: Decimal | None) -> Decimal | None:
+    """One figure at the column scale, Numeric(14,4); null stays null (it deletes).
+
+    `quantize_price` is the inputs PUT's own bound and rounding, so a figure is rounded or
+    refused exactly as the input row it used to be; `+ ZERO` collapses a signed zero
+    (`_validated_input_value` says why). A deduction or a credit is never negative, and the
+    check runs AFTER rounding, so a value that rounds to zero is a zero.
+    """
+    if value is None:
+        return None
+    quantized = quantize_price(value, f"figures.{key}", max_abs=MONEY_MAX_ABS_14_4) + ZERO
+    if quantized < 0:
+        raise HTTPException(status_code=422, detail=NEGATIVE_FIGURE_MESSAGE.format(key=key))
+    return quantized
+
+
+@router.put("/years/{year}/figures", response_model=BracketsOut)
+async def put_figures(
+    year: YearPath,
+    body: StatusFiguresIn,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    batch: ChangeBatch = Depends(change_batch),
+) -> BracketsOut:
+    """Upsert one status' deductions & credits (2026-12-07 filing-status spec §10.2). A null
+    deletes a figure, and a key the body leaves out is untouched.
+
+    Everything that can refuse runs BEFORE the first write, as in the inputs PUT: an unknown
+    key, a negative value, a value past the money bound. The year is auto-created like every
+    editor's (`_ensure_year`). CHANGE-LOGGED like the input rows these figures were until
+    this batch, so a save offers Undo; an unchanged save records nothing and sends no batch
+    header. Re-import interplay: a SINGLE figure of an imported year is the sheet's, so the
+    next workbook import overwrites it (spec §13); other statuses' figures are invisible to
+    the importer. Answers with the brackets payload for that status, which carries the card.
+    """
+    unknown = sorted(set(body.figures) - set(STATUS_FIGURE_KEYS))
+    if unknown:
+        raise HTTPException(status_code=422, detail=UNKNOWN_FIGURE_MESSAGE.format(keys=unknown))
+    validated = {key: _validated_figure(key, value) for key, value in body.figures.items()}
+
+    await _ensure_year(db, year)
+    existing = {
+        row.key: row
+        for row in (
+            await db.execute(
+                select(TaxStatusFigure).where(
+                    TaxStatusFigure.year == year,
+                    TaxStatusFigure.filing_status == body.filing_status,
+                )
+            )
+        ).scalars()
+    }
+    for key, value in validated.items():
+        row = existing.get(key)
+        if value is None:
+            if row is not None:
+                batch.record_delete(row)  # the image is needed BEFORE the delete
+                await db.delete(row)
+        elif row is None:
+            fresh = TaxStatusFigure(
+                year=year, filing_status=body.filing_status, key=key, value=value
+            )
+            db.add(fresh)
+            await db.flush()  # the image needs the generated id
+            batch.record_insert(fresh)
+        else:
+            before = row_image(row)
+            row.value = value
+            batch.record_update(row, before)  # an unchanged value records nothing
+    label = FILING_STATUS_LABELS[body.filing_status]
+    batch.label = f"Changed {year} {label} deductions & credits"
+    response.headers.update(batch_header(await batch.commit()))
+    return await _brackets_payload(db, year, body.filing_status)
+
+
+async def _clone_figures(
+    db: AsyncSession, source_year: int, year: int, target_status: str
+) -> Literal["verbatim_ok", "review"] | None:
+    """Copy the source year's SINGLE figures into (year, target_status), only when that
+    target holds no figures at all (2026-12-07 filing-status spec §10.3). A partial set is
+    the user's work in progress and a stored figure is never overwritten, so either way
+    nothing is copied. Returns the card's review flag, or None when nothing was copied.
+
+    `verbatim_ok` only for a year's own Single figures cloned into MFS, which equal Single's;
+    `review` into MFJ (joint figures are normally twice Single's) and from any other year
+    (those figures belong to that year)."""
+    if await _status_figures(db, year, target_status):
+        return None
+    source = await _status_figures(db, source_year, SINGLE)
+    if not source:
+        return None
+    db.add_all(
+        TaxStatusFigure(year=year, filing_status=target_status, key=key, value=value)
+        for key, value in source.items()
+    )
+    await db.flush()
+    if source_year == year and target_status == MARRIED_SEPARATE:
+        return "verbatim_ok"
+    return "review"
+
+
 @router.post("/years/{year}/clone-brackets-from/{source_year}", response_model=ClonedBracketsOut)
 async def clone_brackets(
     year: YearPath,
@@ -1527,6 +1837,10 @@ async def clone_brackets(
     source year may be the target year: cloning 2026-single into 2026-married_joint is
     exactly the page's "Clone as MFJ" button, and the emptiness guard below is what keeps
     it from being a no-op or a duplicate.
+
+    The source year's Single deductions & credits come across too, but only into a target
+    status with none at all (2026-12-07 filing-status spec §10.3); `review_flags.figures`
+    says whether any did and how far to trust them.
     """
     source_rows = list(
         (
@@ -1572,6 +1886,8 @@ async def clone_brackets(
                 threshold=row.threshold,
             )
         )
+    # In the same transaction as the tables: a clone either lands whole or not at all.
+    figures_flag = await _clone_figures(db, source_year, year, target_status)
     await db.commit()
     payload = await _brackets_payload(db, year, target_status)
     return ClonedBracketsOut(
@@ -1581,11 +1897,16 @@ async def clone_brackets(
         jurisdictions=payload.jurisdictions,
         people=payload.people,
         per_person=payload.per_person,
+        figures=payload.figures,
+        married_at_year_end=payload.married_at_year_end,
         # The FIXED six-table classification, not "what happened to be in the source": the
         # flags describe which tables are status-SENSITIVE, which is a property of the tax
         # code rather than of this particular clone.
         review_flags=BracketReviewFlags(
-            verbatim_ok=list(VERBATIM_OK_JURISDICTIONS), review=list(REVIEW_JURISDICTIONS)
+            verbatim_ok=list(VERBATIM_OK_JURISDICTIONS),
+            review=list(REVIEW_JURISDICTIONS),
+            # The one flag that IS about this clone: which figures came across, if any.
+            figures=figures_flag,
         ),
     )
 
@@ -1750,7 +2071,8 @@ async def get_summary(year: YearPath, db: AsyncSession = Depends(get_db)) -> Tax
 
 @router.get("/summary", response_model=TaxSummariesOut)
 async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesOut:
-    """The trend feed: one summary per year that has at least one stored input.
+    """The trend feed: one summary per year that has at least one stored input. A stored
+    `tax_inputs` row, that is: a year's per-status figures alone do not make it a data year.
 
     A year whose status has no tables is SKIPPED rather than served with null sections —
     `years` is consumed positionally by the chart builders — and named in `incomplete` so
@@ -1765,8 +2087,15 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
     incomplete: list[IncompleteYearOut] = []
     for year in years:
         feed = await _engine_feed(db, year, people)
-        # A year with no inputs computes an all-zero column — noise in a trend chart.
-        if not feed.inputs:
+        # A year with no inputs computes an all-zero column — noise in a trend chart. The
+        # STORED rows decide, never `feed.inputs`: the year's figures are merged into those
+        # (2026-12-07 filing-status spec §8), so a year holding figures alone, as a clone
+        # into a new year leaves it, would pass with a bogus total. Membership is anyone's
+        # stored row, on the return or not — the rule overview's `available_years` applies
+        # — so a year whose only rows are a spouse's, filed separately, still charts:
+        # deliberately, since the year holds data even when the return it prices (the
+        # primary's alone) carries none of it.
+        if not feed.rows:
             continue
         if not feed.computable:
             incomplete.append(
@@ -1779,6 +2108,192 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
             continue
         summaries.append(_summary_out(_breakdown_for(feed), feed))
     return TaxSummariesOut(years=summaries, incomplete=incomplete)
+
+
+# --- the filing-status comparison (2026-12-07 filing-status spec §11): one year priced under
+# every status the household could file, from ONE set of reads. The rules live in
+# `services/filing_comparison`; this router's share is the reads and the assembly. Every
+# return goes through `_engine_feed_from_rows` — the Summary's own pure assembly — so a
+# column and the Summary can only differ by the rows, tables and figures they were handed,
+# and by the comparison's own rules, which the Summary lacks: the state line floored at zero
+# on every return, and on MFS the deduction coupling and the 1,500 capital-loss clamp.
+
+
+def _comparison_return(
+    year: int,
+    filing_status: str,
+    people: list[Person],
+    rows: Sequence[TaxInput | _InputRow],
+    tables: dict[str, list[Bracket]],
+    person_tables: dict[int, dict[str, list[Bracket]]],
+    figures: Mapping[str, Decimal],
+    owner: Person | None,
+) -> filing_comparison.ReturnFeed:
+    """One return of one scenario, assembled exactly as the Summary assembles a year filed
+    under `filing_status` over `people` and `rows`. `owner` is whose return it is — None for
+    the joint one, which is nobody's alone."""
+    feed = _engine_feed_from_rows(
+        year, filing_status, people, rows, tables, person_tables, figures=figures
+    )
+    return filing_comparison.ReturnFeed(
+        person_id=None if owner is None else owner.id,
+        name=None if owner is None else owner.name,
+        inputs=feed.inputs,
+        earners=feed.earners,
+    )
+
+
+def _comparison_scenarios(
+    year: int,
+    filing_status: str,
+    married: bool,
+    roster: list[Person],
+    rows: Sequence[TaxInput | _InputRow],
+    tables_by_status: Mapping[str, StatusTables],
+    figures_by_status: Mapping[str, Mapping[str, Decimal]],
+) -> list[filing_comparison.ScenarioFeed]:
+    """Every column's returns, assembled (spec §11.2).
+
+    MFJ and an unmarried year's Single are each ONE return, built by the Summary's own call
+    over the whole roster and every row, so when the year is filed that way the column equals
+    the Summary to the cent — except when the Summary's state line is negative, which the
+    comparison floors at zero. That call's `_return_people` decides who is on the return: MFJ
+    covers the whole roster, but the unmarried Single covers the PRIMARY alone, so a
+    partner's per-person rows stay off it exactly as they stay off the Summary. The separate
+    returns (MFS, and Single as a married year's reference) are one per roster person,
+    primary first, each over `separate_rows`' share of the rows.
+
+    Each column walks its own status' four status-sensitive tables, but payroll — the
+    defaults AND every person's own tables — comes from the year's OWN status in every
+    column, so a spouse without a table of their own walks the year-status default, never
+    another person's schedule.
+    """
+    year_tables, year_person_tables = tables_by_status.get(filing_status, ({}, {}))
+    plan = filing_comparison.SCENARIOS_MARRIED if married else filing_comparison.SCENARIOS_UNMARRIED
+    scenarios: list[filing_comparison.ScenarioFeed] = []
+    for status, role in plan:
+        status_tables, _status_person_tables = tables_by_status.get(status, ({}, {}))
+        tables = filing_comparison.scenario_tables(status_tables, year_tables)
+        figures = figures_by_status.get(status, {})
+        if status == MARRIED_JOINT or not married:
+            owner = None if status == MARRIED_JOINT else next(iter(roster), None)
+            returns = [
+                _comparison_return(
+                    year, status, roster, rows, tables, year_person_tables, figures, owner
+                )
+            ]
+        else:
+            people: list[Person | None] = list(roster) or [None]
+            columns = [None if person is None else person.id for person in people]
+            returns = [
+                _comparison_return(
+                    year,
+                    status,
+                    [] if person is None else [person],
+                    own_rows,
+                    tables,
+                    year_person_tables,
+                    figures,
+                    person,
+                )
+                for person, own_rows in zip(
+                    people, filing_comparison.separate_rows(rows, columns), strict=True
+                )
+            ]
+        scenarios.append(
+            filing_comparison.ScenarioFeed(
+                filing_status=status,
+                role=role,
+                is_current=status == filing_status,
+                returns=returns,
+                tables=tables,
+                figures=figures,
+            )
+        )
+    return scenarios
+
+
+def _comparison_lines_out(lines: filing_comparison.Lines) -> ComparisonLinesOut:
+    return ComparisonLinesOut(
+        federal=lines.federal,
+        capital_gains=lines.capital_gains,
+        niit=lines.niit,
+        state=lines.state,
+        medicare=lines.medicare,
+        social_security=lines.social_security,
+        disability=lines.disability,
+    )
+
+
+def _comparison_return_out(result: filing_comparison.ReturnResult) -> ComparisonReturnOut:
+    return ComparisonReturnOut(
+        person_id=result.person_id,
+        name=result.name,
+        total_tax=result.total_tax,
+        lines=_comparison_lines_out(result.lines),
+        agi=result.agi,
+        deduction_method=result.deduction_method,
+        deduction_amount=result.deduction_amount,
+    )
+
+
+def _comparison_scenario_out(scenario: filing_comparison.ScenarioResult) -> ComparisonScenarioOut:
+    return ComparisonScenarioOut(
+        filing_status=scenario.filing_status,
+        label=FILING_STATUS_LABELS[scenario.filing_status],
+        role=scenario.role,
+        is_current=scenario.is_current,
+        tables_missing=scenario.tables_missing,
+        figures_missing=scenario.figures_missing,
+        computable=scenario.computable,
+        comparable=scenario.comparable,
+        total_tax=scenario.total_tax,
+        difference=scenario.difference,
+        lines=None if scenario.lines is None else _comparison_lines_out(scenario.lines),
+        deduction_rule=scenario.deduction_rule,
+        returns=[_comparison_return_out(result) for result in scenario.returns],
+        notes=scenario.notes,
+        warnings=scenario.warnings,
+    )
+
+
+@router.get("/years/{year}/filing-comparison", response_model=FilingComparisonOut)
+async def get_filing_comparison(
+    year: YearPath, db: AsyncSession = Depends(get_db)
+) -> FilingComparisonOut:
+    """The year priced under every status the household could file (2026-12-07
+    filing-status spec §11).
+
+    A pure read: six reads at most — the year, the marriage date, the roster, the rows,
+    every status' tables, every status' figures — and up to seven engine runs for a couple
+    (MFJ 1, MFS 4, Single 2); 1 + 3·max(n, 1) for a roster of n, since a year with no roster
+    still files one return per column (an unmarried year runs one). An unknown year is the
+    Summary's 404; nothing STORED ever refuses, and a gap is reported in the column it
+    affects.
+    """
+    # ONE read of the year row: the 404 and the status both come from it, where
+    # `_require_year` then `_filing_status` would read it twice.
+    filing_status = (await _require_year(db, year)).filing_status
+    married, basis, marriage_date = await _married_for_year(db, year, filing_status)
+    roster = await load_people(db)
+    rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
+    tables_by_status = await _engine_tables_by_status(db, year)
+    figures_by_status = await _figures_by_status(db, year)
+    scenarios = _comparison_scenarios(
+        year, filing_status, married, roster, rows, tables_by_status, figures_by_status
+    )
+    comparison = filing_comparison.compare(year, scenarios, married=married)
+    year_tables, _year_person_tables = tables_by_status.get(filing_status, ({}, {}))
+    return FilingComparisonOut(
+        year=year,
+        filing_status=filing_status,
+        married_at_year_end=married,
+        married_basis=basis,
+        marriage_date=marriage_date,
+        recommended=comparison.recommended,
+        payroll_tables_missing=filing_comparison.payroll_tables_missing(year_tables),
+        scenarios=[_comparison_scenario_out(scenario) for scenario in comparison.scenarios],
+    )
 
 
 # --- the "Will I owe?" tracker (2026-08-21 spec §4): the engine's liability for the year
@@ -2203,7 +2718,13 @@ def _overlay_pricer(
             for (key, person_id), value in overlaid.items()
         ]
         overlay_feed = _engine_feed_from_rows(
-            feed.year, feed.filing_status, feed.roster, rows, feed.tables, feed.person_tables
+            feed.year,
+            feed.filing_status,
+            feed.roster,
+            rows,
+            feed.tables,
+            feed.person_tables,
+            figures=feed.figures,
         )
         return _money(_breakdown_for(overlay_feed).totals.total_tax)
 

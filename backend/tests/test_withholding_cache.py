@@ -32,6 +32,7 @@ from app.models import (
     Security,
     TaxBracket,
     TaxInput,
+    TaxStatusFigure,
     TaxYear,
     VestDateException,
 )
@@ -126,6 +127,12 @@ MUTATIONS = {
     "tax_brackets": lambda db: _run(
         db,
         update(TaxBracket).where(TaxBracket.jurisdiction == "state").values(rate=Decimal("0.06")),
+    ),
+    "tax_status_figures": lambda db: _add(
+        db,
+        TaxStatusFigure(
+            year=YEAR, filing_status="single", key="standard_deduction", value=Decimal("15000")
+        ),
     ),
     "people": lambda db: _run(db, update(Person).values(name="Renamed")),
     "paycheck_profiles": lambda db: _run(

@@ -47,6 +47,7 @@ from app.models import (
     TaxBracket,
     TaxInput,
     TaxInputDefinition,
+    TaxStatusFigure,
     TaxYear,
 )
 from app.seed import seed_tax_definitions
@@ -64,7 +65,7 @@ from app.services.people import load_people, primary_person
 from app.services.portfolio_accounts import resolve_portfolio_account
 from app.services.spending_guard import records_something
 from app.services.tax_service import FOLDED_TO_BASE_CG
-from app.tax_keys import DERIVED_KEYS, PER_PERSON_KEYS, SINGLE
+from app.tax_keys import DERIVED_KEYS, PER_PERSON_KEYS, SINGLE, STATUS_FIGURE_KEYS
 
 
 def _diff_update(obj, fields: dict, counts, report: SheetReport, sample_key: str) -> bool:
@@ -689,14 +690,22 @@ async def apply_spending(db: AsyncSession, parsed: ParsedSpending, report: Sheet
 async def apply_taxes(db: AsyncSession, parsed: ParsedTaxes, report: SheetReport) -> None:
     year_counts = report.counts("tax_years")
     input_counts = report.counts("tax_inputs")
+    figure_counts = report.counts("tax_status_figures")
     bracket_counts = report.counts("tax_brackets")
+
+    # The parser still emits the standard deduction and the two state figures under their
+    # input keys (2026-12-07 filing-status spec §13). The workbook is a single filer's sheet,
+    # so they are the years' SINGLE figures, split off here BEFORE the known-keys check,
+    # which would reject them: they are not input definitions any more.
+    figure_items = [item for item in parsed.inputs if item.key in STATUS_FIGURE_KEYS]
+    input_items = [item for item in parsed.inputs if item.key not in STATUS_FIGURE_KEYS]
 
     # The importer FKs tax_inputs.key -> tax_input_definitions; make sure the (insert-only)
     # seed has run so the Task 2 keys exist on older databases.
     await seed_tax_definitions(db)
     await db.flush()
     known_keys = set((await db.execute(select(TaxInputDefinition.key))).scalars().all())
-    for item in parsed.inputs:
+    for item in input_items:
         if item.key not in known_keys:
             report.errors.append(
                 f"Taxes: input key {item.key!r} is not defined in app/tax_keys.py — "
@@ -719,7 +728,10 @@ async def apply_taxes(db: AsyncSession, parsed: ParsedTaxes, report: SheetReport
         if year in existing_years:
             year_counts.skips += 1
         else:
-            db.add(TaxYear(year=year))
+            # Single, explicitly: never the marriage-date default the editors' `_ensure_year`
+            # applies. The workbook is a single filer's sheet and only ever writes Single
+            # data (2026-12-07 filing-status spec §5).
+            db.add(TaxYear(year=year, filing_status=SINGLE))
             year_counts.creates += 1
             report.add_sample(f"tax_years[{year}]: created")
     await db.flush()
@@ -750,9 +762,9 @@ async def apply_taxes(db: AsyncSession, parsed: ParsedTaxes, report: SheetReport
             f"tax_inputs: {skipped_derived} computed cells skipped "
             "(derived totals are computed, never stored)"
         )
-    sheet_input_keys = {item.key for item in parsed.inputs if item.key not in DERIVED_KEYS}
+    sheet_input_keys = {item.key for item in input_items if item.key not in DERIVED_KEYS}
     incoming_input_keys: set[tuple[int, str, int | None]] = set()
-    for item in parsed.inputs:
+    for item in input_items:
         if item.key in DERIVED_KEYS:
             continue
         key = (item.year, item.key, owner_of(item.key))
@@ -793,6 +805,50 @@ async def apply_taxes(db: AsyncSession, parsed: ParsedTaxes, report: SheetReport
         await db.delete(row)
         input_counts.deletes += 1
         report.add_sample(f"tax_inputs[{key[0]}/{key[1]}]: deleted (cell left sheet)")
+
+    # The Single figures, with the inputs' sheet-wins posture (spec §13): upserted within
+    # the imported years, and a figure whose cell left the sheet is deleted for that year.
+    # Only the Single figures of the imported years are read, and only keys the sheet
+    # carries in some year are swept: other statuses' figures and other years' are
+    # dashboard-only data the workbook has no opinion about, as married bracket tables are.
+    existing_figures = {
+        (f.year, f.key): f
+        for f in (
+            await db.execute(
+                select(TaxStatusFigure).where(
+                    TaxStatusFigure.year.in_(imported_years),
+                    TaxStatusFigure.filing_status == SINGLE,
+                )
+            )
+        ).scalars()
+    }
+    sheet_figure_keys = {item.key for item in figure_items}
+    incoming_figure_keys: set[tuple[int, str]] = set()
+    for item in figure_items:
+        key = (item.year, item.key)
+        incoming_figure_keys.add(key)
+        row = existing_figures.get(key)
+        if row is None:
+            db.add(
+                TaxStatusFigure(
+                    year=item.year, filing_status=SINGLE, key=item.key, value=item.value
+                )
+            )
+            figure_counts.creates += 1
+        else:
+            _diff_update(
+                row,
+                {"value": item.value},
+                figure_counts,
+                report,
+                f"tax_status_figures[{item.year}/{item.key}]",
+            )
+    for key, row in existing_figures.items():
+        if key in incoming_figure_keys or key[1] not in sheet_figure_keys:
+            continue
+        await db.delete(row)
+        figure_counts.deletes += 1
+        report.add_sample(f"tax_status_figures[{key[0]}/{key[1]}]: deleted (cell left sheet)")
 
     # SINGLE-status rows only, at every step: the married tables are dashboard-only data
     # the workbook has no opinion about, so the importer cannot diff, write or delete them.

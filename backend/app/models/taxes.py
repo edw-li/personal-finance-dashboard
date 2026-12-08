@@ -70,6 +70,35 @@ class TaxBracket(Base):
     threshold: Mapped[Decimal] = mapped_column(Numeric(12, 2))
 
 
+class TaxStatusFigure(Base):
+    """One per-status figure of a tax year (2026-12-07 filing-status spec §6.1).
+
+    The standard deduction, the CA standard deduction and the CA exemption credits are
+    published PER FILING STATUS (the joint figures are normally twice Single's), so a year
+    priced under three statuses needs three of each. Until 2026-12-07 they were household
+    `tax_inputs` rows, which can only ever hold one status' figure.
+
+    `key` is one of tax_keys.STATUS_FIGURE_KEYS and `filing_status` one of FILING_STATUSES,
+    both validated in Python by the PUT (the `tax_brackets.filing_status` precedent). The
+    engine still reads them from its flat input dict under the same keys: the feed merges the
+    year's own-status figures into the household dict (`api/taxes._input_views`).
+    """
+
+    __tablename__ = "tax_status_figures"
+    __table_args__ = (
+        UniqueConstraint(
+            "year", "filing_status", "key", name="uq_tax_status_figures_year_status_key"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    year: Mapped[int] = mapped_column(ForeignKey("tax_years.year", ondelete="CASCADE"))
+    filing_status: Mapped[str] = mapped_column(String(20))
+    key: Mapped[str] = mapped_column(String(64))
+    # (14,4): the tax_inputs scale these figures were stored at before they moved here.
+    value: Mapped[Decimal] = mapped_column(Numeric(14, 4))
+
+
 class TaxInputDefinition(Base):
     __tablename__ = "tax_input_definitions"
 

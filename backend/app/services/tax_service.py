@@ -81,6 +81,19 @@ NIIT_WARNING = (
     "NIIT is computed as its own line; store the base rates 0.15/0.2"
 )
 
+# Which deduction a return takes (2026-12-07 filing-status spec §7.1). `best` is the rule
+# the engine has always applied — the larger of the two, the choice any filer makes for
+# themselves. The forced modes exist for married filing separately, where the statute takes
+# the choice away: if one spouse itemizes, the other must too (IRC §63(c)(6)(A)), so the
+# comparison prices every separate return under BOTH rules and keeps the cheaper pair.
+DEDUCTION_BEST = "best"
+DEDUCTION_STANDARD = "standard"
+DEDUCTION_ITEMIZED = "itemized"
+DEDUCTION_MODES = (DEDUCTION_BEST, DEDUCTION_STANDARD, DEDUCTION_ITEMIZED)
+# A programming error, not a data state: callers pass one of the constants above, never a
+# stored value, so an unknown mode raises instead of degrading to a guess.
+UNKNOWN_DEDUCTION_MESSAGE = "deduction must be one of {modes}; got {mode!r}"
+
 # NIIT (2026-08-31 spec C2): 3.8% of the smaller of net investment income and the MAGI
 # excess over the status threshold — an explicit line since this batch. The sheet instead
 # folded the surcharge into CG bracket rates 2/3 (15 -> 18.8, 20 -> 23.8, cached from an
@@ -110,13 +123,27 @@ SUGGESTION_QUANTUM = Decimal("0.0001")
 # (2026-09-23 spec §W2): the withholding side always projects the full year, so a
 # year-to-date count here would put the two halves of "Will I owe?" on different bases.
 PAYCHECKS_PER_YEAR = Decimal("24")
+# The SALT cap's steps under the 2025 reconciliation act's amendment of IRC §164(b)(7)
+# (2026-12-07 filing-status spec §7.3). Statutory constants in code, bracket values as
+# data — the same split the SALT cap has always used:
+#   - through 2024: 10000, with nothing to phase down (the cap already IS the floor);
+#   - 2025: 40000, phased down above 500000 of MAGI;
+#   - 2026: 40400 and 505000;
+#   - 2027-2029: each 101% of the year before, UNROUNDED, until the IRS publishes the
+#     year's pair — the published figures then replace the computed ones here;
+#   - 2030 on: 10000 again, with no phase-down.
 SALT_CAP_FIRST_RAISED_YEAR = 2025
+SALT_CAP_LAST_RAISED_YEAR = 2029
 SALT_CAP_BEFORE = Decimal("10000")
 SALT_CAP_FROM = Decimal("40000")
-# OBBBA's phase-down of the RAISED cap: above 500000 of MAGI the cap sheds 30 cents per
-# dollar, never falling below the 10000 base. Statutory constants in code, bracket values
-# as data — the same split the SALT cap itself has always used.
 SALT_PHASEDOWN_MAGI = Decimal("500000")
+SALT_INDEXED_BASE_YEAR = 2026
+SALT_CAP_2026 = Decimal("40400")
+SALT_PHASEDOWN_MAGI_2026 = Decimal("505000")
+SALT_INDEX_FACTOR = Decimal("1.01")
+# Above the threshold a raised cap sheds 30 cents per dollar of MAGI, never falling below
+# the 10000 base. Filing separately the threshold is halved, but the rate and the floor act
+# on the FULL cap, and the separate return then takes half of the result (`salt_cap`).
 SALT_PHASEDOWN_RATE = Decimal("0.30")
 SALT_PHASEDOWN_FLOOR = Decimal("10000")
 # The deductible capital LOSS per return (halved filing separately). TWO consumers, one
@@ -127,7 +154,12 @@ CAPITAL_LOSS_LIMIT = Decimal("3000")
 MFS_HALF = Decimal("2")
 
 # Every input key `compute_breakdown` reads, in tax_keys definition order (== the order
-# the inputs form renders), so the missing-key warning reads like the form.
+# the inputs form renders), so the missing-key warning reads like the form. The three
+# per-status figures (tax_keys.STATUS_FIGURE_KEYS: standard_deduction,
+# state_standard_deduction, state_exemption_credits) are no longer definitions since
+# 2026-12-07 — they live in `tax_status_figures` — but the feed merges them into the
+# engine's dict under these same keys, so they keep their place here, and the warning
+# still names one that is missing where the form used to show it.
 ENGINE_INPUT_KEYS: tuple[str, ...] = (
     "latest_w2_income",
     "other_w2_income",
@@ -476,6 +508,12 @@ class TaxBreakdown:
     niit: JurisdictionResult
     totals: TaxTotals
     warnings: list[str] = field(default_factory=list)
+    # The deduction the federal line took, and its size BEFORE §199A (2026-12-07
+    # filing-status spec §7.2). Under `best`, itemized is reported only when it EXCEEDS
+    # standard, so a tie reads standard — the way max() has always resolved it. Defaulted,
+    # so nothing that builds a breakdown elsewhere has to change.
+    deduction_method: str = DEDUCTION_STANDARD
+    deduction_amount: Decimal = ZERO
 
 
 def _rate(tax: Decimal, base: Decimal) -> Decimal | None:
@@ -573,6 +611,7 @@ def compute_breakdown(
     *,
     filing_status: str = SINGLE,
     earners: list[EarnerWages] | None = None,
+    deduction: str = DEDUCTION_BEST,
 ) -> TaxBreakdown:
     """The canonical model, per the Plan 5 Workbook reference.
 
@@ -596,7 +635,16 @@ def compute_breakdown(
     did, so the whole default path — and the golden suite — is byte-identical. An EMPTY
     list is not "one earner with nothing": it means no wage data at all, and reads like a
     year with no W-2.
+
+    `deduction` picks the federal deduction (2026-12-07 filing-status spec §7.1). `best`,
+    the default, is the larger of standard and itemized — the path every golden pins;
+    `standard` and `itemized` force that figure, for the separate-return comparison. §199A
+    is added on top in every mode. An unknown mode raises ValueError.
     """
+    if deduction not in DEDUCTION_MODES:
+        raise ValueError(
+            UNKNOWN_DEDUCTION_MESSAGE.format(modes=", ".join(DEDUCTION_MODES), mode=deduction)
+        )
     # A copy of the WHOLE dict, not just the engine's keys: materialization below reads
     # the components (annual_salary, pretax_dental, itemized_salt, ...), which are inputs
     # the engine itself never walks.
@@ -671,10 +719,19 @@ def compute_breakdown(
     # it inside the itemized total — where it vanished for every year the standard deduction
     # won. It is added to the below-the-line total rather than to the itemized figure so a
     # standard-deduction year gets it too.
-    fed_deduction = (
-        max(values["standard_deduction"], values["itemized_deduction"])
-        + values["itemized_sec199a_div"]
-    )
+    #
+    # WHICH deduction (2026-12-07 filing-status spec §7.1): `best` is the max() this line
+    # has always taken, spelled as a choice so the breakdown can say which one won —
+    # itemized only when it EXCEEDS standard, so a tie reads standard exactly as max()
+    # resolved it and the default path stays byte-identical. A forced mode takes its figure
+    # whatever the other one is: a separate return whose spouse itemizes must itemize too.
+    standard = values["standard_deduction"]
+    itemized = values["itemized_deduction"]
+    if deduction == DEDUCTION_ITEMIZED or (deduction == DEDUCTION_BEST and itemized > standard):
+        deduction_method, deduction_amount = DEDUCTION_ITEMIZED, itemized
+    else:
+        deduction_method, deduction_amount = DEDUCTION_STANDARD, standard
+    fed_deduction = deduction_amount + values["itemized_sec199a_div"]
     # 4a (2026-09-09 spec): the deduction is spent on ordinary income FIRST, and whatever it
     # cannot use comes off the preferential income below rather than evaporating. `walk`
     # clamps a negative income to 0 and `stack` clamps a negative base to 0, so before this
@@ -869,28 +926,54 @@ def compute_breakdown(
             effective_rate=_rate(total_tax, gross_income),
         ),
         warnings=warnings,
+        deduction_method=deduction_method,
+        deduction_amount=deduction_amount,
     )
 
 
-def salt_cap(year: int, filing_status: str, magi: Decimal) -> Decimal:
-    """The SALT deduction cap the itemized suggestion applies (spec §5.3).
+def _salt_figures(year: int) -> tuple[Decimal, Decimal | None]:
+    """The year's SALT cap and phase-down threshold for a single or joint return; the
+    threshold is None in a year with no phase-down (2026-12-07 filing-status spec §7.3).
 
-    The sheet hardcodes the cap per column (10000 through 2024, 40000 after) and this
-    keeps doing that; what it adds is the two statutory dimensions the sheet never had —
-    MFS halving, and the >500k-MAGI phase-down of the raised cap. Pre-2025 there is no
-    phase-down to apply: the cap already sits at the floor.
+    2027-2029 compound 101% a year from 2026's pair and stay unrounded: the statute indexes
+    them and the IRS rounds when it publishes, so a published figure replaces the computed
+    one here rather than this guessing its rounding.
     """
-    cap = SALT_CAP_FROM if year >= SALT_CAP_FIRST_RAISED_YEAR else SALT_CAP_BEFORE
-    threshold = SALT_PHASEDOWN_MAGI
-    floor = SALT_PHASEDOWN_FLOOR
-    if filing_status == MARRIED_SEPARATE:
-        cap /= MFS_HALF
-        threshold /= MFS_HALF
-        floor /= MFS_HALF
-    if year >= SALT_CAP_FIRST_RAISED_YEAR and magi > threshold:
-        phased = cap - SALT_PHASEDOWN_RATE * (magi - threshold)
-        cap = phased if phased > floor else floor
-    return cap
+    if year < SALT_CAP_FIRST_RAISED_YEAR or year > SALT_CAP_LAST_RAISED_YEAR:
+        return SALT_CAP_BEFORE, None
+    if year < SALT_INDEXED_BASE_YEAR:
+        return SALT_CAP_FROM, SALT_PHASEDOWN_MAGI
+    cap, threshold = SALT_CAP_2026, SALT_PHASEDOWN_MAGI_2026
+    for _indexed_year in range(SALT_INDEXED_BASE_YEAR, year):
+        cap *= SALT_INDEX_FACTOR
+        threshold *= SALT_INDEX_FACTOR
+    return cap, threshold
+
+
+def salt_cap(year: int, filing_status: str, magi: Decimal) -> Decimal:
+    """The SALT deduction cap the itemized total applies (spec §5.3; the yearly steps are
+    the 2026-12-07 filing-status spec §7.3).
+
+    The sheet hardcoded the cap per column (10000 through 2024, 40000 after); this follows
+    the statute's steps instead (`_salt_figures`), and adds the two dimensions the sheet
+    never had — the phase-down of a raised cap above its threshold, and married filing
+    separately. A year with no phase-down has nothing to phase: its cap already sits at the
+    floor.
+
+    Filing separately, the ORDER is the statute's, as the IRS Schedule A SALT worksheet
+    applies it: the FULL cap is phased down over HALF the threshold and floored at 10000
+    (IRC §164(b)(7)(B)), and only the result is halved (§164(b)(6)(B)). Halving the cap
+    and the floor first would shed the cap twice as fast as the law does.
+    """
+    cap, threshold = _salt_figures(year)
+    separate = filing_status == MARRIED_SEPARATE
+    if threshold is not None:
+        if separate:
+            threshold /= MFS_HALF
+        if magi > threshold:
+            phased = cap - SALT_PHASEDOWN_RATE * (magi - threshold)
+            cap = phased if phased > SALT_PHASEDOWN_FLOOR else SALT_PHASEDOWN_FLOOR
+    return cap / MFS_HALF if separate else cap
 
 
 def q4(value: Decimal) -> Decimal:
@@ -987,8 +1070,8 @@ def materialize_household(
         return ZERO
 
     def itemized_deduction() -> Decimal:
-        # The SALT cap is hardcoded per column in the sheet (10000 through 2024, 40000
-        # after); `salt_cap` adds the MFS halving and the >500k-MAGI phase-down. MAGI is
+        # The SALT cap follows the statute's steps (`salt_cap`, 2026-12-07 filing-status
+        # spec §7.3), halved filing separately and phased down above its threshold. MAGI is
         # `_magi` — fed AGI plus the engine's own netted cg_amount (2026-08-31 spec C1; the
         # sheet's formula never had the phase-down at all, so there is no sheet reading to
         # preserve). itemized_sec199a_div is NOT a term since 2026-09-09 (spec 4h): the QBI

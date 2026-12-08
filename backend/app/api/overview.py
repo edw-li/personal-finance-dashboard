@@ -212,12 +212,16 @@ async def money_flow(year: YearQuery = None, db: AsyncSession = Depends(get_db))
     )
     net_pay_sum = sum(pay_by_month.values(), Decimal("0.00"))
     # "Years having any tax inputs" (spec §5) — the same membership rule the taxes trend
-    # feed applies (a bare tax_years row or a brackets-only year is not a data year).
+    # feed applies (a bare tax_years row, a brackets-only or a figures-only year is not a
+    # data year).
     available_years = sorted((await db.execute(select(TaxInput.year).distinct())).scalars().all())
 
     flow = compose_money_flow(
         year=year,
-        inputs=feed.inputs,
+        # The same rule for this year: with no stored input row it is the EMPTY year, whatever
+        # per-status figures `feed.inputs` carries (2026-12-07 filing-status spec §8), and {}
+        # is how the flow is told so, for its no-inputs warning and reason.
+        inputs=feed.inputs if feed.rows else {},
         brackets=feed.tables,
         net_pay_sum=net_pay_sum,
         net_pay_months=len(pay_by_month),

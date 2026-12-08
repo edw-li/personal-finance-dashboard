@@ -72,7 +72,8 @@ TAX_INPUT_DEFINITIONS: list[tuple[str, str, str, int, bool]] = [
     ("other_pretax_deductions", "Other Pre-tax Deductions", DEDUCTIONS, 50, True),
     ("pretax_dental", "Pre-tax: Dental", DEDUCTIONS, 60, False),
     ("pretax_vision", "Pre-tax: Vision", DEDUCTIONS, 70, False),
-    ("standard_deduction", "Standard Deduction", DEDUCTIONS, 80, False),
+    # 80 was the standard deduction until 2026-12-07: a per-status figure now
+    # (STATUS_FIGURE_KEYS below, the `tax_status_figures` table, filing-status spec §6).
     ("itemized_deduction", "Itemized Deduction", DEDUCTIONS, 90, True),
     ("itemized_salt", "Itemized: SALT Amount", DEDUCTIONS, 100, False),
     ("itemized_donations", "Itemized: Donations/Tithes", DEDUCTIONS, 110, False),
@@ -85,10 +86,10 @@ TAX_INPUT_DEFINITIONS: list[tuple[str, str, str, int, bool]] = [
         False,
     ),
     ("itemized_other", "Itemized: Other Items", DEDUCTIONS, 140, False),
-    # CA state-engine data rows from the sheet's STATE INCOME TAX INFO block — per-year
-    # values the Plan 5 engine needs; they are inputs, not brackets.
-    ("state_standard_deduction", "State Standard Deduction", DEDUCTIONS, 150, False),
-    ("state_exemption_credits", "State Exemption Credits", DEDUCTIONS, 160, False),
+    # 150 and 160 were the CA state standard deduction and exemption credits, read from the
+    # sheet's STATE INCOME TAX INFO block, until 2026-12-07: per-status figures now, like the
+    # standard deduction. The three sort orders stay free, so the migration's downgrade can
+    # put the definitions back where they were.
     ("ltcg_total", "Long Term Capital Gain/Loss", CAPITAL_GAINS, 10, True),
     ("ltcg_brokerage", "LTCG: Brokerage Gain/Loss", CAPITAL_GAINS, 20, False),
     ("ltcg_espp_component", "LTCG: ESPP Sale Component", CAPITAL_GAINS, 30, False),
@@ -176,6 +177,20 @@ FILING_STATUS_LABELS: dict[str, str] = {
     SINGLE: "Single",
     MARRIED_JOINT: "Married filing jointly",
     MARRIED_SEPARATE: "Married filing separately",
+}
+
+# The per-(year, filing status) figures (2026-12-07 filing-status spec §6.1): published per
+# status, so they live in `tax_status_figures`, never in `tax_inputs`. The engine still reads
+# them from its flat input dict under these exact keys — the feed merges them in.
+STATUS_FIGURE_KEYS: tuple[str, ...] = (
+    "standard_deduction",
+    "state_standard_deduction",
+    "state_exemption_credits",
+)
+STATUS_FIGURE_LABELS: dict[str, str] = {
+    "standard_deduction": "Standard deduction",
+    "state_standard_deduction": "State standard deduction",
+    "state_exemption_credits": "State exemption credits",
 }
 
 # The input keys that belong to a PERSON rather than the household (audit §3.2's list of

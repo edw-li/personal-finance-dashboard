@@ -58,6 +58,7 @@ from app.models import (
     SpendingCategory,
     TaxBracket,
     TaxInput,
+    TaxStatusFigure,
     TaxYear,
     VestDateException,
 )
@@ -107,6 +108,7 @@ WITHHOLDING_TABLES: tuple[str, ...] = tuple(
         TaxYear,
         TaxInput,
         TaxBracket,
+        TaxStatusFigure,
         Person,
         PaycheckProfile,
         ContributionLimit,
