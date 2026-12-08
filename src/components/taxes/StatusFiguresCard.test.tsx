@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
+import type { Logged } from '../../api/client'
 import type { FilingStatus, StatusFigure, TaxBracketsOut } from '../../types/api'
 import StatusFiguresCard from './StatusFiguresCard'
 
@@ -68,7 +69,7 @@ function Harness({ initial, onSaved, ...rest }: Omit<CardProps, 'figures'> & { i
   )
 }
 
-function mount(props: Partial<Omit<CardProps, 'figures'>> = {}) {
+function mount(props: Partial<Omit<CardProps, 'figures'> & { initial: StatusFigure[] }> = {}) {
   const handlers = { onSavingChange: vi.fn(), onDirtyChange: vi.fn(), onSaved: vi.fn() }
   const view = render(
     <Harness initial={figures()} year={2026} status="married_joint" busy={false} {...handlers} {...props} />,
@@ -79,6 +80,18 @@ function mount(props: Partial<Omit<CardProps, 'figures'>> = {}) {
 const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 const saveButton = () =>
   screen.getByRole('button', { name: 'Save Married filing jointly deductions & credits' }) as HTMLButtonElement
+/** What the status line beside Save says ("Saved ✓", "Unsaved changes"), or '' when it says nothing. */
+const saveStatus = () => (saveButton().parentElement as HTMLElement).querySelector('.save-status')?.textContent ?? ''
+/** A PUT that answers when the test says so, for what happens while it is out. */
+function deferredSave() {
+  let settle: (answer: Logged<TaxBracketsOut>) => void = () => {}
+  vi.mocked(putStatusFigures).mockReturnValueOnce(
+    new Promise<Logged<TaxBracketsOut>>((resolve) => {
+      settle = resolve
+    }),
+  )
+  return (answer: Logged<TaxBracketsOut>) => act(async () => settle(answer))
+}
 /** Presses the Undo the latest success toast offered — the provider's job, done by hand. */
 const pressUndo = () => {
   const options = toast.success.mock.lastCall?.[1] as { action: { onAction: () => Promise<unknown> } }
@@ -111,12 +124,17 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     expect(screen.queryByRole('button', { name: 'Apply suggestion for State exemption credits' })).toBeNull()
   })
 
-  it('fills a box only when its chip is pressed', () => {
+  it('fills a box only when its chip is pressed, and hands it the chip’s focus', () => {
     const { onDirtyChange } = mount()
     expect(onDirtyChange).toHaveBeenLastCalledWith(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion for State standard deduction' }))
-    expect(box('State standard deduction').value).toBe('$11,000.00')
-    // The box is no longer empty: the offer has been taken, and goes.
+    const apply = screen.getByRole('button', { name: 'Apply suggestion for State standard deduction' })
+    act(() => apply.focus())
+    fireEvent.click(apply)
+    // The box is no longer empty: the offer has been taken, and goes — and the focus its Apply
+    // held moves to the box it filled rather than falling to the page (review M4). Focused, the
+    // box shows the figure raw, ready to be typed over or kept.
+    expect(document.activeElement).toBe(box('State standard deduction'))
+    expect(box('State standard deduction').value).toBe('11000.0000')
     expect(screen.queryByText("last year's $11,000.00")).toBeNull()
     // Filled, not saved: unsaved work for the page's discard gate, and no request yet.
     expect(onDirtyChange).toHaveBeenLastCalledWith(true)
@@ -144,7 +162,73 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     expect(box('State exemption credits').value).toBe('$1,250.00')
     expect(box('Standard deduction').value).toBe('')
     expect(within(saveButton().parentElement as HTMLElement).getByRole('status').textContent).toContain('Saved')
-    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    // Reported from an effect, which may run a beat after the render the line above saw.
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+  })
+
+  it('reads another spelling of the stored figure as no change (review M2)', () => {
+    const { onDirtyChange } = mount()
+    // The server would store 29200.0000 for each: the same figure, so nothing to save or lose.
+    for (const text of ['29200', '$29,200.00', '29200.00', '=29000+200']) {
+      fireEvent.change(box('Standard deduction'), { target: { value: text } })
+      expect(saveButton().getAttribute('aria-disabled')).toBe('true')
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    }
+    fireEvent.click(saveButton())
+    expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
+    // A figure that moved is still a change.
+    fireEvent.change(box('Standard deduction'), { target: { value: '29500' } })
+    expect(saveButton().getAttribute('aria-disabled')).not.toBe('true')
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+  })
+
+  it('reads clean after a save whose box was reformatted while the request was out (review M2)', async () => {
+    const answer = deferredSave()
+    const { onDirtyChange } = mount()
+    const credits = box('State exemption credits')
+    act(() => credits.focus())
+    fireEvent.change(credits, { target: { value: '$1,250' } })
+    // Saved from the box itself (the entry scope's Ctrl+Enter), which keeps the focus…
+    fireEvent.keyDown(credits, { key: 'Enter', ctrlKey: true })
+    expect(vi.mocked(putStatusFigures)).toHaveBeenCalledWith(2026, {
+      filing_status: 'married_joint',
+      figures: { state_exemption_credits: '1250' },
+    })
+    // …until it is left while the request is out, and the blur rewrites "$1,250" as "1250": the
+    // figure that was sent, in another spelling — not new work.
+    act(() => credits.blur())
+    await answer({ data: payload({ state_exemption_credits: '1250.0000' }), batchId: 'batch-1' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(credits.value).toBe('$1,250.00')
+    expect(saveStatus()).toContain('Saved')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+  })
+
+  it('keeps a figure typed over while its save was out, as work still to save', async () => {
+    const answer = deferredSave()
+    const { onDirtyChange } = mount()
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveButton())
+    // Typing goes on while the card's own save is out; this is newer than what was sent.
+    fireEvent.change(box('State exemption credits'), { target: { value: '175' } })
+    await answer({ data: payload({ state_exemption_credits: '150.0000' }), batchId: 'batch-1' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    // The echo never overwrites it: the box keeps 175 and still has it to save.
+    expect(box('State exemption credits').value).toBe('$175.00')
+    expect(saveStatus()).toBe('Unsaved changes')
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+  })
+
+  it('shows a stored zero as a figure, with nothing offered over it (spec review minor 4)', () => {
+    mount({
+      initial: figures().map((figure) =>
+        figure.key === 'state_standard_deduction' ? { ...figure, value: '0.0000' } : figure,
+      ),
+    })
+    // Zero is stored, not missing: the box reads $0.00 and last year's figure is not offered.
+    expect(box('State standard deduction').value).toBe('$0.00')
+    expect(screen.queryByRole('button', { name: 'Apply suggestion for State standard deduction' })).toBeNull()
+    expect(screen.queryByText("last year's $11,000.00")).toBeNull()
   })
 
   it('offers Undo for the change batch, and restores through a re-read of the status', async () => {
@@ -218,6 +302,21 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('marks a negative box invalid as it is typed, as it does a non-number (review M5)', () => {
+    mount()
+    const credits = box('State exemption credits')
+    fireEvent.change(credits, { target: { value: '-150' } })
+    expect(credits.classList.contains('invalid')).toBe(true)
+    expect(credits.getAttribute('aria-invalid')).toBe('true')
+    fireEvent.change(box('State standard deduction'), { target: { value: 'lots' } })
+    expect(box('State standard deduction').classList.contains('invalid')).toBe(true)
+    expect(box('State standard deduction').getAttribute('aria-invalid')).toBe('true')
+    // Zero is a figure.
+    fireEvent.change(credits, { target: { value: '0' } })
+    expect(credits.classList.contains('invalid')).toBe(false)
+    expect(credits.getAttribute('aria-invalid')).toBeNull()
+  })
+
   it('renders a server 422 verbatim beside Save', async () => {
     vi.mocked(putStatusFigures).mockRejectedValueOnce(
       new ApiError('standard_deduction: |value| must be below 10^10', 422),
@@ -270,6 +369,7 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     fireEvent.click(saveButton())
     expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
   })
+
 })
 
 describe('StatusFiguresCard — what a clone did to the figures (2026-12-07 spec §10.3)', () => {

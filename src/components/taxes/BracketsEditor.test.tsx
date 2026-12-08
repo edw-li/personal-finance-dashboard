@@ -1375,6 +1375,8 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     // door a table save uses.
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(echo))
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    // Apply left the focus in the box it filled; as the box reads once it is left:
+    act(() => box('State standard deduction').blur())
     expect(box('State standard deduction').value).toBe('$5,500.00')
   })
 

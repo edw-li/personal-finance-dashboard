@@ -26,10 +26,37 @@ function textsOf(figures: StatusFigure[]): Record<string, string> {
   return Object.fromEntries(figures.map((figure) => [figure.key, figure.value ?? '']))
 }
 
+/** A box's text as the number the server would store (4dp), or null when it is not a number. */
+function amountOf(text: string): number | null {
+  const trimmed = text.trim()
+  if (trimmed === '' || !isEntry('money', trimmed)) return null
+  return Number(quantize(toWire('money', trimmed), 4))
+}
+
+/**
+ * Do two texts hold the same figure? By the number the server would store when both are numbers —
+ * "29200", "$29,200.00" and the stored "29200.0000" are one figure (review M2) — and as typed
+ * otherwise, so a blank matches only a blank and a slip is always a change for the checks to name.
+ */
+function sameFigure(a: string, b: string): boolean {
+  const left = amountOf(a)
+  const right = amountOf(b)
+  return left !== null && right !== null ? left === right : a.trim() === b.trim()
+}
+
+/** What the server's checks would say about a box (the money bound aside): no number, or below zero. */
+function problemOf(text: string): 'not-a-number' | 'negative' | null {
+  if (text.trim() === '') return null
+  const amount = amountOf(text)
+  if (amount === null) return 'not-a-number'
+  return amount < 0 ? 'negative' : null
+}
+
 /**
  * A newer payload for this status — a clone, an Undo's re-read, the editor adopting a save's echo:
  * a box still showing what the older payload held follows the newer one, and a box the user has
- * typed into keeps its text (InputsForm's protect-typed-work rule).
+ * typed into keeps its text (InputsForm's protect-typed-work rule). Another spelling of the older
+ * figure is not typed work (review M2).
  */
 function follow(
   current: Record<string, string>,
@@ -39,7 +66,7 @@ function follow(
   const was = textsOf(before)
   const next = { ...current }
   for (const figure of after) {
-    if ((current[figure.key] ?? '') === (was[figure.key] ?? '')) next[figure.key] = figure.value ?? ''
+    if (sameFigure(current[figure.key] ?? '', was[figure.key] ?? '')) next[figure.key] = figure.value ?? ''
   }
   return next
 }
@@ -106,9 +133,10 @@ export default function StatusFiguresCard({
 
   const label = FILING_STATUS_LABELS[status]
   const textOf = (figure: StatusFigure) => (values[figure.key] ?? '').trim()
-  // InputsForm's diff: a box whose text has moved off the stored figure is a change, and an
-  // untouched box is never sent — blank, it would delete a figure nobody looked at.
-  const edited = figures.filter((figure) => textOf(figure) !== (figure.value ?? ''))
+  // InputsForm's diff, by value: a box whose figure has moved off the stored one is a change —
+  // another spelling of the same number is not (review M2) — and an untouched box is never sent:
+  // blank, it would delete a figure nobody looked at.
+  const edited = figures.filter((figure) => !sameFigure(textOf(figure), figure.value ?? ''))
   const dirty = edited.length > 0
   const saveState = useSaveState({ dirty })
   const shown = problem === null ? saveState : { ...saveState, status: 'error' as const, error: problem }
@@ -157,13 +185,8 @@ export default function StatusFiguresCard({
     // The server's own checks, first, so a slip never costs a request: a number (any form the
     // box accepts, "=" arithmetic included) and never below zero; blank is a deletion. Worded
     // like the Inputs form. The money bound (10^10) is the server's: its 422 lands beside Save.
-    const invalid = edited.filter((figure) => textOf(figure) !== '' && !isEntry('money', textOf(figure)))
-    const negative = edited.filter(
-      (figure) =>
-        textOf(figure) !== '' &&
-        isEntry('money', textOf(figure)) &&
-        Number(quantize(toWire('money', textOf(figure)), 4)) < 0,
-    )
+    const invalid = edited.filter((figure) => problemOf(textOf(figure)) === 'not-a-number')
+    const negative = edited.filter((figure) => problemOf(textOf(figure)) === 'negative')
     const problems = [
       invalid.length > 0 ? `Enter a number for: ${invalid.map((figure) => figure.label).join(', ')}` : '',
       negative.length > 0 ? `Enter zero or more for: ${negative.map((figure) => figure.label).join(', ')}` : '',
@@ -185,12 +208,13 @@ export default function StatusFiguresCard({
       return putStatusFigures(year, { filing_status: status, figures: body })
         .then(({ data, batchId }) => {
           // The echo is the stored truth (4dp): each box that was sent shows it — unless it was
-          // typed over while the request was out. The rest follow the payload the editor adopts.
+          // typed over while the request was out (a blur that only respelled it, "$1,250" as
+          // "1250", is not typing: review M2). The rest follow the payload the editor adopts.
           setValues((current) => {
             const next = { ...current }
             for (const figure of data.figures) {
               const text = sent[figure.key]
-              if (text !== undefined && (current[figure.key] ?? '').trim() === text) {
+              if (text !== undefined && sameFigure(current[figure.key] ?? '', text)) {
                 next[figure.key] = figure.value ?? ''
               }
             }
@@ -229,6 +253,8 @@ export default function StatusFiguresCard({
         {figures.map((figure) => {
           const id = `status-figure-${figure.key}`
           const text = values[figure.key] ?? ''
+          // Marked as it is typed, by the same checks Save runs — a negative too (review M5).
+          const bad = problemOf(text) !== null
           // Last year's figure for the same status, offered only to an EMPTY box: a stored or
           // typed value is never second-guessed, and nothing is applied without the press.
           const offer = text.trim() === '' ? figure.last_year : null
@@ -241,7 +267,8 @@ export default function StatusFiguresCard({
               </span>
               <AmountInput
                 id={id}
-                className={text.trim() !== '' && !isEntry('money', text) ? 'invalid' : undefined}
+                className={bad ? 'invalid' : undefined}
+                aria-invalid={bad || undefined}
                 value={text}
                 onValueChange={(next) => setValues((current) => ({ ...current, [figure.key]: next }))}
               />
@@ -256,6 +283,9 @@ export default function StatusFiguresCard({
                     onApply={() => {
                       clearProblem()
                       setValues((current) => ({ ...current, [figure.key]: offer }))
+                      // The chip goes with its offer, and its focus must not fall to the page with
+                      // it (review M4): the box it filled takes it, ready to be typed over or kept.
+                      document.getElementById(id)?.focus()
                     }}
                   />
                 )}
