@@ -321,7 +321,9 @@ async def test_an_unmarried_year_is_single_alone_and_equals_the_summary(
 
 
 async def test_the_joint_column_equals_the_summary_to_the_cent(auth_client, db, definitions):
-    """Spec §11.2: when the year IS MFJ, the MFJ column is the Summary. The year carries
+    """Spec §11.2: when the year IS MFJ, the MFJ column is the Summary — its state line is
+    positive here; a negative one the comparison floors and the Summary keeps
+    (`test_the_comparison_floors_the_state_line_the_summary_keeps`). The year carries
     everything the assembly can be wrong about — household rows, a per-person row stored
     with no person, gains, itemized deductions above the joint standard one, and person
     tables under two statuses."""
@@ -472,6 +474,9 @@ async def test_the_comparison_reads_each_table_family_once(auth_client, db, defi
     await set_marriage_date(auth_client, "2025-06-14")
     with recorded_sql(db) as statements:
         await get_json(auth_client, URL)
+    # The signed-in user is the auth dependency's read, not the route's: whether the session
+    # already holds it (conftest's `seeded_user` does) must not decide this count.
+    route = [sql for sql, _ in statements if not re.search(r"\bFROM users\b", sql)]
     tables = (
         "tax_years",
         "app_settings",
@@ -482,6 +487,6 @@ async def test_the_comparison_reads_each_table_family_once(auth_client, db, defi
     )
     for table in tables:
         pattern = re.compile(rf"\bFROM {table}\b")
-        assert sum(1 for sql, _ in statements if pattern.search(sql)) == 1, table
-    # Nothing else: the session already holds the signed-in user (conftest's `seeded_user`).
-    assert len(statements) == len(tables)
+        assert sum(1 for sql in route if pattern.search(sql)) == 1, table
+    # Nothing else.
+    assert len(route) == len(tables)

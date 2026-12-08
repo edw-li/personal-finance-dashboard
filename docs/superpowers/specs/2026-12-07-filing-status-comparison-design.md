@@ -37,9 +37,12 @@ Approved on 2026-12-07:
 5. **The server computes everything.** The browser shows the server's numbers and composes sentences
    from them; it owns no tax rule.
 6. **An exact tie recommends MFJ.**
-7. **The year's own Summary numbers do not change.** A year filed MFS still shows only the primary's
-   return there; the Filing status view is where both separate returns appear. The Summary view gains
-   only a note and a link (§13).
+7. **The year's own Summary numbers do not change**, with one carve-out: §7.3's SALT fixes legitimately
+   move a Summary whose SALT cap binds. From 2026 on, the yearly steps move it where the SALT exceeds
+   either the old cap (40,000, or 20,000 on an MFS return) or the new one, or where the MAGI passes the
+   phase-down threshold; on a year stored MFS, the statute's order also moves it where the MAGI passes
+   the halved threshold. A year filed MFS still shows only the primary's return there; the Filing status
+   view is where both separate returns appear. The Summary view gains only a note and a link (§13).
 8. **Legal statuses only, when the marriage date is known:** the status menu and the year PATCH refuse a
    status the household could not use that year. A new year for a married household starts as MFJ.
 9. **SALT cap indexing** is fixed as part of this work (the MFS column depends on it).
@@ -355,9 +358,11 @@ return alone.)
   counts as present. If any is missing, the scenario still computes (totals are shown, flagged) but is
   **not comparable**: a missing standard deduction would inflate that column and skew the
   recommendation.
-- `payroll_tables_missing` (top level): Social Security or disability absent under the year's own
-  status. Every scenario computes with zero for that line, which is the same in all columns, and the
-  response says so.
+- `payroll_tables_missing` (top level): which Social Security or disability DEFAULT tables the year's own
+  status lacks; it is judged on those defaults alone. Every scenario walks the year status' payroll, so
+  the line is the same in every column, and zero only for anyone without their own table under that
+  status (a person with one still walks it), so the differences between columns hold. The response says
+  so.
 
 ### 11.4 Recommendation
 
@@ -373,7 +378,9 @@ return alone.)
 ```
 FilingComparisonOut
   year: int
-  filing_status: FilingStatus              # the year's own status
+  filing_status: str                       # the year's own STORED status: a plain str, as on the
+                                           # Summary, so a stored status outside the three never
+                                           # 500s the GET
   married_at_year_end: bool
   married_basis: "marriage_date" | "filing_status"
   marriage_date: date | null
@@ -382,7 +389,8 @@ FilingComparisonOut
   scenarios: ScenarioOut[]                 # order as in §11.2
 
 ScenarioOut
-  filing_status: FilingStatus
+  filing_status: FilingStatus              # stays the three-value Literal: the columns are the
+                                           # comparison's own
   label: str                               # FILING_STATUS_LABELS; the reference is labelled by the client
   role: "option" | "reference"
   is_current: bool                         # the year's own status
@@ -395,7 +403,8 @@ ScenarioOut
   lines: LinesOut | null                   # summed over the returns
   deduction_rule: "each_best" | "both_standard" | "both_itemized"
   returns: ReturnOut[]                     # one for MFJ and for an unmarried Single; one per person otherwise
-  notes: str[]                             # e.g. the capital-loss clamp
+  notes: str[]                             # the comparison's own rules, per return they touched:
+                                           # the MFS capital-loss clamp, the state-credit floor
   warnings: str[]                          # engine warnings, de-duplicated across returns
 
 ReturnOut
@@ -411,8 +420,10 @@ LinesOut: federal, capital_gains, niit, state, medicare, social_security, disabi
 ```
 
 Money is quantized with the router's plain `_money`, as the Summary is. One request costs up to seven
-engine runs (MFJ 1, MFS 4, Single 2) and a handful of queries; `compute_breakdown` is pure, so this is
-milliseconds.
+engine runs for a couple (MFJ 1, MFS 4, Single 2): 1 + 3·max(n, 1) on a married year with a roster of
+n, since a year with no roster still files one return per column, and one on an unmarried year. The
+route runs six statements: the year (read once), the marriage date, the roster, the rows, every status'
+tables and every status' figures. `compute_breakdown` is pure, so this is milliseconds.
 
 ## 12. The Filing status view (frontend)
 
@@ -469,7 +480,8 @@ Deduction.
 - The recommended column carries a header badge.
 - A "Show each return" disclosure splits the MFS and reference columns into per-person sub-columns,
   showing each return's lines, AGI and deduction (method and amount).
-- Scenario notes, such as the capital-loss clamp, appear under the table with the scenario named.
+- Scenario notes appear under the table with the scenario named: the capital-loss clamp (MFS), and the
+  state-credit floor, which any column can carry (§11.2).
 
 ### 12.4 Action
 
@@ -615,7 +627,11 @@ These use a local copy of production. Production stays read-only: the export is 
 
 1. Restore a fresh production export into a local database at the current head. Record
    `GET /taxes/summary`, every `GET /taxes/years/{y}/summary` and the current year's What-if baseline.
-2. Upgrade. Record again. The diff must be empty.
+2. Upgrade. Record again. The diff must be empty, except where §7.3's SALT fixes legitimately move a
+   Summary (§2, decision 7): from 2026 on, where the SALT exceeds either the old cap (40,000, or 20,000
+   on an MFS return) or the new one, or the MAGI passes the phase-down threshold; on a year stored MFS,
+   also where the MAGI passes the halved threshold. Each remaining difference must trace to one of
+   those; any other is a bug.
 3. Check:
    - the Inputs payloads no longer list the three keys;
    - each year's own-status tab shows its figures;

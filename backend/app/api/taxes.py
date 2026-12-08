@@ -2265,9 +2265,10 @@ async def get_filing_comparison(
 
     A pure read: six reads at most — the year, the marriage date, the roster, the rows,
     every status' tables, every status' figures — and up to seven engine runs for a couple
-    (MFJ 1, MFS 4, Single 2); 1 + 3n for a roster of n (an unmarried year runs one). An
-    unknown year is the Summary's 404; nothing STORED ever refuses, and a gap is reported in
-    the column it affects.
+    (MFJ 1, MFS 4, Single 2); 1 + 3·max(n, 1) for a roster of n, since a year with no roster
+    still files one return per column (an unmarried year runs one). An unknown year is the
+    Summary's 404; nothing STORED ever refuses, and a gap is reported in the column it
+    affects.
     """
     # ONE read of the year row: the 404 and the status both come from it, where
     # `_require_year` then `_filing_status` would read it twice.

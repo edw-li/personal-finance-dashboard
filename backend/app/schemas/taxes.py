@@ -418,7 +418,8 @@ class ComparisonScenarioOut(BaseModel):
     deduction_rule: Literal["each_best", "both_standard", "both_itemized"]
     # One for MFJ and for an unmarried Single; one per person otherwise, primary first.
     returns: list[ComparisonReturnOut]
-    # e.g. the separate return's capital-loss clamp.
+    # The comparison's own rules, one note per return they touched: the MFS capital-loss
+    # clamp, and the state-credit floor on a return of any column.
     notes: list[str]
     # The engine's warnings, each once across the column's returns.
     warnings: list[str]
