@@ -46,6 +46,12 @@ def test_export_list_pins_every_metadata_table():
         )
 
 
+def test_the_status_figures_export_right_after_their_year():
+    # 2026-12-07 filing-status spec §6.3: beside the year they reference, like its brackets.
+    names = [table for _, table in EXPORTED_TABLES]
+    assert names[names.index("tax_years") + 1] == "tax_status_figures"
+
+
 async def test_export_requires_auth(client):
     assert (await client.get(EXPORT)).status_code == 401
 

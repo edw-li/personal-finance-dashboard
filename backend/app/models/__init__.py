@@ -47,7 +47,7 @@ from app.models.portfolio import (
     SecurityDividendEvent,
 )
 from app.models.spending import CategoryBudget, MonthlyCashflow, MonthlySpending, SpendingCategory
-from app.models.taxes import TaxBracket, TaxInput, TaxInputDefinition, TaxYear
+from app.models.taxes import TaxBracket, TaxInput, TaxInputDefinition, TaxStatusFigure, TaxYear
 from app.models.user import User
 
 __all__ = [
@@ -102,6 +102,7 @@ __all__ = [
     "TaxBracket",
     "TaxInput",
     "TaxInputDefinition",
+    "TaxStatusFigure",
     "TaxYear",
     "User",
     "UserPreference",

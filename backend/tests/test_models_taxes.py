@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import TaxBracket, TaxInput, TaxInputDefinition, TaxYear
+from app.models import TaxBracket, TaxInput, TaxInputDefinition, TaxStatusFigure, TaxYear
 from app.tax_keys import TAX_INPUT_DEFINITIONS
 
 
@@ -341,3 +341,41 @@ async def test_per_worker_jurisdictions_is_the_one_tuple(db):
     assert PER_WORKER_JURISDICTIONS == ("social_security", "disability")
     assert VERBATIM_OK_JURISDICTIONS is PER_WORKER_JURISDICTIONS
     assert set(PER_WORKER_JURISDICTIONS) <= set(JURISDICTIONS)
+
+
+# --- per-status figures (2026-12-07 filing-status spec §6.1) ---
+
+
+def _figure(status: str, key: str, value: str) -> TaxStatusFigure:
+    return TaxStatusFigure(year=2026, filing_status=status, key=key, value=Decimal(value))
+
+
+async def test_status_figures_are_unique_per_year_status_and_key(db):
+    """One figure per (year, status, key): each status holds its own standard deduction for
+    the same year, and a second row for the same slot is refused by name."""
+    db.add(TaxYear(year=2026))
+    await db.flush()
+    db.add_all(
+        [
+            _figure("single", "standard_deduction", "15000"),
+            _figure("married_joint", "standard_deduction", "30000"),
+            _figure("married_separate", "standard_deduction", "15000"),
+        ]
+    )
+    await db.commit()
+    count = (await db.execute(select(func.count()).select_from(TaxStatusFigure))).scalar_one()
+    assert count == 3
+
+    db.add(_figure("single", "standard_deduction", "16000"))
+    with pytest.raises(IntegrityError, match="uq_tax_status_figures_year_status_key"):
+        await db.commit()
+    await db.rollback()
+
+
+async def test_status_figure_value_keeps_four_decimal_places(db):
+    db.add(TaxYear(year=2026))
+    await db.flush()
+    db.add(_figure("single", "state_exemption_credits", "99.1234"))
+    await db.commit()
+    stored = (await db.execute(select(TaxStatusFigure.value))).scalar_one()
+    assert stored == Decimal("99.1234")

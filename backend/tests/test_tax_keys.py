@@ -17,6 +17,8 @@ from app.tax_keys import (
     HOUSEHOLD_DERIVED_KEYS,
     PER_PERSON_DERIVED_KEYS,
     PER_PERSON_KEYS,
+    STATUS_FIGURE_KEYS,
+    STATUS_FIGURE_LABELS,
     TAX_INPUT_DEFINITIONS,
     component_labels,
     is_derived_key,
@@ -112,6 +114,24 @@ def test_component_labels_reads_the_labels_the_422_sentences_interpolate():
     assert labels.startswith("W2: Stock/RSUs Sold")
     assert labels == ", ".join(label_for(key, key) for key in DERIVED_COMPONENTS["other_w2_income"])
     assert component_labels("other_pretax_deductions") == "Pre-tax: Dental, Pre-tax: Vision"
+
+
+def test_the_status_figures_are_three_named_household_keys():
+    """Contract A.1: the three per-status figures in the card's order, each with its label.
+    They are household figures (never a person's) and entered (never computed)."""
+    assert STATUS_FIGURE_KEYS == (
+        "standard_deduction",
+        "state_standard_deduction",
+        "state_exemption_credits",
+    )
+    assert list(STATUS_FIGURE_LABELS) == list(STATUS_FIGURE_KEYS)
+    assert STATUS_FIGURE_LABELS == {
+        "standard_deduction": "Standard deduction",
+        "state_standard_deduction": "State standard deduction",
+        "state_exemption_credits": "State exemption credits",
+    }
+    assert not set(STATUS_FIGURE_KEYS) & set(PER_PERSON_KEYS)
+    assert not set(STATUS_FIGURE_KEYS) & set(DERIVED_KEYS)
 
 
 def test_the_data_migration_deletes_exactly_the_nine_this_file_names():

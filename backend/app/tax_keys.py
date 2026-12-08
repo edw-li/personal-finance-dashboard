@@ -178,6 +178,20 @@ FILING_STATUS_LABELS: dict[str, str] = {
     MARRIED_SEPARATE: "Married filing separately",
 }
 
+# The per-(year, filing status) figures (2026-12-07 filing-status spec §6.1): published per
+# status, so they live in `tax_status_figures`, never in `tax_inputs`. The engine still reads
+# them from its flat input dict under these exact keys — the feed merges them in.
+STATUS_FIGURE_KEYS: tuple[str, ...] = (
+    "standard_deduction",
+    "state_standard_deduction",
+    "state_exemption_credits",
+)
+STATUS_FIGURE_LABELS: dict[str, str] = {
+    "standard_deduction": "Standard deduction",
+    "state_standard_deduction": "State standard deduction",
+    "state_exemption_credits": "State exemption credits",
+}
+
 # The input keys that belong to a PERSON rather than the household (audit §3.2's list of
 # 17, plus the two tracker keys above). Every OTHER key is household-level and stores
 # exactly one row per year with person_id NULL — after the person migration, NULL means
