@@ -92,7 +92,7 @@ CAPITAL_LOSS_CLAMP_NOTE = "Capital loss limited to ${limit} on {whose} separate 
 # when the Summary's state line is negative. The note names the return the credit was lost
 # on: an MFS return is a separate return, the reference's and an unmarried year's are Single
 # returns.
-STATE_CREDIT_FLOOR_NOTE = (
+STATE_CREDIT_FLOOR_SEPARATE_NOTE = (
     "State exemption credits limited to the state tax on {whose} separate return."
 )
 STATE_CREDIT_FLOOR_SINGLE_NOTE = (
@@ -103,7 +103,7 @@ STATE_CREDIT_FLOOR_JOINT_NOTE = (
 )
 STATE_CREDIT_FLOOR_NOTES: dict[str, str] = {
     MARRIED_JOINT: STATE_CREDIT_FLOOR_JOINT_NOTE,
-    MARRIED_SEPARATE: STATE_CREDIT_FLOOR_NOTE,
+    MARRIED_SEPARATE: STATE_CREDIT_FLOOR_SEPARATE_NOTE,
     SINGLE: STATE_CREDIT_FLOOR_SINGLE_NOTE,
 }
 

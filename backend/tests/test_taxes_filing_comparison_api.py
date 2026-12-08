@@ -385,8 +385,10 @@ async def test_an_mfs_year_compares_both_returns_while_the_summary_files_one(
     ]
     # The Summary of an MFS year is the primary's return alone (spec §18), and only Me's
     # wages are on it. Here it equals the comparison's first separate return, but not in
-    # general: the comparison clamps a capital loss beyond the separate return's 1,500 limit
-    # on that return and floors a negative state line at zero, and the Summary does neither.
+    # general: the comparison couples the two returns' deductions, which can hold the primary
+    # to a standard deduction the Summary would itemize past; it clamps a capital loss beyond
+    # the separate return's 1,500 limit on that return; and it floors a negative state line at
+    # zero. The Summary does none of these.
     assert summary["totals"]["total_tax"] == separate["returns"][0]["total_tax"]
     assert summary["medicare"]["w2_income"] == "155000.00"
 

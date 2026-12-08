@@ -2115,7 +2115,8 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
 # `services/filing_comparison`; this router's share is the reads and the assembly. Every
 # return goes through `_engine_feed_from_rows` — the Summary's own pure assembly — so a
 # column and the Summary can only differ by the rows, tables and figures they were handed,
-# and by the comparison's one rule the Summary lacks: a negative state line floored at zero.
+# and by the comparison's own rules, which the Summary lacks: the state line floored at zero
+# on every return, and on MFS the deduction coupling and the 1,500 capital-loss clamp.
 
 
 def _comparison_return(
