@@ -2065,6 +2065,9 @@ async def test_status_options_are_the_servers_rules(
         # Whose withholding the Will I owe? card would count (code-quality M3): the card's
         # own people, so the dialog names who joins or leaves it without a rule of its own.
         "withholding_people": [{"id": me.id, "name": "Me"}],
+        # No marriage date on file, so the Dec 31 rule refuses nothing (2026-12-07 spec §5).
+        "available": True,
+        "unavailable_reason": None,
     }
     assert options["married_joint"]["label"] == "Married filing jointly"
     assert options["married_joint"]["people"] == [

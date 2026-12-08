@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.services.filing_status import MarriedBasis
 from app.services.withholding_calc import PARTNER_ENTERED
 from app.tax_keys import SINGLE
 
@@ -62,12 +63,22 @@ class TaxStatusOptionOut(BaseModel):
     # rule (`_withholding_people`), so the dialog names who joins or leaves it without one of
     # its own. Empty for any year but the one the card answers for (the product year).
     withholding_people: list[TaxPersonOut] = Field(default_factory=list)
+    # Whether the Dec 31 rule lets the year use this status (2026-12-07 filing-status spec
+    # §5) and, when it does not, the sentence the PATCH refuses it with. Every status is
+    # available while no marriage date is on file. Defaulted so a hand-built payload in a
+    # test stays valid; the router always stamps both.
+    available: bool = True
+    unavailable_reason: str | None = None
 
 
 class TaxStatusOptionsOut(BaseModel):
     year: int
     current: FilingStatus
     options: list[TaxStatusOptionOut]
+    # Was the household married on the year's Dec 31, and on what evidence: the marriage date
+    # when one is on file, otherwise the year's stored status (services.filing_status).
+    married_at_year_end: bool
+    married_basis: MarriedBasis
 
 
 class TaxInputItemOut(BaseModel):

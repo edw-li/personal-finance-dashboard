@@ -117,7 +117,11 @@ from app.services.espp_calc import (
     covering_offering,
     qualifying_bounds,
 )
-from app.services.filing_status import married_at_year_end
+from app.services.filing_status import (
+    default_status_for_new_year,
+    married_at_year_end,
+    unavailable_reason,
+)
 from app.services.limit_check import employer_hsa
 from app.services.money import (
     MONEY_MAX_ABS_12_2,
@@ -234,9 +238,16 @@ async def _require_year(db: AsyncSession, year: int) -> None:
 
 
 async def _ensure_year(db: AsyncSession, year: int) -> None:
-    """Auto-create the parent row so the editors never need a separate "add year" call."""
+    """Auto-create the parent row so the editors never need a separate "add year" call.
+
+    A new year starts on the status the marriage date gives it (2026-12-07 filing-status
+    spec §5): married filing jointly when the household was married on its Dec 31, Single
+    otherwise, and Single whenever no date is on file, exactly as before. An existing year is
+    never touched. The workbook importer creates its own years, always Single.
+    """
     if await db.get(TaxYear, year) is None:
-        db.add(TaxYear(year=year))
+        status = default_status_for_new_year(year, await read_marriage_date(db))
+        db.add(TaxYear(year=year, filing_status=status))
         await db.flush()  # the inputs/brackets FK to it inside this same transaction
 
 
@@ -1087,10 +1098,20 @@ async def update_year(
     with an Undo, like the inputs PUT beside it: the row image goes into the batch, the label
     names the change, and the batch id rides `X-Change-Batch`. An unchanged status records
     nothing and so offers no Undo.
+
+    The Dec 31 rule (2026-12-07 filing-status spec §5): a status the marriage date rules out
+    is refused with 422 and the sentence the status options show, before anything is
+    written. That holds when the body repeats the stored status too, because a write says
+    the status is right. With no marriage date nothing is refused. Reads never apply the
+    rule: a year stored before the date was entered keeps its status and keeps computing.
     """
     row = await db.get(TaxYear, year)
     if row is None:
         raise HTTPException(status_code=404, detail=f"tax year {year} not found")
+    # After the 404: a year that does not exist has no status to judge.
+    reason = unavailable_reason(year, await read_marriage_date(db), body.filing_status)
+    if reason is not None:
+        raise HTTPException(status_code=422, detail=reason)
     before = row_image(row)
     row.filing_status = body.filing_status
     batch.record_update(row, before)
@@ -1110,11 +1131,17 @@ async def get_status_options(
     count on the return and which bracket tables the engine would refuse the year without —
     read with the same `_return_people` and `_missing_for_status` the engine feed applies,
     so the Change… dialog states the server's rules rather than a client copy of them. One
-    bracket query for every status."""
+    bracket query for every status.
+
+    Each option also says whether the Dec 31 rule allows it (2026-12-07 filing-status spec
+    §5), with the PATCH's own refusal sentence, and the payload says whether the year was a
+    married one and on what evidence. The CURRENT status may be one the rule rules out
+    (stored before the marriage date was entered): it is reported, never rejected."""
     row = await db.get(TaxYear, year)
     if row is None:
         raise HTTPException(status_code=404, detail=f"tax year {year} not found")
     roster = await load_people(db)
+    married, basis, marriage_date = await _married_for_year(db, year, row.filing_status)
     by_status: dict[str, dict[str, list[Bracket]]] = {}
     for bracket in (
         await db.execute(
@@ -1129,6 +1156,7 @@ async def get_status_options(
     card_year = year == _current_tax_year()
     for status in FILING_STATUSES:
         missing = _missing_for_status(by_status.get(status, {}), status, year)
+        reason = unavailable_reason(year, marriage_date, status)
         options.append(
             TaxStatusOptionOut(
                 status=status,
@@ -1143,9 +1171,17 @@ async def get_status_options(
                     TaxPersonOut(id=person.id, name=person.name)
                     for person in (_withholding_people(roster, status) if card_year else [])
                 ],
+                available=reason is None,
+                unavailable_reason=reason,
             )
         )
-    return TaxStatusOptionsOut(year=year, current=row.filing_status, options=options)
+    return TaxStatusOptionsOut(
+        year=year,
+        current=row.filing_status,
+        options=options,
+        married_at_year_end=married,
+        married_basis=basis,
+    )
 
 
 @router.delete("/years/{year}", status_code=204)
