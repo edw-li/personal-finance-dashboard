@@ -121,7 +121,8 @@ EXEMPT: dict[str, dict[str, str]] = {
         "put_brackets": "replaces a jurisdiction's rate table wholesale; the tables are "
         "reference data the user retypes from the IRS/FTB, not their own figures",
         "clone_brackets": "copies those same tables into another filing status, and refuses "
-        "when the target already has rows — the undo is a second clone",
+        "when the target already has rows — the undo is a second clone; the status' "
+        "deductions & credits come across only into an empty set, never over a stored one",
     },
     "calendar.py": {
         "feed_ics": "bumps a token's last_used_at at most hourly on the unauthenticated feed "

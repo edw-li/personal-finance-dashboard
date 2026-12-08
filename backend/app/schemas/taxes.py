@@ -250,6 +250,12 @@ class BracketReviewFlags(BaseModel):
 
     verbatim_ok: list[str]
     review: list[str]
+    # The per-status figures this clone copied (2026-12-07 filing-status spec §10.3):
+    # "verbatim_ok" for a year's own Single figures cloned into MFS (MFS figures equal
+    # Single's), "review" otherwise (joint figures are normally twice Single's, and another
+    # year's belong to that year), None when it copied none (the target already had some,
+    # or the source had none).
+    figures: Literal["verbatim_ok", "review"] | None = None
 
 
 class ClonedBracketsOut(BracketsOut):

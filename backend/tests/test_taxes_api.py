@@ -2717,6 +2717,8 @@ async def test_clone_as_married_joint_copies_the_single_tables_with_review_flags
     assert body["review_flags"] == {
         "verbatim_ok": ["social_security", "disability"],
         "review": ["federal", "state", "capital_gains", "medicare"],
+        # 2026 single has no figures stored, so the clone copied none (2026-12-07 spec §10.3).
+        "figures": None,
     }
 
     # A second clone into the same status is a 409, never a silent merge.

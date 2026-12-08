@@ -23,7 +23,7 @@ from dataclasses import field as dataclass_field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import zip_longest
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy import delete, func, select, union
@@ -1680,6 +1680,32 @@ async def put_figures(
     return await _brackets_payload(db, year, body.filing_status)
 
 
+async def _clone_figures(
+    db: AsyncSession, source_year: int, year: int, target_status: str
+) -> Literal["verbatim_ok", "review"] | None:
+    """Copy the source year's SINGLE figures into (year, target_status), only when that
+    target holds no figures at all (2026-12-07 filing-status spec §10.3). A partial set is
+    the user's work in progress and a stored figure is never overwritten, so either way
+    nothing is copied. Returns the card's review flag, or None when nothing was copied.
+
+    `verbatim_ok` only for a year's own Single figures cloned into MFS, which equal Single's;
+    `review` into MFJ (joint figures are normally twice Single's) and from any other year
+    (those figures belong to that year)."""
+    if await _status_figures(db, year, target_status):
+        return None
+    source = await _status_figures(db, source_year, SINGLE)
+    if not source:
+        return None
+    db.add_all(
+        TaxStatusFigure(year=year, filing_status=target_status, key=key, value=value)
+        for key, value in source.items()
+    )
+    await db.flush()
+    if source_year == year and target_status == MARRIED_SEPARATE:
+        return "verbatim_ok"
+    return "review"
+
+
 @router.post("/years/{year}/clone-brackets-from/{source_year}", response_model=ClonedBracketsOut)
 async def clone_brackets(
     year: YearPath,
@@ -1694,6 +1720,10 @@ async def clone_brackets(
     source year may be the target year: cloning 2026-single into 2026-married_joint is
     exactly the page's "Clone as MFJ" button, and the emptiness guard below is what keeps
     it from being a no-op or a duplicate.
+
+    The source year's Single deductions & credits come across too, but only into a target
+    status with none at all (2026-12-07 filing-status spec §10.3); `review_flags.figures`
+    says whether any did and how far to trust them.
     """
     source_rows = list(
         (
@@ -1739,6 +1769,8 @@ async def clone_brackets(
                 threshold=row.threshold,
             )
         )
+    # In the same transaction as the tables: a clone either lands whole or not at all.
+    figures_flag = await _clone_figures(db, source_year, year, target_status)
     await db.commit()
     payload = await _brackets_payload(db, year, target_status)
     return ClonedBracketsOut(
@@ -1754,7 +1786,10 @@ async def clone_brackets(
         # flags describe which tables are status-SENSITIVE, which is a property of the tax
         # code rather than of this particular clone.
         review_flags=BracketReviewFlags(
-            verbatim_ok=list(VERBATIM_OK_JURISDICTIONS), review=list(REVIEW_JURISDICTIONS)
+            verbatim_ok=list(VERBATIM_OK_JURISDICTIONS),
+            review=list(REVIEW_JURISDICTIONS),
+            # The one flag that IS about this clone: which figures came across, if any.
+            figures=figures_flag,
         ),
     )
 
