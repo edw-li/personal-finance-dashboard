@@ -107,7 +107,7 @@ from app.schemas.taxes import (
     WithholdingPartnerLegOut,
     WithholdingVestOut,
 )
-from app.services import clock, rsu_vesting, withholding_calc
+from app.services import clock, filing_comparison, rsu_vesting, withholding_calc
 from app.services.changelog import ChangeBatch, batch_header, change_batch, row_image
 from app.services.day_labels import long_day
 from app.services.employer_ticker import read_employer_ticker
@@ -2075,6 +2075,103 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
             continue
         summaries.append(_summary_out(_breakdown_for(feed), feed))
     return TaxSummariesOut(years=summaries, incomplete=incomplete)
+
+
+# --- the filing-status comparison (2026-12-07 filing-status spec §11): one year priced under
+# every status the household could file, from ONE set of reads. The rules live in
+# `services/filing_comparison`; this router's share is the reads and the assembly. Every
+# return goes through `_engine_feed_from_rows` — the Summary's own pure assembly — so a
+# column and the Summary can only differ by the rows, tables and figures they were handed.
+
+
+def _comparison_return(
+    year: int,
+    filing_status: str,
+    people: list[Person],
+    rows: Sequence[TaxInput | _InputRow],
+    tables: dict[str, list[Bracket]],
+    person_tables: dict[int, dict[str, list[Bracket]]],
+    figures: Mapping[str, Decimal],
+    owner: Person | None,
+) -> filing_comparison.ReturnFeed:
+    """One return of one scenario, assembled exactly as the Summary assembles a year filed
+    under `filing_status` over `people` and `rows`. `owner` is whose return it is — None for
+    the joint one, which is nobody's alone."""
+    feed = _engine_feed_from_rows(
+        year, filing_status, people, rows, tables, person_tables, figures=figures
+    )
+    return filing_comparison.ReturnFeed(
+        person_id=None if owner is None else owner.id,
+        name=None if owner is None else owner.name,
+        inputs=feed.inputs,
+        earners=feed.earners,
+    )
+
+
+def _comparison_scenarios(
+    year: int,
+    filing_status: str,
+    married: bool,
+    roster: list[Person],
+    rows: Sequence[TaxInput | _InputRow],
+    tables_by_status: Mapping[str, StatusTables],
+    figures_by_status: Mapping[str, Mapping[str, Decimal]],
+) -> list[filing_comparison.ScenarioFeed]:
+    """Every column's returns, assembled (spec §11.2).
+
+    MFJ — and an unmarried year's Single — is ONE return over the whole roster: the
+    Summary's own call, so when the year is filed that way the column equals the Summary to
+    the cent. The separate returns (MFS, and Single as a married year's reference) are one
+    per roster person, primary first, each over `separate_rows`' share of the rows.
+
+    Each column walks its own status' four status-sensitive tables, but payroll — the
+    defaults AND every person's own tables — comes from the year's OWN status in every
+    column, so a spouse without a table of their own walks the year-status default, never
+    another person's schedule.
+    """
+    year_tables, year_person_tables = tables_by_status.get(filing_status, ({}, {}))
+    plan = filing_comparison.SCENARIOS_MARRIED if married else filing_comparison.SCENARIOS_UNMARRIED
+    scenarios: list[filing_comparison.ScenarioFeed] = []
+    for status, role in plan:
+        status_tables, _status_person_tables = tables_by_status.get(status, ({}, {}))
+        tables = filing_comparison.scenario_tables(status_tables, year_tables)
+        figures = figures_by_status.get(status, {})
+        if status == MARRIED_JOINT or not married:
+            owner = None if status == MARRIED_JOINT else next(iter(roster), None)
+            returns = [
+                _comparison_return(
+                    year, status, roster, rows, tables, year_person_tables, figures, owner
+                )
+            ]
+        else:
+            people: list[Person | None] = list(roster) or [None]
+            columns = [None if person is None else person.id for person in people]
+            returns = [
+                _comparison_return(
+                    year,
+                    status,
+                    [] if person is None else [person],
+                    own_rows,
+                    tables,
+                    year_person_tables,
+                    figures,
+                    person,
+                )
+                for person, own_rows in zip(
+                    people, filing_comparison.separate_rows(rows, columns), strict=True
+                )
+            ]
+        scenarios.append(
+            filing_comparison.ScenarioFeed(
+                filing_status=status,
+                role=role,
+                is_current=status == filing_status,
+                returns=returns,
+                tables=tables,
+                figures=figures,
+            )
+        )
+    return scenarios
 
 
 # --- the "Will I owe?" tracker (2026-08-21 spec §4): the engine's liability for the year

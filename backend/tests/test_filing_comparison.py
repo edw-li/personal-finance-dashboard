@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from app.api import taxes as taxes_api
+from app.models import Person
 from app.services import filing_comparison as fc
 from app.services import tax_service
 from app.tax_keys import MARRIED_JOINT, MARRIED_SEPARATE, SINGLE
@@ -563,3 +564,159 @@ def test_the_clamp_note_without_a_name_says_your():
     )
     [result] = fc.compare(YEAR, [scenario], married=True).scenarios
     assert result.notes == ["Capital loss limited to $1,500 on your separate return."]
+
+
+# --------------------------------------------------------------------------------------
+# The router's assembly: `_comparison_scenarios` over in-memory rows, no database
+# --------------------------------------------------------------------------------------
+
+ROSTER = [Person(id=1, name="Me", is_primary=True), Person(id=2, name="Partner", is_primary=False)]
+
+
+def salary_rows(person_id: int | None, salary: str, checks: str = "20") -> list:
+    return [stored("annual_salary", salary, person_id), stored("pay_periods", checks, person_id)]
+
+
+ROWS = [*salary_rows(1, "248000", checks="15"), *salary_rows(2, "72000")]
+
+
+def every_status(person_tables=None, overrides=None) -> dict[str, taxes_api.StatusTables]:
+    """Every status' (defaults, per-person tables) — `_engine_tables_by_status`' shape."""
+    person_tables = person_tables or {}
+    overrides = overrides or {}
+    return {
+        status: (TABLES[status] | overrides.get(status, {}), person_tables.get(status, {}))
+        for status in TABLES
+    }
+
+
+def assembled(
+    rows=ROWS,
+    roster=ROSTER,
+    year_status=MARRIED_JOINT,
+    married=True,
+    tables=None,
+    figures=FIGURES,
+) -> list[fc.ScenarioFeed]:
+    return taxes_api._comparison_scenarios(
+        YEAR, year_status, married, roster, rows, tables or every_status(), figures
+    )
+
+
+def test_each_column_walks_its_own_status_tables_and_figures():
+    scenarios = assembled()
+    assert [(s.filing_status, s.role, s.is_current) for s in scenarios] == [
+        (MARRIED_JOINT, fc.ROLE_OPTION, True),
+        (MARRIED_SEPARATE, fc.ROLE_OPTION, False),
+        (SINGLE, fc.ROLE_REFERENCE, False),
+    ]
+    for scenario in scenarios:
+        assert scenario.tables["federal"] == TABLES[scenario.filing_status]["federal"]
+        assert scenario.figures == FIGURES[scenario.filing_status]
+        standard = FIGURES[scenario.filing_status]["standard_deduction"]
+        # Every return carries its column's figures: each has its own standard deduction.
+        assert all(feed.inputs["standard_deduction"] == standard for feed in scenario.returns)
+
+
+def test_household_and_null_rows_ride_on_the_primarys_separate_return():
+    rows = [*ROWS, stored("interest_standard", "2000"), stored("w2_other", "500")]
+    columns = {scenario.filing_status: scenario for scenario in assembled(rows=rows)}
+    for status in (MARRIED_SEPARATE, SINGLE):
+        me, partner = columns[status].returns
+        assert (me.person_id, me.name, partner.person_id, partner.name) == (1, "Me", 2, "Partner")
+        assert me.inputs["interest_total"] == D("2000")
+        assert me.inputs["other_w2_income"] == D("500")
+        assert "interest_standard" not in partner.inputs
+        assert partner.inputs["other_w2_income"] == 0
+    [joint] = columns[MARRIED_JOINT].returns
+    assert joint.inputs["interest_total"] == D("2000")
+    assert joint.inputs["other_w2_income"] == D("500")
+
+
+def test_payroll_comes_from_the_years_own_status_person_tables_included():
+    """The year is MFJ, so every column walks MFJ's payroll tables. Me has an own MFJ
+    disability table (1.3%); Partner's own SINGLE table (2%) and MFS's default (3%) are
+    never read — Partner walks the MFJ default 1%, never Me's schedule."""
+    tables = every_status(
+        person_tables={
+            MARRIED_JOINT: {1: {"disability": table(("0.013", "0"))}},
+            SINGLE: {2: {"disability": table(("0.02", "0"))}},
+        },
+        overrides={MARRIED_SEPARATE: {"disability": table(("0.03", "0"))}},
+    )
+    columns = by_status(fc.compare(YEAR, assembled(tables=tables), married=True))
+    # 1.3% x 155000 = 2015 for Me and 1% x 60000 = 600 for Partner, in every column.
+    assert {column.lines.disability for column in columns.values()} == {D("2615.00")}
+    for status in (MARRIED_SEPARATE, SINGLE):
+        assert [r.lines.disability for r in columns[status].returns] == [
+            D("2015.00"),
+            D("600.00"),
+        ]
+
+
+def test_a_roster_of_three_files_three_separate_returns():
+    third = Person(id=3, name="Third", is_primary=False)
+    rows = [*ROWS, *salary_rows(3, "24000", checks="24")]
+    columns = {s.filing_status: s for s in assembled(rows=rows, roster=[*ROSTER, third])}
+    for status in (MARRIED_SEPARATE, SINGLE):
+        returns = columns[status].returns
+        assert [(r.person_id, r.name) for r in returns] == [(1, "Me"), (2, "Partner"), (3, "Third")]
+        assert [r.inputs["latest_w2_income"] for r in returns] == [
+            D("155000"),
+            D("60000"),
+            D("24000"),
+        ]
+    # The joint return is the whole roster, as the Summary's MFJ year is.
+    [joint] = columns[MARRIED_JOINT].returns
+    assert joint.inputs["latest_w2_income"] == D("239000")
+    assert len(joint.earners) == 3
+
+
+def test_a_roster_of_one_files_one_return_in_every_column():
+    scenarios = assembled(rows=salary_rows(1, "248000", checks="15"), roster=ROSTER[:1])
+    assert [len(scenario.returns) for scenario in scenarios] == [1, 1, 1]
+    assert [scenario.returns[0].person_id for scenario in scenarios] == [None, 1, 1]
+
+
+def test_a_database_without_a_roster_is_one_unnamed_return():
+    rows = [*salary_rows(None, "248000", checks="15"), stored("interest_standard", "2000")]
+    for scenario in assembled(rows=rows, roster=[]):
+        [only] = scenario.returns
+        assert (only.person_id, only.name) == (None, None)
+        assert only.inputs["latest_w2_income"] == D("155000")
+        assert only.inputs["interest_total"] == D("2000")
+
+
+def test_the_joint_return_is_the_summarys_feed_on_an_mfj_year():
+    tables = every_status(person_tables={MARRIED_JOINT: {2: {"disability": table(("0.013", "0"))}}})
+    joint = assembled(tables=tables)[0]
+    defaults, person_tables = tables[MARRIED_JOINT]
+    summary = taxes_api._engine_feed_from_rows(
+        YEAR,
+        MARRIED_JOINT,
+        ROSTER,
+        ROWS,
+        defaults,
+        person_tables,
+        figures=FIGURES[MARRIED_JOINT],
+    )
+    [only] = joint.returns
+    assert only.inputs == summary.inputs
+    assert only.earners == summary.earners
+    # `EarnerWages` equality skips the tables, so they are compared on their own.
+    assert [e.payroll_tables for e in only.earners] == [e.payroll_tables for e in summary.earners]
+
+
+def test_an_unmarried_year_is_the_summarys_single_return():
+    tables = every_status()
+    [single] = assembled(year_status=SINGLE, married=False, tables=tables)
+    defaults, person_tables = tables[SINGLE]
+    summary = taxes_api._engine_feed_from_rows(
+        YEAR, SINGLE, ROSTER, ROWS, defaults, person_tables, figures=FIGURES[SINGLE]
+    )
+    assert (single.filing_status, single.role, single.is_current) == (SINGLE, fc.ROLE_OPTION, True)
+    [only] = single.returns
+    assert (only.person_id, only.name) == (1, "Me")
+    assert (only.inputs, only.earners) == (summary.inputs, summary.earners)
+    # Partner's rows are not on an unmarried year's return.
+    assert only.inputs["latest_w2_income"] == D("155000")
