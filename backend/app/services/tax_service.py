@@ -142,7 +142,8 @@ SALT_CAP_2026 = Decimal("40400")
 SALT_PHASEDOWN_MAGI_2026 = Decimal("505000")
 SALT_INDEX_FACTOR = Decimal("1.01")
 # Above the threshold a raised cap sheds 30 cents per dollar of MAGI, never falling below
-# the 10000 base.
+# the 10000 base. Filing separately the threshold is halved, but the rate and the floor act
+# on the FULL cap, and the separate return then takes half of the result (`salt_cap`).
 SALT_PHASEDOWN_RATE = Decimal("0.30")
 SALT_PHASEDOWN_FLOOR = Decimal("10000")
 # The deductible capital LOSS per return (halved filing separately). TWO consumers, one
@@ -950,21 +951,24 @@ def salt_cap(year: int, filing_status: str, magi: Decimal) -> Decimal:
 
     The sheet hardcoded the cap per column (10000 through 2024, 40000 after); this follows
     the statute's steps instead (`_salt_figures`), and adds the two dimensions the sheet
-    never had — MFS halving of the cap, the threshold AND the floor, and the phase-down of
-    a raised cap above its threshold. A year with no phase-down has nothing to phase: its
-    cap already sits at the floor.
+    never had — the phase-down of a raised cap above its threshold, and married filing
+    separately. A year with no phase-down has nothing to phase: its cap already sits at the
+    floor.
+
+    Filing separately, the ORDER is the statute's, as the IRS Schedule A SALT worksheet
+    applies it: the FULL cap is phased down over HALF the threshold and floored at 10000
+    (IRC §164(b)(7)(B)), and only the result is halved (§164(b)(6)(B)). Halving the cap
+    and the floor first would shed the cap twice as fast as the law does.
     """
     cap, threshold = _salt_figures(year)
-    floor = SALT_PHASEDOWN_FLOOR
-    if filing_status == MARRIED_SEPARATE:
-        cap /= MFS_HALF
-        floor /= MFS_HALF
-        if threshold is not None:
+    separate = filing_status == MARRIED_SEPARATE
+    if threshold is not None:
+        if separate:
             threshold /= MFS_HALF
-    if threshold is not None and magi > threshold:
-        phased = cap - SALT_PHASEDOWN_RATE * (magi - threshold)
-        cap = phased if phased > floor else floor
-    return cap
+        if magi > threshold:
+            phased = cap - SALT_PHASEDOWN_RATE * (magi - threshold)
+            cap = phased if phased > SALT_PHASEDOWN_FLOOR else SALT_PHASEDOWN_FLOOR
+    return cap / MFS_HALF if separate else cap
 
 
 def q4(value: Decimal) -> Decimal:

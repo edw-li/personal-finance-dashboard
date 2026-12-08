@@ -183,14 +183,39 @@ def test_salt_cap_steps_by_year(year, cap, threshold):
         (2030, "5000", None),
     ],
 )
-def test_mfs_halves_the_cap_the_threshold_and_the_floor(year, cap, threshold):
+def test_mfs_takes_half_the_cap_phased_over_half_the_threshold(year, cap, threshold):
+    """`cap` is half the year's cap and `threshold` half its threshold (§164(b)(6)(B),
+    (7)(B)). The phase-down and the 10000 floor act on the FULL cap, which is halved last."""
     assert salt_cap(year, MARRIED_SEPARATE, D("0")) == D(cap)
     if threshold is None:
         assert salt_cap(year, MARRIED_SEPARATE, FAR_ABOVE) == D(cap)
         return
     assert salt_cap(year, MARRIED_SEPARATE, D(threshold)) == D(cap)
-    assert salt_cap(year, MARRIED_SEPARATE, D(threshold) + 1000) == D(cap) - 300
+    # 1000 past the halved threshold sheds 30% x 1000 = 300 of the FULL cap: 150 of the half.
+    assert salt_cap(year, MARRIED_SEPARATE, D(threshold) + 1000) == D(cap) - 150
+    # Far past it the full cap sits at the 10000 floor, and half of that remains.
     assert salt_cap(year, MARRIED_SEPARATE, FAR_ABOVE) == D("5000")
+
+
+@pytest.mark.parametrize(
+    ("year", "magi", "cap"),
+    [
+        # ½ x (40000 - 30% x (300000 - 250000)) = ½ x 25000.
+        (2025, "300000", "12500"),
+        # ½ x (40400 - 30% x (300000 - 252500)) = ½ x 26150.
+        (2026, "300000", "13075"),
+        # ½ x max(40000 - 30% x 150000, 10000): the floor applies BEFORE the halving.
+        (2025, "400000", "5000"),
+        # At the halved threshold nothing is phased: ½ x 40000.
+        (2025, "250000", "20000"),
+        # No phase-down before 2025, at any MAGI: ½ x 10000.
+        (2024, "10000000", "5000"),
+    ],
+)
+def test_mfs_salt_cap_follows_the_irs_worksheet(year, magi, cap):
+    """The 2025 Schedule A SALT worksheet's order: the full cap less 30% of MAGI over the
+    threshold (halved for a separate return), never below 10000, and THEN half of it."""
+    assert salt_cap(year, MARRIED_SEPARATE, D(magi)) == D(cap)
 
 
 def test_the_steps_reach_the_itemized_total_and_the_engine():

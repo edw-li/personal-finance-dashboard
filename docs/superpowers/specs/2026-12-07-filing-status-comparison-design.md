@@ -190,7 +190,10 @@ every earlier migration.
      figures (then the published ones replace the computed ones);
    - 2030 on: 10,000 cap, no phase-down.
 
-   The 30% phase-down rate and the 10,000 floor stay. MFS halves the cap, threshold and floor, as today.
+   The 30% phase-down rate and the 10,000 floor stay. MFS follows the statute's order (IRC
+   §164(b)(6)(B) and (7)(B), as the IRS 2025 Schedule A SALT worksheet applies them): the threshold is
+   halved, the **full** cap is phased down over it and floored at 10,000, and only the result is halved.
+   The engine used to halve the cap and the floor first, which shed the cap twice as fast as the law.
 4. Nothing else in the engine changes. The NIIT thresholds per status and the halved MFS capital-loss
    limit already exist.
 
