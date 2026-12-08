@@ -88,6 +88,7 @@ export default function SummaryPanel({
   filingStatus,
   goTo,
   cheaper = null,
+  cheaperBusy = false,
   openTables,
 }: {
   summary: TaxSummaryOut
@@ -100,6 +101,9 @@ export default function SummaryPanel({
   /** A cheaper status the year could be filed under, and what it saves (2026-12-07 filing-status
    *  spec §13): the page reads it off the comparison. Null or absent → no note. */
   cheaper?: { status: FilingStatus; saves: string } | null
+  /** The comparison behind `cheaper` is being asked again (a save moved it): the note dims and
+   *  says it is busy, as the Filing status view does, rather than read as settled. */
+  cheaperBusy?: boolean
   /** Opens Tax tables on one status' tab: the missing-deduction alert's door (spec §13).
    *  Absent → the engine's sentence alone. */
   openTables?: (status: FilingStatus) => void
@@ -174,7 +178,7 @@ export default function SummaryPanel({
             here it pushes nothing the eye is already on. A married year still filed Single is
             measured against the reference column — two Single returns, never this one. */}
         {cheaper !== null && (
-          <p className="tax-filing-note">
+          <p className={`tax-filing-note loading-dim${cheaperBusy ? ' is-loading' : ''}`} aria-busy={cheaperBusy || undefined}>
             {`${FILING_STATUS_LABELS[cheaper.status]} would cost ${formatCurrency(cheaper.saves)} less than ${filingStatus === 'single' ? 'two Single returns' : FILING_STATUS_LABELS[filingStatus]} for ${summary.year}.`}
             {goTo !== undefined && (
               <>

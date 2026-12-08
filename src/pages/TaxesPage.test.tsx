@@ -3285,6 +3285,51 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     expect(screen.queryByText(/would cost/)).toBeNull()
   })
 
+  it('never shows the note’s amount stale: dimmed while a save’s refetch is out, gone when it fails', async () => {
+    marriedYear()
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    // The Retry's answer: filing separately now saves more.
+    const retried = separateWins(2024)
+    retried.scenarios = retried.scenarios.map((s) => (s.is_current ? { ...s, difference: '2000.00' } : s))
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementationOnce(async () => retried)
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const note = () => document.querySelector('.tax-filing-note')
+    expect(note()?.textContent).toContain(
+      'Married filing separately would cost $1,250.00 less than Married filing jointly for 2024.',
+    )
+    expect(note()?.classList.contains('is-loading')).toBe(true)
+    expect(note()?.getAttribute('aria-busy')).toBe('true')
+
+    // The refetch failed: the amount on screen may be the one the save just moved.
+    await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
+    expect(note()).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(
+      within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }),
+    )
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    await waitFor(() =>
+      expect(note()?.textContent).toContain(
+        'Married filing separately would cost $2,000.00 less than Married filing jointly for 2024.',
+      ),
+    )
+    expect(note()?.classList.contains('is-loading')).toBe(false)
+    expect(note()?.getAttribute('aria-busy')).toBeNull()
+  })
+
   it('opens the year’s own status tab from the missing-deduction alert, whichever tab was open', async () => {
     marriedYear()
     const sparse = summaryFor(2024)

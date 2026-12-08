@@ -266,13 +266,32 @@ describe('SummaryPanel — the filing-status note and the deduction door (2026-1
     const note = screen.getByText(
       'Married filing separately would cost $1,250.00 less than Married filing jointly for 2026.',
     )
-    expect(note.className).toBe('tax-filing-note')
+    expect(note.classList.contains('tax-filing-note')).toBe(true)
+    // At rest: nothing about it says it is being refreshed.
+    expect(note.classList.contains('is-loading')).toBe(false)
+    expect(note.getAttribute('aria-busy')).toBeNull()
     // Under the tiles, so its late arrival never pushes them down.
     expect(note.previousElementSibling?.className).toBe('kpi-row')
     const compare = within(note).getByRole('button', { name: 'Compare filing statuses for 2026' })
     expect(compare.textContent).toBe('Compare →')
     fireEvent.click(compare)
     expect(goTo).toHaveBeenCalledWith('filing')
+  })
+
+  it('dims the note, and says it is busy, while the comparison behind it is asked again', () => {
+    render(
+      <SummaryPanel
+        summary={summaryFixture()}
+        filingStatus="married_joint"
+        goTo={vi.fn()}
+        cheaper={{ status: 'married_separate', saves: '1250.00' }}
+        cheaperBusy
+      />,
+    )
+    const note = document.querySelector('.tax-filing-note')
+    expect(note?.classList.contains('loading-dim')).toBe(true)
+    expect(note?.classList.contains('is-loading')).toBe(true)
+    expect(note?.getAttribute('aria-busy')).toBe('true')
   })
 
   it('says nothing when the year is already on its cheapest status', () => {

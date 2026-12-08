@@ -1274,7 +1274,10 @@ export default function TaxesPage() {
                   summary={d.summary}
                   filingStatus={filingStatus}
                   goTo={goTo}
-                  cheaper={filing === null ? null : cheaperStatus(filing)}
+                  // Never a stale amount: nothing while the comparison's last load failed (the
+                  // answer still up may be the one a save just moved), dimmed while it is asked again.
+                  cheaper={filing === null || filingError !== null ? null : cheaperStatus(filing)}
+                  cheaperBusy={comparisonRefreshing}
                   openTables={openTables}
                 />
                 {d.summary.year === cardYear && (
