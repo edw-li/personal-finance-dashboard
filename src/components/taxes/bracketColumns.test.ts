@@ -1,30 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import { balancedSplit, groupWeight } from './bracketColumns'
 
-// Estimated pixels, calibrated on the production copy in Edge (2026-09-25): the real groups measured
-// Federal 519, State 642, Medicare 211, Social Security 348, Disability 415, Capital gains 273.
+// Estimated pixels, recalibrated for the card layout on a local copy of the production data in Edge
+// (2026-12-08 tax-tables redesign): the real cards measured Federal 426, Capital gains 267, State 505 |
+// Social Security 720, Medicare 227, Disability 454.
 describe('groupWeight', () => {
-  it('charges the heading, the column heads and the buttons, then each bracket row', () => {
-    expect(groupWeight(7)).toBe(88 + 7 * 62)
+  it('charges the card — its title, description, column heads and buttons — then each bracket row', () => {
+    expect(groupWeight(7)).toBe(147 + 7 * 40)
   })
 
   it('charges an empty table like a one-row one', () => {
-    expect(groupWeight(0)).toBe(88 + 62)
+    expect(groupWeight(0)).toBe(147 + 40)
   })
 
-  it("adds the per-worker strip: its margin, the helper, then an earner's own table or the offer to add one", () => {
+  it("adds the per-worker strip: its divider, the helper, then an earner's own table or the offer to add one", () => {
     // Social Security on a joint return: the helper and two offers.
-    expect(groupWeight(2, { helper: true, people: [0, 0] })).toBe(88 + 2 * 62 + 9 + (31 + 32 + 32) + 2 * 11)
+    expect(groupWeight(2, { helper: true, people: [0, 0] })).toBe(147 + 2 * 40 + 28 + (48 + 30 + 30) + 2 * 10)
     // Disability: one earner's own two-row table, one offer.
-    expect(groupWeight(1, { helper: false, people: [2, 0] })).toBe(88 + 62 + 9 + (89 + 2 * 62 + 32) + 11)
+    expect(groupWeight(1, { helper: false, people: [2, 0] })).toBe(147 + 40 + 28 + (120 + 2 * 40 + 30) + 10)
+    // The measured joint-return cards: Social Security with the helper and two two-row tables 720.5,
+    // Disability with one two-row table and one offer 454.2.
+    expect(groupWeight(2, { helper: true, people: [2, 2] })).toBe(723)
+    expect(groupWeight(1, { helper: false, people: [2, 0] })).toBe(455)
   })
 })
 
-// 2026-09-25 polish spec §3.5 (TPC-12d): two independent columns, the order kept whole.
+// 2026-09-25 polish spec §3.5 (TPC-12d): two independent columns, the order kept whole — per section
+// since the 2026-12-08 redesign.
 describe('balancedSplit', () => {
   it('splits where the two columns come closest in height, the stack gap counted', () => {
-    // The production tables: after State the columns measure 1,184 vs 1,287; after Medicare 1,412 vs 1,059.
-    expect(balancedSplit([522, 646, 212, 338, 415, 274], 16)).toBe(2)
+    // The measured sections. Income tax: after Capital gains the columns are 709 vs 505, after Federal
+    // 426 vs 788. Payroll taxes: after Social Security 720 vs 697, after Medicare 963 vs 454.
+    expect(balancedSplit([426, 267, 505], 16)).toBe(2)
+    expect(balancedSplit([720, 227, 454], 16)).toBe(1)
   })
 
   it('counts a gap per boundary, so a column of many short tables is charged its gaps', () => {

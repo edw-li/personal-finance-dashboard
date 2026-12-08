@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { Plus, X } from 'lucide-react'
 import { ApiError } from '../../api/client'
 import {
   cloneBrackets,
@@ -52,6 +53,29 @@ const MAX_BRACKETS = 12
 // The 1rem between two tables in a column (taxes.css .bracket-column): the split charges each column
 // its own, so a column of many short tables is not mistaken for a short column.
 const STACK_GAP = 16
+
+// The two kinds of table, each a section of its own cards (2026-12-08 tax-tables redesign spec §2.7):
+// the income taxes, Capital gains beside the Federal computation it belongs to, then the payroll
+// taxes, Social Security first as FICA reads. Every JURISDICTIONS name sits in exactly one section;
+// an importer's extra jurisdiction gets a third, read-only one.
+const SECTIONS: readonly { id: string; title: string; names: readonly Jurisdiction[] }[] = [
+  { id: 'income', title: 'Income tax', names: ['federal', 'capital_gains', 'state'] },
+  { id: 'payroll', title: 'Payroll taxes', names: ['social_security', 'medicare', 'disability'] },
+]
+
+// What the engine applies each table to (app/services/tax_service.py), one muted line under its title
+// (spec §2.8): ordinary taxable income for Federal; state taxable income, less the exemption credits,
+// for State; the netted long-term gains and qualified dividends stacked on ordinary taxable income for
+// Capital gains; the return's combined wages for Medicare; each earner's own wages for the per-worker
+// two, where Social Security's wage base is the last row's 0% (`_wage_cap`).
+const TABLE_NOTES: Record<Jurisdiction, string> = {
+  federal: 'Applies to ordinary taxable income.',
+  capital_gains: 'Long-term gains and qualified dividends, stacked on ordinary taxable income.',
+  state: 'Applies to state taxable income; exemption credits come off the tax.',
+  social_security: 'Applies to each earner’s wages; a last 0% row sets the wage base.',
+  medicare: 'Applies to all wages on the return, combined.',
+  disability: 'Applies to each earner’s wages.',
+}
 
 // The key the deductions & credits card's save holds the editor's single flight under. Never a
 // table's: a table key is a jurisdiction name, or one with ":<person id>" after it.
@@ -205,7 +229,7 @@ function BracketRows({
           return (
             <tr key={index}>
               <td>{index + 1}</td>
-              <td className="num">
+              <td className="num bracket-rate-cell">
                 {/* The column header carries the visible label; a per-cell one would repeat
                     it on every row, so the accessible name is an aria-label — and with no
                     <label htmlFor> to point at it, an id here would be dead weight. */}
@@ -216,7 +240,7 @@ function BracketRows({
                   onValueChange={(next) => onCell(index, 'rate', next)}
                 />
               </td>
-              <td className="num">
+              <td className="num bracket-threshold-cell">
                 <AmountInput
                   aria-label={`${title} bracket ${index + 1} threshold`}
                   value={row.threshold}
@@ -228,18 +252,24 @@ function BracketRows({
                     entry echoes nothing until it commits — nothing evaluates live anywhere
                     in this layer. The blurred in-input echo does not cover this: it only
                     appears once the cell is left. */}
-                <span className="drill-hint">
+                {/* Shown only while its box has focus (taxes.css .bracket-echo): blurred, the box
+                    itself reads back the money, and a second copy under every threshold was the
+                    busiest thing on the card (2026-12-08 redesign spec §2.8). */}
+                <span className="drill-hint bracket-echo">
                   {parsedThreshold ? formatCurrency(parsedThreshold.canonical) : ''}
                 </span>
               </td>
-              <td>
+              <td className="bracket-row-action">
+                {/* An × with the row's full name (2026-12-08 redesign spec §2.8): a word repeated on
+                    every row read as a column of its own. The title is the pointer's tooltip. */}
                 <button
                   type="button"
-                  className="button"
+                  className="button bracket-row-remove"
                   aria-label={`Remove ${title} bracket ${index + 1}`}
+                  title="Remove this bracket"
                   onClick={() => onRemoveRow(index)}
                 >
-                  Remove
+                  <X size={14} aria-hidden="true" />
                 </button>
               </td>
             </tr>
@@ -247,6 +277,25 @@ function BracketRows({
         })}
       </tbody>
     </table>
+  )
+}
+
+/**
+ * A status tab's mark (2026-12-08 redesign spec §2.2): drawn as a pill, and read as the words in
+ * parentheses — so the button's name is still "Married filing jointly (this year’s status)", the
+ * name the guide, the page and the tests know it by. ONE hidden run carries the spoken form and the
+ * pill is hidden from readers: split into hidden "(" and ")" around the pill's words, the name came
+ * out "( this year’s status )", because an absolutely positioned span computes as a block and a
+ * block is spaced off its neighbours in a computed name.
+ */
+function TabMark({ words, quiet = false }: { words: string; quiet?: boolean }) {
+  return (
+    <>
+      <span className="visually-hidden"> ({words})</span>
+      <span className={quiet ? 'bracket-tab-mark is-quiet' : 'bracket-tab-mark'} aria-hidden="true">
+        {words}
+      </span>
+    </>
   )
 }
 
@@ -417,11 +466,12 @@ export default function BracketsEditor({
   // The roster a return under THIS tab's status covers, and therefore the strip under each
   // per-worker table: everybody on a married-joint tab, the primary alone on a single one.
   const people = payload.people ?? []
-  // The first per-worker jurisdiction that draws a strip — where the one helper sentence goes.
+  // The first per-worker jurisdiction ON SCREEN that draws a strip — where the one helper sentence
+  // goes. Read in the sections' order, the order the cards are drawn in.
   const firstStripName =
     people.length === 0
       ? null
-      : (JURISDICTIONS.find((name) => PER_WORKER_JURISDICTIONS.includes(name)) ?? null)
+      : (SECTIONS.flatMap((section) => section.names).find((name) => PER_WORKER_JURISDICTIONS.includes(name)) ?? null)
 
   const tabs = tabsOf(payload, yearStatus)
 
@@ -550,40 +600,57 @@ export default function BracketsEditor({
   // 42 rows of hand transcription — so the tab offers the clone instead.
   const isEmpty = Object.values(payload.jurisdictions).every((rows) => rows.length === 0)
 
-  // Two independent columns (2026-09-25 polish spec §3.5, TPC-12d): a short table no longer leaves a
-  // ragged hole beside a tall one. The split is read off the SAVED tables and held for this tab — and
-  // re-read when a clone fills an empty one — so rows added while editing grow their column in place,
-  // and a save never moves a table, or the Save under the pointer, to the other side.
-  const splitKey = `${activeStatus}:${isEmpty ? 'empty' : 'rows'}`
-  const weigh = (): number[] => [
-    ...JURISDICTIONS.map((name) =>
-      groupWeight(
-        (payload.jurisdictions[name] ?? []).length,
-        PER_WORKER_JURISDICTIONS.includes(name) && people.length > 0
-          ? {
-              helper: name === firstStripName,
-              people: people.map(
-                (person) =>
-                  (payload.per_person ?? []).find((entry) => entry.person_id === person.id)?.jurisdictions[name]?.length ?? 0,
-              ),
-            }
-          : undefined,
-      ),
-    ),
-    ...extras.map((name) => groupWeight((payload.jurisdictions[name] ?? []).length)),
+  // A status with no rows at all — no table, the default's or a person's, and no deductions &
+  // credits — wears "not set up" on its tab (2026-12-08 redesign spec §2.2). The tab on screen
+  // answers from its own saved payload, so a clone, a save or a figures save moves the mark at once;
+  // every other tab from the year's list, which each payload carries fresh.
+  const tabUnset = (status: FilingStatus): boolean =>
+    status === activeStatus
+      ? isEmpty &&
+        (payload.per_person ?? []).every((entry) => Object.values(entry.jurisdictions).every((rows) => rows.length === 0)) &&
+        (payload.figures ?? []).every((figure) => figure.value === null)
+      : !payload.statuses_with_rows.includes(status)
+
+  // The sections on screen (2026-12-08 redesign spec §2.7): the two of SECTIONS, then the importer's
+  // extras when there are any.
+  const sections = [
+    ...SECTIONS.map((section) => ({ id: section.id, title: section.title, names: section.names as readonly string[] })),
+    ...(extras.length > 0 ? [{ id: 'imported', title: 'Other (imported)', names: extras as readonly string[] }] : []),
   ]
-  const [split, setSplit] = useState(() => ({ key: splitKey, at: balancedSplit(weigh(), STACK_GAP) }))
-  if (split.key !== splitKey) setSplit({ key: splitKey, at: balancedSplit(weigh(), STACK_GAP) })
-  // The two stacks. Keyed, so each keeps its identity across renders; a group changes stacks only
-  // when the split itself moves (a tab switch, a clone).
-  const columns = (groups: ReactNode[]) => [
+
+  // Two independent columns per section (2026-09-25 polish spec §3.5, TPC-12d): a short card no
+  // longer leaves a ragged hole beside a tall one. Each split is read off the SAVED tables and held
+  // for this tab — and re-read when a clone fills an empty one — so rows added while editing grow
+  // their column in place, and a save never moves a table, or the Save under the pointer, to the
+  // other side.
+  const splitKey = `${activeStatus}:${isEmpty ? 'empty' : 'rows'}`
+  const weightOf = (name: string): number =>
+    groupWeight(
+      (payload.jurisdictions[name] ?? []).length,
+      PER_WORKER_JURISDICTIONS.includes(name) && people.length > 0
+        ? {
+            helper: name === firstStripName,
+            people: people.map(
+              (person) =>
+                (payload.per_person ?? []).find((entry) => entry.person_id === person.id)?.jurisdictions[name]?.length ?? 0,
+            ),
+          }
+        : undefined,
+    )
+  const splitAll = () => sections.map((section) => balancedSplit(section.names.map(weightOf), STACK_GAP))
+  const [split, setSplit] = useState(() => ({ key: splitKey, at: splitAll() }))
+  if (split.key !== splitKey) setSplit({ key: splitKey, at: splitAll() })
+  // A section's two stacks. Keyed, so each keeps its identity across renders; a card changes stacks
+  // only when the split itself moves (a tab switch, a clone). A section the held split has no entry
+  // for (an extra jurisdiction arriving mid-tab) is one stack until the split is next read.
+  const columns = (groups: ReactNode[], at: number = groups.length) => [
     <div key="first" className="bracket-column">
-      {groups.slice(0, split.at)}
+      {groups.slice(0, at)}
     </div>,
-    ...(split.at < groups.length
+    ...(at < groups.length
       ? [
           <div key="second" className="bracket-column">
-            {groups.slice(split.at)}
+            {groups.slice(at)}
           </div>,
         ]
       : []),
@@ -891,9 +958,10 @@ export default function BracketsEditor({
               strip buttons all carry their context the same way. */}
           <button
             type="button"
-            className="button"
+            className="button bracket-person-add"
             onClick={() => addPersonTable(name, person.id)}
           >
+            <Plus size={14} aria-hidden="true" />
             Add a table for {person.name}
             <span className="visually-hidden"> — {label(name)}</span>
           </button>
@@ -916,7 +984,7 @@ export default function BracketsEditor({
         onRemove={stored ? anchor => submit(name, person, [], anchor, true) : undefined}
         onDiscard={stored ? undefined : () => discardPersonTable(key)}
       >
-        <h4 className="bracket-person-head">{title}</h4>
+        <h5 className="bracket-person-head">{title}</h5>
         <BracketRows
           title={title}
           rows={rows}
@@ -927,25 +995,118 @@ export default function BracketsEditor({
     )
   }
 
+  // One jurisdiction's card (2026-12-08 redesign spec §2.8): the default table under its title and
+  // the line saying what the engine applies it to, then — for Social Security and SDI — the strip of
+  // per-person tables that qualify it. One stack entry, so a strip never leaves its table.
+  const tableCard = (name: Jurisdiction) => {
+    const rows = tables[name] ?? []
+    const message = errors[name]
+    const perWorker = PER_WORKER_JURISDICTIONS.includes(name)
+    // Social Security and SDI are per-WORKER taxes: the table here is the default, and
+    // each earner the return covers may carry their own beneath it.
+    const strip = perWorker && people.length > 0
+    // One scope PER jurisdiction, matching the one Save each table has: Enter walks
+    // this table's rate/threshold cells and stops at its own Save, never wandering into
+    // the next jurisdiction's rows. A person's card is a scope of its own for the same
+    // reason — and a SIBLING of this form rather than a child, because forms do not nest.
+    // The group is one stack entry: the table and the strip that qualifies it stay together
+    // (2026-09-13 polish spec §12).
+    return (
+      <div key={name} className="bracket-group">
+        <BracketForm
+          key={`${activeStatus}:${name}`}
+          className={strip ? 'bracket-block has-person-strip' : 'bracket-block'}
+          tableKey={name}
+          title={label(name)}
+          dirty={JSON.stringify(rows) !== JSON.stringify(tablesOf(payload)[name] ?? [])}
+          busy={saving !== null || tabBusy}
+          canAdd={rows.length < MAX_BRACKETS}
+          error={message}
+          onAdd={() => addRow(name)}
+          onSave={anchor => save(name, anchor)}
+        >
+          <h4 className="bracket-card-title">
+            {label(name)} brackets
+            {perWorker ? ' — default for everyone' : ''}
+            {badgeFor(name)}
+          </h4>
+          <p className="bracket-card-note">{TABLE_NOTES[name]}</p>
+          <BracketRows
+            title={label(name)}
+            rows={rows}
+            onCell={(index, field, value) => setRow(name, index, field, value)}
+            onRemoveRow={(index) => removeRow(name, index)}
+          />
+        </BracketForm>
+        {strip && (
+          <div className="bracket-person-strip">
+            {/* The per-worker helper sentence, once, above the FIRST strip (2026-09-13
+                polish spec §14; audit C3: it printed twice, verbatim, 300px apart). */}
+            {name === firstStripName && (
+              <p className="drill-hint">
+                Per-worker tax: the default applies to anyone without their own table. Add
+                one for an earner on an employer&apos;s voluntary plan, or in a job exempt
+                from Social Security.
+              </p>
+            )}
+            {people.map((person) => personCard(name, person))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // An importer-written jurisdiction: shown, never written (the API only writes the six).
+  const extraCard = (name: string) => (
+    <div key={name} className="bracket-group">
+      <div className="bracket-block">
+        <h4 className="bracket-card-title">{label(name)} brackets</h4>
+        <p className="bracket-card-note">
+          Imported jurisdiction — the API only writes the six above, so this table is
+          read-only here.
+        </p>
+        <table className="data-table bracket-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th className="num">Rate %</th>
+              <th className="num">Threshold</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(tables[name] ?? []).map((row, index) => (
+              <tr key={index}>
+                <td>{index + 1}</td>
+                <td className="num">{row.rate}</td>
+                <td className="num">{formatCurrency(row.threshold)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+
   return (
-    <section ref={sectionRef} className="card">
+    <section ref={sectionRef} className="card bracket-editor">
       <h2 className="eyebrow">
         Bracket tables — {brackets.year}
         <InfoHint text="The rate tables the engine walks, one per jurisdiction; thresholds are inclusive floors and must ascend from 0. Social Security and Disability may also carry a table per person." />
       </h2>
-      <p className="drill-hint">
-        Rates are entered as percents (37 = 37%) and stored as fractions with 4 decimal
-        places, so a percent keeps 2 (37.005 saves as 37.01%); thresholds keep 2 as well.
-        Every table starts at a 0 threshold and climbs; saving an empty table deletes that
-        jurisdiction&apos;s rows. Each table saves on its own.
-      </p>
       {/* One tab per status this year can be filed as. The same six tables exist behind each
           one — a full replace is per (jurisdiction, status) — so the tab is what decides
           which of them a Save rewrites. "Tables for status", and the year's own status marked
           (2026-09-23 spec §W8): the YEAR's filing status is the scope row's Change… dialog;
-          this control only picks the tables this card edits. */}
+          this control only picks the tables this card edits. First under the title, on a band
+          of its own, with an empty status marked "not set up" (2026-12-08 redesign spec §2.2):
+          the card's own question — whose tables are these? — is answered before anything else. */}
       <div className="bracket-status-row">
-        <span className="eyebrow">Tables for status</span>
+        {/* The label and its hint travel together, so a narrow page that wraps the tabs under them
+            never strands the (i) on a line of its own. */}
+        <span className="bracket-status-head">
+          <span className="bracket-status-label">Tables for status</span>
+          <InfoHint text="Which status' tables this card's Saves rewrite. The year's own filing status — the tables the engine walks — is changed with Change… in the scope row at the top of the page." />
+        </span>
         <SegmentedGroup
           variant="toggle"
           className="bracket-status-tabs"
@@ -963,13 +1124,48 @@ export default function BracketsEditor({
               onClick={event => { void openStatus(status, event.currentTarget) }}
             >
               {FILING_STATUS_LABELS[status]}
-              {status === yearStatus ? ' (this year’s status)' : ''}
+              {status === yearStatus && <TabMark words="this year’s status" />}
+              {tabUnset(status) && <TabMark words="not set up" quiet />}
             </BusyButton>
           ))}
         </SegmentedGroup>
-        <InfoHint text="Which status' tables this card's Saves rewrite. The year's own filing status — the tables the engine walks — is changed with Change… in the scope row at the top of the page." />
       </div>
       <FeedBanner error={tabError} />
+      {/* Advisory, never an error: nothing failed — work was preserved (the wizard's note). */}
+      {draftNote?.kind === 'restored' && draftNote.status === activeStatus && dirty && (
+        <div className="tax-draft-note" role="status">
+          <span>
+            Restored unsaved tax tables for {brackets.year} ({STATUS_SHORT[activeStatus]}) — they
+            are not saved yet.
+          </span>
+          <button type="button" className="button" onClick={discardRestored}>
+            Discard restored entries
+          </button>
+        </div>
+      )}
+      {draftNote?.kind === 'dropped' && draftNote.status === activeStatus && (
+        <p className="tax-draft-note" role="status">
+          Unsaved tax tables for {brackets.year} ({STATUS_SHORT[activeStatus]}) were discarded: the
+          saved values changed since you typed them.
+        </p>
+      )}
+      {/* The clone, ahead of the deductions & credits it also fills (2026-12-08 redesign spec
+          §2.4): on an empty married tab it is the first thing to do. */}
+      {activeStatus !== 'single' && isEmpty && (
+        <div className="bracket-clone">
+          <p className="drill-hint">
+            No {FILING_STATUS_LABELS[activeStatus]} tables for {brackets.year} yet. Copying
+            this year&apos;s single-filer tables gives every jurisdiction the right shape —
+            Social Security and Disability are per-person parameters and come across correct,
+            including any per-person tables, while the thresholds that move with filing status
+            are then edited below. Single&apos;s deductions &amp; credits come across too when
+            this status has none of its own.
+          </p>
+          <BusyButton type="button" className="button button-primary" busy={tabBusy && tabAction === 'clone'} inert={tabBusy || saving !== null} onClick={clone}>
+            Clone from {brackets.year} single tables
+          </BusyButton>
+        </div>
+      )}
       {/* The status' deductions & credits (2026-12-07 spec §10.2), at the top of every tab: the
           three published figures that move with filing status, saved on their own and undoable.
           Keyed by the tab, so a switch starts the card afresh from that status' payload. The
@@ -991,128 +1187,26 @@ export default function BracketsEditor({
           fallbackFocus={pressedTab}
         />
       )}
-      {/* Advisory, never an error: nothing failed — work was preserved (the wizard's note). */}
-      {draftNote?.kind === 'restored' && draftNote.status === activeStatus && dirty && (
-        <div className="tax-draft-note" role="status">
-          <span>
-            Restored unsaved tax tables for {brackets.year} ({STATUS_SHORT[activeStatus]}) — they
-            are not saved yet.
-          </span>
-          <button type="button" className="button" onClick={discardRestored}>
-            Discard restored entries
-          </button>
-        </div>
-      )}
-      {draftNote?.kind === 'dropped' && draftNote.status === activeStatus && (
-        <p className="tax-draft-note" role="status">
-          Unsaved tax tables for {brackets.year} ({STATUS_SHORT[activeStatus]}) were discarded: the
-          saved values changed since you typed them.
-        </p>
-      )}
-      {activeStatus !== 'single' && isEmpty && (
-        <div className="bracket-clone">
-          <p className="drill-hint">
-            No {FILING_STATUS_LABELS[activeStatus]} tables for {brackets.year} yet. Copying
-            this year&apos;s single-filer tables gives every jurisdiction the right shape —
-            Social Security and Disability are per-person parameters and come across correct,
-            including any per-person tables, while the thresholds that move with filing status
-            are then edited below. Single&apos;s deductions &amp; credits come across too when
-            this status has none of its own.
-          </p>
-          <BusyButton type="button" className="button button-primary" busy={tabBusy && tabAction === 'clone'} inert={tabBusy || saving !== null} onClick={clone}>
-            Clone from {brackets.year} single tables
-          </BusyButton>
-        </div>
-      )}
-      <div className="bracket-columns">
-        {columns([
-        ...JURISDICTIONS.map((name) => {
-          const rows = tables[name] ?? []
-          const message = errors[name]
-          const perWorker = PER_WORKER_JURISDICTIONS.includes(name)
-          // Social Security and SDI are per-WORKER taxes: the table here is the default, and
-          // each earner the return covers may carry their own beneath it.
-          const strip = perWorker && people.length > 0
-          // One scope PER jurisdiction, matching the one Save each table has: Enter walks
-          // this table's rate/threshold cells and stops at its own Save, never wandering into
-          // the next jurisdiction's rows. A person's card is a scope of its own for the same
-          // reason — and a SIBLING of this form rather than a child, because forms do not nest.
-          // The group is one stack entry: the table and the strip that qualifies it stay together
-          // (2026-09-13 polish spec §12).
-          return (
-            <div key={name} className="bracket-group">
-              <BracketForm
-                key={`${activeStatus}:${name}`}
-                className={strip ? 'bracket-block has-person-strip' : 'bracket-block'}
-                tableKey={name}
-                title={label(name)}
-                dirty={JSON.stringify(rows) !== JSON.stringify(tablesOf(payload)[name] ?? [])}
-                busy={saving !== null || tabBusy}
-                canAdd={rows.length < MAX_BRACKETS}
-                error={message}
-                onAdd={() => addRow(name)}
-                onSave={anchor => save(name, anchor)}
-              >
-                <h3 className="eyebrow">
-                  {label(name)} brackets
-                  {perWorker ? ' — default for everyone' : ''}
-                  {badgeFor(name)}
-                </h3>
-                <BracketRows
-                  title={label(name)}
-                  rows={rows}
-                  onCell={(index, field, value) => setRow(name, index, field, value)}
-                  onRemoveRow={(index) => removeRow(name, index)}
-                />
-              </BracketForm>
-              {strip && (
-                <div className="bracket-person-strip">
-                  {/* The per-worker helper sentence, once, above the FIRST strip (2026-09-13
-                      polish spec §14; audit C3: it printed twice, verbatim, 300px apart). */}
-                  {name === firstStripName && (
-                    <p className="drill-hint">
-                      Per-worker tax: the default applies to anyone without their own table. Add
-                      one for an earner on an employer&apos;s voluntary plan, or in a job exempt
-                      from Social Security.
-                    </p>
-                  )}
-                  {people.map((person) => personCard(name, person))}
-                </div>
-              )}
-            </div>
-          )
-        }),
-        ...extras.map((name) => (
-          <div key={name} className="bracket-group">
-            <div className="bracket-block">
-              <h3 className="eyebrow">{label(name)} brackets</h3>
-              <p className="drill-hint">
-                Imported jurisdiction — the API only writes the six above, so this table is
-                read-only here.
-              </p>
-              <table className="data-table bracket-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th className="num">Rate %</th>
-                    <th className="num">Threshold</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(tables[name] ?? []).map((row, index) => (
-                    <tr key={index}>
-                      <td>{index + 1}</td>
-                      <td className="num">{row.rate}</td>
-                      <td className="num">{formatCurrency(row.threshold)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+      {/* The entry rules, over the tables they govern (2026-12-08 redesign spec §2.6). */}
+      <p className="drill-hint bracket-rules">
+        Rates are entered as percents (37 = 37%) and stored as fractions with 4 decimal
+        places, so a percent keeps 2 (37.005 saves as 37.01%); thresholds keep 2 as well.
+        Every table starts at a 0 threshold and climbs; saving an empty table deletes that
+        jurisdiction&apos;s rows. Each table saves on its own.
+      </p>
+      {sections.map((section, index) => (
+        <div key={section.id} className="bracket-section">
+          <h3 className="bracket-section-title">{section.title}</h3>
+          <div className="bracket-columns">
+            {columns(
+              section.id === 'imported'
+                ? section.names.map(extraCard)
+                : section.names.map((name) => tableCard(name as Jurisdiction)),
+              split.at[index],
+            )}
           </div>
-        )),
-        ])}
-      </div>
+        </div>
+      ))}
     </section>
   )
 }

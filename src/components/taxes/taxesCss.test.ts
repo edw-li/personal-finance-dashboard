@@ -9,8 +9,10 @@ const CSS = readFileSync(path.join(__dirname, 'taxes.css'), 'utf8')
   .replace(/\s+/g, ' ')
 
 describe('Tax tables in two independent columns (taxes.css)', () => {
+  // Per section since the 2026-12-08 redesign (spec §2.7), and 1rem across as well as down: the
+  // tables are cards now, and a card wants the same air on every side.
   it('packs the tables in two stacks that end independently', () => {
-    expect(CSS).toContain('.bracket-columns { display: flex; align-items: flex-start; gap: 1rem 2rem; }')
+    expect(CSS).toContain('.bracket-columns { display: flex; align-items: flex-start; gap: 1rem; }')
     expect(CSS).toContain('.bracket-column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }')
   })
 
@@ -36,6 +38,28 @@ describe('the Filing status tables (taxes.css)', () => {
       '.filing-table tbody th { font-size: inherit; font-weight: inherit; letter-spacing: normal; text-transform: none; color: inherit; }',
     )
     expect(CSS).toContain('.filing-table .filing-total-row :is(th, td) { font-weight: 600; }')
+  })
+})
+
+// The Tax tables redesign (2026-12-08 spec §2): what jsdom cannot compute — a focus-only reveal, the
+// pressed tab's paint and the boxes' widths — is pinned here.
+describe('the Tax tables cards (taxes.css)', () => {
+  it('shows a threshold’s money echo only while its box has focus, floated over the row below', () => {
+    expect(CSS).toMatch(/\.bracket-table \.bracket-echo \{ display: none; position: absolute; z-index: 2; top: calc\(100% - 0\.35rem\);/)
+    expect(CSS).toContain('.bracket-threshold-cell { position: relative; }')
+    expect(CSS).toContain('.bracket-threshold-cell:focus-within > .bracket-echo:not(:empty) { display: block; }')
+  })
+
+  // Measured in Edge: "$10,000,000.00" fills 132 of the threshold box's 132px of text at the comfortable
+  // density and 119 of 119 at compact, so neither clips; "37.005%" fills the rate box's 76.
+  it('sizes the threshold box for $10,000,000.00 and the rate box for 37.005%', () => {
+    expect(CSS).toContain('.bracket-threshold-cell .field-input { width: 9.5rem; }')
+    expect(CSS).toContain('.bracket-rate-cell .field-input { width: 6rem; }')
+  })
+
+  it('paints the pressed status tab in the accent, in the accent’s own ink', () => {
+    expect(CSS).toContain('.bracket-status-tabs > .segmented-indicator { background: var(--accent); }')
+    expect(CSS).toContain('.bracket-status-tabs button.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }')
   })
 })
 
