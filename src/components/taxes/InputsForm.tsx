@@ -15,6 +15,7 @@ import type {
 import { isAmount } from '../../utils/amount'
 import { classifyPaste, matchLabel } from '../../utils/paste'
 import { UNIT_KINDS, figureText, isEntry, isWholeCount, toBox, toWire } from './inputUnits'
+import SuggestionChip from './SuggestionChip'
 import {
   clearTaxDraft,
   inputsDraftKey,
@@ -92,8 +93,6 @@ interface Cell {
   computed: boolean
   value: string | null
   suggested: string | null
-  /** "last year's" when the suggestion is a carry-forward rather than a sheet formula. */
-  suggestionSource: string | null
 }
 
 /** One line of the grid: a key, and the one-or-two cells it is shown through. */
@@ -172,7 +171,6 @@ function cellOf(item: TaxInputItemOut, names: Map<number, string>, split: boolea
     computed: item.is_derived,
     value: item.value,
     suggested: item.suggested,
-    suggestionSource: item.suggestion_source,
   }
 }
 
@@ -745,8 +743,6 @@ export default function InputsForm({
                   suggestionCell.suggested === null || applies === shown || storedMatches
                     ? null
                     : figureText(suggestionCell.unit, suggestionCell.suggested)
-                // "last year's $15,750" for a carry-forward, "suggested …" for a formula.
-                const suggestionWord = suggestionCell.suggestionSource ?? 'suggested'
                 return (
                   <div key={row.key} className="tax-input-row">
                     <span className="tax-input-label">
@@ -831,25 +827,20 @@ export default function InputsForm({
                         </span>
                       )}
                       {!row.computed && suggestion !== null && (
-                        <>
-                          <span className="tax-suggestion-value" title={suggestion}>
-                            {suggestionWord} {suggestion}
-                          </span>
-                          <button
-                            type="button"
-                            className="chip"
-                            aria-label={`Apply suggestion for ${row.label}`}
-                            title={`Apply ${suggestion}`}
-                            onClick={() =>
-                              edit((current) => ({
-                                ...current,
-                                [suggestionCell.id]: applies ?? '',
-                              }))
-                            }
-                          >
-                            Apply
-                          </button>
-                        </>
+                        // A sheet formula's figure or the paycheck profile's offer. Last year's
+                        // deductions left this form for Tax tables (2026-12-07 spec §9), and with
+                        // them the only chip that ever said anything but "suggested".
+                        <SuggestionChip
+                          word="suggested"
+                          figure={suggestion}
+                          label={row.label}
+                          onApply={() =>
+                            edit((current) => ({
+                              ...current,
+                              [suggestionCell.id]: applies ?? '',
+                            }))
+                          }
+                        />
                       )}
                     </span>
                   </div>

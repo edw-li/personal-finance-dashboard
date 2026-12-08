@@ -554,31 +554,6 @@ describe('InputsForm', () => {
     )
   })
 
-  it("labels a carried-forward suggestion as last year's", async () => {
-    // 4e (2026-09-09): the three published deduction rows are suggested from the prior
-    // year, and a chip that just said "suggested $14,600" would look like a sheet formula.
-    const carried = inputsFixture()
-    carried.sections[1].items.push({
-      key: 'standard_deduction', label: 'Standard Deduction', sort_order: 80,
-      is_derived: false, unit: 'money', value: null, formula: null,
-      suggested: '14600.0000', suggestion_source: "last year's",
-      is_per_person: false, person_id: null,
-    })
-    render(<InputsForm inputs={carried} onSaved={vi.fn()} />)
-
-    expect(screen.getByText("last year's $14,600.00")).toBeTruthy()
-    // A profile offer keeps the default word.
-    expect(screen.getByText('suggested $210,000.00')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Apply suggestion for Standard Deduction' }))
-    fireEvent.click(saveButton())
-    await waitFor(() =>
-      expect(vi.mocked(putTaxInputs)).toHaveBeenCalledWith(2024, {
-        values: { standard_deduction: '14600.0000' },
-      }),
-    )
-  })
-
   it('refuses a fractional count in the form, not at the server', async () => {
     // isAmount alone accepts "20.5": it is the MONEY rule. A count of paychecks is whole,
     // and a shape the form can see must not travel to the server to come back as a raw 422.
