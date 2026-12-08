@@ -56,6 +56,7 @@ from app.models import (
     TaxBracket,
     TaxInput,
     TaxInputDefinition,
+    TaxStatusFigure,
     TaxYear,
 )
 from app.schemas.taxes import (
@@ -294,6 +295,11 @@ class EngineFeed:
     # re-assemble through `_engine_feed_from_rows` — one engine run, never another query.
     rows: list = dataclass_field(default_factory=list)
     roster: list[Person] = dataclass_field(default_factory=list)
+    # The per-status figures merged into `inputs` (2026-12-07 filing-status spec §8): the
+    # year's OWN status', kept beside the rows for the same reason as they are. A caller that
+    # re-assembles over overlaid rows hands them back to `_engine_feed_from_rows`, or the
+    # re-run would price the year with no standard deduction at all.
+    figures: dict[str, Decimal] = dataclass_field(default_factory=dict)
 
     @property
     def primary_column(self) -> int | None:
@@ -549,11 +555,19 @@ def _input_views(
     rows: Sequence[TaxInput | _InputRow],
     columns: list[int | None],
     filing_status: str,
+    figures: Mapping[str, Decimal] | None = None,
 ) -> _InputViews:
-    """Bucket, materialize and assemble one year's rows — the whole chain, once."""
+    """Bucket, materialize and assemble one year's rows — the whole chain, once.
+
+    `figures` are one status' stored per-status figures (2026-12-07 filing-status spec §8),
+    merged into the HOUSEHOLD dict exactly where the three household rows sat before they
+    moved to `tax_status_figures`, so `computed` is the pre-migration dict for every stored
+    year. Only stored figures arrive: a missing one stays absent, and the engine's
+    missing-deduction warning reads as it always has."""
     stored = _person_rows(rows, columns)
     buckets = _materialized_buckets(stored, columns)
     household = {row.key: row.value for row in rows if row.key not in PER_PERSON_KEYS}
+    household.update(figures or {})
     return _InputViews(
         stored=stored,
         buckets=buckets,
@@ -567,6 +581,32 @@ async def _filing_status(db: AsyncSession, year: int) -> str:
     every GET-never-rejects path needs for an unknown year."""
     row = await db.get(TaxYear, year)
     return SINGLE if row is None else row.filing_status
+
+
+async def _status_figures(db: AsyncSession, year: int, filing_status: str) -> dict[str, Decimal]:
+    """One (year, status)'s stored per-status figures by key (2026-12-07 filing-status spec
+    §6.1). Only keys with a row: an absent figure stays absent all the way to the engine."""
+    rows = await db.execute(
+        select(TaxStatusFigure.key, TaxStatusFigure.value).where(
+            TaxStatusFigure.year == year, TaxStatusFigure.filing_status == filing_status
+        )
+    )
+    return dict(rows.all())
+
+
+async def _figures_by_status(db: AsyncSession, year: int) -> dict[str, dict[str, Decimal]]:
+    """Every status' stored figures for one year in ONE query: status -> key -> value, with a
+    status that has none absent. The filing comparison prices a year under every status from
+    one set of reads (spec §11)."""
+    rows = await db.execute(
+        select(TaxStatusFigure.filing_status, TaxStatusFigure.key, TaxStatusFigure.value)
+        .where(TaxStatusFigure.year == year)
+        .order_by(TaxStatusFigure.filing_status, TaxStatusFigure.key)
+    )
+    by_status: dict[str, dict[str, Decimal]] = {}
+    for status, key, value in rows.all():
+        by_status.setdefault(status, {})[key] = value
+    return by_status
 
 
 async def _engine_tables(
@@ -660,7 +700,12 @@ async def _engine_feed(
         people = await load_people(db)
     rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
     tables, person_tables = await _engine_tables(db, year, filing_status)
-    return _engine_feed_from_rows(year, filing_status, people, rows, tables, person_tables)
+    # The figures of the status the tables above were selected for (2026-12-07 filing-status
+    # spec §8), so the deduction and the brackets always belong to the same return.
+    figures = await _status_figures(db, year, filing_status)
+    return _engine_feed_from_rows(
+        year, filing_status, people, rows, tables, person_tables, figures=figures
+    )
 
 
 def _engine_feed_from_rows(
@@ -670,13 +715,19 @@ def _engine_feed_from_rows(
     rows: Sequence[TaxInput | _InputRow],
     tables: dict[str, list[Bracket]],
     person_tables: dict[int, dict[str, list[Bracket]]],
+    figures: Mapping[str, Decimal] | None = None,
 ) -> EngineFeed:
     """The feed's pure assembly over rows already in hand — stored rows, or the preview's
     `_InputRow`s laid over them. Everything `_engine_feed` decides beyond the reads is here,
-    so an overlaid feed and the stored one can only differ by the rows."""
+    so an overlaid feed and the stored one can only differ by the rows.
+
+    `figures` are the per-status figures to price the year with (2026-12-07 filing-status
+    spec §8), merged into the household dict by `_input_views`: `_engine_feed` passes the
+    year's own status', a re-assembly passes `feed.figures` back, and the filing comparison
+    passes each status' own."""
     on_return = _return_people(people, filing_status)
     columns = [person.id for person in on_return] or [None]
-    views = _input_views(year, rows, columns, filing_status)
+    views = _input_views(year, rows, columns, filing_status, figures)
     assembled = _assemble_earners(views.stored, columns, person_tables)
     names = {person.id: person.name for person in on_return}
     # The bundles and the names beside them are ONE list read twice, so a summary can never
@@ -702,6 +753,7 @@ def _engine_feed_from_rows(
         brackets_missing_for_status=_missing_for_status(tables, filing_status, year),
         rows=list(rows),
         roster=list(people),
+        figures=dict(figures or {}),
     )
 
 
@@ -2203,7 +2255,13 @@ def _overlay_pricer(
             for (key, person_id), value in overlaid.items()
         ]
         overlay_feed = _engine_feed_from_rows(
-            feed.year, feed.filing_status, feed.roster, rows, feed.tables, feed.person_tables
+            feed.year,
+            feed.filing_status,
+            feed.roster,
+            rows,
+            feed.tables,
+            feed.person_tables,
+            figures=feed.figures,
         )
         return _money(_breakdown_for(overlay_feed).totals.total_tax)
 
