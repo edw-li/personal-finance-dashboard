@@ -58,7 +58,9 @@ Approved on 2026-12-07:
   itemize.
 - **MFS per-return figures:** the federal 37% threshold, the capital-gains 20% threshold, the Additional
   Medicare threshold, the NIIT threshold, the SALT cap / phase-down threshold / floor and the
-  capital-loss limit are each half the joint figure. Every other MFS bracket equals Single's. The federal
+  capital-loss limit are each half the joint figure, give or take the IRS's rounding: the capital-gains
+  threshold is published on its own and has sat $25 under half (2024: $291,850; 2025: $300,000). Every
+  other MFS bracket equals Single's. The federal
   and California standard deductions and the California exemption credit for MFS equal Single's; MFJ's
   are double Single's.
 - **Why MFJ almost always wins:** MFS brackets are exactly half of MFJ's, so splitting a couple's income
@@ -449,13 +451,23 @@ One sentence, composed from the response:
 - Exact tie: "Filing jointly and separately cost the same for {year}, so file jointly."
 - Not comparable: "To compare, add {what} for {status} in Tax tables." Here {what} is the tables
   and/or the deductions & credits. A door opens Tax tables on that status' tab, via
-  `?section=tables&status=…`; the page passes the status to the editor's active tab.
+  `?section=tables&status=…`; the page passes the status to the editor's active tab. The param is
+  consumed on arrival (a replace: Back and reload never replay it; an unknown value is stripped) and
+  honoured only on the Tax tables view over an editor with nothing unsaved; a refused ask says why above
+  the editor. An ask for the tab already on screen leaves the editor alone (a clone's review badges
+  survive); any other ask remounts it onto the asked tab. A year switch, a status change or a failed
+  load drops a pending ask.
 - Unmarried by marriage date: "You weren't married on Dec 31, {year}, so Single is your only filing
   status." Shown with the Single total.
 - No marriage date and a Single year: "Married on or before Dec 31, {year}? Set your marriage date in
   Settings to compare filing jointly and separately." A door goes to Settings → Household.
 - No marriage date and a married-status year: the comparison runs on the year's status, and a muted line
   adds "Set your marriage date in Settings to confirm which statuses {year} allows."
+
+When the year's own status lacks a DEFAULT Social Security or disability table (`payroll_tables_missing`,
+§11.3), a muted line under the headline says so, with a door to the year's own tab: "No default {X} table
+for {year} ({status}): every column counts it as $0 for anyone without a table of their own, so each total
+is low by the same amount and the differences hold." (Two tables: "tables … counts them".)
 
 ### 12.2 Tiles
 
@@ -465,7 +477,9 @@ One `StatTile` per scenario:
   recommended"; "Your {year} status" on the current one.
 - **The reference tile:** titled "If unmarried", with the subtitle "Two Single returns · not an option
   for {year}", muted, the total and its difference. A negative difference reads "{amount} less than
-  {recommended label}" and nothing more; the tile never suggests filing Single.
+  {recommended label}" and nothing more; the tile never suggests filing Single. When the reference lacks
+  tables or deductions & credits, a line under the tiles opens Single's tab: "For the If unmarried
+  column, add {what} for Single in Tax tables."
 - **A computable but not comparable scenario** (figures missing): its total, marked "Missing deductions
   & credits", with the door to that status' Tax tables tab. It gets no difference and no badge.
 - **A not-computable scenario:** an em dash and the missing-tables door instead of a total.
@@ -482,7 +496,9 @@ Deduction.
 - A "Show each return" disclosure splits the MFS and reference columns into per-person sub-columns,
   showing each return's lines, AGI and deduction (method and amount).
 - Scenario notes appear under the table with the scenario named: the capital-loss clamp (MFS), and the
-  state-credit floor, which any column can carry (§11.2).
+  state-credit floor, which any column can carry (§11.2). Under them, each column's engine warnings
+  (§11.5), verbatim and muted: each distinct sentence once, named by every column that raised it. They are
+  the one place a spouse's own missing per-person inputs surface, on the separate returns.
 
 ### 12.4 Action
 
@@ -492,7 +508,8 @@ toast offers Undo.
 
 ### 12.5 Notes
 
-Always shown under the table, in the page's muted note style:
+Shown under the table on married years, in the page's muted note style. Each note is about separate
+returns, so an unmarried year, with its one Single column, shows none:
 
 - Household lines (investments, itemized deductions, 1099 income) sit on the primary's return in the
   separate columns.
@@ -510,9 +527,18 @@ Always shown under the table, in the page's muted note style:
 
 ## 13. Other page changes
 
-- **Summary note.** When `recommended` is set and differs from the year's status, the Summary shows one
-  line: "{Recommended label} would cost {amount} less than {current label} for {year}. Compare →",
-  linking to `?section=filing`. Nothing shows when the year is already on its cheapest status.
+- **Summary note.** When `recommended` is set and differs from the year's status, and the year's own
+  column is comparable with a positive difference, the Summary shows one line under its tiles:
+  "{Recommended label} would cost {amount} less than {current label} for {year}. Compare →", linking to
+  `?section=filing` (the door is named "Compare filing statuses for {year}"). {amount} is always the year's
+  own column's `difference`, never the Summary's total minus the recommended total. On a married year
+  still filed Single the own column is the reference, and {current label} reads "two Single returns"; on a
+  year filed separately it reads "two separate returns", since the amount is measured against both while
+  the Summary shows the primary's alone (wire 15).
+  Nothing shows when the year is already on its cheapest status, or when no column is the year's own (a
+  stored status the marriage date rules out: the status menu already warns about it). While the
+  comparison refreshes the note dims; an answer that failed to refresh shows no note until a fresh one
+  lands, so the line never states an amount the totals beside it have moved past.
 - **Deduction-missing alert.** The engine sentence stays as it is: changing it would move the goldens'
   warnings and break `SummaryPanel`'s `DEDUCTION_WARNING_OPENING` match. The alert gains a door, "Set
   the standard deduction in Tax tables", opening the year's own status tab.
@@ -524,6 +550,13 @@ Always shown under the table, in the page's muted note style:
   undefined. Same sheet-wins posture as the inputs: upsert within imported years; a figure whose cell
   left the sheet is deleted for that year. Figures of other statuses are invisible to the importer, as
   married bracket tables are today.
+- **Year menu.** The create hint says what a create copies: "Copies the newest year’s Single tables and
+  deductions & credits; update both for the new year in Tax tables." The delete confirmation names what a
+  delete takes: "All of its inputs, brackets and deductions & credits will be deleted. This cannot be
+  undone."
+- **Settings → workbook import.** The import's confirmation and note name what it resets for
+  sheet-covered years: the taxes inputs, and the Single brackets and deductions & credits (other statuses'
+  rows are invisible to the importer).
 - **Settings → Household.** A hint under the marriage date: "Also decides which filing statuses each tax
   year can use."
 
@@ -540,9 +573,15 @@ Always shown under the table, in the page's muted note style:
   - Keywords: married, joint, separate, MFJ, MFS, compare, which status.
   - "Set the filing status" points at the comparison first and keeps the **Change…** door.
 - **Separate-return setup steps** (in the task and in the tax-season routine): clone Single into MFS.
-  The tables match Single's except three rows, each half the joint figure: the federal 37% threshold,
-  the capital-gains 20% threshold and Medicare's 0.9% threshold. The cloned Single deductions & credits
-  are already right for MFS.
+  The tables match Single's except three rows, which take the published separate figures (about half the
+  joint ones): the federal 37% threshold, the capital-gains 20% threshold and Medicare's 0.9% threshold
+  (the 2.35% row of the app's Medicare table, which stores 1.45% + 0.9%). The cloned Single deductions &
+  credits are already right for MFS. Both lists read in the order the work is done: the task puts the
+  setup before the recommendation; the routine refreshes the Single tab first, the primary's per-worker
+  tables included (a married year's clone copies them), then clones and reviews one married tab at a
+  time (a tab switch clears the clone's review badges), adds a spouse's own per-worker table on the joint
+  tab after its clone (the Single and separate tabs offer the primary alone; payroll comes from the
+  year's own status; a table saved first would block the clone), and compares after the inputs.
 - `routines.tsx` tax-season routine: "Set the filing status" becomes "Compare filing statuses, then set
   the year's status". The clone step adds that deductions & credits come across too, and that joint
   figures are normally twice Single's.
@@ -671,7 +710,7 @@ These are product steps; the Guide carries them. Values are the user's to enter:
 
 1. On each status tab the comparison needs, enter that year's deductions & credits (Single, MFJ, MFS).
    Last year's chips help.
-2. On the MFS tab, clone Single, then fix the three half-of-joint rows (§14).
+2. On the MFS tab, clone Single, then set the three rows that take the published separate figures (§14).
 3. Open Filing status.
 
 ## 18. Non-goals
@@ -696,5 +735,16 @@ These are product steps; the Guide carries them. Values are the user's to enter:
 - **The importer's known-keys check** would reject the three parsed keys if the routing in §13 were
   missed. A test pins it.
 - **Tests comparing whole `TaxBreakdown` objects** must account for the two new fields.
+- **Creating a year copies only Single** (its tables and deductions & credits). A married household's new
+  year starts as Married filing jointly with Single's tables alone, so the Summary and the comparison ask
+  for the married tables first, and a source year with no Single rows answers 404. Follow-up: copy every
+  status on a create.
 - **The stored-status rule is enforced on writes only.** A year stored with a status the marriage date
   later rules out keeps computing and shows the reason, rather than failing.
+- **A spouse's own payroll table can live on the joint tab only.** Payroll comes from the year's own
+  status in every column, and the Single and separate tabs offer the primary alone. So a year stored as
+  Married filing separately walks the separate tab's DEFAULT payroll tables for a spouse (a default that
+  is really the primary's own plan then applies to the spouse), and a spouse's own table on the joint
+  tab stops counting. Every column moves by the same amount, so the differences hold.
+  Follow-up: let a married year's separate tab hold a spouse's table, or read each person's payroll
+  table across statuses.
