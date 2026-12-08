@@ -545,6 +545,11 @@ describe('SettingsPage — xlsx import', () => {
         /taxes inputs, and the Single brackets and deductions & credits, edited here for sheet-covered years are reset to the sheet\./,
       ),
     ).toBeTruthy()
+    // ...and the card's ⓘ, once opened, says the same.
+    fireEvent.click(within(importCard()).getByRole('button', { name: /^About Dry run/ }))
+    expect(screen.getByRole('tooltip').textContent).toContain(
+      'taxes inputs, and the Single brackets and deductions & credits, of sheet-covered years reset to the sheet.',
+    )
   })
 
   it('arms Dry run with a chosen file, and Apply only with a clean dry-run report', async () => {

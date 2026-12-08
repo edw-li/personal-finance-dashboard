@@ -271,8 +271,9 @@ export const ROUTINE_CARDS: GuideCard[] = [
       'Once a year, when the IRS and the Franchise Tax Board publish the figures: a new tax year, its tables, this year’s contribution limits.',
     keywords: ['tax season', 'new year', 'brackets', 'yearly'],
     // The yearly sequence is a numbered rail, not prose (2026-09-15 polish spec §5.2): the
-    // eight steps of the ordered list, one task each, read in order — the filing-status
-    // comparison after the tables and inputs it prices.
+    // eight steps of the ordered list, one task each, read in order — Single's tables, per-worker
+    // ones included, before the married clone that copies them, and the filing-status comparison
+    // after the tables and inputs it prices.
     numbered: true,
     tasks: [
       {
@@ -291,10 +292,17 @@ export const ROUTINE_CARDS: GuideCard[] = [
         title: 'Enter the tables',
         where: 'Taxes → Tax tables',
         steps: [
-          'Enter or refresh Federal, State, Medicare, Social Security, Disability and Capital gains for the year’s status.',
+          'Enter or refresh Federal, State, Medicare, Social Security, Disability and Capital gains on the Single tab — a married year’s clone copies it.',
           'Rates go in as percents, thresholds ascend from 0, and no table takes more than twelve rows.',
           'Each status tab opens with its deductions & credits — an empty box offers last year’s figure for the same status.',
         ],
+        to: '/taxes?section=tables',
+      },
+      {
+        id: 'season-per-person',
+        title: 'Add a per-worker table',
+        where: 'Taxes → Tax tables',
+        steps: ['An earner on a different plan: **Add a table for <person>** under Social Security or Disability.'],
         to: '/taxes?section=tables',
       },
       {
@@ -309,13 +317,6 @@ export const ROUTINE_CARDS: GuideCard[] = [
           'Separate returns differ from Single in three thresholds: federal 37%, capital gains 20%, Medicare 0.9% (its 2.35% row).',
           'Set each to the published separate figure, about half the joint one.',
         ],
-        to: '/taxes?section=tables',
-      },
-      {
-        id: 'season-per-person',
-        title: 'Add a per-worker table',
-        where: 'Taxes → Tax tables',
-        steps: ['An earner on a different plan: **Add a table for <person>** under Social Security or Disability.'],
         to: '/taxes?section=tables',
       },
       {

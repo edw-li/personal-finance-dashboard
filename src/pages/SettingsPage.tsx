@@ -404,7 +404,7 @@ export default function SettingsPage() {
 <section className="card span-12" id="import">
                 <h2 className="eyebrow">
                   Import workbook
-                  <InfoHint text="Dry run shows the diff without writing. Apply overwrites sheet-owned rows — dividends are never touched; taxes inside sheet-covered years reset to the sheet. Comp reviews and paycheck profiles you already have are never overwritten." />
+                  <InfoHint text="Dry run shows the diff without writing. Apply overwrites sheet-owned rows — dividends are never touched; taxes inputs, and the Single brackets and deductions & credits, of sheet-covered years reset to the sheet. Comp reviews and paycheck profiles you already have are never overwritten." />
                 </h2>
                 <div className="settings-form">
                   <label>

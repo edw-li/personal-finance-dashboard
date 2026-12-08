@@ -29,7 +29,7 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
       'taxes-whatif-sale',
       'taxes-whatif-override',
     ])
-    expect(taxes?.more?.[0].id).toBe('taxes-whatif-apply')
+    expect(taxes?.more?.[0]?.id).toBe('taxes-whatif-apply')
     expect(taxes?.purpose).toContain('a filing-status comparison')
     // A create copies Single's tables and deductions & credits, nothing more.
     expect(lines('taxes-year-create')).toContain('the copied Single tables and deductions & credits')
@@ -97,12 +97,13 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
   })
 
   it('makes the tax-season routine compare before it sets the status, once the tables and inputs are in', () => {
-    // The comparison prices the year from its tables and inputs, so it follows them on the rail.
+    // Single's tables, per-worker ones included, come before the married clone that copies them,
+    // and the comparison prices the year from its tables and inputs, so it follows them.
     expect(card('routine-tax-season')?.tasks.map((t) => t.id)).toEqual([
       'season-new-year',
       'season-tables',
-      'season-clone',
       'season-per-person',
+      'season-clone',
       'season-inputs',
       'season-status',
       'season-limits',
@@ -120,12 +121,14 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     expect(lines('season-new-year')).toContain('The Single tables and their deductions & credits arrive as copies')
     expect(lines('season-clone')).toContain('twice Single’s')
     expect(lines('season-clone')).toContain('federal 37%, capital gains 20%, Medicare 0.9%')
-    expect(lines('season-tables')).toContain('for the year’s status')
     expect(lines('season-tables')).toContain('last year’s figure for the same status')
     expect(lines('season-inputs')).not.toContain('last year’s figure')
   })
 
-  it('has the tax-season routine clone both married tabs, then set the separate thresholds', () => {
+  it('has the tax-season routine refresh Single, clone both married tabs, then set the separate thresholds', () => {
+    // The clone copies the Single tab, so its tables are refreshed there first — and an
+    // unmarried year's own status is Single anyway.
+    expect(task('season-tables')?.steps[0]).toContain('on the Single tab — a married year’s clone copies it')
     // Cloning only the year's own tab left the separate column without tables, and a comparison
     // missing a column cannot recommend.
     const clone = task('season-clone')?.steps.find((step) => step.includes('**Clone from <year> single tables**'))
@@ -135,6 +138,13 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     expect(text).toContain('Medicare 0.9% (its 2.35% row)')
     expect(text).toContain('the published separate figure, about half the joint one')
     expect(text).not.toContain('half the joint figure')
+  })
+
+  it('names the import’s reach: the taxes inputs, and the Single brackets and deductions & credits', () => {
+    // The importer writes no married table, so "Single" qualifies the brackets as well.
+    expect(lines('import-workbook')).toContain(
+      'taxes inputs, and the Single brackets and deductions & credits, edited here for sheet-covered years are reset to the sheet',
+    )
   })
 
   it('gives the marriage date its new reach', () => {
