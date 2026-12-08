@@ -1020,3 +1020,12 @@
 .filing-notes {
   margin-top: 1rem;
 }
+
+/* The Summary's filing-status note (2026-12-07 filing-status spec §13): one line under the totals'
+   tile row, the comparison's door at its end. The margins are .marginal-sentence's; the top one
+   folds into the row's own bottom margin, and the jurisdiction table's 1.1rem top margin takes
+   over below it. */
+.tax-filing-note {
+  margin: 0.2rem 0 0.9rem;
+  font-size: 0.9rem;
+}
