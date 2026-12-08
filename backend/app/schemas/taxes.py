@@ -370,6 +370,76 @@ class TaxSummariesOut(BaseModel):
     incomplete: list[IncompleteYearOut] = Field(default_factory=list)
 
 
+# --- the filing-status comparison (2026-12-07 filing-status spec §11.5). Money is 2dp, the
+# Summary's plain quantize; every return's and every column's lines are the same seven.
+
+
+class ComparisonLinesOut(BaseModel):
+    federal: Decimal
+    capital_gains: Decimal
+    niit: Decimal
+    state: Decimal
+    medicare: Decimal
+    social_security: Decimal
+    disability: Decimal
+
+
+class ComparisonReturnOut(BaseModel):
+    # Null on the joint return — it is nobody's alone — and on a roster-less database.
+    person_id: int | None
+    name: str | None
+    total_tax: Decimal
+    lines: ComparisonLinesOut
+    # The federal line's AGI: true AGI, gains included (2026-09-09 spec 4f).
+    agi: Decimal
+    deduction_method: Literal["standard", "itemized"]
+    # The deduction taken, BEFORE §199A.
+    deduction_amount: Decimal
+
+
+class ComparisonScenarioOut(BaseModel):
+    filing_status: FilingStatus
+    # FILING_STATUS_LABELS[filing_status]; the client words the reference column itself.
+    label: str
+    role: Literal["option", "reference"]
+    # The year's own status.
+    is_current: bool
+    # Which of this status' federal / state / medicare / capital_gains tables are absent.
+    # Any one makes the column not computable: no totals at all.
+    tables_missing: list[str]
+    # Which of this status' three figures have no stored row. Totals still show, but the
+    # column is not comparable and cannot decide the recommendation.
+    figures_missing: list[str]
+    computable: bool
+    comparable: bool
+    total_tax: Decimal | None
+    # This total minus the recommended one; null with no recommendation or no total.
+    difference: Decimal | None
+    lines: ComparisonLinesOut | None
+    deduction_rule: Literal["each_best", "both_standard", "both_itemized"]
+    # One for MFJ and for an unmarried Single; one per person otherwise, primary first.
+    returns: list[ComparisonReturnOut]
+    # e.g. the separate return's capital-loss clamp.
+    notes: list[str]
+    # The engine's warnings, each once across the column's returns.
+    warnings: list[str]
+
+
+class FilingComparisonOut(BaseModel):
+    year: int
+    # The year's own status.
+    filing_status: FilingStatus
+    married_at_year_end: bool
+    married_basis: Literal["marriage_date", "filing_status"]
+    marriage_date: date | None
+    recommended: FilingStatus | None
+    # Social Security / disability defaults absent under the year's own status — the same
+    # zero line in every column.
+    payroll_tables_missing: list[str]
+    # Married: married_joint, married_separate, single (the reference). Otherwise: single.
+    scenarios: list[ComparisonScenarioOut]
+
+
 class SaleLegIn(BaseModel):
     security_id: int
     shares: Decimal

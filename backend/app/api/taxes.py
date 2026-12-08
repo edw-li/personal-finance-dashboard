@@ -68,9 +68,13 @@ from app.schemas.taxes import (
     CapitalGainsTaxOut,
     ChangedInput,
     ClonedBracketsOut,
+    ComparisonLinesOut,
+    ComparisonReturnOut,
+    ComparisonScenarioOut,
     DerivedPreviewItemOut,
     DerivedPreviewOut,
     EsppSaleDetailOut,
+    FilingComparisonOut,
     FilingStatus,
     IncomeTaxOut,
     IncompleteYearOut,
@@ -2172,6 +2176,86 @@ def _comparison_scenarios(
             )
         )
     return scenarios
+
+
+def _comparison_lines_out(lines: filing_comparison.Lines) -> ComparisonLinesOut:
+    return ComparisonLinesOut(
+        federal=lines.federal,
+        capital_gains=lines.capital_gains,
+        niit=lines.niit,
+        state=lines.state,
+        medicare=lines.medicare,
+        social_security=lines.social_security,
+        disability=lines.disability,
+    )
+
+
+def _comparison_return_out(result: filing_comparison.ReturnResult) -> ComparisonReturnOut:
+    return ComparisonReturnOut(
+        person_id=result.person_id,
+        name=result.name,
+        total_tax=result.total_tax,
+        lines=_comparison_lines_out(result.lines),
+        agi=result.agi,
+        deduction_method=result.deduction_method,
+        deduction_amount=result.deduction_amount,
+    )
+
+
+def _comparison_scenario_out(scenario: filing_comparison.ScenarioResult) -> ComparisonScenarioOut:
+    return ComparisonScenarioOut(
+        filing_status=scenario.filing_status,
+        label=FILING_STATUS_LABELS[scenario.filing_status],
+        role=scenario.role,
+        is_current=scenario.is_current,
+        tables_missing=scenario.tables_missing,
+        figures_missing=scenario.figures_missing,
+        computable=scenario.computable,
+        comparable=scenario.comparable,
+        total_tax=scenario.total_tax,
+        difference=scenario.difference,
+        lines=None if scenario.lines is None else _comparison_lines_out(scenario.lines),
+        deduction_rule=scenario.deduction_rule,
+        returns=[_comparison_return_out(result) for result in scenario.returns],
+        notes=scenario.notes,
+        warnings=scenario.warnings,
+    )
+
+
+@router.get("/years/{year}/filing-comparison", response_model=FilingComparisonOut)
+async def get_filing_comparison(
+    year: YearPath, db: AsyncSession = Depends(get_db)
+) -> FilingComparisonOut:
+    """The year priced under every status the household could file (2026-12-07
+    filing-status spec §11).
+
+    A pure read: six reads at most — the year, the marriage date, the roster, the rows,
+    every status' tables, every status' figures — and up to seven engine runs (MFJ 1, MFS
+    4, Single 2). An unknown year is the Summary's 404; nothing STORED ever refuses, and a
+    gap is reported in the column it affects.
+    """
+    await _require_year(db, year)
+    filing_status = await _filing_status(db, year)
+    married, basis, marriage_date = await _married_for_year(db, year, filing_status)
+    roster = await load_people(db)
+    rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
+    tables_by_status = await _engine_tables_by_status(db, year)
+    figures_by_status = await _figures_by_status(db, year)
+    scenarios = _comparison_scenarios(
+        year, filing_status, married, roster, rows, tables_by_status, figures_by_status
+    )
+    comparison = filing_comparison.compare(year, scenarios, married=married)
+    year_tables, _year_person_tables = tables_by_status.get(filing_status, ({}, {}))
+    return FilingComparisonOut(
+        year=year,
+        filing_status=filing_status,
+        married_at_year_end=married,
+        married_basis=basis,
+        marriage_date=marriage_date,
+        recommended=comparison.recommended,
+        payroll_tables_missing=filing_comparison.payroll_tables_missing(year_tables),
+        scenarios=[_comparison_scenario_out(scenario) for scenario in comparison.scenarios],
+    )
 
 
 # --- the "Will I owe?" tracker (2026-08-21 spec §4): the engine's liability for the year
