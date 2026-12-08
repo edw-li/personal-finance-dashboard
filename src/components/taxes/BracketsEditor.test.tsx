@@ -1236,6 +1236,67 @@ describe('BracketsEditor — per-person tables', () => {
   })
 })
 
+describe('BracketsEditor — the tab a link asks for (initialStatus)', () => {
+  const tab = (name: string) =>
+    screen.getByRole('button', { name: new RegExp(`^${name}( \\(this year’s status\\))?$`) }) as HTMLButtonElement
+
+  it('opens the requested tab first, through the load a tab press uses', async () => {
+    vi.mocked(fetchTaxBrackets).mockResolvedValue({
+      ...statusFixture('married_separate', ['single', 'married_joint']),
+      married_at_year_end: true,
+      jurisdictions: EMPTY_TABLES,
+    })
+    render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('married_joint', ['single', 'married_joint']), married_at_year_end: true }}
+        yearStatus="married_joint"
+        initialStatus="married_separate"
+        onSaved={vi.fn()}
+      />,
+    )
+    // Asked for at mount; until it lands the tabs wait, the requested one wearing the progress.
+    expect(vi.mocked(fetchTaxBrackets)).toHaveBeenCalledWith(2024, 'married_separate')
+    expect(tab('Married filing separately').getAttribute('aria-busy')).toBe('true')
+    expect(tab('Single').getAttribute('aria-disabled')).toBe('true')
+    await waitFor(() => expect(tab('Married filing separately').getAttribute('aria-pressed')).toBe('true'))
+    // That status' tables and figures are the ones on screen now.
+    expect(screen.getByRole('button', { name: 'Clone from 2024 single tables' })).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'Save Married filing separately deductions & credits' }),
+    ).toBeTruthy()
+  })
+
+  it('stays put, with no request, when the tab asked for is the one on screen', () => {
+    render(<BracketsEditor brackets={bracketsFixture()} yearStatus="single" initialStatus="single" onSaved={vi.fn()} />)
+    expect(vi.mocked(fetchTaxBrackets)).not.toHaveBeenCalled()
+    expect(tab('Single').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('ignores a status this year shows no tab for', () => {
+    render(
+      <BracketsEditor brackets={bracketsFixture()} yearStatus="single" initialStatus="married_joint" onSaved={vi.fn()} />,
+    )
+    expect(vi.mocked(fetchTaxBrackets)).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /^Married filing jointly/ })).toBeNull()
+    expect(tab('Single').getAttribute('aria-disabled')).not.toBe('true')
+  })
+
+  it('keeps the payload’s tab, with the reason, when the requested one fails to load', async () => {
+    vi.mocked(fetchTaxBrackets).mockRejectedValue(new ApiError('brackets unavailable', 503))
+    render(
+      <BracketsEditor
+        brackets={statusFixture('single', ['single', 'married_joint'])}
+        yearStatus="single"
+        initialStatus="married_joint"
+        onSaved={vi.fn()}
+      />,
+    )
+    expect(await screen.findByText('brackets unavailable')).toBeTruthy()
+    expect(tab('Single').getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(tab('Married filing jointly').getAttribute('aria-disabled')).not.toBe('true'))
+  })
+})
+
 describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () => {
   const tab = (name: string) =>
     screen.getByRole('button', { name: new RegExp(`^${name}( \\(this year’s status\\))?$`) }) as HTMLButtonElement

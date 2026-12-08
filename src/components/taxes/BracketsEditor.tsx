@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ApiError } from '../../api/client'
 import {
@@ -150,6 +150,13 @@ function tabsOf(payload: TaxBracketsOut, yearStatus: FilingStatus): FilingStatus
   )
 }
 
+// A tab load's failure, for the banner: the server's sentence when it gave one.
+function tabLoadError(status: FilingStatus, err: unknown): string {
+  return err instanceof ApiError
+    ? err.message
+    : `Failed to load the ${FILING_STATUS_LABELS[status]} bracket tables`
+}
+
 /**
  * One editable rate table: the grid, and nothing around it. A default block and a person's
  * card wear different heads and different buttons, but the rows between them are the same
@@ -279,6 +286,7 @@ function validate(name: string, rows: RowState[]): string | null {
 export default function BracketsEditor({
   brackets,
   yearStatus = brackets.filing_status,
+  initialStatus,
   onSaved,
   onDirtyChange,
 }: {
@@ -289,6 +297,12 @@ export default function BracketsEditor({
    * so the tab survives the render in which the row has flipped but the payload has not.
    */
   yearStatus?: FilingStatus
+  /**
+   * The tab to open first (`?section=tables&status=…`, 2026-12-07 filing-status spec), when it is
+   * one this year shows and not the payload's own. Read ONCE, at mount, like `brackets` itself: a
+   * page that wants a later value honoured remounts the editor.
+   */
+  initialStatus?: FilingStatus
   onSaved: (updated: TaxBracketsOut) => void
   onDirtyChange?: (dirty: boolean) => void
 }) {
@@ -298,6 +312,16 @@ export default function BracketsEditor({
   // tables alone; only a save echo, a tab switch, or a remount re-adopts the server's rows.
   const [activeStatus, setActiveStatus] = useState<FilingStatus>(brackets.filing_status)
   const [payload, setPayload] = useState<TaxBracketsOut>(brackets)
+  // The tab a link asked for, when it is not the one the payload already is and the year shows it:
+  // loaded once, at mount (the effect after openStatus), through the same adoption a press uses.
+  // Until it lands the tabs wait, exactly as they do for a press.
+  const [initialTab] = useState<FilingStatus | null>(() =>
+    initialStatus !== undefined &&
+    initialStatus !== brackets.filing_status &&
+    tabsOf(brackets, yearStatus).includes(initialStatus)
+      ? initialStatus
+      : null,
+  )
   // What the last sitting left unsaved on this tab (2026-09-23 spec §W9), read once per mount
   // (and once per tab load, below): restored while the server still returns the tables it was
   // typed over, dropped with a note once they have changed. A pure read — the write effect
@@ -328,8 +352,8 @@ export default function BracketsEditor({
   const [errors, setErrors] = useState<Record<string, string>>({})
   // The tab machinery's own flight and banner — a failed tab load is not a jurisdiction's
   // error, and putting it in `errors` would file it under a table nobody asked about.
-  const [tabBusy, setTabBusy] = useState(false)
-  const [tabAction, setTabAction] = useState<FilingStatus | 'clone' | null>(null)
+  const [tabBusy, setTabBusy] = useState(initialTab !== null)
+  const [tabAction, setTabAction] = useState<FilingStatus | 'clone' | null>(initialTab)
   const [tabError, setTabError] = useState<string | null>(null)
   // The deductions & credits card's own unsaved work, as it reports it: one half of `unsaved`.
   const [figuresDirty, setFiguresDirty] = useState(false)
@@ -409,6 +433,22 @@ export default function BracketsEditor({
     setDraftNote(null)
   }
 
+  // A loaded tab becomes the tab on screen — a press's load and the mount's requested one alike:
+  // that status' draft comes back on the same terms as a mount's (§W9). Setters only, so it is
+  // stable and the mount effect below can name it.
+  const adoptTab = useCallback((status: FilingStatus, next: TaxBracketsOut) => {
+    const resumed = resumeDraft(
+      bracketsDraftKey(next.year, status),
+      tablesOf(next),
+      isTables,
+      sameRecord,
+    )
+    setActiveStatus(status)
+    setPayload(next)
+    setTables(resumed.kind === 'restored' ? resumed.edited : tablesOf(next))
+    setDraftNote(resumed.kind === 'none' ? null : { status, kind: resumed.kind })
+  }, [])
+
   // Switching tabs replaces every table on screen, so it asks the same question the page's
   // reload doors ask — and it asks it BEFORE the request, so a declined confirm cannot leave
   // a fetch in flight against a tab nobody opened. A save in flight closes the door too (the
@@ -449,31 +489,33 @@ export default function BracketsEditor({
     setDraftNote(null)
     fetchTaxBrackets(brackets.year, status)
       .then((next) => {
-        if (seq !== tabSeqRef.current) return
-        // A tab load is a load: that status' draft comes back on the same terms as a mount's.
-        const resumed = resumeDraft(
-          bracketsDraftKey(brackets.year, status),
-          tablesOf(next),
-          isTables,
-          sameRecord,
-        )
-        setActiveStatus(status)
-        setPayload(next)
-        setTables(resumed.kind === 'restored' ? resumed.edited : tablesOf(next))
-        setDraftNote(resumed.kind === 'none' ? null : { status, kind: resumed.kind })
+        if (seq === tabSeqRef.current) adoptTab(status, next)
       })
       .catch((err: unknown) => {
-        if (seq !== tabSeqRef.current) return
-        setTabError(
-          err instanceof ApiError
-            ? err.message
-            : `Failed to load the ${FILING_STATUS_LABELS[status]} bracket tables`,
-        )
+        if (seq === tabSeqRef.current) setTabError(tabLoadError(status, err))
       })
       .finally(() => {
         if (seq === tabSeqRef.current) setTabBusy(false)
       })
   }
+
+  // The requested tab's load (initialTab). The flight was opened by the state's initial values, so
+  // the effect only sends the request; every write waits for the answer, as a press's does, and
+  // the shared sequence lets a StrictMode double mount keep only the newer answer.
+  useEffect(() => {
+    if (initialTab === null) return
+    const seq = ++tabSeqRef.current
+    fetchTaxBrackets(brackets.year, initialTab)
+      .then((next) => {
+        if (seq === tabSeqRef.current) adoptTab(initialTab, next)
+      })
+      .catch((err: unknown) => {
+        if (seq === tabSeqRef.current) setTabError(tabLoadError(initialTab, err))
+      })
+      .finally(() => {
+        if (seq === tabSeqRef.current) setTabBusy(false)
+      })
+  }, [initialTab, brackets.year, adoptTab])
 
   // A status tab with no rows at all. Six empty tables are not an editing surface — they are
   // 42 rows of hand transcription — so the tab offers the clone instead.
