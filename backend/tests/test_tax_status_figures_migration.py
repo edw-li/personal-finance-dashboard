@@ -230,7 +230,8 @@ async def test_the_downgrade_copies_back_only_the_three_keys(db):
 
 async def test_a_round_trip_prices_every_year_as_before(auth_client, db):
     """Upgrade, downgrade, upgrade: every figure comes back to the same year, status and
-    value, so the trend feed prices every year exactly as the first upgrade left it."""
+    value, and at every step the trend feed prices every year exactly as it did before the
+    first upgrade, while the figures were still household input rows."""
     migration = _migration()
     await _legacy_definitions(db)
     await _legacy_year(db, 2024, "single", SINGLE_FIGURES)
@@ -238,17 +239,21 @@ async def test_a_round_trip_prices_every_year_as_before(auth_client, db):
     await put_brackets(auth_client, 2024, FLAT_TABLES)
     await put_brackets(auth_client, 2025, FLAT_TABLES, status="married_joint")
 
-    assert await _upgrade_data(db, migration) == 6
-    figures = await _figures(db)
+    # The baseline is read BEFORE the upgrade, off the input rows.
     before = (await auth_client.get(SUMMARY)).json()
     # Each year priced its own status' standard deduction: 95,000 less 14,000, less 28,000.
     taxable = [year["federal"]["taxable_income"] for year in before["years"]]
     assert taxable == ["81000.00", "67000.00"]
 
+    assert await _upgrade_data(db, migration) == 6
+    figures = await _figures(db)
+    assert (await auth_client.get(SUMMARY)).json() == before
+
     assert await _run(db, migration._move_figures_down) == (6, 0)
     await db.execute(delete(TaxStatusFigure))  # what dropping the table does to its rows
     await db.commit()
-    assert await _upgrade_data(db, migration) == 6
+    assert (await auth_client.get(SUMMARY)).json() == before
 
+    assert await _upgrade_data(db, migration) == 6
     assert await _figures(db) == figures
     assert (await auth_client.get(SUMMARY)).json() == before

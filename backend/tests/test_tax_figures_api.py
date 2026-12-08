@@ -4,13 +4,13 @@ same status, change-logged like the input rows they used to be, and `married_at_
 answering for the YEAR whichever tab asks. Invented figures only."""
 
 from decimal import Decimal
-from uuid import UUID
 
 import pytest
 from sqlalchemy import func, select
 
-from app.models import ChangeLog, TaxStatusFigure, TaxYear
+from app.models import TaxStatusFigure, TaxYear
 from app.tax_keys import STATUS_FIGURE_KEYS
+from tests.exact_undo import images, label_of, logged, shape, undo
 from tests.status_figures import (
     FLAT_TABLES,
     JOINT_FIGURES,
@@ -25,8 +25,6 @@ from tests.status_figures import (
     set_marriage_date,
     set_status,
 )
-
-ACTIVITY = "/api/v1/activity/batches"
 
 
 async def _figure_count(db) -> int:
@@ -135,6 +133,7 @@ async def test_a_value_that_rounds_to_zero_is_a_zero(auth_client):
 
 async def test_a_save_is_change_logged_and_undoable(auth_client, db):
     await put_figures(auth_client, 2025, SINGLE_FIGURES)
+    before = await images(db, TaxStatusFigure)
     resp = await auth_client.put(
         f"{YEARS}/2025/figures",
         json={
@@ -143,18 +142,13 @@ async def test_a_save_is_change_logged_and_undoable(auth_client, db):
         },
     )
     assert resp.status_code == 200, resp.text
-    batch = resp.headers["X-Change-Batch"]
-    statement = select(ChangeLog).where(ChangeLog.batch_id == UUID(batch)).order_by(ChangeLog.id)
-    logged = (await db.execute(statement)).scalars().all()
-    assert [(row.op, row.table_name) for row in logged] == [
-        ("update", "tax_status_figures"),
-        ("delete", "tax_status_figures"),
-    ]
-    assert {row.label for row in logged} == {"Changed 2025 Single deductions & credits"}
+    rows = await logged(db, resp)
+    assert shape(rows) == [("update", "tax_status_figures"), ("delete", "tax_status_figures")]
+    assert label_of(rows) == "Changed 2025 Single deductions & credits"
 
-    undone = await auth_client.post(f"{ACTIVITY}/{batch}/undo")
+    undone = await undo(auth_client, resp)
     assert undone.status_code == 200, undone.text
-    assert figure_values(await get_brackets(auth_client, 2025)) == as_stored(SINGLE_FIGURES)
+    assert await images(db, TaxStatusFigure) == before
 
 
 async def test_an_unchanged_save_offers_no_undo(auth_client):
@@ -168,17 +162,46 @@ async def test_an_unchanged_save_offers_no_undo(auth_client):
 
 async def test_a_first_save_is_change_logged_too(auth_client, db):
     """Every save that changes anything offers Undo, a first one (all inserts) included."""
+    before = await images(db, TaxStatusFigure)
     resp = await auth_client.put(
         f"{YEARS}/2025/figures", json={"filing_status": "single", "figures": SINGLE_FIGURES}
     )
     assert resp.status_code == 200, resp.text
-    batch = resp.headers["X-Change-Batch"]
-    statement = select(ChangeLog).where(ChangeLog.batch_id == UUID(batch))
-    logged = (await db.execute(statement)).scalars().all()
-    assert [(row.op, row.table_name) for row in logged] == [("insert", "tax_status_figures")] * 3
-    undone = await auth_client.post(f"{ACTIVITY}/{batch}/undo")
+    assert shape(await logged(db, resp)) == [("insert", "tax_status_figures")] * 3
+    undone = await undo(auth_client, resp)
     assert undone.status_code == 200, undone.text
-    assert await _figure_count(db) == 0
+    assert await images(db, TaxStatusFigure) == before
+
+
+async def test_one_save_that_inserts_updates_and_deletes_undoes_exactly(auth_client, db):
+    """One batch of all three kinds, replayed in reverse: the Undo puts back the very rows
+    the save took, ids included, not just figures that read the same."""
+    await put_figures(
+        auth_client, 2025, {"standard_deduction": "14000", "state_standard_deduction": "5000"}
+    )
+    before = await images(db, TaxStatusFigure)
+    resp = await auth_client.put(
+        f"{YEARS}/2025/figures",
+        json={
+            "filing_status": "single",
+            "figures": {
+                "standard_deduction": "15000",
+                "state_standard_deduction": None,
+                "state_exemption_credits": "100",
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    assert shape(await logged(db, resp)) == [
+        ("update", "tax_status_figures"),
+        ("delete", "tax_status_figures"),
+        ("insert", "tax_status_figures"),
+    ]
+    assert await images(db, TaxStatusFigure) != before
+
+    undone = await undo(auth_client, resp)
+    assert undone.status_code == 200, undone.text
+    assert await images(db, TaxStatusFigure) == before
 
 
 async def test_the_figures_put_requires_auth(client):

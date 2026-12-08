@@ -88,6 +88,15 @@ async def test_the_patch_refuses_a_status_the_date_rules_out(auth_client):
     assert "X-Change-Batch" in moved.headers
 
 
+async def test_the_patch_answers_404_before_the_rule(auth_client):
+    """A year that does not exist has no status to judge: its 404 comes first, even for a
+    status the marriage date would rule out (single, for a year after the wedding)."""
+    await set_marriage_date(auth_client, WEDDING)
+    resp = await auth_client.patch(f"{YEARS}/2030", json={"filing_status": "single"})
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "tax year 2030 not found"
+
+
 async def test_without_a_marriage_date_the_patch_refuses_nothing(auth_client):
     await put_figures(auth_client, 2024, {})
     for status in ("married_joint", "married_separate", "single"):
