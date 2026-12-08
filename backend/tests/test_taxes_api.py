@@ -1033,6 +1033,9 @@ async def test_summary_never_serializes_a_signed_zero(auth_client, definitions):
     """
     # A per-status figure since 2026-12-07 (filing-status spec §6): the year's Single one.
     await put_figures(auth_client, 2023, {"state_exemption_credits": "0.001"})
+    # A stored zero changes no number, and it keeps 2023 in the trend read below: a year
+    # holding figures alone is no data year there.
+    await put_inputs(auth_client, 2023, {"other_income_1099": "0"})
 
     body = (await auth_client.get(f"{YEARS}/2023/summary")).json()
     assert body["state"]["tax"] == "0.00"

@@ -501,7 +501,11 @@ def _assemble_inputs(
     totals straight, and they must be the same figures the engine taxed.
 
     A year with NOTHING stored stays empty: five computed zeros would answer "has this year
-    been filled in?" with a confident yes, and the money-flow card asks exactly that.
+    been filled in?" with a confident yes, and the money-flow card asks exactly that. A year
+    holding only its per-status figures is NOT empty here, though: `_input_views` merges them
+    into `household` before this runs (2026-12-07 filing-status spec §8). So the callers that
+    ask the question, the trend feed and the Overview's money flow, read the stored rows
+    (`EngineFeed.rows`) rather than this dict.
     """
     values: dict[str, Decimal] = dict(household)
     for bucket in buckets.values():
@@ -2050,7 +2054,8 @@ async def get_summary(year: YearPath, db: AsyncSession = Depends(get_db)) -> Tax
 
 @router.get("/summary", response_model=TaxSummariesOut)
 async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesOut:
-    """The trend feed: one summary per year that has at least one stored input.
+    """The trend feed: one summary per year that has at least one stored input. A stored
+    `tax_inputs` row, that is: a year's per-status figures alone do not make it a data year.
 
     A year whose status has no tables is SKIPPED rather than served with null sections —
     `years` is consumed positionally by the chart builders — and named in `incomplete` so
@@ -2065,8 +2070,11 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
     incomplete: list[IncompleteYearOut] = []
     for year in years:
         feed = await _engine_feed(db, year, people)
-        # A year with no inputs computes an all-zero column — noise in a trend chart.
-        if not feed.inputs:
+        # A year with no inputs computes an all-zero column — noise in a trend chart. The
+        # STORED rows decide, never `feed.inputs`: the year's figures are merged into those
+        # (2026-12-07 filing-status spec §8), so a year holding figures alone, as a clone
+        # into a new year leaves it, would pass with a bogus total.
+        if not feed.rows:
             continue
         if not feed.computable:
             incomplete.append(

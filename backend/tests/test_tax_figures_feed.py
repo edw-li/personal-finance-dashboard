@@ -8,6 +8,7 @@ import pytest
 
 from app.api import taxes as taxes_api
 from app.seed import seed_tax_definitions
+from app.services.money_flow import NO_INPUTS_REASON, NO_INPUTS_WARNING
 from tests.ordering_helpers import recorded_sql
 from tests.status_figures import (
     FLAT_TABLES,
@@ -22,6 +23,8 @@ from tests.status_figures import (
 )
 
 YEAR = 2025
+SUMMARY = "/api/v1/taxes/summary"
+MONEY_FLOW = "/api/v1/overview/money-flow"
 
 
 @pytest.fixture
@@ -104,3 +107,37 @@ async def test_the_what_if_keeps_the_figures_on_both_sides(auth_client, db, defi
     assert body["scenario"]["federal"]["taxable_income"] == "82000.00"
     # The figures are not a change: only the overridden input is listed.
     assert [changed["key"] for changed in body["changed_inputs"]] == ["other_income_1099"]
+
+
+async def _cloned_new_year(auth_client, db) -> int:
+    """The page's new-year flow over a settled single year: the next year gets its tables,
+    and the clone copies its Single figures across too (spec §10.3). The new year holds
+    tables and figures and not one stored input."""
+    await _single_year(auth_client)
+    await seed_figures(db, YEAR, SINGLE_FIGURES)
+    new_year = YEAR + 1
+    resp = await auth_client.post(f"{YEARS}/{new_year}/clone-brackets-from/{YEAR}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["review_flags"]["figures"] == "review"  # the figures came across
+    return new_year
+
+
+async def test_a_year_with_figures_alone_stays_out_of_the_trend(auth_client, db, definitions):
+    """Figures are a year's deductions, not its data. A year with no stored input would
+    otherwise join the trend with a bogus total, the exemption credit with nothing to
+    offset, and the Overview's tax tile would take it for the current year's estimate."""
+    await _cloned_new_year(auth_client, db)
+
+    body = (await auth_client.get(SUMMARY)).json()
+    assert [summary["year"] for summary in body["years"]] == [YEAR]
+    assert body["incomplete"] == []
+
+
+async def test_a_year_with_figures_alone_has_no_money_flow_inputs(auth_client, db, definitions):
+    """The money flow answers such a year as the empty year it is, not as a zero gross."""
+    new_year = await _cloned_new_year(auth_client, db)
+
+    body = (await auth_client.get(MONEY_FLOW, params={"year": new_year})).json()
+    assert body["renderable"] is False
+    assert body["reason"] == NO_INPUTS_REASON.format(year=new_year)
+    assert NO_INPUTS_WARNING.format(year=new_year) in body["warnings"]
