@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { FilingStatus, TaxStatusOptions } from '../../types/api'
@@ -297,6 +297,43 @@ describe('FilingStatusMenu — statuses the year cannot use (2026-12-07 spec §5
     expect(radio(/^Married filing jointly/).checked).toBe(true)
     const change = within(dialog()).getByRole('button', { name: 'Change to…' })
     expect(change.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('moves the caret off a choice the arriving rules disable, onto the radio checked now (review nit)', async () => {
+    let answer: (rules: TaxStatusOptions) => void = () => {}
+    vi.mocked(fetchStatusOptions).mockReturnValue(
+      new Promise<TaxStatusOptions>((resolve) => {
+        answer = resolve
+      }),
+    )
+    mount('married_joint')
+    fireEvent.click(trigger())
+    // Chosen from the keyboard's position while the rules were on their way: the caret is on it.
+    act(() => radio(/^Single/).focus())
+    fireEvent.click(radio(/^Single/))
+    answer(marriedOptions('married_joint'))
+    await settled()
+    // Disabled now, so the caret would be stranded on it: it moves to the year's own status.
+    expect(radio(/^Single/).disabled).toBe(true)
+    expect(document.activeElement).toBe(radio(/^Married filing jointly/))
+  })
+
+  it('leaves the caret where it is when it was not on the choice the rules disable', async () => {
+    let answer: (rules: TaxStatusOptions) => void = () => {}
+    vi.mocked(fetchStatusOptions).mockReturnValue(
+      new Promise<TaxStatusOptions>((resolve) => {
+        answer = resolve
+      }),
+    )
+    mount('married_joint')
+    fireEvent.click(trigger())
+    fireEvent.click(radio(/^Single/))
+    const keep = within(dialog()).getByRole('button', { name: 'Keep Married filing jointly' })
+    act(() => keep.focus())
+    answer(marriedOptions('married_joint'))
+    await settled()
+    expect(radio(/^Married filing jointly/).checked).toBe(true)
+    expect(document.activeElement).toBe(keep)
   })
 
   it('treats an older payload without the rule as every status available', async () => {

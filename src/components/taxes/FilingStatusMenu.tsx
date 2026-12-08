@@ -86,6 +86,9 @@ export default function FilingStatusMenu({
   const checkedRef = useRef<HTMLInputElement>(null)
   // Stale answers never land: a close, a reopen or another year makes the older read moot.
   const seqRef = useRef(0)
+  // The caret was on a radio the arriving rules just disabled (review nit): the effect after the
+  // answer's render moves it to the radio that is checked now, rather than leave it stranded.
+  const strandedRef = useRef(false)
   const nowId = useId()
   const radioName = useId()
   const warningId = useId()
@@ -104,6 +107,12 @@ export default function FilingStatusMenu({
     fetchStatusOptions(year)
       .then((answer) => {
         if (seq !== seqRef.current) return
+        const focused = document.activeElement
+        strandedRef.current =
+          focused instanceof HTMLInputElement &&
+          focused.name === radioName &&
+          focused.value !== status &&
+          answer.options.find((option) => option.status === focused.value)?.available === false
         setOptions(answer)
         // A choice made while the rules were loading that the server now refuses (2026-12-07
         // spec §5) falls back to the year's own status: a disabled radio is never the checked one.
@@ -135,6 +144,13 @@ export default function FilingStatusMenu({
   useEffect(() => {
     if (open) checkedRef.current?.focus()
   }, [open])
+
+  // …and back on the checked radio when the rules disabled the one it was on (see `load`).
+  useEffect(() => {
+    if (!strandedRef.current) return
+    strandedRef.current = false
+    surfaceRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus()
+  }, [options])
 
   const label = FILING_STATUS_LABELS[status]
   const chosen = selected !== status
