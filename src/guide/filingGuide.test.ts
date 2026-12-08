@@ -97,8 +97,10 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
   })
 
   it('makes the tax-season routine compare before it sets the status, once the tables and inputs are in', () => {
-    // Single's tables, per-worker ones included, come before the married clone that copies them,
-    // and the comparison prices the year from its tables and inputs, so it follows them.
+    // Single's tables come before the married clone that copies them, the primary's per-worker
+    // tables included (the Single tab offers no one else; a spouse's own table follows the joint
+    // clone, inside season-clone). The comparison prices the year from its tables and inputs, so
+    // it follows them.
     expect(card('routine-tax-season')?.tasks.map((t) => t.id)).toEqual([
       'season-new-year',
       'season-tables',
@@ -129,15 +131,48 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     // The clone copies the Single tab, so its tables are refreshed there first — and an
     // unmarried year's own status is Single anyway.
     expect(task('season-tables')?.steps[0]).toContain('on the Single tab — a married year’s clone copies it')
+    // The Single tab offers a per-worker table for the primary alone, and the clone carries it.
+    expect(task('season-per-person')?.steps[0]).toContain(
+      'on the Single tab, **Add a table for <person>** under Social Security or Disability — a married year’s clone copies it',
+    )
+    // One married tab at a time, joint first: opening another tab clears the clone's badges.
+    const steps = task('season-clone')?.steps ?? []
+    const at = (phrase: string) => steps.findIndex((step) => step.includes(phrase))
+    const joint = steps[at('**Clone from <year> single tables**')]
+    expect(joint).toContain('on the empty Married filing jointly tab')
+    expect(joint).toContain('then edit the tables it badges “review thresholds”')
     // Cloning only the year's own tab left the separate column without tables, and a comparison
-    // missing a column cannot recommend.
-    const clone = task('season-clone')?.steps.find((step) => step.includes('**Clone from <year> single tables**'))
-    expect(clone).toContain('Married filing jointly')
-    expect(clone).toContain('Married filing separately')
+    // missing a column cannot recommend — so the separate tab follows, once the joint one is done.
+    const separate = steps[at('Married filing separately')]
+    expect(separate).toContain('Then clone and review the empty Married filing separately tab the same way')
+    expect(separate).toContain('the badges go when another tab opens, so finish each tab before the next')
+    // Payroll tables are read from the year's own status, so a spouse's goes on the joint tab —
+    // after its clone, which a table saved there first blocks.
+    const spouse = steps[at('A spouse on a different plan')]
+    expect(spouse).toContain('**Add a table for <person>** on the Married filing jointly tab after its clone')
+    expect(spouse).toContain('saved before it, a table blocks the clone')
+    const order = [
+      '**Clone from <year> single tables**',
+      'A spouse on a different plan',
+      'Married filing separately',
+      'federal 37%, capital gains 20%, Medicare 0.9%',
+    ].map(at)
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
     const text = lines('season-clone')
     expect(text).toContain('Medicare 0.9% (its 2.35% row)')
     expect(text).toContain('the published separate figure, about half the joint one')
     expect(text).not.toContain('half the joint figure')
+  })
+
+  it('warns the page tasks about a spouse’s table, a table saved before a clone, and the badges a tab switch clears', () => {
+    // The same traps the routine steps around, for a reader who comes in through the Taxes card.
+    const perPerson = lines('taxes-per-person-table')
+    expect(perPerson).toContain('only the Married filing jointly tab offers a table for a spouse')
+    expect(perPerson).toContain('a table saved before it blocks the clone')
+    const clone = lines('taxes-tables-clone')
+    expect(clone).toContain('Opening another tab clears the badges')
+    expect(clone).toContain('A per-person table saved on the tab before the clone blocks it')
   })
 
   it('names the import’s reach: the taxes inputs, and the Single brackets and deductions & credits', () => {
