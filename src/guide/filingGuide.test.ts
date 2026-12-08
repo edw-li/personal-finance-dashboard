@@ -35,7 +35,7 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     expect(lines('taxes-year-create')).toContain('the copied Single tables and deductions & credits')
   })
 
-  it('walks the comparison, its doors, the recommendation and the separate-return setup', () => {
+  it('walks the comparison, its doors, the separate-return setup and the recommendation', () => {
     const compare = task('taxes-filing-compare')
     expect(compare?.title).toBe('Compare filing statuses')
     expect(compare?.where).toBe('Taxes → Filing status')
@@ -47,12 +47,35 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
       'its door opens that status’ tab in Tax tables',
       'an exact tie going to jointly',
       '**Change <year> to <status>**',
-      '**Clone from <year> single tables**',
-      'federal 37%, capital gains 20%, Medicare 0.9%',
+      'while it’s empty, press **Clone from <year> single tables**',
+      'the published separate figures, about half the joint ones',
+      'federal 37%, capital gains 20%, Medicare 0.9% (its 2.35% row)',
+      'The rest match Single, deductions & credits included',
       'confirm a separate filing with a tax preparer',
     ]) {
       expect(text, phrase).toContain(phrase)
     }
+    // A published separate figure is not always half the joint one (capital gains' has sat just
+    // under it), and Medicare's 0.9% surtax has no row of its own: it lives in the 2.35% row.
+    expect(text).not.toContain('half the joint figure')
+  })
+
+  it('reads the comparison’s steps in the order the work is done', () => {
+    // An ordered list: open it, add what a column lacks, set up the separate returns, and only
+    // then read the recommendation and act on it.
+    const steps = task('taxes-filing-compare')?.steps ?? []
+    const at = (phrase: string) => steps.findIndex((step) => step.includes(phrase))
+    const order = [
+      'Open **Filing status**',
+      'Add whatever a column says it is missing',
+      '**Clone from <year> single tables**',
+      'federal 37%, capital gains 20%, Medicare 0.9%',
+      'Read the recommendation',
+      '**Change <year> to <status>**',
+    ].map(at)
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    expect(at('**Clone from <year> single tables**')).toBe(at('Add whatever a column says it is missing') + 1)
   })
 
   it('points the status task at the comparison first, and keeps the Change… door', () => {
@@ -62,6 +85,9 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     expect(text).toContain('**Change…**')
     expect(text).toContain('its deductions & credits before the total is right')
     expect(text).toContain('greyed out in the dialog')
+    // The unmodeled community-income split moves the federal separate returns as much as the state.
+    expect(text).toContain('treat its figures, federal and state, as unreliable')
+    expect(text).not.toContain('state figures')
   })
 
   it('says each status tab holds its deductions & credits, and what a clone brings along', () => {
@@ -70,16 +96,45 @@ describe('the filing-status comparison in the guide (2026-12-07 filing-status sp
     expect(lines('taxes-tables-clone')).toContain('normally twice Single’s')
   })
 
-  it('makes the tax-season routine compare before it sets the status', () => {
+  it('makes the tax-season routine compare before it sets the status, once the tables and inputs are in', () => {
+    // The comparison prices the year from its tables and inputs, so it follows them on the rail.
+    expect(card('routine-tax-season')?.tasks.map((t) => t.id)).toEqual([
+      'season-new-year',
+      'season-tables',
+      'season-clone',
+      'season-per-person',
+      'season-inputs',
+      'season-status',
+      'season-limits',
+      'season-owe',
+    ])
     const status = task('season-status')
     expect(status?.title).toBe('Compare filing statuses, then set the year’s status')
     expect(status?.to).toBe('/taxes?section=filing')
+    expect(status?.steps[0]).toContain('with the tables and inputs in')
+    expect(lines('season-status')).not.toMatch(/\bbelow\b/)
     expect(lines('season-status')).not.toContain('Every year starts Single')
+    // A year's starting status is born with the year, so the line saying so sits there.
+    expect(lines('season-new-year')).toContain('A year you create starts as Married filing jointly')
+    expect(lines('season-status')).not.toContain('A year you create')
     expect(lines('season-new-year')).toContain('The Single tables and their deductions & credits arrive as copies')
     expect(lines('season-clone')).toContain('twice Single’s')
     expect(lines('season-clone')).toContain('federal 37%, capital gains 20%, Medicare 0.9%')
+    expect(lines('season-tables')).toContain('for the year’s status')
     expect(lines('season-tables')).toContain('last year’s figure for the same status')
     expect(lines('season-inputs')).not.toContain('last year’s figure')
+  })
+
+  it('has the tax-season routine clone both married tabs, then set the separate thresholds', () => {
+    // Cloning only the year's own tab left the separate column without tables, and a comparison
+    // missing a column cannot recommend.
+    const clone = task('season-clone')?.steps.find((step) => step.includes('**Clone from <year> single tables**'))
+    expect(clone).toContain('Married filing jointly')
+    expect(clone).toContain('Married filing separately')
+    const text = lines('season-clone')
+    expect(text).toContain('Medicare 0.9% (its 2.35% row)')
+    expect(text).toContain('the published separate figure, about half the joint one')
+    expect(text).not.toContain('half the joint figure')
   })
 
   it('gives the marriage date its new reach', () => {
