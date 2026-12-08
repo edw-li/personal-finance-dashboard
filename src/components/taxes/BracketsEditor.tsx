@@ -65,12 +65,13 @@ const SECTIONS: readonly { id: string; title: string; names: readonly Jurisdicti
 
 // What the engine applies each table to (app/services/tax_service.py), one muted line under its title
 // (spec §2.8): ordinary taxable income for Federal; state taxable income, less the exemption credits,
-// for State; the netted long-term gains and qualified dividends stacked on ordinary taxable income for
-// Capital gains; the return's combined wages for Medicare; each earner's own wages for the per-worker
-// two, where Social Security's wage base is the last row's 0% (`_wage_cap`).
+// for State; the netted long-term gains, qualified dividends and other capital gains (`_cg_amount`)
+// stacked on ordinary taxable income for Capital gains; the return's combined wages for Medicare;
+// each earner's own wages for the per-worker two, where Social Security's wage base is the last
+// row's 0% (`_wage_cap`).
 const TABLE_NOTES: Record<Jurisdiction, string> = {
   federal: 'Applies to ordinary taxable income.',
-  capital_gains: 'Long-term gains and qualified dividends, stacked on ordinary taxable income.',
+  capital_gains: 'Long-term gains, qualified dividends and other capital gains, stacked on ordinary taxable income.',
   state: 'Applies to state taxable income; exemption credits come off the tax.',
   social_security: 'Applies to each earner’s wages; a last 0% row sets the wage base.',
   medicare: 'Applies to all wages on the return, combined.',
@@ -261,12 +262,13 @@ function BracketRows({
               </td>
               <td className="bracket-row-action">
                 {/* An × with the row's full name (2026-12-08 redesign spec §2.8): a word repeated on
-                    every row read as a column of its own. The title is the pointer's tooltip. */}
+                    every row read as a column of its own. The title is both the pointer's tooltip
+                    and the name a reader hears — one attribute, because an aria-label beside it
+                    would hand the title to every row's button a second time, as its description. */}
                 <button
                   type="button"
                   className="button bracket-row-remove"
-                  aria-label={`Remove ${title} bracket ${index + 1}`}
-                  title="Remove this bracket"
+                  title={`Remove ${title} bracket ${index + 1}`}
                   onClick={() => onRemoveRow(index)}
                 >
                   <X size={14} aria-hidden="true" />
@@ -612,10 +614,13 @@ export default function BracketsEditor({
       : !payload.statuses_with_rows.includes(status)
 
   // The sections on screen (2026-12-08 redesign spec §2.7): the two of SECTIONS, then the importer's
-  // extras when there are any.
-  const sections = [
-    ...SECTIONS.map((section) => ({ id: section.id, title: section.title, names: section.names as readonly string[] })),
-    ...(extras.length > 0 ? [{ id: 'imported', title: 'Other (imported)', names: extras as readonly string[] }] : []),
+  // extras when there are any — tagged, so each draws its own kind of card.
+  const sections: (
+    | { kind: 'tables'; id: string; title: string; names: readonly Jurisdiction[] }
+    | { kind: 'imported'; id: string; title: string; names: readonly string[] }
+  )[] = [
+    ...SECTIONS.map((section) => ({ kind: 'tables' as const, ...section })),
+    ...(extras.length > 0 ? [{ kind: 'imported' as const, id: 'imported', title: 'Other (imported)', names: extras }] : []),
   ]
 
   // Two independent columns per section (2026-09-25 polish spec §3.5, TPC-12d): a short card no
@@ -719,15 +724,20 @@ export default function BracketsEditor({
 
   // A figures save — or the payload its Undo re-read — landed (2026-12-07 spec §10.2). Only THAT
   // status' figures move, and only while it is the tab on screen: an Undo pressed after a tab
-  // switch belongs to a card that has gone. The tables' dirty baseline is the table saves'
-  // business, so the rest of the payload stays. A save of the figures answers the clone's note
-  // about them, and the page refreshes what the figures feed (the estimate, the year's chips)
-  // through the door a table save uses.
+  // switch belongs to a card that has gone. That Undo's echo brings the year's list of statuses with
+  // rows instead, fresh from the server: it may have emptied its status, whose tab then wears "not
+  // set up" again at once (2026-12-08 redesign spec §2.2). The tab on screen keeps its list — its
+  // own mark reads its own payload, and a list without it would take the pressed tab off the bar.
+  // The tables' dirty baseline is the table saves' business, so the rest of the payload stays. A
+  // save of the figures answers the clone's note about them, and the page refreshes what the
+  // figures feed (the estimate, the year's chips) through the door a table save uses.
   const adoptFigures = (echo: TaxBracketsOut) => {
     setPayload((current) =>
-      current.year === echo.year && current.filing_status === echo.filing_status
-        ? { ...current, figures: echo.figures }
-        : current,
+      current.year !== echo.year
+        ? current
+        : current.filing_status === echo.filing_status
+          ? { ...current, figures: echo.figures }
+          : { ...current, statuses_with_rows: echo.statuses_with_rows },
     )
     if (latest.current.activeStatus === echo.filing_status) {
       setReviewFlags((current) => (current?.figures ? { ...current, figures: null } : current))
@@ -1015,7 +1025,7 @@ export default function BracketsEditor({
       <div key={name} className="bracket-group">
         <BracketForm
           key={`${activeStatus}:${name}`}
-          className={strip ? 'bracket-block has-person-strip' : 'bracket-block'}
+          className="bracket-block"
           tableKey={name}
           title={label(name)}
           dirty={JSON.stringify(rows) !== JSON.stringify(tablesOf(payload)[name] ?? [])}
@@ -1088,7 +1098,7 @@ export default function BracketsEditor({
   )
 
   return (
-    <section ref={sectionRef} className="card bracket-editor">
+    <section ref={sectionRef} className="card">
       <h2 className="eyebrow">
         Bracket tables — {brackets.year}
         <InfoHint text="The rate tables the engine walks, one per jurisdiction; thresholds are inclusive floors and must ascend from 0. Social Security and Disability may also carry a table per person." />
@@ -1107,9 +1117,13 @@ export default function BracketsEditor({
           <span className="bracket-status-label">Tables for status</span>
           <InfoHint text="Which status' tables this card's Saves rewrite. The year's own filing status — the tables the engine walks — is changed with Change… in the scope row at the top of the page." />
         </span>
+        {/* No sliding indicator: the pressed tab's ink is the accent's own, which on the bare bar
+            would blink out while an indicator slid under it — so each button paints its own fill,
+            in the frame it is pressed. */}
         <SegmentedGroup
           variant="toggle"
           className="bracket-status-tabs"
+          animateIndicator={false}
           role="group"
           aria-label="Tables for status"
         >
@@ -1199,9 +1213,7 @@ export default function BracketsEditor({
           <h3 className="bracket-section-title">{section.title}</h3>
           <div className="bracket-columns">
             {columns(
-              section.id === 'imported'
-                ? section.names.map(extraCard)
-                : section.names.map((name) => tableCard(name as Jurisdiction)),
+              section.kind === 'imported' ? section.names.map(extraCard) : section.names.map(tableCard),
               split.at[index],
             )}
           </div>

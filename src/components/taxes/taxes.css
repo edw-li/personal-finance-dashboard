@@ -262,8 +262,9 @@
 
 /* ── The Tax tables editor (2026-12-08 tax-tables redesign spec §2) ──────────────────────────
    Top to bottom: the status bar, the clone callout, the deductions & credits sub-card, the entry
-   rules, then the tables as cards in two sections — Income tax and Payroll taxes. Layout and paint
-   only: every control, name and number is the one the editor drew before. */
+   rules, then the tables as cards in two sections — Income tax and Payroll taxes. Every figure and
+   every control the editor drew before is still drawn, under the name it had; what is new is the
+   sections' titles, each table's line saying what it applies to, and a tab's "not set up". */
 
 /* The two sections, each a titled run of table cards. The title carries a rule to the card's
    edge, so the eye reads the break between the kinds of tax before it reads a single card. */
@@ -338,10 +339,6 @@
   font-size: 0.76rem;
   line-height: 1.4;
   color: var(--muted);
-}
-
-.bracket-table {
-  width: 100%;
 }
 
 /* Compact rows (spec §2.8): one box tall, the echo floated out of the flow below. */
@@ -468,11 +465,6 @@ form.bracket-person {
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--text);
-}
-
-/* The banner is the one child that speaks for the whole card. */
-.bracket-person > .error-banner {
-  justify-self: stretch;
 }
 
 /* The offer to start a person's table: a dashed "add" shape, so it reads as a slot to fill. */
@@ -784,8 +776,9 @@ form.bracket-person {
 }
 
 /* The status bar (2026-12-08 redesign spec §2.2): first under the card's title, on a raised band
-   of its own — the label naming what the control is FOR, the .segmented (shell.css's) at a larger
-   size with the pressed status in the accent, and the hint. */
+   of its own — the label naming what the control is FOR with its hint beside it, then the
+   .segmented (shell.css's) at a larger size with the pressed status in the accent. Each rule names
+   .segmented as well, so it outranks shell.css's and panels.css's whatever order they load in. */
 .bracket-status-row {
   display: flex;
   align-items: center;
@@ -810,32 +803,36 @@ form.bracket-person {
   color: var(--text);
 }
 
-.bracket-status-tabs {
+.segmented.bracket-status-tabs {
   flex-wrap: wrap;
   margin-bottom: 0;
   background: var(--surface);
 }
 
-.bracket-status-tabs button {
+.segmented.bracket-status-tabs button {
   padding: 0.45rem 0.95rem;
   font-size: 0.88rem;
 }
 
-.bracket-status-tabs button:not(.active):hover {
+.segmented.bracket-status-tabs button:not(.active):hover {
   color: var(--text);
 }
 
 /* The pressed tab in the accent, its ink --on-accent (the primary button's pair: 6.0:1 dark,
-   5.1:1 light). Before the sliding indicator is placed the button wears the fill itself; once it
-   is, the indicator does (shell.css clears the button's own). */
-.bracket-status-tabs > .segmented-indicator {
-  background: var(--accent);
-}
-
-.bracket-status-tabs button.active {
+   5.1:1 light), painted by the button itself — the group draws no sliding indicator — and at the
+   tabs' own weight, so pressing one never shifts the others along. */
+.segmented.bracket-status-tabs button.active {
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+}
+
+/* Its focus ring: shell.css draws the accent 2px inside the button, which on the accent fill vanishes
+   (1:1) — so the pressed tab's ring is drawn in the fill's own ink, inset so a band of accent frames it
+   (6.0:1 dark, 5.1:1 light). Enter on a tab keeps focus there as it becomes pressed, and the figures
+   card's Undo hands focus to it. */
+.segmented.bracket-status-tabs button.active:focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: -4px;
 }
 
 /* A tab's mark: "this year's status", or a dashed "not set up". Outlined in its own ink, so it
@@ -852,7 +849,7 @@ form.bracket-person {
   white-space: nowrap;
 }
 
-.bracket-status-tabs button:not(.active) .bracket-tab-mark {
+.segmented.bracket-status-tabs button:not(.active) .bracket-tab-mark {
   color: var(--accent);
 }
 
@@ -861,7 +858,7 @@ form.bracket-person {
   font-weight: 500;
 }
 
-.bracket-status-tabs button:not(.active) .bracket-tab-mark.is-quiet {
+.segmented.bracket-status-tabs button:not(.active) .bracket-tab-mark.is-quiet {
   color: var(--muted);
 }
 

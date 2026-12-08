@@ -50,16 +50,28 @@ describe('the Tax tables cards (taxes.css)', () => {
     expect(CSS).toContain('.bracket-threshold-cell:focus-within > .bracket-echo:not(:empty) { display: block; }')
   })
 
-  // Measured in Edge: "$10,000,000.00" fills 132 of the threshold box's 132px of text at the comfortable
-  // density and 119 of 119 at compact, so neither clips; "37.005%" fills the rate box's 76.
+  // Measured in Edge: "$10,000,000.00" scrolls no wider than the threshold box's 132px of text at the
+  // comfortable density, nor its 119px at compact, so neither clips; "37.005%" fits the rate box's 76.
   it('sizes the threshold box for $10,000,000.00 and the rate box for 37.005%', () => {
     expect(CSS).toContain('.bracket-threshold-cell .field-input { width: 9.5rem; }')
     expect(CSS).toContain('.bracket-rate-cell .field-input { width: 6rem; }')
   })
 
+  // The button paints itself — the group draws no sliding indicator (BracketsEditor.test.tsx) — at the
+  // tabs' own weight, so a press never shifts the others; `.segmented` in each selector outranks
+  // shell.css's and panels.css's `.segmented button` rules whatever order the sheets load in.
   it('paints the pressed status tab in the accent, in the accent’s own ink', () => {
-    expect(CSS).toContain('.bracket-status-tabs > .segmented-indicator { background: var(--accent); }')
-    expect(CSS).toContain('.bracket-status-tabs button.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }')
+    expect(CSS).toContain('.segmented.bracket-status-tabs button.active { background: var(--accent); color: var(--on-accent); }')
+    expect(CSS).not.toContain('.segmented-indicator')
+    expect(CSS).not.toMatch(/(^|[^.\w-])\.bracket-status-tabs/)
+  })
+
+  // jsdom computes no :focus-visible (focusCss.test.ts's note). shell.css rings a segmented button in the
+  // accent, inside its edge — invisible on the pressed tab's accent fill — so that one is rung in its ink.
+  it('rings the pressed tab’s keyboard focus in the ink, not the accent it sits on', () => {
+    expect(CSS).toContain(
+      '.segmented.bracket-status-tabs button.active:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }',
+    )
   })
 })
 

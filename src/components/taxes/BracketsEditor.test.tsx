@@ -7,8 +7,9 @@ import type { FilingStatus, StatusFigure, TaxBracketsOut } from '../../types/api
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import BracketsEditor from './BracketsEditor'
 
-// JURISDICTIONS, the labels and the status vocabulary stay real (they drive render order and
-// wording); only the writers and the tab reader are stubbed.
+// JURISDICTIONS, the labels and the status vocabulary stay real (they decide which tables are
+// known — the rest are an importer's extras — and the wording); only the writers and the tab
+// reader are stubbed.
 vi.mock('../../api/taxes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/taxes')>()),
   fetchTaxBrackets: vi.fn(),
@@ -1266,14 +1267,30 @@ describe('BracketsEditor — per-person tables', () => {
     expect(stacks()).toEqual([[2, 1], [1, 2]])
   })
 
-  // The split is read off the SAVED tables and held while editing: an added row grows its column in
-  // place and never moves a table — or a focused Save — to the other side.
-  it('holds the split while rows are added', () => {
+  // The split is read off the SAVED tables and held for the tab: an added row grows its column in
+  // place, and the save that stores it never moves a table — or the Save under the pointer — to the
+  // other side.
+  it('holds the split while rows are added and saved', async () => {
+    const echo = bracketsFixture()
+    echo.jurisdictions.state = Array.from({ length: 7 }, (_, i) => ({
+      bracket_index: i + 1,
+      rate: `0.0${i + 1}00`,
+      threshold: `${i * 10000}.00`,
+    }))
+    vi.mocked(putTaxBrackets).mockResolvedValueOnce(echo)
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
     expect(stacks()).toEqual([[1, 2], [1, 2]])
-    // Six more State rows would bring Capital gains up beside Federal (227 + 187 against 427) were the
-    // split read again; held, State grows its column in place.
     for (let i = 0; i < 6; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Add State bracket' }))
+    expect(stacks()).toEqual([[1, 2], [1, 2]])
+    for (let row = 2; row <= 7; row += 1) {
+      fireEvent.change(rate('State', row), { target: { value: String(row) } })
+      fireEvent.change(threshold('State', row), { target: { value: String((row - 1) * 10000) } })
+    }
+    // Saved, the stored State is seven rows. Read again, the split would bring Capital gains up beside
+    // Federal (227 + 187 against 427); held, State keeps its place and its Save stays where it was.
+    fireEvent.click(save('State'))
+    await waitFor(() => expect(within(save('State').parentElement!).getByRole('status').textContent).toContain('Saved'))
+    expect(rate('State', 7).value).toBe('7%')
     expect(stacks()).toEqual([[1, 2], [1, 2]])
   })
 })
@@ -1755,6 +1772,54 @@ describe('BracketsEditor — deductions & credits (2026-12-07 spec §10.2)', () 
     await waitFor(() => expect(document.activeElement).toBe(tab('Married filing jointly')))
   })
 
+  it('marks a tab "not set up" again when an Undo pressed after a tab switch empties its status', async () => {
+    const tabNamed = (name: string) =>
+      within(screen.getByRole('group', { name: 'Tables for status' })).getByRole('button', { name })
+    // A married year: every status is a tab, whatever it holds. Separate holds nothing yet.
+    const married = (status: FilingStatus, withRows: FilingStatus[]): TaxBracketsOut => ({
+      ...statusFixture(status, withRows),
+      married_at_year_end: true,
+    })
+    const empty: TaxBracketsOut = {
+      ...married('married_separate', ['married_joint', 'single']),
+      jurisdictions: EMPTY_TABLES,
+      figures: figuresFixture().map((figure) => ({ ...figure, value: null })),
+    }
+    // Its standard deduction, saved, is its one row: the year lists it.
+    vi.mocked(putStatusFigures).mockResolvedValueOnce({
+      data: {
+        ...withFigures(empty, { standard_deduction: '14600.0000' }),
+        statuses_with_rows: ['married_joint', 'married_separate', 'single'],
+      },
+      batchId: 'b-1',
+    })
+    render(<BracketsEditor brackets={empty} yearStatus="married_joint" onSaved={vi.fn()} />)
+    expect(tabNamed('Married filing separately (not set up)')).toBeTruthy()
+    fireEvent.change(box('Standard deduction'), { target: { value: '14600' } })
+    fireEvent.click(saveFigures('Married filing separately'))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
+    expect(tabNamed('Married filing separately')).toBeTruthy()
+
+    // Away to joint, whose payload lists Separate as set up.
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(married('married_joint', ['married_joint', 'married_separate', 'single']))
+    const joint = () => tabNamed('Married filing jointly (this year’s status)')
+    await waitFor(() => expect(joint().getAttribute('aria-disabled')).not.toBe('true'))
+    fireEvent.click(joint())
+    await waitFor(() => expect(joint().getAttribute('aria-pressed')).toBe('true'))
+    await waitFor(() => expect(tabNamed('Married filing separately').getAttribute('aria-disabled')).not.toBe('true'))
+
+    // The Undo deletes Separate's one row. Its re-read no longer lists it, and its tab says so at once,
+    // while the tab on screen keeps its own figures.
+    vi.mocked(fetchTaxBrackets).mockResolvedValueOnce(empty)
+    await act(async () => {
+      expect(await pressUndo()).toBe(true)
+    })
+    expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'married_separate')
+    expect(tabNamed('Married filing separately (not set up)')).toBeTruthy()
+    expect(joint().getAttribute('aria-pressed')).toBe('true')
+    expect(box('Standard deduction').value).toBe('$14,600.00')
+  })
+
   /** The page in miniature: a payload per year, the editor keyed as TaxesPage keys it, and an answer
    *  adopted only for the year's own status (TaxesPage's onBracketsSaved). */
   function Page() {
@@ -1899,6 +1964,15 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
     expect(tabNamed('Married filing jointly (this year’s status)')).toBeTruthy()
   })
 
+  it('paints the pressed tab itself: the status bar slides no indicator under it', () => {
+    render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
+    const group = screen.getByRole('group', { name: 'Tables for status' })
+    // The pressed tab's ink is the accent's own (taxes.css): on the bare bar, while an indicator slid
+    // under it, it would blink out. taxesCss.test.ts pins the paint.
+    expect(group.querySelector('.segmented-indicator')).toBeNull()
+    expect(group.classList.contains('segmented-sliding')).toBe(false)
+  })
+
   it('says under each table what the engine applies it to', () => {
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
     // Spec §2.8, each line checked against app/services/tax_service.py.
@@ -1907,7 +1981,7 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
         ?.textContent
     expect(note('Federal brackets')).toBe('Applies to ordinary taxable income.')
     expect(note('Capital gains brackets')).toBe(
-      'Long-term gains and qualified dividends, stacked on ordinary taxable income.',
+      'Long-term gains, qualified dividends and other capital gains, stacked on ordinary taxable income.',
     )
     expect(note('State brackets')).toBe('Applies to state taxable income; exemption credits come off the tax.')
     expect(note('Social Security brackets — default for everyone')).toBe(
@@ -1939,14 +2013,103 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
   it('removes a row with an × that keeps the row’s full name', () => {
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
     const remove = screen.getByRole('button', { name: 'Remove Federal bracket 2' })
-    // No word on every row (spec §2.8): the mark is drawn, hidden from readers, and the pointer's
-    // tooltip says what it does.
+    // No word on every row (spec §2.8): the mark is drawn, hidden from readers, and the name is the
+    // pointer's tooltip — the title alone, so no reader hears it again as a description.
     expect(remove.textContent).toBe('')
     expect(remove.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
-    expect(remove.getAttribute('title')).toBe('Remove this bracket')
+    expect(remove.getAttribute('title')).toBe('Remove Federal bracket 2')
+    expect(remove.hasAttribute('aria-label')).toBe(false)
     fireEvent.click(remove)
     expect(screen.queryByLabelText('Federal bracket 2 rate (%)')).toBeNull()
     expect(rate('Federal', 1).value).toBe('10%')
+  })
+
+  it('puts an importer’s extra jurisdiction in a third, read-only section', () => {
+    render(
+      <BracketsEditor
+        brackets={{
+          ...bracketsFixture(),
+          jurisdictions: {
+            ...bracketsFixture().jurisdictions,
+            local_city: [{ bracket_index: 1, rate: '0.0050', threshold: '0.00' }],
+          },
+        }}
+        onSaved={vi.fn()}
+      />,
+    )
+    // Spec §2.7: after the two sections, "Other (imported)" — shown, never written.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Deductions & credits',
+      'Income tax',
+      'Payroll taxes',
+      'Other (imported)',
+    ])
+    const imported = screen.getByRole('heading', { level: 3, name: 'Other (imported)' }).closest('.bracket-section') as HTMLElement
+    expect(within(imported).getByRole('heading', { level: 4, name: 'local_city brackets' })).toBeTruthy()
+    expect(within(imported).getByText(/so this table is\s+read-only here/)).toBeTruthy()
+    expect(within(imported).queryAllByRole('textbox')).toHaveLength(0)
+    expect(within(imported).queryAllByRole('button')).toHaveLength(0)
+    expect(stacks()).toEqual([[1, 2], [1, 2], [1]])
+  })
+
+  it('stacks the extra jurisdictions a save’s answer brings in one column until the split is read again', async () => {
+    const row = { bracket_index: 1, rate: '0.0050', threshold: '0.00' }
+    const echo = bracketsFixture()
+    echo.jurisdictions.federal[0].rate = '0.1100'
+    vi.mocked(putTaxBrackets).mockResolvedValue({
+      ...echo,
+      jurisdictions: { ...echo.jurisdictions, local_a: [row], local_b: [row] },
+    })
+    render(<BracketsEditor brackets={bracketsFixture()} yearStatus="single" onSaved={vi.fn()} />)
+    expect(stacks()).toEqual([[1, 2], [1, 2]])
+    fireEvent.change(rate('Federal', 1), { target: { value: '11' } })
+    fireEvent.click(save('Federal'))
+    // An importer wrote two jurisdictions meanwhile, and the answer lists them. The held split has no
+    // entry for their section: its cards stay together in one stack, and nothing above them moves.
+    await waitFor(() => expect(stacks()).toEqual([[1, 2], [1, 2], [2]]))
+  })
+
+  it('reads each section’s split again on a tab switch and when a clone fills an empty tab', async () => {
+    const row = (rate: string, threshold: string, index: number) => ({ bracket_index: index, rate, threshold })
+    vi.mocked(fetchTaxBrackets).mockResolvedValue({
+      ...statusFixture('married_joint', ['single', 'married_joint']),
+      married_at_year_end: true,
+      jurisdictions: {
+        ...EMPTY_TABLES,
+        federal: [row('0.1000', '0.00', 1)],
+        capital_gains: [row('0.0000', '0.00', 1)],
+        state: Array.from({ length: 9 }, (_, i) => row('0.0100', `${i * 1000}.00`, i + 1)),
+      },
+    })
+    render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('single', ['single', 'married_joint']), married_at_year_end: true }}
+        yearStatus="single"
+        onSaved={vi.fn()}
+      />,
+    )
+    expect(stacks()[0]).toEqual([1, 2])
+    fireEvent.click(screen.getByRole('button', { name: /^Married filing jointly/ }))
+    // The joint tab's tall State table stands alone: Federal 187 + Capital gains 187 | State 507.
+    await waitFor(() => expect(stacks()[0]).toEqual([2, 1]))
+
+    cleanup()
+    vi.mocked(cloneBrackets).mockResolvedValue({
+      ...statusFixture('married_joint', ['single', 'married_joint']),
+      review_flags: { verbatim_ok: [], review: [] },
+    })
+    render(
+      <BracketsEditor
+        brackets={{ ...statusFixture('married_joint'), jurisdictions: EMPTY_TABLES }}
+        yearStatus="married_joint"
+        onSaved={vi.fn()}
+      />,
+    )
+    // Six empty tables weigh the same: Income tax splits two and one...
+    expect(stacks()[0]).toEqual([2, 1])
+    fireEvent.click(screen.getByRole('button', { name: 'Clone from 2024 single tables' }))
+    // ...and the cloned rows are weighed afresh: Federal's two rows stand alone.
+    await waitFor(() => expect(stacks()[0]).toEqual([1, 2]))
   })
 
   it('keeps every add button’s words, a + drawn beside them', () => {

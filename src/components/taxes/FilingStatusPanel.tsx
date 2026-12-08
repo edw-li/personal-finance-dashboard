@@ -87,12 +87,12 @@ function TablesDoor({
 }
 
 // The green pill's words, after a check mark the text already says (2026-12-08 tax-tables redesign spec
-// §1): colour is never the only sign of the recommendation.
-function RecommendedMark() {
+// §1): colour is never the only sign of the recommendation. A tile's words are its model's badge.
+function RecommendedMark({ text = 'Recommended' }: { text?: string }) {
   return (
     <>
       <Check size={12} strokeWidth={3} aria-hidden="true" />
-      Recommended
+      {text}
     </>
   )
 }
@@ -132,8 +132,9 @@ function ComparisonCard({
   const payroll = payrollNote(c)
   const recommended = c.recommended
   // The column the comparison recommends, when it recommends one (isRecommendedColumn: a married
-  // year's cheaper option): its tile, its header and every cell of it wear the green (2026-12-08
-  // tax-tables redesign spec §1). A scenario's status is unique among the columns.
+  // year's cheaper option — the test that badges its tile in scenarioTiles, so the tile below keys on
+  // that badge): its header and every cell of it wear the green (2026-12-08 tax-tables redesign spec
+  // §1). A scenario's status is unique among the columns.
   const greenColumn = c.scenarios.find((s) => isRecommendedColumn(c, s))?.filing_status ?? null
   const numClass = (s: ComparisonScenario) => (s.filing_status === greenColumn ? 'num is-recommended' : 'num')
   const withReturns = c.scenarios.filter((s) => s.returns.length > 0)
@@ -214,7 +215,7 @@ function ComparisonCard({
                 direction="none"
               />
             </div>
-          ) : tile.status === greenColumn ? (
+          ) : tile.badge !== undefined ? (
             <div key={tile.status} className="stat-tile-slot filing-recommended">
               <StatTile
                 label={tile.label}
@@ -224,7 +225,7 @@ function ComparisonCard({
                 direction="none"
                 badge={
                   <span className="filing-recommended-badge">
-                    <RecommendedMark />
+                    <RecommendedMark text={tile.badge} />
                   </span>
                 }
               />
@@ -237,7 +238,6 @@ function ComparisonCard({
               delta={tile.delta}
               tone={tile.tone}
               direction="none"
-              badge={tile.badge}
             />
           ),
         )}

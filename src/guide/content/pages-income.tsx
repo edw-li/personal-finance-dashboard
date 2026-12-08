@@ -507,8 +507,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Enter tax tables',
         where: 'Taxes → Tax tables',
         steps: [
-          'Pick the status tab, then the table: under **Income tax**, **Federal**, **Capital gains** or **State**.',
-          'Under **Payroll taxes**, **Social Security**, **Medicare** or **Disability**.',
+          'Pick the status tab, then a table under **Income tax** or **Payroll taxes**.',
+          '**Income tax** holds **Federal**, **Capital gains** and **State**; **Payroll taxes** holds **Social Security**, **Medicare** and **Disability**.',
           'Press **Add bracket** per row, then type the rate as a percent and the income it starts at.',
           'Press **Save** — each table saves on its own, and twelve rows is the most one holds.',
           'Saving a table with no rows deletes it, after a confirm.',
