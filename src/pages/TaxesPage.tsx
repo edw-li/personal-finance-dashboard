@@ -611,11 +611,14 @@ export default function TaxesPage() {
         if (seq !== seqRef.current) return
         const payload: YearDetail = { inputs, brackets, summary }
         setSnapshot(detailKey(year, filingStatus), payload)
-        // Identical to what is on screen: nothing re-renders (spec §1). Compared with the screen,
-        // never with the snapshot: a status change back to a status already seen — the dialog's,
-        // or a change's Undo through the list reload — finds that status' snapshot matching while
-        // the screen still holds the status being left, and skipping then left the old status'
-        // totals and tables up under the restored one.
+        // Identical to what is on screen: nothing re-renders (spec §1). The rule: a skip must match
+        // the screen, never a snapshot, which a mutation may or may not have dropped. The case that
+        // reaches it: another session flips the year's status back to one this tab has seen, and
+        // this tab's list revalidation reloads the year under it. That status' old snapshot still
+        // matches the payload while the screen holds the other status' totals and tables. This
+        // tab's own change and its Undo cannot set that up — the PATCH drops every taxes snapshot,
+        // and the Undo's POST /activity the whole cache, before their callers go on — so the page
+        // tests that pin it model a cache that was never invalidated (their client is mocked).
         setDetail((current) =>
           current !== null && JSON.stringify(current) === JSON.stringify(payload) ? current : payload,
         )
@@ -627,8 +630,10 @@ export default function TaxesPage() {
         if (seq !== seqRef.current) return
         // Drop the previous year's data: left on screen it would read as this year's.
         setDetail(null)
-        // …and an ask still waiting for this payload (a cold arrival's): the load never brought
-        // the tables it was made for, so whatever opens next opens on its own tab.
+        // …and an ask still waiting for this payload (a cold arrival's), with a refused ask's line.
+        // A defensive backstop, pinned by no test: every later payload arrives through a door that
+        // drops both in enterYear — a chip, Retry, the in-page navigate, a status change. It stays
+        // so an ask can never outlive a load that never brought the tables it was made for.
         setAsk(null)
         setRefusedAsk(null)
         setYearError(describeError(err, `tax year ${year}`))

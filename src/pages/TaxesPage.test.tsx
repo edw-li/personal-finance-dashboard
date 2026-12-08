@@ -2138,6 +2138,9 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
       expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'married_separate'),
     )
     const listLoads = vi.mocked(fetchTaxYears).mock.calls.length
+    // The toast's Undo button leaves with its toast, so focus has fallen to the body.
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    expect(document.activeElement).toBe(document.body)
 
     options.action.onAction()
     expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('batch-status')
@@ -2146,6 +2149,8 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     await waitFor(() => expect(vi.mocked(fetchTaxBrackets)).toHaveBeenLastCalledWith(2024, 'single'))
     await waitFor(() => expect(statusText()).toBe('Filing status: Single · Change…'))
     expect(toast.success).toHaveBeenLastCalledWith('Undone — 2024 is filed Single again.')
+    // …and lands on the year's chip, never left on the body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '2024' })))
   })
 
   it('the Undo asks about unsaved work on the year it reloads, and an accepted answer forgets its drafts', async () => {
