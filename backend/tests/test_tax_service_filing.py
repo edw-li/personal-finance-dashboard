@@ -117,9 +117,11 @@ def test_a_forced_mode_moves_nothing_but_the_deduction():
 
 
 @pytest.mark.parametrize("year", YEARS)
-def test_best_is_the_default_call_byte_for_byte(year):
-    """Spec §7.1: the default path is byte-identical. Whole-object equality — the two new
-    fields included — against the same golden year computed without the keyword."""
+def test_best_is_the_default_call(year):
+    """Spec §7.1: `best` IS the default. Whole-object equality — the two new fields
+    included — against the same golden year computed without the keyword. Both calls take
+    the same path, so this cannot catch a change to that path: the real guard is the goldens
+    (`test_golden_<year>` in test_tax_service.py), whose expected values stay untouched."""
     default = compute_breakdown(year, YEAR_INPUTS[year], YEAR_BRACKETS[year])
     forced = compute_breakdown(
         year, YEAR_INPUTS[year], YEAR_BRACKETS[year], deduction=DEDUCTION_BEST

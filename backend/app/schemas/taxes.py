@@ -429,11 +429,12 @@ class FilingComparisonOut(BaseModel):
     # The year's own STORED status: a plain str, as on TaxSummaryOut, so an odd one never 500s.
     filing_status: str
     married_at_year_end: bool
-    married_basis: Literal["marriage_date", "filing_status"]
+    married_basis: MarriedBasis
     marriage_date: date | None
     recommended: FilingStatus | None
-    # Social Security / disability defaults absent under the year's own status — the same
-    # zero line in every column.
+    # Social Security / disability DEFAULTS absent under the year's own status. Every column
+    # walks the year's own payroll, so the line is identical in every column — and zero only
+    # for anyone without their own table under that status (a person with one still walks it).
     payroll_tables_missing: list[str]
     # Married: married_joint, married_separate, single (the reference). Otherwise: single.
     scenarios: list[ComparisonScenarioOut]

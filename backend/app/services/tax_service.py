@@ -154,7 +154,12 @@ CAPITAL_LOSS_LIMIT = Decimal("3000")
 MFS_HALF = Decimal("2")
 
 # Every input key `compute_breakdown` reads, in tax_keys definition order (== the order
-# the inputs form renders), so the missing-key warning reads like the form.
+# the inputs form renders), so the missing-key warning reads like the form. The three
+# per-status figures (tax_keys.STATUS_FIGURE_KEYS: standard_deduction,
+# state_standard_deduction, state_exemption_credits) are no longer definitions since
+# 2026-12-07 — they live in `tax_status_figures` — but the feed merges them into the
+# engine's dict under these same keys, so they keep their place here, and the warning
+# still names one that is missing where the form used to show it.
 ENGINE_INPUT_KEYS: tuple[str, ...] = (
     "latest_w2_income",
     "other_w2_income",

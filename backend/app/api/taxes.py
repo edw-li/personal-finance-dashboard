@@ -2090,7 +2090,11 @@ async def get_all_summaries(db: AsyncSession = Depends(get_db)) -> TaxSummariesO
         # A year with no inputs computes an all-zero column — noise in a trend chart. The
         # STORED rows decide, never `feed.inputs`: the year's figures are merged into those
         # (2026-12-07 filing-status spec §8), so a year holding figures alone, as a clone
-        # into a new year leaves it, would pass with a bogus total.
+        # into a new year leaves it, would pass with a bogus total. Membership is anyone's
+        # stored row, on the return or not — the rule overview's `available_years` applies
+        # — so a year whose only rows are a spouse's, filed separately, still charts:
+        # deliberately, since the year holds data even when the return it prices (the
+        # primary's alone) carries none of it.
         if not feed.rows:
             continue
         if not feed.computable:
@@ -2148,10 +2152,13 @@ def _comparison_scenarios(
 ) -> list[filing_comparison.ScenarioFeed]:
     """Every column's returns, assembled (spec §11.2).
 
-    MFJ — and an unmarried year's Single — is ONE return over the whole roster: the
-    Summary's own call, so when the year is filed that way the column equals the Summary to
-    the cent. The separate returns (MFS, and Single as a married year's reference) are one
-    per roster person, primary first, each over `separate_rows`' share of the rows.
+    MFJ and an unmarried year's Single are each ONE return, built by the Summary's own call
+    over the whole roster and every row, so when the year is filed that way the column equals
+    the Summary to the cent. That call's `_return_people` decides who is on the return: MFJ
+    covers the whole roster, but the unmarried Single covers the PRIMARY alone, so a
+    partner's per-person rows stay off it exactly as they stay off the Summary. The separate
+    returns (MFS, and Single as a married year's reference) are one per roster person,
+    primary first, each over `separate_rows`' share of the rows.
 
     Each column walks its own status' four status-sensitive tables, but payroll — the
     defaults AND every person's own tables — comes from the year's OWN status in every
@@ -2255,9 +2262,10 @@ async def get_filing_comparison(
     filing-status spec §11).
 
     A pure read: six reads at most — the year, the marriage date, the roster, the rows,
-    every status' tables, every status' figures — and up to seven engine runs (MFJ 1, MFS
-    4, Single 2). An unknown year is the Summary's 404; nothing STORED ever refuses, and a
-    gap is reported in the column it affects.
+    every status' tables, every status' figures — and up to seven engine runs for a couple
+    (MFJ 1, MFS 4, Single 2); 1 + 3n for a roster of n (an unmarried year runs one). An
+    unknown year is the Summary's 404; nothing STORED ever refuses, and a gap is reported in
+    the column it affects.
     """
     # ONE read of the year row: the 404 and the status both come from it, where
     # `_require_year` then `_filing_status` would read it twice.

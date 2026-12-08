@@ -7,6 +7,7 @@ number is one product."""
 import pytest
 
 from app.api import taxes as taxes_api
+from app.models import Person
 from app.seed import seed_tax_definitions
 from app.services.money_flow import NO_INPUTS_REASON, NO_INPUTS_WARNING
 from tests.ordering_helpers import recorded_sql
@@ -14,12 +15,15 @@ from tests.status_figures import (
     FLAT_TABLES,
     JOINT_FIGURES,
     SINGLE_FIGURES,
+    WEDDING,
     WHAT_IF,
     YEARS,
     decimals,
     put_brackets,
     put_inputs,
     seed_figures,
+    set_marriage_date,
+    set_status,
 )
 
 YEAR = 2025
@@ -141,3 +145,32 @@ async def test_a_year_with_figures_alone_has_no_money_flow_inputs(auth_client, d
     assert body["renderable"] is False
     assert body["reason"] == NO_INPUTS_REASON.format(year=new_year)
     assert NO_INPUTS_WARNING.format(year=new_year) in body["warnings"]
+
+
+async def test_a_spouses_rows_alone_keep_a_separate_year_in_the_trend(auth_client, db, definitions):
+    """Trend membership is anyone's stored row, on the return or not: the rule overview's
+    `available_years` applies. A married year filed separately whose only rows are the
+    partner's prices the primary's return, which carries none of them — and the year still
+    charts, because it holds data. Only its membership and status are pinned here: what the
+    primary's empty return comes to is no part of the rule."""
+    me = Person(name="Me", is_primary=True)
+    partner = Person(name="Partner", is_primary=False)
+    db.add_all([me, partner])
+    await db.commit()
+    await set_marriage_date(auth_client, WEDDING)  # the year is married on its Dec 31
+    await put_brackets(auth_client, YEAR, FLAT_TABLES, status="married_separate")
+    await set_status(auth_client, YEAR, "married_separate")
+    await put_inputs(
+        auth_client,
+        YEAR,
+        {},
+        rows=[
+            {"key": "annual_salary", "person_id": partner.id, "value": "60000"},
+            {"key": "pay_periods", "person_id": partner.id, "value": "24"},
+        ],
+    )
+
+    body = (await auth_client.get(SUMMARY)).json()
+    assert [(summary["year"], summary["filing_status"]) for summary in body["years"]] == [
+        (YEAR, "married_separate")
+    ]

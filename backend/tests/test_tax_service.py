@@ -1050,8 +1050,10 @@ def test_materialize_household_itemized_reads_magi_from_the_rebuilt_totals():
 
 
 def test_materialize_salt_cap_2024_vs_2025():
-    """The SALT cap is 10000 through 2024 and 40000 from 2025 (the sheet hardcodes it per
-    column). Same items, different year, different answer."""
+    """The SALT cap is 10000 through 2024 and 40000 in 2025 (the sheet hardcodes it per
+    column). Same items, different year, different answer. The later steps — 101% a year
+    through 2029, the MAGI phase-down, 10000 again from 2030, and the separate return's
+    half — are pinned in test_tax_service_filing.py."""
     items = {
         "itemized_salt": Decimal("17488.59"),
         "itemized_donations": Decimal("0"),

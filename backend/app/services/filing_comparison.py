@@ -15,9 +15,12 @@ plumbing, so it can be tested without a database:
   capital-loss limit, and a nonrefundable state credit that stops the state line at zero;
 - readiness, the recommendation and the differences.
 
-Money is rounded to cents per RETURN with the Summary's plain quantize (`cents`), and a
-scenario's total and lines are the sums of its returns' cents, so a column adds up on
-screen.
+Money is rounded to cents per RETURN with the Summary's plain quantize (`cents`): a
+return's total and each of its seven lines are rounded on their own, and a scenario's total
+and lines are the sums of its returns' cents. So a column's lines can miss its total by a
+cent or two (25.01 of lines against a 25.02 total, say). That arithmetic stays: the Summary
+rounds its total and each line on its own too, and a one-return column (MFJ) must equal the
+Summary on every one of them to the cent.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -112,10 +115,15 @@ def cents(value: Decimal | None) -> Decimal:
 
 class StoredRow(Protocol):
     """What routing reads off a row. A stored `TaxInput` and the router's in-memory
-    `_InputRow` both fit, so this module never imports either."""
+    `_InputRow` both fit, so this module never imports either. Read-only members, since
+    routing only reads: a FROZEN dataclass like `_InputRow` conforms to these, and would
+    not to plain attributes, which a type checker reads as settable."""
 
-    key: str
-    person_id: int | None
+    @property
+    def key(self) -> str: ...
+
+    @property
+    def person_id(self) -> int | None: ...
 
 
 @dataclass(frozen=True)
@@ -256,8 +264,10 @@ def figures_missing(figures: Mapping[str, Decimal]) -> list[str]:
 
 def payroll_tables_missing(year_tables: Mapping[str, list[Bracket]]) -> list[str]:
     """The payroll DEFAULTS the year's own status lacks (spec §11.3). Every column walks the
-    same payroll tables, so a missing one is the same zero line in every column — reported
-    once, at the top, rather than making any column not computable."""
+    same payroll tables, so a missing one leaves the line identical in every column: zero
+    for anyone without their own table under the year's status, while a person with one
+    still walks it. Reported once, at the top, rather than making any column not
+    computable."""
     return [name for name in PER_WORKER_JURISDICTIONS if not year_tables.get(name)]
 
 
