@@ -18,6 +18,13 @@ for its own status back to household inputs, then drops the table. Figures store
 other status are LOST, as is a row under any other key (only a hand edit can store one), and
 their count is logged: the documented-lossy posture earlier migrations took.
 
+A known gap, as with b8e1c5f7a204: Undo across the deploy. An Activity batch saved BEFORE this
+upgrade that touched one of the three keys replays by `tax_inputs` id, but the rows now live
+in `tax_status_figures` under new ids. Its Undo silently skips the figure rows it updated or
+inserted while undoing the rest, and it refuses with a 409 where it would re-insert a deleted
+one, because the definition is gone. The window is narrow: batches saved before the deploy,
+in a single-user app.
+
 Revision ID: f12026120701
 Revises: f12026120601
 Create Date: 2026-12-07 01:00:00.000000

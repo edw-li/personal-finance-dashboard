@@ -1,17 +1,18 @@
 """Taxes API: the inputs/brackets editors, the engine-computed summaries, and the
 nothing-stored what-if sandbox (spec §5).
 
-The stored `tax_inputs` / `tax_brackets` rows are the engine's only feed, so this router is
-deliberately thin: validate at the boundary (money.py's vocabulary), hand full-precision
-Decimals to `tax_service`, and quantize on the way out.
+The stored `tax_inputs` / `tax_brackets` / `tax_status_figures` rows are the engine's only
+feed, so this router is deliberately thin: validate at the boundary (money.py's vocabulary),
+hand full-precision Decimals to `tax_service`, and quantize on the way out.
 
-Write endpoints are bounded by the column families they land in — inputs Numeric(14,4),
-bracket rates Numeric(7,4) with the 0..1 mis-scale guard, thresholds Numeric(12,2) — while
-READ endpoints must never reject stored data: `_money` / `_effective_rate` below explain
-why the summary serializer cannot reuse money.py's bounded quantizers.
+Write endpoints are bounded by the column families they land in — inputs and per-status
+figures Numeric(14,4), bracket rates Numeric(7,4) with the 0..1 mis-scale guard, thresholds
+Numeric(12,2) — while READ endpoints must never reject stored data: `_money` /
+`_effective_rate` below explain why the summary serializer cannot reuse money.py's bounded
+quantizers.
 
 The last endpoint, `/years/{year}/withholding` (2026-08-21 spec §4), is the one place this
-router reaches outside its own two tables: paycheck profiles, RSU grants and employer prices,
+router reaches outside its own three tables: paycheck profiles, RSU grants and employer prices,
 all read through the routers that own them. It is a pure read with four soft links, so it
 degrades where the editors above raise — see its section comment.
 """
