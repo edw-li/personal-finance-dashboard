@@ -19,7 +19,7 @@ import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import TaxesPage from './TaxesPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
-import { jointWins, missingFigures, noDateSingle, separateWins } from '../testing/filingFixtures'
+import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate } from '../testing/filingFixtures'
 import { ConfirmProvider } from '../components/feedback/confirm'
 
 // Page tests choose answers to discard questions; the year-delete popover stays real so
@@ -2836,6 +2836,128 @@ describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §
     expect(await filingHeading(2024)).toBeTruthy()
     expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
     await act(async () => refetch.resolve(noDateSingle(2024)))
+  })
+
+  describe('only the newest comparison request lands', () => {
+    type Answer = Awaited<ReturnType<typeof fetchFilingComparison>>
+    // Two invented single-year answers that read differently: the older one asks for a marriage
+    // date, the newer one knows the year was not married.
+    const ASKS_FOR_DATE = /^Married on or before Dec 31, 2024\?/
+    const SINGLE_ONLY = 'You weren’t married on Dec 31, 2024, so Single is your only filing status.'
+    const dimmed = async () =>
+      (await filingHeading(2024)).closest('.loading-dim')?.classList.contains('is-loading')
+
+    async function saveTwice() {
+      const first = deferred<Answer>()
+      const second = deferred<Answer>()
+      vi.mocked(fetchFilingComparison)
+        .mockImplementationOnce(async (year: number) => noDateSingle(year))
+        .mockImplementationOnce(() => first.promise)
+        .mockImplementationOnce(() => second.promise)
+      renderPage('/taxes?section=inputs')
+      await readyInputs()
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+      fireEvent.change(salary(), { target: { value: '$250,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+      fireEvent.change(salary(), { target: { value: '$260,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      return { first, second }
+    }
+
+    it('keeps the second save’s answer when the first one’s lands last', async () => {
+      const { first, second } = await saveTwice()
+      await act(async () => second.resolve(unmarriedByDate(2024)))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+      await act(async () => first.resolve(noDateSingle(2024)))
+      expect(screen.getByText(SINGLE_ONLY)).toBeTruthy()
+      expect(screen.queryByText(ASKS_FOR_DATE)).toBeNull()
+      expect(await dimmed()).toBe(false)
+    })
+
+    it('keeps the second save’s answer, with no banner, when the first one fails last', async () => {
+      const { first, second } = await saveTwice()
+      await act(async () => second.resolve(unmarriedByDate(2024)))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+      await act(async () => first.reject(new ApiError('comparison unavailable', 503)))
+      expect(screen.getByText(SINGLE_ONLY)).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.queryByText(/Couldn't load/)).toBeNull()
+    })
+
+    it('stays dimmed while the second save’s request is out, though the first one’s has landed', async () => {
+      const { first, second } = await saveTwice()
+      expect(await dimmed()).toBe(true)
+      await act(async () => first.resolve(noDateSingle(2024)))
+      expect(await dimmed()).toBe(true)
+      await act(async () => second.resolve(unmarriedByDate(2024)))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+      expect(await dimmed()).toBe(false)
+    })
+
+    it('asks a save’s refetch under the status as it stands when the save lands', async () => {
+      // The list follows the PATCH, so the save's chip-count reload keeps the new status.
+      let filed: FilingStatus = 'single'
+      vi.mocked(fetchTaxYears).mockImplementation(async () => [year2023, { ...year2024, filing_status: filed }])
+      vi.mocked(patchTaxYear).mockImplementation(async (year: number, body: TaxYearUpdate) => {
+        filed = body.filing_status
+        return { year: { ...year2024, year, filing_status: filed }, batchId: 'batch-status' }
+      })
+      const save = deferred<TaxInputsOut>()
+      vi.mocked(putTaxInputs).mockImplementationOnce(() => save.promise)
+      renderPage('/taxes?section=inputs')
+      await readyInputs()
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+      fireEvent.change(salary(), { target: { value: '$250,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(putTaxInputs).toHaveBeenCalledTimes(1))
+
+      // The status moves while the save is out: the form's save still holds the page's old handler.
+      fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+      const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Married filing separately/ }))
+      const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Married filing separately' })
+      await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+      fireEvent.click(confirmChange())
+      await waitFor(() => expect(patchTaxYear).toHaveBeenCalledWith(2024, { filing_status: 'married_separate' }))
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+      await act(async () => save.resolve(inputsFor(2024)))
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      expect(await filingHeading(2024)).toBeTruthy()
+      expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    })
+
+    it('keeps the new status’ answer when a refetch asked before the change lands after it', async () => {
+      const stale = deferred<Answer>()
+      vi.mocked(fetchFilingComparison)
+        .mockImplementationOnce(async (year: number) => noDateSingle(year))
+        .mockImplementationOnce(() => stale.promise)
+        .mockImplementation(async (year: number) => unmarriedByDate(year))
+      renderPage('/taxes?section=inputs')
+      await readyInputs()
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+      fireEvent.change(salary(), { target: { value: '$250,000' } })
+      fireEvent.click(saveInputs())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+      const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Married filing separately/ }))
+      const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Married filing separately' })
+      await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+      fireEvent.click(confirmChange())
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      expect(await screen.findByText(SINGLE_ONLY)).toBeTruthy()
+
+      await act(async () => stale.resolve(noDateSingle(2024)))
+      expect(screen.getByText(SINGLE_ONLY)).toBeTruthy()
+      expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    })
   })
 
   it('changes the year to the recommended status through the change-logged PATCH', async () => {
