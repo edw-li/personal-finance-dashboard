@@ -894,6 +894,38 @@
   cursor: pointer;
 }
 
+/* A status the year cannot use (2026-12-07 spec §5): its radio is disabled, so the row goes muted
+   and stops promising a click. */
+.filing-status-option.is-unavailable {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* The server's reason under a disabled status, set in from the radio so it reads as that option's
+   fine print rather than as another option. */
+.filing-status-reason {
+  margin: -0.15rem 0 0.15rem 1.45rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+/* The year's OWN status is one it cannot use (stored before the marriage date was entered or
+   moved): the page's MFS-caveat recipe (TaxesPage.css .filing-status-caveat), in the text colour
+   because it is the dialog's one warning. Copied, not imported — a component never depends on the
+   page sheet. */
+.filing-status-warning {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 /* What the chosen status would mean: the server's rules, in the text colour — these sentences
    are the reason the dialog exists, not fine print. */
 .filing-status-consequences {
