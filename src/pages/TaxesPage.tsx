@@ -134,6 +134,12 @@ function detailKey(year: number, filingStatus: FilingStatus): string {
   return `taxes:detail:${year}:${filingStatus}`
 }
 
+// The year's filing-status comparison, per (year, status) like the detail: the answer is stamped
+// with the status it was asked under, and so is its snapshot.
+function comparisonKey(year: number, filingStatus: FilingStatus): string {
+  return `taxes:comparison:${year}:${filingStatus}`
+}
+
 // Five views (2026-12-07 filing-status spec §12): Filing status sits beside the Summary it
 // qualifies, and What-if moves to the end. The legacy resolver below still lands the what-if
 // params on What-if, and guideContent.test.ts reads this literal for the guide's `views`.
@@ -244,8 +250,13 @@ export default function TaxesPage() {
   const [withholdingRefresh, setWithholdingRefresh] = useState(0)
   // The year's filing-status comparison (2026-12-07 filing-status spec §12): the Filing status
   // view's feed, and the Summary note's. Stamped with the status it was ASKED under, so an answer
-  // that outlived a status flip is never shown as the new status' (see `filing` below).
-  const [comparison, setComparison] = useState<{ status: FilingStatus; data: FilingComparison } | null>(null)
+  // that outlived a status flip is never shown as the new status' (see `filing` below). Seeded like
+  // the detail, from the snapshot of the year and status the page opens on.
+  const [comparison, setComparison] = useState<{ status: FilingStatus; data: FilingComparison } | null>(() => {
+    if (!cachedPick) return null
+    const data = getSnapshot<FilingComparison>(comparisonKey(cachedPick.year, cachedPick.filing_status))
+    return data === undefined ? null : { status: cachedPick.filing_status, data }
+  })
   // Its own failure, stamped the same way. It is the comparison's banner, never the year's.
   const [comparisonError, setComparisonError] = useState<{
     year: number
@@ -341,9 +352,21 @@ export default function TaxesPage() {
   // A refresh asks under the status as it stands when it is asked, not the one its handler was
   // rendered with: a save's echo can land after a status flip.
   const filingStatusRef = useLatest(filingStatus)
+  // A year and status this tab has compared before paints its answer at once and revalidates
+  // underneath, like the year's detail (2026-08-27 spec §1): peeked whenever the pair moves — a
+  // chip, the in-page navigate, a status change or its Undo alike — and stamped with the status
+  // it is keyed by, so the rule below is unchanged. A write to /taxes drops every taxes snapshot,
+  // so a status change, which is one, usually finds none. Adjusted during render (react-hooks 7).
+  const comparisonScope = selectedYear === null ? null : comparisonKey(selectedYear, filingStatus)
+  const [seenComparisonScope, setSeenComparisonScope] = useState(comparisonScope)
+  if (comparisonScope !== seenComparisonScope) {
+    setSeenComparisonScope(comparisonScope)
+    const peeked = comparisonScope === null ? undefined : getSnapshot<FilingComparison>(comparisonScope)
+    if (peeked !== undefined) setComparison({ status: filingStatus, data: peeked })
+  }
   // The comparison on screen: only an answer asked under the year's CURRENT status, for the
   // selected year, while that year's own payloads are up. A year switch or a status flip shows
-  // the ghost until the new answer lands, never the previous one.
+  // the ghost until the new answer lands — or its snapshot, above — never the previous one.
   const filing =
     comparison !== null &&
     comparison.status === filingStatus &&
@@ -507,7 +530,13 @@ export default function TaxesPage() {
     fetchFilingComparison(year)
       .then((data) => {
         if (seq !== comparisonSeqRef.current) return
-        setComparison({ status, data })
+        setSnapshot(comparisonKey(year, status), data)
+        // Identical to the answer on screen (a revalidated snapshot): nothing re-renders.
+        setComparison((current) =>
+          current !== null && current.status === status && JSON.stringify(current.data) === JSON.stringify(data)
+            ? current
+            : { status, data },
+        )
         setComparisonError(null)
       })
       .catch((err: unknown) => {

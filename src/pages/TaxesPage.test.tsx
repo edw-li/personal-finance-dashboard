@@ -2561,6 +2561,56 @@ describe('TaxesPage — snapshot cache (2026-08-27 spec §1)', () => {
     expect(screen.getByText('$11,111.11')).toBeTruthy()
   })
 
+  it('paints a compared year’s Filing status view at once on a revisit, and still asks again', () => {
+    seedBoth()
+    setSnapshot('taxes:comparison:2024:single', unmarriedByDate(2024))
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    renderPage('/taxes?section=filing')
+    expect(screen.getByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    expect(screen.getByText('You weren’t married on Dec 31, 2024, so Single is your only filing status.')).toBeTruthy()
+    expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    expect(fetchFilingComparison).toHaveBeenCalledWith(2024)
+  })
+
+  it('paints a compared year’s answer at once when its chip is clicked', async () => {
+    seedBoth()
+    setSnapshot('taxes:detail:2023:single', detailFor(2023, '11111.11'))
+    setSnapshot('taxes:comparison:2023:single', unmarriedByDate(2023))
+    renderPage('/taxes?section=filing')
+    expect(await screen.findByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    // The 2023 requests never answer, so only the snapshots can put its answer on screen.
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(screen.getByRole('heading', { name: /^Filing status — 2023/ })).toBeTruthy()
+    expect(screen.getByText('You weren’t married on Dec 31, 2023, so Single is your only filing status.')).toBeTruthy()
+    expect(fetchFilingComparison).toHaveBeenLastCalledWith(2023)
+  })
+
+  it('never paints a snapshot taken under another status', () => {
+    seedBoth()
+    // The same year, compared while it was filed jointly.
+    setSnapshot('taxes:comparison:2024:married_joint', separateWins(2024))
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    renderPage('/taxes?section=filing')
+    expect(screen.getByText('Loading the filing-status comparison…')).toBeTruthy()
+    expect(screen.queryByText(/^File separately for 2024/)).toBeNull()
+  })
+
+  it('keeps the newest answer as the year’s snapshot', async () => {
+    renderPage('/taxes?section=filing')
+    expect(await screen.findByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    cleanup()
+    // A revisit, with every request held: the answer the first visit landed is what paints.
+    pendAll()
+    vi.mocked(fetchFilingComparison).mockImplementation(() => new Promise<never>(() => {}))
+    renderPage('/taxes?section=filing')
+    expect(screen.getByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
+    expect(screen.getByText(/^Married on or before Dec 31, 2024\?/)).toBeTruthy()
+  })
+
   it('settles a byte-identical EMPTY year list instead of waiting forever', async () => {
     setSnapshot('taxes:years', [])
     vi.mocked(fetchTaxYears).mockResolvedValue([])
