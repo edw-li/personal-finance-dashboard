@@ -413,6 +413,21 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
   })
 
+  it('sends nothing on a refused claim, and releases no flight it was not granted', async () => {
+    const { onSavingChange } = mount()
+    // Another write holds the editor's flight — under the figures' own key, it may be the Undo's.
+    onSavingChange.mockReturnValueOnce(false)
+    fireEvent.change(box('State exemption credits'), { target: { value: '150' } })
+    fireEvent.click(saveButton())
+    await act(async () => {})
+    expect(vi.mocked(putStatusFigures)).not.toHaveBeenCalled()
+    // The one call is the refused claim: no release that would clear the holder's.
+    expect(onSavingChange.mock.calls).toEqual([[true]])
+    // Nothing was saved and nothing failed: the figure is still there to save.
+    expect(saveStatus()).toBe('Unsaved changes')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('takes no input while a tab load is out, but keeps taking it while a write is (review M1)', () => {
     const form = () => saveButton().closest('form') as HTMLFormElement
     // The load's payload replaces the card, boxes and all: anything typed now would vanish.

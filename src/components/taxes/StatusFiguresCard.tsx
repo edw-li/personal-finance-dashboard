@@ -227,8 +227,12 @@ export default function StatusFiguresCard({
       body[figure.key] = textOf(figure) === '' ? null : toWire('money', textOf(figure))
     }
     void saveState.run(() => {
-      // Granted: `busy` — the editor's own state, rendered — already let the press through.
-      onSavingChange(true)
+      // The editor's single flight, claimed as the request starts. `busy` — the editor's own state,
+      // rendered — already let the press through, so a refusal is not expected; but the claim's key
+      // is the Undo's too, so a save releases only a claim it was granted, and a refused one sends
+      // nothing: an aborted save is no save (useSaveState; BracketForm's refused save).
+      const granted = onSavingChange(true)
+      if (!granted) return Promise.reject(new DOMException('The figures were not saved', 'AbortError'))
       return putStatusFigures(year, { filing_status: status, figures: body })
         .then(({ data, batchId }) => {
           // The echo is the stored truth (4dp): each box that was sent shows it — unless it was
