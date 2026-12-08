@@ -11,8 +11,8 @@ plumbing, so it can be tested without a database:
 - which stored rows ride on which separate return (`separate_rows`);
 - which tables a scenario walks — its own status' four status-sensitive tables, the year's
   own status' payroll tables (`scenario_tables`);
-- the two rules the statute imposes on separate returns: deduction coupling and the halved
-  capital-loss limit;
+- the rules separate returns follow: the statute's deduction coupling and halved
+  capital-loss limit, and a nonrefundable state credit that stops the state line at zero;
 - readiness, the recommendation and the differences.
 
 Money is rounded to cents per RETURN with the Summary's plain quantize (`cents`), and a
@@ -31,6 +31,7 @@ from app.services.tax_service import (
     DEDUCTION_ITEMIZED,
     DEDUCTION_STANDARD,
     MFS_HALF,
+    NEGATIVE_STATE_TAX_WARNING,
     ZERO,
     Bracket,
     EarnerWages,
@@ -76,6 +77,14 @@ STATUS_JURISDICTIONS: tuple[str, ...] = tuple(
 CAPITAL_LOSS_KEY = "capital_loss_deductions"
 MFS_CAPITAL_LOSS_LIMIT = CAPITAL_LOSS_LIMIT / MFS_HALF
 CAPITAL_LOSS_CLAMP_NOTE = "Capital loss limited to ${limit} on {whose} separate return."
+
+# A separate return's state line stops at zero (spec §11.2): the exemption credit is
+# nonrefundable (Form 540: "If less than zero, enter -0-"). The engine keeps its negative
+# line on purpose — the money flow refuses on it — so the floor is the comparison's own, and
+# it touches the separate columns alone: MFJ and an unmarried Single stay the Summary's.
+STATE_CREDIT_FLOOR_NOTE = (
+    "State exemption credits limited to the state tax on {whose} separate return."
+)
 
 CENT = Decimal("0.01")
 
@@ -242,10 +251,12 @@ def payroll_tables_missing(year_tables: Mapping[str, list[Bracket]]) -> list[str
 
 @dataclass(frozen=True)
 class _Run:
-    """One engine run of one return: the result in cents, and the warnings it raised."""
+    """One engine run of one return: the result in cents, the warnings it raised, and the
+    notes the comparison's own rules added to it."""
 
     result: ReturnResult
     warnings: list[str]
+    notes: list[str] = field(default_factory=list)
 
 
 def _lines_of(breakdown: TaxBreakdown) -> Lines:
@@ -270,8 +281,22 @@ def _total(runs: Sequence[_Run]) -> Decimal:
     return cents(sum((run.result.total_tax for run in runs), ZERO))
 
 
-def _run(year: int, scenario: ScenarioFeed, feed: ReturnFeed, deduction: str) -> _Run:
-    """One return through the engine, under its scenario's status and tables."""
+def _whose(feed: ReturnFeed) -> str:
+    """Whose separate return a note names: the person's, or "your" on a roster-less one."""
+    return f"{feed.name}'s" if feed.name else "your"
+
+
+def _run(
+    year: int, scenario: ScenarioFeed, feed: ReturnFeed, deduction: str, *, separate: bool
+) -> _Run:
+    """One return through the engine, under its scenario's status and tables.
+
+    On a SEPARATE return (MFS, and the Single reference) the state line stops at zero
+    (`STATE_CREDIT_FLOOR_NOTE`): the unusable part of the credit goes back onto the return's
+    total, worked on the engine's raw figures before the cents, and the engine's negative-
+    state warning goes with it, since it no longer applies. The floor sits HERE, inside the
+    run, so the MFS coupling compares floored sums.
+    """
     breakdown = compute_breakdown(
         year,
         feed.inputs,
@@ -280,25 +305,43 @@ def _run(year: int, scenario: ScenarioFeed, feed: ReturnFeed, deduction: str) ->
         earners=feed.earners,
         deduction=deduction,
     )
+    total = breakdown.totals.total_tax
+    lines = _lines_of(breakdown)
+    warnings = list(breakdown.warnings)
+    notes: list[str] = []
+    if separate and breakdown.state.tax < 0:
+        total -= breakdown.state.tax
+        lines = replace(lines, state=cents(ZERO))
+        warnings = [warning for warning in warnings if warning != NEGATIVE_STATE_TAX_WARNING]
+        notes.append(STATE_CREDIT_FLOOR_NOTE.format(whose=_whose(feed)))
     return _Run(
         result=ReturnResult(
             person_id=feed.person_id,
             name=feed.name,
-            total_tax=cents(breakdown.totals.total_tax),
-            lines=_lines_of(breakdown),
+            total_tax=cents(total),
+            lines=lines,
             agi=cents(breakdown.federal.agi),
             deduction_method=breakdown.deduction_method,
             deduction_amount=cents(breakdown.deduction_amount),
         ),
-        warnings=list(breakdown.warnings),
+        warnings=warnings,
+        notes=notes,
     )
 
 
-def _each_best(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, list[str]]:
+def _notes_of(runs: Sequence[_Run]) -> list[str]:
+    return [note for run in runs for note in run.notes]
+
+
+def _each_best(
+    year: int, scenario: ScenarioFeed, *, separate: bool
+) -> tuple[list[_Run], str, list[str]]:
     """Every return takes its own better deduction: a joint return chooses for itself, and
     so does each single filer of the Single reference (spec §11.2)."""
-    runs = [_run(year, scenario, feed, DEDUCTION_BEST) for feed in scenario.returns]
-    return runs, RULE_EACH_BEST, []
+    runs = [
+        _run(year, scenario, feed, DEDUCTION_BEST, separate=separate) for feed in scenario.returns
+    ]
+    return runs, RULE_EACH_BEST, _notes_of(runs)
 
 
 def _clamp_capital_loss(returns: Sequence[ReturnFeed]) -> tuple[list[ReturnFeed], list[str]]:
@@ -317,8 +360,8 @@ def _clamp_capital_loss(returns: Sequence[ReturnFeed]) -> tuple[list[ReturnFeed]
     if stored is None or stored >= -MFS_CAPITAL_LOSS_LIMIT:
         return list(returns), []
     clamped = replace(primary, inputs={**primary.inputs, CAPITAL_LOSS_KEY: -MFS_CAPITAL_LOSS_LIMIT})
-    whose = f"{primary.name}'s" if primary.name else "your"
-    note = CAPITAL_LOSS_CLAMP_NOTE.format(limit=f"{MFS_CAPITAL_LOSS_LIMIT:,.0f}", whose=whose)
+    limit = f"{MFS_CAPITAL_LOSS_LIMIT:,.0f}"
+    note = CAPITAL_LOSS_CLAMP_NOTE.format(limit=limit, whose=_whose(primary))
     return [clamped, *others], [note]
 
 
@@ -329,14 +372,15 @@ def _separately(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, lis
     Deductions: if one spouse itemizes the other must too (IRC §63(c)(6)(A)), so every
     return runs once taking the standard deduction and once itemizing, each set is summed,
     and the cheaper set wins — a tie keeps standard. Capital loss: the household's loss
-    rides on the primary's return, clamped to the separate return's limit.
+    rides on the primary's return, clamped to the separate return's limit. Both sets are
+    priced with every state line floored at zero (`_run`).
     """
     returns, notes = _clamp_capital_loss(scenario.returns)
-    standard = [_run(year, scenario, feed, DEDUCTION_STANDARD) for feed in returns]
-    itemized = [_run(year, scenario, feed, DEDUCTION_ITEMIZED) for feed in returns]
+    standard = [_run(year, scenario, feed, DEDUCTION_STANDARD, separate=True) for feed in returns]
+    itemized = [_run(year, scenario, feed, DEDUCTION_ITEMIZED, separate=True) for feed in returns]
     if _total(itemized) < _total(standard):
-        return itemized, RULE_BOTH_ITEMIZED, notes
-    return standard, RULE_BOTH_STANDARD, notes
+        return itemized, RULE_BOTH_ITEMIZED, notes + _notes_of(itemized)
+    return standard, RULE_BOTH_STANDARD, notes + _notes_of(standard)
 
 
 def _not_computable(
@@ -373,7 +417,9 @@ def _scenario(year: int, scenario: ScenarioFeed) -> ScenarioResult:
     if scenario.filing_status == MARRIED_SEPARATE:
         runs, rule, notes = _separately(year, scenario)
     else:
-        runs, rule, notes = _each_best(year, scenario)
+        # The Single REFERENCE files separate returns too. MFJ and an unmarried year's
+        # Single are the Summary's own return, so nothing of the comparison's touches them.
+        runs, rule, notes = _each_best(year, scenario, separate=scenario.role == ROLE_REFERENCE)
     return ScenarioResult(
         filing_status=scenario.filing_status,
         role=scenario.role,

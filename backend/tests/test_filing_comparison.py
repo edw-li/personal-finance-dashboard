@@ -214,15 +214,17 @@ def separate_feeds(figures, household=None, people=COUPLE) -> list[fc.ReturnFeed
     return feeds
 
 
-def married_scenarios(tables=TABLES, figures=FIGURES, household=None, year_status=MARRIED_JOINT):
+def married_scenarios(
+    tables=TABLES, figures=FIGURES, household=None, year_status=MARRIED_JOINT, people=COUPLE
+):
     """A married year's three columns, built the way the router builds them."""
     built = []
     for status, role in fc.SCENARIOS_MARRIED:
         status_figures = figures.get(status, {})
         if status == MARRIED_JOINT:
-            returns = [joint_feed(status_figures, household)]
+            returns = [joint_feed(status_figures, household, people)]
         else:
-            returns = separate_feeds(status_figures, household)
+            returns = separate_feeds(status_figures, household, people)
         built.append(
             fc.ScenarioFeed(
                 status,
@@ -564,6 +566,77 @@ def test_the_clamp_note_without_a_name_says_your():
     )
     [result] = fc.compare(YEAR, [scenario], married=True).scenarios
     assert result.notes == ["Capital loss limited to $1,500 on your separate return."]
+
+
+ME_120 = {"annual_salary": D("120000"), "pay_periods": D("24")}  # 120000 of W-2 wages
+NO_WAGES = {"annual_salary": D("0"), "pay_periods": D("24")}
+CREDITS_150 = {
+    SINGLE: FIGURES[SINGLE] | {"state_exemption_credits": D("150")},
+    MARRIED_SEPARATE: FIGURES[MARRIED_SEPARATE] | {"state_exemption_credits": D("150")},
+    MARRIED_JOINT: FIGURES[MARRIED_JOINT] | {"state_exemption_credits": D("300")},
+}
+
+
+def test_a_separate_returns_state_tax_stops_at_zero():
+    """Spec §11.2: the exemption credit is nonrefundable (Form 540: "If less than zero,
+    enter -0-"), so a separate return cannot carry a negative state line into its column."""
+    people = ((1, "Me", ME_120), (2, "Partner", NO_WAGES))
+    scenarios = married_scenarios(figures=CREDITS_150, people=people)
+    comparison = fc.compare(YEAR, scenarios, married=True)
+    columns = by_status(comparison)
+    # The engine leaves Partner's state line at its walk of 0 less the 150 credit.
+    partner_feed = scenarios[1].returns[1]
+    engine = tax_service.compute_breakdown(
+        YEAR, partner_feed.inputs, scenarios[1].tables, filing_status=MARRIED_SEPARATE
+    )
+    assert (engine.state.tax, engine.totals.total_tax) == (D("-150"), D("-150"))
+    note = "State exemption credits limited to the state tax on Partner's separate return."
+    for status in (MARRIED_SEPARATE, SINGLE):
+        me, partner = columns[status].returns
+        assert (partner.lines.state, partner.total_tax) == (D("0.00"), D("0.00"))
+        # Me: 5000 + 20% x 55000 = 16000 federal; 5% x 115000 - 150 = 5600 state; 1740
+        # Medicare; 7440 Social Security; 1200 disability.
+        assert (me.lines.state, me.total_tax) == (D("5600.00"), D("31980.00"))
+        # 150 above the engine's 31980 - 150.
+        assert columns[status].total_tax == D("31980.00")
+        assert columns[status].lines.state == D("5600.00")
+        assert columns[status].notes == [note]
+        assert tax_service.NEGATIVE_STATE_TAX_WARNING not in columns[status].warnings
+    # The joint return is untouched: 9000 + (5% x 110000 - 300 = 5200) + 1740 + 7440 + 1200.
+    joint = columns[MARRIED_JOINT]
+    assert (joint.total_tax, joint.lines.state, joint.notes) == (D("24580.00"), D("5200.00"), [])
+    assert comparison.recommended == MARRIED_JOINT
+    assert columns[MARRIED_SEPARATE].difference == D("7400.00")
+
+
+def test_the_floor_decides_a_near_tie_for_mfj():
+    """Unfloored, MFS would win by 10; floored, it costs 40 more, so MFJ is recommended.
+
+    Flat rates, and MFJ's figures twice MFS's but for a joint state standard deduction 1000
+    short, which makes the joint state line 1% x 1000 = 10 dearer. Partner's 15000 uses the
+    whole federal standard deduction, while its state line, 1% x 10000 - 150, is -50.
+    """
+    tables = {status: FLAT | {"state": table(("0.01", "0"))} for status in FIGURES}
+    figures = CREDITS_150 | {
+        MARRIED_JOINT: CREDITS_150[MARRIED_JOINT] | {"state_standard_deduction": D("9000")}
+    }
+    partner = {"annual_salary": D("15000"), "pay_periods": D("24")}
+    people = ((1, "Me", ME_120), (2, "Partner", partner))
+    scenarios = married_scenarios(tables=tables, figures=figures, people=people)
+    comparison = fc.compare(YEAR, scenarios, married=True)
+    columns = by_status(comparison)
+    # MFJ: 20% x 105000 = 21000; 1% x 126000 - 300 = 960; 1957.50; 8370; 1350.
+    assert columns[MARRIED_JOINT].total_tax == D("33637.50")
+    # MFS: Me 21000 + 1000 + 1740 + 7440 + 1200 = 32380; Partner 0 + 0 (the engine's -50)
+    # + 217.50 + 930 + 150 = 1297.50.
+    assert [r.total_tax for r in columns[MARRIED_SEPARATE].returns] == [
+        D("32380.00"),
+        D("1297.50"),
+    ]
+    assert columns[MARRIED_SEPARATE].total_tax == D("33677.50")
+    assert comparison.recommended == MARRIED_JOINT
+    assert columns[MARRIED_SEPARATE].difference == D("40.00")
+    assert columns[SINGLE].difference == D("40.00")
 
 
 # --------------------------------------------------------------------------------------

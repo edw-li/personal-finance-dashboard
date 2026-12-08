@@ -313,6 +313,11 @@ MFJ year. When the year is MFJ, this column equals the Summary to the cent.
   column. A return with its own per-worker table gets a bundle carrying that table.
 - With more than two people on the roster, each non-primary person gets their own return. The MFJ
   column already assumes the roster is the couple.
+- A separate return's state line stops at zero: the exemption credit is nonrefundable (Form 540: "If
+  less than zero, enter -0-"). The unusable credit goes back onto that return's total, the engine's
+  negative-state warning is dropped, and the column notes it. The floor applies inside each run, so the
+  MFS coupling compares floored sums. The engine itself still goes negative (the money flow depends
+  on it), so MFJ and an unmarried year's Single keep equalling the Summary.
 
 **MFS rules.**
 
