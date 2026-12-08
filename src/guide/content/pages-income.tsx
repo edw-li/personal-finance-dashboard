@@ -450,7 +450,7 @@ export const INCOME_CARDS: GuideCard[] = [
     purpose:
       'The year’s tax as the engine computes it from your inputs and bracket tables — totals, marginal rates, will-I-owe, and a what-if sandbox.',
     to: '/taxes',
-    views: ['Summary', 'What-if', 'Inputs', 'Tax tables'],
+    views: ['Summary', 'Filing status', 'Inputs', 'Tax tables', 'What-if'],
     keywords: ['taxes', 'tax', 'brackets', 'irs', 'refund', 'owe', 'filing', 'calculate taxes'],
     tasks: [
       {

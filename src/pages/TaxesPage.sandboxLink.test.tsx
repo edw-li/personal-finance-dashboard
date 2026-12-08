@@ -26,6 +26,7 @@ vi.mock('../api/taxes', async (importOriginal) => ({
   fetchTaxSummary: vi.fn(),
   fetchAllTaxSummaries: vi.fn(),
   fetchWithholding: vi.fn(),
+  fetchFilingComparison: vi.fn(),
 }))
 vi.mock('../api/whatif', () => ({ runWhatIf: vi.fn() }))
 vi.mock('../api/portfolio', () => ({ fetchHoldings: vi.fn() }))
@@ -46,6 +47,7 @@ import { fetchLimits } from '../api/limits'
 import { fetchHoldings } from '../api/portfolio'
 import {
   fetchAllTaxSummaries,
+  fetchFilingComparison,
   fetchTaxBrackets,
   fetchTaxInputs,
   fetchTaxSummary,
@@ -218,6 +220,8 @@ beforeEach(() => {
   vi.mocked(fetchTaxSummary).mockImplementation(async (year: number) => summaryFor(year))
   vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [] })
   vi.mocked(fetchWithholding).mockRejectedValue(new Error('not asked for a past year'))
+  // The Filing status view is never opened here; a refusal keeps its feed off the network.
+  vi.mocked(fetchFilingComparison).mockRejectedValue(new Error('not under test here'))
   vi.mocked(fetchHoldings).mockResolvedValue(holdings())
   vi.mocked(fetchLots).mockResolvedValue({ espp_ticker: null, current_price: null, quoted_at: null, lots: [] })
   vi.mocked(fetchLimits).mockResolvedValue({ year: 2023, items: [] })

@@ -6,6 +6,7 @@ import { undoBatch } from '../api/lifecycle'
 import {
   cloneBrackets,
   deleteTaxYear,
+  fetchFilingComparison,
   fetchTaxBrackets,
   fetchTaxInputs,
   fetchTaxSummary,
@@ -23,6 +24,7 @@ import Segmented from '../components/shell/Segmented'
 import BracketsEditor from '../components/taxes/BracketsEditor'
 import CompositionPanel from '../components/taxes/CompositionPanel'
 import FilingStatusMenu from '../components/taxes/FilingStatusMenu'
+import FilingStatusPanel from '../components/taxes/FilingStatusPanel'
 import InputsForm from '../components/taxes/InputsForm'
 import { figureText } from '../components/taxes/inputUnits'
 import MarginalPanel from '../components/taxes/MarginalPanel'
@@ -44,6 +46,7 @@ import { currentYear } from '../utils/months'
 import { useProductToday } from '../utils/productToday'
 import type {
   ChangedInput,
+  FilingComparison,
   FilingStatus,
   TaxBracketsOut,
   TaxInputsOut,
@@ -128,7 +131,22 @@ function detailKey(year: number, filingStatus: FilingStatus): string {
   return `taxes:detail:${year}:${filingStatus}`
 }
 
-const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"whatif","label":"What-if"},{"id":"inputs","label":"Inputs"},{"id":"tables","label":"Tax tables"}] as const
+// Five views (2026-12-07 filing-status spec §12): Filing status sits beside the Summary it
+// qualifies, and What-if moves to the end. The legacy resolver below still lands the what-if
+// params on What-if, and guideContent.test.ts reads this literal for the guide's `views`.
+const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"filing","label":"Filing status"},{"id":"inputs","label":"Inputs"},{"id":"tables","label":"Tax tables"},{"id":"whatif","label":"What-if"}] as const
+
+// The standing MFS caveat (2026-12-07 filing-status spec §13), naming whose separate return the
+// Summary shows: the inputs payload lists the primary first, and "the primary’s" stands in
+// without a roster or before the year's payloads land.
+function mfsCaveat(primary: string | null): string {
+  const whose = primary === null ? 'the primary’s' : `${primary}’s`
+  return (
+    'California is a community-property state; a true separate return splits community income 50/50 ' +
+    `(Form 8958), which this calculator does not model. Summary shows ${whose} separate return; ` +
+    'Filing status compares both returns.'
+  )
+}
 
 export default function TaxesPage() {
   const navigate = useNavigate()
@@ -221,6 +239,20 @@ export default function TaxesPage() {
   // card reloads its feed (2026-09-23 spec §W4 — the strip must show a fix made in Inputs). Bumped
   // in the same batch as the card's own post-Apply reload, so an Apply spends one request.
   const [withholdingRefresh, setWithholdingRefresh] = useState(0)
+  // The year's filing-status comparison (2026-12-07 filing-status spec §12): the Filing status
+  // view's feed, and the Summary note's. Stamped with the status it was ASKED under, so an answer
+  // that outlived a status flip is never shown as the new status' (see `filing` below).
+  const [comparison, setComparison] = useState<{ status: FilingStatus; data: FilingComparison } | null>(null)
+  // Its own failure, stamped the same way. It is the comparison's banner, never the year's.
+  const [comparisonError, setComparisonError] = useState<{
+    year: number
+    status: FilingStatus
+    message: string
+  } | null>(null)
+  // A refetch after a save is in flight: the panel dims over the answer it replaces.
+  const [comparisonRefreshing, setComparisonRefreshing] = useState(false)
+  // Only the newest comparison request may land — two saves in a row are two requests.
+  const comparisonSeqRef = useRef(0)
   // Year chips can be clicked faster than three requests come back — a slow earlier year
   // must never overwrite a later one (PortfolioPage's guard).
   const seqRef = useRef(0)
@@ -243,6 +275,8 @@ export default function TaxesPage() {
     // The user moved the page to a year themselves: the arrival notice has said its piece.
     setArrivalNoted(false)
     setYearError(null)
+    // The comparison's banner is about the year being left.
+    setComparisonError(null)
     // A create error is about the form above, and the form's own state moved on the moment
     // the user navigated — leaving the sentence there would answer a question nobody asked.
     setCreateError(null)
@@ -291,6 +325,26 @@ export default function TaxesPage() {
   // chip a create just pushed) reads as 'single', which is the column's own default.
   const filingStatus: FilingStatus =
     years.find((y) => y.year === selectedYear)?.filing_status ?? 'single'
+  // A refresh asks under the status as it stands when it is asked, not the one its handler was
+  // rendered with: a save's echo can land after a status flip.
+  const filingStatusRef = useLatest(filingStatus)
+  // The comparison on screen: only an answer asked under the year's CURRENT status, for the
+  // selected year, while that year's own payloads are up. A year switch or a status flip shows
+  // the ghost until the new answer lands, never the previous one.
+  const filing =
+    comparison !== null &&
+    comparison.status === filingStatus &&
+    comparison.data.year === selectedYear &&
+    detail !== null &&
+    detail.summary.year === selectedYear
+      ? comparison.data
+      : null
+  const filingError =
+    comparisonError !== null && comparisonError.year === selectedYear && comparisonError.status === filingStatus
+      ? comparisonError.message
+      : null
+  // The ghost while nothing is up and nothing failed; the dim over an answer being refreshed.
+  const filingBusy = filing === null ? filingError === null : comparisonRefreshing
   // Only while the editors are mounted: a failed load unmounts them, and their last
   // reported flag must not outlive them into a spurious confirm.
   const dirty = detail !== null && (inputsDirty || bracketsDirty)
@@ -395,6 +449,26 @@ export default function TaxesPage() {
     loadYears(arrivalYear)
   }, [arrivalYear])
 
+  // The year's comparison, asked under `status` and stamped with it. Setters and a ref only,
+  // like loadYears, so the load effect below can call it without listing it. A failure is the
+  // comparison's own banner: the year's payloads and editors are not touched.
+  const loadComparison = (year: number, status: FilingStatus) => {
+    const seq = ++comparisonSeqRef.current
+    fetchFilingComparison(year)
+      .then((data) => {
+        if (seq !== comparisonSeqRef.current) return
+        setComparison({ status, data })
+        setComparisonError(null)
+      })
+      .catch((err: unknown) => {
+        if (seq !== comparisonSeqRef.current) return
+        setComparisonError({ year, status, message: describeError(err, `the ${year} filing-status comparison`) })
+      })
+      .finally(() => {
+        if (seq === comparisonSeqRef.current) setComparisonRefreshing(false)
+      })
+  }
+
   // The chain lives inline rather than in a useCallback: this component owns eleven
   // setters, and manual memoization React Compiler cannot preserve drops the whole
   // component out of compilation (MonthlyUpdatePage's note).
@@ -410,6 +484,8 @@ export default function TaxesPage() {
     // the handlers, so every door into a year gets it — including the render adjust above,
     // where a ref write would be illegal — and so a filing-status flip drops one too.
     summarySeqRef.current += 1
+    // The comparison follows every door into a year, and a status flip (2026-12-07 spec §12).
+    loadComparison(year, filingStatus)
     const seq = ++seqRef.current
     Promise.all([
       fetchTaxInputs(year),
@@ -545,13 +621,14 @@ export default function TaxesPage() {
   }
 
   // The FIFTH reload door (chips, Retry, create, delete, status). Everything the engine
-  // reads moves with the status — bracket tables are stored per (jurisdiction, status), the
-  // per-person inputs split into two columns, and the summary is computed against the
-  // status-selected tables — so it goes through the SAME discard gate and the same
-  // loadYear(), whose fresh `{year}` object (together with the row this replaces) is what
-  // re-runs the load effect for the year already on screen. Reached only through the
-  // Change… dialog's confirm (2026-09-23 spec §W8), and change-logged: the Undo rides the
-  // standard toast.
+  // reads moves with the status — bracket tables and deductions & credits are stored per
+  // status, and the summary is computed against the status-selected ones (the inputs' columns
+  // follow the marriage at year-end, not the status, since the 2026-12-07 filing-status spec
+  // §9) — so it goes through the SAME discard gate and the same loadYear(), whose fresh
+  // `{year}` object (together with the row this replaces) is what re-runs the load effect for
+  // the year already on screen. Reached through the Change… dialog's confirm (2026-09-23 spec
+  // §W8) and the Filing status view's Change button (2026-12-07 spec §12.4), and change-logged:
+  // the Undo rides the standard toast.
   const changeFilingStatus = async (next: FilingStatus, anchor: HTMLElement) => {
     if (selectedYear === null || next === filingStatus || statusSaving) return false
     if (dirtyRef.current && !await confirmDiscard(anchor)) return false
@@ -597,6 +674,21 @@ export default function TaxesPage() {
       .finally(() => setStatusSaving(false))
   }
 
+  // The Filing status view's Change (2026-12-07 filing-status spec §12.4). Its button unmounts
+  // with the answer it read — the ghost stands in while the comparison is asked again under the
+  // new status — so a change that went through hands focus to the scope row's selected chip,
+  // where the status Undo lands it too, unless the user has already moved it somewhere else.
+  const changeFromComparison = async (next: FilingStatus, anchor: HTMLElement) => {
+    const changed = await changeFilingStatus(next, anchor)
+    if (changed) {
+      requestAnimationFrame(() => {
+        if (document.activeElement !== anchor && document.activeElement !== document.body) return
+        pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
+      })
+    }
+    return changed
+  }
+
   // Saving inputs or brackets moves the engine's answer, so the totals line is refetched.
   // Guarded twice: by SEQUENCE, so two saves in a row cannot let the slower one's totals
   // land last (or its failure raise a banner over the newer one's success), and by YEAR,
@@ -621,6 +713,20 @@ export default function TaxesPage() {
       })
   }
 
+  // A save moved the engine's answer for `year`: the comparison is asked again under the
+  // year's status as it stands NOW, and the panel dims over the answer it replaces.
+  const refreshComparison = (year: number) => {
+    setComparisonRefreshing(true)
+    loadComparison(year, filingStatusRef.current)
+  }
+
+  // The comparison banner's Retry: the year's payloads are fine, so only the comparison reloads.
+  const retryComparison = () => {
+    if (selectedYear === null) return
+    setComparisonError(null)
+    refreshComparison(selectedYear)
+  }
+
   // A save that outlived a year switch echoes for a year nobody is looking at: the updaters
   // below drop it, and so must its side effects — refetching that year's totals would spend
   // a request whose only possible outcomes are "ignored" and "a banner about a dead year".
@@ -633,6 +739,8 @@ export default function TaxesPage() {
     if (isStaleEcho(echo.year)) return
     setWithholdingRefresh((n) => n + 1)
     refreshSummary(echo.year)
+    // Every column prices the same stored inputs, so the comparison moves with them.
+    refreshComparison(echo.year)
     // The chips carry input/bracket counts, and this save just moved one of them.
     refreshYearCounts()
   }
@@ -757,6 +865,9 @@ export default function TaxesPage() {
     // Only the year's OWN status' tables are the ones the engine walks.
     if (echo.filing_status === filingStatus) setWithholdingRefresh((n) => n + 1)
     refreshSummary(echo.year)
+    // …but the comparison walks every status' tables and deductions & credits: a table save on
+    // any tab, a clone, a figures save and its Undo's re-read each move one of its columns.
+    refreshComparison(echo.year)
     refreshYearCounts()
   }
 
@@ -930,6 +1041,15 @@ export default function TaxesPage() {
     next.set('section', section)
     navigate({ pathname: location.pathname, search: `?${next.toString()}`, hash: `#${encodeURIComponent(id)}` }, { preventScrollReset: true })
   }
+  // The Filing status view's doors, and the Summary's missing-deduction door (2026-12-07 spec
+  // §12.1, §13): Tax tables on one status' tab. A push like a tab's, keeping the page's params —
+  // the year among them — and dropping any input anchor.
+  const openTables = (status: FilingStatus) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('section', 'tables')
+    next.set('status', status)
+    navigate({ pathname: location.pathname, search: `?${next.toString()}` }, { preventScrollReset: true })
+  }
   useEffect(() => {
     if (views.section !== 'inputs' || !location.hash.startsWith('#tax-input-')) return
     let id: string
@@ -1021,12 +1141,13 @@ export default function TaxesPage() {
         // Standing, never dismissible: MFS brackets without Form-8958 community-income splitting
         // are wrong in California, and the sentence has to sit wherever the number does (audit
         // §3.2, design decision log "MFS"). The frame's subheader is where a page-wide caveat
-        // goes — under the title, above the sticky row that names the status it is about.
+        // goes — under the title, above the sticky row that names the status it is about. Since
+        // 2026-12-07 (filing-status spec §13) it names whose separate return the Summary shows,
+        // and that the Filing status view compares both.
         subheader={
           selectedYear !== null && filingStatus === 'married_separate' ? (
             <p className="filing-status-caveat" role="note">
-              California is a community-property state; true MFS requires 50/50
-              community-income splitting (Form 8958), which this calculator does not model.
+              {mfsCaveat(detail?.inputs.people[0]?.name ?? null)}
             </p>
           ) : undefined
         }
@@ -1109,6 +1230,20 @@ export default function TaxesPage() {
                 )}
                 <MarginalPanel summary={d.summary} brackets={d.brackets} />
                 <CompositionPanel refreshKey={trendRefresh} />
+              </LocalSectionPanel>
+              <LocalSectionPanel state={views} section="filing">
+                {/* The year priced under each status it can use (2026-12-07 filing-status spec
+                    §12). The feed is the page's: the Summary's note reads the same answer. */}
+                <FilingStatusPanel
+                  comparison={filing}
+                  busy={filingBusy}
+                  error={filingError}
+                  onRetry={retryComparison}
+                  onChangeStatus={changeFromComparison}
+                  changing={statusSaving}
+                  locked={statusSaving || busy}
+                  onOpenTables={openTables}
+                />
               </LocalSectionPanel>
               <LocalSectionPanel state={views} section="whatif">
                 {/* The What-if tab IS the sandbox (2026-09-13 polish spec §8): open on arrival. */}
