@@ -19,8 +19,10 @@ from app.services.tax_service import (
     DEDUCTION_STANDARD,
     TaxBreakdown,
     compute_breakdown,
+    materialize_household,
+    salt_cap,
 )
-from app.tax_keys import MARRIED_SEPARATE
+from app.tax_keys import MARRIED_JOINT, MARRIED_SEPARATE, SINGLE
 from tests.test_tax_service import YEAR_BRACKETS, YEAR_INPUTS, YEARS
 
 D = Decimal
@@ -130,3 +132,75 @@ def test_the_new_fields_are_defaulted():
     defaults = {field.name: field.default for field in fields(TaxBreakdown)}
     assert defaults["deduction_method"] == DEDUCTION_STANDARD
     assert defaults["deduction_amount"] == 0
+
+
+# --------------------------------------------------------------------------------------
+# The SALT cap's yearly steps (spec §7.3)
+# --------------------------------------------------------------------------------------
+
+# Past every threshold's phase-down: nothing is left but the floor.
+FAR_ABOVE = D("10000000")
+
+
+@pytest.mark.parametrize(
+    ("year", "cap", "threshold"),
+    [
+        (2023, "10000", None),
+        (2024, "10000", None),
+        (2025, "40000", "500000"),
+        (2026, "40400", "505000"),
+        # 101% of the year before, compounded from 2026's pair and NOT rounded.
+        (2027, "40804.00", "510050.00"),
+        (2028, "41212.0400", "515150.5000"),
+        (2029, "41624.160400", "520302.005000"),
+        (2030, "10000", None),
+        (2031, "10000", None),
+    ],
+)
+def test_salt_cap_steps_by_year(year, cap, threshold):
+    assert salt_cap(year, SINGLE, D("0")) == D(cap)
+    # A joint return shares the single figures — it is not 2x single.
+    assert salt_cap(year, MARRIED_JOINT, D("0")) == D(cap)
+    if threshold is None:
+        # No phase-down at any MAGI: the cap already sits at the floor.
+        assert salt_cap(year, SINGLE, FAR_ABOVE) == D(cap)
+        return
+    # Strictly ">": MAGI AT the threshold keeps the whole cap; 1000 past it sheds 300.
+    assert salt_cap(year, SINGLE, D(threshold)) == D(cap)
+    assert salt_cap(year, SINGLE, D(threshold) + 1000) == D(cap) - 300
+    assert salt_cap(year, SINGLE, FAR_ABOVE) == D("10000")
+
+
+@pytest.mark.parametrize(
+    ("year", "cap", "threshold"),
+    [
+        (2024, "5000", None),
+        (2025, "20000", "250000"),
+        (2026, "20200", "252500"),
+        (2027, "20402", "255025"),
+        (2028, "20606.02", "257575.25"),
+        (2029, "20812.0802", "260151.0025"),
+        (2030, "5000", None),
+    ],
+)
+def test_mfs_halves_the_cap_the_threshold_and_the_floor(year, cap, threshold):
+    assert salt_cap(year, MARRIED_SEPARATE, D("0")) == D(cap)
+    if threshold is None:
+        assert salt_cap(year, MARRIED_SEPARATE, FAR_ABOVE) == D(cap)
+        return
+    assert salt_cap(year, MARRIED_SEPARATE, D(threshold)) == D(cap)
+    assert salt_cap(year, MARRIED_SEPARATE, D(threshold) + 1000) == D(cap) - 300
+    assert salt_cap(year, MARRIED_SEPARATE, FAR_ABOVE) == D("5000")
+
+
+def test_the_steps_reach_the_itemized_total_and_the_engine():
+    """Through `materialize_household` (at column scale, 4dp) and into the federal line."""
+    salt = {"itemized_salt": D("50000")}
+    assert materialize_household(2026, salt)["itemized_deduction"] == D("40400")
+    assert materialize_household(2029, salt)["itemized_deduction"] == D("41624.1604")
+    assert materialize_household(2030, salt)["itemized_deduction"] == D("10000")
+    assert materialize_household(2026, salt, MARRIED_SEPARATE)["itemized_deduction"] == D("20200")
+    capped = compute_breakdown(
+        YEAR, WAGES | {"itemized_salt": D("45000")}, FLAT, deduction=DEDUCTION_ITEMIZED
+    )
+    assert capped.deduction_amount == D("40400")

@@ -123,13 +123,26 @@ SUGGESTION_QUANTUM = Decimal("0.0001")
 # (2026-09-23 spec §W2): the withholding side always projects the full year, so a
 # year-to-date count here would put the two halves of "Will I owe?" on different bases.
 PAYCHECKS_PER_YEAR = Decimal("24")
+# The SALT cap's steps under the 2025 reconciliation act's amendment of IRC §164(b)(7)
+# (2026-12-07 filing-status spec §7.3). Statutory constants in code, bracket values as
+# data — the same split the SALT cap has always used:
+#   - through 2024: 10000, with nothing to phase down (the cap already IS the floor);
+#   - 2025: 40000, phased down above 500000 of MAGI;
+#   - 2026: 40400 and 505000;
+#   - 2027-2029: each 101% of the year before, UNROUNDED, until the IRS publishes the
+#     year's pair — the published figures then replace the computed ones here;
+#   - 2030 on: 10000 again, with no phase-down.
 SALT_CAP_FIRST_RAISED_YEAR = 2025
+SALT_CAP_LAST_RAISED_YEAR = 2029
 SALT_CAP_BEFORE = Decimal("10000")
 SALT_CAP_FROM = Decimal("40000")
-# OBBBA's phase-down of the RAISED cap: above 500000 of MAGI the cap sheds 30 cents per
-# dollar, never falling below the 10000 base. Statutory constants in code, bracket values
-# as data — the same split the SALT cap itself has always used.
 SALT_PHASEDOWN_MAGI = Decimal("500000")
+SALT_INDEXED_BASE_YEAR = 2026
+SALT_CAP_2026 = Decimal("40400")
+SALT_PHASEDOWN_MAGI_2026 = Decimal("505000")
+SALT_INDEX_FACTOR = Decimal("1.01")
+# Above the threshold a raised cap sheds 30 cents per dollar of MAGI, never falling below
+# the 10000 base.
 SALT_PHASEDOWN_RATE = Decimal("0.30")
 SALT_PHASEDOWN_FLOOR = Decimal("10000")
 # The deductible capital LOSS per return (halved filing separately). TWO consumers, one
@@ -912,22 +925,43 @@ def compute_breakdown(
     )
 
 
-def salt_cap(year: int, filing_status: str, magi: Decimal) -> Decimal:
-    """The SALT deduction cap the itemized suggestion applies (spec §5.3).
+def _salt_figures(year: int) -> tuple[Decimal, Decimal | None]:
+    """The year's SALT cap and phase-down threshold for a single or joint return; the
+    threshold is None in a year with no phase-down (2026-12-07 filing-status spec §7.3).
 
-    The sheet hardcodes the cap per column (10000 through 2024, 40000 after) and this
-    keeps doing that; what it adds is the two statutory dimensions the sheet never had —
-    MFS halving, and the >500k-MAGI phase-down of the raised cap. Pre-2025 there is no
-    phase-down to apply: the cap already sits at the floor.
+    2027-2029 compound 101% a year from 2026's pair and stay unrounded: the statute indexes
+    them and the IRS rounds when it publishes, so a published figure replaces the computed
+    one here rather than this guessing its rounding.
     """
-    cap = SALT_CAP_FROM if year >= SALT_CAP_FIRST_RAISED_YEAR else SALT_CAP_BEFORE
-    threshold = SALT_PHASEDOWN_MAGI
+    if year < SALT_CAP_FIRST_RAISED_YEAR or year > SALT_CAP_LAST_RAISED_YEAR:
+        return SALT_CAP_BEFORE, None
+    if year < SALT_INDEXED_BASE_YEAR:
+        return SALT_CAP_FROM, SALT_PHASEDOWN_MAGI
+    cap, threshold = SALT_CAP_2026, SALT_PHASEDOWN_MAGI_2026
+    for _indexed_year in range(SALT_INDEXED_BASE_YEAR, year):
+        cap *= SALT_INDEX_FACTOR
+        threshold *= SALT_INDEX_FACTOR
+    return cap, threshold
+
+
+def salt_cap(year: int, filing_status: str, magi: Decimal) -> Decimal:
+    """The SALT deduction cap the itemized total applies (spec §5.3; the yearly steps are
+    the 2026-12-07 filing-status spec §7.3).
+
+    The sheet hardcoded the cap per column (10000 through 2024, 40000 after); this follows
+    the statute's steps instead (`_salt_figures`), and adds the two dimensions the sheet
+    never had — MFS halving of the cap, the threshold AND the floor, and the phase-down of
+    a raised cap above its threshold. A year with no phase-down has nothing to phase: its
+    cap already sits at the floor.
+    """
+    cap, threshold = _salt_figures(year)
     floor = SALT_PHASEDOWN_FLOOR
     if filing_status == MARRIED_SEPARATE:
         cap /= MFS_HALF
-        threshold /= MFS_HALF
         floor /= MFS_HALF
-    if year >= SALT_CAP_FIRST_RAISED_YEAR and magi > threshold:
+        if threshold is not None:
+            threshold /= MFS_HALF
+    if threshold is not None and magi > threshold:
         phased = cap - SALT_PHASEDOWN_RATE * (magi - threshold)
         cap = phased if phased > floor else floor
     return cap
@@ -1027,8 +1061,8 @@ def materialize_household(
         return ZERO
 
     def itemized_deduction() -> Decimal:
-        # The SALT cap is hardcoded per column in the sheet (10000 through 2024, 40000
-        # after); `salt_cap` adds the MFS halving and the >500k-MAGI phase-down. MAGI is
+        # The SALT cap follows the statute's steps (`salt_cap`, 2026-12-07 filing-status
+        # spec §7.3), halved filing separately and phased down above its threshold. MAGI is
         # `_magi` — fed AGI plus the engine's own netted cg_amount (2026-08-31 spec C1; the
         # sheet's formula never had the phase-down at all, so there is no sheet reading to
         # preserve). itemized_sec199a_div is NOT a term since 2026-09-09 (spec 4h): the QBI
