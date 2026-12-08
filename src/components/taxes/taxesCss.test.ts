@@ -38,3 +38,21 @@ describe('the Filing status tables (taxes.css)', () => {
     expect(CSS).toContain('.filing-table .filing-total-row :is(th, td) { font-weight: 600; }')
   })
 })
+
+// The recommended filing status in green (2026-12-08 spec §1): the tile, both pills and the column.
+describe('the recommended filing status (taxes.css)', () => {
+  it('borders and washes the recommended tile in the house green, and fills its pill', () => {
+    expect(CSS).toContain(
+      '.filing-recommended > .stat-tile { border-color: var(--positive); background: color-mix(in srgb, var(--positive) 7%, var(--surface)); }',
+    )
+    expect(CSS).toContain(
+      '.filing-recommended .stat-badge { max-width: none; background: var(--positive); color: var(--on-accent); font-weight: 600; }',
+    )
+  })
+
+  it('fills the header’s badge the same way, and washes the column with its Total in green', () => {
+    expect(CSS).toMatch(/\.badge\.badge-recommended \{[^}]*border-color: var\(--positive\); background: var\(--positive\); color: var\(--on-accent\);/)
+    expect(CSS).toContain('.filing-table .is-recommended { background: color-mix(in srgb, var(--positive) 7%, transparent); }')
+    expect(CSS).toContain('.filing-table .filing-total-row td.is-recommended { color: var(--positive); }')
+  })
+})

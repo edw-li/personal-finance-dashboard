@@ -995,6 +995,59 @@
   color: var(--muted);
 }
 
+/* The recommended option in green (2026-12-08 tax-tables redesign spec §1), the house's --positive: the
+   tile its slot holds, the pill in that tile and in the column's header, and the column's wash. The wash
+   stays at 7% so green text on it keeps 4.5:1 in the light theme (4.65; 6.25 in dark), and the pill's
+   ink is --on-accent, which inverts with the theme exactly as the green does (7.7:1 dark, 5.1:1 light). */
+.filing-recommended > .stat-tile {
+  border-color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 7%, var(--surface));
+}
+
+/* The tile's pill: StatTile's .stat-badge, filled. It never narrows to the 4.5rem a long status word
+   wraps to in a narrow header (panels.css), because the mark and its word must stay on one line. */
+.filing-recommended .stat-badge {
+  max-width: none;
+  background: var(--positive);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.filing-recommended-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+/* The header's pill: panels.css' .badge, filled the same way. An inline-flex box sits on its mark's
+   bottom edge, so it is centred on the words beside it rather than raising the header's line. */
+.badge.badge-recommended {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  vertical-align: middle;
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--on-accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.filing-table .is-recommended {
+  background: color-mix(in srgb, var(--positive) 7%, transparent);
+}
+
+/* The column's cap: a green bar along the top of its first header cell — the status' own heading in
+   both tables (the per-return table's second row names returns, and goes without). */
+.filing-table thead tr:first-child th.is-recommended {
+  box-shadow: inset 0 3px 0 var(--positive);
+}
+
+.filing-table .filing-total-row td.is-recommended {
+  color: var(--positive);
+}
+
 /* A door for a column no headline line names (the reference, an unmarried year's Single). */
 .filing-door {
   margin: 0 0 0.5rem;
