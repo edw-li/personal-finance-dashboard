@@ -38,7 +38,8 @@ export interface FilingStatusPanelProps {
   /** The comparison's own failure, already worded; the year's editors are unaffected. */
   error: string | null
   onRetry: () => void
-  /** The page's changeFilingStatus: the change-logged PATCH whose toast offers Undo (§12.4). */
+  /** The page's changeFromComparison: changeFilingStatus's change-logged PATCH, whose toast offers
+   *  Undo (§12.4), then focus on the scope row's year chip, since this button goes with its answer. */
   onChangeStatus: (next: FilingStatus, anchor: HTMLElement) => Promise<boolean>
   /** The page's status PATCH is in flight, whoever started it. */
   changing: boolean

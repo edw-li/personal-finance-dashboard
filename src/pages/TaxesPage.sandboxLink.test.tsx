@@ -220,7 +220,9 @@ beforeEach(() => {
   vi.mocked(fetchTaxSummary).mockImplementation(async (year: number) => summaryFor(year))
   vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [] })
   vi.mocked(fetchWithholding).mockRejectedValue(new Error('not asked for a past year'))
-  // The Filing status view is never opened here; a refusal keeps its feed off the network.
+  // The page asks for the year's filing-status comparison on every year load, whichever view is
+  // open, so it needs an answer. This file never opens the Filing status view: a refusal (the
+  // comparison's own banner, on a view nobody looks at) is all it needs.
   vi.mocked(fetchFilingComparison).mockRejectedValue(new Error('not under test here'))
   vi.mocked(fetchHoldings).mockResolvedValue(holdings())
   vi.mocked(fetchLots).mockResolvedValue({ espp_ticker: null, current_price: null, quoted_at: null, lots: [] })

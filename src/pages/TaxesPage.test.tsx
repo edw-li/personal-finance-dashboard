@@ -488,7 +488,8 @@ beforeEach(() => {
   vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [] })
   vi.mocked(fetchWithholding).mockImplementation(async (year: number) => withholdingFor(year))
   // The Filing status view's feed (2026-12-07 filing-status spec §12): a Single year with no
-  // marriage date, which recommends nothing — so no test meets a Summary note it did not ask for.
+  // marriage date, which recommends Single — the year's own status — so no test meets a Summary
+  // note it did not ask for.
   vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => noDateSingle(year))
   vi.mocked(cloneBrackets).mockImplementation(async (year: number) => cloneFor(year))
   vi.mocked(putTaxInputs).mockImplementation(async (year: number) => inputsFor(year))
@@ -2883,9 +2884,11 @@ describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §
     fireEvent.click(saveInputs())
     await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
-    expect(await filingHeading(2024)).toBeTruthy()
+    const heading = await filingHeading(2024)
     expect(screen.queryByText('Loading the filing-status comparison…')).toBeNull()
+    expect(heading.closest('.loading-dim')?.classList.contains('is-loading')).toBe(true)
     await act(async () => refetch.resolve(noDateSingle(2024)))
+    expect((await filingHeading(2024)).closest('.loading-dim')?.classList.contains('is-loading')).toBe(false)
   })
 
   describe('only the newest comparison request lands', () => {

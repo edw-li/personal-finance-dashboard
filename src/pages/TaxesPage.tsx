@@ -263,7 +263,8 @@ export default function TaxesPage() {
     status: FilingStatus
     message: string
   } | null>(null)
-  // A refetch after a save is in flight: the panel dims over the answer it replaces.
+  // A refetch is in flight — after a save, or from the comparison banner's Retry: the panel (and the
+  // Summary's note) dims over the answer it replaces.
   const [comparisonRefreshing, setComparisonRefreshing] = useState(false)
   // Only the newest comparison request may land — two saves in a row are two requests.
   const comparisonSeqRef = useRef(0)
@@ -671,6 +672,16 @@ export default function TaxesPage() {
     loadYear(year)
   }
 
+  // Where focus goes after an action whose own control has gone — a toast's Undo, the Change button
+  // the comparison unmounts: the scope row's selected chip, a frame later, unless the user has
+  // already moved focus somewhere of their own (it is still on the anchor, or fell to the body).
+  const landOnYearChip = (anchor: HTMLElement) => {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== anchor && document.activeElement !== document.body) return
+      pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
+    })
+  }
+
   // The status change's Undo (2026-09-23 spec §W8): the activity log restores the row, and
   // the list reload carries the restored status into `filingStatus` — which is a key of the
   // load effect, so the year reloads under it without touching the URL from a stale closure.
@@ -697,10 +708,7 @@ export default function TaxesPage() {
       })
       .finally(() => {
         setStatusSaving(false)
-        requestAnimationFrame(() => {
-          if (document.activeElement !== anchor && document.activeElement !== document.body) return
-          pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
-        })
+        landOnYearChip(anchor)
       })
   }
 
@@ -764,12 +772,7 @@ export default function TaxesPage() {
   // where the status Undo lands it too, unless the user has already moved it somewhere else.
   const changeFromComparison = async (next: FilingStatus, anchor: HTMLElement) => {
     const changed = await changeFilingStatus(next, anchor)
-    if (changed) {
-      requestAnimationFrame(() => {
-        if (document.activeElement !== anchor && document.activeElement !== document.body) return
-        pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
-      })
-    }
+    if (changed) landOnYearChip(anchor)
     return changed
   }
 
@@ -866,10 +869,7 @@ export default function TaxesPage() {
       // Both success and refusal consume this toast action. Its anchor must give focus
       // to a surviving control before the toast leaves; a declined confirmation returns
       // above and keeps the action available for another attempt.
-      requestAnimationFrame(() => {
-        if (document.activeElement !== anchor && document.activeElement !== document.body) return
-        pageRef.current?.querySelector<HTMLElement>('.tax-scope-bar button[aria-pressed="true"]')?.focus({ preventScroll: true })
-      })
+      landOnYearChip(anchor)
     }
   }
 
@@ -1024,12 +1024,12 @@ export default function TaxesPage() {
       .finally(() => setCreating(false))
   }
 
-  // The FOURTH reload door (chips, Retry, create, delete). The question — "delete the year and
-  // all of its inputs and brackets?" — is asked INSIDE the year menu's popover (TaxYearMenu's
-  // arm-and-confirm, 2026-09-13 polish spec §11), so by the time this runs it has been answered.
-  // No confirmDiscard() either: deleting the year throws away the SAVED inputs and brackets as
-  // well as the typed ones, so "discard unsaved changes?" is a weaker question with nothing left
-  // to add. One question, never two.
+  // The FOURTH reload door (chips, Retry, create, delete). The question — "Delete tax year 2024?
+  // All of its inputs, brackets and deductions & credits will be deleted." — is asked INSIDE the
+  // year menu's popover (TaxYearMenu's arm-and-confirm, 2026-09-13 polish spec §11), so by the time
+  // this runs it has been answered. No confirmDiscard() either: deleting the year throws away the
+  // SAVED inputs, brackets and deductions & credits as well as the typed ones, so "discard unsaved
+  // changes?" is a weaker question with nothing left to add. One question, never two.
   const deleteYear = () => {
     if (selectedYear === null) return
     const year = selectedYear

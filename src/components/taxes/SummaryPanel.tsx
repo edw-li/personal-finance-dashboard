@@ -141,7 +141,7 @@ export default function SummaryPanel({
       <section className="card">
         <h2 className="eyebrow">
           Totals — {summary.year}
-          <InfoHint text="The engine&apos;s answer for this year, computed from the stored inputs (the Inputs view) and bracket tables (the Tax tables view)." />
+          <InfoHint text="The engine&apos;s answer for this year, computed from the stored inputs (the Inputs view) and tax tables." />
         </h2>
         <div className="kpi-row">
           {/* Every figure is the engine's, rendered as it arrived (global rule 9). */}
