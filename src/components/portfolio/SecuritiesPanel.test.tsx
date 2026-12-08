@@ -165,7 +165,7 @@ describe('SecuritiesPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // Back to create mode: a stale editingId would PATCH the deleted id on the next save.
-    expect(screen.getByRole('button', { name: /add security/i })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /add security/i })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /save changes/i })).toBeNull()
   })
 
