@@ -8,9 +8,11 @@ import {
   jurisdictionLabel,
   patchTaxYear,
   previewTaxInputs,
+  putStatusFigures,
   putTaxBrackets,
   putTaxInputs,
 } from './taxes'
+import type { TaxBracketsOut } from '../types/api'
 
 // ApiError and the token helpers stay real; only the transport is stubbed (importer.test.ts's
 // pattern). These pins are the ONE place the filing-status wire contract is written down —
@@ -20,8 +22,11 @@ vi.mock('./client', async (importOriginal) => ({
   api: vi.fn(),
   // The status PATCH reads its change batch off the response headers (2026-09-23 spec §W8).
   apiWithHeaders: vi.fn(),
+  // The figures PUT goes through the logged reader (2026-12-07 spec §10.2); that reader's own
+  // header read is pinned through the real transport in loggedClients.test.ts.
+  apiLogged: vi.fn(),
 }))
-import { api, apiWithHeaders } from './client'
+import { api, apiLogged, apiWithHeaders } from './client'
 
 beforeEach(() => vi.clearAllMocks())
 
@@ -144,5 +149,34 @@ describe('taxes client', () => {
       '{"values":{"qualified_dividends":"100"},' +
         '"rows":[{"key":"annual_salary","person_id":4,"value":"90000"}]}',
     )
+  })
+
+  it('PUTs one status’ deductions & credits through the logged reader, batch and all', async () => {
+    // A sub-resource of the YEAR, not of the brackets: the figures are per (year, status) and live
+    // in their own table (2026-12-07 spec §6.1, §10.2). Only the keys named travel, and a null
+    // deletes one. The answer is that status' whole BracketsOut, so the editor needs no re-read.
+    const echo: TaxBracketsOut = {
+      year: 2026,
+      filing_status: 'married_separate',
+      statuses_with_rows: ['single'],
+      jurisdictions: {},
+      people: [],
+      per_person: [],
+      figures: [],
+      married_at_year_end: true,
+    }
+    vi.mocked(apiLogged).mockResolvedValueOnce({ data: echo, batchId: 'batch-9' })
+    const out = await putStatusFigures(2026, {
+      filing_status: 'married_separate',
+      figures: { standard_deduction: '14600', state_exemption_credits: null },
+    })
+    const [path, options] = vi.mocked(apiLogged).mock.calls[0]
+    expect(path).toBe('/taxes/years/2026/figures')
+    expect(options?.method).toBe('PUT')
+    expect(options?.body).toBe(
+      '{"filing_status":"married_separate",' +
+        '"figures":{"standard_deduction":"14600","state_exemption_credits":null}}',
+    )
+    expect(out).toEqual({ data: echo, batchId: 'batch-9' })
   })
 })

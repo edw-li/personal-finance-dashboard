@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
-import type { FilingStatus, TaxBracketsOut } from '../../types/api'
+import type { FilingStatus, StatusFigure, TaxBracketsOut } from '../../types/api'
 import BracketsEditor from './BracketsEditor'
 
 // JURISDICTIONS, the labels and the status vocabulary stay real (they drive render order and
@@ -58,7 +58,20 @@ function bracketsFixture(): TaxBracketsOut {
     per_person: [
       { person_id: 1, name: 'Alex', jurisdictions: { social_security: [], disability: [] } },
     ],
+    // The tab's deductions & credits (2026-12-07 spec §10.2) and the year's marriage fact (§10.1).
+    figures: figuresFixture(),
+    married_at_year_end: false,
   }
+}
+
+// The three deductions & credits every status' payload carries, in STATUS_FIGURE_KEYS order —
+// statutory-style round figures: one stored, one empty with last year's to offer, one with nothing.
+function figuresFixture(): StatusFigure[] {
+  return [
+    { key: 'standard_deduction', label: 'Standard deduction', value: '14600.0000', last_year: '14000.0000' },
+    { key: 'state_standard_deduction', label: 'State standard deduction', value: null, last_year: '5500.0000' },
+    { key: 'state_exemption_credits', label: 'State exemption credits', value: null, last_year: null },
+  ]
 }
 
 // The same year seen through another status' tab: the status is on the payload, and

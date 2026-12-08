@@ -102,6 +102,8 @@ const bracketsFor = (year: number): TaxBracketsOut => ({
   },
   people: [],
   per_person: [],
+  figures: [],
+  married_at_year_end: false,
 })
 
 function summaryFor(year: number): TaxSummaryOut {

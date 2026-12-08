@@ -26,8 +26,8 @@ import { deleteAccount, updateAccount, updateAccountLogged } from './netWorth'
 import { createProfile, createProfileLogged, deleteProfile, updateProfile, updateProfileLogged } from './paycheck'
 import { deleteDividend, deleteSecurity, deleteTransaction } from './portfolio'
 import { deleteCategory, deleteCategoryBudget, updateCategory, updateCategoryLogged } from './spending'
-import { putTaxInputs, putTaxInputsLogged } from './taxes'
-import type { CreditCardIn, PaycheckProfileCreate, ReviewIn, VestDateExceptionCreate } from '../types/api'
+import { putStatusFigures, putTaxInputs, putTaxInputsLogged } from './taxes'
+import type { CreditCardIn, PaycheckProfileCreate, ReviewIn, StatusFiguresUpdate, VestDateExceptionCreate } from '../types/api'
 
 // The logged clients (2026-09-25 polish spec §6.2, contract C2) through the REAL transport: only fetch
 // is stubbed (client.test.ts's posture), so each case pins the request its client builds AND the
@@ -256,11 +256,18 @@ const EXCEPTION: VestDateExceptionCreate = {
   actual_date: '2031-06-17',
   note: null,
 }
+// A status' deductions & credits (2026-12-07 filing-status spec §10.2): logged from birth too, and
+// a null rides the wire — it is how one figure is deleted.
+const FIGURES: StatusFiguresUpdate = {
+  filing_status: 'married_separate',
+  figures: { standard_deduction: '14600', state_exemption_credits: null },
+}
 
 /** [name, the logged write, verb, path, body] */
 const LOGGED_WRITES: [string, () => Promise<{ data: unknown; batchId: string | null }>, string, string, unknown][] = [
   ['createReview', () => createReview(REVIEW), 'POST', '/comp/reviews', REVIEW],
   ['createVestException', () => createVestException(EXCEPTION), 'POST', '/comp/vest-date-exceptions', EXCEPTION],
+  ['putStatusFigures', () => putStatusFigures(2030, FIGURES), 'PUT', '/taxes/years/2030/figures', FIGURES],
 ]
 
 describe.each(LOGGED_WRITES)('%s', (_name, run, method, path, body) => {
