@@ -251,8 +251,13 @@ export default function TaxesPage() {
   // The year's filing-status comparison (2026-12-07 filing-status spec §12): the Filing status
   // view's feed, and the Summary note's. Stamped with the status it was ASKED under, so an answer
   // that outlived a status flip is never shown as the new status' (see `filing` below). Seeded like
-  // the detail, from the snapshot of the year and status the page opens on.
-  const [comparison, setComparison] = useState<{ status: FilingStatus; data: FilingComparison } | null>(() => {
+  // the detail, from the snapshot of the year and status the page opens on. Marked `stale` when a
+  // load meant to replace it fails, until a fresh answer lands: a save may have moved its amount.
+  const [comparison, setComparison] = useState<{
+    status: FilingStatus
+    data: FilingComparison
+    stale?: boolean
+  } | null>(() => {
     if (!cachedPick) return null
     const data = getSnapshot<FilingComparison>(comparisonKey(cachedPick.year, cachedPick.filing_status))
     return data === undefined ? null : { status: cachedPick.filing_status, data }
@@ -263,8 +268,8 @@ export default function TaxesPage() {
     status: FilingStatus
     message: string
   } | null>(null)
-  // A refetch is in flight — after a save, or from the comparison banner's Retry: the panel (and the
-  // Summary's note) dims over the answer it replaces.
+  // A refetch is in flight — after a save, or from the comparison banner's Retry: the panel dims
+  // over the answer it replaces, and so does the Summary's note, unless that answer is `stale`.
   const [comparisonRefreshing, setComparisonRefreshing] = useState(false)
   // Only the newest comparison request may land — two saves in a row are two requests.
   const comparisonSeqRef = useRef(0)
@@ -383,6 +388,9 @@ export default function TaxesPage() {
     detail.summary.year === selectedYear
       ? comparison.data
       : null
+  // The answer on screen failed its last refresh. The Summary's note stays away until a fresh one
+  // lands — through a Retry's flight too, which clears the banner but not the doubt.
+  const filingStale = filing !== null && comparison?.stale === true
   const filingError =
     comparisonError !== null && comparisonError.year === selectedYear && comparisonError.status === filingStatus
       ? comparisonError.message
@@ -549,9 +557,13 @@ export default function TaxesPage() {
       .then((data) => {
         if (seq !== comparisonSeqRef.current) return
         setSnapshot(comparisonKey(year, status), data)
-        // Identical to the answer on screen (a revalidated snapshot): nothing re-renders.
+        // Identical to the answer on screen (a revalidated snapshot): nothing re-renders — unless
+        // it was marked stale, which only a fresh answer clears.
         setComparison((current) =>
-          current !== null && current.status === status && JSON.stringify(current.data) === JSON.stringify(data)
+          current !== null &&
+          current.status === status &&
+          current.stale !== true &&
+          JSON.stringify(current.data) === JSON.stringify(data)
             ? current
             : { status, data },
         )
@@ -559,6 +571,12 @@ export default function TaxesPage() {
       })
       .catch((err: unknown) => {
         if (seq !== comparisonSeqRef.current) return
+        // The answer this load was meant to replace stays up, marked: its amount is unconfirmed.
+        setComparison((current) =>
+          current !== null && current.status === status && current.data.year === year && current.stale !== true
+            ? { ...current, stale: true }
+            : current,
+        )
         setComparisonError({ year, status, message: describeError(err, `the ${year} filing-status comparison`) })
       })
       .finally(() => {
@@ -1321,9 +1339,10 @@ export default function TaxesPage() {
                   summary={d.summary}
                   filingStatus={filingStatus}
                   goTo={goTo}
-                  // Never a stale amount: nothing while the comparison's last load failed (the
-                  // answer still up may be the one a save just moved), dimmed while it is asked again.
-                  cheaper={filing === null || filingError !== null ? null : cheaperStatus(filing)}
+                  // Never a stale amount: nothing while the answer up failed its last refresh (it
+                  // may be the one a save just moved) — a Retry's flight included — or while the
+                  // comparison's banner is up; dimmed while a refetch is out over a sound answer.
+                  cheaper={filing === null || filingError !== null || filingStale ? null : cheaperStatus(filing)}
                   cheaperBusy={comparisonRefreshing}
                   openTables={openTables}
                 />

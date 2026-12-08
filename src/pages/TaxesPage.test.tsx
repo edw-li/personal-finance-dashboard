@@ -3449,16 +3449,19 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     expect(screen.queryByText(/would cost/)).toBeNull()
   })
 
-  it('never shows the note’s amount stale: dimmed while a save’s refetch is out, gone when it fails', async () => {
+  it('never shows the note’s amount stale: dimmed while a save’s refetch is out, gone when it fails until a fresh answer lands', async () => {
     marriedYear()
     const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const firstRetry = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    const secondRetry = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
     // The Retry's answer: filing separately now saves more.
     const retried = separateWins(2024)
     retried.scenarios = retried.scenarios.map((s) => (s.is_current ? { ...s, difference: '2000.00' } : s))
     vi.mocked(fetchFilingComparison)
       .mockImplementationOnce(async (year: number) => separateWins(year))
       .mockImplementationOnce(() => refetch.promise)
-      .mockImplementationOnce(async () => retried)
+      .mockImplementationOnce(() => firstRetry.promise)
+      .mockImplementationOnce(() => secondRetry.promise)
     renderPage('/taxes?section=tables')
     await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
     await tabsIdle()
@@ -3479,12 +3482,25 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
     expect(note()).toBeNull()
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
-    fireEvent.click(
-      within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }),
-    )
-    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
-    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    // The banner's Retry clears the banner, not the doubt: while it is out the answer still up is
+    // the one that failed to refresh, so the note stays gone — and stays gone when it fails again.
+    const retry = async (calls: number) => {
+      fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+      fireEvent.click(
+        within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }),
+      )
+      await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(calls))
+      fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    }
+    await retry(3)
+    expect(note()).toBeNull()
+    await act(async () => firstRetry.reject(new ApiError('comparison unavailable', 503)))
+    expect(note()).toBeNull()
+    await retry(4)
+    expect(note()).toBeNull()
+
+    // A fresh answer lands: its amount, undimmed.
+    await act(async () => secondRetry.resolve(retried))
     await waitFor(() =>
       expect(note()?.textContent).toContain(
         'Married filing separately would cost $2,000.00 less than Married filing jointly for 2024.',
@@ -3492,6 +3508,38 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     )
     expect(note()?.classList.contains('is-loading')).toBe(false)
     expect(note()?.getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('brings the note back when a fresh answer confirms the very amount that failed to refresh', async () => {
+    marriedYear()
+    const refetch = deferred<Awaited<ReturnType<typeof fetchFilingComparison>>>()
+    vi.mocked(fetchFilingComparison)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+      .mockImplementationOnce(() => refetch.promise)
+      .mockImplementationOnce(async (year: number) => separateWins(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Federal bracket 1 rate (%)'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Federal brackets' }))
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(2))
+    await act(async () => refetch.reject(new ApiError('comparison unavailable', 503)))
+
+    // The Retry's answer is the one already up, to the byte: still a fresh answer, so the mark goes.
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(
+      within(await screen.findByRole('alert')).getByRole('button', { name: 'Retry the filing-status comparison' }),
+    )
+    await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const note = () => document.querySelector('.tax-filing-note')
+    await waitFor(() =>
+      expect(note()?.textContent).toContain(
+        'Married filing separately would cost $1,250.00 less than Married filing jointly for 2024.',
+      ),
+    )
+    expect(note()?.classList.contains('is-loading')).toBe(false)
   })
 
   it('opens the year’s own status tab from the missing-deduction alert, whichever tab was open', async () => {
