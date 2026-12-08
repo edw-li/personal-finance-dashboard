@@ -99,14 +99,14 @@ class TaxInputItemOut(BaseModel):
     # one on a derived line — or null when the line has nothing behind it in this column
     # (no stored row, or, for a computed line, no stored component). Absent is not zero.
     value: Decimal | None
-    # An OFFER the user may apply, never applied server-side: the capital-loss carryforward,
-    # the salary from a paycheck profile, and the three carried-forward deduction rows.
-    # Always null on a computed line — there is nothing to offer when the figure IS the
-    # answer (2026-09-11 spec §1.6).
+    # An OFFER the user may apply, never applied server-side: the capital-loss carryforward
+    # and the salary from a paycheck profile. Always null on a computed line — there is
+    # nothing to offer when the figure IS the answer (2026-09-11 spec §1.6).
     suggested: Decimal | None
-    # Where `suggested` came from, when it is not this key's own formula: "last year's" for
-    # the three deduction rows carried forward from the prior year (2026-09-09 spec §4e).
-    # Null is the chip's default wording.
+    # Where `suggested` came from, when it is not this key's own formula. Always null since
+    # 2026-12-07: its one user, the "last year's" chip on the three deduction rows, moved with
+    # them to the Tax tables card (filing-status spec §9-§10.2). Kept on the wire so a client
+    # that reads it keeps parsing; null is the chip's default wording.
     suggestion_source: str | None = None
     # The human formula behind a COMPUTED line (tax_keys.FORMULA_CAPTIONS), null on every
     # entered one (2026-09-11 spec §1.6). It takes the chip's place in the form's third
@@ -125,6 +125,11 @@ class TaxInputsOut(BaseModel):
     filing_status: str = SINGLE
     people: list[TaxPersonOut] = Field(default_factory=list)
     sections: list[TaxInputSectionOut]
+    # Was the household married on the year's Dec 31 (2026-12-07 filing-status spec §9): the
+    # brackets payload's flag, read from the year's own stored status. It decides whether
+    # `people` is everyone or the primary alone, so the form can tell "one column because the
+    # roster has one person" from "one column because this was not a married year".
+    married_at_year_end: bool
 
 
 class DerivedPreviewItemOut(BaseModel):

@@ -222,14 +222,10 @@ ZERO = Decimal("0")
 RATE_MAX_ABS = Decimal("1e12")
 # Spelled once: the ONE per-person key whose suggestion comes from outside tax_inputs.
 ANNUAL_SALARY_KEY = "annual_salary"
-# The household rows that are a FIGURE OF THE YEAR rather than of the filer's own
-# behaviour: the IRS and the FTB publish them, they move a little every year, and a year
-# that never had them entered silently taxed AGI in full (2026-09-09 spec 4e). Absent one,
-# last year's stored value is the honest starting point — offered as a chip labelled for
-# what it is, never applied. `derive_suggestions` has no formula for any of the three, so
-# this is an addition to the map rather than an override of one.
-CARRY_FORWARD_KEYS = ("standard_deduction", "state_standard_deduction", "state_exemption_credits")
-CARRY_FORWARD_SOURCE = "last year's"
+# The standard deduction and the two state figures were offered here as last year's chips
+# until 2026-12-07 (2026-09-09 spec 4e). They are per-status figures now, and the Tax tables
+# card offers last year's value for the same status (`last_year` on the brackets payload,
+# filing-status spec §9-§10.2).
 
 
 async def _require_year(db: AsyncSession, year: int) -> None:
@@ -392,6 +388,31 @@ async def _married_for_year(
     marriage_date = await read_marriage_date(db)
     married, basis = married_at_year_end(year, marriage_date, filing_status)
     return married, basis, marriage_date
+
+
+def _input_people(people: list[Person], married: bool) -> list[Person]:
+    """Whose columns the Inputs form and its preview show (2026-12-07 filing-status spec §9):
+    everyone on the roster when the household was married on the year's Dec 31, the primary
+    alone otherwise. A married-separate year therefore shows the spouse's column, which the
+    filing comparison reads. The engine feed behind the Summary keeps `_return_people`."""
+    return list(people) if married else people[:1]
+
+
+def _form_columns(
+    roster: list[Person], filing_status: str, married: bool
+) -> tuple[list[Person], list[int | None], list[int | None]]:
+    """The Inputs form's people, its columns, and the columns of the people ON the return.
+
+    The form shows `_input_people`; the household totals sum the return (`_return_people`,
+    the engine feed's rule), so the form's computed lines are the figures the Summary taxes.
+    The GET and the preview both call this, so they can never disagree about a column. A
+    roster-less database is one NULL column either way, the pre-household spelling.
+    """
+    people = _input_people(roster, married)
+    columns: list[int | None] = [person.id for person in people] or [None]
+    on_return = _return_people(roster, filing_status)
+    return_columns: list[int | None] = [person.id for person in on_return] or [None]
+    return people, columns, return_columns
 
 
 # One spelling of "that id is on nobody's roster", shared by the two editors on the
@@ -585,6 +606,8 @@ def _input_views(
     columns: list[int | None],
     filing_status: str,
     figures: Mapping[str, Decimal] | None = None,
+    *,
+    return_columns: list[int | None] | None = None,
 ) -> _InputViews:
     """Bucket, materialize and assemble one year's rows — the whole chain, once.
 
@@ -592,16 +615,28 @@ def _input_views(
     merged into the HOUSEHOLD dict exactly where the three household rows sat before they
     moved to `tax_status_figures`, so `computed` is the pre-migration dict for every stored
     year. Only stored figures arrive: a missing one stays absent, and the engine's
-    missing-deduction warning reads as it always has."""
-    stored = _person_rows(rows, columns)
-    buckets = _materialized_buckets(stored, columns)
+    missing-deduction warning reads as it always has.
+
+    `return_columns`, when given, are the columns of the people ON the return, where
+    `columns` are the ones the Inputs form shows (spec §9). The household totals in
+    `computed` sum the return's columns alone, so the form computes what the Summary taxes:
+    a married-separate year shows the spouse's column without the spouse's wages moving the
+    household's SALT cap. Every column of either list is bucketed, so a year stored joint
+    that the marriage date rules out still sums the spouse the form no longer shows. None,
+    which every engine caller passes, means the columns ARE the return."""
+    every = columns if return_columns is None else list(dict.fromkeys(columns + return_columns))
+    stored = _person_rows(rows, every)
+    buckets = _materialized_buckets(stored, every)
     household = {row.key: row.value for row in rows if row.key not in PER_PERSON_KEYS}
     household.update(figures or {})
+    summed = buckets
+    if return_columns is not None:
+        summed = {column: buckets[column] for column in return_columns}
     return _InputViews(
         stored=stored,
         buckets=buckets,
         household=household,
-        computed=_assemble_inputs(year, household, buckets, filing_status),
+        computed=_assemble_inputs(year, household, summed, filing_status),
     )
 
 
@@ -834,47 +869,34 @@ async def _profile_salaries(
     return salaries
 
 
-async def _carried_forward(
-    db: AsyncSession, year: int, household: dict[str, Decimal]
-) -> dict[str, Decimal]:
-    """Last year's value for each CARRY_FORWARD_KEYS row THIS year has not stored.
-
-    Absent, strictly: a key the user has already answered — even with a zero — is never
-    second-guessed by a chip. All three are household keys, so the prior year holds exactly
-    one row each and no person column is involved.
-    """
-    absent = [key for key in CARRY_FORWARD_KEYS if key not in household]
-    if not absent:
-        return {}
-    rows = (
-        await db.execute(
-            select(TaxInput).where(TaxInput.year == year - 1, TaxInput.key.in_(absent))
-        )
-    ).scalars()
-    return {row.key: row.value for row in rows}
-
-
 async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     """Every definition, one item per PERSON COLUMN, with that column's own figures.
 
-    Columns are the people this year's return covers (`_return_people`): one — the
-    primary — for single and MFS, everybody for married-joint, and a single NULL column on
-    a database with no roster, which reproduces today's payload byte for byte. Household
-    keys always render exactly once, with person_id null.
+    Columns are `_form_columns` (2026-12-07 filing-status spec §9): everybody on the roster
+    when the household was married on the year's Dec 31, so a married-separate year shows
+    the spouse's column the filing comparison reads; the primary alone otherwise; and a
+    single NULL column on a database with no roster, which reproduces the pre-household
+    payload byte for byte. Household keys always render exactly once, with person_id null,
+    and their computed totals sum the RETURN's columns (`_return_people`), as the Summary
+    does. `married_at_year_end` says which case the columns are.
 
     An ENTERED line carries what is stored; a COMPUTED line carries what the engine makes
     of that column's components, a `formula` caption and no chip (2026-09-11 spec §1.6).
+    The per-status figures are not inputs: they live on the Tax tables card, so this payload
+    does not merge them, and no line offers last year's value any more.
     """
     definitions = list((await db.execute(select(TaxInputDefinition))).scalars())
     filing_status = await _filing_status(db, year)
-    people = _return_people(await load_people(db), filing_status)
-    columns: list[int | None] = [person.id for person in people] or [None]
+    # The year's own stored status, so the flag describes the YEAR, as on the brackets payload.
+    married, _basis, _date = await _married_for_year(db, year, filing_status)
+    roster = await load_people(db)
+    people, columns, return_columns = _form_columns(roster, filing_status, married)
 
     rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
     # What is STORED in each column and what each column COMPUTES from it (spec §1.4), in
     # the views the preview reads too — so a cell previewed while the user types is the cell
     # this payload serves after Save.
-    views = _input_views(year, rows, columns, filing_status)
+    views = _input_views(year, rows, columns, filing_status, return_columns=return_columns)
 
     # ONE suggestion left (spec §1.2) and it is a household key, so it is the same in every
     # column. The nine formulas it used to carry are computed values now, served as `value`
@@ -895,12 +917,6 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     salaries = await _profile_salaries(db, columns, as_of, year_end=date(year, 12, 31))
     for column, salary in salaries.items():
         suggestions[column][ANNUAL_SALARY_KEY] = salary
-    # Household keys, so the same value in every column (a household row renders from the
-    # first one) — and the only suggestions on this payload that are not a sheet formula,
-    # which is what `suggestion_source` tells the chip.
-    carried = await _carried_forward(db, year, views.household)
-    for values in suggestions.values():
-        values.update(carried)
     by_section: dict[str, list[TaxInputItemOut]] = {}
     for definition in sorted(definitions, key=lambda d: (d.sort_order, d.key)):
         key = definition.key
@@ -942,7 +958,6 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
                             key
                         )
                     ),
-                    suggestion_source=(CARRY_FORWARD_SOURCE if key in carried else None),
                     # The human formula, beside the figure, in place of the chip.
                     formula=FORMULA_CAPTIONS.get(key),
                 )
@@ -955,6 +970,7 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
         filing_status=filing_status,
         people=[TaxPersonOut(id=person.id, name=person.name) for person in people],
         sections=[TaxInputSectionOut(section=name, items=by_section[name]) for name in ordered],
+        married_at_year_end=married,
     )
 
 
@@ -1451,9 +1467,11 @@ async def preview_inputs(
     await _require_year(db, year)
     resolved, people = await _resolve_input_rows(db, body)
     filing_status = await _filing_status(db, year)
-    columns: list[int | None] = [person.id for person in _return_people(people, filing_status)] or [
-        None
-    ]
+    # The GET's own columns (`_form_columns`, `_input_people` inside), so a spouse's computed
+    # lines on a married-separate year move as the user types, and the household's totals
+    # stay the return's.
+    married, _basis, _date = await _married_for_year(db, year, filing_status)
+    _shown, columns, return_columns = _form_columns(people, filing_status, married)
     # The PUT's own column, computed the PUT's way: a body line for the primary lands ON
     # their legacy NULL row, so the overlay below has to take that row out rather than stack
     # a second one beside it and preview the sum of both.
@@ -1474,7 +1492,7 @@ async def preview_inputs(
         for (key, person_id), value in overlaid.items()
     ]
 
-    views = _input_views(year, rows, columns, filing_status)
+    views = _input_views(year, rows, columns, filing_status, return_columns=return_columns)
     items: list[DerivedPreviewItemOut] = []
     for key in DERIVED_KEYS:
         per_person = key in PER_PERSON_DERIVED_KEYS
