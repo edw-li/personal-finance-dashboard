@@ -39,10 +39,12 @@ from app.tax_keys import (
     FORMULA_CAPTIONS,
     JURISDICTIONS,
     SECTIONS,
+    STATUS_FIGURE_KEYS,
     TAX_INPUT_DEFINITIONS,
     is_derived_key,
 )
 from tests.portfolio_factories import acct
+from tests.status_figures import put_figures
 from tests.test_tax_service import YEAR_BRACKETS, YEAR_INPUTS
 
 YEARS = "/api/v1/taxes/years"
@@ -59,8 +61,20 @@ async def definitions(db):
 
 def inputs_payload(year: int) -> dict[str, str]:
     """The year's ENTERED cells — the nine computed totals are not in a PUT body since
-    2026-09-11 (spec §1.5): nothing stores them and the route refuses them."""
-    return {key: str(value) for key, value in YEAR_INPUTS[year].items() if not is_derived_key(key)}
+    2026-09-11 (spec §1.5): nothing stores them and the route refuses them. Nor are the
+    three per-status figures since 2026-12-07: `figures_payload` carries them to PUT
+    /figures, and the engine feed merges them back where these rows used to sit."""
+    return {
+        key: str(value)
+        for key, value in YEAR_INPUTS[year].items()
+        if not is_derived_key(key) and key not in STATUS_FIGURE_KEYS
+    }
+
+
+def figures_payload(year: int) -> dict[str, str]:
+    """The year's three per-status figures, for its Single tab (2026-12-07 filing-status
+    spec §6): the values the input rows held, so every golden is unchanged."""
+    return {key: str(YEAR_INPUTS[year][key]) for key in STATUS_FIGURE_KEYS}
 
 
 def brackets_payload(year: int) -> dict:
@@ -856,6 +870,7 @@ async def test_summary_computes_totals_from_components_alone(auth_client, db, de
     components on the way to the engine.
     """
     await put_inputs(auth_client, 2024, inputs_payload(2024))
+    await put_figures(auth_client, 2024, figures_payload(2024))
     await put_brackets(auth_client, 2024, brackets_payload(2024)["jurisdictions"])
 
     stored = set((await db.execute(select(TaxInput.key).where(TaxInput.year == 2024))).scalars())
@@ -877,6 +892,7 @@ async def test_summary_2024_matches_the_sheet_except_the_state_chain(auth_client
     deltas are pinned in test_tax_service.py; this test pins the quantized strings the
     client actually renders."""
     await put_inputs(auth_client, 2024, inputs_payload(2024))
+    await put_figures(auth_client, 2024, figures_payload(2024))
     await put_brackets(auth_client, 2024, brackets_payload(2024)["jurisdictions"])
 
     body = (await auth_client.get(f"{YEARS}/2024/summary")).json()
@@ -959,6 +975,7 @@ async def test_summary_2026_has_no_gains_so_no_capital_gains_rate(auth_client, d
     """2026 is the pinned year with zero gains: the CG rate is the sheet's #DIV/0!, i.e.
     null rather than 0.000000. Its two headline canonical figures ride along."""
     await put_inputs(auth_client, 2026, inputs_payload(2026))
+    await put_figures(auth_client, 2026, figures_payload(2026))
     await put_brackets(auth_client, 2026, brackets_payload(2026)["jurisdictions"])
 
     body = (await auth_client.get(f"{YEARS}/2026/summary")).json()
@@ -989,6 +1006,7 @@ async def test_summary_warns_on_stored_folded_niit_rates(auth_client, definition
     """A hand-stored (or pre-migration) folded CG table surfaces the advisory on the
     wire, normalized despite Numeric(7,4) scale — and the summary still computes."""
     await put_inputs(auth_client, 2024, inputs_payload(2024))
+    await put_figures(auth_client, 2024, figures_payload(2024))
     payload = brackets_payload(2024)["jurisdictions"]
     payload["capital_gains"] = [
         {"rate": "0", "threshold": "0"},
@@ -1013,7 +1031,8 @@ async def test_summary_never_serializes_a_signed_zero(auth_client, definitions):
     On a SETTLED year (was 2033): a table-less single year in the future refuses to compute
     at all since 2026-09-09 (spec 4g), and this test needs the numbers.
     """
-    await put_inputs(auth_client, 2023, {"state_exemption_credits": "0.001"})
+    # A per-status figure since 2026-12-07 (filing-status spec §6): the year's Single one.
+    await put_figures(auth_client, 2023, {"state_exemption_credits": "0.001"})
 
     body = (await auth_client.get(f"{YEARS}/2023/summary")).json()
     assert body["state"]["tax"] == "0.00"
@@ -1031,6 +1050,7 @@ async def test_summary_404_when_year_missing(auth_client, definitions):
 async def test_all_years_summary_skips_input_less_years(auth_client, definitions):
     await put_brackets(auth_client, 2023, brackets_payload(2023)["jurisdictions"])  # no inputs
     await put_inputs(auth_client, 2024, inputs_payload(2024))
+    await put_figures(auth_client, 2024, figures_payload(2024))
     await put_brackets(auth_client, 2024, brackets_payload(2024)["jurisdictions"])
     await put_inputs(auth_client, 2025, {"annual_salary": "1"})  # sparse but non-empty
 
@@ -1091,6 +1111,7 @@ async def test_summary_guards_absurd_but_legal_inputs(auth_client, definitions):
 async def seeded_2024(auth_client) -> None:
     """The pinned 2024 column through the real editors — the what-if's baseline."""
     await put_inputs(auth_client, 2024, inputs_payload(2024))
+    await put_figures(auth_client, 2024, figures_payload(2024))
     await put_brackets(auth_client, 2024, brackets_payload(2024)["jurisdictions"])
 
 
@@ -2052,6 +2073,7 @@ async def test_status_options_count_nobodys_withholding_off_the_cards_year(
 async def test_single_summary_shape_is_unchanged(auth_client, definitions):
     """The additive keys, and nothing else: a single year still carries every section."""
     await put_inputs(auth_client, 2024, inputs_payload(2024))
+    await put_figures(auth_client, 2024, figures_payload(2024))
     await put_brackets(auth_client, 2024, brackets_payload(2024)["jurisdictions"])
 
     body = (await auth_client.get(f"{YEARS}/2024/summary")).json()
@@ -2712,6 +2734,9 @@ async def test_clone_target_status_defaults_to_single(auth_client, definitions):
 async def test_brackets_missing_state_clears_once_the_tables_are_cloned(auth_client, definitions):
     """End to end: flip to MFJ, get the call-to-action, clone, get numbers."""
     await put_inputs(auth_client, 2026, inputs_payload(2026))
+    # Single figures: the clone below copies them into the empty MFJ tab (2026-12-07
+    # filing-status spec §10.3), so the joint year prices exactly as the single one did.
+    await put_figures(auth_client, 2026, figures_payload(2026))
     await put_brackets(auth_client, 2026, brackets_payload(2026)["jurisdictions"])
     await set_status(auth_client, 2026, "married_joint")
     assert (await auth_client.get(f"{YEARS}/2026/summary")).json()["totals"] is None
