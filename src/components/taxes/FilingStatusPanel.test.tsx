@@ -76,16 +76,16 @@ const headerTexts = (table: Element) =>
   Array.from(table.querySelectorAll('thead tr')).map((tr) =>
     Array.from(tr.querySelectorAll('th')).map((th) => th.textContent),
   )
+// Each body row is headed by its label — a <th scope="row">, which a screen reader announces with
+// every cell of the row — and the figures are the row's cells.
 const rowLabels = (table: Element) =>
-  Array.from(table.querySelectorAll('tbody tr')).map((tr) => tr.querySelector('td')?.textContent)
+  Array.from(table.querySelectorAll('tbody tr')).map((tr) => tr.querySelector('th[scope="row"]')?.textContent)
 const row = (table: Element, label: string) => {
   const found = Array.from(table.querySelectorAll('tbody tr')).find(
-    (tr) => tr.querySelector('td')?.textContent === label,
+    (tr) => tr.querySelector('th[scope="row"]')?.textContent === label,
   )
   if (found === undefined) throw new Error(`no row ${label}`)
-  return Array.from(found.querySelectorAll('td'))
-    .slice(1)
-    .map((td) => td.textContent)
+  return Array.from(found.querySelectorAll('td')).map((td) => td.textContent)
 }
 const mainTable = (year: number) =>
   screen.getByRole('table', { name: `Total tax for ${year} under each filing status` })
@@ -170,6 +170,27 @@ describe('FilingStatusPanel (2026-12-07 filing-status spec §12)', () => {
     ])
   })
 
+  it('heads every body row with its label, and makes each table a named stop the keyboard can scroll', () => {
+    renderPanel(jointWins(2024))
+    const main = screen.getByRole('region', { name: 'Total tax for 2024 under each filing status' })
+    const each = document.querySelector('details.filing-returns .filing-table-scroll') as HTMLElement
+    expect(each.getAttribute('role')).toBe('region')
+    expect(each.getAttribute('aria-label')).toBe('Each return behind the 2024 comparison')
+    for (const box of [main, each]) {
+      expect(box.className).toBe('filing-table-scroll')
+      expect(box.tabIndex).toBe(0)
+      const rows = Array.from(box.querySelectorAll('tbody tr'))
+      expect(rows.length).toBeGreaterThan(0)
+      for (const tr of rows) {
+        expect(tr.firstElementChild?.tagName).toBe('TH')
+        expect(tr.firstElementChild?.getAttribute('scope')).toBe('row')
+        expect(tr.querySelectorAll('th')).toHaveLength(1)
+      }
+    }
+    expect(within(main).getByRole('rowheader', { name: 'Total' })).toBeTruthy()
+    expect(within(each).getByRole('rowheader', { name: 'AGI' })).toBeTruthy()
+  })
+
   it('has no per-return split when every column is one return', () => {
     renderPanel(unmarriedByDate(2024))
     expect(document.querySelector('details.filing-returns')).toBeNull()
@@ -207,6 +228,23 @@ describe('FilingStatusPanel (2026-12-07 filing-status spec §12)', () => {
     await act(async () => pending.resolve(true))
     // Settled: the spinner goes even while the page still reports a change in flight.
     await waitFor(() => expect(change().getAttribute('aria-busy')).toBeNull())
+  })
+
+  it('goes quiet while the comparison it reads is being asked again', () => {
+    const view = renderPanel(separateWins(2024), { busy: true })
+    const change = screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    expect(change.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(change)
+    expect(view.onChangeStatus).not.toHaveBeenCalled()
+  })
+
+  it('lets go of its press, without an unhandled rejection, when the page’s change rejects', async () => {
+    const onChangeStatus = vi.fn<ChangeStatus>().mockRejectedValue(new Error('offline'))
+    renderPanel(separateWins(2024), { onChangeStatus, changing: true })
+    const change = screen.getByRole('button', { name: 'Change 2024 to Married filing separately' })
+    fireEvent.click(change)
+    expect(change.getAttribute('aria-busy')).toBe('true')
+    await waitFor(() => expect(change.getAttribute('aria-busy')).toBeNull())
   })
 
   it('sends an exact tie to filing jointly', () => {

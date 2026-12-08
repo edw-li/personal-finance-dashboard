@@ -48,7 +48,7 @@ export interface FilingStatusPanelProps {
   onOpenTables: (status: FilingStatus) => void
 }
 
-type CardProps = Omit<FilingStatusPanelProps, 'comparison' | 'busy' | 'error' | 'onRetry'>
+type CardProps = Omit<FilingStatusPanelProps, 'comparison' | 'error' | 'onRetry'>
 
 // The Filing status view (2026-12-07 filing-status spec §12): the year priced under each status
 // it can use. The page owns the feed — the Summary's one-line note reads the same answer — and
@@ -64,7 +64,7 @@ export default function FilingStatusPanel({ comparison, busy, error, onRetry, ..
       retryLabel="Retry the filing-status comparison"
       skeleton={{ height: FEED_SKELETON.taxesFiling, label: 'Loading the filing-status comparison…' }}
     >
-      {(c) => <ComparisonCard c={c} {...card} />}
+      {(c) => <ComparisonCard c={c} busy={busy} {...card} />}
     </Feed>
   )
 }
@@ -97,6 +97,7 @@ function cells(scenarios: ComparisonScenario[], read: (r: ComparisonReturn) => s
 
 function ComparisonCard({
   c,
+  busy,
   onChangeStatus,
   changing,
   locked,
@@ -145,10 +146,15 @@ function ComparisonCard({
             type="button"
             className="button button-primary"
             busy={asked && changing}
-            inert={locked}
+            // Quiet while the page is mid-write or mid-load, and while this answer is being asked
+            // again: a change pressed then would act on figures about to be replaced.
+            inert={locked || busy}
             onClick={(event) => {
               setAsked(true)
-              void onChangeStatus(recommended, event.currentTarget).finally(() => setAsked(false))
+              // The page reports a refusal on its own banner; a rejection must not outlive the press.
+              void onChangeStatus(recommended, event.currentTarget)
+                .catch(() => {})
+                .finally(() => setAsked(false))
             }}
           >
             Change {c.year} to {FILING_STATUS_LABELS[recommended]}
@@ -203,7 +209,14 @@ function ComparisonCard({
           <TablesDoor status={door.status} onOpenTables={onOpenTables} />
         </p>
       ))}
-      <div className="filing-table-scroll">
+      {/* A named stop the arrow keys scroll when the columns outgrow the card (TableScroll's focus
+          stop, without its cap): the caption's words name the region too. */}
+      <div
+        className="filing-table-scroll"
+        role="region"
+        aria-label={`Total tax for ${c.year} under each filing status`}
+        tabIndex={0}
+      >
         <table className="data-table filing-table">
           <caption className="visually-hidden">Total tax for {c.year} under each filing status</caption>
           <thead>
@@ -225,7 +238,7 @@ function ComparisonCard({
           <tbody>
             {LINE_ROWS.map((line) => (
               <tr key={line.key}>
-                <td>{line.label}</td>
+                <th scope="row">{line.label}</th>
                 {c.scenarios.map((s) => (
                   <td key={s.filing_status} className="num">
                     {formatCurrency(s.lines?.[line.key])}
@@ -234,7 +247,7 @@ function ComparisonCard({
               </tr>
             ))}
             <tr className="filing-total-row">
-              <td>Total</td>
+              <th scope="row">Total</th>
               {c.scenarios.map((s) => (
                 <td key={s.filing_status} className="num">
                   {formatCurrency(s.total_tax)}
@@ -242,7 +255,7 @@ function ComparisonCard({
               ))}
             </tr>
             <tr>
-              <td>Difference</td>
+              <th scope="row">Difference</th>
               {c.scenarios.map((s) => (
                 <td key={s.filing_status} className="num">
                   {differenceText(s)}
@@ -250,7 +263,7 @@ function ComparisonCard({
               ))}
             </tr>
             <tr>
-              <td>Deduction</td>
+              <th scope="row">Deduction</th>
               {c.scenarios.map((s) => (
                 <td key={s.filing_status} className="num">
                   {deductionText(s)}
@@ -262,7 +275,12 @@ function ComparisonCard({
       </div>
       {split && (
         <Disclosure summary="Show each return" className="filing-returns">
-          <div className="filing-table-scroll">
+          <div
+            className="filing-table-scroll"
+            role="region"
+            aria-label={`Each return behind the ${c.year} comparison`}
+            tabIndex={0}
+          >
             <table className="data-table filing-table">
               <caption className="visually-hidden">Each return behind the {c.year} comparison</caption>
               <thead>
@@ -291,20 +309,20 @@ function ComparisonCard({
               <tbody>
                 {LINE_ROWS.map((line) => (
                   <tr key={line.key}>
-                    <td>{line.label}</td>
+                    <th scope="row">{line.label}</th>
                     {cells(withReturns, (r) => formatCurrency(r.lines[line.key]))}
                   </tr>
                 ))}
                 <tr className="filing-total-row">
-                  <td>Total</td>
+                  <th scope="row">Total</th>
                   {cells(withReturns, (r) => formatCurrency(r.total_tax))}
                 </tr>
                 <tr>
-                  <td>AGI</td>
+                  <th scope="row">AGI</th>
                   {cells(withReturns, (r) => formatCurrency(r.agi))}
                 </tr>
                 <tr>
-                  <td>Deduction</td>
+                  <th scope="row">Deduction</th>
                   {cells(withReturns, returnDeductionText)}
                 </tr>
               </tbody>

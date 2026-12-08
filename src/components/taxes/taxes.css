@@ -1007,8 +1007,26 @@
   margin-top: 0.4rem;
 }
 
-/* Total is the row the columns are compared on. */
-.filing-total-row td {
+/* Each box is a named stop the arrow keys scroll (role="region", tabIndex 0). Its ring is drawn
+   inset: the per-return box sits flush inside a Disclosure whose content clips (disclosure.css),
+   where index.css's outside ring would be cut at both sides. */
+.filing-table-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row labels are row headers (<th scope="row">) so a screen reader names each figure's row,
+   but they read as the body text beside them: none of .data-table th's small header caps. */
+.filing-table tbody th {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+}
+
+/* Total is the row the columns are compared on — its label as well as its figures. */
+.filing-table .filing-total-row :is(th, td) {
   font-weight: 600;
 }
 
