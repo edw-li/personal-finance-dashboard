@@ -28,6 +28,8 @@ from typing import Protocol
 from app.services.tax_service import (
     CAPITAL_LOSS_LIMIT,
     DEDUCTION_BEST,
+    DEDUCTION_ITEMIZED,
+    DEDUCTION_STANDARD,
     MFS_HALF,
     ZERO,
     Bracket,
@@ -299,6 +301,44 @@ def _each_best(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, list
     return runs, RULE_EACH_BEST, []
 
 
+def _clamp_capital_loss(returns: Sequence[ReturnFeed]) -> tuple[list[ReturnFeed], list[str]]:
+    """The separate return's capital-loss limit, applied on the primary's return (spec
+    §11.2).
+
+    The stored loss is the household's, sized against a joint or single return's 3,000
+    limit; filed separately, the primary's return may deduct at most 1,500 of it. Only a
+    loss BEYOND that moves, and the column's note says so. A positive stored value is the
+    sign mistake the engine already warns about, and is left exactly as it is.
+    """
+    if not returns:
+        return list(returns), []
+    primary, *others = returns
+    stored = primary.inputs.get(CAPITAL_LOSS_KEY)
+    if stored is None or stored >= -MFS_CAPITAL_LOSS_LIMIT:
+        return list(returns), []
+    clamped = replace(primary, inputs={**primary.inputs, CAPITAL_LOSS_KEY: -MFS_CAPITAL_LOSS_LIMIT})
+    whose = f"{primary.name}'s" if primary.name else "your"
+    note = CAPITAL_LOSS_CLAMP_NOTE.format(limit=f"{MFS_CAPITAL_LOSS_LIMIT:,.0f}", whose=whose)
+    return [clamped, *others], [note]
+
+
+def _separately(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, list[str]]:
+    """Married filing separately, under the two rules the statute couples the returns by
+    (spec §11.2).
+
+    Deductions: if one spouse itemizes the other must too (IRC §63(c)(6)(A)), so every
+    return runs once taking the standard deduction and once itemizing, each set is summed,
+    and the cheaper set wins — a tie keeps standard. Capital loss: the household's loss
+    rides on the primary's return, clamped to the separate return's limit.
+    """
+    returns, notes = _clamp_capital_loss(scenario.returns)
+    standard = [_run(year, scenario, feed, DEDUCTION_STANDARD) for feed in returns]
+    itemized = [_run(year, scenario, feed, DEDUCTION_ITEMIZED) for feed in returns]
+    if _total(itemized) < _total(standard):
+        return itemized, RULE_BOTH_ITEMIZED, notes
+    return standard, RULE_BOTH_STANDARD, notes
+
+
 def _not_computable(
     scenario: ScenarioFeed, missing_tables: list[str], missing_figures: list[str]
 ) -> ScenarioResult:
@@ -330,7 +370,10 @@ def _scenario(year: int, scenario: ScenarioFeed) -> ScenarioResult:
     missing_figures = figures_missing(scenario.figures)
     if missing_tables:
         return _not_computable(scenario, missing_tables, missing_figures)
-    runs, rule, notes = _each_best(year, scenario)
+    if scenario.filing_status == MARRIED_SEPARATE:
+        runs, rule, notes = _separately(year, scenario)
+    else:
+        runs, rule, notes = _each_best(year, scenario)
     return ScenarioResult(
         filing_status=scenario.filing_status,
         role=scenario.role,

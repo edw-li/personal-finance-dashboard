@@ -448,3 +448,118 @@ def test_an_unmarried_year_is_single_alone():
     stuck = fc.compare(YEAR, [single({})], married=False)
     assert stuck.recommended == SINGLE
     assert stuck.scenarios[0].difference is None
+
+
+# --------------------------------------------------------------------------------------
+# Married filing separately: deduction coupling and the capital-loss clamp
+# --------------------------------------------------------------------------------------
+
+# Flat rates and no wage base, so a deduction moves federal tax by exactly 20% of itself.
+FLAT = {
+    "federal": table(("0.20", "0")),
+    "state": table(("0.05", "0")),
+    "medicare": table(("0.0145", "0")),
+    "capital_gains": table(("0.15", "0")),
+    "social_security": table(("0.062", "0")),
+    "disability": table(("0.01", "0")),
+}
+EARNER = {"annual_salary": D("132000"), "pay_periods": D("20")}  # 110000 of W-2 wages
+
+
+def separate_only(household: dict[str, Decimal]) -> fc.ScenarioResult:
+    """MFS alone over FLAT: EARNER with every household row, and PARTNER.
+
+    Both standard: EARNER 20% x 95000 = 19000 + 5% x 105000 - 100 = 5150 + 1595 + 6820 +
+    1100 = 33665; PARTNER 9000 + 2650 + 870 + 3720 + 600 = 16840; 50505 together.
+    """
+    returns = separate_feeds(
+        FIGURES[MARRIED_SEPARATE], household, people=((1, "Me", EARNER), (2, "Partner", PARTNER))
+    )
+    scenario = fc.ScenarioFeed(
+        MARRIED_SEPARATE, fc.ROLE_OPTION, True, returns, FLAT, FIGURES[MARRIED_SEPARATE]
+    )
+    [result] = fc.compare(YEAR, [scenario], married=True).scenarios
+    return result
+
+
+def test_coupling_itemizes_both_returns_when_that_is_cheaper():
+    # 15000 + 25200 = 40200 itemized on Me's return saves 20% x 25200 = 5040 there; Partner,
+    # forced to itemize their 0, pays 20% x 15000 = 3000 more. The pair saves 2040.
+    result = separate_only({"itemized_salt": D("15000"), "itemized_donations": D("25200")})
+    assert result.deduction_rule == fc.RULE_BOTH_ITEMIZED
+    assert result.total_tax == D("48465.00")
+    assert [(r.deduction_method, r.deduction_amount) for r in result.returns] == [
+        ("itemized", D("40200.00")),
+        ("itemized", D("0.00")),
+    ]
+
+
+def test_coupling_keeps_both_standard_when_itemizing_costs_more():
+    # 10000 itemized: Me pays 20% x 5000 = 1000 more, Partner 3000 more.
+    result = separate_only({"itemized_salt": D("10000")})
+    assert result.deduction_rule == fc.RULE_BOTH_STANDARD
+    assert result.total_tax == D("50505.00")
+    assert [r.deduction_method for r in result.returns] == ["standard", "standard"]
+
+
+def test_a_coupling_tie_keeps_standard():
+    # 30000 itemized: Me saves 20% x 15000 = 3000, Partner pays exactly 3000 more.
+    result = separate_only({"itemized_donations": D("30000")})
+    assert result.deduction_rule == fc.RULE_BOTH_STANDARD
+    assert result.total_tax == D("50505.00")
+
+
+def test_the_single_reference_lets_each_return_take_its_own_best():
+    # 21000 itemized on Me's return beats Single's 15000 standard; Partner has nothing to
+    # itemize. Filed separately the pair is coupled instead: itemizing saves Me 20% x 6000
+    # = 1200 but costs Partner 2500, so both take the standard deduction.
+    household = {"itemized_salt": D("12000"), "itemized_donations": D("9000")}
+    columns = by_status(fc.compare(YEAR, married_scenarios(household=household), married=True))
+    single = columns[SINGLE]
+    assert single.deduction_rule == fc.RULE_EACH_BEST
+    assert [(r.deduction_method, r.deduction_amount) for r in single.returns] == [
+        ("itemized", D("21000.00")),
+        ("standard", D("15000.00")),
+    ]
+    assert single.total_tax == D("54637.50")
+    separate = columns[MARRIED_SEPARATE]
+    assert separate.deduction_rule == fc.RULE_BOTH_STANDARD
+    assert [r.deduction_method for r in separate.returns] == ["standard", "standard"]
+
+
+def test_the_capital_loss_clamp_is_mfs_only_and_says_so():
+    loss = {"capital_loss_deductions": D("-2000")}
+    columns = by_status(fc.compare(YEAR, married_scenarios(household=loss), married=True))
+    separate = columns[MARRIED_SEPARATE]
+    # Only 1500 of the 2000 is deductible on Me's separate return.
+    assert separate.returns[0].agi == D("153500.00")
+    assert separate.notes == ["Capital loss limited to $1,500 on Me's separate return."]
+    # Clamped, so the engine's over-the-cap warning has nothing left to say.
+    assert not any("exceeds the statutory cap" in warning for warning in separate.warnings)
+    # A joint return and a single one deduct all 2000 (their limit is 3000), with no note.
+    assert columns[MARRIED_JOINT].returns[0].agi == D("213000.00")
+    assert columns[SINGLE].returns[0].agi == D("153000.00")
+    assert columns[MARRIED_JOINT].notes == columns[SINGLE].notes == []
+
+
+@pytest.mark.parametrize("stored_loss", ["-1500", "-200", "800"])
+def test_a_loss_within_the_limit_or_a_positive_value_is_left_alone(stored_loss):
+    household = {"capital_loss_deductions": D(stored_loss)}
+    columns = by_status(fc.compare(YEAR, married_scenarios(household=household), married=True))
+    separate = columns[MARRIED_SEPARATE]
+    assert separate.notes == []
+    assert separate.returns[0].agi == D("155000") + D(stored_loss)
+
+
+def test_the_clamp_note_without_a_name_says_your():
+    inputs = merged(FIGURES[MARRIED_SEPARATE], ME, {"capital_loss_deductions": D("-2000")})
+    scenario = fc.ScenarioFeed(
+        MARRIED_SEPARATE,
+        fc.ROLE_OPTION,
+        True,
+        [fc.ReturnFeed(None, None, inputs=inputs)],
+        TABLES[MARRIED_SEPARATE],
+        FIGURES[MARRIED_SEPARATE],
+    )
+    [result] = fc.compare(YEAR, [scenario], married=True).scenarios
+    assert result.notes == ["Capital loss limited to $1,500 on your separate return."]
