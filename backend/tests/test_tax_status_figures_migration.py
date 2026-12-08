@@ -206,6 +206,28 @@ async def test_the_downgrade_restores_the_own_status_figures_and_counts_the_rest
     ]
 
 
+async def test_the_downgrade_copies_back_only_the_three_keys(db):
+    """A row under any other key was added outside the app (neither the PUT nor the importer
+    writes one), and it has no definition to go back under: copying it would abort the
+    downgrade on the definitions FK. It goes with the table, counted as lost."""
+    migration = _migration()
+    await seed_tax_definitions(db)
+    db.add(TaxYear(year=2024, filing_status="single"))
+    await db.flush()
+    db.add_all(
+        [
+            _figure(2024, "single", "standard_deduction", "14000"),
+            _figure(2024, "single", "hand_typed_key", "1"),
+        ]
+    )
+    await db.commit()
+
+    assert await _run(db, migration._move_figures_down) == (1, 1)
+    await db.commit()
+
+    assert await _inputs(db) == {(2024, "standard_deduction", None): Decimal("14000")}
+
+
 async def test_a_round_trip_prices_every_year_as_before(auth_client, db):
     """Upgrade, downgrade, upgrade: every figure comes back to the same year, status and
     value, so the trend feed prices every year exactly as the first upgrade left it."""

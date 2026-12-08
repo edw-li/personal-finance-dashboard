@@ -15,8 +15,8 @@ hand edit, and it is named rather than silently dropped.
 
 downgrade() re-creates the three definitions where they were and copies each year's figures
 for its own status back to household inputs, then drops the table. Figures stored under any
-other status are LOST and their count is logged: the documented-lossy posture earlier
-migrations took.
+other status are LOST, as is a row under any other key (only a hand edit can store one), and
+their count is logged: the documented-lossy posture earlier migrations took.
 
 Revision ID: f12026120701
 Revises: f12026120601
@@ -95,7 +95,8 @@ def _copy_figures_up(bind: sa.Connection) -> int:
 def _move_figures_down(bind: sa.Connection) -> tuple[int, int]:
     """The three definitions come back where they were, and each year's figures for its OWN
     status become household rows again. Returns (restored, lost): a figure stored under any
-    other status has nowhere to go."""
+    other status has nowhere to go, and nor has a row under any other key, which only a hand
+    edit can have stored."""
     for key, label, sort_order in _DEFINITIONS:
         bind.execute(
             sa.text(
@@ -107,13 +108,16 @@ def _move_figures_down(bind: sa.Connection) -> tuple[int, int]:
             {"key": key, "label": label, "section": _SECTION, "sort_order": sort_order},
         )
     # A plain INSERT: a household row that already holds one of the keys stops the downgrade
-    # with a unique violation rather than being overwritten.
+    # with a unique violation rather than being overwritten. The three keys only: a row under
+    # any other key has no definition to go back under, and copying it would stop the
+    # downgrade on the definitions FK. It stays behind with the table and counts as lost.
     restored = bind.execute(
         sa.text(
             "INSERT INTO tax_inputs (year, key, value, person_id) "
             "SELECT f.year, f.key, f.value, NULL FROM tax_status_figures f "
-            "JOIN tax_years y ON y.year = f.year AND y.filing_status = f.filing_status"
-        )
+            "JOIN tax_years y ON y.year = f.year AND y.filing_status = f.filing_status "
+            "WHERE f.key IN :keys"
+        ).bindparams(_keys())
     ).rowcount
     stored = bind.execute(sa.text("SELECT count(*) FROM tax_status_figures")).scalar_one()
     return restored, stored - restored
@@ -154,7 +158,7 @@ def downgrade() -> None:
     restored, lost = _move_figures_down(op.get_bind())
     logger.info(
         "tax status figures: restored %s as household inputs; %s under another filing "
-        "status were lost",
+        "status or key were lost",
         restored,
         lost,
     )
