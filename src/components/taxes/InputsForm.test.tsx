@@ -1275,4 +1275,17 @@ describe('InputsForm — filing-status comparison (2026-12-07 spec §9)', () => 
     // An MFS year now lists both people, so one column is a roster missing its second person.
     expect(screen.getByText(/One column: add the second person in Settings → Household/)).toBeTruthy()
   })
+
+  it('asks the year-end marriage fact, not the stored status, whether one column is missing a person (review M6)', () => {
+    // Married on Dec 31 by the marriage date, on a year stored Single (it predates the date): the
+    // columns list everyone, so one column is still a roster missing its second person.
+    const { unmount } = render(
+      <InputsForm inputs={{ ...marriedNoRoster(), filing_status: 'single', married_at_year_end: true }} onSaved={vi.fn()} />,
+    )
+    expect(screen.getByText(/One column: add the second person in Settings → Household/)).toBeTruthy()
+    unmount()
+    // Stored married-joint, but the marriage date falls after the year: one column is right.
+    render(<InputsForm inputs={{ ...marriedNoRoster(), married_at_year_end: false }} onSaved={vi.fn()} />)
+    expect(screen.queryByText(/One column:/)).toBeNull()
+  })
 })

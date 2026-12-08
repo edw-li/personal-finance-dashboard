@@ -833,15 +833,17 @@ export interface TaxStatusOptions {
 }
 
 // PATCH /taxes/years/{year} — the year row's one mutable field. Flipping it changes which
-// bracket tables the engine walks, whether the per-person inputs split into two columns,
-// and therefore every figure on the page: the caller reloads the year afterwards.
+// bracket tables the engine walks, and therefore every figure on the page: the caller reloads
+// the year afterwards. The Inputs columns follow whether the household was married on Dec 31
+// (2026-12-07 spec §4, §9), which the status decides only while no marriage date is entered.
 export interface TaxYearUpdate {
   filing_status: FilingStatus
 }
 
-// One person COLUMN of a year's return, in render order (primary first). Not the household
-// roster: the server has already narrowed it to the people THIS year's status covers —
-// everybody under married-joint, the primary alone under single and MFS.
+// One person on a year's payload, in render order (primary first). Not the household roster
+// as such: each list is narrowed by its own payload's rule, documented where it is used — the
+// Inputs columns by the year-end marriage fact (2026-12-07 spec §9), a status option and a tax
+// tables tab by the people that status' return covers.
 export interface TaxPersonOut {
   id: number
   name: string
@@ -905,6 +907,10 @@ export interface TaxInputsOut {
   // Empty on a roster-less database, which reproduces the pre-household payload exactly.
   people: TaxPersonOut[]
   sections: TaxInputSectionOut[]
+  // Was the household married on Dec 31 of the year (spec §4)? The YEAR fact the columns follow,
+  // and what the one-column hint asks. Optional: on a payload without it the year's status stands
+  // in — married unless Single — as the server's own rule does when no marriage date is entered.
+  married_at_year_end?: boolean
 }
 
 // One computed total, for one column. `person_id` is null on a household key and on a

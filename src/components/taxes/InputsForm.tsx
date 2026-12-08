@@ -671,10 +671,12 @@ export default function InputsForm({
         still to come.
       </p>
       {/* A married year with one column is a roster missing its second person: since
-          2026-12-07 (spec §9) an MFS year lists both people as well — the comparison fills
-          both returns from here — so the hint stands on either married status, while a single
-          year keeps its one column by design. */}
-      {inputs.filing_status !== 'single' && !split && (
+          2026-12-07 (spec §9) the columns list everyone once the household was married on Dec 31 —
+          MFS years too, the comparison fills both returns from here — so the hint asks that YEAR
+          fact, not the stored status (review M6): a year stored Single before the marriage date
+          was entered still wants two columns, and one stored married whose date falls after it
+          keeps its one column by design. A payload without the fact leaves the status to stand in. */}
+      {(inputs.married_at_year_end ?? inputs.filing_status !== 'single') && !split && (
         <p className="drill-hint">
           One column: add the second person in Settings → Household to split the per-person
           lines (salary, W-2, 401k, HSA, pre-tax deductions) into two. Until then these values
