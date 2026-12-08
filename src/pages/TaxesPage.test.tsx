@@ -3207,7 +3207,86 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
 
     await waitFor(() => expect(fetchTaxBrackets).toHaveBeenLastCalledWith(2024, 'single'))
     await waitFor(() => expect(pressed('Single')).toBe('true'))
+    // An editor remounted with the ask still alive shows Single only until the asked tab's load
+    // lands: the verdict is read once the tabs are idle.
+    await tabsIdle()
+    expect(pressed('Single')).toBe('true')
     expect(pressed('Married filing separately')).toBe('false')
+  })
+
+  it('drops the ask on a year switch: the new year opens on its own tab', async () => {
+    marriedYear()
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, filing_status: 'married_joint' },
+      { ...year2024, filing_status: 'married_joint' },
+    ])
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=filing')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+
+    fireEvent.click(screen.getByRole('button', { name: '2023' }))
+    expect(await screen.findByRole('heading', { name: /^Bracket tables — 2023/ })).toBeTruthy()
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2023, 'married_separate')
+  })
+
+  it('drops an ask that arrives off the Tax tables view: the editor opens on the year’s own tab', async () => {
+    marriedYear()
+    renderPage('/taxes?section=summary&status=married_separate')
+    await screen.findByText('Totals — 2024')
+    await waitFor(() => expect(searchOf().get('status')).toBeNull())
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Tax tables' }))
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(fetchTaxBrackets).not.toHaveBeenCalledWith(2024, 'married_separate')
+  })
+
+  it('drops the ask when a status Undo moves the tables, which no year door does', async () => {
+    marriedYear()
+    vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, 'married_joint'))
+    vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
+    renderPage('/taxes?section=tables')
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+
+    // Filed Single for now; the change's toast carries the Undo that files the year jointly again.
+    fireEvent.click(screen.getByRole('button', { name: 'Change…' }))
+    const dialog = screen.getByRole('dialog', { name: /^Filing status for 2024/ })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Single/ }))
+    const confirmChange = () => within(dialog).getByRole('button', { name: 'Change to Single' })
+    await waitFor(() => expect(confirmChange().getAttribute('aria-disabled') === 'true').toBe(false))
+    fireEvent.click(confirmChange())
+    // The Single payload has landed: the editor stands on the year's new own tab.
+    await waitFor(() => expect(pressed('Single')).toBe('true'))
+    await tabsIdle()
+
+    // The ask is made over the Single tables…
+    fireEvent.click(screen.getByRole('tab', { name: 'Filing status' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
+    await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
+    await tabsIdle()
+    const separateLoads = () =>
+      vi.mocked(fetchTaxBrackets).mock.calls.filter(([, status]) => status === 'married_separate').length
+    const asked = separateLoads()
+
+    // …and the Undo's list reload carries the year back to jointly: no year door, no enterYear.
+    const change = toast.success.mock.calls.find(([message]) => message === 'Changed 2024 filing status to Single')
+    const options = change?.[1] as { action: { onAction: () => void } }
+    options.action.onAction()
+    await waitFor(() => expect(statusTab('Married filing jointly').textContent).toContain('(this year’s status)'))
+    await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
+    await tabsIdle()
+    expect(pressed('Married filing jointly')).toBe('true')
+    expect(pressed('Married filing separately')).toBe('false')
+    expect(separateLoads()).toBe(asked)
   })
 
   it('serves the Inputs view’s pointer: the year’s own tab, even after another was open', async () => {
