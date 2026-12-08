@@ -110,15 +110,15 @@
   white-space: nowrap;
 }
 
-/* Married-joint years only. The auto-fill masonry collapses to ONE grid column so a section's
-   person header sits directly over the boxes it names — at two grid columns the header would
-   line up with the left one and lie about the right. A one-column year never gets this class,
-   so its two-up layout is untouched. */
+/* Two-column years only: married at year-end, MFJ or MFS (2026-12-07 spec §9). The auto-fill
+   masonry collapses to ONE grid column so a section's person header sits directly over the boxes
+   it names — at two grid columns the header would line up with the left one and lie about the
+   right. A one-column year never gets this class, so its two-up layout is untouched. */
 .tax-input-grid.is-split {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Married-joint rows: the label track is CAPPED and the row left-justified (2026-09-13 polish
+/* Two-column rows: the label track is CAPPED and the row left-justified (2026-09-13 polish
    spec §12; audit W4: a minmax(0, 1fr) track stretched to 675px and put 604px of nothing between
    the label and its box on 46 rows). 40ch holds the longest label — "Sec 199A QBI deduction (20%
    of qualified REIT/PTP dividends)" already ellipsises with a title fallback. */

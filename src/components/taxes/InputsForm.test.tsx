@@ -1,5 +1,7 @@
 import { StrictMode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { DerivedPreviewOut, TaxInputsOut } from '../../types/api'
@@ -15,6 +17,10 @@ vi.mock('../../api/taxes', async (importOriginal) => ({
 }))
 import { previewTaxInputs, putTaxInputs } from '../../api/taxes'
 import { expectInDocumentOrder } from '../../testing/domOrder'
+
+// The Deductions pointer is a router Link (2026-12-07 spec §9), so every form renders inside a
+// router, as it does on the page. One wrapper for the whole file; `rerender` keeps it.
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: MemoryRouter })
 
 // A fresh object per call: two tests mutate their copy into the PUT echo. Three of the four
 // keys are per-person (the real definitions flag salary, the W-2 family, 401k, HSA and
@@ -1217,5 +1223,56 @@ describe('InputsForm', () => {
       bar.querySelector('kbd') as HTMLElement,
       screen.getByRole('button', { name: 'Save inputs' }),
     )
+  })
+})
+
+describe('InputsForm — filing-status comparison (2026-12-07 spec §9)', () => {
+  it('points the Deductions section at the year’s own status tab in Tax tables', () => {
+    render(
+      <InputsForm inputs={{ ...marriedInputs(), filing_status: 'married_separate' }} onSaved={vi.fn()} />,
+    )
+    // The three published deductions left this form: they depend on filing status, so each
+    // status' tab holds its own — and the door opens the YEAR's status, which this payload names.
+    const link = screen.getByRole('link', { name: 'Tax tables' })
+    expect(link.getAttribute('href')).toBe('/taxes?section=tables&status=married_separate')
+    const line = link.closest('p') as HTMLElement
+    expect(line.textContent).toBe(
+      'Standard deductions and exemption credits depend on filing status. Set them in Tax tables.',
+    )
+    // Under the Deductions heading, and not a row of the grid (rows are boxes; this is a note).
+    const section = line.closest('.tax-section') as HTMLElement
+    expect(within(section).getByRole('heading', { level: 3 }).textContent).toBe('Deductions')
+    expect(line.closest('.tax-input-row')).toBeNull()
+    // Once: the other sections carry no pointer.
+    expect(screen.getAllByRole('link', { name: 'Tax tables' })).toHaveLength(1)
+  })
+
+  it('keeps the page’s own params on the door — the year above all', () => {
+    rtlRender(<InputsForm inputs={inputsFixture()} onSaved={vi.fn()} />, {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={['/taxes?year=2024&section=inputs']}>{children}</MemoryRouter>
+      ),
+    })
+    expect(screen.getByRole('link', { name: 'Tax tables' }).getAttribute('href')).toBe(
+      '/taxes?year=2024&section=tables&status=single',
+    )
+  })
+
+  it('shows both people’s columns on an MFS year — the server lists everyone once married', () => {
+    render(
+      <InputsForm inputs={{ ...marriedInputs(), filing_status: 'married_separate' }} onSaved={vi.fn()} />,
+    )
+    // The comparison fills the joint AND the separate returns from these columns.
+    expect(field('Annual Salary — Alex').value).toBe('$200,000.00')
+    expect(field('Annual Salary — Sam').value).toBe('$90,000.00')
+    expect(screen.queryByText(/One column:/)).toBeNull()
+  })
+
+  it('says where to fix a single column on an MFS year too', () => {
+    render(
+      <InputsForm inputs={{ ...marriedNoRoster(), filing_status: 'married_separate' }} onSaved={vi.fn()} />,
+    )
+    // An MFS year now lists both people, so one column is a roster missing its second person.
+    expect(screen.getByText(/One column: add the second person in Settings → Household/)).toBeTruthy()
   })
 })
