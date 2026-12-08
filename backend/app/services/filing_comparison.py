@@ -21,16 +21,19 @@ screen.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol
 
 from app.services.tax_service import (
     CAPITAL_LOSS_LIMIT,
+    DEDUCTION_BEST,
     MFS_HALF,
     ZERO,
     Bracket,
     EarnerWages,
+    TaxBreakdown,
+    compute_breakdown,
 )
 from app.tax_keys import (
     JURISDICTIONS,
@@ -233,3 +236,163 @@ def payroll_tables_missing(year_tables: Mapping[str, list[Bracket]]) -> list[str
     same payroll tables, so a missing one is the same zero line in every column — reported
     once, at the top, rather than making any column not computable."""
     return [name for name in PER_WORKER_JURISDICTIONS if not year_tables.get(name)]
+
+
+@dataclass(frozen=True)
+class _Run:
+    """One engine run of one return: the result in cents, and the warnings it raised."""
+
+    result: ReturnResult
+    warnings: list[str]
+
+
+def _lines_of(breakdown: TaxBreakdown) -> Lines:
+    return Lines(
+        federal=cents(breakdown.federal.tax),
+        capital_gains=cents(breakdown.capital_gains.tax),
+        niit=cents(breakdown.niit.tax),
+        state=cents(breakdown.state.tax),
+        medicare=cents(breakdown.medicare.tax),
+        social_security=cents(breakdown.social_security.tax),
+        disability=cents(breakdown.disability.tax),
+    )
+
+
+def _sum_lines(lines: Sequence[Lines]) -> Lines:
+    return Lines(
+        **{name: cents(sum((getattr(each, name) for each in lines), ZERO)) for name in LINE_NAMES}
+    )
+
+
+def _total(runs: Sequence[_Run]) -> Decimal:
+    return cents(sum((run.result.total_tax for run in runs), ZERO))
+
+
+def _run(year: int, scenario: ScenarioFeed, feed: ReturnFeed, deduction: str) -> _Run:
+    """One return through the engine, under its scenario's status and tables."""
+    breakdown = compute_breakdown(
+        year,
+        feed.inputs,
+        scenario.tables,
+        filing_status=scenario.filing_status,
+        earners=feed.earners,
+        deduction=deduction,
+    )
+    return _Run(
+        result=ReturnResult(
+            person_id=feed.person_id,
+            name=feed.name,
+            total_tax=cents(breakdown.totals.total_tax),
+            lines=_lines_of(breakdown),
+            agi=cents(breakdown.federal.agi),
+            deduction_method=breakdown.deduction_method,
+            deduction_amount=cents(breakdown.deduction_amount),
+        ),
+        warnings=list(breakdown.warnings),
+    )
+
+
+def _each_best(year: int, scenario: ScenarioFeed) -> tuple[list[_Run], str, list[str]]:
+    """Every return takes its own better deduction: a joint return chooses for itself, and
+    so does each single filer of the Single reference (spec §11.2)."""
+    runs = [_run(year, scenario, feed, DEDUCTION_BEST) for feed in scenario.returns]
+    return runs, RULE_EACH_BEST, []
+
+
+def _not_computable(
+    scenario: ScenarioFeed, missing_tables: list[str], missing_figures: list[str]
+) -> ScenarioResult:
+    """A column with a status table missing carries no totals at all (spec §11.3): walking
+    the income over whichever tables DO exist would be a confident, wrong number. Its rule
+    is the one it starts from — MFS's coupling starts at both-standard."""
+    separate = scenario.filing_status == MARRIED_SEPARATE
+    return ScenarioResult(
+        filing_status=scenario.filing_status,
+        role=scenario.role,
+        is_current=scenario.is_current,
+        tables_missing=missing_tables,
+        figures_missing=missing_figures,
+        computable=False,
+        comparable=False,
+        total_tax=None,
+        difference=None,
+        lines=None,
+        deduction_rule=RULE_BOTH_STANDARD if separate else RULE_EACH_BEST,
+        returns=[],
+        notes=[],
+        warnings=[],
+    )
+
+
+def _scenario(year: int, scenario: ScenarioFeed) -> ScenarioResult:
+    """One column, computed: its returns, and totals and lines that are their sums."""
+    missing_tables = tables_missing(scenario.tables)
+    missing_figures = figures_missing(scenario.figures)
+    if missing_tables:
+        return _not_computable(scenario, missing_tables, missing_figures)
+    runs, rule, notes = _each_best(year, scenario)
+    return ScenarioResult(
+        filing_status=scenario.filing_status,
+        role=scenario.role,
+        is_current=scenario.is_current,
+        tables_missing=missing_tables,
+        figures_missing=missing_figures,
+        computable=True,
+        # Shown, but never deciding: a missing standard deduction inflates the column and
+        # would skew the recommendation (spec §11.3).
+        comparable=not missing_figures,
+        total_tax=_total(runs),
+        difference=None,
+        lines=_sum_lines([run.result.lines for run in runs]),
+        deduction_rule=rule,
+        returns=[run.result for run in runs],
+        notes=notes,
+        # The engine's own sentences, each once however many returns raised it (§11.5).
+        warnings=list(dict.fromkeys(warning for run in runs for warning in run.warnings)),
+    )
+
+
+def _recommend(results: Sequence[ScenarioResult], *, married: bool) -> str | None:
+    """The status to file (spec §11.4). Unmarried: Single, the only legal status. Married:
+    the cheaper of MFJ and MFS, and only when BOTH are comparable; an exact tie, to the
+    cent, goes to MFJ. The Single reference is never a candidate — a married couple cannot
+    file it."""
+    if not married:
+        return SINGLE
+    options = {result.filing_status: result for result in results if result.role == ROLE_OPTION}
+    joint = options.get(MARRIED_JOINT)
+    separate = options.get(MARRIED_SEPARATE)
+    if joint is None or separate is None or not (joint.comparable and separate.comparable):
+        return None
+    return MARRIED_SEPARATE if separate.total_tax < joint.total_tax else MARRIED_JOINT
+
+
+def compare(year: int, scenarios: Sequence[ScenarioFeed], *, married: bool) -> Comparison:
+    """The comparison: every column computed, the recommendation, and each column's
+    difference from the recommended total (spec §11.4) — null with no recommendation or
+    no total of its own. The reference column's can be negative: a marriage penalty."""
+    results = [_scenario(year, scenario) for scenario in scenarios]
+    recommended = _recommend(results, married=married)
+    chosen = next(
+        (
+            result
+            for result in results
+            if result.role == ROLE_OPTION and result.filing_status == recommended
+        ),
+        None,
+    )
+    baseline = None if chosen is None else chosen.total_tax
+    return Comparison(
+        recommended=recommended,
+        scenarios=[
+            replace(
+                result,
+                difference=(
+                    None
+                    if baseline is None or result.total_tax is None
+                    else cents(result.total_tax - baseline)
+                ),
+            )
+            for result in results
+        ],
+    )

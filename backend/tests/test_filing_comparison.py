@@ -126,3 +126,325 @@ def test_the_module_stays_pure():
         "app.services.tax_service",
         "app.tax_keys",
     }
+
+
+# --------------------------------------------------------------------------------------
+# compare(): the columns, readiness, the recommendation
+# --------------------------------------------------------------------------------------
+
+# Payroll is the same under every status (the comparison takes it from the year's own).
+PAYROLL = {
+    "social_security": table(("0.062", "0"), ("0", "150000")),
+    "disability": table(("0.01", "0")),
+}
+TABLES = {
+    SINGLE: PAYROLL
+    | {
+        "federal": table(("0.10", "0"), ("0.20", "50000")),
+        "state": table(("0.05", "0")),
+        "medicare": table(("0.0145", "0"), ("0.0235", "200000")),
+        "capital_gains": table(("0", "0"), ("0.15", "40000")),
+    },
+    MARRIED_JOINT: PAYROLL
+    | {
+        "federal": table(("0.10", "0"), ("0.20", "100000")),
+        "state": table(("0.05", "0")),
+        "medicare": table(("0.0145", "0"), ("0.0235", "250000")),
+        "capital_gains": table(("0", "0"), ("0.15", "80000")),
+    },
+    MARRIED_SEPARATE: PAYROLL
+    | {
+        "federal": table(("0.10", "0"), ("0.20", "50000")),
+        "state": table(("0.05", "0")),
+        "medicare": table(("0.0145", "0"), ("0.0235", "125000")),
+        "capital_gains": table(("0", "0"), ("0.15", "40000")),
+    },
+}
+FIGURES = {
+    SINGLE: {
+        "standard_deduction": D("15000"),
+        "state_standard_deduction": D("5000"),
+        "state_exemption_credits": D("100"),
+    },
+    MARRIED_JOINT: {
+        "standard_deduction": D("30000"),
+        "state_standard_deduction": D("10000"),
+        "state_exemption_credits": D("200"),
+    },
+    MARRIED_SEPARATE: {
+        "standard_deduction": D("15000"),
+        "state_standard_deduction": D("5000"),
+        "state_exemption_credits": D("100"),
+    },
+}
+ME = {"annual_salary": D("248000"), "pay_periods": D("15")}  # 155000 of W-2 wages
+PARTNER = {"annual_salary": D("72000"), "pay_periods": D("20")}  # 60000
+COUPLE = ((1, "Me", ME), (2, "Partner", PARTNER))
+
+
+def merged(*parts: dict[str, Decimal]) -> dict[str, Decimal]:
+    """Dicts summed key by key, the way the router sums a return's columns."""
+    total: dict[str, Decimal] = {}
+    for part in parts:
+        for key, value in part.items():
+            total[key] = total.get(key, D("0")) + value
+    return total
+
+
+def joint_feed(figures, household=None, people=COUPLE) -> fc.ReturnFeed:
+    """One joint return: the household's rows, the status' figures and everybody's rows,
+    one wage bundle per person — the shape `_assemble_earners` gives a two-earner year."""
+    rows = [person for _id, _name, person in people]
+    return fc.ReturnFeed(
+        None,
+        None,
+        inputs=merged(figures, household or {}, *rows),
+        earners=[tax_service.earner_from_inputs(person) for person in rows],
+    )
+
+
+def separate_feeds(figures, household=None, people=COUPLE) -> list[fc.ReturnFeed]:
+    """One return per person: the household's rows on the primary's alone, the status'
+    figures on every one (spec §11.2)."""
+    feeds = []
+    for index, (person_id, name, rows) in enumerate(people):
+        own = (household or {}) if index == 0 else {}
+        feeds.append(fc.ReturnFeed(person_id, name, inputs=merged(figures, own, rows)))
+    return feeds
+
+
+def married_scenarios(tables=TABLES, figures=FIGURES, household=None, year_status=MARRIED_JOINT):
+    """A married year's three columns, built the way the router builds them."""
+    built = []
+    for status, role in fc.SCENARIOS_MARRIED:
+        status_figures = figures.get(status, {})
+        if status == MARRIED_JOINT:
+            returns = [joint_feed(status_figures, household)]
+        else:
+            returns = separate_feeds(status_figures, household)
+        built.append(
+            fc.ScenarioFeed(
+                status,
+                role,
+                status == year_status,
+                returns,
+                fc.scenario_tables(tables.get(status, {}), tables[year_status]),
+                status_figures,
+            )
+        )
+    return built
+
+
+def by_status(comparison: fc.Comparison) -> dict[str, fc.ScenarioResult]:
+    return {scenario.filing_status: scenario for scenario in comparison.scenarios}
+
+
+def test_the_joint_column_is_compute_breakdown_on_the_joint_feed():
+    joint = by_status(fc.compare(YEAR, married_scenarios(), married=True))[MARRIED_JOINT]
+    feed = joint_feed(FIGURES[MARRIED_JOINT])
+    engine = tax_service.compute_breakdown(
+        YEAR,
+        feed.inputs,
+        TABLES[MARRIED_JOINT],
+        filing_status=MARRIED_JOINT,
+        earners=feed.earners,
+    )
+    assert joint.total_tax == fc.cents(engine.totals.total_tax) == D("55337.50")
+    [only] = joint.returns
+    assert (only.person_id, only.name, only.total_tax) == (None, None, D("55337.50"))
+    assert only.agi == D("215000.00")
+    assert (only.deduction_method, only.deduction_amount) == ("standard", D("30000.00"))
+    # 10% x 100000 + 20% x (215000 - 30000 - 100000) = 27000 federal; 5% x (215000 -
+    # 10000) - 200 = 10050 state; 1.45% x 215000 = 3117.50 Medicare, under MFJ's 250000
+    # tier; 6.2% x (150000 capped + 60000) = 13020; 1% x 215000 = 2150 disability.
+    assert joint.lines == fc.Lines(
+        federal=D("27000.00"),
+        capital_gains=D("0.00"),
+        niit=D("0.00"),
+        state=D("10050.00"),
+        medicare=D("3117.50"),
+        social_security=D("13020.00"),
+        disability=D("2150.00"),
+    )
+    assert only.lines == joint.lines
+
+
+def test_mfs_is_the_sum_of_two_returns():
+    separate = by_status(fc.compare(YEAR, married_scenarios(), married=True))[MARRIED_SEPARATE]
+    me, partner = separate.returns
+    # Me: 5000 + 20% x (155000 - 15000 - 50000) = 23000 federal; 5% x 150000 - 100 = 7400
+    # state; 1.45% x 125000 + 2.35% x 30000 = 2517.50 Medicare (MFS's tier is 125000);
+    # 6.2% x 150000 = 9300; 1% x 155000 = 1550.
+    assert (me.person_id, me.name, me.total_tax) == (1, "Me", D("43767.50"))
+    # Partner: 10% x 45000 = 4500; 5% x 55000 - 100 = 2650; 870; 3720; 600.
+    assert (partner.person_id, partner.name, partner.total_tax) == (2, "Partner", D("12340.00"))
+    assert separate.total_tax == me.total_tax + partner.total_tax == D("56107.50")
+    assert separate.lines.federal == D("27500.00")
+
+
+def test_the_single_reference_is_two_single_returns():
+    single = by_status(fc.compare(YEAR, married_scenarios(), married=True))[SINGLE]
+    # Me as above but under Single's 200000 Medicare tier: 1.45% x 155000 = 2247.50.
+    assert [result.total_tax for result in single.returns] == [D("43497.50"), D("12340.00")]
+    assert single.total_tax == D("55837.50")
+    assert (single.role, single.deduction_rule) == (fc.ROLE_REFERENCE, fc.RULE_EACH_BEST)
+
+
+def test_the_additional_medicare_tier_is_each_columns_own():
+    """Spec §11.2: each column walks its own status' Medicare table over each return's
+    combined wages. 215000 jointly is under MFJ's 250000; Me's 155000 alone is over MFS's
+    125000 (2.35% on 30000) but under Single's 200000."""
+    columns = by_status(fc.compare(YEAR, married_scenarios(), married=True))
+    assert columns[MARRIED_JOINT].lines.medicare == D("3117.50")
+    assert columns[MARRIED_SEPARATE].lines.medicare == D("3387.50")
+    assert columns[SINGLE].lines.medicare == D("3117.50")
+
+
+def test_payroll_lines_are_identical_in_every_column():
+    columns = fc.compare(YEAR, married_scenarios(), married=True).scenarios
+    assert {(column.lines.social_security, column.lines.disability) for column in columns} == {
+        (D("13020.00"), D("2150.00"))
+    }
+
+
+def test_the_cheaper_option_is_recommended_and_differences_run_from_it():
+    comparison = fc.compare(YEAR, married_scenarios(), married=True)
+    assert comparison.recommended == MARRIED_JOINT
+    assert [(column.filing_status, column.difference) for column in comparison.scenarios] == [
+        (MARRIED_JOINT, D("0.00")),
+        (MARRIED_SEPARATE, D("770.00")),
+        (SINGLE, D("500.00")),
+    ]
+
+
+def test_separate_is_recommended_when_it_is_cheaper():
+    cheap = TABLES | {
+        MARRIED_SEPARATE: TABLES[MARRIED_SEPARATE] | {"federal": table(("0.05", "0"))}
+    }
+    comparison = fc.compare(YEAR, married_scenarios(tables=cheap), married=True)
+    columns = by_status(comparison)
+    # A 5% MFS federal: Me 7000 + 7400 + 2517.50 + 9300 + 1550; Partner 2250 + 2650 + 870 +
+    # 3720 + 600.
+    assert columns[MARRIED_SEPARATE].total_tax == D("37857.50")
+    assert comparison.recommended == MARRIED_SEPARATE
+    assert columns[MARRIED_SEPARATE].difference == D("0.00")
+    assert columns[MARRIED_JOINT].difference == D("17480.00")
+    assert columns[SINGLE].difference == D("17980.00")
+
+
+def test_the_reference_is_never_recommended_even_when_cheapest():
+    cheap = TABLES | {SINGLE: TABLES[SINGLE] | {"federal": table(("0.01", "0"))}}
+    comparison = fc.compare(YEAR, married_scenarios(tables=cheap), married=True)
+    single = by_status(comparison)[SINGLE]
+    # A 1% Single federal: Me 1400 + 7400 + 2247.50 + 9300 + 1550; Partner 450 + 2650 + 870
+    # + 3720 + 600.
+    assert single.total_tax == D("30187.50")
+    assert comparison.recommended == MARRIED_JOINT
+    # What marrying costs this couple, read backwards: the reference is negative.
+    assert single.difference == D("-25150.00")
+
+
+def test_an_exact_tie_goes_to_mfj():
+    flat = {
+        "federal": table(("0.20", "0")),
+        "state": table(("0.05", "0")),
+        "medicare": table(("0.0145", "0")),
+        "capital_gains": table(("0.15", "0")),
+        "social_security": table(("0.062", "0")),
+        "disability": table(("0.01", "0")),
+    }
+    tables = dict.fromkeys((SINGLE, MARRIED_JOINT, MARRIED_SEPARATE), flat)
+    comparison = fc.compare(YEAR, married_scenarios(tables=tables), married=True)
+    columns = by_status(comparison)
+    # Flat rates, and MFJ's figures exactly twice MFS's: the two totals cannot differ.
+    assert columns[MARRIED_JOINT].total_tax == columns[MARRIED_SEPARATE].total_tax
+    assert columns[MARRIED_JOINT].total_tax == D("65647.50")
+    assert comparison.recommended == MARRIED_JOINT
+    assert columns[MARRIED_SEPARATE].difference == D("0.00")
+
+
+def test_a_missing_status_table_leaves_the_column_without_totals():
+    gap = TABLES | {
+        MARRIED_SEPARATE: {k: v for k, v in TABLES[MARRIED_SEPARATE].items() if k != "federal"}
+    }
+    comparison = fc.compare(YEAR, married_scenarios(tables=gap), married=True)
+    separate = by_status(comparison)[MARRIED_SEPARATE]
+    assert separate.tables_missing == ["federal"]
+    assert (separate.computable, separate.comparable) == (False, False)
+    assert separate.total_tax is None and separate.lines is None and separate.returns == []
+    assert separate.difference is None
+    assert separate.deduction_rule == fc.RULE_BOTH_STANDARD
+    # MFJ has nothing to be compared with: it still computes, but nothing is recommended.
+    assert by_status(comparison)[MARRIED_JOINT].total_tax == D("55337.50")
+    assert comparison.recommended is None
+    assert [column.difference for column in comparison.scenarios] == [None, None, None]
+
+
+def test_missing_figures_compute_but_never_decide():
+    figures = FIGURES | {MARRIED_SEPARATE: {}}
+    comparison = fc.compare(YEAR, married_scenarios(figures=figures), married=True)
+    separate = by_status(comparison)[MARRIED_SEPARATE]
+    assert separate.figures_missing == [
+        "standard_deduction",
+        "state_standard_deduction",
+        "state_exemption_credits",
+    ]
+    assert (separate.computable, separate.comparable) == (True, False)
+    # Nothing deducted anywhere: Me 26000 + 7750 + 2517.50 + 9300 + 1550; Partner 7000 +
+    # 3000 + 870 + 3720 + 600.
+    assert separate.total_tax == D("62307.50")
+    assert tax_service.DEDUCTION_MISSING_WARNING.format(year=YEAR) in separate.warnings
+    assert comparison.recommended is None
+    assert [column.difference for column in comparison.scenarios] == [None, None, None]
+
+
+def test_a_stored_zero_figure_is_present():
+    zero = FIGURES[MARRIED_SEPARATE] | {"state_exemption_credits": D("0")}
+    comparison = fc.compare(
+        YEAR, married_scenarios(figures=FIGURES | {MARRIED_SEPARATE: zero}), married=True
+    )
+    separate = by_status(comparison)[MARRIED_SEPARATE]
+    assert separate.figures_missing == []
+    assert separate.comparable is True
+
+
+def test_a_payroll_table_missing_under_the_years_status_is_zero_in_every_column():
+    """The year is MFJ and MFJ has no Social Security table. MFS and Single DO have one,
+    but payroll comes from the year's own status, so every column carries the same zero."""
+    no_ss = TABLES | {
+        MARRIED_JOINT: {k: v for k, v in TABLES[MARRIED_JOINT].items() if k != "social_security"}
+    }
+    comparison = fc.compare(YEAR, married_scenarios(tables=no_ss), married=True)
+    assert fc.payroll_tables_missing(no_ss[MARRIED_JOINT]) == ["social_security"]
+    assert {column.lines.social_security for column in comparison.scenarios} == {D("0.00")}
+    # Every total above less its 13020 of Social Security.
+    assert [column.total_tax for column in comparison.scenarios] == [
+        D("42317.50"),
+        D("43087.50"),
+        D("42817.50"),
+    ]
+    assert all(column.computable and column.comparable for column in comparison.scenarios)
+    warning = tax_service.JURISDICTION_WARN_MISSING.format(j="social_security", year=YEAR)
+    # Raised by both separate returns, said once (spec §11.5).
+    assert by_status(comparison)[MARRIED_SEPARATE].warnings.count(warning) == 1
+
+
+def test_an_unmarried_year_is_single_alone():
+    def single(tables):
+        return fc.ScenarioFeed(
+            SINGLE,
+            fc.ROLE_OPTION,
+            True,
+            separate_feeds(FIGURES[SINGLE], people=COUPLE[:1]),
+            tables,
+            FIGURES[SINGLE],
+        )
+
+    comparison = fc.compare(YEAR, [single(TABLES[SINGLE])], married=False)
+    assert comparison.recommended == SINGLE
+    [only] = comparison.scenarios
+    assert (only.total_tax, only.difference) == (D("43497.50"), D("0.00"))
+    # Still Single when the column cannot run: it is the only status the year can file.
+    stuck = fc.compare(YEAR, [single({})], married=False)
+    assert stuck.recommended == SINGLE
+    assert stuck.scenarios[0].difference is None
