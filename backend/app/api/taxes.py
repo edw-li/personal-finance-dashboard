@@ -122,6 +122,7 @@ from app.services.espp_calc import (
     qualifying_bounds,
 )
 from app.services.filing_status import (
+    MarriedBasis,
     default_status_for_new_year,
     married_at_year_end,
     unavailable_reason,
@@ -383,7 +384,7 @@ def _return_people(people: list[Person], filing_status: str) -> list[Person]:
 
 async def _married_for_year(
     db: AsyncSession, year: int, filing_status: str
-) -> tuple[bool, str, date | None]:
+) -> tuple[bool, MarriedBasis, date | None]:
     """(married on Dec 31, on what basis, the marriage date) for `year` filed as
     `filing_status`: `services.filing_status.married_at_year_end` over the household's stored
     date (2026-12-07 filing-status spec §4). Pass the YEAR's own stored status whenever the
@@ -613,8 +614,8 @@ def _input_views(
     rows: Sequence[TaxInput | _InputRow],
     columns: list[int | None],
     filing_status: str,
-    figures: Mapping[str, Decimal] | None = None,
     *,
+    figures: Mapping[str, Decimal],
     return_columns: list[int | None] | None = None,
 ) -> _InputViews:
     """Bucket, materialize and assemble one year's rows — the whole chain, once.
@@ -623,7 +624,10 @@ def _input_views(
     merged into the HOUSEHOLD dict exactly where the three household rows sat before they
     moved to `tax_status_figures`, so `computed` is the pre-migration dict for every stored
     year. Only stored figures arrive: a missing one stays absent, and the engine's
-    missing-deduction warning reads as it always has.
+    missing-deduction warning reads as it always has. Required and keyword-only: a caller
+    that forgot them would price the year with no standard deduction and say nothing, so
+    forgetting them is a TypeError instead. The two form paths pass `{}` on purpose, since
+    no computed form line reads a figure.
 
     `return_columns`, when given, are the columns of the people ON the return, where
     `columns` are the ones the Inputs form shows (spec §9). The household totals in
@@ -636,7 +640,7 @@ def _input_views(
     stored = _person_rows(rows, every)
     buckets = _materialized_buckets(stored, every)
     household = {row.key: row.value for row in rows if row.key not in PER_PERSON_KEYS}
-    household.update(figures or {})
+    household.update(figures)
     summed = buckets
     if return_columns is not None:
         summed = {column: buckets[column] for column in return_columns}
@@ -825,7 +829,8 @@ def _engine_feed_from_rows(
     rows: Sequence[TaxInput | _InputRow],
     tables: dict[str, list[Bracket]],
     person_tables: dict[int, dict[str, list[Bracket]]],
-    figures: Mapping[str, Decimal] | None = None,
+    *,
+    figures: Mapping[str, Decimal],
 ) -> EngineFeed:
     """The feed's pure assembly over rows already in hand — stored rows, or the preview's
     `_InputRow`s laid over them. Everything `_engine_feed` decides beyond the reads is here,
@@ -834,10 +839,11 @@ def _engine_feed_from_rows(
     `figures` are the per-status figures to price the year with (2026-12-07 filing-status
     spec §8), merged into the household dict by `_input_views`: `_engine_feed` passes the
     year's own status', a re-assembly passes `feed.figures` back, and the filing comparison
-    passes each status' own."""
+    passes each status' own. Required and keyword-only, as in `_input_views`: a feed
+    assembled without them would price the year with no standard deduction, silently."""
     on_return = _return_people(people, filing_status)
     columns = [person.id for person in on_return] or [None]
-    views = _input_views(year, rows, columns, filing_status, figures)
+    views = _input_views(year, rows, columns, filing_status, figures=figures)
     assembled = _assemble_earners(views.stored, columns, person_tables)
     names = {person.id: person.name for person in on_return}
     # The bundles and the names beside them are ONE list read twice, so a summary can never
@@ -863,7 +869,7 @@ def _engine_feed_from_rows(
         brackets_missing_for_status=_missing_for_status(tables, filing_status, year),
         rows=list(rows),
         roster=list(people),
-        figures=dict(figures or {}),
+        figures=dict(figures),
     )
 
 
@@ -941,8 +947,10 @@ async def _inputs_payload(db: AsyncSession, year: int) -> TaxInputsOut:
     rows = list((await db.execute(select(TaxInput).where(TaxInput.year == year))).scalars())
     # What is STORED in each column and what each column COMPUTES from it (spec §1.4), in
     # the views the preview reads too — so a cell previewed while the user types is the cell
-    # this payload serves after Save.
-    views = _input_views(year, rows, columns, filing_status, return_columns=return_columns)
+    # this payload serves after Save. No figures, on purpose: no computed form line reads one.
+    views = _input_views(
+        year, rows, columns, filing_status, figures={}, return_columns=return_columns
+    )
 
     # ONE suggestion left (spec §1.2) and it is a household key, so it is the same in every
     # column. The nine formulas it used to carry are computed values now, served as `value`
@@ -1538,7 +1546,10 @@ async def preview_inputs(
         for (key, person_id), value in overlaid.items()
     ]
 
-    views = _input_views(year, rows, columns, filing_status, return_columns=return_columns)
+    # No figures, as on the GET this previews (`_inputs_payload`): no computed line reads one.
+    views = _input_views(
+        year, rows, columns, filing_status, figures={}, return_columns=return_columns
+    )
     items: list[DerivedPreviewItemOut] = []
     for key in DERIVED_KEYS:
         per_person = key in PER_PERSON_DERIVED_KEYS

@@ -65,9 +65,8 @@ class TaxStatusOptionOut(BaseModel):
     withholding_people: list[TaxPersonOut] = Field(default_factory=list)
     # Whether the Dec 31 rule lets the year use this status (2026-12-07 filing-status spec
     # §5) and, when it does not, the sentence the PATCH refuses it with. Every status is
-    # available while no marriage date is on file. Defaulted so a hand-built payload in a
-    # test stays valid; the router always stamps both.
-    available: bool = True
+    # available while no marriage date is on file.
+    available: bool
     unavailable_reason: str | None = None
 
 
