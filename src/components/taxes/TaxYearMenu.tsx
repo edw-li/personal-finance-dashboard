@@ -135,7 +135,9 @@ export default function TaxYearMenu({
                 const accepted = await confirm({
                   anchor: event.currentTarget,
                   title: `Delete tax year ${year}?`,
-                  body: 'All of its inputs and brackets will be deleted. This cannot be undone.',
+                  // The delete cascades to every status' deductions & credits too (2026-12-07
+                  // filing-status spec §6.1), so the question names them.
+                  body: 'All of its inputs, brackets and deductions & credits will be deleted. This cannot be undone.',
                   confirmLabel: `Delete ${year}`,
                 })
                 if (!accepted || latest.current.selectedYear !== year || latest.current.deleteDisabled) return

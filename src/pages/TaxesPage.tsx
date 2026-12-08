@@ -1161,7 +1161,7 @@ export default function TaxesPage() {
             disabled={loading}
             yearMin={YEAR_MIN}
             yearMax={YEAR_MAX}
-            createHint="Copies the newest year's bracket tables; the values are then edited in Tax tables."
+            createHint="Copies the newest year’s Single tables and deductions & credits; update both for the new year in Tax tables."
             selectedYear={selectedYear}
             onDelete={deleteYear}
             deleteDisabled={busy || creating}

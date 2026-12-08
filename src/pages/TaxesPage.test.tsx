@@ -419,9 +419,10 @@ function statusOptionsFor(year: number, current: TaxYearOut['filing_status']): T
 }
 const saveInputs = () => screen.getByRole('button', { name: /save inputs/i }) as HTMLButtonElement
 const deleteYearButton = () => { openYearManagement(); return screen.getByRole('button', { name: /^Delete (year|\d{4})…$/ }) as HTMLButtonElement }
-// The one question the delete door asks — worded for a row of tables nobody can get back.
+// The one question the delete door asks — worded for a row of tables nobody can get back, and
+// (2026-12-07 filing-status spec §6.1) for the deductions & credits the delete takes with them.
 const DELETE_2024_CONFIRM =
-  'All of its inputs and brackets will be deleted. This cannot be undone.'
+  'All of its inputs, brackets and deductions & credits will be deleted. This cannot be undone.'
 // The trend chart is found through its own card, never by chart index: the marginal
 // ladder mounts a marker too, and the 2026-08-31 reorder moved the card — position is
 // not identity. The heading swaps to "Tax breakdown — YYYY" while a year is drilled, so
@@ -2648,8 +2649,13 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     expect(dialog.classList.contains('popover-surface')).toBe(true)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect((within(dialog).getByLabelText('New year') as HTMLInputElement).value).toBe('2025')
-    // The create hint names the view the values are edited in — nothing is "below" any more.
-    expect(within(dialog).getByText(/the values are then edited in Tax tables/)).toBeTruthy()
+    // The create hint names what is copied: the newest year's Single tables and their deductions
+    // & credits (2026-12-07 filing-status spec §10.3; createYear clones Single only).
+    expect(
+      within(dialog).getByText(
+        'Copies the newest year’s Single tables and deductions & credits; update both for the new year in Tax tables.',
+      ),
+    ).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create year' }))
     await waitFor(() => expect(vi.mocked(cloneBrackets)).toHaveBeenCalledWith(2025, 2024))
