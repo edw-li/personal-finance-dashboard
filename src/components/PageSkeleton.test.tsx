@@ -114,6 +114,7 @@ describe('ghost parity (motion spec §7; 2026-09-25 polish spec §4.6)', () => {
     expect(page('CompPage')).toContain('height: FEED_SKELETON.compGrants')
     expect(page('EsppPage')).toContain('height: FEED_SKELETON.esppLots')
     expect(page('EsppPage')).toContain('height: FEED_SKELETON.esppOfferings')
+    expect(readFileSync(path.join(__dirname, 'taxes', 'FilingStatusPanel.tsx'), 'utf8')).toContain('height: FEED_SKELETON.taxesFiling')
     // All three cards, at the boxes they really occupy — an unghosted third card let the page
     // grow under the reader when the summary landed.
     // + LEDE_ROW, not a bare literal: the By-group card carries the owner lede now (2026-09-13

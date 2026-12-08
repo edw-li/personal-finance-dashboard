@@ -970,3 +970,53 @@
   background: var(--surface-2);
   font-size: 0.85rem;
 }
+
+/* The Filing status view (2026-12-07 filing-status spec §12): layout only, on existing tokens.
+   The headline block sits under the card's title, one sentence per line. */
+.filing-headline {
+  margin: 0.2rem 0 0.9rem;
+}
+
+.filing-headline-line {
+  margin: 0 0 0.4rem;
+  font-size: 0.9rem;
+}
+
+/* The caution under a recommendation to file separately: the advisory amber, never an error. */
+.filing-headline-caution {
+  margin: 0 0 0.5rem;
+  padding-left: 8px;
+  border-left: 3px solid var(--warn);
+  font-size: 0.8rem;
+}
+
+/* The unmarried reference is never an option on a married year: its figure is muted. */
+.filing-reference .stat-value-figure {
+  color: var(--muted);
+}
+
+/* A door for a column no headline line names (the reference, an unmarried year's Single). */
+.filing-door {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+}
+
+/* The breakdown and the per-return tables scroll sideways rather than squeeze. */
+.filing-table-scroll {
+  overflow-x: auto;
+  margin-top: 0.4rem;
+}
+
+/* Total is the row the columns are compared on. */
+.filing-total-row td {
+  font-weight: 600;
+}
+
+.filing-returns {
+  margin-top: 0.75rem;
+}
+
+/* The standing notes sit apart from the table they qualify. */
+.filing-notes {
+  margin-top: 1rem;
+}
