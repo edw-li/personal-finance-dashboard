@@ -19,9 +19,9 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Add a paycheck profile',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'Fill **Effective date**, **Annual salary** and **Pay periods per year** — the form refuses to save without all three.',
+          'Press **+ New profile**, then fill **Effective date**, **Annual salary** and **Pay periods per year** — the form refuses to save without all three.',
           'Type the contribution percents, **Withholding %**, **Dental & vision**, **HSA** and **HSA coverage**.',
-          'Open **Employer 401(k) match** and **Employer HSA contribution** for the employer side.',
+          'Fill **Employer 401(k) match** and **Employer HSA contribution** for the employer side.',
           'Press **Add profile** — the breakdown, the flow and the pace meters recompute from it.',
         ],
         to: '/paycheck?section=profiles',
@@ -33,7 +33,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Record a raise or an election change',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'The form opens pre-filled from the newest profile, with an empty date and no note.',
+          'Press **+ New profile** — the form opens under the history, pre-filled from the newest profile, with an empty date and no note.',
           'Change only what moved, type the new **Effective date**, and press **Add profile**.',
           'The old row stays as history — nothing is overwritten.',
         ],
@@ -82,7 +82,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Turn a scenario into a profile',
         where: 'Paycheck → Try changes',
         steps: [
-          'Press **Save as profile effective <date>…** — Profiles opens with the form filled and focused.',
+          'Press **Save as profile effective <date>…** — Profiles opens its **New profile** form, filled in, with the date focused.',
           'Check every box, then press the form’s own **Add profile**; that is the only write.',
         ],
         to: '/paycheck?section=changes',
@@ -93,7 +93,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Enter the withholding split',
         where: 'Paycheck → Profiles → Withholding split (optional)',
         steps: [
-          'Open the disclosure and type **Federal withholding %** and **State withholding %** from a paystub.',
+          'Press **+ New profile** (or a row’s **Edit**), open the disclosure and type **Federal withholding %** and **State withholding %** from a paystub.',
           'Taxes then splits its balance into **Federal balance**, **California balance** and **Payroll taxes**, each with its own remedy.',
         ],
         to: '/paycheck?section=profiles',

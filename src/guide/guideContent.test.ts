@@ -284,6 +284,35 @@ describe('guide content — the Projection card claims no direction it cannot kn
   })
 })
 
+// Paycheck → Profiles lists the history first and opens its form from "+ New profile" (2026-12-08
+// manage tabs redesign spec §3.1, §5): the steps that typed straight into an always-open form start
+// at the slot now, and Apply opens the New profile form filled in.
+describe('guide content — Paycheck → Profiles opens its form from + New profile (2026-12-08 spec §3.1)', () => {
+  afterEach(cleanup)
+
+  it('the add, carry-forward and split steps start at the slot', () => {
+    expect(taskText('paycheck-profile-add')).toContain('Press **+ New profile**, then fill **Effective date**')
+    // The two policies are groups in the form, not things to open.
+    expect(taskText('paycheck-profile-add')).toContain('Fill **Employer 401(k) match** and **Employer HSA contribution**')
+    expect(taskText('paycheck-profile-add')).not.toContain('Open **Employer 401(k) match**')
+    expect(taskText('paycheck-profile-carry-forward')).toContain('Press **+ New profile** — the form opens under the history')
+    expect(taskText('paycheck-profile-carry-forward')).not.toContain('The form opens pre-filled')
+    expect(taskText('paycheck-withholding-split')).toContain('Press **+ New profile** (or a row’s **Edit**), open the disclosure')
+  })
+
+  it('Apply opens the New profile form, filled in, with the date focused', () => {
+    expect(taskText('paycheck-apply-scenario')).toContain('Profiles opens its **New profile** form, filled in, with the date focused')
+    expect(taskText('paycheck-apply-scenario')).not.toContain('with the form filled and focused')
+  })
+
+  it('the sandboxes card says which form Apply opens', () => {
+    const card = allCards.find(({ card }) => card.id === 'ref-sandboxes')?.card
+    expect(card).toBeDefined()
+    const text = render(createElement(MemoryRouter, null, card?.body)).container.textContent ?? ''
+    expect(text).toContain('Paycheck opens its New profile form already filled in, and you press its own Add profile')
+  })
+})
+
 // After a comp review (2026-12-06 comp review spec §9): the routine that copies a statement in and
 // works what it sets off, the review words in the glossary, and no line left describing the old
 // one-row-per-year focal history or a grant kind that sets the cliff.

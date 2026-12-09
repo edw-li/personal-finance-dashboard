@@ -231,9 +231,10 @@ export const REFERENCE_CARDS: GuideCard[] = [
         <div className="guide-fact">
           <h4>The doors out</h4>
           <p>
-            Nothing in a sandbox writes. The doors out are explicit and few: Paycheck fills in the profile
-            form and you press its own <b className="guide-label">Add profile</b>; Taxes writes input
-            overrides after showing you before and after; Projection has no apply at all.
+            Nothing in a sandbox writes. The doors out are explicit and few: Paycheck opens its{' '}
+            <b className="guide-label">New profile</b> form already filled in, and you press its own{' '}
+            <b className="guide-label">Add profile</b>; Taxes writes input overrides after showing you
+            before and after; Projection has no apply at all.
           </p>
         </div>
       </div>
