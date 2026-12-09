@@ -296,10 +296,14 @@ it('holds Close and Escape while an add is on the wire, so its status is never p
   fireEvent.change(memberBox(), { target: { value: 'Partner' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
 
-  // The add is on the wire (the submit ran, not swallowed): Close shows but is held, and Escape in
+  // The add is on the wire (the submit ran, not swallowed): Close shows but goes quiet the house way
+  // — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and Escape in
   // the box does nothing — the caret stays where it was.
   expect(vi.mocked(createPerson)).toHaveBeenCalledWith('Partner')
-  expect(close().disabled).toBe(true)
+  expect(close().getAttribute('aria-disabled')).toBe('true')
+  expect(close().disabled).toBe(false)
+  fireEvent.click(close())
+  expect(form.hidden).toBe(false)
   fireEvent.keyDown(memberBox(), { key: 'Escape' })
   expect(form.hidden).toBe(false)
   expect(document.activeElement).toBe(memberBox())
@@ -308,7 +312,10 @@ it('holds Close and Escape while an add is on the wire, so its status is never p
   await act(async () => {
     finishAdd(PARTNER)
   })
-  // Saved, its status read in the still-open inset: Close is offered again.
-  await waitFor(() => expect(close().disabled).toBe(false))
+  // Saved, its status read in the still-open inset: Close is offered again, and puts the form away.
+  await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
   expect(form.hidden).toBe(false)
+  fireEvent.click(close())
+  expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(memberSlot())
 })
