@@ -17,6 +17,8 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../feedback/reveal'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { useFormInset } from '../feedback/useFormInset'
 import { useLatest } from '../reorder/useLatest'
 import DragHandle from '../reorder/DragHandle'
 import {
@@ -46,12 +48,46 @@ interface CategoryFormState {
 const EMPTY_CATEGORY: CategoryFormState = { name: '' }
 
 // Living · Tax · Transfer (2026-09-04 honest-numbers spec §1) on the house's ONE pick-one
-// control, so a category's kind reads like every other three-way choice in the app.
-const KINDS: { value: CategoryKind; label: string }[] = [
-  { value: 'living', label: 'Living' },
-  { value: 'tax', label: 'Tax' },
-  { value: 'transfer', label: 'Transfer' },
+// control, so a category's kind reads like every other three-way choice in the app. Each carries
+// its definition as the button's title (2026-12-08 manage tabs spec §1.5): read while deciding that
+// row's picker, one hover away, where the bulleted list under the table used to say it. Bare — a
+// screen reader says the button's name before its title, so "Living: …" would say it twice; the
+// card's ⓘ puts each under its name (CATEGORIES_HINT).
+const KINDS: { value: CategoryKind; label: string; title: string }[] = [
+  {
+    value: 'living',
+    label: 'Living',
+    title: 'money that left the household — food, housing, a loan payment you must fund each month.',
+  },
+  {
+    value: 'tax',
+    label: 'Tax',
+    title:
+      'an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.',
+  },
+  {
+    value: 'transfer',
+    label: 'Transfer',
+    title: 'money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.',
+  },
 ]
+
+// The two sentences the rules line shortens, whole and word for word (2026-12-08 manage tabs spec
+// §1.5): what the order is FOR (2026-09-23 reorder spec §8.1) and what a kind change does.
+const ORDER_SENTENCE =
+  'The Monthly update lists categories in this order — a spreadsheet column pasted there fills them in this order too.'
+const KIND_SENTENCE =
+  'Changing a kind recomputes ALL history: every month, chart and projection that reads it moves, not just this one. The change is recorded in Activity.'
+
+// The card's ⓘ: what the table is, then everything the notes under it used to say — the order
+// sentence, the three kind definitions each under its kind's name ("Living: money that left…"), the
+// kind sentence — so no sentence the card said is lost.
+const CATEGORIES_HINT = [
+  "The spending matrix's rows. Retire keeps a category out of the wizard without losing its history; delete only works while a category has no monthly rows. The slug never changes — it is the workbook importer's key. Drag a row by its grip to change the order the app lists categories in.",
+  ORDER_SENTENCE,
+  ...KINDS.map((kind) => `${kind.label}: ${kind.title}`),
+  KIND_SENTENCE,
+].join(' ')
 
 /**
  * The Settings Spending-categories card (2026-08-26 spec §6). The CRUD endpoints have
@@ -111,6 +147,22 @@ export default function CategoriesCard() {
     setLastCategories(categories)
     setPendingOrder(null)
   }
+  // The form is an inset under the table now, opened on demand (2026-12-08 manage tabs spec §3.4,
+  // §1.2). An edit's save clears editingId before its reload lands: the inset hides with focus still
+  // on its Save, the hook hands focus to the "+ New category" slot, and the landing effect above puts
+  // it on the saved row's Edit once the reload is in. While a save is on the wire, Close and Escape
+  // hold, so its status line — or its refusal — is never put away unread inside a closed form. `busy`
+  // is the form's own save flag, not the card's request count: drags, deletes and kind changes raise
+  // that one too, and none of them writes to the inset.
+  const inset = useFormInset({
+    formRef,
+    editing: editingId !== null,
+    empty: loaded && categories.length === 0,
+    busy: saveState.status === 'saving',
+  })
+  // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
+  // and renamed: `shown` is already the rows the table draws.
+  const { shown: insetShown, slotRef } = inset
   // What the table draws: the dropped order while its save is in flight, else the server's.
   const shown = (pendingOrder ?? categories).map((row) => ({ ...row, ...rowUpdates[row.id] }))
   const nameOf = new Map(shown.map((category) => [category.id, category.name]))
@@ -151,7 +203,9 @@ export default function CategoriesCard() {
     setFormError(null)
     saveState.clearError()
   }
-  useEscapeCancel(formRef, cancelEdit, editingId !== null)
+  // An edit's own Escape and Cancel hold while its save is on the wire, as add mode's Close does: a
+  // refusal must land in the form it answers, never in one already folded away (manage tabs §1.2).
+  useEscapeCancel(formRef, cancelEdit, editingId !== null && saveState.status !== 'saving')
   const latest = useLatest({ editingId, cancelEdit, load, rows: categories })
 
   const submit = () => {
@@ -225,9 +279,15 @@ export default function CategoriesCard() {
         if (latest.current.editingId === category.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      focusAfter: () => neighbour?.isConnected
-        ? neighbour.querySelector<HTMLButtonElement>('[data-delete]')
-        : formRef.current?.querySelector<HTMLInputElement>('input') ?? null,
+      // Today's fallbacks, then the inset's (2026-12-08 manage tabs spec §1.2): the neighbour's
+      // Delete; else the form's first field while the inset shows (an emptied list shows it, and the
+      // reload has committed by now); else the "+ New category" slot — never a hidden box.
+      focusAfter: () => {
+        if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
+        const editor = formRef.current
+        if (editor === null) return null
+        return editor.hidden ? slotRef.current : editor.querySelector<HTMLInputElement>('input')
+      },
       onRestored: () => latest.current.load(),
       restoredRow: () => findRow(category.id),
     }))
@@ -309,44 +369,26 @@ export default function CategoriesCard() {
     <section className="card span-12" id="categories">
       <h2 className="eyebrow">
         Spending categories
-        <InfoHint text="The spending matrix's rows. Retire keeps a category out of the wizard without losing its history; delete only works while a category has no monthly rows. The slug never changes — it is the workbook importer's key. Drag a row by its grip to change the order the app lists categories in." />
+        <InfoHint text={CATEGORIES_HINT} />
       </h2>
       <FeedBanner error={loadError} retry={() => load()} retryLabel="Retry loading the categories" />
-      {!loaded && loadError === null && <SettingsGhost height={695} />}
+      {/* The loaded card at 1440 in Edge on production data (2026-12-09): 568.6 tall — the rules
+          line, the capped table and its slot. A ghosted card stands 3.2 over its constant, so 565. */}
+      {!loaded && loadError === null && <SettingsGhost height={565} />}
       {loaded && (
         <>
-          <form
-            ref={formRef}
-            className="category-form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit()
-            }}
-          >
-            <label>
-              Category name
-              <input
-                className="field-input"
-                value={form.name}
-                onChange={(e) => setText('name')(e.target.value)}
-              />
-            </label>
-            <div className="settings-card-actions">
-              <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy}>
-                {editingId !== null ? 'Save category' : 'Add category'}
-              </SaveButton>
-              {editingId !== null && (
-                <button type="button" className="button" onClick={cancelEdit}>
-                  Cancel
-                </button>
-              )}
-              {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
-            </div>
-          </form>
           {categories.length === 0 ? (
-            <p className="empty-note">No categories yet — add the first one above.</p>
+            <p className="empty-note">No categories yet — add the first one below.</p>
           ) : (
             <>
+              {/* The rules line (2026-12-08 manage tabs spec §1.5): what the order is FOR — the wizard
+                  walks it and a positional paste fills it (reorder spec §8.1) — and what a kind
+                  change does, said before the rows. The two sentences it shortens, and the three kind
+                  definitions, read whole in the ⓘ; each definition also rides its kind button's title. */}
+              <p className="drill-hint form-rules">
+                The Monthly update lists categories in this order — a pasted column fills them in this
+                order too. Changing a kind recomputes all history.
+              </p>
               <CategoriesTable
                 categories={shown}
                 busy={busy && Object.keys(rowUpdates).length === 0}
@@ -368,35 +410,45 @@ export default function CategoriesCard() {
                   aria-describedby target and the lift/move/drop announcements (spec §2.4). */}
               <ReorderInstructions id={reorder.instructionsId} />
               <ReorderLiveRegion text={reorder.announcement} />
-              {/* What the order is FOR (2026-09-23 reorder spec §8.1): the wizard walks it, and a
-                  positional paste fills it — so moving a row here moves where a pasted value lands. */}
-              <p className="settings-note">
-                The Monthly update lists categories in this order — a spreadsheet column pasted
-                there fills them in this order too.
-              </p>
-              {/* ONE line per kind (spec §1): the three definitions are read while deciding
-                  a single row's picker, so they have to be scannable side by side, not
-                  buried in a paragraph the reader has to parse to find their case. */}
-              <ul className="settings-note">
-                <li>
-                  Living: money that left the household — food, housing, a loan payment you
-                  must fund each month.
-                </li>
-                <li>
-                  Tax: an income-tax payment made from take-home — the April bill, estimated
-                  payments; payroll withholding is not here, it never reaches net pay.
-                </li>
-                <li>
-                  Transfer: money that stayed yours — a brokerage or savings deposit, extra
-                  principal — part of net worth, not spend.
-                </li>
-              </ul>
-              <p className="settings-note">
-                Changing a kind recomputes ALL history: every month, chart and projection
-                that reads it moves, not just this one. The change is recorded in Activity.
-              </p>
             </>
           )}
+          <FormAddSlot inset={inset} label="+ New category" draftKept={editingId === null && form.name !== ''} />
+          <form
+            ref={formRef}
+            className="form-inset form-inset-raised"
+            hidden={!insetShown}
+            onSubmit={(e) => {
+              e.preventDefault()
+              submit()
+            }}
+          >
+            <div className="form-inset-head">
+              <h3 className="form-inset-title">{editingId !== null ? 'Edit category' : 'New category'}</h3>
+              <span className="form-inset-mode">{editingId !== null ? savedName : 'lands at the end of the list'}</span>
+            </div>
+            <div className="form-fields">
+              <label className="form-field">
+                Category name
+                <input
+                  className="field-input"
+                  value={form.name}
+                  onChange={(e) => setText('name')(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="form-inset-foot">
+              <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy}>
+                {editingId !== null ? 'Save category' : 'Add category'}
+              </SaveButton>
+              {editingId !== null && (
+                <BusyButton type="button" className="button" inert={saveState.status === 'saving'} onClick={cancelEdit}>
+                  Cancel
+                </BusyButton>
+              )}
+              <FormInsetClose inset={inset} what="new category" />
+              {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
+            </div>
+          </form>
         </>
       )}
     </section>

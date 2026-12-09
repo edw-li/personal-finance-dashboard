@@ -9,12 +9,15 @@ function stripComments(css: string): string {
 }
 
 /** Every declaration of `selector`, concatenated — a rule split across two blocks (or
- *  repeated under a media query) still answers as one. */
+ *  repeated under a media query) still answers as one. The `}`, `{` or `,` before a selector is
+ *  looked behind at, not consumed: consumed, the `}` closing one block could not also open the
+ *  next, so a block straight after another of the same selector went unread (found 2026-12-08,
+ *  when the shared card form's label rule stood as two adjacent blocks). */
 function declarationsFor(css: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const blocks = [...stripComments(css).matchAll(new RegExp(`(^|[,{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g'))]
+  const blocks = [...stripComments(css).matchAll(new RegExp(`(?<=^|[,{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g'))]
   if (blocks.length === 0) throw new Error(`no ${selector} block`)
-  return blocks.map((m) => m[2]).join(' ')
+  return blocks.map((m) => m[1]).join(' ')
 }
 
 const settings = readFileSync(path.resolve(__dirname, 'settings.css'), 'utf8')
@@ -95,6 +98,68 @@ describe('settings.css', () => {
       .replace(/:\s+/g, ':')
     expectBorderModel(reformatted)
     expectActionsCell(reformatted)
+  })
+
+  // The manage cards' rules lines (2026-12-08 manage tabs spec §1.5) ride .drill-hint, whose margin
+  // the grammar's .form-rules zeroes; on this page each stands 0.6rem off the list it governs.
+  it('spaces a rules line off the list under it', () => {
+    expect(declarationsFor(settings, '.settings-page .form-rules')).toContain('margin-bottom: 0.6rem;')
+  })
+
+  // Household (2026-12-08 manage tabs spec §3.4): the marriage date is a compact row under the
+  // members — its box, Save beside it, its two help lines under the row — and no longer grows to fill
+  // the card's foot. Flex order draws Save beside the box; the DOM keeps the box, the lines, then Save.
+  it('draws the marriage date as a compact row, never stretched to the card’s foot', () => {
+    const row = declarationsFor(settings, '.household-date')
+    expect(row).toContain('display: flex;')
+    expect(row).toContain('flex-wrap: wrap;')
+    expect(row).toContain('align-items: flex-end;')
+    expect(row).not.toContain('flex: 1;')
+    expect(row).not.toContain('flex-direction: column;')
+    expect(declarationsFor(settings, '.household-date > .form-field')).toContain('flex: 0 1 10rem;')
+    expect(declarationsFor(settings, '.household-date > .settings-card-actions')).toContain('display: contents;')
+    expect(declarationsFor(settings, '.household-date > .settings-card-actions > .button')).toContain('order: 1;')
+    const status = declarationsFor(settings, '.household-date > .settings-card-actions > .save-status')
+    expect(status).toContain('order: 2;')
+    expect(status).toContain('flex-basis: 100%;')
+    const lines = declarationsFor(settings, '.household-date > .settings-note')
+    expect(lines).toContain('order: 3;')
+    expect(lines).toContain('flex-basis: 100%;')
+    expect(declarationsFor(settings, '.household-date .field-input')).toContain('font-family: inherit;')
+  })
+
+  // The member field keeps the grammar's 11rem column where the card has room for it — not stretched
+  // across a card that spans the row (≤1000px) — and shrinks to the card where it has not.
+  it('lets the slot row and the inset bring their own space under the members, the member field the grammar’s column, never wider than the card', () => {
+    expect(declarationsFor(settings, '.household-people')).toContain('margin: 0;')
+    // The inset's gap under its slot's list is the grammar's (.form-add-row + .form-inset).
+    expect(() => declarationsFor(settings, '.settings-page .form-inset')).toThrow()
+    expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
+      'grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));',
+    )
+  })
+
+  // Spending categories (2026-12-08 manage tabs spec §3.4): the form is a grammar inset now, so the
+  // page's two-column form grid is gone, and its selector with it from the upper-case label stack.
+  it('drops the Spending categories form grid — the inset wears the grammar', () => {
+    expect(() => declarationsFor(settings, '.category-form')).toThrow()
+    expect(stripComments(settings)).not.toMatch(/\.category-form\b/)
+  })
+
+  // Accounts (2026-12-08 manage tabs spec §3.4): the roster's form is a grammar inset too — its
+  // three-column grid, its 900px two-column step and its selector in the upper-case label stack go;
+  // the checkbox keeps reading left to right; the shared management form (Assistant, Calendar feed,
+  // Limits, Plan assumptions, Price refresh) keeps its label stack.
+  it('drops the Accounts form grid and its narrow step, keeps the checkbox a row, and leaves the shared card form alone', () => {
+    expect(() => declarationsFor(settings, '.accounts-form')).toThrow()
+    expect(stripComments(settings)).not.toMatch(/\.accounts-form\b/)
+    const check = declarationsFor(settings, '.form-field.accounts-check')
+    expect(check).toContain('flex-direction: row;')
+    expect(check).toContain('align-items: center;')
+    expect(check).toContain('gap: 0.4rem;')
+    const shared = declarationsFor(settings, '.settings-card-form label')
+    expect(shared).toContain('max-width: 320px;')
+    expect(shared).toContain('text-transform: uppercase;')
   })
 })
 

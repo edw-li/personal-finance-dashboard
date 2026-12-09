@@ -591,7 +591,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add a card',
         where: 'Credit cards → Manage → Card roster',
         steps: [
-          'Press **+ Add card** in the title row — Manage opens with the name box focused.',
+          'Press **+ Add card** in the title row — Manage opens with the name box focused. Or, on Manage, press **+ New card** under the roster.',
           'Fill **Card name**, **Annual fee**, **Rewards currency** and **Point value (¢)** — cents per point, 1 for cash back.',
           'Pick the **Owner**, list any **Authorized users**, set **Opened** and the **Linked liability account**.',
           'Press **Add card**; the roster lists it and the matrix grows a column.',
@@ -604,7 +604,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Set the opened date',
         where: 'Credit cards → Manage → Opened',
         steps: [
-          'Type the day the card was opened.',
+          'Press **Edit** on the card — or **+ New card** for a new one — then type the day it was opened in **Opened**.',
           'It dates the anniversary, the annual fee and any anniversary-cadence credit on the calendar.',
           'The year-two anniversary event also notes that the card falls off 5/24.',
         ],
@@ -617,7 +617,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Choose who holds a card',
         where: 'Credit cards → Manage → Owner',
         steps: [
-          'Pick a person in **Owner**, or pick **Joint** for a shared card. A new card follows the selected owner; on All it starts on the primary person.',
+          'Press **Edit** on the card — or **+ New card** for a new one — then pick a person in **Owner**, or **Joint** for a shared card.',
+          'A new card follows the selected owner; on All it starts on the primary person.',
           'Rewards, Credit lines, the tiles and the Manage roster follow **Whose**. Each person shows only their cards; Joint shows only shared cards.',
           'Choose **All** to see or reorder the whole household roster. The household wallet comparison and card-detail verdict always compare the full lineup.',
         ],
@@ -629,7 +630,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add a reward category',
         where: 'Credit cards → Manage → Categories & weights',
         steps: [
-          'Type the **Category name**.',
+          'Press **+ New category** under the list — with none yet, the form is already open — then type the **Category name**.',
           'Map it to a **Spending category (for auto weight)**, or type an **Annual spend override**.',
           'Use **Pin to card** to force the answer for that row, then press **Add category**.',
         ],

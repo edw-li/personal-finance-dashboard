@@ -10,13 +10,16 @@ import {
 } from '../../api/creditCards'
 import { undoBatch } from '../../api/lifecycle'
 import BusyButton from '../feedback/BusyButton'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
+import { useFormInset } from '../feedback/useFormInset'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../feedback/reveal'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import { useScrollEdges } from '../useScrollEdges'
 import DragHandle from '../reorder/DragHandle'
 import {
   ORDER_RESTORED,
@@ -99,17 +102,36 @@ export default function CategoriesPanel({
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [baseline, setBaseline] = useState(EMPTY_CATEGORY)
-  const saveState = useSaveState({ dirty: JSON.stringify(form) !== JSON.stringify(baseline) })
+  // Named once: the save state reads it, and so does the slot's "· draft kept".
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
+  const saveState = useSaveState({ dirty })
   const formRef = useRef<HTMLFormElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   const editingRef = useLatest(editingId)
+  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.3): the form
+  // shows while it is open for adding, while a category is in edit, and as an empty list's state.
+  // The page mounts this panel only once its categories have loaded, so an empty `categories` is a
+  // real "no categories yet", never a list still on its way. `busy` is the form's OWN save, not the
+  // panel's request count (deletes, Undo, reorders and the seed put no status in this foot): while
+  // it runs, Close and Escape hold, so the save's status or error is never put away unseen.
+  const inset = useFormInset({ formRef, editing: editingId !== null, empty: categories.length === 0, busy: saveState.status === 'saving' })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown, open, slotRef } = inset
+  /** Where the caret goes when the row meant for it is not on screen: the form's first box while
+   *  the inset shows, else the slot standing in its place — never a box in a hidden form, which
+   *  would leave it on <body> (spec §1.2). A form hiding on this same commit (an edit ending)
+   *  still counts as shown here; useFormInset's hand-off then moves the caret on to the slot. */
+  const formFallback = () => {
+    const formEl = formRef.current
+    return formEl !== null && !formEl.hidden ? formEl.querySelector<HTMLElement>('input') : slotRef.current
+  }
   const deleteWithUndo = useDeleteWithUndo()
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
   const rowFor = (id: number) => document.getElementById(`reward-category-row-${id}`)
   const focusRow = (id: number, flash = false) => {
     const row = rowFor(id)
-    if (!row) { formRef.current?.querySelector<HTMLInputElement>('input')?.focus(); return }
+    if (!row) { formFallback()?.focus(); return }
     revealRow(row)
     if (flash) flashElement(row)
     row.querySelector<HTMLElement>('[data-row-edit]')?.focus({ preventScroll: true })
@@ -128,7 +150,9 @@ export default function CategoriesPanel({
     resetForm()
     if (id !== null) focusRow(id)
   }
-  useEscapeCancel(formRef, cancelEdit, editingId !== null)
+  // An edit's own Escape holds while its save runs (2026-12-08 manage tabs redesign spec §1.2):
+  // ending the edit would hide the inset, and a failed save's error would land in a closed form.
+  useEscapeCancel(formRef, cancelEdit, editingId !== null && saveState.status !== 'saving')
 
   // Requests in flight — counted, never flagged (lane R3 review): a toast's Undo clicked while
   // a later drop's PUT is out settles on its own, and whichever answers first must not wake
@@ -164,6 +188,13 @@ export default function CategoriesPanel({
   )
   const orderedRef = useLatest(ordered)
   const categoryById = new Map(ordered.map((category) => [category.id, category]))
+  /** The category in edit as stored, for the inset's head. */
+  const editedCategory = editingId === null ? undefined : categoryById.get(editingId)
+  // The cap's "more below" (2026-12-08 manage tabs redesign spec §3.3): the box names the edges that
+  // still hide rows, and categories.css fades its foot while rows hide there, as the table-scroll
+  // boxes do. `active`, because the box renders only once there are rows.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(scrollRef, ordered.length > 0, 'xy')
 
   const activeCards = cards.filter((c) => c.is_active)
   const spendingName = new Map(spendingCategories.map((c) => [c.id, c.name]))
@@ -271,11 +302,16 @@ export default function CategoriesPanel({
       row: rowFor(category.id),
       request: () => deleteRewardCategory(category.id),
       onDeleted: async () => {
-        if (editingRef.current === category.id) resetForm()
+        if (editingRef.current === category.id) {
+          // The reset leaves the caret in Category name, as it always has. The inset stays open in
+          // add mode, so that box is still on screen once the edit is gone (spec §1.2).
+          open()
+          resetForm()
+        }
         await reload()
       },
       focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-edit]') : null)
-        ?? formRef.current?.querySelector<HTMLElement>('input') ?? null,
+        ?? formFallback(),
       onRestored: () => track(async () => { await reload() }),
       restoredRow: () => rowFor(category.id),
     }))
@@ -438,81 +474,6 @@ export default function CategoriesPanel({
           </button>
         </p>
       )}
-      <form
-        ref={formRef}
-        className="categories-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <label>
-          Category name
-          <input
-            id="reward-category-name"
-            className="field-input"
-            value={form.name}
-            onChange={(e) => set('name')(e.target.value)}
-          />
-        </label>
-        <label>
-          Annual spend override
-          <AmountInput
-            id="reward-category-spend"
-            kind="money"
-            value={form.annual_spend}
-            onValueChange={set('annual_spend')}
-            placeholder="blank = auto"
-          />
-        </label>
-        <label>
-          Spending category (for auto weight)
-          <select
-            className="field-input"
-            value={form.spending_category_id}
-            onChange={(e) => set('spending_category_id')(e.target.value)}
-          >
-            <option value="">— none —</option>
-            {spendingCategories.map((category) => (
-              <option key={category.id} value={String(category.id)}>
-                {category.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Pin to card
-          <select
-            className="field-input"
-            value={form.pinned_card_id}
-            onChange={(e) => set('pinned_card_id')(e.target.value)}
-          >
-            <option value="">— best card wins —</option>
-            {activeCards.map((card) => (
-              <option key={card.id} value={String(card.id)}>
-                {card.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="categories-form-actions">
-          <FeedBanner error={error} />
-          <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy || undefined}>
-            {editingId !== null ? 'Save category' : 'Add category'}
-          </SaveButton>
-          {error === null && <SaveStatus state={saveState} />}
-          {editingId !== null && (
-            <button
-              type="button"
-              className="button"
-              aria-label="Cancel the category edit"
-              onClick={cancelEdit}
-            >
-              Cancel
-            </button>
-          )}
-        </div>
-      </form>
       {ordered.length > 0 && (
         <>
           {/* Once per list and outside the table — a <span> is not a valid child of one (lane
@@ -523,7 +484,7 @@ export default function CategoriesPanel({
               niche MCC category, and the rest of the page must stay reachable (wherever this
               panel sits — the 2026-08-31 reorder moved it below the matrix). A drag near its
               edge scrolls the box; a keyboard move keeps the landing row in view (lane R0). */}
-          <div className="categories-scroll">
+          <div className="categories-scroll" ref={scrollRef}>
             <table className="data-table categories-table reorder-table">
               <thead>
                 <tr>
@@ -567,37 +528,39 @@ export default function CategoriesPanel({
                     {/* Shut while a row is lifted, as during a save (lane R0 consumer rule 5): a
                         click mid-drag would act on a row that is about to move. */}
                     <td className="row-actions">
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        data-row-edit
-                        aria-label={`Edit ${category.name}`}
-                        inert={busy || rowBusy.has(category.id) || reorder.active}
-                        onClick={() => startEdit(category)}
-                      >
-                        Edit
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={
-                          category.is_active ? `Hide ${category.name}` : `Show ${category.name}`
-                        }
-                        busy={rowBusy.has(category.id)}
-                        inert={busy || reorder.active}
-                        onClick={() => toggleActive(category)}
-                      >
-                        {category.is_active ? 'Hide' : 'Show'}
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={`Delete ${category.name}`}
-                        inert={busy || rowBusy.has(category.id) || reorder.active}
-                        onClick={() => remove(category)}
-                      >
-                        Delete
-                      </BusyButton>
+                      <div className="categories-actions">
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          data-row-edit
+                          aria-label={`Edit ${category.name}`}
+                          inert={busy || rowBusy.has(category.id) || reorder.active}
+                          onClick={() => startEdit(category)}
+                        >
+                          Edit
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={
+                            category.is_active ? `Hide ${category.name}` : `Show ${category.name}`
+                          }
+                          busy={rowBusy.has(category.id)}
+                          inert={busy || reorder.active}
+                          onClick={() => toggleActive(category)}
+                        >
+                          {category.is_active ? 'Hide' : 'Show'}
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete ${category.name}`}
+                          inert={busy || rowBusy.has(category.id) || reorder.active}
+                          onClick={() => remove(category)}
+                        >
+                          Delete
+                        </BusyButton>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -606,6 +569,105 @@ export default function CategoriesPanel({
           </div>
         </>
       )}
+      {/* The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.1, §3.3): the
+          slot stands under the categories while the inset is closed, and the inset in its place
+          while it is open. The slot's own reveal is Edit's: the caret lands in Category name. */}
+      <FormAddSlot
+        inset={inset}
+        label="+ New category"
+        draftKept={editingId === null && dirty}
+        onOpen={() => revealEditor(formRef.current, '#reward-category-name')}
+      />
+      <form
+        ref={formRef}
+        className="categories-form form-inset form-inset-raised"
+        hidden={!shown}
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <div className="form-inset-head">
+          <h3 className="form-inset-title">{editingId !== null ? 'Edit category' : 'New category'}</h3>
+          {editedCategory !== undefined && <span className="form-inset-mode">{editedCategory.name}</span>}
+        </div>
+        {/* One group, so no fieldset and no legend (spec §1.3): the boxes sit straight in the grid,
+            in the order they are typed in, and the inset's title names them. */}
+        <div className="form-fields">
+          <label className="form-field">
+            Category name
+            <input
+              id="reward-category-name"
+              className="field-input"
+              value={form.name}
+              onChange={(e) => set('name')(e.target.value)}
+            />
+          </label>
+          <label className="form-field">
+            Annual spend override
+            <AmountInput
+              id="reward-category-spend"
+              kind="money"
+              value={form.annual_spend}
+              onValueChange={set('annual_spend')}
+              placeholder="blank = auto"
+            />
+          </label>
+          <label className="form-field">
+            Spending category (for auto weight)
+            <select
+              className="field-input"
+              value={form.spending_category_id}
+              onChange={(e) => set('spending_category_id')(e.target.value)}
+            >
+              <option value="">— none —</option>
+              {spendingCategories.map((category) => (
+                <option key={category.id} value={String(category.id)}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="form-field">
+            Pin to card
+            <select
+              className="field-input"
+              value={form.pinned_card_id}
+              onChange={(e) => set('pinned_card_id')(e.target.value)}
+            >
+              <option value="">— best card wins —</option>
+              {activeCards.map((card) => (
+                <option key={card.id} value={String(card.id)}>
+                  {card.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {/* The order in every inset (spec §1.4): the submit, Cancel while editing, Close while
+            adding, then the status text — a failure's sentence, or "Unsaved changes" / "Saved ✓". */}
+        <div className="form-inset-foot">
+          <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy || undefined}>
+            {editingId !== null ? 'Save category' : 'Add category'}
+          </SaveButton>
+          {/* Quiet while the edit's save runs, as Escape is (spec §1.2): BusyButton's aria-disabled
+              swallows the press and keeps a caret left on it. */}
+          {editingId !== null && (
+            <BusyButton
+              type="button"
+              className="button"
+              aria-label="Cancel the category edit"
+              inert={saveState.status === 'saving'}
+              onClick={cancelEdit}
+            >
+              Cancel
+            </BusyButton>
+          )}
+          <FormInsetClose inset={inset} what="new category" />
+          <FeedBanner error={error} />
+          {error === null && <SaveStatus state={saveState} />}
+        </div>
+      </form>
     </section>
   )
 }

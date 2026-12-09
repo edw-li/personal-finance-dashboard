@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ApiError } from '../../api/client'
 import { createVestException, deleteVestException, fetchVestExceptions } from '../../api/comp'
 import { undoBatch } from '../../api/lifecycle'
 import ToastProvider from '../ToastProvider'
+import { expectInDocumentOrder } from '../../testing/domOrder'
 import type { VestDateExceptionOut } from '../../types/api'
 import VestExceptionsPanel from './VestExceptionsPanel'
 
@@ -38,6 +39,16 @@ function renderPanel() {
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } })
 const table = () => screen.getByRole('table')
+/** The exception form and its "+ New exception" slot. Role queries skip a hidden subtree, so the
+ *  form is found through its first box and the slot with `hidden: true`; open is `form.hidden === false`. */
+const exceptionForm = () => document.getElementById('comp-exception-scheduled')?.closest('form') as HTMLFormElement
+const exceptionSlot = () => screen.getByRole('button', { name: /^\+ New exception/, hidden: true }) as HTMLButtonElement
+
+/** Open the inset from its slot and say it is open: a label query finds a box in a hidden form. */
+function openExceptionForm() {
+  fireEvent.click(exceptionSlot())
+  expect(exceptionForm().hidden).toBe(false)
+}
 
 beforeEach(() => {
   vi.mocked(fetchVestExceptions).mockResolvedValue([MARCH, DECEMBER])
@@ -65,6 +76,20 @@ describe('VestExceptionsPanel', () => {
     expect(screen.getByRole('heading', { name: /Vest-date exceptions/ })).toBeTruthy()
   })
 
+  it('holds each row’s Delete in a flex row inside a plain cell, as the other Comp tables do', async () => {
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+
+    const rows = table().querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      const cell = row.querySelector(':scope > td.row-actions') as HTMLElement
+      // A td set to flex is boxed into an anonymous cell only as tall as its buttons (CompPage.css).
+      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
+      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Delete'])
+    }
+  })
+
   it('says every vest follows the company grid when there are none', async () => {
     vi.mocked(fetchVestExceptions).mockResolvedValue([])
     renderPanel()
@@ -84,11 +109,16 @@ describe('VestExceptionsPanel', () => {
       .mockResolvedValueOnce([MARCH, DECEMBER])
     renderPanel()
     await screen.findByText('moved for a holiday')
+    openExceptionForm()
 
     type('Scheduled date', '2031-06-18')
     type('Actual date', '2031-06-17')
     type('Exception note', '  broker moved it  ')
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    // Pressed from the button: the slot already put the caret in Scheduled date, and the caret
+    // check below must still prove that the save hands it back there.
+    const add = screen.getByRole('button', { name: 'Add exception' })
+    add.focus()
+    fireEvent.click(add)
 
     await waitFor(() => expect(createVestException).toHaveBeenCalledTimes(1))
     expect(vi.mocked(createVestException).mock.calls[0][0]).toEqual({
@@ -102,6 +132,8 @@ describe('VestExceptionsPanel', () => {
     // The boxes empty for the next one, and the caret waits in the first.
     expect(field('Scheduled date').value).toBe('')
     expect(document.activeElement).toBe(field('Scheduled date'))
+    // The form stays open for the next one, as it always did.
+    expect(exceptionForm().hidden).toBe(false)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
     await screen.findByText('Undone — the Jun 18, 2031 exception is gone')
@@ -113,6 +145,7 @@ describe('VestExceptionsPanel', () => {
   it('requires both dates before spending a request, caret on the first one missing', async () => {
     renderPanel()
     await screen.findByText('moved for a holiday')
+    openExceptionForm()
 
     type('Scheduled date', '2031-06-18')
     fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
@@ -131,6 +164,7 @@ describe('VestExceptionsPanel', () => {
     )
     renderPanel()
     await screen.findByText('moved for a holiday')
+    openExceptionForm()
 
     type('Scheduled date', '2031-06-17')
     type('Actual date', '2031-06-16')
@@ -149,6 +183,7 @@ describe('VestExceptionsPanel', () => {
     vi.mocked(createVestException).mockRejectedValue(new ApiError('an exception for 2031-03-19 already exists', 409))
     renderPanel()
     await screen.findByText('moved for a holiday')
+    openExceptionForm()
 
     type('Scheduled date', '2031-03-19')
     type('Actual date', '2031-03-20')
@@ -189,5 +224,144 @@ describe('VestExceptionsPanel', () => {
     ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry loading the vest-date exceptions' }))
     expect(await screen.findByText('moved for a holiday')).toBeTruthy()
+  })
+})
+
+describe('VestExceptionsPanel — the form as an inset (2026-12-08 manage tabs redesign spec §3.2)', () => {
+  it('lists the exceptions first, with the form closed behind "+ New exception"', async () => {
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+
+    expect(exceptionForm().hidden).toBe(true)
+    expect(exceptionSlot().textContent).toBe('+ New exception')
+    expectInDocumentOrder(table(), exceptionSlot(), exceptionForm())
+    expect(screen.queryByRole('button', { name: 'Add exception' })).toBeNull()
+  })
+
+  it('opens from the slot with the caret in Scheduled date, its three boxes in one grid the title names', async () => {
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+    openExceptionForm()
+
+    expect(document.activeElement).toBe(field('Scheduled date'))
+    expect(exceptionSlot().parentElement!.hidden).toBe(true)
+    expect(exceptionForm().className).toBe('form-inset form-inset-raised')
+    expect(exceptionForm().querySelector(':scope > .form-inset-head > h3.form-inset-title')?.textContent).toBe('New exception')
+    // One group (spec §1.3): no fieldset and no legend. The boxes sit straight in the grid, and the
+    // inset's title names them.
+    expect(exceptionForm().querySelector('fieldset, legend')).toBeNull()
+    const grid = exceptionForm().querySelector(':scope > .form-fields') as HTMLElement
+    expect([...grid.querySelectorAll(':scope > label.form-field')].map((label) => label.firstChild?.textContent)).toEqual([
+      'Scheduled date', 'Actual date', 'Exception note',
+    ])
+    expect([...exceptionForm().querySelectorAll('input')].map((box) => box.id)).toEqual([
+      'comp-exception-scheduled', 'comp-exception-actual', 'comp-exception-note',
+    ])
+    expect(field('Exception note').closest('label')!.className).toBe('form-field form-field-wide')
+    const foot = exceptionForm().querySelector(':scope > .form-inset-foot') as HTMLElement
+    const add = within(foot).getByRole('button', { name: 'Add exception' })
+    expect(add.getAttribute('type')).toBe('submit')
+    // Its name says which form it shuts; its face says only "Close".
+    const close = within(foot).getByRole('button', { name: 'Close the new exception form' })
+    expect(close.textContent).toBe('Close')
+    // Every inset's order (spec §1.4): the submit, Close in add mode, then the status text.
+    type('Scheduled date', '2031-06-18')
+    expectInDocumentOrder(add, close, within(foot).getByText('Unsaved changes'))
+  })
+
+  it('closes on Close or Escape, keeping the draft, with the caret on the slot', async () => {
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+
+    openExceptionForm()
+    type('Scheduled date', '2031-06-18')
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new exception form' }))
+    expect(exceptionForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(exceptionSlot())
+    expect(exceptionSlot().textContent).toBe('+ New exception · draft kept')
+    openExceptionForm()
+    expect(field('Scheduled date').value).toBe('2031-06-18')
+    fireEvent.keyDown(field('Scheduled date'), { key: 'Escape' })
+    expect(exceptionForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(exceptionSlot())
+  })
+
+  it('stays closed while the list loads, shows as the empty state, and stays open after the first add', async () => {
+    let answer!: (rows: VestDateExceptionOut[]) => void
+    vi.mocked(fetchVestExceptions)
+      .mockReturnValueOnce(new Promise<VestDateExceptionOut[]>((resolve) => { answer = resolve }))
+      .mockResolvedValueOnce([JUNE])
+    renderPanel()
+    expect(exceptionForm().hidden).toBe(true)
+
+    await act(async () => answer([]))
+    expect(exceptionForm().hidden).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Close the new exception form' })).toBeNull()
+    type('Scheduled date', '2031-06-18')
+    type('Actual date', '2031-06-17')
+    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    await screen.findByText('broker moved it')
+    // Latched open: the first add does not close the form under the caret.
+    expect(exceptionForm().hidden).toBe(false)
+    expect(document.activeElement).toBe(field('Scheduled date'))
+    expect(screen.getByRole('button', { name: 'Close the new exception form' })).toBeTruthy()
+  })
+
+  it('hands the caret to the slot when a delete’s last fallback is the closed form', async () => {
+    // The neighbour the delete aimed for is gone after the reload too (another tab's work).
+    vi.mocked(fetchVestExceptions).mockResolvedValueOnce([MARCH, DECEMBER]).mockResolvedValueOnce([JUNE])
+    renderPanel()
+    const remove = await screen.findByRole('button', { name: 'Delete the exception for Mar 19, 2031' })
+    remove.focus()
+    fireEvent.click(remove)
+
+    await screen.findByText('Deleted the exception for Mar 19, 2031')
+    expect(exceptionForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(exceptionSlot())
+  })
+
+  it('lands a delete that empties the list on Add exception, the form open as the empty state', async () => {
+    vi.mocked(fetchVestExceptions).mockResolvedValueOnce([MARCH]).mockResolvedValueOnce([])
+    renderPanel()
+    const remove = await screen.findByRole('button', { name: 'Delete the exception for Mar 19, 2031' })
+    expect(exceptionForm().hidden).toBe(true)
+    remove.focus()
+    fireEvent.click(remove)
+
+    await screen.findByText('Deleted the exception for Mar 19, 2031')
+    expect(exceptionForm().hidden).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add exception' }))
+  })
+
+  it('holds Close and Escape while a save is in flight, so its status is never put away unseen', async () => {
+    // The create is held, so the save's own moment can be read (spec §1.2: a save in flight holds
+    // the inset — the form's own saving flag, not the card's busy, which a delete sets too).
+    let land!: (created: Awaited<ReturnType<typeof createVestException>>) => void
+    vi.mocked(createVestException).mockReturnValueOnce(new Promise((resolve) => { land = resolve }))
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+
+    openExceptionForm()
+    type('Scheduled date', '2031-06-18')
+    type('Actual date', '2031-06-17')
+    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    expect(createVestException).toHaveBeenCalledTimes(1)
+    const close = () => screen.getByRole('button', { name: 'Close the new exception form' }) as HTMLButtonElement
+    // Still offered, so the foot does not jump — only held, the house way: quiet, never natively
+    // disabled (that would drop a caret on it to <body>), and a press is swallowed.
+    expect(close().getAttribute('aria-disabled')).toBe('true')
+    expect(close().disabled).toBe(false)
+    fireEvent.click(close())
+    expect(exceptionForm().hidden).toBe(false)
+    fireEvent.keyDown(field('Scheduled date'), { key: 'Escape' })
+    expect(exceptionForm().hidden).toBe(false)
+
+    await act(async () => land({ data: JUNE, batchId: 'batch-7' }))
+    // The save, its reload included, has landed: Close is Close again, and Escape puts the form away
+    // once more (the grants card's test presses Close itself).
+    await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
+    expect(exceptionForm().hidden).toBe(false)
+    fireEvent.keyDown(field('Scheduled date'), { key: 'Escape' })
+    expect(exceptionForm().hidden).toBe(true)
   })
 })

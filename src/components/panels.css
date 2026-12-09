@@ -1667,3 +1667,129 @@
   border-color: var(--muted);
   color: var(--text);
 }
+
+/* ── The inset form (2026-12-08 manage tabs redesign spec §1–§2) ─────────────────────────────────
+   A manage card's add/edit form, drawn as an inset under its list and opened on demand
+   (useFormInset, FormAddSlot). Closed is the `hidden` attribute, which has to beat the `display` a
+   page gives its form (a grid, a flex row) at any specificity and in any load order. */
+.form-inset[hidden] {
+  display: none !important;
+}
+
+/* An inset placed straight in a .card: the card's own fill is --surface, so the inset steps up to
+   --surface-2 to read as a panel of its own, with a card's room inside. */
+.form-inset-raised {
+  padding: 0.85rem 1rem 0.9rem;
+  background: var(--surface-2);
+}
+
+/* Its title row: the title (.form-inset-title, on a heading one level under the card's own), then
+   the mode in muted words ("starts as a copy of the current one", the row being edited). */
+.form-inset-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.form-inset-mode {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+/* Its fields in titled groups: a fieldset drawing nothing of its own, its legend a small muted
+   caption. The groups follow the fields' own order and only add the breaks. */
+.form-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.form-group + .form-group {
+  margin-top: 0.85rem;
+}
+
+.form-group-title {
+  margin: 0 0 0.35rem;
+  padding: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* The grid inside a group: as many 11rem columns as fit, tops aligned, so a note under one box
+   never lifts its neighbour's. */
+.form-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.6rem 0.9rem;
+  align-items: start;
+}
+
+/* A label over its box, in sentence case; a field the grid's full width; a note under its box. */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.form-field-wide {
+  grid-column: 1 / -1;
+}
+
+.form-field-note {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* Every box in an inset is one height: the tallest any of them draws on its own (a date or a picker
+   in the UI font, 34.8px in Edge), so none is cut and a row of them shares one line. Figures keep
+   .field-input's right-aligned monospace (each carries an inputmode: AmountInput's decimal, a
+   count's numeric); dates, words and pickers read in the UI font, from the start. */
+.form-inset .field-input:not(textarea) {
+  height: 2.2rem;
+}
+
+.form-inset input.field-input:not([inputmode]),
+.form-inset select.field-input,
+.form-inset textarea.field-input {
+  text-align: start;
+  font-family: inherit;
+}
+
+/* The foot: today's submit, Cancel and status, and Close in add mode. */
+.form-inset-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.9rem;
+}
+
+/* A refused save's banner (FeedBanner's .error-banner) takes a line of its own under the buttons and
+   the status words, without the 0.75rem margin a banner keeps elsewhere: inline in the row, its
+   margin box stood the foot 63px tall around 36px buttons. Two classes, so it outranks .error-banner
+   in any load order. */
+.form-inset-foot .error-banner {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The slot's row under its list. */
+.form-add-row {
+  margin-top: 0.6rem;
+}
+
+/* The inset stands where its slot stood (spec §1.1): the slot row's 0.6rem under the list. In every
+   manage card the slot row is the inset's sibling just before it, hidden while the inset shows, and a
+   hidden sibling still matches. */
+.form-add-row + .form-inset {
+  margin-top: 0.6rem;
+}

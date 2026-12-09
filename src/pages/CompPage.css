@@ -19,7 +19,16 @@
   max-width: 78ch;
 }
 
-/* Sixteen columns, thirteen of them numeric: scroll the table, never the page. */
+/* A card's rules line (2026-12-08 manage tabs redesign spec §1.5): .form-rules zeroes the margin of
+   the .drill-hint it sits on, so the line takes back the .drill-hint's own room above what it
+   governs, and nothing under it moves (Tax inputs' precedent). The 78ch cap above still holds:
+   (0,2,0) outranks the grammar's 110ch. */
+.comp-page .form-rules {
+  margin-bottom: 0.5rem;
+}
+
+/* Manage's wide tables — the reviews' column sets, the grants' thirteen columns: scroll the table,
+   never the page. */
 .comp-scroll {
   overflow-x: auto;
 }
@@ -28,43 +37,42 @@
   white-space: nowrap;
 }
 
+/* The pinned actions column (panels.css pins td.row-actions, and the header's last cell with it, to
+   the right edge). The cell stays a table cell, its buttons in their own flex row (.comp-row-actions
+   below), so it is as tall as its row: a td set to flex is boxed into an anonymous cell only as tall
+   as its buttons, and a taller row — a grant's warning line — left its border and edge short, the
+   scrolled columns showing under it (Cards' .roster-actions precedent). The edge is drawn INSIDE
+   the cells, header to last row: Edge paints no outer box-shadow on a sticky cell in a collapsed
+   table, so panels.css's -1px hairline would go missing. (0,3,1) and (0,4,2) outrank panels.css's
+   (0,2,1) and (0,3,2). */
+.comp-page .data-table td.row-actions,
+.comp-page .data-table:has(td.row-actions) th:last-child {
+  box-shadow: inset 1px 0 0 var(--border);
+}
+
+/* The cue that columns run on under the pinned actions (2026-12-08 manage tabs redesign spec §3.2,
+   the scroll-edge fade §3.1 gives Paycheck's history). panels.css leaves a scroller with a pinned
+   column unmasked on that side — a mask would fade the buttons too — so while useScrollEdges says
+   more lies to the right, the pinned cells draw it: a strip just outside their left edge, the full
+   height of each row (the sticky cell is the pseudo-element's containing block), that IS the
+   cell's fill faded in from the left by a mask, so the columns sliding under dissolve into what
+   the cell paints — a plain row's --surface, the row in edit's --surface-2, a saved row's flash.
+   A deliberate twin of PaycheckPage.css's: each page's sheet travels with its own page. It meets
+   the cell's edge, the hairline being inside the cell here (above). */
+.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions::before,
+.comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 1.75rem;
+  background-color: inherit;
+  mask-image: linear-gradient(to right, transparent, #000);
+  pointer-events: none;
+}
+
 /* ── Form ──────────────────────────────────────────────────────────── */
-
-.comp-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.6rem;
-  align-items: end;
-  margin-bottom: 0.9rem;
-}
-
-.comp-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.comp-form .span-2 {
-  grid-column: span 2;
-}
-
-/* Free text, not a number: the monospaced right-aligned .field-input is for the figures. */
-.comp-form .span-2 .field-input {
-  text-align: left;
-  font-family: inherit;
-}
-
-/* Same reasoning for the grant-kind picker: a list of words wears the form's box, not the
-   right-aligned monospace the figures do. */
-.comp-form select.field-input {
-  text-align: left;
-  font-family: inherit;
-}
 
 .comp-form-actions {
   display: flex;
@@ -72,7 +80,8 @@
   gap: 0.5rem;
 }
 
-.comp-page .row-actions {
+/* A row's buttons, in their own flex row inside the actions cell — never the cell itself (above). */
+.comp-page .comp-row-actions {
   display: flex;
   gap: 0.4rem;
 }
@@ -90,6 +99,14 @@
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A review's note (2026-12-08 manage tabs redesign spec §3.2): a long one ellipsises inside its own
+   12rem cell, on the table's one line, and its hover title carries all of it. 28px under the shared
+   220px, so the reviews' columns sit that much narrower, and the row stays as tall as the pinned
+   actions beside it. */
+.comp-reviews .comp-notes-cell {
+  max-width: 12rem;
 }
 
 /* The column-set toggle sits between the form and the table (2026-09-13 polish spec §7). */
@@ -160,6 +177,14 @@
 .comp-form-actions { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; }
 .comp-form-actions .button { white-space: nowrap; }
 .comp-form-actions .error-banner { flex-basis: 100%; margin: 0; }
+
+/* The grant and exception insets' foot (2026-12-08 manage tabs redesign spec §1.4): buttons that
+   never break their words, as .comp-form-actions gave their forms (and still gives the review
+   form). The grammar's foot sets no white-space; a refusal's line of its own under the buttons and
+   the status text is the grammar's (panels.css, .form-inset-foot .error-banner). */
+.comp-page .form-inset-foot .button {
+  white-space: nowrap;
+}
 
 /* ── Comp reviews ──────────────────────────────────────────────────── */
 
@@ -247,7 +272,7 @@
 /* ── The comp review form ──────────────────────────────────────────── */
 
 /* Fieldsets in the statement's reading order, two columns of boxes once there is room for two
-   and one below (2026-12-06 spec §8.2). Labels are the form's small caps, like .comp-form's. */
+   and one below (2026-12-06 spec §8.2). Labels are the form's small caps. */
 .comp-review-form {
   display: grid;
   gap: 1rem;
@@ -314,8 +339,7 @@
 }
 
 /* Words, not figures: the monospaced right-aligned .field-input is for the numbers. */
-.comp-review-form .comp-text,
-.comp-form .comp-text {
+.comp-review-form .comp-text {
   text-align: left;
   font-family: inherit;
 }

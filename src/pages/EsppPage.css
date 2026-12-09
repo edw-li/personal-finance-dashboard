@@ -73,9 +73,9 @@
   gap: 0.5rem;
 }
 
-/* A box with its own note (PaycheckPage.css's .paycheck-count-field shape): the note lives
-   OUTSIDE the label — a label's text is the box's accessible name — and reads in the form's
-   note register rather than the label's uppercase one. */
+/* A box with its own note (the form grammar's div.form-field + .form-field-note shape, panels.css):
+   the note lives OUTSIDE the label — a label's text is the box's accessible name — and reads in
+   the form's note register rather than the label's uppercase one. */
 .espp-form .espp-field {
   display: flex;
   flex-direction: column;

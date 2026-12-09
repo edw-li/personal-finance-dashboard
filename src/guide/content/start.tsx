@@ -140,7 +140,7 @@ export const START_CARDS: GuideCard[] = [
         title: 'Add the household',
         where: 'Settings → Household → Household',
         steps: [
-          'Press **Add member** for each person.',
+          'Press **+ New member**, then add each person: type the name and press **Add member**.',
           'Then **Marriage date** if you are married — it marks the net-worth trend and decides which filing statuses each tax year can use.',
           'Adding a person backfills nothing: their accounts and balances start where you enter them.',
         ],

@@ -205,4 +205,29 @@ describe('InfoHint', () => {
     fireEvent.click(hintButton())
     expect(screen.getByRole('tooltip').className).toContain('is-below')
   })
+
+  it('opens a long hint BELOW when there is no room above for its own height', () => {
+    // Settings has no scope row: a hint 300px down has room above for a short bubble, but a
+    // 900-character one (2026-12-08 manage tabs: the spending categories' rules moved into their
+    // ⓘ) stands ~20 lines, ~450px, and opened upward off the top of the window, its first
+    // sentences unread. The short hint's guess keeps its five-line floor: the stuck-row case
+    // above pins it (a lower guess would open that one upward into the row).
+    const long = 'Word '.repeat(180).trim()
+    const longButton = () => screen.getByRole('button', { name: hintLabel(long) })
+    lay({ hintTop: 300 })
+    const first = render(<InfoHint text={TEXT} />)
+    fireEvent.click(hintButton())
+    expect(screen.getByRole('tooltip').className).not.toContain('is-below')
+    first.unmount()
+    lay({ hintTop: 300 })
+    const second = render(<InfoHint text={long} />)
+    fireEvent.click(longButton())
+    expect(screen.getByRole('tooltip').className).toContain('is-below')
+    second.unmount()
+    // With room above even for its height, it still opens upward, as every hint does.
+    lay({ hintTop: 600 })
+    render(<InfoHint text={long} />)
+    fireEvent.click(longButton())
+    expect(screen.getByRole('tooltip').className).not.toContain('is-below')
+  })
 })

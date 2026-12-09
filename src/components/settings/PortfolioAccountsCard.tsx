@@ -64,7 +64,9 @@ export default function PortfolioAccountsCard({ people }: { people: PersonOut[] 
           retry={() => loadPortfolio()}
           retryLabel="Retry loading the portfolio accounts"
         />
-        {!portfolioLoaded && portfolioError === null && <SettingsGhost height={420} />}
+        {/* The loaded card at 1440 in Edge on production data (2026-12-09): 524.4 tall, the
+            Household row's height. A ghosted card stands 3.2 over its constant, so this is 521. */}
+        {!portfolioLoaded && portfolioError === null && <SettingsGhost height={521} />}
         {portfolioLoaded &&
           (portfolioAccounts.length === 0 ? (
             <p className="empty-note">
@@ -73,6 +75,13 @@ export default function PortfolioAccountsCard({ people }: { people: PersonOut[] 
             </p>
           ) : (
             <>
+              {/* The rules line (2026-12-08 manage tabs spec §1.5): where a new label comes from and
+                  that this table is where it is re-tagged, said before the rows it governs. */}
+              <p className="drill-hint form-rules">
+                A new account label typed on a transaction or dividend is created owned by{' '}
+                {primaryName} — re-tag it here. The labels themselves are fixed: they identify
+                the positions.
+              </p>
               <div className="settings-scroll">
                 <table
                   className="data-table portfolio-accounts-table"
@@ -114,11 +123,6 @@ export default function PortfolioAccountsCard({ people }: { people: PersonOut[] 
               {/* Inline under the table the select lives in, and with NO Retry: the failure is a
                   write the server refused, which asking for the labels again cannot fix. */}
               <FeedBanner error={portfolioFormError} />
-              <p className="settings-note">
-                A new account label typed on a transaction or dividend is created owned by{' '}
-                {primaryName} — re-tag it here. The labels themselves are fixed: they identify
-                the positions.
-              </p>
             </>
           ))}
     </section>

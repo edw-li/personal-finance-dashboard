@@ -6,6 +6,7 @@ import { ApiError } from '../../api/client'
 import { compReview, rsuGrant } from '../../testing/compFixtures'
 import type { CompEventOut, ReviewPreviewOut, RsuGrantOut } from '../../types/api'
 import ToastProvider from '../ToastProvider'
+import { hintLabel } from '../InfoHint'
 import CompReviewsPanel from './CompReviewsPanel'
 
 vi.mock('../../api/comp', () => ({
@@ -250,6 +251,28 @@ describe('CompReviewsPanel — the table', () => {
     expect(document.querySelector('.comp-scroll thead th.col-identity')?.textContent).toBe('Review')
     expect(row(1).querySelector('td.col-identity')?.textContent).toBe('FY31 Focal')
     expect(row(1).querySelector('td.row-actions')).toBeTruthy()
+  })
+
+  it('holds each review’s actions in a flex row inside a plain cell, so the cell spans its row', () => {
+    renderPanel()
+    for (const id of [1, 2]) {
+      const cell = row(id).querySelector(':scope > td.row-actions') as HTMLElement
+      // A td set to flex is boxed into an anonymous cell only as tall as its buttons (CompPage.css).
+      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
+      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Edit', 'Delete'])
+    }
+  })
+
+  it('keeps a long note in its own cell, the whole of it in the hover title', () => {
+    // The cell ellipsises a long note on its one line (CompPage.css): the title is where it reads in full.
+    const note = 'Promotion letter; the recruiter corrected the base in a second letter a week later.'
+    renderPanel({ events: [DECEMBER, { ...MARCH, notes: note }] })
+    expect(cell(1, 'Notes').className).toBe('comp-notes-cell')
+    expect(cell(1, 'Notes').textContent).toBe(note)
+    expect(cell(1, 'Notes').getAttribute('title')).toBe(note)
+    // An unnoted review carries no title at all, never a literal "null".
+    expect(cell(2, 'Notes').textContent).toBe('—')
+    expect(cell(2, 'Notes').hasAttribute('title')).toBe(false)
   })
 
   it('reads every check in words — ✓ Matches, or the first difference — never in colour alone', () => {
@@ -728,5 +751,23 @@ describe('CompReviewsPanel — next steps after a review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
     await waitFor(() => expect(fetchFollowUps).toHaveBeenLastCalledWith(5))
     expect((await screen.findByRole('heading', { name: 'Next steps for FY33 Focal' })).textContent).toBe('Next steps for FY33 Focal')
+  })
+})
+
+// The reviews card's rules line (2026-12-08 manage tabs redesign spec §1.5): what a row is, in one
+// line. The paragraph's other sentences moved, verbatim, to the END of the title's hint — after its
+// own, so the hint's button keeps its four-word name.
+const REVIEWS_HINT =
+  "One row per review statement: the base move, the new equity, the statement's annual pay and unvested total, and whether each agrees with your grants. Entered shows the statement's figures, Computed the server's checks and deltas, All both. The checks compare the statement's own arithmetic with your grants: RSUs from each grant's value and the conversion price, annual pay from the new base and the focal grant, and the unvested total from the schedule on the statement's date. Open a row for its grants."
+
+describe('CompReviewsPanel — the rules line (2026-12-08 manage tabs redesign spec §1.5)', () => {
+  it('says what a row is in one line, and keeps every other sentence in the title’s hint', () => {
+    renderPanel()
+    const card = document.querySelector('section.comp-reviews') as HTMLElement
+    const rules = card.querySelector('p.drill-hint') as HTMLElement
+    expect(rules.className).toBe('drill-hint form-rules')
+    expect(rules.textContent).toBe("One row per comp review — the employer's Total Pay statement for it.")
+    fireEvent.click(within(card).getByRole('button', { name: hintLabel(REVIEWS_HINT) }))
+    expect(screen.getByRole('tooltip').textContent).toBe(REVIEWS_HINT)
   })
 })

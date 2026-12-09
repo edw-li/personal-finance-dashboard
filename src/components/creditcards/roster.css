@@ -2,38 +2,11 @@
    .field-input, .button, .error-banner, .empty-note) lives in panels.css and is not
    redefined here. */
 
-.roster-form {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.6rem 0.8rem;
-  margin-bottom: 0.9rem;
-}
-.roster-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-.roster-form .span-2 {
-  grid-column: span 2;
-}
-.roster-form-actions {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
-/* Free text and word-lists, not figures: panels.css's .field-input is a right-aligned
-   monospace money box, and a card's NAME wearing it reads as a number (CompPage.css's
-   `.comp-form .span-2 .field-input` / `select.field-input` rules, same reasoning).
-   Selected by what they are NOT: the two AmountInputs always render inputmode="decimal"
-   and the Opened box is type="date", so the four plain word boxes are exactly the inputs
-   carrying neither attribute — and both pickers hold words too. */
-.roster-form input.field-input:not([inputmode]):not([type]),
-.roster-form select.field-input {
-  text-align: left;
-  font-family: inherit;
-}
+/* The add/edit form is an inset under the roster now (2026-12-08 manage tabs redesign spec §3.3),
+   drawn by panels.css's form grammar: its groups and 11rem grid, sentence-case labels over their
+   boxes, one box height, and dates, words and pickers in the UI font from the start. The form's
+   own grid, label, span and word-box rules gave way to it — a page rule outranking .form-field
+   would have won — and so did the slot's gap above it (.form-add-row + .form-inset). */
 /* .sub is per-feature CSS in this codebase (portfolio.css precedent), not global. */
 .roster-table td .sub {
   display: block;
@@ -41,12 +14,22 @@
   font-size: 0.72rem;
   font-weight: 400;
 }
+/* Headers are words, not figures: the Limit header keeps .num's right alignment, not its monospace
+   (2026-12-08 manage tabs redesign spec §3.3). (0,2,1) outranks panels.css's `.data-table .num`
+   (0,2,0) in any load order. */
+.roster-table th.num {
+  font-family: inherit;
+}
+/* The status pill starts its cell: .badge's left margin is for a pill beside a title. */
+.roster-table td .badge {
+  margin-left: 0;
+}
 /* The house's row-action and edited-row rules (CompPage.css / EsppPage.css) are PAGE-scoped
    in those features, and this feature's page sheet is deliberately empty — the feature CSS
    travels with the components. So they live here, scoped to this panel's own table rather
-   than leaking a bare `.row-actions` into every sibling panel on the page. */
-/* Keep the td a table cell so its height and border follow wrapped rows. Only the
-   inner button group uses flex; the cell retains the shared sticky-column styles. */
+   than leaking a bare `.row-actions` into every sibling panel on the page. The td stays a
+   table cell, so its height and border follow wrapped rows: only the inner button group uses
+   flex, and the cell retains the shared sticky-column styles. */
 .roster-table .roster-actions {
   display: flex;
   gap: 0.4rem;
@@ -57,9 +40,4 @@
 }
 .roster-table tr.is-editing td {
   background: var(--surface-2);
-}
-@media (max-width: 900px) {
-  .roster-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

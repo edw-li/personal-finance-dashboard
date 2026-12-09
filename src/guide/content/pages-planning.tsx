@@ -278,7 +278,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Add a household member',
         where: 'Settings → Household → Household',
         steps: [
-          'Type the name under **Add a household member** and press **Add member**.',
+          'Press **+ New member**, type the name under **Add a household member** and press **Add member**.',
           'The person is selectable at once as an owner on accounts, portfolio accounts, paycheck profiles and cards.',
         ],
         to: '/settings?section=household#household',
@@ -289,7 +289,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Add an account',
         where: 'Settings → Household → Accounts',
         steps: [
-          'Type the **Account name** and pick the **Group**: Cash, Pre-tax, Post-tax, Taxable, Equity, Other or Liabilities.',
+          'Press **+ New account**, type the **Account name** and pick the **Group**: Cash, Pre-tax, Post-tax, Taxable, Equity, Other or Liabilities.',
           'Pick the **Owner** and press **Add account** — it lands at the end of its group; drag its grip to move it.',
           'The account appears in the monthly update and in the net-worth charts from the next entry on.',
         ],
@@ -302,9 +302,9 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Assign single or joint ownership',
         where: 'Settings → Household → Accounts',
         steps: [
-          'In **Owner**, pick a person to make the account theirs, or **Joint** to leave it shared.',
+          'Press **Edit** on the account, pick a person in **Owner** to make it theirs or **Joint** to leave it shared, and press **Save account**.',
           'The **Whose** chip shows that person’s accounts together with the joint ones.',
-          'Portfolio accounts have their own **Owner** column, one table down.',
+          'Portfolio accounts have their own **Owner** column, in the **Portfolio accounts** card.',
         ],
         to: '/settings?section=household#accounts',
         keywords: ['joint', 'ownership', 'owner', 'whose account', 'single owner'],
@@ -314,7 +314,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Link component accounts to a parent',
         where: 'Settings → Household → Accounts',
         steps: [
-          'On the component, pick the **Parent account** and tick **Component of the parent**.',
+          'On the component — its row’s **Edit**, or **+ New account** — pick the **Parent account** and tick **Component of the parent**.',
           'Both halves together, or the save is refused.',
           'In the monthly update you type the components; the parent is derived and read-only.',
         ],
@@ -327,7 +327,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Add a spending category',
         where: 'Settings → Household → Spending categories',
         steps: [
-          'Type the **Category name** and press **Add category** — it lands at the end of the list; drag its grip to move it.',
+          'Press **+ New category**, type the **Category name** and press **Add category** — it lands at the end of the list; drag its grip to move it.',
           'Per row: **Edit**, **Retire** or **Delete**.',
         ],
         to: '/settings?section=household#categories',
@@ -338,7 +338,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Set a category’s kind',
         where: 'Settings → Household → Spending categories',
         steps: [
-          'Pick **Living**, **Tax** or **Transfer** on the row.',
+          'Pick **Living**, **Tax** or **Transfer** on the row — hover one for what it means; the card’s ⓘ lists all three.',
           'Only Living counts as spending in the budgets, the savings rate and the projection.',
         ],
         to: '/settings?section=household#categories',

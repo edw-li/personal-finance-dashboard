@@ -1,21 +1,8 @@
-.categories-form {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.6rem 0.8rem;
-  margin-bottom: 0.9rem;
-}
-.categories-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-.categories-form-actions {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
+/* The add/edit form is an inset under the categories now (2026-12-08 manage tabs redesign spec
+   §3.3), drawn by panels.css's form grammar: its 11rem grid, sentence-case labels over
+   their boxes, one box height, words and pickers in the UI font. The form's own grid, label and
+   actions rules gave way to it — a page rule outranking .form-field would have won — and so did the
+   slot's gap above it (.form-add-row + .form-inset). */
 /* Cap the row list at ~10 rows and scroll the TABLE, never the page (comp-scroll's
    law, turned vertical). Shorter lists render naturally — max-height only bites when
    the list outgrows it. The sticky header needs the card's own solid surface or
@@ -30,15 +17,67 @@
   background: var(--surface);
   z-index: 1;
 }
+/* "More below" (spec §3.3): tableScroll.css's fade, for this older cap — a child of the box stuck
+   to its foot while rows hide there (useScrollEdges' "bottom"), so the cap no longer cuts a row in
+   half with no cue. Hidden at the end: the last row is never faded. */
+.categories-scroll::after {
+  content: '';
+  position: sticky;
+  left: 0;
+  bottom: 0;
+  z-index: 1;
+  display: block;
+  height: 28px;
+  margin-top: -28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  opacity: 0;
+}
+.categories-scroll[data-scroll-more~="bottom"]::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .categories-scroll::after {
+    transition: opacity var(--t-fast) var(--ease-out);
+  }
+}
+/* Forced colours drop author backgrounds (a gradient left there reads as a smear), and paper has no
+   "more below": tableScroll.css's two hides, for this box. */
+@media (forced-colors: active) {
+  .categories-scroll::after {
+    display: none;
+  }
+}
+@media print {
+  .categories-scroll::after {
+    display: none;
+  }
+}
+/* The weight's caption is a line of its own under the figure (spec §3.3), in the UI font: the cell
+   is a .num, whose monospace it would otherwise take. The stack is index.css's body font, restated
+   as panels.css's .stat-value-unit does. */
 .categories-table td .sub {
+  display: block;
   color: var(--muted);
+  font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   font-size: 0.72rem;
   font-weight: 400;
 }
+/* Headers are words, not figures: the Weight header keeps .num's right alignment, not its
+   monospace. (0,2,1) outranks panels.css's `.data-table .num` (0,2,0) in any load order. */
+.categories-table th.num {
+  font-family: inherit;
+}
+/* The status pill starts its cell: .badge's left margin is for a pill beside a title. */
+.categories-table td .badge {
+  margin-left: 0;
+}
 /* Same panel-scoped row-action/edited-row rules as roster.css — without them the
    spec-required is-editing class is inert and portfolio.css's bare `.row-actions
-   button` rules (globally bundled) leak into this table. */
-.categories-table .row-actions {
+   button` rules (globally bundled) leak into this table. The td stays a table cell, so its
+   height and border follow the row (roster.css's 56081b94 fix): only the inner button group
+   uses flex, and the cell keeps the shared sticky-column styles. */
+.categories-table .categories-actions {
   display: flex;
   gap: 0.4rem;
 }
@@ -48,9 +87,4 @@
 }
 .categories-table tr.is-editing td {
   background: var(--surface-2);
-}
-@media (max-width: 900px) {
-  .categories-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

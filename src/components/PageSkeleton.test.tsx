@@ -109,6 +109,7 @@ describe('ghost parity (motion spec §7; 2026-09-25 polish spec §4.6)', () => {
     // A literal here is a number nobody can check against the block it stands in for.
     const page = (name: string) => readFileSync(path.join(__dirname, '..', 'pages', `${name}.tsx`), 'utf8')
     expect(page('PaycheckPage')).toContain('height: FEED_SKELETON.paycheckBreakdown')
+    expect(page('PaycheckPage')).toContain('height: FEED_SKELETON.paycheckProfiles')
     expect(page('CompPage')).toContain('height: FEED_SKELETON.compVesting')
     expect(page('CompPage')).toContain('height: FEED_SKELETON.compEvents')
     expect(page('CompPage')).toContain('height: FEED_SKELETON.compGrants')

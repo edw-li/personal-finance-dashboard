@@ -505,6 +505,8 @@ try {
       mutate = { status: 422, body: '{"detail":[{"loc":["body","name"],"msg":"Value error, name is required"}]}' }   // fenced: the POST never leaves the browser
       await page.goto(BASE + '/settings', { waitUntil: 'networkidle' }); await sleep(2500)
       const card = page.locator('section#accounts')
+      // The add form is an inset behind its slot (2026-12-08 manage tabs redesign): open it first.
+      await card.getByRole('button', { name: /^\+ New account/ }).click(); await sleep(300)
       await card.getByLabel('Account name').fill('zzz-motion-smoke')
       await card.getByRole('button', { name: /Add account/ }).click(); await sleep(1200)
       // The form's banner sits at the FOOT of the form, so the card's first 400 characters are

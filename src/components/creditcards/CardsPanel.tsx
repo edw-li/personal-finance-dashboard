@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useImperativeHandle, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { ApiError, errorDetail } from '../../api/client'
 import {
@@ -10,8 +11,10 @@ import {
 } from '../../api/creditCards'
 import { undoBatch } from '../../api/lifecycle'
 import BusyButton from '../feedback/BusyButton'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
+import { useFormInset } from '../feedback/useFormInset'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../feedback/reveal'
@@ -69,9 +72,17 @@ const EMPTY_CARD: CardFormState = {
   point_value_cents: '', authorized_users: '', opened_on: '', account_id: '', notes: '',
 }
 
+/** What the page's header asks of the roster (2026-12-08 manage tabs redesign spec §1.6). */
+export interface CardsPanelHandle {
+  /** "+ Add card": open the inset for adding — unless an edit holds it, which stays as it is — and
+   *  put the caret in the name box. */
+  openAdd: () => void
+}
+
 /**
- * Card roster: add/edit form + table. Archive = full-object PATCH flipping is_active
- * (history kept, optimizer ignores it). Batch Undo restores the card and every dependent row.
+ * Card roster: the table, then the add/edit inset on demand (+ New card, or a row's Edit). Archive =
+ * full-object PATCH flipping is_active (history kept, optimizer ignores it). Batch Undo restores the
+ * card and every dependent row.
  */
 export default function CardsPanel({
   cards,
@@ -79,6 +90,7 @@ export default function CardsPanel({
   people,
   owner = null,
   onChanged,
+  ref,
 }: {
   cards: CreditCardOut[]
   accounts: AccountOut[]
@@ -86,22 +98,50 @@ export default function CardsPanel({
   people: PersonOut[]
   owner?: OwnerScope
   onChanged: () => void | Promise<void>
+  /** React 19 ref-as-prop: the page's "+ Add card" drives openAdd(). */
+  ref?: Ref<CardsPanelHandle>
 }) {
   const [form, setForm] = useState<CardFormState>(EMPTY_CARD)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [baseline, setBaseline] = useState(EMPTY_CARD)
-  const saveState = useSaveState({ dirty: JSON.stringify(form) !== JSON.stringify(baseline) })
+  // Named once: the save state reads it, and so does the slot's "· draft kept".
+  const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
+  const saveState = useSaveState({ dirty })
   const formRef = useRef<HTMLFormElement>(null)
   const panelRef = useRef<HTMLElement>(null)
   const editingRef = useLatest(editingId)
+  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.3): the form
+  // shows while it is open for adding, while a card is in edit, and as an empty roster's state. The
+  // page mounts this panel only once its cards have loaded, so an empty `cards` is a real "no cards
+  // yet", never a list still on its way. `busy` is the form's OWN save, not the panel's request
+  // count (deletes, Undo and reorders put no status in this foot): while it runs, Close and Escape
+  // hold, so the save's status or error is never put away unseen.
+  const inset = useFormInset({ formRef, editing: editingId !== null, empty: cards.length === 0, busy: saveState.status === 'saving' })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown, open, slotRef } = inset
+  /** Where the caret goes when the row meant for it is not on screen: the form's first box while
+   *  the inset shows, else the slot standing in its place — never a box in a hidden form, which
+   *  would leave it on <body> (spec §1.2). A form hiding on this same commit (an edit ending)
+   *  still counts as shown here; useFormInset's hand-off then moves the caret on to the slot. */
+  const formFallback = () => {
+    const formEl = formRef.current
+    return formEl !== null && !formEl.hidden ? formEl.querySelector<HTMLElement>('input') : slotRef.current
+  }
+  useImperativeHandle(ref, () => ({
+    openAdd: () => {
+      // While an edit is open the header still only puts the caret in the edit's name box (§1.6).
+      if (editingRef.current === null) open()
+      revealEditor(formRef.current, '#card-name')
+    },
+  }), [open, editingRef])
   const deleteWithUndo = useDeleteWithUndo()
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
   const rowFor = (id: number) => document.getElementById(`card-row-${id}`)
   const focusRow = (id: number, flash = false) => {
     const row = rowFor(id)
-    if (!row) { formRef.current?.querySelector<HTMLInputElement>('input')?.focus(); return }
+    if (!row) { formFallback()?.focus(); return }
     revealRow(row)
     if (flash) flashElement(row)
     row.querySelector<HTMLElement>('[data-row-edit]')?.focus({ preventScroll: true })
@@ -120,7 +160,9 @@ export default function CardsPanel({
     resetForm()
     if (id !== null) focusRow(id)
   }
-  useEscapeCancel(formRef, cancelEdit, editingId !== null)
+  // An edit's own Escape holds while its save runs (2026-12-08 manage tabs redesign spec §1.2):
+  // ending the edit would hide the inset, and a failed save's error would land in a closed form.
+  useEscapeCancel(formRef, cancelEdit, editingId !== null && saveState.status !== 'saving')
 
   // Requests in flight across the panel — counted, never flagged (lane R3 review): a toast's
   // Undo clicked while a later drop's PUT is out settles on its own, and whichever answers
@@ -156,6 +198,9 @@ export default function CardsPanel({
   const orderedRef = useLatest(ordered)
   const visibleCards = ordered.filter((card) => ownerMatches(card.person_id, owner))
   const cardById = new Map(ordered.map((card) => [card.id, card]))
+
+  /** The card in edit as stored, for the inset's head. */
+  const editedCard = editingId === null ? undefined : cardById.get(editingId)
 
   // A card is paid from a LIABILITY account and nothing else — offering the cash and
   // taxable accounts would only be a way to link the wrong row.
@@ -332,11 +377,16 @@ export default function CardsPanel({
       row: rowFor(card.id),
       request: () => deleteCreditCard(card.id),
       onDeleted: async () => {
-        if (editingRef.current === card.id) resetForm()
+        if (editingRef.current === card.id) {
+          // The reset leaves the caret in Card name, as it always has. The inset stays open in add
+          // mode, so that box is still on screen once the edit is gone (spec §1.2).
+          open()
+          resetForm()
+        }
         await reload()
       },
       focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-edit]') : null)
-        ?? formRef.current?.querySelector<HTMLElement>('input') ?? null,
+        ?? formFallback(),
       onRestored: () => track(async () => { await reload() }),
       restoredRow: () => rowFor(card.id),
     }))
@@ -446,140 +496,9 @@ export default function CardsPanel({
         Card roster
         <InfoHint text="One row per real card account. Archived cards keep their history but leave the matrix and the math. Dashboard-only: workbook imports never touch cards." />
       </h2>
-      <form
-        ref={formRef}
-        className="roster-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <label>
-          Card name
-          <input
-            // The form's first TYPED entry field, so the save-success path can hand the
-            // caret back to it by id.
-            id="card-name"
-            className="field-input"
-            value={form.name}
-            onChange={(e) => set('name')(e.target.value)}
-          />
-        </label>
-        <label>
-          Annual fee
-          <AmountInput
-            id="card-annual-fee"
-            kind="money"
-            value={form.annual_fee}
-            onValueChange={set('annual_fee')}
-            placeholder="$0"
-          />
-        </label>
-        <label>
-          Rewards currency
-          {/* dedicated handler: the currency is a union, the string setter cannot write it */}
-          <select
-            className="field-input"
-            value={form.rewards_currency}
-            onChange={(e) =>
-              { setError(null); saveState.clearError(); setForm((f) => ({ ...f, rewards_currency: e.target.value as RewardsCurrency })) }
-            }
-          >
-            {CURRENCIES.map((currency) => (
-              <option key={currency} value={currency}>
-                {currency}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Point value (¢)
-          {/* kind="plain": Numeric(6,4) — a 2dp money echo over 1.7000 would lie. */}
-          <AmountInput
-            id="card-point-value"
-            kind="plain"
-            value={form.point_value_cents}
-            onValueChange={set('point_value_cents')}
-            placeholder="1 = 1¢ (cash)"
-          />
-        </label>
-        <label>
-          Owner
-          <select
-            className="field-input"
-            value={ownerValue}
-            onChange={(e) => set('person_id')(e.target.value)}
-          >
-            <option value="">Joint</option>
-            {people.map((person) => (
-              <option key={person.id} value={String(person.id)}>
-                {person.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Authorized users
-          <input
-            className="field-input"
-            value={form.authorized_users}
-            placeholder="comma-separated"
-            onChange={(e) => set('authorized_users')(e.target.value)}
-          />
-        </label>
-        <label>
-          Opened
-          <input
-            className="field-input"
-            type="date"
-            value={form.opened_on}
-            onChange={(e) => set('opened_on')(e.target.value)}
-          />
-        </label>
-        <label>
-          Linked liability account
-          <select
-            className="field-input"
-            value={form.account_id}
-            onChange={(e) => set('account_id')(e.target.value)}
-          >
-            <option value="">— none —</option>
-            {liabilityAccounts.map((account) => (
-              <option key={account.id} value={String(account.id)}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="span-2">
-          Card notes
-          <input
-            className="field-input"
-            value={form.notes}
-            onChange={(e) => set('notes')(e.target.value)}
-          />
-        </label>
-        <div className="roster-form-actions">
-          <FeedBanner error={error} />
-          <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy || undefined}>
-            {editingId !== null ? 'Save card' : 'Add card'}
-          </SaveButton>
-          {error === null && <SaveStatus state={saveState} />}
-          {editingId !== null && (
-            <button
-              type="button"
-              className="button"
-              aria-label="Cancel the card edit"
-              onClick={cancelEdit}
-            >
-              Cancel
-            </button>
-          )}
-        </div>
-      </form>
       {owner !== null && <p className="drill-hint">{owner === 'joint' ? 'Showing shared cards.' : `Showing only ${ownerName.get(owner) ?? 'this owner'}’s cards.`} Select All to reorder the household roster.</p>}
       {visibleCards.length === 0 ? (
-        <p className="empty-note">{owner === null ? 'No cards yet — add your first card above.' : 'No cards for this owner yet — add one above or select All.'}</p>
+        <p className="empty-note">{owner === null ? 'No cards yet — add your first card below.' : 'No cards for this owner yet — add one below or select All.'}</p>
       ) : (
         <>
           {/* Once per list and outside the table — a <span> is not a valid child of one (lane
@@ -689,6 +608,172 @@ export default function CardsPanel({
           and credit resets reach the calendar.
         </p>
       )}
+      {/* The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.1, §3.3): the
+          slot stands under the roster while the inset is closed, and the inset in its place while
+          it is open. The slot's own reveal is Edit's: the caret lands in Card name. */}
+      <FormAddSlot
+        inset={inset}
+        label="+ New card"
+        draftKept={editingId === null && dirty}
+        onOpen={() => revealEditor(formRef.current, '#card-name')}
+      />
+      <form
+        ref={formRef}
+        className="roster-form form-inset form-inset-raised"
+        hidden={!shown}
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <div className="form-inset-head">
+          <h3 className="form-inset-title">{editingId !== null ? 'Edit card' : 'New card'}</h3>
+          {editedCard !== undefined && <span className="form-inset-mode">{editedCard.name}</span>}
+        </div>
+        {/* Groups add boundaries only: the boxes keep the order they are typed in (spec §1.3). */}
+        <fieldset className="form-group">
+          <legend className="form-group-title">Card &amp; rewards</legend>
+          <div className="form-fields">
+            <label className="form-field">
+              Card name
+              <input
+                // The form's first TYPED entry field, so the save-success path can hand the
+                // caret back to it by id.
+                id="card-name"
+                className="field-input"
+                value={form.name}
+                onChange={(e) => set('name')(e.target.value)}
+              />
+            </label>
+            <label className="form-field">
+              Annual fee
+              <AmountInput
+                id="card-annual-fee"
+                kind="money"
+                value={form.annual_fee}
+                onValueChange={set('annual_fee')}
+                placeholder="$0"
+              />
+            </label>
+            <label className="form-field">
+              Rewards currency
+              {/* dedicated handler: the currency is a union, the string setter cannot write it */}
+              <select
+                className="field-input"
+                value={form.rewards_currency}
+                onChange={(e) =>
+                  { setError(null); saveState.clearError(); setForm((f) => ({ ...f, rewards_currency: e.target.value as RewardsCurrency })) }
+                }
+              >
+                {CURRENCIES.map((currency) => (
+                  <option key={currency} value={currency}>
+                    {currency}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              Point value (¢)
+              {/* kind="plain": Numeric(6,4) — a 2dp money echo over 1.7000 would lie. */}
+              <AmountInput
+                id="card-point-value"
+                kind="plain"
+                value={form.point_value_cents}
+                onValueChange={set('point_value_cents')}
+                placeholder="1 = 1¢ (cash)"
+              />
+            </label>
+          </div>
+        </fieldset>
+        <fieldset className="form-group">
+          <legend className="form-group-title">Holders &amp; account</legend>
+          <div className="form-fields">
+            <label className="form-field">
+              Owner
+              <select
+                className="field-input"
+                value={ownerValue}
+                onChange={(e) => set('person_id')(e.target.value)}
+              >
+                <option value="">Joint</option>
+                {people.map((person) => (
+                  <option key={person.id} value={String(person.id)}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              Authorized users
+              <input
+                className="field-input"
+                value={form.authorized_users}
+                placeholder="comma-separated"
+                onChange={(e) => set('authorized_users')(e.target.value)}
+              />
+            </label>
+            <label className="form-field">
+              Opened
+              <input
+                className="field-input"
+                type="date"
+                value={form.opened_on}
+                onChange={(e) => set('opened_on')(e.target.value)}
+              />
+            </label>
+            <label className="form-field">
+              Linked liability account
+              <select
+                className="field-input"
+                value={form.account_id}
+                onChange={(e) => set('account_id')(e.target.value)}
+              >
+                <option value="">— none —</option>
+                {liabilityAccounts.map((account) => (
+                  <option key={account.id} value={String(account.id)}>
+                    {account.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </fieldset>
+        <div className="form-group">
+          <div className="form-fields">
+            <label className="form-field form-field-wide">
+              Card notes
+              <input
+                className="field-input"
+                value={form.notes}
+                onChange={(e) => set('notes')(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+        {/* The order in every inset (spec §1.4): the submit, Cancel while editing, Close while
+            adding, then the status text — a failure's sentence, or "Unsaved changes" / "Saved ✓". */}
+        <div className="form-inset-foot">
+          <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy || undefined}>
+            {editingId !== null ? 'Save card' : 'Add card'}
+          </SaveButton>
+          {/* Quiet while the edit's save runs, as Escape is (spec §1.2): BusyButton's aria-disabled
+              swallows the press and keeps a caret left on it. */}
+          {editingId !== null && (
+            <BusyButton
+              type="button"
+              className="button"
+              aria-label="Cancel the card edit"
+              inert={saveState.status === 'saving'}
+              onClick={cancelEdit}
+            >
+              Cancel
+            </BusyButton>
+          )}
+          <FormInsetClose inset={inset} what="new card" />
+          <FeedBanner error={error} />
+          {error === null && <SaveStatus state={saveState} />}
+        </div>
+      </form>
     </section>
   )
 }

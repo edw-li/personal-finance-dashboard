@@ -8,6 +8,8 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { revealEditor, useEscapeCancel } from '../feedback/reveal'
 import BusyButton from '../feedback/BusyButton'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { useFormInset } from '../feedback/useFormInset'
 import { FeedBanner } from '../shell/Feed'
 import SettingsGhost from './SettingsGhost'
 import { WARM, warmSource } from './settingsPrefetch'
@@ -25,11 +27,25 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
   const [savedDate, setSavedDate] = useState('')
   const seqRef = useRef(0)
   const renameRef = useRef<HTMLFormElement>(null)
+  const memberFormRef = useRef<HTMLFormElement>(null)
   const focusPerson = useRef<number | null>(null)
   const addState = useSaveState({ dirty: newName.trim() !== '' })
   const dateState = useSaveState({ dirty: dateBox !== savedDate })
   const renameState = useSaveState({ dirty: editName.trim() !== (people.find((person) => person.id === editingId)?.name ?? '') })
   const renameBusy = renameState.status === 'saving'
+  // The add form opens on demand under the list, from its "+ New member" slot (2026-12-08 manage
+  // tabs spec §3.4). Add-only — a rename edits in place, in its own row — so nothing edits in it. An
+  // empty household (the list has LOADED and holds nobody) shows it as the card's empty state. While
+  // an add is on the wire its Close and Escape hold (busy: this form's own save flag), so the add's
+  // status line — or its refusal — is never put away unread inside a closed form (spec §1.2).
+  const memberInset = useFormInset({
+    formRef: memberFormRef,
+    editing: false,
+    empty: loaded && people.length === 0,
+    busy: addState.status === 'saving',
+  })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown: memberShown } = memberInset
 
   // A roster refresh must not replace a marriage date the other form is still editing.
   const load = (initial = false, seedDate = true) => {
@@ -96,7 +112,10 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
     <section className="card span-4" id="household">
       <h2 className="eyebrow">Household<InfoHint text="Who this dashboard tracks. Accounts point at these people; an account with no owner is joint. The primary member can be renamed but never changed or removed." /></h2>
       <FeedBanner error={loadError} retry={() => load()} retryLabel="Retry loading the household" />
-      {!loaded && loadError === null && <SettingsGhost height={420} />}
+      {/* The loaded card at 1440 in Edge on production data (2026-12-09): 338.5 tall, beside a
+          taller Portfolio accounts. A ghosted card stands 3.2 over its constant (its chrome is
+          71.2, not SettingsGhost's 68), so this is 335. */}
+      {!loaded && loadError === null && <SettingsGhost height={335} />}
       {loaded && <>
         <ul className="household-people">
           {people.map((person) => <li key={person.id} className="household-person" data-person={person.id}>
@@ -118,15 +137,22 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
             )}
           </li>)}
         </ul>
-        <form className="settings-card-form" onSubmit={(event) => { event.preventDefault(); addPerson() }}>
-          <label>Add a household member<input className="field-input" value={newName} readOnly={addState.status === 'saving'} onChange={(event) => { setNewName(event.target.value); addState.clearError() }} /></label>
-          <div className="settings-card-actions">
+        <FormAddSlot inset={memberInset} label="+ New member" draftKept={newName.trim() !== ''} />
+        <form ref={memberFormRef} className="form-inset form-inset-raised household-add" hidden={!memberShown} onSubmit={(event) => { event.preventDefault(); addPerson() }}>
+          <div className="form-fields">
+            <label className="form-field">Add a household member<input className="field-input" value={newName} readOnly={addState.status === 'saving'} onChange={(event) => { setNewName(event.target.value); addState.clearError() }} /></label>
+          </div>
+          <div className="form-inset-foot">
             <SaveButton type="submit" className="button" state={addState}>Add member</SaveButton>
+            <FormInsetClose inset={memberInset} what="new member" />
             <SaveStatus state={addState} />
           </div>
         </form>
-        <form className="settings-card-form household-date" onSubmit={(event) => { event.preventDefault(); saveDate() }}>
-          <label>Marriage date<input className="field-input" type="date" value={dateBox} readOnly={dateState.status === 'saving'} onChange={(event) => { setDateBox(event.target.value); dateState.clearError() }} /></label>
+        {/* The marriage date stays a visible setting, a compact row under the members: its label over
+            the box, Save beside it, its two help lines under the row (spec §3.4). settings.css draws
+            the row; the DOM keeps the box, the lines, then Save. */}
+        <form className="household-date" onSubmit={(event) => { event.preventDefault(); saveDate() }}>
+          <label className="form-field">Marriage date<input className="field-input" type="date" value={dateBox} readOnly={dateState.status === 'saving'} onChange={(event) => { setDateBox(event.target.value); dateState.clearError() }} /></label>
           {/* Since 2026-12-07 (filing-status spec §13) the date also decides each tax year's
               statuses: with a date, married on its Dec 31 → the married statuses, after it →
               Single; blank → all three (spec §5). */}

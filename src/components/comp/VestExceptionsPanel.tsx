@@ -3,9 +3,11 @@ import { ApiError, describeError } from '../../api/client'
 import { createVestException, deleteVestException, fetchVestExceptions } from '../../api/comp'
 import { undoBatch } from '../../api/lifecycle'
 import BusyButton from '../feedback/BusyButton'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
+import { useFormInset } from '../feedback/useFormInset'
 import InfoHint from '../InfoHint'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
 import { useLatest } from '../reorder/useLatest'
@@ -13,6 +15,7 @@ import { FeedBanner } from '../shell/Feed'
 import { useToast } from '../ToastProvider'
 import type { VestDateExceptionCreate, VestDateExceptionOut } from '../../types/api'
 import { formatDate } from '../../utils/format'
+import { insetFocusAfter } from './insetFocus'
 
 interface ExceptionForm {
   scheduled_date: string
@@ -47,6 +50,19 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
   const toast = useToast()
   // Two writes in a row are two loads in flight; only the newest may land (the seqRef recipe).
   const seqRef = useRef(0)
+  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.2): the form
+  // shows while it is opened for adding, or once the LOADED list is empty — its empty state. This
+  // card adds and deletes only, so there is never an edit to show it; in add mode Escape closes it.
+  // A save in flight holds Close and Escape, so its status or refusal is never put away unread —
+  // the form's own saving flag, not the card's busy, which a delete sets too.
+  const inset = useFormInset({
+    formRef,
+    editing: false,
+    empty: list !== null && list.length === 0,
+    busy: saveState.status === 'saving',
+  })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown, slotRef } = inset
 
   const load = () => {
     const seq = ++seqRef.current
@@ -137,7 +153,7 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
       onDeleted: refresh,
       onRestored: refresh,
       restoredRow: () => feedback.row(exception.id),
-      focusAfter: feedback.focusAfterDelete(exception.id),
+      focusAfter: insetFocusAfter(feedback.focusAfterDelete(exception.id), formRef, slotRef),
     }).finally(() => setBusy(false))
   }
 
@@ -180,16 +196,20 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
                     {exception.note ?? '—'}
                   </td>
                   <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete the exception for ${formatDate(exception.scheduled_date)}`}
-                      disabled={busy}
-                      data-delete
-                      onClick={() => remove(exception)}
-                    >
-                      Delete
-                    </BusyButton>
+                    {/* The buttons' flex row, as in the page's other tables: the cell stays a table
+                        cell as tall as its row (CompPage.css). */}
+                    <div className="comp-row-actions">
+                      <BusyButton
+                        type="button"
+                        className="button"
+                        aria-label={`Delete the exception for ${formatDate(exception.scheduled_date)}`}
+                        disabled={busy}
+                        data-delete
+                        onClick={() => remove(exception)}
+                      >
+                        Delete
+                      </BusyButton>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -197,9 +217,13 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
           </table>
         </div>
       )}
+      {/* The slot under the list (2026-12-08 manage tabs redesign spec §3.2); the form after it
+          stands in its place while open, its first box taking the caret (the slot's own reveal). */}
+      <FormAddSlot inset={inset} label="+ New exception" draftKept={feedback.dirty} />
       <form
         ref={formRef}
-        className="comp-form"
+        className="form-inset form-inset-raised"
+        hidden={!shown}
         onChangeCapture={() => {
           setError(null)
           saveState.clearError()
@@ -209,41 +233,53 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
           submit()
         }}
       >
-        <label>
-          Scheduled date
-          <input
-            id="comp-exception-scheduled"
-            className="field-input"
-            type="date"
-            value={form.scheduled_date}
-            onChange={(e) => set('scheduled_date')(e.target.value)}
-          />
-        </label>
-        <label>
-          Actual date
-          <input
-            id="comp-exception-actual"
-            className="field-input"
-            type="date"
-            value={form.actual_date}
-            onChange={(e) => set('actual_date')(e.target.value)}
-          />
-        </label>
-        <label className="span-2">
-          Exception note
-          <input
-            id="comp-exception-note"
-            className="field-input"
-            // The column's own width (the router's max_length).
-            maxLength={200}
-            value={form.note}
-            onChange={(e) => set('note')(e.target.value)}
-          />
-        </label>
-        <div className="comp-form-actions">
+        {/* Drawn as the card's inset (spec §1.1, §1.3): a title row, then the three boxes straight
+            in the grid — one group needs no legend, the title names them — then the foot. */}
+        <div className="form-inset-head">
+          <h3 className="form-inset-title">New exception</h3>
+        </div>
+        <div className="form-fields">
+          <label className="form-field">
+            Scheduled date
+            <input
+              id="comp-exception-scheduled"
+              className="field-input"
+              type="date"
+              value={form.scheduled_date}
+              onChange={(e) => set('scheduled_date')(e.target.value)}
+            />
+          </label>
+          <label className="form-field">
+            Actual date
+            <input
+              id="comp-exception-actual"
+              className="field-input"
+              type="date"
+              value={form.actual_date}
+              onChange={(e) => set('actual_date')(e.target.value)}
+            />
+          </label>
+          <label className="form-field form-field-wide">
+            Exception note
+            <input
+              id="comp-exception-note"
+              className="field-input"
+              // The column's own width (the router's max_length).
+              maxLength={200}
+              value={form.note}
+              onChange={(e) => set('note')(e.target.value)}
+            />
+          </label>
+        </div>
+        {/* Every inset's foot order (spec §1.4): the submit, Close in add mode, then the status
+            text and any refusal. Each element is today's, unchanged. */}
+        <div className="form-inset-foot">
           <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
             Add exception
           </SaveButton>
+          {/* Add mode's Close (spec §1.2): renders only while the inset is closable, and is named
+              for the form it shuts — "Close the new exception form". */}
+          <FormInsetClose inset={inset} what="new exception" />
           <SaveStatus state={saveState} />
           <FeedBanner error={error} />
         </div>

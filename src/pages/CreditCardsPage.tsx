@@ -1,6 +1,6 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { describeError } from '../api/client'
 import {
   fetchCreditCards,
@@ -16,6 +16,7 @@ import ChartCard from '../components/ChartCard'
 import StatTile from '../components/StatTile'
 import CardDetail from '../components/creditcards/CardDetail'
 import CardsPanel from '../components/creditcards/CardsPanel'
+import type { CardsPanelHandle } from '../components/creditcards/CardsPanel'
 import CategoriesPanel from '../components/creditcards/CategoriesPanel'
 import RewardsMatrix from '../components/creditcards/RewardsMatrix'
 import PageFrame from '../components/shell/PageFrame'
@@ -71,6 +72,24 @@ const PAGE_SECTIONS = [{"id":"rewards","label":"Rewards"},{"id":"lines","label":
 
 export default function CreditCardsPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'rewards', { resolveLegacy: ({ searchParams, hash }) => searchParams.get('add') === '1' || hash.includes('card-name') || hash.includes('categories') ? 'manage' : hash.includes('credit-line') ? 'lines' : null })
+  // The header's "+ Add card" (2026-12-08 manage tabs redesign spec §1.6): the press switches to
+  // Manage; the roster's inset opens, caret in Card name, once that switch has landed. LocalSections
+  // restores Manage's own scroll depth in a frame its effect requests on the commit that switches.
+  // This effect is declared after that hook's, so on the same commit it runs second and its frame
+  // comes second: the caret lands after the restore, not before it (a frame requested in the click
+  // ran first, and the restore then scrolled the form away). A press on Manage itself is still a
+  // navigation (it drops ?card=), so the same commit carries it.
+  const location = useLocation()
+  const cardsPanel = useRef<CardsPanelHandle>(null)
+  const addPending = useRef(false)
+  useEffect(() => {
+    if (!addPending.current || views.section !== 'manage') return
+    const frame = requestAnimationFrame(() => {
+      addPending.current = false
+      cardsPanel.current?.openAdd()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [location.key, views.section])
   const cached = getSnapshot<CreditCardsSnapshot>(SNAPSHOT_KEY)
   const [cards, setCards] = useState<CreditCardOut[] | null>(cached?.cards ?? null)
   const [categories, setCategories] = useState<RewardCategoryOut[] | null>(
@@ -356,7 +375,10 @@ export default function CreditCardsPage() {
         actions={
           <button
             className="button button-primary"
-            onClick={() => { views.setSection('manage', { removeParams: ['card'] }); requestAnimationFrame(() => document.getElementById('card-name')?.focus()) }}
+            onClick={() => {
+              addPending.current = true
+              views.setSection('manage', { removeParams: ['card'] })
+            }}
           >
             + Add card
           </button>
@@ -522,6 +544,7 @@ export default function CreditCardsPage() {
 <LocalSectionPanel state={views} section="manage" className="span-12 card-grid">
 {cards !== null && (
                 <CardsPanel
+                  ref={cardsPanel}
                   cards={cards}
                   owner={owner}
                   accounts={accounts}
