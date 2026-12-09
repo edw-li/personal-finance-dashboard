@@ -1312,8 +1312,25 @@ describe('moneyFlowOption — the explain copy', () => {
     const unpaired = shares(unmatched(), null)
     expect(unpaired.get('Take-home, spending not entered (Feb–Mar)')).toBeUndefined()
     expect(unpaired.get('Take-home cash')).toEqual({ value: 1510000 / 30750000, of: 'Gross income' })
-    expect(unpaired.get('Rent')).toEqual({ value: 200000 / 500000, of: 'Take-home cash, Jan' })
-    expect(unpaired.get('Saved')).toEqual({ value: 300000 / 500000, of: 'Take-home cash, Jan' })
+    expect(unpaired.get('Rent')).toEqual({ value: 200000 / 500000, of: 'Take-home cash (Jan)' })
+    expect(unpaired.get('Saved')).toEqual({ value: 300000 / 500000, of: 'Take-home cash (Jan)' })
+    // Matched months in two runs: parenthesised like the terminal's own name, so the runs never read
+    // as two more sources after a ' + '.
+    const gapped = shares(
+      flowOut({
+        take_home_cash: '48000.00',
+        take_home_matched: '42000.00',
+        take_home_unmatched: '6000.00',
+        take_home_unmatched_months: ['2026-06-01'],
+        matched_months: [...YEAR.slice(0, 5), ...YEAR.slice(6, 8)],
+        category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '14000.00' }],
+        total_spend: '14000.00',
+        saved: '28000.00',
+      }),
+      null,
+    )
+    expect(gapped.get('Take-home, spending not entered (Jun)')).toBeUndefined()
+    expect(gapped.get('Rent')).toEqual({ value: 1400000 / 4200000, of: 'Take-home cash (Jan–May, Jul–Aug)' })
 
     const short = shares(deficit(), null)
     const funding = 'Take-home cash + Refunds & credits + Drawdown'
@@ -1353,7 +1370,7 @@ describe('moneyFlowOption — the explain copy', () => {
       const of = fan[0].share!.of
       for (const node of [...fan, ...ofKind(['refunds', 'drawdown'])]) expect(node.share?.of, `${label}: ${node.name}`).toBe(of)
       expect(Math.abs(total(fan) - 1), label).toBeLessThan(0.001)
-      const matched = `Take-home cash, ${monthWords(flow.matched_months ?? [])}`
+      const matched = `Take-home cash (${monthWords(flow.matched_months ?? [])})`
       for (const part of of.split(' + ')) expect(names.has(part) || part === matched, `${label}: ${part}`).toBe(true)
     }
   })

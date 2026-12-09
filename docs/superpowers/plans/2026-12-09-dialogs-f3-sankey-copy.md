@@ -117,7 +117,7 @@ The month's Saved note is grounded in `buildMonthSlices`, which keeps every kind
 | Paycheck | every line but Gross | Gross (`'Gross'`) | Gross |
 | Spending | every node but a lone source | the sum of the sources as drawn — Net pay, and Refunds & credits and Drawdown when drawn (`'Net pay + Refunds & credits'`) | a lone source (it is the whole) |
 | Money flow, the year | the income column; Taxes, Pre-tax savings, Retained equity & other, Take-home cash | Gross income (`'Gross income'`) | Gross income; the estimate |
-| Money flow, the matched months | the categories, Other, Saved; Refunds & credits, Drawdown | the sum of the links into the fan, named by the nodes they come from (`'Take-home cash + Refunds & credits + Drawdown'`). When Take-home cash also feeds the terminal, only its matched months fund the fan, and that part is named as the card's lede names them: `'Take-home cash, Jan–Aug'` | the pay-without-spending terminal |
+| Money flow, the matched months | the categories, Other, Saved; Refunds & credits, Drawdown | the sum of the links into the fan, named by the nodes they come from (`'Take-home cash + Refunds & credits + Drawdown'`). When Take-home cash also feeds the terminal, only its matched months fund the fan, and that part is named by those months, parenthesised like the terminal's own name: `'Take-home cash (Jan–May, Jul–Aug)'` | the pay-without-spending terminal |
 
 Partitions the tests hold to one (±0.001): the paycheck's split of Gross and its end lines; spending's sources, and the nodes they fund; money flow's income column, its middle with the estimate's part, and its fan.
 

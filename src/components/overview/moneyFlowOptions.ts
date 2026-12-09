@@ -649,7 +649,9 @@ export function moneyFlowOption(
   }
   // The fan's whole is the sum of the links into it, named by the nodes those links come from, in
   // drawn order. Take-home cash funds the fan whole unless it also feeds the terminal; then only its
-  // matched months' part does, named as the card's lede names those months.
+  // matched months' part does, named by those months in the lede's words and parenthesised like the
+  // terminal's own name — "Take-home cash (Jan–May, Jul–Aug)" — so the runs never read as more
+  // sources after a ' + '.
   const fan = new Set(nodes.filter((node) => FAN_KINDS.has(node.kind ?? '')).map((node) => node.name))
   const centsIntoFan = (from?: string) =>
     links
@@ -657,7 +659,7 @@ export function moneyFlowOption(
       .reduce((acc, link) => acc + Math.round(link.value * 100), 0)
   const matchedWords = monthWords(flow.matched_months ?? [])
   const takeHomePart =
-    centsIntoFan(TAKE_HOME) === Math.round(takeHome * 100) ? TAKE_HOME : matchedWords === '' ? null : `${TAKE_HOME}, ${matchedWords}`
+    centsIntoFan(TAKE_HOME) === Math.round(takeHome * 100) ? TAKE_HOME : matchedWords === '' ? null : `${TAKE_HOME} (${matchedWords})`
   const funders = nodes
     .filter((node) => centsIntoFan(node.name) > 0)
     .map((node) => (node.name === TAKE_HOME ? takeHomePart : node.name))
