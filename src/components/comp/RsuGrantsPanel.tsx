@@ -1,10 +1,10 @@
+import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { useEscapeCancel } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
-import { useFormInset } from '../feedback/useFormInset'
+import { useFormDialog } from '../feedback/useFormDialog'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
 import { useRef, useState } from 'react'
@@ -109,23 +109,28 @@ export default function RsuGrantsPanel({
     feedback.begin(EMPTY_GRANT)
     setError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
-  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.2): the form
-  // shows while it is opened for adding, a row is in edit, or there is no grant at all — the
-  // schedule feed has landed whenever this card renders, so an empty list is a loaded one. In add
-  // mode Escape closes it (the hook's own binding); an edit keeps the Escape-cancel above. An edit
-  // that ends with the caret still in the form (its row gone, so focusRow fell back to the submit)
-  // hands it to the slot as the form hides: the hook's guard, not code here. A save in flight holds
-  // Close and Escape, so its status or refusal is never put away unread — this form's own saving
-  // flag, not the panel's busy, which a delete sets too.
-  const inset = useFormInset({
+  // The row in edit, for the dialog's subtitle (the inset head's mode words, spec §1.1): "Edit grant"
+  // and the row's own label.
+  const editingGrant = editingId === null ? undefined : grants.find((grant) => grant.id === editingId)
+  // The list first, the form on demand, in a dialog (2026-12-09 dialog surfaces spec §4 #1, §10.1):
+  // it opens from the "+ New grant" slot, a row's Edit or a seed chip — never by itself for an empty
+  // list (D10) — and an add's save closes it (D15). Its × and Escape put an add away, draft kept,
+  // and during an edit run the edit's own Cancel. A save in flight holds Close, × and Escape, so its
+  // status or refusal is never put away unread — this form's own saving flag, not the panel's busy,
+  // which a delete sets too. The caret opens in Label, never on the Kind picker above it.
+  const dialog = useFormDialog({
+    id: 'comp:grant-form',
     formRef: editorRef,
     editing: editingId !== null,
-    empty: grants.length === 0,
-    busy: saveState.status === 'saving',
+    status: saveState.status,
+    title: editingId !== null ? 'Edit grant' : 'New grant',
+    subtitle: editingGrant?.label,
+    size: 'l',
+    onCancelEdit: cancelEdit,
+    focusOnOpen: '#grant-label',
   })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown, open: openInset, slotRef } = inset
+  const { shown, open: openInset, slotRef } = dialog
   // The table's edge cue (data-scroll-more) — the reviews table's hook: thirteen nowrap columns
   // run on under the pinned actions at any card width (spec §3.2). Kept above the conditional
   // scroller, so `active` arms it when the first grant lands.
@@ -142,9 +147,6 @@ export default function RsuGrantsPanel({
   const reviews = events === null ? [] : sortReviews(events)
   const unnamedLink =
     form.comp_event_id !== '' && !reviews.some((review) => String(review.id) === form.comp_event_id)
-
-  // The row in edit, for the inset's title row (spec §1.1): "Edit grant" and the row's own label.
-  const editingGrant = editingId === null ? undefined : grants.find((grant) => grant.id === editingId)
 
   const startEdit = (grant: RsuGrantOut) => {
     setEditingId(grant.id)
@@ -392,6 +394,8 @@ export default function RsuGrantsPanel({
                 key={seed.comp_event_id}
                 type="button"
                 className="button"
+                // The offer opens in the grant form's dialog (spec §4 #1).
+                aria-haspopup="dialog"
                 // Shut mid-save, like every other button on this panel: a save's echo resets
                 // the form (submit's `setForm(EMPTY_GRANT)`), so an offer prefilled while one
                 // was in flight would be wiped a moment after it was clicked.
@@ -496,6 +500,7 @@ export default function RsuGrantsPanel({
                         type="button"
                         className="button"
                         aria-label={`Edit the ${grantName(grant.label)}`}
+                        aria-haspopup="dialog"
                         // Same reason as the seed chips above and the Delete beside it: this
                         // fills the form from the row, and a save landing a moment later would
                         // reset it out from under the click.
@@ -521,237 +526,242 @@ export default function RsuGrantsPanel({
           </table>
         </div>
       )}
-      {/* The slot under the list (2026-12-08 manage tabs redesign spec §3.2); the form after it
-          stands in its place while open. Its reveal is Edit's own: the caret lands in Label, never
-          on the Kind picker above it. "· draft kept" only for an add draft — an edit's boxes are
-          the row's, and an edit never leaves the slot showing. */}
+      {/* The slot under the list (2026-12-08 manage tabs redesign spec §3.2), always there: the dialog
+          hands the caret back to it (2026-12-09 dialog surfaces spec §3.3). Before the dialog, so its
+          ref is set when the dialog reads it. Its reveal is Edit's own: the caret lands in Label,
+          never on the Kind picker above it. "· draft kept" only for an add draft — an edit's boxes
+          are the row's. */}
       <FormAddSlot
-        inset={inset}
+        inset={dialog}
         label="+ New grant"
         draftKept={editingId === null && feedback.dirty}
         onOpen={() => feedback.reveal('#grant-label')}
       />
       {/* Named, so its boxes ("Kind", "First vest", "Award ID"…) are told apart from the
-          statement form's same-named ones in this section. Drawn as the card's inset (2026-12-08
-          manage tabs redesign spec §1.1, §1.3): a title row, the boxes in four groups that follow
-          their typing order and only add the breaks, then the foot. */}
-      <form
-        ref={editorRef}
-        aria-labelledby="rsu-grants-title"
-        onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="form-inset form-inset-raised"
-        hidden={!shown}
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <div className="form-inset-head">
-          <h3 className="form-inset-title">{editingId !== null ? 'Edit grant' : 'New grant'}</h3>
-          {editingGrant !== undefined && <span className="form-inset-mode">{editingGrant.label}</span>}
-        </div>
-        <fieldset className="form-group">
-          <legend className="form-group-title">Grant</legend>
-          <div className="form-fields">
-            <label className="form-field">
-              Kind
-              {/* dedicated handler: kind is a union, the string setter cannot write it */}
-              <select
-                className="field-input"
-                value={form.kind}
-                onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value as GrantKind }))}
-              >
-                {KINDS.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {KIND_LABELS[kind]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="form-field">
-              Label
-              <input
-                // The form's first TYPED entry field (the Kind select above it is deliberately
-                // skipped), so the save-success path can hand the caret back to it by id —
-                // spec §5.1's focus-return.
-                id="grant-label"
-                className="field-input"
-                value={form.label}
-                onChange={(e) => set('label')(e.target.value)}
-              />
-            </label>
-            <label className="form-field">
-              Review
-              <select
-                id="comp-grant-review"
-                className="field-input"
-                value={form.comp_event_id}
-                onChange={(e) => set('comp_event_id')(e.target.value)}
-              >
-                <option value="">None</option>
-                {reviews.map((review) => (
-                  <option key={review.id} value={String(review.id)}>
-                    {review.label}
-                  </option>
-                ))}
-                {unnamedLink && <option value={form.comp_event_id}>The linked review</option>}
-              </select>
-            </label>
-            <label className="form-field">
-              Grant focal year
-              <input
-                id="grant-focal-year"
-                className="field-input"
-                inputMode="numeric"
-                value={form.focal_year}
-                onChange={(e) => set('focal_year')(e.target.value)}
-              />
-            </label>
+          statement form's same-named ones in this section. Drawn as an inset (2026-12-08 manage
+          tabs redesign spec §1.1, §1.3) inside its dialog, which is its frame and carries the
+          head's title and mode words: the boxes in four groups that follow their typing order and
+          only add the breaks, then the foot. It never unmounts: closed, it waits out of the page,
+          hidden as before (spec §10.1, C7). */}
+      <Dialog {...dialog.dialogProps}>
+        <form
+          ref={editorRef}
+          aria-labelledby="rsu-grants-title"
+          onChangeCapture={() => { setError(null); saveState.clearError() }}
+          className="form-inset comp-grant-form"
+          hidden={!shown}
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <div className="form-inset-head">
+            <h3 className="form-inset-title">{editingId !== null ? 'Edit grant' : 'New grant'}</h3>
+            {editingGrant !== undefined && <span className="form-inset-mode">{editingGrant.label}</span>}
           </div>
-        </fieldset>
-        <fieldset className="form-group">
-          <legend className="form-group-title">Terms</legend>
-          <div className="form-fields">
-            <label className="form-field">
-              Grant date
-              <input
-                id="comp-grant-date"
-                className="field-input"
-                type="date"
-                value={form.grant_date}
-                onChange={(e) => set('grant_date')(e.target.value)}
-              />
-            </label>
-            <label className="form-field">
-              Shares
-              <input
-                id="grant-shares"
-                className="field-input"
-                inputMode="numeric"
-                value={form.shares}
-                onChange={(e) => set('shares')(e.target.value)}
-              />
-            </label>
-            <label className="form-field">
-              Price at grant
-              {/* Select-all on focus, canonical on blur. kind="plain" by the app-wide scale rule —
-                  grant_price is a Numeric(14,4), so a "$50.13" money echo over a stored 50.1250
-                  would be a lie, and plain also refuses the 2dp "=" evaluator this column has no
-                  use for. Shares, the focal year and the vest rounding are WHOLE-number boxes and
-                  stay plain inputs with their own integer gates. */}
-              <AmountInput id="grant-price" kind="plain" value={form.grant_price} onValueChange={set('grant_price')} />
-            </label>
-            <label className="form-field">
-              Target value
-              {/* The statement's own dollar figure for the grant (Numeric(14,2)); blank, the server
-                  values the grant at shares × price. */}
-              <AmountInput id="comp-grant-value" value={form.grant_value} onValueChange={set('grant_value')} />
-            </label>
-          </div>
-        </fieldset>
-        <fieldset className="form-group">
-          <legend className="form-group-title">Vesting</legend>
-          <div className="form-fields">
-            <label className="form-field">
-              Vesting
-              <select
-                id="comp-grant-vesting"
-                className="field-input"
-                value={form.preset}
-                onChange={(e) => setForm((f) => ({ ...f, ...withPreset(f, e.target.value as PresetId) }))}
+          <fieldset className="form-group">
+            <legend className="form-group-title">Grant</legend>
+            <div className="form-fields">
+              <label className="form-field">
+                Kind
+                {/* dedicated handler: kind is a union, the string setter cannot write it */}
+                <select
+                  className="field-input"
+                  value={form.kind}
+                  onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value as GrantKind }))}
+                >
+                  {KINDS.map((kind) => (
+                    <option key={kind} value={kind}>
+                      {KIND_LABELS[kind]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-field">
+                Label
+                <input
+                  // The form's first TYPED entry field (the Kind select above it is deliberately
+                  // skipped), so the save-success path can hand the caret back to it by id —
+                  // spec §5.1's focus-return.
+                  id="grant-label"
+                  className="field-input"
+                  value={form.label}
+                  onChange={(e) => set('label')(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                Review
+                <select
+                  id="comp-grant-review"
+                  className="field-input"
+                  value={form.comp_event_id}
+                  onChange={(e) => set('comp_event_id')(e.target.value)}
+                >
+                  <option value="">None</option>
+                  {reviews.map((review) => (
+                    <option key={review.id} value={String(review.id)}>
+                      {review.label}
+                    </option>
+                  ))}
+                  {unnamedLink && <option value={form.comp_event_id}>The linked review</option>}
+                </select>
+              </label>
+              <label className="form-field">
+                Grant focal year
+                <input
+                  id="grant-focal-year"
+                  className="field-input"
+                  inputMode="numeric"
+                  value={form.focal_year}
+                  onChange={(e) => set('focal_year')(e.target.value)}
+                />
+              </label>
+            </div>
+          </fieldset>
+          <fieldset className="form-group">
+            <legend className="form-group-title">Terms</legend>
+            <div className="form-fields">
+              <label className="form-field">
+                Grant date
+                <input
+                  id="comp-grant-date"
+                  className="field-input"
+                  type="date"
+                  value={form.grant_date}
+                  onChange={(e) => set('grant_date')(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                Shares
+                <input
+                  id="grant-shares"
+                  className="field-input"
+                  inputMode="numeric"
+                  value={form.shares}
+                  onChange={(e) => set('shares')(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                Price at grant
+                {/* Select-all on focus, canonical on blur. kind="plain" by the app-wide scale rule —
+                    grant_price is a Numeric(14,4), so a "$50.13" money echo over a stored 50.1250
+                    would be a lie, and plain also refuses the 2dp "=" evaluator this column has no
+                    use for. Shares, the focal year and the vest rounding are WHOLE-number boxes and
+                    stay plain inputs with their own integer gates. */}
+                <AmountInput id="grant-price" kind="plain" value={form.grant_price} onValueChange={set('grant_price')} />
+              </label>
+              <label className="form-field">
+                Target value
+                {/* The statement's own dollar figure for the grant (Numeric(14,2)); blank, the server
+                    values the grant at shares × price. */}
+                <AmountInput id="comp-grant-value" value={form.grant_value} onValueChange={set('grant_value')} />
+              </label>
+            </div>
+          </fieldset>
+          <fieldset className="form-group">
+            <legend className="form-group-title">Vesting</legend>
+            <div className="form-fields">
+              <label className="form-field">
+                Vesting
+                <select
+                  id="comp-grant-vesting"
+                  className="field-input"
+                  value={form.preset}
+                  onChange={(e) => setForm((f) => ({ ...f, ...withPreset(f, e.target.value as PresetId) }))}
+                >
+                  {PRESET_OPTIONS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {form.preset === 'custom' && (
+                <>
+                  <label className="form-field">
+                    Cliff %
+                    <AmountInput id="comp-grant-cliff" kind="percent" value={form.cliff} onValueChange={set('cliff')} />
+                  </label>
+                  <label className="form-field">
+                    Step %
+                    <AmountInput id="comp-grant-step" kind="percent" value={form.step} onValueChange={set('step')} />
+                  </label>
+                </>
+              )}
+              <label className="form-field">
+                First vest
+                <input
+                  id="grant-first-vest"
+                  className="field-input"
+                  type="date"
+                  value={form.first_vest_date}
+                  onChange={(e) => set('first_vest_date')(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                Vest rounding
+                {/* Shares-per-vest rounding (spec §1): each vest floors the cumulative entitlement to
+                    a multiple of this, and the final vest trues up. 1 for single shares; a grant made
+                    before a stock split vests in whole pre-split shares — the split factor. */}
+                <input
+                  id="grant-vest-quantum"
+                  className="field-input"
+                  inputMode="numeric"
+                  value={form.vest_quantum}
+                  onChange={(e) => set('vest_quantum')(e.target.value)}
+                />
+              </label>
+            </div>
+          </fieldset>
+          <fieldset className="form-group">
+            <legend className="form-group-title">Records</legend>
+            <div className="form-fields">
+              <label className="form-field">
+                Award ID
+                <input
+                  id="comp-grant-award"
+                  className="field-input"
+                  // The column's own width (String(40)); blank is null, and the server trims.
+                  maxLength={40}
+                  value={form.award_id}
+                  onChange={(e) => set('award_id')(e.target.value)}
+                />
+              </label>
+              <label className="form-field form-field-wide">
+                Grant notes
+                <input
+                  className="field-input"
+                  value={form.notes}
+                  onChange={(e) => set('notes')(e.target.value)}
+                />
+              </label>
+            </div>
+          </fieldset>
+          {/* Every inset's foot order (spec §1.4): the submit, Cancel in edit mode, Close in add
+              mode, then the status text and any refusal. Each element is today's, unchanged. */}
+          <div className="form-inset-foot">
+            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              {editingId !== null ? 'Save grant' : 'Add grant'}
+            </SaveButton>
+            {editingId !== null && (
+              <BusyButton
+                type="button"
+                className="button"
+                aria-label="Cancel the grant edit"
+                onClick={cancelEdit}
+                inert={busy}
               >
-                {PRESET_OPTIONS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {form.preset === 'custom' && (
-              <>
-                <label className="form-field">
-                  Cliff %
-                  <AmountInput id="comp-grant-cliff" kind="percent" value={form.cliff} onValueChange={set('cliff')} />
-                </label>
-                <label className="form-field">
-                  Step %
-                  <AmountInput id="comp-grant-step" kind="percent" value={form.step} onValueChange={set('step')} />
-                </label>
-              </>
+                Cancel
+              </BusyButton>
             )}
-            <label className="form-field">
-              First vest
-              <input
-                id="grant-first-vest"
-                className="field-input"
-                type="date"
-                value={form.first_vest_date}
-                onChange={(e) => set('first_vest_date')(e.target.value)}
-              />
-            </label>
-            <label className="form-field">
-              Vest rounding
-              {/* Shares-per-vest rounding (spec §1): each vest floors the cumulative entitlement to
-                  a multiple of this, and the final vest trues up. 1 for single shares; a grant made
-                  before a stock split vests in whole pre-split shares — the split factor. */}
-              <input
-                id="grant-vest-quantum"
-                className="field-input"
-                inputMode="numeric"
-                value={form.vest_quantum}
-                onChange={(e) => set('vest_quantum')(e.target.value)}
-              />
-            </label>
+            {/* Add mode's Close (spec §1.2): renders only while the dialog is closable, and is named
+                for the form it shuts — "Close the new grant form". */}
+            <FormInsetClose inset={dialog} what="new grant" />
+            <SaveStatus state={saveState} />
+            <FeedBanner error={error} />
           </div>
-        </fieldset>
-        <fieldset className="form-group">
-          <legend className="form-group-title">Records</legend>
-          <div className="form-fields">
-            <label className="form-field">
-              Award ID
-              <input
-                id="comp-grant-award"
-                className="field-input"
-                // The column's own width (String(40)); blank is null, and the server trims.
-                maxLength={40}
-                value={form.award_id}
-                onChange={(e) => set('award_id')(e.target.value)}
-              />
-            </label>
-            <label className="form-field form-field-wide">
-              Grant notes
-              <input
-                className="field-input"
-                value={form.notes}
-                onChange={(e) => set('notes')(e.target.value)}
-              />
-            </label>
-          </div>
-        </fieldset>
-        {/* Every inset's foot order (spec §1.4): the submit, Cancel in edit mode, Close in add
-            mode, then the status text and any refusal. Each element is today's, unchanged. */}
-        <div className="form-inset-foot">
-          <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            {editingId !== null ? 'Save grant' : 'Add grant'}
-          </SaveButton>
-          {editingId !== null && (
-            <BusyButton
-              type="button"
-              className="button"
-              aria-label="Cancel the grant edit"
-              onClick={cancelEdit}
-              inert={busy}
-            >
-              Cancel
-            </BusyButton>
-          )}
-          {/* Add mode's Close (spec §1.2): renders only while the inset is closable, and is named
-              for the form it shuts — "Close the new grant form". */}
-          <FormInsetClose inset={inset} what="new grant" />
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-        </div>
-      </form>
+        </form>
+      </Dialog>
     </section>
   )
 }
