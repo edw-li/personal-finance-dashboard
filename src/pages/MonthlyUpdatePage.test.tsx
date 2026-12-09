@@ -1365,51 +1365,102 @@ it('marks whose balances are on screen in the Jump to bar', async () => {
   expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
 })
 
-it('presses the last person once the page is scrolled to its end', async () => {
-  twoPersonHousehold()
-  renderWizard()
-  await screen.findByLabelText('Checking')
-  const jumps = within(screen.getByRole('navigation', { name: "Jump to a person's balances" })).getAllByRole('button')
-  // Sam's row is the first under the sticky header (the header's bottom is 0 here), so Sam is pressed.
-  // Without this step jsdom's zero-sized rows would press Joint already, and the end could prove nothing.
-  const bottoms: Partial<Record<string, number>> = { Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90 }
+// The scroll-spy's inputs (useEntryHeaders), stated by hand: jsdom lays nothing out and never scrolls.
+
+/** Where each balance row's bottom edge sits in the viewport, by the account's name. The sticky
+ *  header's bottom is 0 here, so a row is on screen when its bottom is above 0. */
+function rowBottoms(bottoms: Partial<Record<string, number>>): void {
   for (const row of document.querySelectorAll<HTMLElement>('tr[data-entry-group]')) {
     const name = row.querySelector('label')?.textContent ?? ''
     row.getBoundingClientRect = () => ({ bottom: bottoms[name] ?? 0 }) as DOMRect
   }
-  act(() => {
-    window.dispatchEvent(new Event('resize'))
-  })
-  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
-  // The document is this page's scroller. Scrolled to its end: Joint's short section never rises to
-  // the header — a Jump to Joint stops here — so the end is Joint's (the usual scroll-spy rule).
-  const stubs: [object, string, number][] = [
+}
+
+/** Scrolls the page to its end — the document is its scroller, so scrollY + innerHeight reaches the
+ *  root's scrollHeight — lets the hook's frame read it, and runs `check` while the end holds. Each
+ *  override goes on inside the try, so a throw part-way can never leak one into later tests. */
+async function atPageEnd(check: () => void): Promise<void> {
+  const end: [object, string, number][] = [
     [window, 'scrollY', 1200],
     [window, 'innerHeight', 800],
     [document.documentElement, 'scrollHeight', 2000],
   ]
-  const saved = stubs.map(([target, key, value]) => {
-    const own = Object.getOwnPropertyDescriptor(target, key)
-    Object.defineProperty(target, key, { value, configurable: true })
-    return [target, key, own] as const
-  })
+  const saved: [object, string, PropertyDescriptor | undefined][] = []
   try {
+    for (const [target, key, value] of end) {
+      saved.push([target, key, Object.getOwnPropertyDescriptor(target, key)])
+      Object.defineProperty(target, key, { value, configurable: true })
+    }
     window.dispatchEvent(new Event('scroll'))
     // The hook reads a scroll in its next animation frame; waiting out one frame of our own flushes it.
     await act(async () => {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     })
-    expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
-    // The sticky context label follows the same row.
-    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Joint / Cash')
+    check()
   } finally {
-    // Back to jsdom's own figures: a descriptor the window owned is put back; one it only inherited
+    // Back to jsdom's own figures: a descriptor the target owned is put back; one it only inherited
     // (the root's scrollHeight getter) is uncovered again.
     for (const [target, key, own] of saved) {
       if (own) Object.defineProperty(target, key, own)
       else Reflect.deleteProperty(target, key)
     }
   }
+}
+
+it('presses the last person once the page is scrolled to its end', async () => {
+  twoPersonHousehold()
+  renderWizard()
+  await screen.findByLabelText('Checking')
+  const jumps = within(screen.getByRole('navigation', { name: "Jump to a person's balances" })).getAllByRole('button')
+  // Sam's row is the first under the sticky header, so Sam is pressed. Without this step jsdom's
+  // zero-sized rows would press Joint already, and the end could prove nothing.
+  rowBottoms({ Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90 })
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+  // Scrolled to its end: Joint's short section never rises to the header — a Jump to Joint stops
+  // here — so the end is Joint's (the usual scroll-spy rule).
+  await atPageEnd(() => {
+    expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+    // The sticky context label names the same row.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Joint / Cash')
+  })
+})
+
+it('keeps the label on the first row on screen at the page’s end in a one-person book', async () => {
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, creditCard])
+  renderWizard()
+  await screen.findByLabelText('Visa')
+  // Checking is the first row under the sticky header, the card's row below it.
+  rowBottoms({ Checking: 40, Visa: 90 })
+  await atPageEnd(() => {
+    // One person is one section, so the end's person is the one on screen: the label still names the
+    // first row in view — not the table's last row, whose group (Liabilities) comes last of all.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Cash')
+  })
+})
+
+it('names the last person’s first row on screen at the page’s end, not the table’s last row', async () => {
+  twoPersonHousehold()
+  // A Joint card, for this test only: Joint's section now runs Cash, then Liabilities.
+  const jointVisa = { ...creditCard, id: 6, name: 'Joint Visa', slug: 'joint-visa', sort_order: 6, person_id: null }
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, samBrokerage, jointSavings, jointVisa])
+  renderWizard()
+  await screen.findByLabelText('Joint Visa')
+  const jumps = within(screen.getByRole('navigation', { name: "Jump to a person's balances" })).getAllByRole('button')
+  rowBottoms({ Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90, 'Joint Visa': 140 })
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  // The start this test moves from: Sam's row is the first under the header.
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+  expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
+  await atPageEnd(() => {
+    expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+    // Joint's first row on screen is its Cash row. Its card — the table's last row — would say Liabilities.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Joint / Cash')
+  })
 })
 
 it('keeps the hierarchy words for a reader, out of sight', async () => {

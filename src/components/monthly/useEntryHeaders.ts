@@ -19,16 +19,21 @@ export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
       const context = contextRef.current
       if (context === null) return
       const boundary = table.tHead?.getBoundingClientRect().bottom ?? 0
-      // A short last section can never scroll up to the header: the page's end belongs to its last
-      // row (the usual scroll-spy rule, SettingsRail's too), or a Jump to the last person leaves the
-      // one before it pressed (2026-12-08 redesign review). The document is this page's scroller — no
-      // shell element clips it, and the scrims ride scroll(root block) — so the window's figures say
-      // where its end is. Only once it has scrolled at all: a page that never scrolls, and jsdom,
-      // keep the first-row rule.
+      // A short last section can never scroll up to the header, so the page's end belongs to its
+      // last person (the usual scroll-spy rule, SettingsRail's too) — or a Jump to the last person
+      // leaves the one before it pressed (2026-12-08 redesign review). The label still names that
+      // person's first row on screen, not the table's last row, whose group (Liabilities come last)
+      // would misname the rows in view; a person is a <tbody>, so with one person this is the
+      // first-row rule. The document is this page's scroller — no shell element clips it, and the
+      // scrims ride scroll(root block) — so the window's figures say where its end is. Only once it
+      // has scrolled at all: a page that never scrolls, and jsdom, keep the first-row rule.
       const root = document.documentElement
       const atEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= root.scrollHeight - 1
+      const visible = (row: HTMLElement) => row.getBoundingClientRect().bottom > boundary
+      const last = entries.at(-1)
+      const lastSection = last?.closest('tbody')
       const firstVisible =
-        (atEnd ? undefined : entries.find(row => row.getBoundingClientRect().bottom > boundary)) ?? entries.at(-1)
+        (atEnd ? entries.find(row => row.closest('tbody') === lastSection && visible(row)) : entries.find(visible)) ?? last
       const owner = firstVisible?.closest('tbody')?.dataset.entryOwner
       for (const jump of jumps) {
         if (owner !== undefined && jump.dataset.entryOwner === owner) jump.setAttribute('aria-current', 'location')
