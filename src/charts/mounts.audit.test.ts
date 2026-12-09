@@ -221,6 +221,18 @@ describe('chart mount audits (spec §6)', () => {
     expect(generic.filter(({ own }) => !/\bselectionUnit=/.test(own)).map(({ file, tag }) => `${file}: ${tag.slice(0, 80)}`)).toEqual([])
   })
 
+  it('every card whose Table twin the generic row reader reads says what its numbers are (review minor 2)', () => {
+    // A card with a table and no rowSelection of its own pins a row through selectionFromRow, which prints
+    // each number in the card's `selectionUnit` — without one, a raw number. A page adapter's card counts:
+    // its clicks are the page's, its table rows are not.
+    const tabled = chartHosts.flatMap(({ file, text }) => everyOpeningTag(text, 'ChartCard')
+      .map((tag) => ({ file, tag, own: topLevelProps(tag) }))
+      .filter(({ own }) => /\bcsv=/.test(own) && !/\browSelection=/.test(own)))
+    // 23 at the 2026-12-09 dialogs batch: a floor, so a walk that stopped seeing them fails.
+    expect(tabled.length).toBeGreaterThanOrEqual(23)
+    expect(tabled.filter(({ own }) => !/\bselectionUnit=/.test(own)).map(({ file, tag }) => `${file}: ${tag.slice(0, 80)}`)).toEqual([])
+  })
+
   it('every ChartCard also carries the card’s other required prose (hint, empty, exportName)', () => {
     // The compiler already requires these; asserting them here means the audit's own
     // ariaLabel check is reading WHOLE tags — a truncated read would drop these too.

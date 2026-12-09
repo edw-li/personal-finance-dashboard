@@ -748,6 +748,7 @@ export default function OverviewPage() {
                 option={bars}
                 empty="No spending months yet."
                 exportName="recent-spending"
+                selectionUnit={SELECTION_UNITS.overviewRecentSpend}
                 csv={data.matrix ? () => recentSpendCsv(data.matrix!, RECENT_SPEND_MONTHS, { todayIso: spendToday, flowsDue: data.coverage?.time?.flows_due }) : undefined}
                 height={240}
                 busy={spending.busy} error={spending.error}
@@ -831,6 +832,7 @@ export default function OverviewPage() {
                 option={emptyScopeNote !== null ? null : nwTrend}
                 empty={emptyScopeNote ?? 'No snapshots yet.'}
                 exportName="net-worth-trend"
+                selectionUnit={SELECTION_UNITS.overviewNetWorthTrend}
                 csv={data.ts ? () => netWorthTrendCsv(data.ts!) : undefined}
                 height={220}
                 // The wealth column's elastic card (2026-09-25 polish spec §3.2): the plot grows with

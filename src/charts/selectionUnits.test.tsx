@@ -2,14 +2,21 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { vestingCsv } from '../components/comp/vestingChartOptions'
 import SelectionDetail from '../components/details/SelectionDetail'
 import type { EChartEventParams } from '../components/EChart'
+import { esppPriceCsv } from '../components/espp/esppChartOptions'
+import { ladderCsv } from '../components/taxes/taxChartOptions'
+import { anatomyLots, bars, septOffering } from '../testing/esppFixtures'
 import { everyOpeningTag, topLevelProps } from '../testing/sourceTags'
 import { tooltipRows } from '../testing/tooltipRows'
+import type { ChartSelection } from '../types/metrics'
+import type { RsuGrantOut, VestOut } from '../types/api'
 import { escapeHtml } from '../utils/format'
+import { formatSelectionValue } from '../utils/metricReceipt'
 import type { EChartsOption } from './echarts'
 import type { ChartFixture } from './fixtures/_types'
-import { selectionFromOption } from './selection'
+import { selectionFromOption, selectionFromRow } from './selection'
 import { SELECTION_UNITS, SHARE_OF } from './selectionUnits'
 
 // Review C3 (2026-12-09 dialog surfaces spec §10.2): for every card the generic adapter explains, the
@@ -196,6 +203,67 @@ describe('every generic card explains a figure as its tooltip prints it (review 
       expect(topLevelProps(tag)).toMatch(/\bselectionUnit=\{\}/)
       expect(tag).toContain(`selectionUnit={SELECTION_UNITS.${kase.unit}}`)
       if (kase.shareOf !== undefined) expect(tag).toContain(`shareOf={SHARE_OF.${kase.shareOf}}`)
+    })
+  }
+})
+
+// Review minor 2: a Table twin's row is read by selectionFromRow in the card's own selectionUnit, so no
+// row prints a raw number. A map's keys name the table's columns as well as the chart's series: where a
+// card's table holds a column that is not its chart's unit — a vest's or a lot's shares, a bracket's
+// number, its money bounds — the entry names it. Built with each card's own CSV builder.
+describe('every table twin prints its numbers as its card says (review minor 2)', () => {
+  const printed = (selection: ChartSelection) => selection.values.map((value) => [value.label, formatSelectionValue(value)])
+
+  it('Vesting schedule: the shares as a count, the value as money, the rest as written', () => {
+    const vest = (over: Partial<VestOut>): VestOut => ({
+      vest_date: '2030-09-18', grant_id: 1, label: 'FY29 new hire', shares: 25, fmv: null, value: null,
+      fmv_date: null, is_past: false, moved_from: null, ...over,
+    })
+    const grant = { id: 1, label: 'FY29 new hire' } as RsuGrantOut
+    const table = vestingCsv([vest({ vest_date: '2029-03-21', shares: 1200, value: '57600.00', is_past: true }), vest({})], [grant], '57.2208')
+    expect(printed(selectionFromRow(table, table.rows[0], 0, 'vesting-calendar', SELECTION_UNITS.vestingCalendar))).toEqual([
+      ['Vest date', '2029-03-21'], ['Grant', 'FY29 new hire'], ['Shares', '1,200'], ['Value', '$57,600.00'], ['Estimate', 'no'],
+    ])
+    expect(printed(selectionFromRow(table, table.rows[1], 1, 'vesting-calendar', SELECTION_UNITS.vestingCalendar))).toEqual([
+      ['Vest date', '2030-09-18'], ['Grant', 'FY29 new hire'], ['Shares', '25'], ['Value', '$1,430.52'], ['Estimate', 'yes'],
+    ])
+  })
+
+  it('ESPP price vs your purchases: the prices as money, a purchase in shares', () => {
+    const table = esppPriceCsv(bars, [septOffering], anatomyLots)
+    const purchase = table.rows.findIndex((row) => row[0] === '2024-02-29')
+    expect(printed(selectionFromRow(table, table.rows[purchase], purchase, 'espp-price-history', SELECTION_UNITS.esppPrice))).toEqual([
+      ['Date', '2024-02-29'], ['Close', '$79.11'], ['Subscription price', '$48.51'], ['Avg paid to date', '$41.23'],
+      ['Purchase (shares)', '260'], ['Sale (shares)', 'Unavailable'],
+    ])
+  })
+
+  it('Marginal ladder: the bracket by number, its rate as the tooltip prints it, its bounds as money', () => {
+    const table = ladderCsv([{
+      label: 'Federal', taxableIncome: 50000,
+      segments: [{ rate: 0.12, floor: 11600, ceiling: 47150, current: false }, { rate: 0.22, floor: 47150, ceiling: 100525, current: true }],
+    }])
+    expect(printed(selectionFromRow(table, table.rows[1], 1, 'marginal-ladder', SELECTION_UNITS.marginalLadder))).toEqual([
+      ['Jurisdiction', 'Federal'], ['Bracket', '2'], ['Rate', '22.0%'], ['From', '$47,150.00'], ['To', '$100,525.00'],
+    ])
+  })
+})
+
+// The cards whose clicks a page adapter explains, and whose Table twin the generic row reader reads
+// (mounts.audit.test.ts fences that each passes a unit): the unit is the registry's, not a literal.
+const TABLE_ONLY: { card: string; file: string; mark: string; unit: keyof typeof SELECTION_UNITS }[] = [
+  { card: 'Overview › Recent spending', file: 'pages/OverviewPage.tsx', mark: 'exportName="recent-spending"', unit: 'overviewRecentSpend' },
+  { card: 'Overview › Net worth trend', file: 'pages/OverviewPage.tsx', mark: 'exportName="net-worth-trend"', unit: 'overviewNetWorthTrend' },
+  { card: 'Spending › Month × category heatmap', file: 'pages/SpendingPage.tsx', mark: 'exportName="spending-heatmap"', unit: 'spendingHeatmap' },
+]
+
+describe('a page adapter’s card reads its table in the registry’s unit (review minor 2)', () => {
+  for (const kase of TABLE_ONLY) {
+    it(`${kase.card}: its page passes this unit`, () => {
+      const text = readFileSync(path.join(SRC, kase.file), 'utf8')
+      const tags = everyOpeningTag(text, 'ChartCard').filter((tag) => tag.includes(kase.mark) && !tag.slice(1).includes('<ChartCard'))
+      expect(tags).toHaveLength(1)
+      expect(tags[0]).toContain(`selectionUnit={SELECTION_UNITS.${kase.unit}}`)
     })
   }
 })
