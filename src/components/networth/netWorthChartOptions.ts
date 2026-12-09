@@ -528,9 +528,10 @@ export function netWorthMoversOption(ts: NetWorthTimeseries, index: number, mode
         label: capLabel((p) => signedCompact(movers[p.dataIndex]?.delta ?? 0)),
         data: movers.map((m) => ({
           value: Math.abs(m.delta),
-          // The signed change the tooltip leads with, beside the magnitude the bar draws: the
-          // explain dialog reads it (2026-12-09 dialog surfaces spec §3.5). echarts ignores the key.
-          figure: m.delta,
+          // The signed change the tooltip leads with, beside the magnitude the bar draws: the explain
+          // dialog's figure (2026-12-09 dialog surfaces spec §3.5, review C4) — a loss never reads as
+          // a gain. echarts ignores the key; nothing drawn changes.
+          explainValue: m.delta,
           itemStyle: m.delta < 0 ? { color: 'transparent', borderColor: m.color, borderWidth: 1.5 } : { color: m.color },
           label: { position: 'right' as const },
         })) },

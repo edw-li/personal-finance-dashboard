@@ -12,6 +12,7 @@ import {
 import { lightFromDark, recolorOption } from '../../charts/recolor'
 import { WARM_TINT } from '../../charts/scales'
 import { selectionFromOption } from '../../charts/selection'
+import { formatSelectionValue } from '../../utils/metricReceipt'
 import { isGrammarTooltip } from '../../charts/tooltip'
 import { tooltipRows } from '../../testing/tooltipRows'
 import { DARK, LIGHT, contrastRatio, luminance } from '../../theme/tokens'
@@ -857,15 +858,23 @@ describe('marginalLadderOption', () => {
     ])
   })
 
-  // 2026-12-09 dialog surfaces spec §3.5 (plan E5): a cell's bar is the bracket's span, but its
-  // tooltip leads with the rate — the explain dialog's figure is the rate.
-  it("carries each bracket's rate as its datum's figure, which a selection reads", () => {
-    const option = marginalLadderOption([fedRow, stateRow])!
-    const series = option.series as { data: ({ value: number; figure: number } | null)[] }[]
-    expect(series[2].data[0]).toMatchObject({ value: 53375, figure: 0.22 })
-    expect(series[1].data[1]).toMatchObject({ value: 59000, figure: 0.093 })
-    expect(selectionFromOption(option, { seriesIndex: 2, dataIndex: 0, name: 'Federal' }, 'marginal-ladder', { unit: { 'Taxable income': 'USD', default: 'ratio' } }))
-      .toMatchObject({ label: 'Federal', values: [{ label: 'Bracket 3', value: 0.22, unit: 'ratio' }] })
+  // 2026-12-09 dialog surfaces spec §3.5 (review C4): a cell's bar is the bracket's span, but its
+  // tooltip leads with the rate; the income diamond is [income, lane]. The explain dialog prints
+  // each tooltip's own lead.
+  it("carries each bracket's rate as its explainValue: the dialog prints the tooltip's lead for a cell and a diamond", () => {
+    const option = marginalLadderOption([fedRow, stateRow])! as unknown as EChartsOption & {
+      tooltip: { formatter: (p: unknown) => string }
+      series: { data: ({ value: number; explainValue: number } | null)[]; tooltip?: { formatter: (p: unknown) => string } }[]
+    }
+    expect(option.series[2].data[0]).toMatchObject({ value: 53375, explainValue: 0.22 })
+    expect(option.series[1].data[1]).toMatchObject({ value: 59000, explainValue: 0.093 })
+    const unit = { 'Taxable income': { unit: 'USD' }, default: { unit: 'ratio', precision: 1 } } as const
+    const cell = selectionFromOption(option, { seriesIndex: 2, dataIndex: 0, name: 'Federal' }, 'marginal-ladder', { unit })
+    expect(cell).toMatchObject({ label: 'Federal', values: [{ label: 'Bracket 3', value: 0.22, unit: 'ratio', precision: 1 }] })
+    expect(formatSelectionValue(cell!.values[0])).toBe(tooltipRows(option.tooltip.formatter({ dataIndex: 0, seriesIndex: 2 })).lead)
+    const diamond = selectionFromOption(option, { seriesIndex: 4, dataIndex: 1, name: 'State' }, 'marginal-ladder', { unit })
+    expect(diamond).toMatchObject({ label: 'State', values: [{ label: 'Taxable income', value: 60000, unit: 'USD' }] })
+    expect(formatSelectionValue(diamond!.values[0])).toBe(tooltipRows(option.series[4].tooltip!.formatter({ dataIndex: 1 })).lead)
   })
 
   it('caps the open top bracket 15% past the larger of income and top floor', () => {

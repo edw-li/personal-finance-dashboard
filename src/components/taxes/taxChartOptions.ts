@@ -462,12 +462,13 @@ export function marginalLadderOption(rows: LadderRow[]): EChartsOption | null {
         ...BAR_MARKS,
         barMaxWidth: 24,
         ...stagger(i),
-        // `figure`: the rate the cell's tooltip leads with, beside the span it draws — the explain
-        // dialog's figure (2026-12-09 dialog surfaces spec §3.5). echarts ignores the key.
+        // `explainValue`: the rate the cell's tooltip leads with, beside the span it draws — the
+        // explain dialog's figure (2026-12-09 dialog surfaces spec §3.5, review C4). echarts ignores
+        // the key; nothing drawn changes.
         data: cells.map((lane) =>
           lane[i] === undefined
             ? null
-            : { value: lane[i].span, figure: lane[i].rate, itemStyle: { color: lane[i].color } },
+            : { value: lane[i].span, explainValue: lane[i].rate, itemStyle: { color: lane[i].color } },
         ),
       })),
       {

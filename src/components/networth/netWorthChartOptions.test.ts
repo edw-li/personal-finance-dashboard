@@ -334,6 +334,7 @@ import { OTHER_SERIES_COLOR } from '../../charts/theme'
 
 import { moversHeight, netWorthMovers, netWorthMoversOption } from './netWorthChartOptions'
 import { selectionFromOption } from '../../charts/selection'
+import { formatSelectionValue } from '../../utils/metricReceipt'
 
 // Jul → Aug, four groups moving unequally: taxable +100, liability −40 (more debt is a LOSS bar), cash +30, pre-tax +10 → net +100.
 const MOVED = ts({
@@ -362,13 +363,16 @@ describe('netWorthMoversOption — Groups', () => {
     expect(bars.data.map((d) => d.label.position)).toEqual(['right', 'right', 'right', 'right'])
     expect([0, 1].map((i) => bars.label.formatter({ dataIndex: i }))).toEqual(['+$100', '-$40'])
   })
-  // 2026-12-09 dialog surfaces spec §3.5 (plan E5): the bar is a magnitude, the figure is signed —
-  // the explain dialog reads the figure, the number the tooltip leads with.
-  it("carries each mover's signed change as its datum's figure, which a selection reads", () => {
+  // 2026-12-09 dialog surfaces spec §3.5 (review C4): the bar is a magnitude, the figure is signed —
+  // the explain dialog prints the tooltip's own lead, and a loss never reads as a gain.
+  it("carries each mover's signed change as its explainValue: the dialog prints the tooltip's lead", () => {
     const option = netWorthMoversOption(MOVED, 2, 'group')
-    expect(movers(option).series[0].data.map((d) => [d.value, (d as { figure?: number }).figure])).toEqual([[100, 100], [40, -40], [30, 30], [10, 10]])
-    expect(selectionFromOption(option!, { seriesIndex: 0, dataIndex: 1, name: 'Liabilities' }, 'net-worth-movers', { unit: 'USD' }))
-      .toMatchObject({ label: 'Liabilities', values: [{ label: 'Change', value: -40, unit: 'USD' }] })
+    expect(movers(option).series[0].data.map((d) => [d.value, (d as { explainValue?: number }).explainValue])).toEqual([[100, 100], [40, -40], [30, 30], [10, 10]])
+    const selection = selectionFromOption(option!, { seriesIndex: 0, dataIndex: 1, name: 'Liabilities' }, 'net-worth-movers', { unit: { unit: 'USD' } })
+    expect(selection).toMatchObject({ label: 'Liabilities', values: [{ label: 'Change', value: -40, unit: 'USD' }] })
+    const lead = tooltipRows(movers(option).tooltip.formatter({ dataIndex: 1 })).lead
+    expect(formatSelectionValue(selection!.values[0])).toBe(lead)
+    expect(lead).toBe('-$40.00')
   })
   it('tells each bar its share of the move, and refuses the months it cannot compare', () => {
     const option = movers(netWorthMoversOption(MOVED, 2, 'group'))
