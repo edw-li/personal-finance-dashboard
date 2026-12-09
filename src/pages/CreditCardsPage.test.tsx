@@ -2940,6 +2940,30 @@ describe('CreditCardsPage — the header’s "+ Add card" opens the roster’s d
     expect(dialogOf('New card')).toBeTruthy()
   })
 
+  it('waits for the switch when Manage was visited before and stays mounted: the Manage tab is selected as the caret lands in Card name', async () => {
+    renderPage()
+    await screen.findByRole('heading', { name: /Rewards matrix/ })
+    // A visit to Manage, and back: its panel stays mounted under Rewards, hidden, so the roster's handle
+    // is attached before the press — only the wait for the switch keeps the dialog from opening over
+    // Rewards.
+    fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
+    await screen.findByRole('heading', { name: /Card roster/ })
+    fireEvent.click(screen.getByRole('tab', { name: 'Rewards' }))
+    expect(screen.queryByRole('heading', { name: /Card roster/ })).toBeNull()
+    expect(parked(rosterForm())).toBe(true)
+    const manage = screen.getByRole('tab', { name: 'Manage' })
+    expect(manage.getAttribute('aria-selected')).toBe('false')
+    // What the Manage tab says at each moment the caret arrives in Card name.
+    const name = screen.getByLabelText('Card name')
+    const selectedAsCaretLands: (string | null)[] = []
+    name.addEventListener('focus', () => selectedAsCaretLands.push(manage.getAttribute('aria-selected')))
+    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(selectedAsCaretLands).toEqual(['true'])
+    expect(manage.isConnected).toBe(true)
+    expect(dialogOf('New card')).toBeTruthy()
+  })
+
   it('opens the dialog when Manage is already the view, and hands the caret to the "+ New card" slot when it closes (D9)', async () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
