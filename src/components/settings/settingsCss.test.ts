@@ -132,7 +132,8 @@ describe('settings.css', () => {
   // across a card that spans the row (≤1000px) — and shrinks to the card where it has not.
   it('lets the slot row and the inset bring their own space under the members, the member field the grammar’s column, never wider than the card', () => {
     expect(declarationsFor(settings, '.household-people')).toContain('margin: 0;')
-    expect(declarationsFor(settings, '.settings-page .form-inset')).toContain('margin-top: 0.6rem;')
+    // The inset's gap under its slot's list is the grammar's (.form-add-row + .form-inset).
+    expect(() => declarationsFor(settings, '.settings-page .form-inset')).toThrow()
     expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
       'grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));',
     )

@@ -1786,3 +1786,10 @@
 .form-add-row {
   margin-top: 0.6rem;
 }
+
+/* The inset stands where its slot stood (spec §1.1): the slot row's 0.6rem under the list. In every
+   manage card the slot row is the inset's sibling just before it, hidden while the inset shows, and a
+   hidden sibling still matches. */
+.form-add-row + .form-inset {
+  margin-top: 0.6rem;
+}

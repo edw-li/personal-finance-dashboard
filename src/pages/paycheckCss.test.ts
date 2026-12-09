@@ -26,8 +26,9 @@ function declarationsFor(selector: string): string {
 
 describe('PaycheckPage.css — the profile form as an inset (2026-12-08 manage tabs redesign spec §1.3, §3.1)', () => {
   it('leaves the form’s layout to the grammar: no grid, no bottom alignment, no capitals', () => {
-    // The form sits under the history, where the slot stood.
-    expect(declarationsFor('.paycheck-form').trim()).toBe('margin-top: 0.6rem;')
+    // The form sits under the history, where the slot stood: that gap is the grammar's too
+    // (.form-add-row + .form-inset), so the form keeps no rule of its own.
+    expect(() => declarationsFor('.paycheck-form')).toThrow()
     for (const block of blocks.filter((b) => b.selectors.some((s) => s.includes('.paycheck-form')))) {
       const name = block.selectors.join(', ')
       expect(block.body, name).not.toContain('display: grid')

@@ -20,9 +20,8 @@ const selectorsOf = (css: string): string[] =>
   )
 
 describe('roster.css — the card form is an inset now (spec §1.3, §3.3)', () => {
-  it('keeps nothing of the old form but the gap the slot keeps above itself', () => {
-    expect(selectorsOf(ROSTER).filter((selector) => selector.includes('roster-form'))).toEqual(['.roster-form'])
-    expect(flat(ROSTER)).toContain('.roster-form { margin-top: 0.6rem; }')
+  it('keeps nothing of the old form, the gap above the inset the grammar’s (.form-add-row + .form-inset)', () => {
+    expect(selectorsOf(ROSTER).filter((selector) => selector.includes('roster-form'))).toEqual([])
     expect(ROSTER).not.toContain('@media')
   })
 
@@ -44,9 +43,8 @@ describe('CreditCardsPage.css — the page-wide word-box rule stays', () => {
 })
 
 describe('categories.css — the category form is an inset now (spec §1.3, §3.3)', () => {
-  it('keeps nothing of the old form but the gap the slot keeps above itself', () => {
-    expect(selectorsOf(CATEGORIES).filter((selector) => selector.includes('categories-form'))).toEqual(['.categories-form'])
-    expect(flat(CATEGORIES)).toContain('.categories-form { margin-top: 0.6rem; }')
+  it('keeps nothing of the old form, the gap above the inset the grammar’s (.form-add-row + .form-inset)', () => {
+    expect(selectorsOf(CATEGORIES).filter((selector) => selector.includes('categories-form'))).toEqual([])
   })
 })
 

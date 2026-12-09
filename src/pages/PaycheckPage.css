@@ -157,11 +157,9 @@
 
 /* The profile form is a .form-inset under the history (2026-12-08 manage tabs redesign spec §3.1):
    the grammar lays out its title row, its groups and their grids, the labels over their boxes, the
-   notes under them, one box height and the foot. What stays here is where it sits, and the spacing
-   of the three things in it that are not groups. */
-.paycheck-form {
-  margin-top: 0.6rem;
-}
+   notes under them, one box height and the foot — and where it sits, the slot's gap above it
+   (.form-add-row + .form-inset). What stays here is the spacing of the three things in it that are
+   not groups. */
 
 .paycheck-page .row-actions {
   display: flex;

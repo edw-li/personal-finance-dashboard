@@ -646,11 +646,6 @@
   margin-bottom: 0.6rem;
 }
 
-/* An inset stands where its slot stood: the slot row's 0.6rem under the list (.form-add-row). */
-.settings-page .form-inset {
-  margin-top: 0.6rem;
-}
-
 /* The member inset's one field: the grammar's 11rem column wherever the inset has room for it — so a
    card spanning the row (≤1000px) never stretches the box across it — and the inset's own width where
    it has not (a narrow span-4 card), where a bare 11rem track would overflow. */

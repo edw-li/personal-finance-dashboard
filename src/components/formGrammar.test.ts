@@ -179,6 +179,9 @@ describe('the form grammar (panels.css)', () => {
       '.form-inset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.9rem; }',
     )
     expect(PANELS).toContain('.form-add-row { margin-top: 0.6rem; }')
+    // The inset takes the slot's place, so the slot row's gap: one rule for every manage card (Comp's
+    // two insets once had none, flush on their tables' last rows).
+    expect(PANELS).toContain('.form-add-row + .form-inset { margin-top: 0.6rem; }')
   })
 
   // A refusal's banner keeps a 0.75rem margin everywhere else: inline in the foot's row, its margin

@@ -6,10 +6,7 @@
    drawn by panels.css's form grammar: its groups and 11rem grid, sentence-case labels over their
    boxes, one box height, and dates, words and pickers in the UI font from the start. The form's
    own grid, label, span and word-box rules gave way to it — a page rule outranking .form-field
-   would have won. All it keeps is the slot's gap above it: the inset stands in the slot's place. */
-.roster-form {
-  margin-top: 0.6rem;
-}
+   would have won — and so did the slot's gap above it (.form-add-row + .form-inset). */
 /* .sub is per-feature CSS in this codebase (portfolio.css precedent), not global. */
 .roster-table td .sub {
   display: block;

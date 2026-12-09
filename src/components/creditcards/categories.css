@@ -1,11 +1,8 @@
 /* The add/edit form is an inset under the categories now (2026-12-08 manage tabs redesign spec
    §3.3), drawn by panels.css's form grammar: its 11rem grid, sentence-case labels over
    their boxes, one box height, words and pickers in the UI font. The form's own grid, label and
-   actions rules gave way to it — a page rule outranking .form-field would have won. All it keeps is
-   the slot's gap above it: the inset stands in the slot's place. */
-.categories-form {
-  margin-top: 0.6rem;
-}
+   actions rules gave way to it — a page rule outranking .form-field would have won — and so did the
+   slot's gap above it (.form-add-row + .form-inset). */
 /* Cap the row list at ~10 rows and scroll the TABLE, never the page (comp-scroll's
    law, turned vertical). Shorter lists render naturally — max-height only bites when
    the list outgrows it. The sticky header needs the card's own solid surface or
