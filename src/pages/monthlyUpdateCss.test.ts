@@ -86,4 +86,31 @@ describe('MonthlyUpdatePage.css — the Spending step (2026-12-08 input pages re
     expect(declarationsFor('.entry-take-home-card .entry-take-home')).toContain('margin: 0;')
     expect(declarationsFor('.entry-take-home-card > .meta-row')).toContain('margin: 0;')
   })
+
+  // Measured on production data (2026-12-08). At a 768–985px window the fixed tracks crushed
+  // Spending's boxes to 33px, so the page container's width decides; the sidebar never collapses.
+  it('lets the reference columns give way before the boxes at mid widths, hiding nothing', () => {
+    const mid = css.indexOf('@container page (max-width: 760px)')
+    const narrow = css.indexOf('@container page (max-width: 600px)')
+    expect(mid).toBeGreaterThan(-1)
+    expect(narrow).toBeGreaterThan(mid)
+    const block = (at: number) => css.slice(at, css.indexOf('\n}', at))
+    const references = String.raw`\.entry-table \.entry-ref,\s*\.entry-table \.entry-delta,\s*\.entry-table \.entry-budget-col`
+    expect(block(mid)).toMatch(new RegExp(`${references} \\{ width: auto; \\}`))
+    expect(block(mid)).toContain('.entry-table td, .entry-table th { padding-inline: 0.4rem; }')
+    expect(block(narrow)).toMatch(new RegExp(`${references} \\{ font-size: 0.75rem; \\}`))
+    expect(block(narrow)).toContain('.entry-table td, .entry-table th { padding-inline: 0.3rem; }')
+    expect(block(narrow)).toContain('.entry-table .entry-cell-col input { padding-inline: 0.3rem; }')
+    // These come after every rule they override, because a container query adds no specificity.
+    for (const fixed of [
+      '.entry-table td, .entry-table th { padding: 0.3rem 0.6rem; }',
+      '.entry-table .entry-ref, .entry-table .entry-delta { width: 130px;',
+      '.entry-table .entry-budget-col { width: 120px;',
+    ]) {
+      expect(css.indexOf(fixed), fixed).toBeGreaterThan(-1)
+      expect(mid, fixed).toBeGreaterThan(css.indexOf(fixed))
+    }
+    // Nothing hides here: neither block sets a display.
+    expect(block(mid) + block(narrow)).not.toContain('display')
+  })
 })

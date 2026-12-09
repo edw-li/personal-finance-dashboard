@@ -308,6 +308,30 @@
 .entry-budget { font-variant-numeric: tabular-nums; }
 .entry-budget.delta-negative { color: var(--negative); }
 
+/* Mid widths (measured on production data, 2026-12-08). The 210px sidebar never collapses, so a
+   768–985px window leaves the page only 540–760px. That is too narrow for the fixed tracks (Typical
+   130 + Budget 120 + the box's 160 + Δ 130), and the box gave way first: at a 768px window Spending's
+   boxes shrank to 33px and every figure clipped. So here the reference columns size to their own
+   figures and the cells' padding tightens. Under 600px of page the reference figures also step down
+   a size, and the box's padding tightens with them. Measured result: each box is at least as wide
+   as before the Budget column existed (768: 96px against 74; 860: 128 against 121), and no figure
+   clips, on Spending or on Balances (which clipped 23 balances at 768 before). Nothing hides, and
+   Typical and Δ still go only under the 720px viewport rule above. This sits after every rule it
+   overrides, because a container query adds no specificity. */
+@container page (max-width: 760px) {
+  .entry-table .entry-ref,
+  .entry-table .entry-delta,
+  .entry-table .entry-budget-col { width: auto; }
+  .entry-table td, .entry-table th { padding-inline: 0.4rem; }
+}
+@container page (max-width: 600px) {
+  .entry-table .entry-ref,
+  .entry-table .entry-delta,
+  .entry-table .entry-budget-col { font-size: 0.75rem; }
+  .entry-table td, .entry-table th { padding-inline: 0.3rem; }
+  .entry-table .entry-cell-col input { padding-inline: 0.3rem; }
+}
+
 /* Spec §4: the deliberate-empty-month checkbox. A form row under the grid, deliberately
    toneless — choosing it is an answer, not a warning, so it borrows neither --warn (the
    liability cue) nor --negative (the danger zone). */
