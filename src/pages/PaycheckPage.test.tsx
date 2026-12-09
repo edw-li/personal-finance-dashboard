@@ -332,6 +332,22 @@ async function openNewProfile() {
   await act(async () => {})
 }
 
+/**
+ * Element.prototype.scrollIntoView as a spy for one test, the real one (jsdom has none) put back as the
+ * test finishes, so no later test inherits the stub. It is how "nothing scrolled the page behind the
+ * dialog" is sayable (PortfolioPage.test.tsx carries the same note).
+ */
+function stubScrollIntoView() {
+  const intoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  const scrollIntoView = vi.fn()
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView })
+  onTestFinished(() => {
+    if (intoView) Object.defineProperty(Element.prototype, 'scrollIntoView', intoView)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+  return scrollIntoView
+}
+
 // The scrim, as a browser keeps it (spec §2.2): while a dialog is open the page behind it is inert, and
 // no press or keystroke reaches it; a closed form waits in the hidden holder, where nothing can be typed.
 // jsdom still delivers both, so a test that pressed a row's control under an open dialog, or typed into
@@ -2181,13 +2197,7 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
   // the inset: the date is in the dialog, whose opening focus is the whole landing, and a scrollIntoView
   // would only scroll the page behind the scrim.
   it('scrolls nothing on an Apply: the dialog’s opening focus is the whole landing', async () => {
-    const intoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView })
-    onTestFinished(() => {
-      if (intoView) Object.defineProperty(Element.prototype, 'scrollIntoView', intoView)
-      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
-    })
+    const scrollIntoView = stubScrollIntoView()
     await backFromProfiles()
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     await screen.findByRole('dialog', { name: 'New profile' })
@@ -2523,14 +2533,7 @@ describe('PaycheckPage — shell scope', () => {
   })
 
   it('never hands one person’s applied scenario to another person’s form', async () => {
-    // jsdom implements no scrollIntoView (PortfolioPage.test.tsx carries the same note); the stub
-    // is how "nothing scrolled the page behind the dialog" is sayable.
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: scrollIntoView,
-      configurable: true,
-      writable: true,
-    })
+    const scrollIntoView = stubScrollIntoView()
     twoEarners()
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
@@ -2560,12 +2563,7 @@ describe('PaycheckPage — shell scope', () => {
     // belongs to the UNSCOPED panel. When `switchable` flips, the panel remounts and
     // re-seeds from the primary's own latest row — the seed does not follow it across, and
     // nothing scrolls or steals focus a second time for a form nobody just asked for.
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: scrollIntoView,
-      configurable: true,
-      writable: true,
-    })
+    const scrollIntoView = stubScrollIntoView()
     const gate = deferred<HouseholdOut>()
     vi.mocked(fetchHousehold).mockReturnValue(gate.promise)
     vi.mocked(fetchProfiles).mockResolvedValue(TWO_PERSON_PROFILES)
