@@ -526,6 +526,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Taxes → Inputs → Tax inputs',
         steps: [
           'Type the line items under **Ordinary income**, **Deductions** and **Capital gains**.',
+          'Each section groups its lines into cards; a total sits at its card’s foot.',
           'Press **Apply** on a chip to take its offer into the box — that alone saves nothing.',
           'Press **Save inputs**, or Ctrl+Enter — only the cells you changed are written.',
           'Clearing a box and saving unsets that input; a box you never touched is never sent.',
@@ -634,7 +635,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Understand derived rows',
         where: 'Taxes → Inputs → Tax inputs',
         steps: [
-          'A row badged derived shows the server’s figure and has no box — hover it for the formula.',
+          'A computed line has no box: the figure is the server’s, and its formula sits under its name — a card’s total sits at its foot.',
           'Edit its components instead; a write aimed at the total is refused and names them.',
         ],
         to: '/taxes?section=inputs',

@@ -323,6 +323,33 @@ describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
   })
 })
 
+// The input pages redesign (2026-12-08 spec §5): Taxes → Inputs is drawn as cards with the totals at
+// their foot and no "derived" badge; the Balances step has a Jump to bar; the Spending step a Budget
+// column. No line may still describe a badge or a budget "underneath".
+describe('guide content — the input pages redesign (2026-12-08 spec §5)', () => {
+  const taskText = (id: string) => {
+    const task = allTasks.find(({ task }) => task.id === id)?.task
+    expect(task, id).toBeDefined()
+    return [...(task?.steps ?? []), ...(task?.watch ?? [])].join(' ')
+  }
+
+  it('Taxes → Inputs names its cards, and no line badges a derived row', () => {
+    expect(taskText('taxes-inputs')).toContain('groups its lines into cards')
+    expect(taskText('taxes-derived-rows')).toContain('its formula sits under its name')
+    expect(taskText('season-inputs')).toContain('grouped into cards')
+    for (const id of ['taxes-inputs', 'taxes-derived-rows', 'season-inputs']) {
+      expect(taskText(id), id).not.toContain('badged')
+    }
+  })
+
+  it('the monthly update names the Jump to bar and the Budget column', () => {
+    expect(taskText('update-balances')).toContain('**Jump to**')
+    expect(taskText('update-balances')).not.toContain('badged')
+    expect(taskText('update-spending')).toContain('**Budget** column')
+    expect(taskText('update-spending')).not.toContain('underneath')
+  })
+})
+
 // The user's coverage list (spec §5.4). Live since lane V retired the pending list: every
 // content lane has landed, so a missing id is a hole in the guide, not a lane still working.
 describe('guide content — required coverage (spec §5.4)', () => {

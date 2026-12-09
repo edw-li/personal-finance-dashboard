@@ -47,13 +47,14 @@ export const ROUTINE_CARDS: GuideCard[] = [
         steps: [
           'Type each account’s balance on the 1st; the column before it and **Δ since <Date>** check it.',
           'Enter card and loan balances as negative numbers — a positive one offers **Flip sign**.',
-          'Type into the component rows; a parent badged **derived** sums them and takes no typing.',
+          'Type into the component rows, set in under their parent; the parent sums them and takes no typing.',
           'Add a **Notes** line if the month needs one.',
           'Paste a spreadsheet column into the first cell you want filled.',
           'Press **Save <Date> balances**, or press Enter twice from the last cell.',
         ],
         to: '/update?step=balances',
         watch: [
+          'With two or more people, **Jump to** in the table’s sticky bar moves to a person and marks whose balances are on screen.',
           'The line under the heading says which day the balances describe and when they were recorded.',
           'Balances saved before their date stay provisional; from their date on, **Confirm <Date> balances** makes them final.',
           'Saving balances never touches the month’s spending or take-home.',
@@ -78,7 +79,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
           'A category left at its 0.00 seed is skipped, not recorded as a zero.',
           'Saving spending never creates or changes the month’s balances.',
           'A charge that posts later is a plain edit — change the figure and save again.',
-          'A budgeted category shows its budget underneath and turns red when over — advisory, never a block.',
+          'A budgeted category shows its budget in the **Budget** column, red with ▲ when over — advisory, never a block.',
         ],
         keywords: ['spending', 'take-home', 'net pay', 'categories', 'zero month', 'late charge'],
       },
@@ -330,7 +331,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         title: 'Enter the inputs',
         where: 'Taxes → Inputs',
         steps: [
-          'The year’s line items. A row badged “derived” computes itself.',
+          'The year’s line items, grouped into cards. A line with no box computes itself; a card’s total sits at its foot.',
           'An **Apply** chip fills a box with its suggestion — a formula’s, or the paycheck profile’s.',
           'Finish with **Save inputs**.',
         ],
