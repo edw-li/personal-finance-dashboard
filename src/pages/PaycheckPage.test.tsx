@@ -1828,8 +1828,8 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(slotRow().hidden).toBe(false)
     expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
     expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
-    // Escape puts the applied draft away like any add's, the caret on the slot it is kept behind —
-    // there to take it because the slot renders before the dialog the mount opens.
+    // Escape puts the applied draft away like any add's, the caret on the slot it is kept behind — the
+    // dialog the remount opened at once hands it back there too, never to <body>.
     fireEvent.keyDown(document.getElementById('paycheck-effective-date')!, { key: 'Escape' })
     expect(profileDialog()).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '+ New profile · draft kept' }))

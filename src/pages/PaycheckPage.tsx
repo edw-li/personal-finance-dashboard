@@ -1030,8 +1030,7 @@ function ProfilesPanel({
       )}
       {/* "+ New profile" (2026-12-08 manage tabs redesign spec §1.1, §3.1): the slot under the
           history. It opens the form in a dialog and always stays, behind the scrim while the dialog
-          is open: Close, Escape and × hand the caret back to it. Rendered BEFORE the dialog, so its
-          ref is there when an Apply mount opens the dialog and reads where the caret goes back to.
+          is open: Close, Escape and × hand the caret back to it, an Apply mount's dialog included.
           While the form holds an unsaved add draft it reads "+ New profile · draft kept". The
           dialog's opening focus puts the caret on the date — the box an Edit focuses too (spec §1.2). */}
       <FormAddSlot inset={dialog} label="+ New profile" draftKept={feedback.dirty && editingId === null} />
