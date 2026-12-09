@@ -1368,7 +1368,8 @@ it('marks whose balances are on screen in the Jump to bar', async () => {
 // The scroll-spy's inputs (useEntryHeaders), stated by hand: jsdom lays nothing out and never scrolls.
 
 /** Where each balance row's bottom edge sits in the viewport, by the account's name. The sticky
- *  header's bottom is 0 here, so a row is on screen when its bottom is above 0. */
+ *  header's bottom is 0 here, so a row is on screen when its bottom is greater than 0 — below the
+ *  header's edge. */
 function rowBottoms(bottoms: Partial<Record<string, number>>): void {
   for (const row of document.querySelectorAll<HTMLElement>('tr[data-entry-group]')) {
     const name = row.querySelector('label')?.textContent ?? ''
