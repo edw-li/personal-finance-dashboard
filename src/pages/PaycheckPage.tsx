@@ -8,6 +8,7 @@ import { useFormInset } from '../components/feedback/useFormInset'
 import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
+import { framePartSelector } from '../components/shell/pageFrameParts'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { useArrivalValue } from '../components/useArrivalParam'
@@ -1259,7 +1260,11 @@ export default function PaycheckPage() {
   // useLocalSections, this effect requests its frame after the restore's in the same commit, so it
   // runs after it. One frame per Apply, and it only scrolls, never moving the caret: it centres the
   // box again when the box is in the page, showing (not in a hidden tab, nor in the closed form a
-  // seed dropped for another panel leaves) and out of view.
+  // seed dropped for another panel leaves) and out of view. The view's top bound is the stuck row's
+  // bottom (PageFrame's scope part: the tabs and the scope row), measured as InfoHint measures it,
+  // not 0: Profiles left scrolled into an open form restores the date to where it was, which can
+  // be just under the row, covered. A hidden box measures 0×0 at the top and would read as under
+  // the row, so the [hidden] check is what keeps a hidden date from being scrolled to.
   const location = useLocation()
   const applyPending = useRef(false)
   useEffect(() => {
@@ -1268,8 +1273,9 @@ export default function PaycheckPage() {
       applyPending.current = false
       const date = document.getElementById('paycheck-effective-date')
       if (date === null || date.closest('[hidden]') !== null) return
+      const clear = document.querySelector(framePartSelector('scope'))?.getBoundingClientRect().bottom ?? 0
       const box = date.getBoundingClientRect()
-      if (box.top < 0 || box.bottom > window.innerHeight) date.scrollIntoView?.({ block: 'center' })
+      if (box.top < clear || box.bottom > window.innerHeight) date.scrollIntoView?.({ block: 'center' })
     })
     return () => cancelAnimationFrame(frame)
   }, [location.key, views.section])

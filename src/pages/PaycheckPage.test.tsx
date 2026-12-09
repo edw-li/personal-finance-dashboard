@@ -14,6 +14,7 @@ import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import PaycheckPage from './PaycheckPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { readAssistantView } from '../components/assistant/viewState'
+import { framePartSelector } from '../components/shell/pageFrameParts'
 
 // Every request is stubbed.
 vi.mock('../api/paycheck', () => ({
@@ -1817,7 +1818,8 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
   }
 
   // jsdom lays nothing out, so the page's scroll is modelled: the date box sits 1400px down the page,
-  // a scrollIntoView centres it, a scrollTo goes where it is told. Every call is logged in
+  // under a stuck row 110px tall (PageFrame's scope part: the tabs and the scope row); a
+  // scrollIntoView centres the date, a scrollTo goes where it is told. Every call is logged in
   // `scrolls`; `y` is the page's depth. All of it is put back when the test ends.
   const DATE_TOP = 1400
   function modelScroll() {
@@ -1830,7 +1832,8 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
     })
     const measure = Element.prototype.getBoundingClientRect
     const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      return this.id === 'paycheck-effective-date' ? new DOMRect(0, DATE_TOP - page.y, 240, 32) : measure.call(this)
+      if (this.id === 'paycheck-effective-date') return new DOMRect(0, DATE_TOP - page.y, 240, 32)
+      return this.matches(framePartSelector('scope')) ? new DOMRect(0, 0, 1000, 110) : measure.call(this)
     })
     const intoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
@@ -1877,6 +1880,26 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
     expect(page.scrolls).not.toContain('scrollIntoView #paycheck-effective-date center')
     expect(date.closest('[hidden]')).toBeNull()
     expect(date.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight)
+  })
+
+  it('brings the date out from under the stuck row when Profiles was left scrolled into the open form', async () => {
+    // The loop a reader runs: Apply, read the form, back to Try changes to tweak, Apply again. The
+    // remount lays the form out as before, so the restore puts the date back where it was left: 50px
+    // down the view, inside it but under the 110px row, covered.
+    const page = modelScroll()
+    await backFromProfiles()
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    for (let i = 0; i < 3; i += 1) await frame()
+    page.y = DATE_TOP - 50
+    fireEvent.click(screen.getByRole('tab', { name: 'Try changes' }))
+    await frame()
+    page.scrolls.length = 0
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    for (let i = 0; i < 3; i += 1) await frame()
+    const restore = page.scrolls.lastIndexOf(`scrollTo ${DATE_TOP - 50}`)
+    expect(restore).toBeGreaterThan(-1)
+    expect(page.scrolls.slice(restore + 1).at(-1)).toBe('scrollIntoView #paycheck-effective-date center')
+    expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
   })
 
   it('lands the caret on the date in a Profiles tab visited before, the tab showing as it lands', async () => {
