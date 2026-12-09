@@ -624,3 +624,11 @@
   flex: 1;
   gap: 1rem;
 }
+
+/* --- manage cards: the list first, the form on demand (2026-12-08 manage tabs spec §1, §3.4) --- */
+
+/* A rules line rides .drill-hint, whose margin the grammar's .form-rules zeroes: on this page it
+   stands 0.6rem off the list it governs. */
+.settings-page .form-rules {
+  margin-bottom: 0.6rem;
+}

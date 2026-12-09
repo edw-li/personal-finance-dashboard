@@ -96,6 +96,12 @@ describe('settings.css', () => {
     expectBorderModel(reformatted)
     expectActionsCell(reformatted)
   })
+
+  // The manage cards' rules lines (2026-12-08 manage tabs spec §1.5) ride .drill-hint, whose margin
+  // the grammar's .form-rules zeroes; on this page each stands 0.6rem off the list it governs.
+  it('spaces a rules line off the list under it', () => {
+    expect(declarationsFor(settings, '.settings-page .form-rules')).toContain('margin-bottom: 0.6rem;')
+  })
 })
 
 /** CSS in a formatting-proof form: comments gone, one quote style, whitespace collapsed, and no
