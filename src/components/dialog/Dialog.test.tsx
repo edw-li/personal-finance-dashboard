@@ -91,6 +91,40 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Review label' }))
   })
 
+  // Review M-3: batch 2's forms were in the document from their first render; a keepMounted form's
+  // mount-time work (an id lookup, a measure) must find it there too.
+  describe('keepMounted: in the document from its first layout effect (M-3)', () => {
+    const seen: boolean[] = []
+    function Probe() {
+      const ref = useRef<HTMLInputElement>(null)
+      useLayoutEffect(() => {
+        seen.push(ref.current !== null && ref.current.isConnected && document.getElementById('probe') === ref.current)
+      }, [])
+      return <input id="probe" ref={ref} aria-label="Probe" />
+    }
+    const form = (open: boolean) => <Dialog id="form" open={open} keepMounted title="New card"><Probe /></Dialog>
+    beforeEach(() => { seen.length = 0 })
+
+    it('mounting with the shell, as the first render does — closed or open', () => {
+      const view = render(<DetailPanelProvider>{form(false)}</DetailPanelProvider>)
+      view.unmount()
+      render(<DetailPanelProvider>{form(true)}</DetailPanelProvider>)
+      expect(seen).toEqual([true, true])
+    })
+
+    it('mounting under a shell already there', () => {
+      const view = render(<DetailPanelProvider>{null}</DetailPanelProvider>)
+      view.rerender(<DetailPanelProvider>{form(false)}</DetailPanelProvider>)
+      expect(seen).toEqual([true])
+    })
+
+    it("through StrictMode's rehearsal unmount and remount too", () => {
+      render(<StrictMode><DetailPanelProvider>{form(false)}</DetailPanelProvider></StrictMode>)
+      expect(seen).toEqual([true, true])
+      expect(inHolder(document.getElementById('probe') as HTMLElement)).toBe(true)
+    })
+  })
+
   it('keepMounted parks the children in the hidden holder while closed: ids resolve, and the same node comes back', () => {
     render(<DetailPanelProvider><CardPage keepMounted /></DetailPanelProvider>)
     const name = document.getElementById('card-name') as HTMLInputElement
@@ -311,6 +345,25 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     fireEvent.click(screen.getByRole('button', { name: 'Leave page' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.getElementById('gone')).toBeNull()
+  })
+
+  it('fades with its content when its page unmounts it while open — copied before its host leaves the document', () => {
+    function Host() {
+      const [shown, setShown] = useState(true)
+      return <>
+        <button type="button" onClick={() => setShown(false)}>Leave page</button>
+        {shown && <Dialog id="form" open keepMounted title="New card"><p>Card body</p></Dialog>}
+      </>
+    }
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      render(<DetailPanelProvider><Host /></DetailPanelProvider>)
+      fireEvent.click(screen.getByRole('button', { name: 'Leave page' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect((document.querySelector('.dialog.is-leaving') as HTMLElement).textContent).toContain('Card body')
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
   })
 
   it('fades out with its content still in the copy, though its children unmount once it is gone', () => {

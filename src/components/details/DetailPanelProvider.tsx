@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, Layers, Maximize2, Minimize2, PanelRight, X } from 'lucide-react'
@@ -559,7 +559,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  useLayoutEffect(() => {
+  // An insertion effect (review M-3): the holder is under <body> before any layout effect of the tree it
+  // wraps runs, so a keepMounted <Dialog>'s content is in the document from its first layout effect, on
+  // the app's first render too; and StrictMode's rehearsal never takes it out.
+  useInsertionEffect(() => {
     document.body.appendChild(holder)
     return () => holder.remove()
   }, [holder])

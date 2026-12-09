@@ -1,4 +1,4 @@
-import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, useCallback, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useDetailPanel } from '../details/DetailPanelProvider'
@@ -164,18 +164,30 @@ export default function Dialog({
   }, [open, id, updatePanel, title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel])
 
   // keepMounted: closed, the host waits in the holder from the start (ids resolve, `closest('[hidden]')`).
-  useLayoutEffect(() => {
+  // Insertion effects keep the host's place in the document (review M-3): they run in the commit's
+  // mutation phase, before every layout effect, so a child's first layout effect already finds its node
+  // in the document, as batch 2's inline forms did; and StrictMode never replays them, so its rehearsal
+  // unmount leaves the host where it is.
+  useInsertionEffect(() => {
     if (keepMounted && holder !== null && host.parentElement === null) holder.appendChild(host)
   }, [keepMounted, holder, host])
 
-  // After the entry's own effects, so an unmount closes the entry (and copies it for the exit) first.
+  // Unmounted: the host leaves the document. This cleanup runs on the real unmount only, and before the
+  // entry's own (layout) cleanup closes it — so copy the dialog for its exit first, while the content
+  // still shows; the entry's close then fades that copy.
+  const copyOnUnmount = useLatest(copyForExit)
+  useInsertionEffect(() => () => {
+    copyOnUnmount.current()
+    host.remove()
+  }, [host, copyOnUnmount])
+
+  // The Dialog is mounted: the mount's cleanup parks a host leaving the body rather than dropping it.
   useLayoutEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
-      host.remove()
     }
-  }, [host])
+  }, [])
 
   // initialFocus, once per open: when the host is in the body and the children are rendered — after
   // the provider focused the dialog itself, and after any child's own focus on mount, which wins.
