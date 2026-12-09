@@ -142,9 +142,9 @@ const REVIEW_COLUMNS: readonly ReviewColumn[] = [
       return <span className={`comp-check comp-check-${tone}`}>{text}</span>
     },
   },
-  // A long note wraps inside its cell (CompPage.css, 2026-12-08 manage tabs redesign spec §3.2)
-  // rather than run under the pinned actions; the hover title still carries it whole —
-  // `undefined`, never null, or React would render a literal title="null" on every unnoted row.
+  // A long note ellipsises inside its own 12rem cell (CompPage.css, 2026-12-08 manage tabs redesign
+  // spec §3.2), so the hover title carries all of it — `undefined`, never null, or React would
+  // render a literal title="null" on every unnoted row.
   {
     key: 'notes',
     label: 'Notes',
@@ -277,9 +277,9 @@ export default function CompReviewsPanel({
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
   // Which half of the table is showing (2026-09-13 polish spec §7). Entered by default: the
-  // statement's columns plus Notes — which wraps in its cell (CompPage.css) — fit a 1440 viewport
-  // with no horizontal scroll, so the actions stay in view. A view choice, not a preference — not
-  // persisted.
+  // statement's columns plus Notes — a long note ellipsised in its own 12rem cell (CompPage.css) —
+  // fit a 1440 viewport with no horizontal scroll, so the actions stay in view. A view choice, not a
+  // preference — not persisted.
   const [columnSet, setColumnSet] = useState<ColumnSet>('entered')
   const visibleColumns = REVIEW_COLUMNS.filter((column) => columnSet === 'all' || column.kind === columnSet)
   // The scroller's edge cue (data-scroll-more) — the shared hook; null while no table renders.

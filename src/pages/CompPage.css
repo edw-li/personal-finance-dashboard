@@ -75,14 +75,12 @@
   text-overflow: ellipsis;
 }
 
-/* A review's note wraps inside its cell (2026-12-08 manage tabs redesign spec §3.2). Ellipsised on
-   one line, a long one ran on under the pinned actions, cut with no ellipsis in sight: max-width on
-   a table cell is undefined in CSS 2.1. Wrapping, it is the column that gives way, so the Entered
-   set fits the card; the hover title still carries the whole note. */
+/* A review's note (2026-12-08 manage tabs redesign spec §3.2): a long one ellipsises inside its own
+   12rem cell, on the table's one line, and its hover title carries all of it. 28px under the shared
+   220px, so the reviews' columns sit that much narrower, and the row stays as tall as the pinned
+   actions beside it. */
 .comp-reviews .comp-notes-cell {
-  white-space: normal;
-  overflow-wrap: break-word;
-  min-width: 12rem;
+  max-width: 12rem;
 }
 
 /* The column-set toggle sits between the form and the table (2026-09-13 polish spec §7). */

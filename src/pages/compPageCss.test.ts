@@ -27,11 +27,18 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     expect(declarationsFor('.comp-page .form-rules')).toContain('margin-bottom: 0.5rem;')
   })
 
-  it('wraps a review’s note inside its cell instead of running it under the pinned actions', () => {
+  it('ellipsises a review’s note inside its own 12rem cell, on one line', () => {
     const notes = declarationsFor('.comp-reviews .comp-notes-cell')
-    expect(notes).toContain('white-space: normal;')
-    expect(notes).toContain('overflow-wrap: break-word;')
-    expect(notes).toContain('min-width: 12rem;')
+    expect(notes).toContain('max-width: 12rem;')
+    // Never wrapped: a wrapped note made its row taller than the pinned actions beside it.
+    expect(notes).not.toContain('white-space')
+    expect(notes).not.toContain('overflow-wrap')
+    expect(notes).not.toContain('min-width')
+    // The ellipsis is the shared cell's, on the table's one line.
+    const cell = declarationsFor('.comp-notes-cell')
+    expect(cell).toContain('overflow: hidden;')
+    expect(cell).toContain('text-overflow: ellipsis;')
+    expect(declarationsFor('.comp-scroll .data-table')).toContain('white-space: nowrap;')
   })
 
   it('lets an inset foot’s refusal take a line of its own, its buttons never breaking their words', () => {

@@ -253,6 +253,18 @@ describe('CompReviewsPanel — the table', () => {
     expect(row(1).querySelector('td.row-actions')).toBeTruthy()
   })
 
+  it('keeps a long note in its own cell, the whole of it in the hover title', () => {
+    // The cell ellipsises a long note on its one line (CompPage.css): the title is where it reads in full.
+    const note = 'Promotion letter; the recruiter corrected the base in a second letter a week later.'
+    renderPanel({ events: [DECEMBER, { ...MARCH, notes: note }] })
+    expect(cell(1, 'Notes').className).toBe('comp-notes-cell')
+    expect(cell(1, 'Notes').textContent).toBe(note)
+    expect(cell(1, 'Notes').getAttribute('title')).toBe(note)
+    // An unnoted review carries no title at all, never a literal "null".
+    expect(cell(2, 'Notes').textContent).toBe('—')
+    expect(cell(2, 'Notes').hasAttribute('title')).toBe(false)
+  })
+
   it('reads every check in words — ✓ Matches, or the first difference — never in colour alone', () => {
     renderPanel()
     fireEvent.click(screen.getByRole('button', { name: 'Computed' }))
