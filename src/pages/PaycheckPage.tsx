@@ -553,7 +553,7 @@ function ProfilesPanel({
   const current = useLatest({ onChanged, editingId, profiles })
   const deleteWithUndo = useDeleteWithUndo()
 
-  const fail =(field: keyof ProfileFormState, text: string) => {
+  const fail = (field: keyof ProfileFormState, text: string) => {
     setError(text)
     feedback.reveal(`[name="${field}"], #paycheck-${field}`)
   }
@@ -577,7 +577,7 @@ function ProfilesPanel({
     if (next !== undefined) setForm((f) => ({ ...f, hsa_coverage: next.value }))
   }
 
-  const startEdit =(profile: PaycheckProfileOut) => {
+  const startEdit = (profile: PaycheckProfileOut) => {
     setEditingId(profile.id)
     const next = formFrom(profile)
     setForm(next)
