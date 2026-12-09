@@ -1719,8 +1719,8 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
   })
 
   // Review decision I6 / D16: a save hands the caret on from the box that holds it. The save blurs that
-  // box itself, at once — under the dialog a focus() into the inert page would not take it away — so an
-  // AmountInput commits its typed text on blur into the form it was typed in, before the reseed.
+  // box itself, at once, whatever takes the caret next, so an AmountInput commits its typed text on blur
+  // into the form it was typed in, before the reseed.
   it('blurs the box holding the caret as an add saves, so the next form is the clean reseed (D16)', async () => {
     renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
@@ -1736,7 +1736,9 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
     expect(vi.mocked(createProfile).mock.calls[0][0].annual_salary).toBe('190000')
     await waitFor(() => expect(profileDialog()).toBeNull())
-    // Blurred by the save itself — no element took the caret from it — and once.
+    // Blurred by the save itself — no element took the caret from it — and once. This is the check that
+    // pins the save's own blur (blurActiveInside): without it the add's focus on the date would still take
+    // the caret from the box before the reseed, and every other check here passes either way.
     expect(takenBy).toEqual([null])
     // The typed text went into the old form, not the reseed: the next form is a clean copy of the
     // newest row (and the add could close: a stale box would have read dirty, and its status never saved).
@@ -1745,6 +1747,8 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(field('Annual salary').value).toBe('$188,930.00')
   })
 
+  // The outcome D16 is for, on an edit. Under the dialog the row's focusRow blurs the box as well, so it is
+  // the add test's `takenBy` check above that pins the save's own blur.
   it('commits a box’s typed text into the edit it belongs to, never into the form that follows (D16)', async () => {
     renderPage('/paycheck?section=profiles')
     const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })

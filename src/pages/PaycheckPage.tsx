@@ -830,8 +830,9 @@ function ProfilesPanel({
     const request = editingId !== null ? updateProfile(editingId, body) : createProfile(body)
     void saveState.run(() => request.then((echo) => {
       // Commit a focused AmountInput's old text before reseeding the next profile. The save blurs the
-      // box first (spec D16): under the dialog a focus() into the inert page would not take the caret
-      // from it, and the box would commit its text later, into the reseeded form.
+      // box itself, first (spec D16), so the box commits its text now, into the form it was typed in,
+      // whatever takes the caret next — an add's date, inside the dialog, or an edit's row once the
+      // dialog has closed — and never later, into the reseeded form.
       blurActiveInside(editorRef)
       if (editingId !== null) feedback.focusRow(editingId)
       else document.getElementById('paycheck-effective-date')?.focus()
