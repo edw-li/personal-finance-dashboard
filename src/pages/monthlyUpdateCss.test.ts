@@ -87,11 +87,11 @@ describe('MonthlyUpdatePage.css — the Spending step (2026-12-08 input pages re
     expect(declarationsFor('.entry-take-home-card > .meta-row')).toContain('margin: 0;')
   })
 
-  // Measured on production data (2026-12-08). At a 768–985px window the fixed tracks crushed
-  // Spending's boxes to 33px, so the page container's width decides; the sidebar never collapses.
+  // Measured on production data (2026-12-08). Under a ~990px window the fixed tracks crushed Spending's
+  // boxes (33px at 768), so the page container's width decides; the sidebar never collapses.
   it('lets the reference columns give way before the boxes at mid widths, hiding nothing', () => {
-    const mid = css.indexOf('@container page (max-width: 760px)')
-    const narrow = css.indexOf('@container page (max-width: 600px)')
+    const mid = css.indexOf('@container page (max-width: 699px)')
+    const narrow = css.indexOf('@container page (max-width: 519px)')
     expect(mid).toBeGreaterThan(-1)
     expect(narrow).toBeGreaterThan(mid)
     const block = (at: number) => css.slice(at, css.indexOf('\n}', at))
