@@ -9,6 +9,29 @@ const PANELS = readFileSync(path.join(__dirname, 'panels.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\s+/g, ' ')
 
+/**
+ * Every block the flattened sheet opens: its head (a selector list, or an at-rule's prelude) and
+ * the heads of the blocks it sits inside, outermost first — `[]` for a rule at the top level.
+ */
+function blocks(css: string): { head: string; within: string[] }[] {
+  const found: { head: string; within: string[] }[] = []
+  const open: string[] = []
+  let start = 0
+  for (let i = 0; i < css.length; i += 1) {
+    const char = css[i]
+    if (char === '{') {
+      const head = css.slice(start, i).trim()
+      found.push({ head, within: [...open] })
+      open.push(head)
+    } else if (char === '}') {
+      open.pop()
+    }
+    // A head starts after the last brace or semicolon: the end of a block, a rule or a declaration.
+    if (char === '{' || char === '}' || char === ';') start = i + 1
+  }
+  return found
+}
+
 // The form grammar (2026-12-08 input pages redesign spec §1): the Tax tables redesign's look, made
 // generic. Each value is the one taxes.css carried, so the Tax tables page renders pixel-identical.
 describe('the form grammar (panels.css)', () => {
@@ -32,10 +55,15 @@ describe('the form grammar (panels.css)', () => {
   })
 
   // The rules line sits on a .drill-hint, at the same specificity: it must come later in the sheet
-  // for its margin to win on the element both classes are on.
-  it('sets the rules line after .drill-hint, so its margin wins', () => {
+  // than every rule naming .drill-hint bare — `.drill-hint {`, or in a list, `.drill-hint,` and
+  // `, .drill-hint {`, at the top level or in an at-rule — for its margin to win on the element both
+  // classes are on. A scoped `.x .drill-hint` outranks both wherever it sits, so only the bare ones
+  // are ordered against; and the check means something only if it finds one.
+  it('sets the rules line after every bare .drill-hint rule, so its margin wins', () => {
     expect(PANELS).toContain('.form-rules { max-width: 110ch; margin: 0; }')
-    expect(PANELS.indexOf('.form-rules {')).toBeGreaterThan(PANELS.indexOf('.drill-hint {'))
+    const bare = Array.from(PANELS.matchAll(/(?<=(?:^|[{},])\s*)\.drill-hint(?=\s*[{,])/g), (match) => match.index)
+    expect(bare.length, 'a bare .drill-hint rule').toBeGreaterThan(0)
+    expect(PANELS.indexOf('.form-rules {')).toBeGreaterThan(Math.max(...bare))
   })
 
   it('draws the control band, its label and its larger segmented control', () => {
@@ -44,7 +72,7 @@ describe('the form grammar (panels.css)', () => {
     )
     expect(PANELS).toContain('.form-bar-head { display: inline-flex; align-items: center; gap: 0.3rem; }')
     expect(PANELS).toContain('.form-bar-label { font-size: 0.85rem; font-weight: 600; color: var(--text); }')
-    expect(PANELS).toContain('.segmented.form-tabs { flex-wrap: wrap; margin-bottom: 0; background: var(--surface); }')
+    expect(PANELS).toContain('.segmented.form-tabs { flex-wrap: wrap; background: var(--surface); }')
     expect(PANELS).toContain('.segmented.form-tabs button { padding: 0.45rem 0.95rem; font-size: 0.88rem; }')
     expect(PANELS).toContain('.segmented.form-tabs button:not(.active, [aria-current="location"]):hover { color: var(--text); }')
   })
@@ -60,6 +88,18 @@ describe('the form grammar (panels.css)', () => {
       '.segmented.form-tabs button.active:focus-visible, .segmented.form-tabs button[aria-current="location"]:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }',
     )
     expect(PANELS).not.toMatch(/(^|[^.\w-])\.form-tabs/)
+  })
+
+  // The guard: a group left sliding (SegmentedGroup's default) has shell.css clear its pressed
+  // button's fill once the indicator is placed, at (0,3,1) from the later sheet — the pressed rule
+  // above loses that tie, and --on-accent ink lands on the indicator's --fill. The indicator goes,
+  // and the fill comes back at (0,4,1), so a caller that forgets animateIndicator={false} still
+  // draws a legible pressed tab.
+  it('keeps the pressed tab’s fill in a group a caller forgot to stop sliding', () => {
+    expect(PANELS).toContain('.segmented-sliding.form-tabs > .segmented-indicator { display: none; }')
+    expect(PANELS).toContain(
+      '.segmented-sliding.form-tabs[data-indicator-ready] > button.active { background: var(--accent); }',
+    )
   })
 
   it('tints the sub-card with the accent, with a head row, a title and a pill', () => {
@@ -84,5 +124,17 @@ describe('the form grammar (panels.css)', () => {
       '.button.form-add { padding: 0.35rem 0.75rem; border-style: dashed; background: transparent; color: var(--muted); font-size: 0.8rem; }',
     )
     expect(PANELS).toContain('.button.form-add:hover { border-color: var(--muted); color: var(--text); }')
+  })
+
+  // The grammar follows the scrims' `@supports (animation-timeline: scroll())` block, the last in the
+  // sheet, and must not fall inside it: a browser with no scroll timeline would drop the whole grammar
+  // there, while every pin above still passed. Its one nested block is the stacks' container query.
+  it('sits at the top level of the sheet, outside the @supports block before it', () => {
+    const grammar = blocks(PANELS).filter(({ head }) => head.includes('.form-'))
+    expect(grammar.length).toBeGreaterThan(0)
+    for (const { head, within } of grammar) {
+      const stacksQuery = head === '.form-columns' && within.length > 0
+      expect(within, head).toEqual(stacksQuery ? ['@container page (max-width: 899px)'] : [])
+    }
   })
 })
