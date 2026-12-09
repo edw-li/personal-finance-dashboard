@@ -25,6 +25,12 @@ export const OTHER_GRANT_LABEL = 'Other'
  *  the product, the month in progress's included. */
 export const ESTIMATE_HATCH = ESTIMATE_DECAL
 
+/** The mark a future column's tooltip rows carry (F6). */
+const ESTIMATE_MARK = '(est.)'
+/** What that mark means, for the explain dialog's notes (2026-12-09 dialog surfaces, review minor 3):
+ *  the tooltip's own mark, and the card's own words for it ("Hatched = at today’s quote"). */
+const ESTIMATE_NOTE = `Estimated at today’s quote ${ESTIMATE_MARK}`
+
 // The palette's fixed order IS the CVD-safety mechanism (charts/theme.ts): eight slots, never
 // a ninth and never a wrap back to the first. A tenth grant is a legend problem, not a licence
 // to put two grants in one hue — so the tail folds into the neutral gray reserved for exactly
@@ -158,7 +164,7 @@ export function vestingChartOption(
       // A future column's rows are estimates at today's quote; the item carries the flag.
       rowSuffix: (param) => {
         const item = param.data as { estimate?: boolean } | number | null | undefined
-        return typeof item === 'object' && item !== null && item.estimate === true ? '(est.)' : null
+        return typeof item === 'object' && item !== null && item.estimate === true ? ESTIMATE_MARK : null
       },
     }),
     xAxis: monthAxis(
@@ -175,9 +181,11 @@ export function vestingChartOption(
       color: folded && slot === MAX_GRANT_SLOTS ? OTHER_SERIES_COLOR : PALETTE[slot],
       // The Today rule rides the first series only — one rule, not one per grant.
       ...(slot === 0 && today ? { markLine: today } : {}),
+      // The explain dialog's generic adapter reads `explainNote` off the datum it explains, so the
+      // estimate is said there as the tooltip says it.
       data: data.map((value, column) =>
         futureDates.has(dates[column])
-          ? { value: roundTo(value, 2), itemStyle: estimateStyle, estimate: true }
+          ? { value: roundTo(value, 2), itemStyle: estimateStyle, estimate: true, explainNote: ESTIMATE_NOTE }
           : roundTo(value, 2),
       ),
     })),

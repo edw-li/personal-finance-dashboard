@@ -346,6 +346,22 @@ describe('F6', () => {
     expect(typeof patterned.series[0].data[0]).toBe('number') // past columns stay plain
   })
 
+  // Review minor 3 (2026-12-09 dialog surfaces): the explain dialog says what the tooltip's "(est.)"
+  // says, in its words — the note rides the same future datum the flag does, the bar draws as before.
+  it('carries the estimate’s note for the explain dialog on every future datum, in the tooltip’s mark', () => {
+    for (const patterns of [false, true]) {
+      const option = vestingChartOption(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE, { todayIso: TODAY, patterns })! as unknown as {
+        series: { data: unknown[] }[]
+      }
+      for (const series of option.series) {
+        const future = series.data[2] as { value: number; estimate: boolean; explainNote: string }
+        expect(future.explainNote).toBe('Estimated at today’s quote (est.)')
+        expect(future.estimate).toBe(true)
+      }
+      expect(option.series[0].data[0]).toBe(4800) // a past column carries no note
+    }
+  })
+
   it('vestingCsv lists every tranche with its value and whether it is an estimate', () => {
     const csv = vestingCsv(GOLDEN_VESTS, GOLDEN_GRANTS, QUOTE)
     expect(csv.headers).toEqual(['Vest date', 'Grant', 'Shares', 'Value', 'Estimate'])

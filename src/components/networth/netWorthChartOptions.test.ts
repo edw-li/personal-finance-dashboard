@@ -532,7 +532,11 @@ describe('the Net worth charts and a provisional snapshot (2026-09-23 spec §T7)
       }),
     )
     const [checking, k401] = option.series
-    expect(checking.data).toEqual([100, 110, 120])
+    // The provisional balance draws where it did; its datum also carries the head's words for the
+    // explain dialog (review minor 3, 2026-12-09 dialog surfaces) — a final month stays a number.
+    const note = 'Aug 1 balances recorded early, on Jul 24 — provisional'
+    expect(checking.data).toEqual([100, 110, { value: 120, explainNote: note }])
+    expect(k401.data).toEqual([200, null, { value: 220, explainNote: note }])
     expect(checking.markPoint).toEqual({
       silent: true,
       symbol: 'circle',
@@ -548,6 +552,7 @@ describe('the Net worth charts and a provisional snapshot (2026-09-23 spec §T7)
   it('marks nothing on final snapshots, nor on an account with no balance that month', () => {
     const plain = read(netWorthDrillOption({ ts: DRILL_TS, drill: [{ accountId: 10, slot: 0 }], range: { preset: 'all' }, selected: {} }))
     expect(plain.series[0].markPoint).toBeUndefined()
+    expect(plain.series[0].data).toEqual([100, 110, 120])
     const gap = read(
       netWorthDrillOption({
         ts: { ...DRILL_TS, as_of: ['2026-06-01', '2026-06-28', '2026-08-01'], provisional: [false, true, false] },
@@ -557,6 +562,7 @@ describe('the Net worth charts and a provisional snapshot (2026-09-23 spec §T7)
       }),
     )
     expect(gap.series[0].markPoint).toBeUndefined() // the 401(k) has no Jul balance to mark
+    expect(gap.series[0].data).toEqual([200, null, 220]) // … nor a note on the gap
   })
 
   it('cuts the range chips on as-of dates: early Jan 1 balances typed in December stay in the old year', () => {

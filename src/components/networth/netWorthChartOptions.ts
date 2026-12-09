@@ -19,8 +19,11 @@ import { formatAsOf, provisionalNote } from '../../utils/asOf'
 import { rangeDates, snapshotAt } from './snapshotStates'
 
 /** The tooltip head's note on a provisional snapshot (2026-09-23 spec §T7, the T1 words), null on
- *  a final one. Absent lists: every snapshot final. */
-function provisionalHead(ts: Pick<NetWorthTimeseries, 'months'> & Partial<Pick<NetWorthTimeseries, 'provisional' | 'recorded_on'>>) {
+ *  a final one. Absent lists: every snapshot final. The explain dialog says the same words: the
+ *  drill's data carries them (below), and the stack's own month adapter (NetWorthPage) reads this
+ *  — the note belongs to the month in every mode, Share % included, where no net-worth line is drawn
+ *  to carry it (2026-12-09 dialog surfaces, review minor 3). */
+export function provisionalHead(ts: Pick<NetWorthTimeseries, 'months'> & Partial<Pick<NetWorthTimeseries, 'provisional' | 'recorded_on'>>) {
   return (i: number) => (ts.provisional?.[i] ? provisionalNote(ts.months[i], ts.recorded_on?.[i]) : null)
 }
 
@@ -379,12 +382,13 @@ export function netWorthDrillOption({ ts, drill, range, selected }: NetWorthDril
   if (drill.length === 0 || ts.months.length === 0) return null
   const byId = new Map(ts.series.map((s) => [s.account_id, s.values]))
   const names = drillNames(ts, drill)
+  const headNote = provisionalHead(ts)
   return {
     dataZoom: rangeZoom(rangeDates(ts), range),
     grid: grid('endLabel'),
     legend: legendFor(drill.length, selected),
     // The provisional snapshot says why on hover here too (2026-09-23 spec §T7).
-    tooltip: axisTooltip({ unit: 'money', headNote: provisionalHead(ts) }),
+    tooltip: axisTooltip({ unit: 'money', headNote }),
     xAxis: monthAxis(ts.months.map(formatMonth)),
     yAxis: moneyAxis(),
     series: drill.map(({ accountId, slot }, i) => {
@@ -399,7 +403,12 @@ export function netWorthDrillOption({ ts, drill, range, selected }: NetWorthDril
         showSymbol: false,
         color: slotColor(slot),
         connectNulls: false,
-        data: values,
+        // A provisional balance draws where it did; its datum carries the head's words, which the
+        // explain dialog's generic adapter reads as a note (review minor 3).
+        data: values.map((value, index) => {
+          const note = value === null ? null : headNote(index)
+          return note === null ? value : { value, explainNote: note }
+        }),
         ...(marker === undefined ? {} : { markPoint: marker }),
       }
     }),

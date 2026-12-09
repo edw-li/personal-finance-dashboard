@@ -170,10 +170,33 @@ function explained(kase: Omit<Case, 'file' | 'mark'>) {
   if (selection === null) throw new Error(`${kase.fixture}: the click selected nothing`)
   const { container } = render(<SelectionDetail selection={selection} chartTitle={kase.card} />)
   return {
+    option,
+    click,
     tooltip: tooltipFigure(option, click),
     figure: container.querySelector('.explain-figure-value')?.textContent,
     share: container.querySelector('.explain-share')?.textContent,
+    notes: [...container.querySelectorAll('.explain-notes li')].map((note) => note.textContent ?? ''),
   }
+}
+
+/** The words an axis tooltip qualifies the clicked element with: its own row's mark after the series
+ *  name ("FY29 new hire (est.)" → "(est.)"), or the note its head carries after the category. */
+function tooltipQualifier(option: EChartsOption, click: EChartEventParams, where: 'row' | 'head'): string {
+  const series = seriesOf(option)[click.seriesIndex ?? 0]
+  const formatter = (option as { tooltip: { formatter: (params: unknown) => string } }).tooltip.formatter
+  const datum = series.data?.[click.dataIndex ?? 0]
+  const parsed = tooltipRows(formatter([{
+    seriesName: series.name, seriesType: series.type, seriesIndex: click.seriesIndex, dataIndex: click.dataIndex, axisValueLabel: click.name,
+    name: click.name, data: datum, value: isRecord(datum) ? datum.value : datum, color: series.color,
+  }]))
+  const decoded = (html: string) => Object.assign(document.createElement('div'), { innerHTML: html }).textContent ?? ''
+  if (where === 'head') {
+    const head = decoded(parsed.head)
+    return head.startsWith(`${click.name} — `) ? head.slice(`${click.name} — `.length) : ''
+  }
+  const own = series.name ?? ''
+  const row = parsed.rows.map(({ label }) => decoded(label)).find((label) => label.startsWith(`${own} `))
+  return row === undefined ? '' : row.slice(own.length + 1)
 }
 
 afterEach(cleanup)
@@ -203,6 +226,32 @@ describe('every generic card explains a figure as its tooltip prints it (review 
       expect(topLevelProps(tag)).toMatch(/\bselectionUnit=\{\}/)
       expect(tag).toContain(`selectionUnit={SELECTION_UNITS.${kase.unit}}`)
       if (kase.shareOf !== undefined) expect(tag).toContain(`shareOf={SHARE_OF.${kase.shareOf}}`)
+    })
+  }
+})
+
+// Review minor 3 (data fidelity): where a chart's tooltip qualifies an element — a future vest's "(est.)"
+// on its row, a provisional snapshot's note on the head — the dialog's Notes say so in those words. The
+// tooltip is read from the chart's own formatter, as above; the same chart's plain element has no note.
+const QUALIFIED: (Omit<Case, 'file' | 'mark'> & { where: 'row' | 'head'; plain: number })[] = [
+  { card: 'Vesting schedule (a future vest)', unit: 'vestingCalendar', fixture: 'vestingCalendar', series: 0, index: 1, where: 'row', plain: 0 },
+  { card: 'Accounts (a provisional snapshot)', unit: 'netWorthDrill', fixture: 'netWorthDrillProvisional', series: 0, index: 2, where: 'head', plain: 1 },
+  { card: 'Net worth trend (a provisional snapshot)', unit: 'netWorthProjection', fixture: 'netWorthProjection', series: 0, index: 2, where: 'head', plain: 1 },
+]
+
+describe('every qualifier a tooltip prints reaches the dialog (review minor 3)', () => {
+  for (const kase of QUALIFIED) {
+    it(`${kase.card}: the dialog's note is the tooltip's`, () => {
+      const { option, click, figure, tooltip, notes } = explained(kase)
+      const qualifier = tooltipQualifier(option, click, kase.where)
+      expect(qualifier).toMatch(/est\.|provisional/)
+      expect(notes).toHaveLength(1)
+      expect(notes[0].endsWith(qualifier)).toBe(true)
+      if (kase.where === 'head') expect(notes[0]).toBe(qualifier)
+      // The figure is the tooltip's still: the note rides beside the value, never in it.
+      expect(figure).toBe(tooltip.figure)
+      cleanup()
+      expect(explained({ ...kase, index: kase.plain }).notes).toEqual([])
     })
   }
 })

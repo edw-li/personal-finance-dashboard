@@ -1082,6 +1082,21 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
       )
     })
 
+    // Review minor 3 (2026-12-09 dialog surfaces): the stack's own month adapter says what its tooltip
+    // head says of a provisional month, in the head's words — and nothing of a final one.
+    it('explains October with the tooltip head’s provisional note, and September with none', async () => {
+      renderPage()
+      await screen.findByText('Net worth — as of Sep 22')
+      const card = stacked().closest('section') as HTMLElement
+      fireEvent.click(within(card).getByRole('button', { name: 'Table' }))
+      const notes = () => [...card.querySelectorAll('.explain-notes li')].map((note) => note.textContent)
+      fireEvent.click(within(card).getByRole('button', { name: 'Inspect Oct 2026' }))
+      expect(notes()).toEqual(['Oct 1 balances recorded early, on Sep 22 — provisional'])
+      fireEvent.click(within(card).getByRole('button', { name: 'Inspect Sep 2026' }))
+      expect(card.querySelector('.explain')).not.toBeNull()
+      expect(notes()).toEqual([])
+    })
+
     it('views September as the final month it is, and comes back to the provisional October', async () => {
       renderPage('/net-worth?section=accounts')
       fireEvent.click(await screen.findByRole('button', { name: /^Sep 2026/ }))
