@@ -518,23 +518,32 @@ describe('CompReviewsPanel — editing a review', () => {
   })
 
   it('never strands the caret when the edited review goes away under its dialog: the trigger takes it', async () => {
-    // Another tab deleted the review under the open edit, and a reload lands while the dialog is up
-    // (the other review's Delete stands in for that reload — in a browser it sits under the scrim, but
-    // jsdom presses it). The dialog closes with its review, and the caret goes to the button that
-    // records a review, never to <body>: the row's own Edit has gone with it.
-    vi.mocked(deleteEvent).mockImplementationOnce(async () => {
-      stored = []
-      return { batchId: 'review-batch' }
-    })
-    renderPanel()
+    // Another tab deleted the review under the open edit, and the page's next feed lands while the
+    // dialog is up: the panel is handed the other tab's events, without it. The dialog closes with
+    // its review, and the caret goes to the button that records a review, never to <body>: the row's
+    // own Edit has gone with it. Rendered straight, not through the harness, so a rerender can hand
+    // the panel that feed.
+    const panel = (events: CompEventOut[]) => (
+      <MemoryRouter>
+        <ToastProvider>
+          <DetailPanelProvider>
+            <CompReviewsPanel events={events} grants={GRANTS} onChanged={reloads} />
+          </DetailPanelProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+    const view = render(panel([DECEMBER, MARCH]))
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
     await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Accelerated Focal review' }))
 
-    await waitFor(() => expect(polite()).toContain('Deleted the comp review "FY32 Accelerated Focal"'))
+    view.rerender(panel([DECEMBER]))
+
     expect(row(1)).toBeNull()
+    expect(row(2)).not.toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Record a comp review/ }))
+    // Nothing on this page asked for that feed.
+    expect(reloads).not.toHaveBeenCalled()
   })
 
   it('holds Escape, × and Cancel while the edit saves, so its status is never put away unseen', async () => {

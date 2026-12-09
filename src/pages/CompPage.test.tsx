@@ -475,17 +475,30 @@ describe('CompPage — loading', () => {
   it('keeps the table (and a half-typed edit) when a RELOAD fails, and says so', async () => {
     vi.mocked(fetchEvents)
       .mockResolvedValueOnce(EVENTS)
+      // The delete's reload: the list without FY32.
+      .mockResolvedValueOnce([REVIEW_FY30, REVIEW_FY31])
+      // The Undo's reload, under the edit's dialog.
       .mockRejectedValueOnce(new ApiError('comp unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+    // The app's order (App.tsx): the toasts outside the dialog layer's provider, the page inside it.
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     await screen.findByText('raise letter')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
-    type('Review notes', 'half-typed edit')
-    // A reload while the edit's dialog is up: the other review's Delete stands in for whatever starts
-    // one (another tab, an Undo toast). In a browser that button sits under the scrim (2026-12-09
-    // dialog surfaces spec §2.2); jsdom presses it anyway, and the reload is what is under test.
+    // A reload that lands while an edit's dialog is up, the way one can start there: a review is
+    // deleted with no dialog open, an edit opens, and the delete's Undo is pressed on its toast,
+    // which sits outside the page the dialog makes inert (2026-12-09 dialog surfaces spec §2.2).
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
-    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
+    await screen.findByText('Deleted the comp review "FY32 Focal" — its grants stay')
+    const edit = screen.getByRole('button', { name: 'Edit the FY31 Focal review' })
+    // The delete holds the panel until its toast is up; the Edit takes a press again after it.
+    await waitFor(() => expect(edit.hasAttribute('inert')).toBe(false))
+    fireEvent.click(edit)
+    type('Review notes', 'half-typed edit')
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    expect(edit.closest('[inert]')).not.toBeNull()
+    expect(undo.closest('[inert]')).toBeNull()
+    fireEvent.click(undo)
+    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(3))
+    expect(undoBatch).toHaveBeenCalledWith('event-batch')
 
     expect(
       await screen.findByText(
@@ -1508,20 +1521,38 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('never strands the caret in a form that hides: an edit whose row went away ends on the slot', async () => {
-    // Another tab deleted the grant under the open edit, and a reload lands while the edit dialog is
-    // up (here a review's Delete stands in for it — in a browser that button sits under the scrim, but
-    // a reload can still land, an Undo toast's among them). Cancel's focusRow then has no row, and
-    // falls back to the form's own submit, parked with its form as the dialog closes: the dialog hands
-    // the caret to its slot instead (spec §10.1 I1), never to <body>.
+    // Another tab deleted the grant under the open edit, and a reload lands while the edit's dialog is
+    // up, the way one can start there: a grant is deleted with no dialog open, an edit opens, and the
+    // delete's Undo is pressed on its toast, outside the page the dialog makes inert (spec §2.2). The
+    // Undo's reload brings that grant back and not the one in edit. Cancel's focusRow then has no row,
+    // and falls back to the form's own submit, parked with its form as the dialog closes: the dialog
+    // hands the caret to its slot instead (spec §10.1 I1), never to <body>.
     vi.mocked(fetchVestingSchedule)
       .mockResolvedValueOnce(SCHEDULE)
+      // The delete's reload: the list without the new-hire grant.
+      .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_FOCAL] })
+      // The Undo's reload: the new-hire grant back, the focal grant gone in the other tab.
       .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_NEW_HIRE] })
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     await screen.findByText('RSU grants')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal grant' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY29 new hire grant' }))
+    await screen.findByText('Deleted the FY29 new hire grant')
+    const edit = screen.getByRole('button', { name: 'Edit the FY31 Focal grant' })
+    // The delete holds the panel until its toast is up; the Edit takes a press again after it.
+    await waitFor(() => expect(edit.getAttribute('aria-disabled')).not.toBe('true'))
+    fireEvent.click(edit)
+    expect(grantForm().hidden).toBe(false)
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    expect(edit.closest('[inert]')).not.toBeNull()
+    expect(undo.closest('[inert]')).toBeNull()
+    fireEvent.click(undo)
+    await screen.findByText('Restored the FY29 new hire grant')
+    expect(undoBatch).toHaveBeenCalledWith('grant-batch')
+    expect(screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })).toBeNull()
+    // Still in its edit: the row going away is no Cancel.
+    expect(grantForm().hidden).toBe(false)
+
     fireEvent.click(within(grantForm()).getByRole('button', { name: 'Cancel the grant edit' }))
     expect(grantForm().hidden).toBe(true)
     expect(screen.queryByRole('dialog')).toBeNull()
