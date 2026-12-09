@@ -681,3 +681,41 @@ detached, hidden or inert element "succeeds" in vitest; several findings were in
   events.
 - **D18.** Allocation targets: the trigger keeps its label; "Close editor" moves to the dialog's foot.
 - **D19.** GuideCompanion is dimmed under dialogs for now (follow-up).
+- **D20.** "Explain selection" hands the assistant the selection without its `explain` block, so the assistant's
+  context and saved findings keep today's shape. Values keep `unit`/`precision`, and the movers, the tax waterfall
+  and the bracket ladder send the signed figure their tooltips show; the assistant used to receive a loss as a gain.
+- **D21.** Whatever a `<Dialog>` renders keeps the page's line-height (`.dialog-host { line-height: normal }`), so a
+  form looks in its dialog as it did inline (`button { font: inherit }` had made every dialog button taller). The
+  body's 1.5 stays for provider-owned reading content (explain, the metric receipt, calendar details); the old
+  panel used 1.55.
+- **D22.** A refused filing-status change is said inside the status dialog, in the page's own words, only after a
+  "Change to …" pressed in this opening and only once the sentence differs from the one standing at the press (or
+  the page has cleared it). The page's banner stays; under the scrim it is inert, so only the dialog's is
+  announced. The page handler is unchanged. Accepted limit: after a press, any later page sentence (a totals
+  refresh, an Undo's reload) reads as the answer.
+- **D23.** A closed explain dialog never reopens by itself. A selection the page sets (a `?month=` on arrival) opens
+  its dialog once per selection id and scope; a refetch that rebuilds the same selection, or a new chart title,
+  leaves a closed dialog closed. Every reader act (a click, Show details, a table row, a step) still opens it.
+- **D24.** Paycheck: with no profiles yet, the Summary's "Add a profile" opens the New profile dialog over Profiles
+  (main showed the form there); "Choose a profile" stays a tab switch. A draft left in an earlier "+ New profile" on
+  that person is not kept through this path (the panel remounts, as Apply's does).
+- **D25.** A dialog's opening focus selects a text field's text, as `revealEditor` did for every inline form on
+  main. The New tax year box, which main only focused, now opens with its suggested year selected.
+
+### 10.6 As built (Phase 1 round 2, Phase 2)
+
+- **Page-owned dialogs stay up until their page closes them.** `onClose`, `onCancelEdit` and a form's own
+  Cancel/submit handlers all run while the page is still inert, so a page element focused synchronously there
+  does not take the caret. Landings run from an effect of the commit that ends the edit, or through
+  `useRecordFeedback`'s `focusRow`, which holds them until the dialog layer closes. Provider-owned entries (an
+  explain dialog) release the page before their `onClose`.
+- **Foundation details.** In an edit with no `onCancelEdit`, × and Escape are quiet. `returnTo` may be a getter,
+  read as the entry leaves. An Escape that ends an IME composition closes nothing. Re-opening a lower dialog asks
+  the page-owned entries above it to close and keeps any that decline. A pinned InfoHint under a dialog yields
+  Escape. The exit copy is taken before the closing commit changes the DOM, so a form the page resets as it closes
+  fades out as typed.
+- **React-tree events.** A dialog's content is portaled, so its React events still bubble to the `<Dialog>`'s React
+  ancestors. Each dialog sits where its form sat on main; CalendarGrid's key handler ignores keys whose target is
+  outside the grid (the figure dialog's amount box).
+- **D3 holds:** dialogs are centered across and anchored near the top, so a growing dialog never jumps.
+
