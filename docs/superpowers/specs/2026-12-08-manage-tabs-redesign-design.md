@@ -153,6 +153,13 @@ const inset = useFormInset({
   `disabled`, which would drop a caret left on it to `<body>`), and Escape does nothing. So the save's
   status line, or a failed save's error, is never put away inside a closed form before it is read. The
   flag is the page's existing one; nothing new is tracked.
+- **An edit's own Cancel and Escape hold while its save runs.** Paycheck and Comp already do this.
+  Settings (Categories, Accounts) and Credit cards (roster, categories) do not yet: an edit's
+  Cancel or Escape mid-save would end the edit, the inset would hide, and a failed save's error would
+  land in the closed form. So in those four, the edit's Cancel becomes a quiet BusyButton
+  (`inert={saveState.status === 'saving'}`), and its Escape-cancel binds only while no save runs
+  (`editingId !== null && saveState.status !== 'saving'`). Once the save answers, the edit ends on
+  success as it always has, or stays with its error, and Cancel works again.
 - **Deleting a row while the inset is closed** must not leave focus on `<body>`. Today's fallbacks
   run: the next row's Edit, else the previous row's, else the form's first input. Where the last
   fallback can now meet a hidden form, it lands instead:
