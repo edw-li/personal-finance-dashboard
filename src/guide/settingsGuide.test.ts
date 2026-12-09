@@ -20,8 +20,10 @@ describe('the Settings → Household steps (2026-12-08 manage tabs spec §5)', (
     expect(steps('household-add-member')[0]).toBe(
       'Press **+ New member**, type the name under **Add a household member** and press **Add member**.',
     )
+    // An add's save closes its dialog (2026-12-09 dialog surfaces spec D15), so the setup checklist
+    // starts every person at the slot, not only the first.
     expect(steps('setup-household')[0]).toBe(
-      'Press **+ New member**, then add each person: type the name and press **Add member**.',
+      'For each person, press **+ New member**, type the name and press **Add member**.',
     )
     expect(steps('accounts-add')[0]).toBe(
       'Press **+ New account**, type the **Account name** and pick the **Group**: Cash, Pre-tax, Post-tax, Taxable, Equity, Other or Liabilities.',
