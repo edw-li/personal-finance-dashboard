@@ -29,6 +29,12 @@ import {
   unvestedPartText,
 } from './reviewFormat'
 
+// The card's title hint: its own two sentences, then the rules paragraph's others, moved here
+// verbatim (2026-12-08 manage tabs redesign spec §1.5) — AFTER, so the button's name, read off its
+// first four words (hintLabel), stays the same.
+const REVIEWS_HINT =
+  "One row per review statement: the base move, the new equity, the statement's annual pay and unvested total, and whether each agrees with your grants. Entered shows the statement's figures, Computed the server's checks and deltas, All both. The checks compare the statement's own arithmetic with your grants: RSUs from each grant's value and the conversion price, annual pay from the new base and the focal grant, and the unvested total from the schedule on the statement's date. Open a row for its grants."
+
 // ── Columns ─────────────────────────────────────────────────────────────────────────────
 
 type ColumnSet = 'entered' | 'computed' | 'all'
@@ -136,7 +142,8 @@ const REVIEW_COLUMNS: readonly ReviewColumn[] = [
       return <span className={`comp-check comp-check-${tone}`}>{text}</span>
     },
   },
-  // The cell ellipsises a long note (CompPage.css), so the full text is the hover title —
+  // A long note wraps inside its cell (CompPage.css, 2026-12-08 manage tabs redesign spec §3.2)
+  // rather than run under the pinned actions; the hover title still carries it whole —
   // `undefined`, never null, or React would render a literal title="null" on every unnoted row.
   {
     key: 'notes',
@@ -270,8 +277,9 @@ export default function CompReviewsPanel({
   const current = useLatest({ onChanged, editingId })
   const deleteWithUndo = useDeleteWithUndo()
   // Which half of the table is showing (2026-09-13 polish spec §7). Entered by default: the
-  // statement's columns plus Notes fit a 1440 viewport with no horizontal scroll, so the
-  // actions stay in view. A view choice, not a preference — not persisted.
+  // statement's columns plus Notes — which wraps in its cell (CompPage.css) — fit a 1440 viewport
+  // with no horizontal scroll, so the actions stay in view. A view choice, not a preference — not
+  // persisted.
   const [columnSet, setColumnSet] = useState<ColumnSet>('entered')
   const visibleColumns = REVIEW_COLUMNS.filter((column) => columnSet === 'all' || column.kind === columnSet)
   // The scroller's edge cue (data-scroll-more) — the shared hook; null while no table renders.
@@ -378,7 +386,7 @@ export default function CompReviewsPanel({
       <div className="comp-card-head">
         <h2 className="eyebrow">
           Comp reviews
-          <InfoHint text="One row per review statement: the base move, the new equity, the statement's annual pay and unvested total, and whether each agrees with your grants. Entered shows the statement's figures, Computed the server's checks and deltas, All both." />
+          <InfoHint text={REVIEWS_HINT} />
         </h2>
         {/* Quiet, never natively disabled, while a save or delete is in flight: opening the
             statement form closes an edit, and an edit must not vanish under its own request. */}
@@ -398,12 +406,9 @@ export default function CompReviewsPanel({
           {draftKept && <span className="comp-draft-kept"> · draft kept</span>}
         </BusyButton>
       </div>
-      <p className="drill-hint">
-        One row per comp review — the employer&apos;s Total Pay statement for it. The checks compare
-        the statement&apos;s own arithmetic with your grants: RSUs from each grant&apos;s value and
-        the conversion price, annual pay from the new base and the focal grant, and the unvested
-        total from the schedule on the statement&apos;s date. Open a row for its grants.
-      </p>
+      {/* The rules line (2026-12-08 manage tabs redesign spec §1.5): what a row is. The checks'
+          sentences moved to the end of the title's hint (REVIEWS_HINT). */}
+      <p className="drill-hint form-rules">One row per comp review — the employer&apos;s Total Pay statement for it.</p>
       {creating && (
         <CompReviewForm
           mode="create"

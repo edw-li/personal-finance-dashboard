@@ -1,0 +1,36 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+// CompPage.css read as text (monthlyUpdateCss.test.ts's technique): jsdom computes no layout, so the
+// rules are what can be pinned; the panels' tests pin the markup they hang on.
+
+/** Comments first, over the WHOLE file (settingsCss.test.ts's rule): a `}` parked inside a
+ *  multi-line comment would otherwise truncate a block. */
+function stripComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '')
+}
+
+const css = stripComments(readFileSync(path.resolve(__dirname, 'CompPage.css'), 'utf8'))
+
+/** Every declaration of `selector` — a rule split across two blocks answers as one. */
+function declarationsFor(selector: string): string {
+  const blocks = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selectors]) =>
+    selectors.split(',').map((s) => s.trim().replace(/\s+/g, ' ')).includes(selector),
+  )
+  if (blocks.length === 0) throw new Error(`no ${selector} rule`)
+  return blocks.map((m) => m[2]).join(' ')
+}
+
+describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)', () => {
+  it('gives a rules line back the room under it that it had as a plain hint', () => {
+    expect(declarationsFor('.comp-page .form-rules')).toContain('margin-bottom: 0.5rem;')
+  })
+
+  it('wraps a review’s note inside its cell instead of running it under the pinned actions', () => {
+    const notes = declarationsFor('.comp-reviews .comp-notes-cell')
+    expect(notes).toContain('white-space: normal;')
+    expect(notes).toContain('overflow-wrap: break-word;')
+    expect(notes).toContain('min-width: 12rem;')
+  })
+})

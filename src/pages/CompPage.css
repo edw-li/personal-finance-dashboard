@@ -19,6 +19,14 @@
   max-width: 78ch;
 }
 
+/* A card's rules line (2026-12-08 manage tabs redesign spec §1.5): .form-rules zeroes the margin of
+   the .drill-hint it sits on, so the line takes back the .drill-hint's own room above what it
+   governs, and nothing under it moves (Tax inputs' precedent). The 78ch cap above still holds:
+   (0,2,0) outranks the grammar's 110ch. */
+.comp-page .form-rules {
+  margin-bottom: 0.5rem;
+}
+
 /* Sixteen columns, thirteen of them numeric: scroll the table, never the page. */
 .comp-scroll {
   overflow-x: auto;
@@ -90,6 +98,16 @@
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A review's note wraps inside its cell (2026-12-08 manage tabs redesign spec §3.2). Ellipsised on
+   one line, a long one ran on under the pinned actions, cut with no ellipsis in sight: max-width on
+   a table cell is undefined in CSS 2.1. Wrapping, it is the column that gives way, so the Entered
+   set fits the card; the hover title still carries the whole note. */
+.comp-reviews .comp-notes-cell {
+  white-space: normal;
+  overflow-wrap: break-word;
+  min-width: 12rem;
 }
 
 /* The column-set toggle sits between the form and the table (2026-09-13 polish spec §7). */
