@@ -27,7 +27,8 @@
   margin-bottom: 0.5rem;
 }
 
-/* Sixteen columns, thirteen of them numeric: scroll the table, never the page. */
+/* Manage's wide tables — the reviews' column sets, the grants' thirteen columns: scroll the table,
+   never the page. */
 .comp-scroll {
   overflow-x: auto;
 }
@@ -47,42 +48,6 @@
 }
 
 /* ── Form ──────────────────────────────────────────────────────────── */
-
-.comp-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.6rem;
-  align-items: end;
-  margin-bottom: 0.9rem;
-}
-
-.comp-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.comp-form .span-2 {
-  grid-column: span 2;
-}
-
-/* Free text, not a number: the monospaced right-aligned .field-input is for the figures. */
-.comp-form .span-2 .field-input {
-  text-align: left;
-  font-family: inherit;
-}
-
-/* Same reasoning for the grant-kind picker: a list of words wears the form's box, not the
-   right-aligned monospace the figures do. */
-.comp-form select.field-input {
-  text-align: left;
-  font-family: inherit;
-}
 
 .comp-form-actions {
   display: flex;
@@ -288,7 +253,7 @@
 /* ── The comp review form ──────────────────────────────────────────── */
 
 /* Fieldsets in the statement's reading order, two columns of boxes once there is room for two
-   and one below (2026-12-06 spec §8.2). Labels are the form's small caps, like .comp-form's. */
+   and one below (2026-12-06 spec §8.2). Labels are the form's small caps. */
 .comp-review-form {
   display: grid;
   gap: 1rem;
@@ -355,8 +320,7 @@
 }
 
 /* Words, not figures: the monospaced right-aligned .field-input is for the numbers. */
-.comp-review-form .comp-text,
-.comp-form .comp-text {
+.comp-review-form .comp-text {
   text-align: left;
   font-family: inherit;
 }

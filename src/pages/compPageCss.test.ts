@@ -51,4 +51,20 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
       )
     }
   })
+
+  it('drops the grid form the grant and exception insets replaced, keeping the review form’s rules', () => {
+    for (const selector of [
+      '.comp-form',
+      '.comp-form label',
+      '.comp-form .span-2',
+      '.comp-form .span-2 .field-input',
+      '.comp-form select.field-input',
+      '.comp-form .comp-text',
+    ]) {
+      expect(() => declarationsFor(selector), selector).toThrow()
+    }
+    // The review form keeps its actions row and its word boxes.
+    expect(declarationsFor('.comp-form-actions')).toContain('flex-wrap: wrap;')
+    expect(declarationsFor('.comp-review-form .comp-text')).toContain('font-family: inherit;')
+  })
 })
