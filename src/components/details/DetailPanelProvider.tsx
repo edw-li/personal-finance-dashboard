@@ -9,7 +9,7 @@ import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
 import BusyButton from '../feedback/BusyButton'
 import { tabbablesIn } from '../feedback/focusable'
-import { DialogHolderContext } from '../dialog/dialogHolder'
+import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
@@ -335,7 +335,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   /** The reader put the whole dialog layer away, but a page-owned entry in it leaves only when its page
    *  answers (I5): copy the dialog on screen NOW, before the provider-owned entries go and uncover
    *  another one, so the exit fades what the reader closed. Good for the page's immediate answer
-   *  only: a page that declines, or answers later, gets a copy of what is on screen then. */
+   *  only: a page that declines, or answers later, gets a copy of what is on screen then. A <Dialog>
+   *  its page closes asks for one too (DialogExitContext), before that commit changes the DOM (I-1). */
   const armExitCopy = useCallback(() => {
     const element = dialogRef.current
     if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
@@ -669,7 +670,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
 
   return (
     <DetailPanelContext.Provider value={api}>
-      <DialogHolderContext.Provider value={holder}>
+      <DialogHolderContext.Provider value={holder}><DialogExitContext.Provider value={armExitCopy}>
         <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
           {children}
         </div>
@@ -823,7 +824,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             <div className="dialog-backdrop" />
           </div>, document.body,
         )}
-      </DialogHolderContext.Provider>
+      </DialogExitContext.Provider></DialogHolderContext.Provider>
     </DetailPanelContext.Provider>
   )
 }

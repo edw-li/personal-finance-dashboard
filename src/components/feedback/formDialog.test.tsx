@@ -122,6 +122,22 @@ const pressBackdrop = () => {
   fireEvent.pointerDown(backdrop)
   fireEvent.click(backdrop)
 }
+/** jsdom has no Web Animations; the provider keeps an exit copy only where `animate` exists. */
+function withAnimations(run: () => void) {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+  try {
+    run()
+  } finally {
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+  }
+}
+/** The form as the exit copy shows it: in the fading copy, drawn (no `hidden` up its tree). */
+function formInGhost(): HTMLFormElement {
+  const ghost = document.querySelector('.dialog.is-leaving') as HTMLElement
+  const copy = ghost.querySelector('form') as HTMLFormElement
+  expect(copy.closest('[hidden]')).toBeNull()
+  return copy
+}
 
 describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, §10.1)', () => {
   it('starts closed even over an empty list (D10): the form parked and hidden, the slot offered as a dialog trigger', () => {
@@ -275,6 +291,33 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     renderCard({ initiallyOpen: true, focusOnOpen: '#card-limit' })
     expect(dialogOf('New card')).toBeTruthy()
     expect(document.activeElement).toBe(document.getElementById('card-limit'))
+  })
+
+  // Review I-1: the page closes these itself, and in that same commit the form takes `hidden={!shown}`
+  // (C7) before the entry's close runs — a copy taken then was a header over an empty body.
+  describe('the exit copy (review I-1)', () => {
+    it("fades the form itself, draft and all, when the foot's Close puts it away", () => {
+      withAnimations(() => {
+        renderCard()
+        fireEvent.click(slot())
+        fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Close the new card form' }))
+        noDialog()
+        expect((formInGhost().querySelector('input') as HTMLInputElement).value).toBe('Travel card')
+      })
+    })
+
+    it("fades the form itself on an add's successful save (D15)", () => {
+      withAnimations(() => {
+        const rerender = renderCard()
+        fireEvent.click(slot())
+        fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+        rerender({ status: 'saving' })
+        rerender({ status: 'saved' })
+        noDialog()
+        expect((formInGhost().querySelector('input') as HTMLInputElement).value).toBe('Travel card')
+      })
+    })
   })
 
   it("survives StrictMode's double mount: initiallyOpen opens one dialog with its caret, and Close parks the form", () => {

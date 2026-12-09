@@ -8,3 +8,12 @@ export const DialogHolderContext = createContext<HTMLElement | null>(null)
 export function useDialogHolder(): HTMLElement | null {
   return useContext(DialogHolderContext)
 }
+
+/** Copy the dialog on screen for its exit fade, NOW (the provider's armExitCopy): a <Dialog> its page
+ *  is closing asks before that commit changes the DOM, which hides or unmounts the content ahead of the
+ *  entry's close (review I-1). Null outside a provider. */
+export const DialogExitContext = createContext<(() => void) | null>(null)
+
+export function useDialogExit(): (() => void) | null {
+  return useContext(DialogExitContext)
+}

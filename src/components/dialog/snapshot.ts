@@ -11,7 +11,10 @@
  *   `getElementById`, a form's `elements` and an `aria-labelledby` keep meaning the live page;
  * - it looks like the dialog it replaces: typed values, choices and checks, canvas pixels (ECharts
  *   draws on canvas) and scroll offsets are carried over — `cloneNode` copies none of them reliably;
- * - it is no dialog: no role, no aria-modal, no tab stop, and `is-leaving` for dialog.css's exit.
+ * - it is no dialog: no role, no aria-modal, no tab stop, and `is-leaving` for dialog.css's exit;
+ * - it shows the content a page has just hidden: a page that closes its own form dialog sets the form's
+ *   `hidden={!shown}` (review C7) in the commit that closes it, so the <Dialog> host's own children are
+ *   drawn whatever their `hidden` says (review I-1). A `hidden` deeper in is the page's own and stays.
  */
 
 const REFERENCES = [
@@ -70,6 +73,7 @@ export function snapshotDialog(source: HTMLElement): DialogSnapshot {
     if (from.scrollTop !== 0 || from.scrollLeft !== 0) scrolled.push({ element: to, top: from.scrollTop, left: from.scrollLeft })
     for (const name of REFERENCES) to.removeAttribute(name)
   })
+  node.querySelectorAll('.dialog-host > [hidden]').forEach((element) => element.removeAttribute('hidden'))
   node.removeAttribute('role')
   node.removeAttribute('aria-modal')
   node.removeAttribute('tabindex')

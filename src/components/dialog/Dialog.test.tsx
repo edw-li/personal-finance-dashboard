@@ -315,6 +315,29 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     }
   })
 
+  it('fades content its page took away in the very commit that closed it — copied before that commit touched the DOM (I-1)', () => {
+    function Day() {
+      const [open, setOpen] = useState(true)
+      // The page gates its own content on `open`: gone in the closing commit's mutation phase, ahead of
+      // the entry's close.
+      return <Dialog id="day" open={open} title="August 14" onClose={() => setOpen(false)}>
+        {open && <p>Rent due</p>}
+        <button type="button" onClick={() => setOpen(false)}>Done</button>
+      </Dialog>
+    }
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      render(<DetailPanelProvider><Day /></DetailPanelProvider>)
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      const ghost = document.querySelector('.dialog.is-leaving') as HTMLElement
+      expect(ghost.textContent).toContain('Rent due')
+      expect(ghost.textContent).toContain('Done')
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
+  })
+
   describe("under StrictMode's double mount (main.tsx renders the app in it)", () => {
     it('keepMounted: one dialog, the same parked node in the body, initialFocus landed, and parked again on close', () => {
       render(<StrictMode><DetailPanelProvider><CardPage keepMounted initialFocus="#card-limit" /></DetailPanelProvider></StrictMode>)

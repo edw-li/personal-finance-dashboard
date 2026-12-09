@@ -1,10 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import { InDialogContext } from '../details/inDialog'
 import { useLatest } from '../reorder/useLatest'
-import { useDialogHolder } from './dialogHolder'
+import { useDialogExit, useDialogHolder } from './dialogHolder'
 
 export interface DialogProps {
   /** The provider entry's id. */
@@ -43,6 +43,30 @@ function resolve(target: HTMLElement | null | RefObject<HTMLElement | null> | un
   return target instanceof HTMLElement ? target : target.current
 }
 
+interface ExitCopyProps {
+  open: boolean
+  onClosing: () => void
+}
+
+/** Review I-1: a page that closes its own dialog hides or unmounts the content in that same commit —
+ *  the form's `hidden={!shown}` (C7), a `{open && …}` — and React applies those changes before the
+ *  entry's close runs (the mutation phase goes children first), so a copy taken there was a header over
+ *  an empty body. getSnapshotBeforeUpdate is the one hook that runs before ANY of a commit's DOM
+ *  changes: the dialog is still as the reader saw it. Renders nothing. */
+class ExitCopy extends Component<ExitCopyProps> {
+  getSnapshotBeforeUpdate(previous: Readonly<ExitCopyProps>): null {
+    if (previous.open && !this.props.open) this.props.onClosing()
+    return null
+  }
+
+  // React pairs getSnapshotBeforeUpdate with componentDidUpdate; there is nothing to do after.
+  componentDidUpdate(): void {}
+
+  render(): null {
+    return null
+  }
+}
+
 /**
  * Page-owned content in the dialog layer (2026-12-09 dialog surfaces spec §3.2) — the Calendar's
  * portal idiom as one component. The page renders its own content, which stays in the page's React
@@ -67,6 +91,7 @@ export default function Dialog({
   const updatePanel = panel?.update
   const closePanel = panel?.close
   const holder = useDialogHolder()
+  const armExit = useDialogExit()
   const [host] = useState(() => {
     const element = document.createElement('div')
     element.className = 'dialog-host'
@@ -101,6 +126,12 @@ export default function Dialog({
     }
   }, [host, holder, openNow, keepNow])
   const content = useMemo(() => <div className="dialog-mount" ref={mount} />, [mount])
+
+  // The page is closing it (I-1): copy the dialog for its exit while it still shows what the reader saw.
+  // Only the dialog on screen — a covered one closing leaves the view as it is.
+  const copyForExit = useCallback(() => {
+    if (host.closest('.dialog-body') !== null) armExit?.()
+  }, [host, armExit])
 
   // open → an entry; closed or unmounted → the entry goes (provider.close by id runs no onClose).
   useLayoutEffect(() => {
@@ -160,8 +191,12 @@ export default function Dialog({
     if (keepMounted) return <div className="dialog-inline" hidden={!open}>{children}</div>
     return open ? <>{children}</> : null
   }
-  if (!keepMounted && !session) return null
-  // React context follows the React tree (review decision C6): the page's context reaches the
-  // children, and so must the dialog's own.
-  return createPortal(<InDialogContext.Provider value={true}>{children}</InDialogContext.Provider>, host)
+  return (
+    <>
+      <ExitCopy open={open} onClosing={copyForExit} />
+      {/* React context follows the React tree (review decision C6): the page's context reaches the
+          children, and so must the dialog's own. */}
+      {(keepMounted || session) && createPortal(<InDialogContext.Provider value={true}>{children}</InDialogContext.Provider>, host)}
+    </>
+  )
 }
