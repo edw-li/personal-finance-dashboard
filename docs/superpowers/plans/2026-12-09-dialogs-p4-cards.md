@@ -101,10 +101,12 @@ on `<body>`.
 6. **The seed's failure shows under the empty note while the form is put away.** On main the empty list opened
    the form, so a failed seed's sentence (`setError(message(err, 'Seeding failed'))`) showed in the form's foot.
    Under D10 the form is parked, so that sentence would be hidden: CategoriesPanel renders the same
-   `<FeedBanner error={error} />` under the empty note while the list is empty, the dialog is closed and the
-   draft is clean. The seed handler is unchanged. A validation sentence never stands there (review M1): one comes
-   only with a changed draft — submit refuses a clean one, and typing clears it — and Close puts it away with
-   that draft, out of sight.
+   `<FeedBanner error={error} />` under the empty note while the list is empty and the dialog is closed,
+   whatever draft waits put away. The seed handler is unchanged. A validation sentence never stands there
+   (review M1): it is said in the open dialog — the panel notes where each new sentence was said, in the render
+   that brings it — and comes only with a changed draft (submit refuses a clean one, and typing clears it), so
+   the note leaves out exactly a sentence said in the dialog about a draft still changed; Close puts that one
+   away with its draft, out of sight.
 7. **The header effect defers its open to a microtask.** `openAdd` opens with `flushSync`, which React refuses
    inside an effect, so the effect queues a microtask (with a cancelled flag, as the frame had
    `cancelAnimationFrame`). No frame and no scroll wait: the dialog does not depend on the page's scroll.

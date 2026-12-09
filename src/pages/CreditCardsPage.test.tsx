@@ -3378,6 +3378,25 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expect(createRewardCategory).not.toHaveBeenCalled()
   })
 
+  it('says a failed seed under the note even while an add’s draft waits put away', async () => {
+    serveCategories([])
+    vi.mocked(createRewardCategory).mockRejectedValueOnce(new Error('offline'))
+    renderManage()
+    const seed = await screen.findByRole('button', { name: "Start with the spreadsheet's categories" })
+    const panel = seed.closest('section') as HTMLElement
+    // An add begun and put away: its changed draft waits in the parked form.
+    const form = openDialog('category')
+    fireEvent.change(within(form).getByLabelText('Category name'), { target: { value: 'Gas' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new category form' }))
+    noDialog()
+    fireEvent.click(seed)
+    // The seed's sentence is about the list, not the draft: it stands under the note — never only in the
+    // put-away form, where no one would see it.
+    const failed = await within(panel).findByRole('alert')
+    expect(failed.textContent).toBe('Seeding failed')
+    expectInDocumentOrder(seed, failed, slot('+ New category · draft kept'))
+  })
+
   it('blurs the field holding the caret before an edit’s reset, so a figure typed there commits into the draft that is ending (D16)', async () => {
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))

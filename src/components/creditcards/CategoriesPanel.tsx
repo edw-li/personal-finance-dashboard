@@ -232,6 +232,12 @@ export default function CategoriesPanel({
   })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
   const { shown, dialogProps } = dialog
+  // Where the form's sentence was said, for the note under an empty list (review M1): in the open
+  // dialog — a validation sentence, about the draft there — or on the page, where the seed is pressed
+  // (never under a dialog's scrim). Noted in the render that brings a new sentence, as lastCategories
+  // is adjusted below.
+  const [said, setSaid] = useState({ error, inDialog: false })
+  if (said.error !== error) setSaid({ error, inDialog: shown })
   // The cap's "more below" (2026-12-08 manage tabs redesign spec §3.3): the box names the edges that
   // still hide rows, and categories.css fades its foot while rows hide there, as the table-scroll
   // boxes do. `active`, because the box renders only once there are rows.
@@ -516,10 +522,11 @@ export default function CategoriesPanel({
       )}
       {/* A failed seed says so under its note (D10): the empty list no longer shows the form, so the
           form's own error — the seed's sentence — stands here while the dialog is put away, and in
-          the form's foot while the dialog shows it. Never a validation sentence (review M1): one comes
-          only with a changed draft — submit refuses a clean one, and typing clears it — and Close
-          puts it away with that draft, out of sight, where the note must not announce it again. */}
-      {ordered.length === 0 && !shown && !dirty && <FeedBanner error={error} />}
+          the form's foot while the dialog shows it, whatever draft waits there. Never a validation
+          sentence (review M1): one is said in the open dialog and comes only with a changed draft —
+          submit refuses a clean one, and typing clears it — and Close puts it away with that draft,
+          out of sight, where the note must not announce it again. */}
+      {ordered.length === 0 && !shown && !(said.inDialog && dirty) && <FeedBanner error={error} />}
       {ordered.length > 0 && (
         <>
           {/* Once per list and outside the table — a <span> is not a valid child of one (lane
