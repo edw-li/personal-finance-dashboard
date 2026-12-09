@@ -5,7 +5,7 @@ import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
 import { SANKEY_MARKS } from '../../charts/sankey'
 import { distinguishable } from '../../testing/perceptual'
-import { geometry } from '../../testing/sankeyCopy'
+import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, POSITIVE } from '../../charts/theme'
 import type { SpendingMatrix, SpendingYearly } from '../../types/api'
 import {
@@ -13,6 +13,7 @@ import {
   spendingSankeyCsv,
   spendingSankeyOption,
 } from './spendingSankeyOptions'
+import type { SpendingFlowPeriod } from './spendingSankeyOptions'
 
 // Wire shape of GET /spending/matrix — Decimal strings, parallel arrays. The category
 // name carries markup on purpose: user text must survive to the escapeHtml boundary.
@@ -514,6 +515,201 @@ describe('spendingSankeyOption — the whole drawing', () => {
         { source: 'Drawdown', target: 'Other', value: 36.73 },
       ],
     })
+  })
+})
+
+// --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
+interface CopyNode {
+  name: string
+  value: number
+  kind?: string
+  description?: string
+  notes?: string[]
+}
+interface CopyLink {
+  source: string
+  target: string
+  description?: string
+}
+/** The raw series — the copy included — as the explain dialog's adapter reads it. */
+function rawOf(option: EChartsOption): { data: CopyNode[]; links: CopyLink[] } {
+  return (option as unknown as { series: { data: CopyNode[]; links: CopyLink[] }[] }).series[0]
+}
+const wordsOf = (option: EChartsOption) =>
+  rawOf(option).data.map(({ name, kind, description, notes }) => ({ name, kind, description, notes }))
+
+const MATCHED = 'the months with both take-home and spending entered'
+const MONTH_SAVED_NOTE =
+  "Transfers count as spending here, and a category whose refunds outweighed its spending is left out, so this can differ from the month's cash saved."
+
+describe('spendingSankeyOption — the explain copy', () => {
+  const monthDeficit = () => spendingFlowPeriod(matrix({ net_pay: ['6000.00', '1000.00'] }), YEARLY, TOP, 1, 'month')!
+  const yearWindow = () => spendingFlowPeriod(windowMatrix(), windowYearly(), TOP, 0, 'year')!
+  const yearDeficit = () => spendingFlowPeriod(windowMatrix(['2000.00', '2000.00', null, '6100.00']), windowYearly('-1305.00'), TOP, 0, 'year')!
+  // January of the window matrix as a month: Brokerage (a transfer) and Fun fold into Other, and
+  // Returns (a net refund) is left out.
+  const monthWithTransfer = () => spendingFlowPeriod(windowMatrix(), windowYearly(), TOP, 0, 'month')!
+
+  it('a month says what each node is over the month', () => {
+    expect(wordsOf(spendingSankeyOption(july())!)).toEqual([
+      {
+        name: 'Net pay',
+        kind: 'net_pay',
+        description: "The take-home entered for the month on Monthly update → Spending, fanned out across the month's categories.",
+      },
+      { name: 'Rent', kind: 'category', description: 'What went to Rent in the month, as entered on Monthly update → Spending.' },
+      {
+        name: 'Groceries <b>& more</b>',
+        kind: 'category',
+        // Plain text: the user's name as typed — the tooltip escapes, the dialog renders text.
+        description: 'What went to Groceries <b>& more</b> in the month, as entered on Monthly update → Spending.',
+      },
+      {
+        name: 'Saved',
+        kind: 'saved',
+        description: "What is left of the month's net pay after every category drawn here.",
+        notes: [MONTH_SAVED_NOTE],
+      },
+    ])
+    expect(wordsOf(spendingSankeyOption(monthWithTransfer())!).find((node) => node.name === 'Other')).toEqual({
+      name: 'Other',
+      kind: 'other_spend',
+      description: 'Every category the stacked chart folds into Other, added together for the month.',
+    })
+    expect(wordsOf(spendingSankeyOption(monthDeficit())!).find((node) => node.name === 'Drawdown')).toEqual({
+      name: 'Drawdown',
+      kind: 'drawdown',
+      description:
+        "Covers the overspend: what went to the month's categories beyond its net pay. Each category draws on it in proportion to its size.",
+    })
+  })
+
+  it('a year says what each node is over its matched months', () => {
+    expect(wordsOf(spendingSankeyOption(yearWindow())!)).toEqual([
+      {
+        name: 'Net pay',
+        kind: 'net_pay',
+        description: `The take-home entered on Monthly update → Spending for ${MATCHED}, fanned out across their categories.`,
+      },
+      {
+        name: 'Refunds & credits',
+        kind: 'refunds',
+        // Money flow's tooltip sentence, verbatim: the same money, by the same rule.
+        description:
+          'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund the rest.',
+      },
+      { name: 'Rent', kind: 'category', description: `What went to Rent over ${MATCHED}, as entered on Monthly update → Spending.` },
+      {
+        name: 'Groceries <b>& more</b>',
+        kind: 'category',
+        description: `What went to Groceries <b>& more</b> over ${MATCHED}, as entered on Monthly update → Spending.`,
+      },
+      {
+        name: 'Other',
+        kind: 'other_spend',
+        description: `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED}.`,
+      },
+      {
+        name: 'Saved',
+        kind: 'saved',
+        description: `Cash saved over ${MATCHED} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
+      },
+    ])
+    expect(wordsOf(spendingSankeyOption(yearDeficit())!).find((node) => node.name === 'Drawdown')).toEqual({
+      name: 'Drawdown',
+      kind: 'drawdown',
+      description: `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`,
+    })
+  })
+
+  // The sentences' claims, held against the figures the builder draws.
+  it('says of Saved and Drawdown exactly what the builder computed', () => {
+    // A month: what is left of net pay after every drawn category — the transfer counted, the net
+    // refund left out — so it sits below the month's cash saved by exactly those two (the note).
+    const month = rawOf(spendingSankeyOption(monthWithTransfer())!).data
+    const drawnSpend = month.filter((node) => node.kind === 'category' || node.kind === 'other_spend').reduce((acc, node) => acc + node.value, 0)
+    const saved = month.find((node) => node.kind === 'saved')!
+    expect(saved.value).toBe(6000 - drawnSpend)
+    const cashSaved = 6000 - (2000 + 600 + 150 - 25) // take-home less living and tax, the refund netted
+    expect(saved.value).toBe(cashSaved - 1000 - 25)
+    // A month's Drawdown: what went to its categories beyond its net pay.
+    const deficit = rawOf(spendingSankeyOption(monthDeficit())!).data
+    expect(deficit.find((node) => node.kind === 'drawdown')!.value).toBe(2000 + 580 - 1000)
+    // A year: Saved IS the window's cash saved; Drawdown is spending beyond take-home and refunds.
+    expect(rawOf(spendingSankeyOption(yearWindow())!).data.find((node) => node.kind === 'saved')!.value).toBe(
+      Number(yearWindow().window!.saved),
+    )
+    const year = rawOf(spendingSankeyOption(yearDeficit())!).data
+    expect(year.find((node) => node.kind === 'drawdown')!.value).toBe(4000 + 1180 + 150 - 4000 - 25)
+  })
+
+  it('tells the folded remainder from a real category named Other, and names a renamed category by its own name', () => {
+    const option = spendingSankeyOption({
+      label: 'Jul 2026',
+      netPay: '6000.00',
+      slices: [
+        { name: 'Net pay', value: 2000, color: CATEGORY_HUES[0] },
+        { name: 'Other', value: 500, color: CATEGORY_HUES[1] },
+        { name: 'Other', value: 200, color: OTHER_SERIES_COLOR },
+      ],
+    })!
+    expect(wordsOf(option).slice(1, 4)).toEqual([
+      { name: 'Net pay (spending)', kind: 'category', description: 'What went to Net pay in the month, as entered on Monthly update → Spending.' },
+      { name: 'Other', kind: 'category', description: 'What went to Other in the month, as entered on Monthly update → Spending.' },
+      {
+        name: 'Other (spending)',
+        kind: 'other_spend',
+        description: 'Every category the stacked chart folds into Other, added together for the month.',
+      },
+    ])
+  })
+
+  const everyPeriod = (): [string, SpendingFlowPeriod][] => [
+    ['month', july()],
+    ['month deficit', monthDeficit()],
+    ['month with no net pay', spendingFlowPeriod(matrix({ net_pay: ['6000.00', '0.00'] }), YEARLY, TOP, 1, 'month')!],
+    ['month with a transfer', monthWithTransfer()],
+    ['year window', yearWindow()],
+    ['year deficit', yearDeficit()],
+    ['year of the plain matrix', spendingFlowPeriod(matrix(), YEARLY, TOP, 1, 'year')!],
+  ]
+
+  it('gives every node a kind and words, and every link its lead and then its target’s words', () => {
+    for (const [label, period] of everyPeriod()) {
+      const { data, links } = rawOf(spendingSankeyOption(period)!)
+      const words = new Map(data.map((node) => [node.name, node.description]))
+      for (const node of data) {
+        expect(node.kind, `${label}: ${node.name}`).toMatch(/^[a-z0-9_]+$/)
+        expect(node.description, `${label}: ${node.name}`).toMatch(/\S/)
+      }
+      expect(links.length, label).toBeGreaterThan(0)
+      for (const link of links) {
+        expect(link.description, label).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
+      }
+    }
+  })
+
+  it('puts no figure in a sentence — the dialog shows the figures', () => {
+    for (const [label, period] of everyPeriod()) {
+      const { data, links } = rawOf(spendingSankeyOption(period)!)
+      for (const node of data) expect(figuresIn(node.description ?? '', [node.name]), `${label}: ${node.name}`).toEqual([])
+      for (const link of links) expect(figuresIn(link.description ?? '', [link.source, link.target]), label).toEqual([])
+    }
+  })
+
+  it('adds the copy beside the drawing and nothing else, and leaves the tooltip as it was', () => {
+    for (const [, period] of everyPeriod()) {
+      const series = (spendingSankeyOption(period) as unknown as { series: { data: object[]; links: object[] }[] }).series[0]
+      const drawn = ['name', 'value', 'itemStyle']
+      for (const node of series.data) expect(Object.keys(node).filter((key) => !drawn.includes(key) && !NODE_COPY_KEYS.includes(key))).toEqual([])
+      for (const link of series.links) expect(Object.keys(link).sort()).toEqual(['description', 'source', 'target', 'value'])
+    }
+    // The tooltip never explained a node here: still the figure and the escaped name, nothing more.
+    const format = tooltipOf(spendingSankeyOption(july())!)
+    expect(format({ dataType: 'node', name: 'Saved' })).toBe('<strong>$3,420.00</strong><br/>Saved')
+    expect(format({ dataType: 'edge', data: { source: 'Net pay', target: 'Groceries <b>& more</b>' } })).toBe(
+      '<strong>$580.00</strong><br/>Net pay → Groceries &lt;b&gt;&amp; more&lt;/b&gt;',
+    )
   })
 })
 
