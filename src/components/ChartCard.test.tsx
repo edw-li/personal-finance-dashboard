@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EChartsOption } from '../charts/echarts'
@@ -9,6 +10,18 @@ const CLICK = { dataIndex: 1, seriesIndex: 0 }
 const click = vi.hoisted(() => ({ params: {} as Record<string, unknown> }))
 // Every request the card hands the detail panel, to read what it asked for (the dialog's size).
 const requests = vi.hoisted(() => [] as DetailPanelRequest[])
+// How often the card works out a ‹ › neighbour (review P2 minor 3): the real function, counted.
+const stepped = vi.hoisted(() => ({ calls: 0 }))
+vi.mock('../charts/selection', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../charts/selection')>()
+  return {
+    ...actual,
+    stepFromOption: (...args: Parameters<typeof actual.stepFromOption>) => {
+      stepped.calls += 1
+      return actual.stepFromOption(...args)
+    },
+  }
+})
 
 // The engine never draws in jsdom: the page tests' mock shape, so this file pins the CARD.
 vi.mock('./EChart', async () => {
@@ -54,12 +67,14 @@ import { InDialogContext } from './details/inDialog'
 import type { ChartSelection } from '../types/metrics'
 import { holdPosition } from './shell/holdPosition'
 import { LocalSectionVisibility } from './shell/localSectionContext'
+import { installRealisticFocus } from '../testing/realisticFocus'
 
 const OPTION = { series: [] } as EChartsOption
 const base = { title: 'Net worth', hint: 'What it shows.', ariaLabel: 'Line chart of net worth', empty: 'No snapshots yet.', exportName: 'net-worth' }
 beforeEach(() => {
   click.params = { ...CLICK }
   requests.length = 0
+  stepped.calls = 0
 })
 afterEach(cleanup)
 
@@ -604,6 +619,55 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
       expect(document.activeElement).toBe(inspect)
     })
+
+    // Review P1-1: in a browser a press on the canvas focuses the nearest focusable ancestor — the
+    // shell's <main tabIndex={-1}> — so the caret is not "lost" and the dialog handed it back to <main>.
+    // Where the pin came from decides: a canvas click always comes back to Show details.
+    describe('in a browser, where a press on the canvas focuses <main>', () => {
+      let restoreFocus: () => void
+      beforeEach(() => { restoreFocus = installRealisticFocus() })
+      afterEach(() => restoreFocus())
+      const inMain = (card: ReactNode) => <DetailPanelProvider><main id="main" tabIndex={-1}>{card}</main></DetailPanelProvider>
+      const pressCanvas = () => {
+        document.getElementById('main')!.focus() // what the mousedown does
+        fireEvent.click(screen.getByTestId('echart'))
+      }
+
+      it('returns to Show details from the generic adapter and from a page adapter alike', () => {
+        render(inMain(<ChartCard {...base} option={HISTORY} selectionUnit={USD} />))
+        pressCanvas()
+        expect(document.activeElement).not.toBe(document.getElementById('main'))
+        fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+        pressCanvas() // pinned already: the control is named at once
+        fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+        cleanup()
+        render(inMain(<ChartCard {...base} option={HISTORY} selectionAdapter={() => august} />))
+        pressCanvas()
+        fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+      })
+
+      // Review minor 1: a selection the page sets (a ?month= on arrival) still opens its dialog, as the
+      // panel always did, and its way back is Show details — never the page.
+      it('names Show details as the way back for a selection the page sets', () => {
+        render(inMain(<ChartCard {...base} option={HISTORY} selection={august} />))
+        expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+      })
+
+      it('keeps the row the reader pressed as the way back for a Table twin pin', () => {
+        render(inMain(<ChartCard {...base} option={HISTORY} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} />))
+        fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+        const inspect = screen.getByRole('button', { name: 'Inspect Aug' })
+        inspect.focus()
+        fireEvent.click(inspect)
+        fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+        expect(document.activeElement).toBe(inspect)
+      })
+    })
   })
 
   describe('inside a dialog (C6, I17, I11)', () => {
@@ -664,6 +728,68 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Previous: Aug' }))
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
       expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+    })
+
+    // Review P2-1: the polite region a step changes says what it landed on, not a bare figure.
+    it("announces the neighbour's name with its figure after a step", () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
+      const region = screen.getByRole('dialog', { name: 'Sep' }).querySelector('[aria-live="polite"]')
+      expect(region?.textContent).toContain('Sep: ')
+      expect(region?.textContent).toContain('$300.00')
+    })
+
+    // Review P2 minor 2: the header gets the ‹ › pair only while there is something to step — no empty
+    // actions slot (and no gap) for a row pin, a page adapter's pin, or a chart of one point.
+    it('puts ‹ › in the header only while there is something to step', () => {
+      const actionsOf = () => screen.getByRole('dialog').querySelector('.dialog-actions')
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(within(actionsOf() as HTMLElement).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Previous: Jul', 'Next: Sep'])
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Inspect Aug' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(actionsOf()).toBeNull()
+      cleanup()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionAdapter={() => august} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(actionsOf()).toBeNull()
+      cleanup()
+      const lone = { xAxis: { type: 'category', data: ['Aug'] }, series: [{ type: 'line', name: 'Net worth', data: [200] }] } as EChartsOption
+      click.params = { dataIndex: 0, seriesIndex: 0 }
+      render(<DetailPanelProvider><ChartCard {...base} option={lone} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(actionsOf()).toBeNull()
+    })
+
+    // Review P2 minor 3: a pin whose dialog is closed works out no neighbours and holds no key listener.
+    it('works out its neighbours and listens for the arrow keys only while its dialog is open', () => {
+      const added = vi.spyOn(document, 'addEventListener')
+      const removed = vi.spyOn(document, 'removeEventListener')
+      const keyListeners = () => {
+        const gone = removed.mock.calls.filter(([type]) => type === 'keydown').map(([, listener]) => listener)
+        return added.mock.calls.filter(([type, listener]) => type === 'keydown' && !gone.includes(listener)).length
+      }
+      try {
+        const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+        const idle = keyListeners()
+        fireEvent.click(screen.getByTestId('echart'))
+        expect(stepped.calls).toBeGreaterThan(0)
+        expect(keyListeners()).toBe(idle + 1)
+        fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+        expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+        expect(keyListeners()).toBe(idle)
+        stepped.calls = 0
+        rerender(<DetailPanelProvider><ChartCard {...base} height={300} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(stepped.calls).toBe(0)
+      } finally {
+        added.mockRestore()
+        removed.mockRestore()
+      }
     })
 
     it('is quiet at either end: aria-disabled, named without a neighbour, and a press does nothing', () => {

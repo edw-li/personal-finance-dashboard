@@ -19,6 +19,7 @@ import { useDetailPanel } from './details/DetailPanelProvider'
 import type { DetailPanelRequest } from './details/DetailPanelProvider'
 import { InDialogContext, useInDialog } from './details/inDialog'
 import SelectionDetail from './details/SelectionDetail'
+import BusyButton from './feedback/BusyButton'
 import { usePageFrame } from './shell/PageFrame'
 import { inputSince } from './shell/holdPosition'
 import { useLocalSectionVisible } from './shell/localSectionContext'
@@ -92,7 +93,8 @@ export interface ChartCardProps {
   selectionAdapter?: (params: EChartEventParams) => ChartSelection | null
   /** What the generic adapter's series data is, as the chart's tooltip prints it (2026-12-09 dialog
    *  surfaces spec §10.2, review C3): one unit for every series, or a per-series map with a `default`.
-   *  Every card that leaves selection to the generic adapter passes one (mounts.audit.test.ts). */
+   *  The Table twin's rows read it too, a map's keys naming columns as well (review minor 2). Every card
+   *  that leaves a click or a row to the generic readers passes one (mounts.audit.test.ts). */
   selectionUnit?: SelectionUnits
   /** A pie's whole, worded as its tooltip words it — "tax", "the month" (review I12). */
   shareOf?: string
@@ -109,12 +111,21 @@ export interface ChartCardProps {
 /** A pin's neighbour, as stepFromOption finds it. */
 interface Neighbour { selection: ChartSelection; anchor: SelectionAnchor }
 
-/** ‹ or ›, named after the neighbour it selects (spec §3.4). At either end it is quiet — aria-disabled,
- *  never natively disabled, so the caret it holds stays — and a press does nothing. */
-function StepButton({ name, target, icon, onStep }: { name: 'Previous' | 'Next'; target: Neighbour | null; icon: ReactNode; onStep: (target: Neighbour) => void }) {
+/** Where a pin came from — it decides the dialog's way back (review M16, P1-1). */
+type PinFrom = 'canvas' | 'row' | 'step'
+
+/** ‹ or ›, named after the neighbour it selects (spec §3.4), drawn as the dialog header's own Back and
+ *  Close are. At either end it is quiet — aria-disabled, never natively disabled, so the caret it
+ *  holds stays — and a press does nothing. */
+function StepButton({ name, target, icon, onStep }: {
+  name: 'Previous' | 'Next'
+  target: Neighbour | null
+  icon: ReactNode
+  onStep: (target: Neighbour) => void
+}) {
   const label = target === null ? name : `${name}: ${target.selection.label}`
-  return <button type="button" className="explain-step-button" aria-label={label} title={label} aria-disabled={target === null || undefined}
-    onClick={() => { if (target !== null) onStep(target) }}>{icon}</button>
+  return <BusyButton type="button" className="dialog-icon-button" aria-label={label} title={label} inert={target === null}
+    onClick={() => { if (target !== null) onStep(target) }}>{icon}</BusyButton>
 }
 
 export default function ChartCard({
@@ -143,7 +154,10 @@ export default function ChartCard({
   const panel = inDialog ? null : providerPanel
   const openPanel = panel?.open
   const closePanel = panel?.close
+  const updatePanel = panel?.update
   const panelId = `chart:${exportName}`
+  // This card's explain dialog is the one on top (review P2 minor 3): only then does a pin step.
+  const dialogUp = panel !== null && panel.activeId === panelId
   // Only a pin the generic adapter made can be stepped; a domain adapter or a legacy handler owns its own.
   const generic = selectionAdapter === undefined && onClick === undefined
   // Render live detail content from this tree. The panel receives a stable host, so
@@ -153,8 +167,9 @@ export default function ChartCard({
     if (node && detailHost.parentNode !== node) node.appendChild(detailHost)
     else if (!node) detailHost.parentNode?.removeChild(detailHost)
   }} />, [detailHost])
-  // The ‹ › controls sit in the dialog's header (spec §3.4) by the same idiom: the request carries a stable
-  // slot and the live buttons are portaled into its host, so a step re-renders them and reopens nothing.
+  // The ‹ › controls sit in the dialog's header (spec §3.4) by the same idiom: the open dialog is handed a
+  // stable slot (the effect after `stepping` below) and the live buttons are portaled into its host, so a
+  // step re-renders them and reopens nothing.
   const [stepHost] = useState(() => Object.assign(document.createElement('span'), { className: 'explain-step' }))
   const stepSlot = useMemo(() => generic ? <span className="explain-step-slot" ref={(node) => {
     if (node && stepHost.parentNode !== node) node.appendChild(stepHost)
@@ -224,25 +239,27 @@ export default function ChartCard({
     dismissSelection()
     closePanel?.(panelId)
   }, [dismissSelection, closePanel, panelId])
-  // The explain dialog (spec §3.4): size m, named after the selection, the chart its subtitle.
+  // The explain dialog (spec §3.4): size m, named after the selection, the chart its subtitle. Its ‹ ›
+  // slot joins it apart (below), so nothing that comes and goes with the dialog reopens a closed one.
   const request = useCallback((current: ChartSelection, returnTo?: HTMLElement | null): DetailPanelRequest => ({
     id: panelId, title: current.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView, size: 'm',
-    ...(stepSlot === undefined ? {} : { actions: stepSlot }),
     ...(returnTo ? { returnTo } : {}),
-  }), [panelId, title, panelContent, selectionScopeKey, anchorIfInView, stepSlot])
-  // The dialog's way back (review M16). A click on the canvas leaves the caret on <body>, which the dialog
-  // would hand it back to: "Show details" is the way back instead. On the first pin it is not drawn yet,
-  // so the commit that draws it names it (the effect below).
+  }), [panelId, title, panelContent, selectionScopeKey, anchorIfInView])
+  // The dialog's way back (review M16, P1-1), decided by where the pin came from. A press on the canvas
+  // leaves the caret on nothing the reader can come back to — <body>, or in a browser the focusable <main>
+  // the mousedown lands on — so "Show details" is the way back. On the first pin it is not drawn yet, so
+  // the commit that draws it names it (the effect below). A Table twin row and a ‹ › step keep the rule
+  // before: the control that holds the caret, unless the caret is lost.
   const showDetailsRef = useRef<HTMLButtonElement>(null)
   const returnToShowDetails = useRef(false)
-  const inspect = (next: ChartSelection, anchor: SelectionAnchor | null = null) => {
+  const inspect = (next: ChartSelection, anchor: SelectionAnchor | null, from: PinFrom) => {
     setPinned({ scope: selectionScopeKey, value: next, anchor })
     onSelectionChange?.(next)
     if (expanded || !activeView || !openPanel) return
     const focused = document.activeElement
-    const caretLost = !(focused instanceof HTMLElement) || focused === document.body
-    returnToShowDetails.current = caretLost && showDetailsRef.current === null
-    openPanel(request(next, caretLost ? showDetailsRef.current : null))
+    const toShowDetails = from === 'canvas' || !(focused instanceof HTMLElement) || focused === document.body
+    returnToShowDetails.current = toShowDetails && showDetailsRef.current === null
+    openPanel(request(next, toShowDetails ? showDetailsRef.current : null))
   }
   useEffect(() => {
     if (!returnToShowDetails.current || showDetailsRef.current === null) return
@@ -255,27 +272,36 @@ export default function ChartCard({
     ? renderSelection(shown)
     : <SelectionDetail selection={shown} chartTitle={title} onClear={clearSelection} />,
   [shown, renderSelection, title, clearSelection])
+  // A selection the page sets (a ?month= on arrival) opens its dialog as the panel always did (review
+  // minor 1); its way back is Show details, drawn by now. A dialog already open keeps its own.
   useEffect(() => {
     if (!selected || expanded || !activeView) return
-    openPanel?.(request(selected))
+    openPanel?.(request(selected, showDetailsRef.current))
   }, [selected, expanded, activeView, openPanel, request])
-  // ‹ › (spec §3.4, review M10): the neighbours of a generic pin while its dialog can show — never for an
-  // inline selection — inside the window the chart shows, selected exactly as a click on them would be.
+  // ‹ › (spec §3.4, review M10): the neighbours of a generic pin while its dialog is open (P2 minor 3) —
+  // never for an inline selection — inside the window the chart shows, selected exactly as a click on
+  // them would be. A pin with no neighbour either way offers no ‹ › at all.
   const stepAnchor = selected !== null && pinned.value !== null && pinned.value.id === selected.id ? pinned.anchor ?? null : null
   const stepOptions = { unit: selectionUnit, shareOf, window: zoom.manual ?? zoom.baseline }
-  const neighbours = generic && openPanel !== undefined && !expanded && activeView && option !== null && stepAnchor !== null
+  const neighbours = generic && dialogUp && !expanded && activeView && option !== null && stepAnchor !== null
     ? { previous: stepFromOption(option, stepAnchor, -1, exportName, stepOptions), next: stepFromOption(option, stepAnchor, 1, exportName, stepOptions) }
     : null
+  const stepping = neighbours !== null && (neighbours.previous !== null || neighbours.next !== null)
   const step = (target: Neighbour | null) => {
-    if (target !== null) inspect(target.selection, target.anchor)
+    if (target !== null) inspect(target.selection, target.anchor, 'step')
   }
+  // The open dialog holds the ‹ › slot only while there is something to step (review P2 minor 2): a row
+  // pin, a page adapter's pin or a one-point chart leaves no empty slot in its header. Before paint, so
+  // the header never draws without the pair it is about to get.
+  useLayoutEffect(() => {
+    if (stepSlot !== undefined) updatePanel?.(panelId, { actions: stepping ? stepSlot : undefined })
+  }, [updatePanel, panelId, stepping, stepSlot])
   // ArrowLeft / ArrowRight step while the dialog itself or its ‹ › hold the caret — never from a field or
   // any other control, which keep their own arrow keys (plan E9). Read through a ref: the listener stays.
   const stepByKey = useRef<(direction: -1 | 1) => void>(() => {})
   useEffect(() => {
     stepByKey.current = (direction) => step(direction === -1 ? neighbours?.previous ?? null : neighbours?.next ?? null)
   })
-  const stepping = neighbours !== null
   useEffect(() => {
     if (!stepping) return
     const onKey = (event: KeyboardEvent) => {
@@ -306,15 +332,17 @@ export default function ChartCard({
   const handleClick = (params: EChartEventParams) => {
     if (selectionAdapter) {
       const next = selectionAdapter(params)
-      if (next) inspect(next)
+      if (next) inspect(next, null, 'canvas')
     } else if (onClick) {
       // Existing domain handlers keep working until their page supplies a typed adapter.
       onClick(params)
     } else if (option) {
       const next = selectionFromOption(option, params, exportName, { unit: selectionUnit, shareOf })
-      if (next) inspect(next, anchorFromEvent(option, params))
+      if (next) inspect(next, anchorFromEvent(option, params), 'canvas')
     }
   }
+  // A row of the Table twin: the generic card's units reach its numbers too (review minor 2).
+  const pinRow = (next: ChartSelection) => inspect(next, null, 'row')
   const handleZoom = (window: ZoomWindow) => {
     setZoom((current) => ({ ...current, manual: sameZoom(current.baseline, window) ? null : window }))
     onDataZoom?.(window)
@@ -362,7 +390,7 @@ export default function ChartCard({
     <>
     {/* React context follows the React tree, not the portal: the content says itself that it is in a dialog. */}
     {selected && panel && !expanded && createPortal(<InDialogContext.Provider value={true}>{selectionContent}</InDialogContext.Provider>, detailHost)}
-    {neighbours !== null && createPortal(<>
+    {stepping && neighbours !== null && createPortal(<>
       <StepButton name="Previous" target={neighbours.previous} onStep={step} icon={<ChevronLeft size={14} aria-hidden="true" />} />
       <StepButton name="Next" target={neighbours.next} onStep={step} icon={<ChevronRight size={14} aria-hidden="true" />} />
     </>, stepHost)}
@@ -425,7 +453,8 @@ export default function ChartCard({
       {zoomable && (
         <div className="chart-card-row chart-card-row-zoom">{option !== null && <ChartZoomHint />}</div>
       )}
-      {table && <ChartTable table={table} caption={`${title} — data table`} selectedId={selected?.id} onSelect={inspect} rowSelection={rowSelection ?? ((row, index) => selectionFromRow(table, row, index, exportName))} />}
+      {table && <ChartTable table={table} caption={`${title} — data table`} selectedId={selected?.id} onSelect={pinRow}
+        rowSelection={rowSelection ?? ((row, index) => selectionFromRow(table, row, index, exportName, selectionUnit))} />}
       {footer !== undefined && <div className="chart-card-row chart-card-row-caption">{footer}</div>}
     </section>
     </ChartSurface>
