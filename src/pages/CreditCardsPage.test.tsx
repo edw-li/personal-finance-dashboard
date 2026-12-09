@@ -2463,7 +2463,7 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     expect(rosterForm().hidden).toBe(true)
   })
 
-  it('holds the edit’s own Cancel and Escape while its save is out, so a failed save’s error never lands in a closed form', async () => {
+  it('holds the edit’s own Cancel and Escape while its save is out, and ends the edit once the save lands', async () => {
     // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
     let answer: (card: CreditCardOut) => void = () => {}
     vi.mocked(updateCreditCard).mockReturnValue(new Promise((resolve) => { answer = resolve }))
@@ -2484,6 +2484,47 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     await waitFor(() => expect(rosterForm().hidden).toBe(true))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' })))
     expect(updateCreditCard).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a refused edit open with the refusal in its foot, and lets the edit’s own Cancel end it on that row', async () => {
+    vi.mocked(updateCreditCard).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
+    const form = rosterForm()
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    // The refusal reads as the panel's own sentence, in the alert that takes the status's place.
+    await waitFor(() =>
+      expect(footOrder(foot)).toEqual(['Save card', 'Cancel the card edit', 'the server had a problem (HTTP 500)']),
+    )
+    expect(within(foot).getByRole('alert').textContent).toBe('the server had a problem (HTTP 500)')
+    expect(form.hidden).toBe(false)
+    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit card')
+    // The hold ends with the save: Cancel is a button again, and it ends the edit on the row's Edit.
+    const cancel = within(foot).getByRole('button', { name: 'Cancel the card edit' })
+    expect(cancel.hasAttribute('aria-disabled')).toBe(false)
+    fireEvent.click(cancel)
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' }))
+    expect(updateCreditCard).toHaveBeenCalledTimes(1)
+  })
+
+  it('binds a refused edit’s Escape again: it ends the edit on that row', async () => {
+    vi.mocked(updateCreditCard).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
+    await within(rosterForm()).findByRole('alert')
+    expect(rosterForm().hidden).toBe(false)
+    // useEscapeCancel binds its keydown in a passive effect, which the refusal's own commit can leave
+    // pending when the alert first shows, so Escape is pressed again until the form has heard it.
+    await waitFor(() => {
+      fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
+      expect(rosterForm().hidden).toBe(true)
+    })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' }))
   })
 
   it('shows the form for an Edit as "Edit card" naming the card, and closes it again when the edit ends', async () => {
@@ -2788,7 +2829,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
     expect(categoriesForm().hidden).toBe(true)
   })
 
-  it('holds the edit’s own Cancel and Escape while its save is out, so a failed save’s error never lands in a closed form', async () => {
+  it('holds the edit’s own Cancel and Escape while its save is out, and ends the edit once the save lands', async () => {
     // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
     let answer: (row: RewardCategoryOut) => void = () => {}
     vi.mocked(updateRewardCategory).mockReturnValue(new Promise((resolve) => { answer = resolve }))
@@ -2809,6 +2850,47 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
     await waitFor(() => expect(categoriesForm().hidden).toBe(true))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' })))
     expect(updateRewardCategory).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a refused edit open with the refusal in its foot, and lets the edit’s own Cancel end it on that row', async () => {
+    vi.mocked(updateRewardCategory).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save category' }))
+    const form = categoriesForm()
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    // The refusal reads as the panel's own sentence, in the alert that takes the status's place.
+    await waitFor(() =>
+      expect(footOrder(foot)).toEqual(['Save category', 'Cancel the category edit', 'the server had a problem (HTTP 500)']),
+    )
+    expect(within(foot).getByRole('alert').textContent).toBe('the server had a problem (HTTP 500)')
+    expect(form.hidden).toBe(false)
+    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit category')
+    // The hold ends with the save: Cancel is a button again, and it ends the edit on the row's Edit.
+    const cancel = within(foot).getByRole('button', { name: 'Cancel the category edit' })
+    expect(cancel.hasAttribute('aria-disabled')).toBe(false)
+    fireEvent.click(cancel)
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' }))
+    expect(updateRewardCategory).toHaveBeenCalledTimes(1)
+  })
+
+  it('binds a refused edit’s Escape again: it ends the edit on that row', async () => {
+    vi.mocked(updateRewardCategory).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save category' }))
+    await within(categoriesForm()).findByRole('alert')
+    expect(categoriesForm().hidden).toBe(false)
+    // useEscapeCancel binds its keydown in a passive effect, which the refusal's own commit can leave
+    // pending when the alert first shows, so Escape is pressed again until the form has heard it.
+    await waitFor(() => {
+      fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+      expect(categoriesForm().hidden).toBe(true)
+    })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' }))
   })
 
   it('shows the form for an Edit as "Edit category" naming the row, with no Close, and closes it when the edit ends', async () => {
