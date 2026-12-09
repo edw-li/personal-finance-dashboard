@@ -1496,3 +1496,61 @@ it('holds an edit’s Cancel and Escape while its save is on the wire, so its re
   fireEvent.click(cancel())
   expect(form.hidden).toBe(true)
 })
+
+it('a refused edit stays in its form with the server’s sentence in the foot, and Cancel and Escape answer again (manage tabs spec §1.2)', async () => {
+  const update = deferred<AccountOut>()
+  vi.mocked(updateAccount).mockReturnValue(update.promise)
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
+  fireEvent.click(edit)
+  const form = accountForm()
+  const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+  fireEvent.change(nameBox(), { target: { value: 'Joint Checking' } })
+  const save = screen.getByRole('button', { name: 'Save account' })
+  save.focus()
+  fireEvent.click(save)
+  expect(cancel().getAttribute('aria-disabled')).toBe('true')
+
+  await act(async () => {
+    update.reject(new ApiError("account 'joint-checking' already exists", 409))
+  })
+  // Refused: the edit is still open on its row, the draft as typed, and the server's own sentence
+  // stands in the inset's foot — the form it answers, still on screen.
+  const refusal = await within(form).findByRole('alert')
+  expect(refusal.textContent).toBe("account 'joint-checking' already exists")
+  expect(form.querySelector('.form-inset-foot')?.contains(refusal)).toBe(true)
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  expect(nameBox().value).toBe('Joint Checking')
+  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row.
+  expect(cancel().getAttribute('aria-disabled')).toBeNull()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(edit)
+})
+
+it('a delete on the wire leaves the add form’s Close alone — the hold is the form’s own save, not the card’s requests (manage tabs spec §1.2)', async () => {
+  const removal = deferred<{ batchId: string | null }>()
+  vi.mocked(deleteAccount).mockReturnValue(removal.promise)
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
+  const form = accountForm()
+  const close = () => within(form).getByRole('button', { name: 'Close the new account form' }) as HTMLButtonElement
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Fidelity HSA' }))
+
+  // The delete is on the wire and the card is busy — the rows' controls wait for it…
+  expect(vi.mocked(deleteAccount)).toHaveBeenCalledWith(11)
+  expect(screen.getByRole('button', { name: 'Delete Joint Checking' }).getAttribute('aria-disabled')).toBe('true')
+  // …but it writes nothing to the inset, so Close is not held, and puts the form away.
+  expect(close().getAttribute('aria-disabled')).toBeNull()
+  fireEvent.click(close())
+  expect(form.hidden).toBe(true)
+
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING])
+  await act(async () => {
+    removal.resolve({ batchId: null })
+  })
+  await waitFor(() => expect(row(11)).toBeNull())
+})
