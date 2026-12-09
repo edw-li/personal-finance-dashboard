@@ -101,8 +101,10 @@ export const REFERENCE_CARDS: GuideCard[] = [
         title: 'Back out',
         where: 'Any page',
         steps: [
-          'Escape closes the palette, a hint bubble, a popover, a day drawer and the assistant.',
+          'Escape closes the palette, a hint bubble, a popover, a dialog and the assistant.',
           'It steps out one level at a time.',
+          'A click outside closes a dialog that shows details, but never a form.',
+          'Closing a form opened from a + New button keeps what you typed; the button then says draft kept.',
         ],
       },
       {

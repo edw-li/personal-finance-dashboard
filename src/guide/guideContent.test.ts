@@ -411,6 +411,36 @@ describe('guide content — the details open in dialogs (2026-12-09 spec §3.6, 
   })
 })
 
+// Backing out of a dialog (2026-12-09 spec §2.2, §3.3, D2, D6). Escape closes the top dialog (the
+// day drawer it used to close is one now), and goes back one when two are stacked. A click outside
+// closes a dialog of details but never a form. Closing a form opened from a "+ New …" slot keeps
+// what was typed, and the slot then reads "· draft kept". The surfaces this batch retired may not
+// come back in any line: the side panel is gone, and the dock holds the assistant alone, the one
+// drawer left.
+describe('guide content — backing out of a dialog (2026-12-09 spec §2.2, §3.3)', () => {
+  it('Escape closes a dialog, one level at a time', () => {
+    expect(taskText('keys-escape')).toContain('Escape closes the palette, a hint bubble, a popover, a dialog and the assistant.')
+    expect(taskText('keys-escape')).toContain('It steps out one level at a time.')
+  })
+
+  it('a click outside never closes a form, and closing a + New form keeps its draft (D6, §3.3)', () => {
+    expect(taskText('keys-escape')).toContain('A click outside closes a dialog that shows details, but never a form.')
+    expect(taskText('keys-escape')).toContain('Closing a form opened from a + New button keeps what you typed; the button then says draft kept.')
+  })
+
+  it('no line names a side panel, or a drawer other than the assistant’s (D2)', () => {
+    const lines = [
+      ...allTasks.flatMap(({ task }) => [...task.steps, ...(task.watch ?? [])].map((text) => ({ owner: task.id, text }))),
+      ...allCards.flatMap(({ card }) => [card.purpose, ...(card.watch ?? [])].map((text) => ({ owner: card.id, text }))),
+    ]
+    expect(lines.filter(({ text }) => /\bpanels?\b/i.test(text))).toEqual([])
+    // Only the assistant's own tasks may call it a drawer (setup-assistant: "to turn the drawer on");
+    // a line that merely mentions the assistant beside a drawer — Escape's list — does not count.
+    const assistantTask = /^(setup-)?assistant(-|$)/
+    expect(lines.filter(({ owner, text }) => /\bdrawers?\b/i.test(text) && !assistantTask.test(owner))).toEqual([])
+  })
+})
+
 // The input pages redesign (2026-12-08 spec §5): Taxes → Inputs is drawn as cards with the totals at
 // the bottom and no "derived" badge; the Balances step has a Jump to bar; the Spending step a Budget
 // column. No line may still describe a badge or a budget "underneath".
