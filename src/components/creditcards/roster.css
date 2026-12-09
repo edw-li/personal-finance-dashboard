@@ -2,11 +2,12 @@
    .field-input, .button, .error-banner, .empty-note) lives in panels.css and is not
    redefined here. */
 
-/* The add/edit form is an inset under the roster now (2026-12-08 manage tabs redesign spec §3.3),
-   drawn by panels.css's form grammar: its groups and 11rem grid, sentence-case labels over their
-   boxes, one box height, and dates, words and pickers in the UI font from the start. The form's
-   own grid, label, span and word-box rules gave way to it — a page rule outranking .form-field
-   would have won — and so did the slot's gap above it (.form-add-row + .form-inset). */
+/* The add/edit form opens in a dialog now (2026-12-09 dialog surfaces spec §4 #4), drawn by
+   panels.css's form grammar (2026-12-08 manage tabs redesign spec §3.3): its groups and 11rem grid,
+   sentence-case labels over their boxes, one box height, and dates, words and pickers in the UI font
+   from the start. The form's own grid, label, span and word-box rules gave way to it — a page rule
+   outranking .form-field would have won — and the dialog's body gives it its frame and spacing. The
+   page's word-box rule reaches it in the dialog through .roster-form, in CreditCardsPage.css. */
 /* .sub is per-feature CSS in this codebase (portfolio.css precedent), not global. */
 .roster-table td .sub {
   display: block;

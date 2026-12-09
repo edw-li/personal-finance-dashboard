@@ -796,8 +796,9 @@ export default function CardsPanel({
               </label>
             </div>
           </div>
-          {/* The order in every inset (spec §1.4): the submit, Cancel while editing, Close while
-              adding, then the status text — a failure's sentence, or "Unsaved changes" / "Saved ✓". */}
+          {/* The dialog's foot, in the order every manage form keeps (spec §1.4): the submit, Cancel
+              while editing, Close while adding, then the status text — a failure's sentence, or
+              "Unsaved changes" / "Saved ✓". */}
           <div className="form-inset-foot">
             <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy || undefined}>
               {editingId !== null ? 'Save card' : 'Add card'}
