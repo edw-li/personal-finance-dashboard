@@ -86,6 +86,7 @@ export const REFERENCE_CARDS: GuideCard[] = [
         steps: [
           'Ctrl+K, or ⌘K on a Mac — the same keys close it.',
           'Up and down move, Enter runs, Escape closes.',
+          'With a dialog open, close it first — the keys wait until it is gone.',
         ],
         keywords: ['ctrl k', 'command palette', 'search'],
       },

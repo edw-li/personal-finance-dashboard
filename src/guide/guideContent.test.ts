@@ -364,7 +364,7 @@ describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
 // dialog stays open after its save, for the next entry (D15).
 describe('guide content — Comp → Manage, the list first, its forms in dialogs (2026-12-08 spec §3.2; 2026-12-09 spec §6)', () => {
   it('opens the grant and exception forms from their slots, in a dialog', () => {
-    expect(taskText('comp-grant-add')).toContain('Press **+ New grant** under the table — the form opens in a dialog.')
+    expect(taskText('comp-grant-add')).toContain('Press **+ New grant** — the form opens in a dialog.')
     expect(taskText('comp-grant-seed')).toContain('the grant form opens in a dialog, filled in, linked to the review, and nothing is saved')
     expect(taskText('comp-vest-exception')).toContain('press **+ New exception** — the form opens in a dialog.')
     expect(taskText('review-broker-check')).toContain('press **+ New exception** under **Vest-date exceptions** — the form opens in a dialog.')
@@ -397,6 +397,8 @@ describe('guide content — the details open in dialogs (2026-12-09 spec §3.6, 
     expect(taskText('portfolio-holding-detail')).toContain('A large dialog opens with that holding’s price history, transactions and income.')
     expect(taskText('portfolio-holding-detail')).toContain('Press Escape or the dialog’s × to close it.')
     expect(taskText('portfolio-holding-detail')).not.toContain('**Clear selection**')
+    // The heading's ticker and Clear selection show only while the dialog is up, under its scrim.
+    expect(taskText('portfolio-holding-detail')).not.toContain('the heading keeps the section name')
   })
 
   it('a calendar day opens in a dialog that Escape closes', () => {

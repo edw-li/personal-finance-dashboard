@@ -156,7 +156,7 @@ export default function CompositionPanel({
   return (
     <ChartCard
       title="Tax composition by year"
-      hint={`Tax composition per year stacked by jurisdiction, with the year's effective rate on each cap. Select a year to inspect its breakdown beside this history.${hasEstimate ? ' The current year is still in progress, so its bar is an estimate, marked (est.).' : ''}`}
+      hint={`Tax composition per year stacked by jurisdiction, with the year's effective rate on each cap. Select a year to open its breakdown.${hasEstimate ? ' The current year is still in progress, so its bar is an estimate, marked (est.).' : ''}`}
       ariaLabel="Stacked bar chart of tax by jurisdiction per year, with the effective rate on each cap"
       option={trend}
       empty={flaggedYears.length > 0 ? 'No comparable years yet — every year with stored inputs is missing bracket tables for its filing status.' : 'No years with stored inputs to compare yet.'}

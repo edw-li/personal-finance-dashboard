@@ -40,7 +40,7 @@ export default function GuideCompanion() {
         <div><span className="eyebrow">Follow along</span><p>{card?.title ?? 'Guide'}</p></div>
         <button type="button" className="button" aria-label="Close guide instructions" onClick={session.close}>Close ×</button>
       </div>
-      {suspended ? <div className="guide-companion-body"><p>Your instructions are kept while details are open.</p><button type="button" className="button" onClick={() => { if (dockId !== null) inspector?.close(dockId) }}>Return to instructions</button></div> : (
+      {suspended ? <div className="guide-companion-body"><p>Your instructions are kept while the assistant is open.</p><button type="button" className="button" onClick={() => { if (dockId !== null) inspector?.close(dockId) }}>Return to instructions</button></div> : (
         <div className="guide-companion-body" ref={bodyRef}>
           {task ? <SetupProgressProvider key={task.id.startsWith('setup-') ? 'setup' : 'reference'} enabled={task.id.startsWith('setup-')}>
             <TaskDetail task={task} id="guide-companion-task" companion watch={card?.watch}

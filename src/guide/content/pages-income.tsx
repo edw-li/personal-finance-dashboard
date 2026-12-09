@@ -191,7 +191,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Add an RSU grant',
         where: 'Comp → Manage → RSU grants',
         steps: [
-          'Press **+ New grant** under the table — the form opens in a dialog.',
+          'Press **+ New grant** — the form opens in a dialog.',
           'Pick the **Kind** — **New hire**, **Focal** or **Special**. It says what the grant is, and sets nothing.',
           'Fill **Label**, **Shares**, **Price at grant**, **First vest** and **Vest rounding**.',
           'From a review statement, also pick its **Review** and copy the **Grant date** and **Target value**.',

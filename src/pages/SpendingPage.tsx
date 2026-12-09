@@ -692,7 +692,7 @@ export default function SpendingPage() {
                     · Selected month. Choose another bar to compare.
                   </p>
                 ) : (
-                  <p className="drill-hint">Select a month to pin its totals and breakdown beside the chart.</p>
+                  <p className="drill-hint">Select a month to open its totals and breakdown.</p>
                 )}
               </>
             }

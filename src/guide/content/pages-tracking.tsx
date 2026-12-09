@@ -327,7 +327,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Inspect one holding',
         where: 'Portfolio → Holdings',
         steps: [
-          'Click a row — the heading keeps the section name and adds the ticker.',
+          'Click a holding’s row in the table.',
           'A large dialog opens with that holding’s price history, transactions and income.',
           'Press Escape or the dialog’s × to close it.',
         ],
@@ -455,8 +455,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Focus one month',
         where: 'Spending → Overview',
         steps: [
-          'Click a bar in the monthly chart, or a chip in the ribbon.',
-          'The tiles, the donut, **What changed**, the flow and the budget meters all follow that month.',
+          'Click a bar in the monthly chart, or a chip in the ribbon — a dialog opens with that month’s totals and breakdown donut.',
+          'Close it: the tiles, **What changed**, the flow and the budget meters all follow that month.',
           'Press **All months** to release it.',
         ],
         to: '/spending',
