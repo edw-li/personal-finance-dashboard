@@ -178,19 +178,20 @@ describe('ChartCard persistent interactions', () => {
     expect(screen.getByRole('link', { name: 'Open August records' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Expand Net worth' }))
     expect(screen.getByTestId('echart')).toBe(canvas)
-    expect(document.querySelector('.detail-panel')).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'August' })).toBeNull()
     expect(canvas.getAttribute('data-group')).toBe('wealth')
     fireEvent.click(screen.getByRole('button', { name: 'Close expanded Net worth' }))
     expect(screen.getByTestId('echart')).toBe(canvas)
     expect(screen.getByText('Pinned: August')).toBeTruthy()
-    expect(document.querySelector('.detail-panel')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
   })
   // 2026-09-23 spec §C10: a drill docks the detail panel and the page narrows around the chart —
   // the card names ITSELF as the element to hold in place while that happens. Review round 1: only
   // for a selection that changes UNDER a chart already on screen. On arrival — a new page, Back,
   // a section coming into view — the page's own scroll restore must win, so nothing is held.
+  // 2026-12-09 dialog surfaces spec §3.1: a chart selection now opens as a centered dialog, which never
+  // narrows the page, so no drill holds anything; holding is the dock's alone (DetailPanelProvider.test).
   describe('holding the drilled chart (2026-09-23 spec §C10)', () => {
-    const card = () => document.querySelector('section.chart-card') as HTMLElement
     // jsdom lays nothing out; the card sits where each test says.
     const place = (top: number, bottom: number) =>
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -207,26 +208,28 @@ describe('ChartCard persistent interactions', () => {
       vi.restoreAllMocks()
     })
 
-    it('holds its own card when the reader drills into the chart', () => {
+    it('holds nothing when the reader drills into the chart: its selection opens as a dialog', () => {
       place(120, 560)
       render(<DetailPanelProvider><ChartCard {...base} option={history} selectionAdapter={() => selection} /></DetailPanelProvider>)
       fireEvent.click(screen.getByTestId('echart'))
-      expect(holdPosition).toHaveBeenCalledWith(card())
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      expect(holdPosition).not.toHaveBeenCalled()
     })
 
     it('opens a selection it arrived with without holding the page', () => {
       place(120, 560)
       render(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} /></DetailPanelProvider>)
-      expect(document.querySelector('.detail-panel')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
       expect(holdPosition).not.toHaveBeenCalled()
     })
 
-    it('holds the card when the reader changes its selection after it drew — a month-ribbon pick', () => {
+    it('holds nothing when the reader changes its selection after it drew — a month-ribbon pick opens a dialog', () => {
       place(120, 560)
       const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={history} selection={null} /></DetailPanelProvider>)
       fireEvent.pointerDown(document.body) // the ribbon chip, pressed
       rerender(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} /></DetailPanelProvider>)
-      expect(holdPosition).toHaveBeenCalledWith(card())
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      expect(holdPosition).not.toHaveBeenCalled()
     })
 
     it('holds nothing for a selection the page lands on its own after the chart drew — Back, a link', () => {
@@ -234,7 +237,7 @@ describe('ChartCard persistent interactions', () => {
       place(120, 560)
       const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={history} selection={null} /></DetailPanelProvider>)
       rerender(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} /></DetailPanelProvider>)
-      expect(document.querySelector('.detail-panel')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
       expect(holdPosition).not.toHaveBeenCalled()
     })
 
@@ -242,7 +245,7 @@ describe('ChartCard persistent interactions', () => {
       place(120, 560)
       const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={null} busy selection={null} /></DetailPanelProvider>)
       rerender(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} /></DetailPanelProvider>)
-      expect(document.querySelector('.detail-panel')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
       expect(holdPosition).not.toHaveBeenCalled()
     })
 
@@ -251,7 +254,7 @@ describe('ChartCard persistent interactions', () => {
       const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={history} selection={null} /></DetailPanelProvider>)
       fireEvent.pointerDown(document.body)
       rerender(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} /></DetailPanelProvider>)
-      expect(document.querySelector('.detail-panel')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
       expect(holdPosition).not.toHaveBeenCalled()
     })
 
@@ -261,10 +264,9 @@ describe('ChartCard persistent interactions', () => {
       place(120, 560)
       render(<DetailPanelProvider><ChartCard {...base} option={history} selectionAdapter={() => selection} /></DetailPanelProvider>)
       fireEvent.click(screen.getByTestId('echart'))
-      expect(holdPosition).toHaveBeenCalledTimes(1) // the drill itself
-      vi.mocked(holdPosition).mockClear()
+      expect(holdPosition).not.toHaveBeenCalled() // the drill opens a dialog: nothing to hold
       fireEvent.click(screen.getByRole('button', { name: 'Expand Net worth' }))
-      expect(document.querySelector('.detail-panel')).toBeNull() // the dock let go…
+      expect(screen.queryByRole('dialog', { name: 'August' })).toBeNull() // the dialog let go…
       expect(holdPosition).not.toHaveBeenCalled() // …and nothing was held for it
     })
 
@@ -280,7 +282,7 @@ describe('ChartCard persistent interactions', () => {
       const { rerender } = render(view(false))
       fireEvent.pointerDown(document.body) // the section's tab, pressed
       rerender(view(true))
-      expect(document.querySelector('.detail-panel')).toBeTruthy()
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
       expect(holdPosition).not.toHaveBeenCalled()
     })
   })
@@ -303,7 +305,7 @@ describe('ChartCard persistent interactions', () => {
     render(<DetailPanelProvider><ChartCard {...base} option={history} selectionAdapter={() => selection} /></DetailPanelProvider>)
     fireEvent.click(screen.getByTestId('echart'))
     expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
-    expect(document.querySelector('.detail-panel-heading p')?.textContent).toBe('Net worth')
+    expect(document.querySelector('.dialog-subtitle')?.textContent).toBe('Net worth')
     // role="status" on the text span only (audit D3): a re-pin never re-announces the buttons.
     const strip = document.querySelector('.chart-selection-summary') as HTMLElement
     expect(strip.getAttribute('role')).toBeNull()
