@@ -79,7 +79,9 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // The rename box takes the caret, the stored name selected, as its form mounts — in the dialog's body,
-  // which a dialog that mounts on open fills only once it is up (dialog surfaces spec #9, §3.2).
+  // which a dialog that mounts on open fills only once it is up (dialog surfaces spec #9, §3.2). It stays
+  // a useCallback: React calls a ref callback again whenever its identity changes, and this build has no
+  // React Compiler to keep an inline one stable — every keystroke's render would select the name again.
   const revealRename = useCallback((form: HTMLFormElement | null) => {
     if (form !== null) revealEditor(form, 'input')
   }, [])

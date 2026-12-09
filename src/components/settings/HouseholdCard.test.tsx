@@ -494,3 +494,17 @@ it("opens one Rename dialog under StrictMode's double mount, the name selected i
   noDialog()
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename Me' }))
 })
+
+it('selects the name once, as the Rename dialog opens: typing leaves the caret where it put it (dialog surfaces spec #9)', async () => {
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
+  const box = within(dialogOf('Rename Me')).getByLabelText('New name for Me') as HTMLInputElement
+  expect(box.selectionEnd).toBe(2)
+  // The keystroke's render keeps the form's ref callback, so nothing selects the name again: the caret
+  // stays after the last character typed.
+  fireEvent.change(box, { target: { value: 'Jordan' } })
+  expect(box.value).toBe('Jordan')
+  expect(document.activeElement).toBe(box)
+  expect(box.selectionStart).toBe(box.value.length)
+  expect(box.selectionEnd).toBe(box.value.length)
+})
