@@ -37,9 +37,9 @@ export function formatEvidenceValue(value: string | number | null, unit?: string
 /** A chart selection's value exactly as the chart's tooltip prints it (2026-12-09 dialog surfaces
  *  spec §3.5). The unit describes the series' DATA and `precision` is the tooltip's fixed decimals:
  *  a 'ratio' (a fraction) prints as the tooltip's percent does, formatPct ×100; a 'percent' (0–100
- *  data) as formatPct(v / 100); 'USD' as formatCurrency at two decimals, or whole dollars at 0.
- *  Without a precision it is the receipt's own notation, which for USD and count is already the
- *  tooltip's money and shares string. */
+ *  data) as formatPct(v / 100); 'USD' as formatCurrency at two decimals, or whole dollars at 0; a
+ *  'count' grouped, at exactly its decimals. Without a precision it is the receipt's own notation,
+ *  which for USD and count is already the tooltip's money and shares string. */
 export function formatSelectionValue({ value, unit, precision }: Pick<SelectionValue, 'value' | 'unit' | 'precision'>): string {
   if (value === null || !unit || precision === undefined) return formatEvidenceValue(value, unit)
   const number = Number(value)
@@ -49,6 +49,8 @@ export function formatSelectionValue({ value, unit, precision }: Pick<SelectionV
   if (unit === 'USD') {
     return precision === 2 ? formatCurrency(number) : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: precision, maximumFractionDigits: precision }).format(number)
   }
+  // A count's precision is fixed decimals too (review P2 minor 8), never a ceiling that drops a zero.
+  if (unit === 'count') return new Intl.NumberFormat('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }).format(number)
   return formatEvidenceValue(value, unit, precision)
 }
 

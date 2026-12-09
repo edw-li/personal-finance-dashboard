@@ -85,6 +85,15 @@ describe('formatSelectionValue', () => {
     expect(formatSelectionValue({ value: 1234.5, unit: 'USD', precision: 0 })).toBe('$1,235')
   })
 
+  // Review P2 minor 8: a count's precision is the tooltip's fixed decimals, as money's and a ratio's are —
+  // never a ceiling that drops a trailing zero.
+  it('prints a count at exactly its precision', () => {
+    expect(formatSelectionValue({ value: 25, unit: 'count', precision: 2 })).toBe('25.00')
+    expect(formatSelectionValue({ value: 1234.5, unit: 'count', precision: 1 })).toBe('1,234.5')
+    expect(formatSelectionValue({ value: 12.345, unit: 'count', precision: 0 })).toBe('12')
+    expect(formatSelectionValue({ value: '260.0000', unit: 'count', precision: 4 })).toBe('260.0000')
+  })
+
   it('keeps the receipt notation without a precision, and says what it cannot format', () => {
     expect(formatSelectionValue({ value: 0.123456789, unit: 'ratio' })).toBe(formatEvidenceValue(0.123456789, 'ratio'))
     expect(formatSelectionValue({ value: null, unit: 'ratio', precision: 1 })).toBe('Unavailable')
