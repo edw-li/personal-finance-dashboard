@@ -25,6 +25,7 @@ import {
   MATCHED_MONTHS,
   REFUNDS_DESCRIPTION,
   matchedCategoryDescription,
+  matchedOtherDescription,
   monthWords,
   spendingLeftOut,
   takeHomeLeftOut,
@@ -191,7 +192,10 @@ const MONTH_WORDS: PeriodWords = {
   drawdown:
     "Covers the overspend: what went to the month's categories beyond its net pay. Each category draws on it in proportion to its size.",
   category: (name) => `What went to ${name} in the month, as entered on Monthly update → Spending.`,
-  other: 'Every category the stacked chart folds into Other, added together for the month.',
+  // buildMonthSlices keeps positive cells only, so a net refund is not in the month's Other.
+  other:
+    'Every category the stacked chart folds into Other, added together for the month — except one whose refunds ' +
+    'outweighed its spending, which is left out.',
   saved: "What is left of the month's net pay after every category drawn here.",
   // The month's slices are buildMonthSlices': every kind, positive amounts only.
   savedNotes: [
@@ -202,7 +206,8 @@ const YEAR_WORDS: PeriodWords = {
   netPay: `The take-home entered on Monthly update → Spending for ${MATCHED_MONTHS}, fanned out across their categories.`,
   drawdown: MATCHED_DRAWDOWN_DESCRIPTION,
   category: matchedCategoryDescription,
-  other: `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED_MONTHS}.`,
+  // yearWindowPeriod sends a net-negative total to Refunds & credits, not to Other.
+  other: matchedOtherDescription('Every living or tax category the stacked chart folds into Other'),
   // The page hint's own words (SpendingPage), the glossary's cash saved between them.
   saved: `Cash saved over ${MATCHED_MONTHS} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
 }

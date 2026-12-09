@@ -70,3 +70,13 @@ export const MATCHED_DRAWDOWN_DESCRIPTION =
 export function matchedCategoryDescription(name: string): string {
   return `What went to ${name} over ${MATCHED_MONTHS}, as entered on Monthly update → Spending.`
 }
+
+/** The window's Other, after the chart's own `head` naming the categories it gathers. It adds only
+ *  those with spending: a category whose window total is a net refund flows in as Refunds & credits
+ *  instead — which is why it is not the stacked chart's Other, which nets a refund in. */
+export function matchedOtherDescription(head: string): string {
+  return (
+    `${head}, added together over ${MATCHED_MONTHS} — ` +
+    'except one whose refunds outweighed its spending, which flows in as Refunds & credits.'
+  )
+}

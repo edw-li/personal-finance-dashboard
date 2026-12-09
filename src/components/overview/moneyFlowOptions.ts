@@ -22,6 +22,7 @@ import {
   MATCHED_MONTHS,
   REFUNDS_DESCRIPTION,
   matchedCategoryDescription,
+  matchedOtherDescription,
   monthOrdinal as ordinal,
   monthRuns,
   monthWords,
@@ -105,7 +106,8 @@ const WORDS = {
   drawdown: MATCHED_DRAWDOWN_DESCRIPTION,
   // category_totals: the window's living and tax categories.
   category: matchedCategoryDescription,
-  other: `Every living or tax category without a node of its own, added together over ${MATCHED_MONTHS}.`,
+  // fanSlices adds only positive totals outside the fold; a net refund is in Refunds & credits.
+  other: matchedOtherDescription('Every living or tax category without a node of its own'),
   // window.cash_savings — the YTD card's figure; the hint's words, the glossary's cash saved.
   saved: `Cash saved over ${MATCHED_MONTHS} — take-home minus living spend and tax paid — so Saved matches the Year-to-date card's cash saved.`,
   unmatched: 'Take-home entered for months with no spending entered — it joins the spending fan once their spending is entered.',

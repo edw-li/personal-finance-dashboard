@@ -14,6 +14,7 @@ import {
   spendingSankeyOption,
 } from './spendingSankeyOptions'
 import type { SpendingFlowPeriod } from './spendingSankeyOptions'
+import { spendingBarsOption } from './spendingChartOptions'
 
 // Wire shape of GET /spending/matrix — Decimal strings, parallel arrays. The category
 // name carries markup on purpose: user text must survive to the escapeHtml boundary.
@@ -540,6 +541,13 @@ const wordsOf = (option: EChartsOption) =>
   rawOf(option).data.map(({ name, kind, description, notes }) => ({ name, kind, description, notes }))
 
 const MATCHED = 'the months with both take-home and spending entered'
+// Other adds only the categories with spending: a month leaves out one whose refunds outweighed its
+// spending, and a year sends it to Refunds & credits (review item 1).
+const MONTH_OTHER =
+  'Every category the stacked chart folds into Other, added together for the month — except one whose refunds outweighed its spending, which is left out.'
+const YEAR_OTHER =
+  `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED} — ` +
+  'except one whose refunds outweighed its spending, which flows in as Refunds & credits.'
 const MONTH_SAVED_NOTE =
   "Transfers count as spending here, and a category whose refunds outweighed its spending is left out, so this can differ from the month's cash saved."
 
@@ -575,7 +583,7 @@ describe('spendingSankeyOption — the explain copy', () => {
     expect(wordsOf(spendingSankeyOption(monthWithTransfer())!).find((node) => node.name === 'Other')).toEqual({
       name: 'Other',
       kind: 'other_spend',
-      description: 'Every category the stacked chart folds into Other, added together for the month.',
+      description: MONTH_OTHER,
     })
     expect(wordsOf(spendingSankeyOption(monthDeficit())!).find((node) => node.name === 'Drawdown')).toEqual({
       name: 'Drawdown',
@@ -608,7 +616,7 @@ describe('spendingSankeyOption — the explain copy', () => {
       {
         name: 'Other',
         kind: 'other_spend',
-        description: `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED}.`,
+        description: YEAR_OTHER,
       },
       {
         name: 'Saved',
@@ -644,6 +652,38 @@ describe('spendingSankeyOption — the explain copy', () => {
     expect(year.find((node) => node.kind === 'drawdown')!.value).toBe(4000 + 1180 + 150 - 4000 - 25)
   })
 
+  // The adding-up sentences, held against what the builder adds. Other adds only the categories with
+  // spending — so it is not the stacked chart's Other, which nets a refund in — and the year's Net pay
+  // is its matched months' take-home alone.
+  it('says of Other, Refunds & credits and Net pay exactly what the builder adds up', () => {
+    const window = windowMatrix()
+    // January's folded cells: Fun 150, Returns −25 (a net refund) and Brokerage 1,000 (a transfer).
+    const january = rawOf(spendingSankeyOption(monthWithTransfer())!).data
+    const other = january.find((node) => node.kind === 'other_spend')!.value
+    const folded = window.series.filter((series) => !TOP.ids.includes(series.category_id)).map((series) => Number(series.values[0] ?? 0))
+    expect(other).toBe(folded.filter((cell) => cell > 0).reduce((acc, cell) => acc + cell, 0))
+    // The stacked chart's own Other for the month nets the refund in: the month's Other is it plus
+    // the refund that was left out.
+    const bars = spendingBarsOption({
+      matrix: window,
+      fold: TOP,
+      nameById: new Map(window.categories.map((category) => [category.id, category.name])),
+      monthLabels: window.months,
+      range: { preset: 'all' },
+      selected: {},
+    })
+    const stacked = (bars as unknown as { series: { id?: string; data: (number | null)[] }[] }).series.find((series) => series.id === 'other')!
+    expect(other).toBe(stacked.data[0]! + 25)
+    // The year (Jan–Feb): Fun's 150 is Other, Returns' net refund flows in as Refunds & credits, and
+    // the transfer is in neither; Net pay is the two matched months' take-home — April's, with no
+    // spending beside it, is left out.
+    const year = rawOf(spendingSankeyOption(yearWindow())!).data
+    const valueOf = (kind: string) => year.find((node) => node.kind === kind)!.value
+    expect(valueOf('other_spend')).toBe(150)
+    expect(valueOf('refunds')).toBe(25)
+    expect(valueOf('net_pay')).toBe(6000 + 6000)
+  })
+
   it('tells the folded remainder from a real category named Other, and names a renamed category by its own name', () => {
     const option = spendingSankeyOption({
       label: 'Jul 2026',
@@ -660,7 +700,7 @@ describe('spendingSankeyOption — the explain copy', () => {
       {
         name: 'Other (spending)',
         kind: 'other_spend',
-        description: 'Every category the stacked chart folds into Other, added together for the month.',
+        description: MONTH_OTHER,
       },
     ])
   })

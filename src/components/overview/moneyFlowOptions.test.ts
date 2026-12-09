@@ -917,6 +917,7 @@ describe('moneyFlowOption — the explain copy', () => {
   interface CopyLink {
     source: string
     target: string
+    value: number
     description?: string
   }
   /** The raw series — the copy included — as the explain dialog's adapter reads it. */
@@ -938,7 +939,10 @@ describe('moneyFlowOption — the explain copy', () => {
   const DRAWDOWN = `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`
   const UNMATCHED = 'Take-home entered for months with no spending entered — it joins the spending fan once their spending is entered.'
   const category = (name: string) => `What went to ${name} over ${MATCHED}, as entered on Monthly update → Spending.`
-  const OTHER = `Every living or tax category without a node of its own, added together over ${MATCHED}.`
+  // Other adds only the categories with spending; a net refund flows in as Refunds & credits.
+  const OTHER =
+    `Every living or tax category without a node of its own, added together over ${MATCHED} — ` +
+    'except one whose refunds outweighed its spending, which flows in as Refunds & credits.'
 
   // Every branch the builder draws, on the shapes the tests above already pin.
   const split = () =>
@@ -1216,6 +1220,28 @@ describe('moneyFlowOption — the explain copy', () => {
       { name: 'Food', kind: 'category', description: category('Food') },
       { name: 'Other', kind: 'other_spend', description: OTHER },
     ])
+  })
+
+  // The adding-up sentences, held against what the builder adds. Other adds only the categories with
+  // spending: a net refund outside the fold flows in as Refunds & credits instead. Take-home cash is
+  // every entered month's take-home, with spending beside it or not — the estimate is drawn apart.
+  it('says of Other, Refunds & credits and Take-home cash exactly what the builder adds up', () => {
+    const totals: MoneyFlowCategoryTotal[] = [...TOTALS, { category_id: 10, name: 'Returns', kind: 'living', amount: '-300.00' }]
+    const flow = flowOut({ category_totals: totals, refunds: '300.00', saved: '76300.00' })
+    const { data } = rawOf(optionOf(flow))
+    const valueOf = (kind: string) => data.find((node) => node.kind === kind)!.value
+    const outside = totals.filter((total) => !FOLD.ids.includes(total.category_id)).map((total) => Number(total.amount))
+    expect(valueOf('other_spend')).toBe(outside.filter((amount) => amount > 0).reduce((acc, amount) => acc + amount, 0))
+    expect(valueOf('other_spend')).toBe(4400)
+    expect(valueOf('refunds')).toBe(-totals.filter((total) => Number(total.amount) < 0).reduce((acc, total) => acc + Number(total.amount), 0))
+
+    const paired = rawOf(optionOf(unmatched(), null))
+    const takeHome = paired.data.find((node) => node.kind === 'take_home_cash')!.value
+    expect(takeHome).toBe(5000 + 10100) // the matched month's take-home, and the two months' without spending
+    expect(paired.links.filter((link) => link.source === 'Take-home cash').reduce((acc, link) => acc + link.value, 0)).toBe(takeHome)
+    const estimated = rawOf(optionOf(partial(), null)).data
+    expect(estimated.find((node) => node.kind === 'take_home_cash')!.value).toBe(52000)
+    expect(estimated.find((node) => node.kind === 'take_home_pending')!.value).toBe(26000)
   })
 
   // One copy: the tooltip prints the node's own words, so the dialog and the tooltip cannot drift.
