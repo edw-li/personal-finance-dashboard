@@ -27,6 +27,10 @@ const settingsPage = readFileSync(path.resolve(__dirname, '../../pages/SettingsP
 // Lane R0's stylesheet owns the reorderable tables' border model and the sticky Actions cell's
 // row states; the two Settings tables lean on both, so they are pinned here as a dependency guard.
 const reorderCss = readFileSync(path.resolve(__dirname, '../reorder/reorder.css'), 'utf8')
+// The dialog frame (dialog.css) and the form grammar (panels.css) are other lanes' sheets, read only to
+// pin the figures the rename box's width cap is worked out from (2026-12-09 dialog surfaces spec #9).
+const dialogCss = readFileSync(path.resolve(__dirname, '../dialog/dialog.css'), 'utf8')
+const panelsCss = readFileSync(path.resolve(__dirname, '../panels.css'), 'utf8')
 
 describe('settings.css', () => {
   it('shares one fact-label column and gives portfolio owners content width', () => {
@@ -131,11 +135,11 @@ describe('settings.css', () => {
     expect(declarationsFor(settings, '.household-date .field-input')).toContain('font-family: inherit;')
   })
 
-  // The member field keeps the grammar's 11rem column where the card has room for it — not stretched
-  // across a card that spans the row (≤1000px) — and shrinks to the card where it has not.
-  it('lets the slot row and the inset bring their own space under the members, the member field the grammar’s column, never wider than the card', () => {
+  // The member field takes the grammar's 11rem tracks in its small dialog (2026-12-09 dialog surfaces
+  // spec #8) — two across it, the box the first — and never a track wider than the form itself.
+  it('lets the slot row bring its own space under the members, no page rule on the inset, the member field the grammar’s column, never wider than its form', () => {
     expect(declarationsFor(settings, '.household-people')).toContain('margin: 0;')
-    // The inset's gap under its slot's list is the grammar's (.form-add-row + .form-inset).
+    // No page rule spaces or frames the inset: it lives in the dialog layer, out of the page's reach.
     expect(() => declarationsFor(settings, '.settings-page .form-inset')).toThrow()
     expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
       'grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));',
@@ -149,6 +153,28 @@ describe('settings.css', () => {
   it('keeps the rename box’s name left-aligned in its dialog through a rule of its own, the page rule unchanged', () => {
     expect(declarationsFor(settings, '.household-rename .field-input')).toContain('text-align: left;')
     expect(declarationsFor(settingsPage, '.settings-page .field-input')).toContain('text-align: left;')
+  })
+
+  // The two small Household dialogs read alike: the rename box is capped at the member box's width,
+  // the first of the grammar's two tracks across the 30rem dialog. The cap is worked out from the
+  // figures pinned here, so a change to any of them fails this test rather than the eye.
+  it('caps the rename box at the member box’s track: (30rem - 2px of border - 2 × 1.25rem - 0.9rem) / 2', () => {
+    // The small dialog's width (border-box: index.css), its 1px frame and its body's side padding…
+    expect(declarationsFor(dialogCss, '.dialog-s')).toContain('--dialog-w: 30rem;')
+    const frame = declarationsFor(dialogCss, '.dialog')
+    expect(frame).toContain('--dialog-pad-x: 1.25rem;')
+    expect(frame).toContain('border: 1px solid var(--border);')
+    expect(declarationsFor(dialogCss, '.dialog-body')).toContain('padding: 1rem var(--dialog-pad-x) 1.1rem;')
+    // …an inset that drops its own frame there, and the grammar's tracks and their 0.9rem gap.
+    const inset = declarationsFor(dialogCss, '.dialog-body .form-inset')
+    expect(inset).toContain('padding: 0;')
+    expect(inset).toContain('border: 0;')
+    expect(declarationsFor(panelsCss, '.form-fields')).toContain('gap: 0.6rem 0.9rem;')
+    expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
+      'grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));',
+    )
+    // (30 - 2 × 1.25 - 0.9) / 2 = 13.3rem, less half the 2px of border.
+    expect(declarationsFor(settings, '.household-rename .field-input')).toContain('max-width: calc(13.3rem - 1px);')
   })
 
   // Spending categories (2026-12-08 manage tabs spec §3.4): the form is a grammar inset now, so the
