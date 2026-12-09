@@ -105,6 +105,10 @@
 .budget-row-unbudgeted { grid-template-columns: minmax(110px, 160px) auto; justify-content: start; }
 .button.budget-editor-toggle { font-size: 0.72rem; padding: 0.2rem 0.55rem; }
 .budget-editor { margin: 0.1rem 0 0.4rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; }
+/* The editor opens in a dialog (2026-12-09 dialog surfaces spec #13), and the dialog is its frame: no box of
+   its own inside it, as dialog.css drops a form inset's. Two classes, so it outranks the rule above in any
+   load order. */
+.dialog-body .budget-editor { margin: 0; padding: 0; border: 0; border-radius: 0; }
 .budget-unbudgeted { margin-top: 0.75rem; }
 .budget-unbudgeted .eyebrow { margin-bottom: 0.5rem; }
 

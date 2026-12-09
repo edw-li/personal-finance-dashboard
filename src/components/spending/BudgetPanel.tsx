@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
@@ -6,8 +6,10 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useConfirm } from '../feedback/confirm'
-import { flashElement, revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { flashElement, revealEditor } from '../feedback/reveal'
 import { useLatest } from '../reorder/useLatest'
+import Dialog from '../dialog/Dialog'
+import { useAfterDialog } from '../portfolio/useAfterDialog'
 import { ApiError } from '../../api/client'
 import { undoBatch } from '../../api/lifecycle'
 import {
@@ -73,8 +75,9 @@ function elsewhereSentence(viewed: string, elsewhere: BudgetsElsewhere, target: 
 /**
  * The Budget card (spec §4.2): one 4px meter per BUDGETED category for the page's focused
  * month, unbudgeted actives collapsed below, and the app's first budget-management
- * surface — an inline effective-dated editor whose PUT response is the history it renders.
- * Plain HTML/CSS in the StatTile family, no ECharts.
+ * surface — an effective-dated editor whose PUT response is the history it renders (in a
+ * dialog since 2026-12-09, dialog surfaces spec #13). Plain HTML/CSS in the StatTile family,
+ * no ECharts.
  *
  * 2026-09-07 (budget-seed spec §3): the empty state's one action — "Start from my averages"
  * writes every seedable living category's typical spend as a dated row from the focused
@@ -116,10 +119,15 @@ export default function BudgetPanel({
 }) {
   const toast = useToast()
   const [editors, setEditors] = useState<Record<number, EditorState>>({})
-  // The one open inline editor (2026-09-13 polish spec §11/§16): a row's Set/Edit button opens
-  // its editor and closes any other. What was typed in a closed editor stays in `editors`
-  // (keyed by category), so switching rows never loses work.
+  // The one open editor (2026-09-13 polish spec §11/§16): a row's Set/Edit button opens its editor
+  // and closes any other. What was typed in a closed editor stays in `editors` (keyed by category),
+  // so switching rows never loses work. It opens in a dialog (2026-12-09 dialog surfaces spec #13).
   const [openEditor, setOpenEditor] = useState<number | null>(null)
+  // The category the dialog shows: set as it opens and kept once it closes, so the dialog's exit
+  // fades the editor the reader closed rather than an empty frame. One dialog for the panel, not one
+  // per row: a first budget moves its row from the unbudgeted list into the meters, and a dialog
+  // that lived in the row would close under the reader saving in it.
+  const [dialogFor, setDialogFor] = useState<number | null>(null)
   // Histories arrive ONLY as PUT responses (spec §3 — no history GET exists), so the
   // expandable list appears per category once this session has saved it.
   const [histories, setHistories] = useState<Record<number, CategoryBudgetEntry[]>>({})
@@ -127,19 +135,25 @@ export default function BudgetPanel({
   const [baselines, setBaselines] = useState<Record<number, EditorState>>({})
   const saveState = useSaveState({ dirty: openEditor !== null && JSON.stringify(editors[openEditor]) !== JSON.stringify(baselines[openEditor]) })
   const panelRef = useRef<HTMLElement>(null)
+  // The editor's root, in the dialog: what the editor's own lookups resolve against (spec §10.3 I9) —
+  // the rows' lookups (`entryFor`) stay in the panel.
+  const editorRef = useRef<HTMLDivElement>(null)
+  const afterDialog = useAfterDialog()
   const historiesRef = useLatest(histories)
   const reloadRef = useLatest(onBudgetsChanged)
   const ask = useConfirm()
   const deleteWithUndo = useDeleteWithUndo()
   const entryFor = (id: number) => panelRef.current?.querySelector<HTMLElement>(`[data-budget-category="${id}"]`) ?? null
+  // The dialog's onClose — Escape and × — and the toggle's own close without a dialog layer. The caret
+  // goes back to the row's toggle, looked up in the row wherever the row now stands, once the dialog
+  // has let go of the page.
   const closeEditor = () => {
     const id = openEditor
     setOpenEditor(null)
     setEditorError(null)
     saveState.clearError()
-    if (id !== null) entryFor(id)?.querySelector<HTMLElement>('.budget-editor-toggle')?.focus()
+    if (id !== null) afterDialog(() => entryFor(id)?.querySelector<HTMLElement>('.budget-editor-toggle')?.focus())
   }
-  useEscapeCancel(panelRef, closeEditor, openEditor !== null)
   const [busy, setBusy] = useState(false)
   const [suggestions, setSuggestions] = useState<BudgetSuggestionsOut | null>(null)
   const [suggestionsFailed, setSuggestionsFailed] = useState(false)
@@ -320,18 +334,18 @@ export default function BudgetPanel({
     const trimmed = editor.amount.trim()
     if (trimmed !== '' && !isAmount(trimmed)) {
       setEditorError({ field: 'amount', text: 'Enter a number, e.g. 80' })
-      revealEditor(entryFor(category.id)?.querySelector('.budget-editor') ?? null)
+      revealEditor(editorRef.current)
       return
     }
     const amount = trimmed === '' ? null : canonicalAmount(trimmed)
     if (amount !== null && Number(amount) < 0) {
       setEditorError({ field: 'amount', text: "Budgets can't be negative" })
-      revealEditor(entryFor(category.id)?.querySelector('.budget-editor') ?? null)
+      revealEditor(editorRef.current)
       return
     }
     if (!/^\d{4}-\d{2}$/.test(editor.effectiveFrom)) {
       setEditorError({ field: 'month', text: 'Pick an effective-from month' })
-      revealEditor(entryFor(category.id)?.querySelector('.budget-editor') ?? null, '[type="month"]')
+      revealEditor(editorRef.current, '[type="month"]')
       return
     }
     setEditorError(null)
@@ -344,10 +358,10 @@ export default function BudgetPanel({
       keepMonth()
       await reloadRef.current()
       requestAnimationFrame(() => {
-        const entry = entryFor(category.id)
-        flashElement(entry?.querySelector('.budget-row') ?? null)
-        // A first budget moves its row from the unbudgeted list into the meter list.
-        if (document.activeElement === document.body) entry?.querySelector<HTMLInputElement>('.budget-editor input')?.focus()
+        flashElement(entryFor(category.id)?.querySelector('.budget-row') ?? null)
+        // A first budget moves its row from the unbudgeted list into the meter list. The editor stays in
+        // its dialog through the move; a caret that fell to <body> all the same goes back to its box.
+        if (document.activeElement === document.body) editorRef.current?.querySelector<HTMLInputElement>('input')?.focus()
       })
     })
   }
@@ -365,11 +379,12 @@ export default function BudgetPanel({
         keepMonth()
         await reloadRef.current()
       },
-      focusAfter: () => entryFor(category.id)?.querySelector<HTMLElement>('.budget-editor input') ?? headingRef.current,
+      focusAfter: () => editorRef.current?.querySelector<HTMLElement>('input') ?? headingRef.current,
       onRestored: async () => {
         setHistories((cur) => ({ ...cur, [category.id]: [...(cur[category.id] ?? []).filter((row) => row.effective_month !== effectiveMonthIso), entry]
           .sort((a, b) => a.effective_month.localeCompare(b.effective_month)) }))
         setOpenEditor(category.id)
+        setDialogFor(category.id)
         await reloadRef.current()
       },
       restoredRow: () => document.getElementById(rowId),
@@ -389,7 +404,7 @@ export default function BudgetPanel({
     const history = histories[category.id]
     const suggestion = suggestionById.get(category.id)
     return (
-      <div className="budget-editor">
+      <div className="budget-editor" ref={editorRef}>
         <form className="budget-editor-form" onSubmit={(event) => { event.preventDefault(); save(category, editor) }}>
           <label>
             Monthly budget
@@ -468,19 +483,23 @@ export default function BudgetPanel({
       className="button budget-editor-toggle"
       aria-label={`${verb} ${category.name} budget`}
       aria-expanded={openEditor === category.id}
+      aria-haspopup="dialog"
       onClick={() => {
+        // Reachable only without a dialog layer: under the dialog the page is inert.
         if (openEditor === category.id) { closeEditor(); return }
         const initial = { amount: rows.find((row) => row.category.id === category.id)?.budget ?? '', effectiveFrom: defaultEffectiveFrom }
+        // Committed before the reveal: the dialog is up, its editor in the body, when the box takes the caret.
         flushSync(() => {
           if (!editors[category.id]) {
             setEditors((cur) => ({ ...cur, [category.id]: initial }))
             setBaselines((cur) => ({ ...cur, [category.id]: initial }))
           }
           setOpenEditor(category.id)
+          setDialogFor(category.id)
           setEditorError(null)
           saveState.clearError()
         })
-        revealEditor(entryFor(category.id)?.querySelector('.budget-editor') ?? null)
+        revealEditor(editorRef.current)
       }}
     >
       {verb} budget
@@ -488,6 +507,9 @@ export default function BudgetPanel({
   )
 
   const newCount = counts === null ? 0 : counts.writes - counts.rewrites
+
+  // The row the dialog was opened for, kept once it closes: its category names the dialog.
+  const dialogRow = rows.find((row) => row.category.id === dialogFor)
 
   const viewMonth = (target: string) => {
     onViewMonth?.(target)
@@ -546,7 +568,7 @@ export default function BudgetPanel({
             )}
           </div>
           <div className="budget-rows">
-            {budgeted.map(({ category, budget, since, progress }) => (
+            {budgeted.map(({ category, since, progress }) => (
               <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
                 <div className="budget-row">
                   <span className="budget-label">
@@ -578,7 +600,6 @@ export default function BudgetPanel({
                   </span>
                   {editorToggle(category, 'Edit')}
                 </div>
-                {openEditor === category.id && editorBlock(category, budget)}
               </div>
             ))}
           </div>
@@ -636,13 +657,12 @@ export default function BudgetPanel({
             : `No budget in force for ${formatMonth(month)} (${unbudgeted.length})`
         const rows = (
           <div className="budget-rows">
-            {unbudgeted.map(({ category, budget }) => (
+            {unbudgeted.map(({ category }) => (
               <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
                 <div className="budget-row budget-row-unbudgeted">
                   <span className="budget-name">{category.name}</span>
                   {editorToggle(category, 'Set')}
                 </div>
-                {openEditor === category.id && editorBlock(category, budget)}
               </div>
             ))}
           </div>
@@ -658,6 +678,24 @@ export default function BudgetPanel({
           </section>
         )
       })()}
+      {/* The editor's dialog (2026-12-09 dialog surfaces spec #13): a row's Set/Edit budget opens it;
+          Escape and × put it away, the backdrop never does (D6); a save keeps it open to list the
+          history it wrote. It holds while the editor's own save runs — never the seed's. */}
+      <Dialog
+        id="spending:budget-editor"
+        open={openEditor !== null}
+        title={`Budget — ${dialogRow?.category.name ?? ''}`}
+        size="m"
+        closeOnBackdrop={false}
+        busy={saveState.status === 'saving'}
+        onClose={closeEditor}
+      >
+        {/* That row's editor, built in the rows' map as each row built its own, and keyed by its category:
+            each category's editor keeps elements of its own, as it had under its row. */}
+        {rows.filter((row) => row.category.id === dialogFor).map(({ category, budget }) => (
+          <Fragment key={category.id}>{editorBlock(category, budget)}</Fragment>
+        ))}
+      </Dialog>
     </section>
   )
 }

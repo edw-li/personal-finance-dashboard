@@ -24,3 +24,13 @@ describe('budget meters (budgets.css)', () => {
     expect(CSS).toMatch(/\.budget-meter \{[^}]*background: var\(--fill\);/)
   })
 })
+
+describe('the budget editor in its dialog (budgets.css; 2026-12-09 dialog surfaces spec #13)', () => {
+  // Its own box drew the editor's edge under its row. In the dialog the dialog is the frame, and a box
+  // inside it would be a second one (dialog.css drops a form inset's the same way). Two classes, so it
+  // outranks `.budget-editor` whatever order the sheets load in. No rule reached the editor's controls
+  // through the row, the card or the page, so nothing else needs a new anchor.
+  it('drops the editor’s own frame inside a dialog body', () => {
+    expect(CSS).toContain('.dialog-body .budget-editor { margin: 0; padding: 0; border: 0; border-radius: 0; }')
+  })
+})

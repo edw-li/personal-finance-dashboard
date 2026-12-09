@@ -1,7 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BudgetPanel from './BudgetPanel'
 import { ConfirmProvider } from '../feedback/confirm'
+import DetailPanelProvider from '../details/DetailPanelProvider'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 
 vi.mock('../../api/spending', () => ({
   putCategoryBudget: vi.fn(),
@@ -23,6 +27,7 @@ import {
 import type {
   BudgetSeedOut,
   BudgetSuggestion,
+  CategoryBudgetEntry,
   BudgetSuggestionsOut,
   FlowsPartOut,
   SpendingMatrix,
@@ -98,7 +103,12 @@ const seeded: BudgetSeedOut = {
 
 const onBudgetsChanged = vi.fn()
 
+// Browser focus rules (dialog surfaces spec §10.1, I7): the page under a dialog is inert and refuses the
+// caret, so every focus assertion below is one a browser would make too.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   vi.mocked(putCategoryBudget).mockResolvedValue([
     { effective_month: '2026-03-01', amount: '425.00' },
     { effective_month: '2026-09-01', amount: null },
@@ -111,14 +121,24 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   vi.clearAllMocks()
 })
 
+/** The card's surroundings as App.tsx nests them: the confirm questions, then the detail panel provider
+ *  whose dialog layer holds the editor (2026-12-09 dialog surfaces spec #13). */
+function AsInTheApp({ children }: { children: ReactNode }) {
+  return <ConfirmProvider><DetailPanelProvider>{children}</DetailPanelProvider></ConfirmProvider>
+}
+
 function renderPanel(monthIndex: number) {
   return render(
-    <ConfirmProvider><BudgetPanel matrix={matrix} monthIndex={monthIndex} onBudgetsChanged={onBudgetsChanged} /></ConfirmProvider>,
+    <AsInTheApp><BudgetPanel matrix={matrix} monthIndex={monthIndex} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>,
   )
 }
+
+const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
 
 it.each([['nope', 'Enter a number, e.g. 80'], ['-1', "Budgets can't be negative"]])('keeps %s validation inside the editor and clears it on input', async (value, message) => {
   renderPanel(0)
@@ -129,6 +149,9 @@ it.each([['nope', 'Enter a number, e.g. 80'], ['-1', "Budgets can't be negative"
   fireEvent.click(screen.getByRole('button', { name: 'Save Food budget' }))
   const error = await screen.findByText(message)
   expect(error.closest('.budget-editor')).toBeTruthy()
+  // In the dialog it answers, which stays open, its box revealed there (spec §10.3 I9).
+  expect(dialogOf('Budget — Food').contains(error)).toBe(true)
+  expect(document.activeElement).toBe(amount)
   expect(amount.getAttribute('aria-invalid')).toBe('true')
   fireEvent.change(amount, { target: { value: '80' } })
   expect(screen.queryByText(message)).toBeNull()
@@ -317,31 +340,36 @@ it('disables the seed with the reason under three complete months', async () => 
 
 it('degrades when the suggestions cannot load: seed disabled with the reason, editor intact, no chips', async () => {
   vi.mocked(fetchBudgetSuggestions).mockRejectedValue(new Error('boom'))
-  render(<BudgetPanel matrix={blank} monthIndex={0} onBudgetsChanged={onBudgetsChanged} />)
+  render(<AsInTheApp><BudgetPanel matrix={blank} monthIndex={0} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
   await screen.findByText(/couldn't load the suggestions/)
   expect(
     screen.getByRole('button', { name: 'Start from my averages' }).getAttribute('aria-disabled'),
   ).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Set Food budget' }))
-  expect(screen.getByLabelText('Food budget amount')).toBeDefined()
+  expect(within(dialogOf('Budget — Food')).getByLabelText('Food budget amount')).toBeDefined()
   expect(screen.queryByRole('button', { name: /^Use Food/ })).toBeNull()
 })
 
-it('the editor shows suggestion chips, a chip fills the amount box, and opening another row closes the first', async () => {
+it('the editor shows suggestion chips, a chip fills the amount box, and one editor is open at a time, each keeping its draft', async () => {
   renderPanel(0)
   fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Use Food median $390.00' }))
+  const food = dialogOf('Budget — Food')
+  fireEvent.click(await within(food).findByRole('button', { name: 'Use Food median $390.00' }))
   expect((screen.getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('390.00')
-  fireEvent.click(screen.getByRole('button', { name: 'Use Food suggested $413.00' }))
+  fireEvent.click(within(food).getByRole('button', { name: 'Use Food suggested $413.00' }))
   expect((screen.getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('413.00')
-  // One editor at a time (spec §16): Rent's opens, Food's closes.
+  // One editor at a time (spec §16): the page under a dialog is inert, so Food's closes before Rent's
+  // opens (jsdom would let a click on an inert toggle through; a browser does not).
+  fireEvent.click(within(food).getByRole('button', { name: 'Close' }))
   fireEvent.click(screen.getByRole('button', { name: 'Set Rent budget' }))
   expect(screen.queryByLabelText('Food budget amount')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Use Rent last month $2,000.00' })).toBeDefined()
-  expect(screen.getByText(/^Steady — within 10% every month/)).toBeDefined()
+  const rent = dialogOf('Budget — Rent')
+  expect(within(rent).getByRole('button', { name: 'Use Rent last month $2,000.00' })).toBeDefined()
+  expect(within(rent).getByText(/^Steady — within 10% every month/)).toBeDefined()
   // Reopening Food brings back what was typed — the draft lives in `editors`, not in the DOM.
+  fireEvent.click(within(rent).getByRole('button', { name: 'Close' }))
   fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
-  expect((screen.getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('413.00')
+  expect((within(dialogOf('Budget — Food')).getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('413.00')
   expect(screen.queryByLabelText('Rent budget amount')).toBeNull()
 })
 
@@ -379,7 +407,7 @@ it('hides Re-seed when every seed already stands', async () => {
     ],
     total_budget: ['2413.00', '2413.00'],
   }
-  render(<BudgetPanel matrix={settled} monthIndex={0} onBudgetsChanged={onBudgetsChanged} />)
+  render(<AsInTheApp><BudgetPanel matrix={settled} monthIndex={0} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
   fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
   await screen.findByRole('button', { name: 'Use Food median $390.00' }) // suggestions arrived
   expect(screen.queryByRole('button', { name: 'Re-seed from averages' })).toBeNull()
@@ -727,4 +755,161 @@ it('shows Saved by Save, flashes its meter and restores a deleted history row th
   expect(undoBatch).toHaveBeenCalledWith('budget-delete')
   expect(putCategoryBudget).toHaveBeenCalledTimes(1)
   expect(document.activeElement).not.toBe(document.body)
+})
+
+// --- the editor in its dialog (2026-12-09 dialog surfaces spec #13, §10.3 I9) -------------------------
+
+describe('the budget editor in its dialog (dialog surfaces spec #13)', () => {
+  it('opens from the row’s Edit budget as a dialog named for its category, the amount box holding the caret', () => {
+    renderPanel(0)
+    const toggle = screen.getByRole('button', { name: 'Edit Food budget' })
+    expect(toggle.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    noDialog()
+    fireEvent.click(toggle)
+    const dialog = dialogOf('Budget — Food')
+    expect(dialog.classList.contains('dialog-m')).toBe(true)
+    // The editor is the dialog's, no longer the row's: its form, its chips' home, its history's place.
+    const editor = dialog.querySelector('.budget-editor') as HTMLElement
+    expect(editor.querySelector('form.budget-editor-form')).not.toBeNull()
+    const entry = foodRow().closest('.budget-entry') as HTMLElement
+    expect(entry.querySelector('.budget-editor')).toBeNull()
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Food budget amount'))
+    // The toggle says its dialog is open; the row stays marked as the one being edited.
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(entry.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('opens from an unbudgeted row’s Set budget too', () => {
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Set Rent budget' }))
+    expect(document.activeElement).toBe(within(dialogOf('Budget — Rent')).getByLabelText('Rent budget amount'))
+  })
+
+  it('closes on Escape and on ×, the caret back on the row’s toggle', () => {
+    renderPanel(0)
+    const toggle = screen.getByRole('button', { name: 'Edit Food budget' })
+    fireEvent.click(toggle)
+    fireEvent.keyDown(within(dialogOf('Budget — Food')).getByLabelText('Food budget effective from'), { key: 'Escape' })
+    noDialog()
+    expect(document.activeElement).toBe(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(toggle)
+    fireEvent.click(within(dialogOf('Budget — Food')).getByRole('button', { name: 'Close' }))
+    noDialog()
+    expect(document.activeElement).toBe(toggle)
+
+    // A fresh edit in the amount box: AmountInput claims the first Escape to put the box back (its modal
+    // courtesy), and the second closes the dialog.
+    fireEvent.click(toggle)
+    const amount = within(dialogOf('Budget — Food')).getByLabelText('Food budget amount') as HTMLInputElement
+    fireEvent.change(amount, { target: { value: '425' } })
+    fireEvent.keyDown(amount, { key: 'Escape' })
+    expect(dialogOf('Budget — Food').contains(amount)).toBe(true)
+    expect(amount.value).toBe('400.00')
+    fireEvent.keyDown(amount, { key: 'Escape' })
+    noDialog()
+    expect(document.activeElement).toBe(toggle)
+  })
+
+  it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(dialogOf('Budget — Food')).toBeTruthy()
+  })
+
+  it('holds × and Escape while its save is on the wire', async () => {
+    let finish!: (rows: CategoryBudgetEntry[]) => void
+    vi.mocked(putCategoryBudget).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const dialog = dialogOf('Budget — Food')
+    fireEvent.change(within(dialog).getByLabelText('Food budget amount'), { target: { value: '425.00' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Food budget' }))
+    const x = within(dialog).getByRole('button', { name: 'Close' })
+    await waitFor(() => expect(x.getAttribute('aria-disabled')).toBe('true'))
+    fireEvent.click(x)
+    fireEvent.keyDown(within(dialog).getByLabelText('Food budget effective from'), { key: 'Escape' })
+    expect(dialogOf('Budget — Food')).toBe(dialog)
+
+    await act(async () => {
+      finish([{ effective_month: '2026-01-01', amount: '425.00' }])
+    })
+    await waitFor(() => expect(x.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(x)
+    noDialog()
+  })
+
+  it('stays open after Save and lists the history it wrote, the caret still inside', async () => {
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const dialog = dialogOf('Budget — Food')
+    fireEvent.change(within(dialog).getByLabelText('Food budget amount'), { target: { value: '425.00' } })
+    const save = within(dialog).getByRole('button', { name: 'Save Food budget' })
+    save.focus()
+    fireEvent.click(save)
+    expect(await within(dialog).findByText('Mar 2026 — $425.00')).toBeTruthy()
+    expect(within(dialog).getByText('Sep 2026 — budget ends')).toBeTruthy()
+    expect(await within(dialog).findByText(/Saved/)).toBeTruthy()
+    expect(dialogOf('Budget — Food')).toBe(dialog)
+    expect(dialog.contains(document.activeElement)).toBe(true)
+  })
+
+  it('stays open, the caret with it, when a first budget moves its row into the meters; Escape finds the row where it went (spec §10.3 I9)', async () => {
+    // Rent has no budget in `matrix`; the page's reload brings it back budgeted, in the meter list.
+    const rentBudgeted: SpendingMatrix = {
+      ...matrix,
+      series: matrix.series.map((s) => (s.category_id === 2 ? { ...s, budgets: ['2100.00', '2100.00'] } : s)),
+    }
+    function Host() {
+      const [book, setBook] = useState(matrix)
+      return <AsInTheApp><BudgetPanel matrix={book} monthIndex={0} onBudgetsChanged={() => setBook(rentBudgeted)} /></AsInTheApp>
+    }
+    render(<Host />)
+    fireEvent.click(screen.getByRole('button', { name: 'Set Rent budget' }))
+    const dialog = dialogOf('Budget — Rent')
+    fireEvent.change(within(dialog).getByLabelText('Rent budget amount'), { target: { value: '2100' } })
+    const save = within(dialog).getByRole('button', { name: 'Save Rent budget' })
+    save.focus()
+    fireEvent.click(save)
+    const moved = await screen.findByRole('button', { name: 'Edit Rent budget' })
+    expect(screen.queryByRole('button', { name: 'Set Rent budget' })).toBeNull()
+    // One dialog for the panel, not one per row: the move never closed it.
+    expect(dialogOf('Budget — Rent')).toBe(dialog)
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(within(dialog).getByLabelText('Rent budget effective from'), { key: 'Escape' })
+    noDialog()
+    expect(document.activeElement).toBe(moved)
+  })
+
+  it('reveals the month box when the effective-from month is missing, inside the dialog', () => {
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const dialog = dialogOf('Budget — Food')
+    const month = within(dialog).getByLabelText('Food budget effective from') as HTMLInputElement
+    fireEvent.change(within(dialog).getByLabelText('Food budget amount'), { target: { value: '425' } })
+    fireEvent.change(month, { target: { value: '' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Food budget' }))
+    expect(within(dialog).getByText('Pick an effective-from month')).toBeTruthy()
+    expect(document.activeElement).toBe(month)
+    expect(putCategoryBudget).not.toHaveBeenCalled()
+  })
+
+  it('deletes a history row inside the dialog and hands the caret to the amount box', async () => {
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const dialog = dialogOf('Budget — Food')
+    fireEvent.change(within(dialog).getByLabelText('Food budget amount'), { target: { value: '425.00' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Food budget' }))
+    const remove = await within(dialog).findByRole('button', { name: 'Delete the Mar 2026 budget row for Food' })
+    remove.focus()
+    fireEvent.click(remove)
+    await waitFor(() => expect(within(dialog).queryByText('Mar 2026 — $425.00')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Food budget amount')))
+    expect(dialogOf('Budget — Food')).toBe(dialog)
+  })
 })
