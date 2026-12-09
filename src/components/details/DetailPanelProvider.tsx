@@ -292,6 +292,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const readingOrigin = useRef<DetailPanelMode>('dock')
   const titleId = useId()
   const dialogTitleId = useId()
+  const dialogSubtitleId = useId()
   const docks = stack.filter(isDock)
   const dialogs = stack.filter(isDialog)
   // The dock shows its top-most entry; the dialog layer shows ITS top-most entry (spec §3.1).
@@ -805,6 +806,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 mousedown: cancelling the pointerdown would suppress that very mousedown, the one event every
                 browser lets cancel the focus change. The click still comes (M13) and closes where it may. */}
             <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} />
+            {/* The subtitle describes the dialog (round 3): a screen reader reads it on open — the calendar
+                day's "{n} events", a form's mode words. */}
             <section
               key={dialog.id}
               ref={dialogRef}
@@ -812,6 +815,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
               role="dialog"
               aria-modal="true"
               aria-labelledby={dialogTitleId}
+              aria-describedby={dialog.subtitle ? dialogSubtitleId : undefined}
               tabIndex={-1}
             >
               <header className="dialog-header">
@@ -822,7 +826,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 )}
                 <div className="dialog-heading">
                   <h2 id={dialogTitleId} className="dialog-title">{dialog.title}</h2>
-                  {dialog.subtitle && <p className="dialog-subtitle">{dialog.subtitle}</p>}
+                  {dialog.subtitle && <p id={dialogSubtitleId} className="dialog-subtitle">{dialog.subtitle}</p>}
                 </div>
                 {dialog.actions && <div className="dialog-actions">{dialog.actions}</div>}
                 {/* Quiet while the entry's work is in flight, the house way (BusyButton): aria-disabled

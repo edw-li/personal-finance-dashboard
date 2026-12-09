@@ -404,6 +404,30 @@ describe('the dialog layer', () => {
     expect(dialog.querySelector(':scope > .dialog-body')?.textContent).toBe('Figure')
   })
 
+  // Round 3 (the Calendar review): the calendar day's title is its date, its subtitle "{n} events".
+  it('is described by its subtitle, which a screen reader reads on open; without one, by nothing', () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('day', 'August 14', { subtitle: '3 events' })))
+    const dialog = screen.getByRole('dialog', { name: 'August 14', description: '3 events' })
+    expect(dialog.getAttribute('aria-describedby')).toBe(dialog.querySelector('.dialog-subtitle')?.id)
+    act(() => panel().close())
+    act(() => panel().open(request('receipt', 'Net worth')))
+    expect(dialogOf('Net worth').hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it("leaves the subtitle's id to the live dialog: its exit copy carries no id and no reference to one", () => {
+    withAnimations(() => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('day', 'August 14', { subtitle: '3 events' })))
+      act(() => panel().close())
+      const ghost = document.querySelector('.dialog.is-leaving') as HTMLElement
+      expect(ghost.querySelector('.dialog-subtitle')?.textContent).toBe('3 events')
+      expect(ghost.querySelector('[id]')).toBeNull()
+      expect(ghost.hasAttribute('aria-describedby')).toBe(false)
+      expect(ghost.hasAttribute('aria-labelledby')).toBe(false)
+    })
+  })
+
   it('names its × from the request when the request says (closeLabel)', () => {
     render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
     act(() => panel().open(request('day', 'August 14', { closeLabel: 'Close the day' })))
