@@ -383,8 +383,8 @@ describe('guide content — Comp → Manage, the list first, its forms in dialog
 })
 
 // The dialog surfaces (2026-12-09 spec §3.6, §4 #16, §8 P5): what opened in the side panel — a chart
-// element, a holding — or in the day drawer opens as a centered dialog, and New tax year…'s popover
-// is a dialog that keeps Delete in its foot. Each line names the dialog. A holding's dialog closes
+// element, a holding — or in the day drawer opens as a centered dialog, and New tax year… opens a
+// dialog that keeps Delete in its foot. Each line names the dialog. A holding's dialog closes
 // with Escape or its ×: the page's Clear selection sits under the dialog's scrim while it is open.
 describe('guide content — the details open in dialogs (2026-12-09 spec §3.6, §6, §10.3)', () => {
   it('a chart point, a bar and a heatmap cell open a dialog that carries the source link', () => {

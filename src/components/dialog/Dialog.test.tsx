@@ -81,7 +81,7 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
   it('renders nothing while closed without keepMounted, and mounts its children only once their host is in the body (4c)', () => {
     function SelfFocus() {
       const ref = useRef<HTMLInputElement>(null)
-      // CompReviewForm's #comp-review-label, TaxYearMenu's year box: focus taken on mount.
+      // CompReviewForm's #comp-review-label: focus taken on mount.
       useLayoutEffect(() => ref.current?.focus(), [])
       return <input ref={ref} aria-label="Review label" />
     }

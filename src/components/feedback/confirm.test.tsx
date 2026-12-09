@@ -242,8 +242,9 @@ describe('the popover keeps the caret and says only what it has (review fixes)',
   })
 })
 
-/** A menu the way TaxYearMenu, FilingStatusMenu and the wizard's kebab are one — its own
- *  usePopoverDismiss, listening on the document — holding the control that asks. */
+/** A menu the way the wizard's kebab is one — its own usePopoverDismiss, listening on the
+ *  document — holding the control that asks. (TaxYearMenu and FilingStatusMenu were menus like
+ *  this until they became dialogs, 2026-12-09.) */
 function MenuPage() {
   const [open, setOpen] = useState(true)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -273,7 +274,7 @@ function MenuPage() {
   )
 }
 
-describe('asked from inside another popover (TaxYearMenu, FilingStatusMenu, the wizard kebab)', () => {
+describe('asked from inside another popover (the wizard kebab)', () => {
   const renderMenu = () => {
     answers = []
     render(

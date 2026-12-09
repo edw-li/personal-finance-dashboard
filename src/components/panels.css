@@ -794,7 +794,7 @@
 .chart-card .chart-selection-summary { background: var(--fill); }
 
 /* ── Popover surface (2026-09-13 polish §11) ─────────────────── */
-/* The one anchored popover box (Overview's Customize, Taxes' new-year form, the wizard's month
+/* The one anchored popover box (Overview's Customize, the wizard's month
    actions), positioned by its caller's `position: relative` wrapper. z 20 orders it among PAGE
    CONTENT ONLY (2026-09-13 review round): .page is a query container, containment makes it a
    single stacking context, and every descendant paints inside that one layer — so this number
