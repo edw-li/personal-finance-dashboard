@@ -340,6 +340,8 @@ export default function TryItPanel({
         <button
           type="button"
           className="button button-primary"
+          // The page opens its New profile form in a dialog on it (2026-12-09 dialog surfaces spec §4 row #10).
+          aria-haspopup="dialog"
           onClick={() => onApply(applySeedFor(profile, scenario, currentMonthIso()))}
         >
           Save as profile effective {formatDate(nextMonth)}…

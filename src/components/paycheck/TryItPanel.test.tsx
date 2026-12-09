@@ -264,7 +264,10 @@ describe('TryItPanel', () => {
   it('Apply hands the pre-filled form seed to the page and writes nothing', async () => {
     const onApply = mount('/paycheck?whatif=trad_401k_pct%3A0.15&whatif=hsa_coverage%3Afamily')
     await screen.findByText('Net pay')
-    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    const apply = screen.getByRole('button', { name: /^Save as profile effective / })
+    // The page opens its New profile form in a dialog on it (2026-12-09 dialog surfaces spec §4 row #10).
+    expect(apply.getAttribute('aria-haspopup')).toBe('dialog')
+    fireEvent.click(apply)
     expect(onApply).toHaveBeenCalledTimes(1)
     const seed = onApply.mock.calls[0][0]
     expect(seed.trad_401k_pct).toBe('15')
