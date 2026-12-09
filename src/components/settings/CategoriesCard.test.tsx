@@ -5,6 +5,7 @@ import type { ActivityBatch, CategoryOut } from '../../types/api'
 import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
 import CategoriesCard from './CategoriesCard'
+import { expectInDocumentOrder } from '../../testing/domOrder'
 
 vi.mock('../../api/spending', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/spending')>()),
@@ -124,6 +125,16 @@ const row = (id: number) =>
   document.querySelector(`.category-table tbody tr[data-reorder-id="${id}"]`)
 /** The card's reorder live region (the toast layer's alert region is a <div>). */
 const live = () => document.querySelector('span[aria-live="assertive"]')?.textContent ?? ''
+/** The add/edit form, found through its one box: a label query reaches a hidden form too. */
+const nameBox = () => screen.getByLabelText('Category name') as HTMLInputElement
+const categoryForm = () => nameBox().closest('form') as HTMLFormElement
+/** The "+ New category" slot. "· draft kept" may trail its name, and its row hides while the inset shows. */
+const slot = () => screen.getByRole('button', { name: /^\+ New category/, hidden: true })
+/** Opens the inset the way a reader does, and proves it opened (2026-12-08 manage tabs spec §4). */
+function openForm() {
+  fireEvent.click(slot())
+  expect(categoryForm().hidden).toBe(false)
+}
 
 it('reveals the editor and returns Escape to its row', async () => {
   render(<CategoriesCard />)
@@ -186,6 +197,7 @@ it('lists the categories with their retirement state', async () => {
 it('creates a category from its name alone — it lands at the end of the list (reorder spec §3.3)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
+  openForm()
 
   fireEvent.change(screen.getByLabelText('Category name'), { target: { value: '  Wedding  ' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
@@ -322,14 +334,34 @@ it('does not PATCH when the kind a row already has is clicked again', async () =
   expect(vi.mocked(updateCategoryLogged)).not.toHaveBeenCalled()
 })
 
-it('spells out what each kind means and that a change moves ALL history', async () => {
+it('spells out what each kind means and that a change moves ALL history — on each kind button and in the card’s ⓘ (manage tabs spec §1.5)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
 
-  expect(screen.getByText(/Living: money that left the household/)).toBeTruthy()
-  expect(screen.getByText(/Tax: an income-tax payment made from take-home/)).toBeTruthy()
-  expect(screen.getByText(/Transfer: money that stayed yours/)).toBeTruthy()
-  expect(screen.getByText(/Changing a kind recomputes ALL history/)).toBeTruthy()
+  // The rules line says the one thing to know before choosing a kind…
+  expect(screen.getByText(/Changing a kind recomputes all history\.$/).className).toBe('drill-hint form-rules')
+  // …each kind button carries its own definition, read while deciding that row's picker…
+  const kinds = within(screen.getByRole('group', { name: 'Kind for Groceries' }))
+  expect(kinds.getByRole('button', { name: 'Living' }).title).toBe(
+    'Living: money that left the household — food, housing, a loan payment you must fund each month.',
+  )
+  expect(kinds.getByRole('button', { name: 'Tax' }).title).toBe(
+    'Tax: an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.',
+  )
+  expect(kinds.getByRole('button', { name: 'Transfer' }).title).toBe(
+    'Transfer: money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.',
+  )
+  // …and the card's ⓘ reads all three, with the whole kind sentence, word for word.
+  fireEvent.click(screen.getByRole('button', { name: /^About The spending matrix's/ }))
+  const hint = screen.getByRole('tooltip').textContent
+  expect(hint).toContain('Living: money that left the household — food, housing, a loan payment you must fund each month.')
+  expect(hint).toContain('Tax: an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.')
+  expect(hint).toContain('Transfer: money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.')
+  expect(hint).toContain(
+    'Changing a kind recomputes ALL history: every month, chart and projection that reads it moves, not just this one. The change is recorded in Activity.',
+  )
+  // The bulleted notes under the table are gone: nothing is said twice in the card's body.
+  expect(screen.queryByText(/^Living: money that left the household/)).toBeNull()
 })
 
 it('toasts a refused kind change and leaves the row on its old kind', async () => {
@@ -357,6 +389,7 @@ it('toasts a refused kind change and leaves the row on its old kind', async () =
 it('renders a validation error inline with no Retry beside it (motion spec §9)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
+  openForm()
   fireEvent.submit(screen.getByRole('button', { name: 'Add category' }).closest('form')!)
 
   const alert = await screen.findByRole('alert')
@@ -408,7 +441,7 @@ it('a list with nothing to move has a disabled grip; an empty list has none (spe
 
   vi.mocked(fetchCategories).mockResolvedValue([])
   render(<CategoriesCard />)
-  expect(await screen.findByText('No categories yet — add the first one above.')).toBeTruthy()
+  expect(await screen.findByText('No categories yet — add the first one below.')).toBeTruthy()
   expect(screen.queryAllByRole('button', { name: /^Reorder / })).toEqual([])
 })
 
@@ -747,18 +780,22 @@ it('holds every row button while a row is lifted, and gives them back when the l
   expect(kindTax().disabled).toBe(false)
 })
 
-it('says what the order is for and how to change it (spec §8.1)', async () => {
+it('says what the order is for above the table, and how to change it in the card’s ⓘ (spec §8.1; manage tabs spec §1.5)', async () => {
   render(<CategoriesCard />)
   const table = await screen.findByRole('table')
 
-  const note = screen.getByText(
-    'The Monthly update lists categories in this order — a spreadsheet column pasted there fills them in this order too.',
+  const rules = screen.getByText(
+    'The Monthly update lists categories in this order — a pasted column fills them in this order too. Changing a kind recomputes all history.',
   )
-  // Under the table.
-  expect(table.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(rules.className).toBe('drill-hint form-rules')
+  // Above the table now: the rule to know before reading or moving a row.
+  expect(rules.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /^About The spending matrix's/ }))
-  expect(screen.getByRole('tooltip').textContent).toContain(
-    'Drag a row by its grip to change the order the app lists categories in.',
+  const hint = screen.getByRole('tooltip').textContent
+  expect(hint).toContain('Drag a row by its grip to change the order the app lists categories in.')
+  // The sentence the rules line shortens, whole and word for word.
+  expect(hint).toContain(
+    'The Monthly update lists categories in this order — a spreadsheet column pasted there fills them in this order too.',
   )
 })
 
@@ -766,4 +803,148 @@ it('reserves its loaded height while the list is on the wire (2026-09-13 spec §
   vi.mocked(fetchCategories).mockReturnValue(new Promise<CategoryOut[]>(() => {}))
   render(<CategoriesCard />)
   expect((document.querySelector('.settings-ghost') as HTMLElement).dataset.ghostHeight).toBe('695')
+})
+
+// --- the list first, the form on demand (2026-12-08 manage tabs spec §1.2, §3.4) ---
+
+it('opens the add form from the "+ New category" slot under the table, and Close hands the caret back (manage tabs spec §1.2)', async () => {
+  render(<CategoriesCard />)
+  const table = await screen.findByRole('table')
+  const form = categoryForm()
+  expect(form.hidden).toBe(true)
+  expect(form.className).toBe('form-inset form-inset-raised')
+  // The list first, then the slot, the inset standing in its place.
+  expectInDocumentOrder(table, slot(), form)
+
+  fireEvent.click(slot())
+  expect(form.hidden).toBe(false)
+  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
+  // The field an Edit focuses too: the form's first input.
+  expect(document.activeElement).toBe(nameBox())
+  expect(within(form).getByRole('heading', { name: 'New category' })).toBeTruthy()
+  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('lands at the end of the list')
+  expect(nameBox().closest('label')?.className).toBe('form-field')
+  expect(nameBox().closest('.form-fields')).not.toBeNull()
+  expect(
+    form.querySelector('.form-inset-foot')?.contains(screen.getByRole('button', { name: 'Add category' })),
+  ).toBe(true)
+
+  fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Close the new category form' }))
+  expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(slot())
+  // The draft stays as typed, and the slot says so.
+  expect(slot().textContent).toBe('+ New category · draft kept')
+  expect(nameBox().value).toBe('Wedding')
+})
+
+it('Escape folds the add form away like Close, keeping the draft (manage tabs spec §1.2)', async () => {
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  openForm()
+  fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(categoryForm().hidden).toBe(true)
+  expect(document.activeElement).toBe(slot())
+  expect(nameBox().value).toBe('Wedding')
+})
+
+it('an Edit opens the inset as "Edit category", naming the row, and its Escape folds it back to the row (manage tabs spec §1.2)', async () => {
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  const edit = screen.getByRole('button', { name: 'Edit Groceries' })
+  fireEvent.click(edit)
+  const form = categoryForm()
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('Groceries')
+  // An edit has Cancel; Close is add mode's.
+  expect(screen.queryByRole('button', { name: 'Close the new category form', hidden: true })).toBeNull()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(document.activeElement).toBe(edit)
+  expect(form.hidden).toBe(true)
+})
+
+it('shows the inset as the empty list’s state — no Close, under the note that says so (manage tabs spec §1.2)', async () => {
+  vi.mocked(fetchCategories).mockResolvedValue([])
+  render(<CategoriesCard />)
+  const note = await screen.findByText('No categories yet — add the first one below.')
+  const form = categoryForm()
+  expect(form.hidden).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Close the new category form', hidden: true })).toBeNull()
+  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
+  expectInDocumentOrder(note, form)
+  // As today, the rules speak only about a list that is there.
+  expect(document.querySelector('#categories .form-rules')).toBeNull()
+})
+
+it('stays open after an add, the box cleared for the next one, the caret on the new row (manage tabs spec §1.2)', async () => {
+  vi.mocked(createCategory).mockResolvedValue(WEDDING)
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  openForm()
+  vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES, WEDDING])
+  fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Wedding' })))
+  expect(categoryForm().hidden).toBe(false)
+  expect(nameBox().value).toBe('')
+})
+
+it('a delete whose neighbour went too hands the caret to the slot while the inset is closed (manage tabs spec §1.2)', async () => {
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  expect(categoryForm().hidden).toBe(true)
+  // Pets went in another tab meanwhile: the reload after the delete brings Groceries alone, so the
+  // row beside Taxes is gone too, and the form's box is hidden.
+  vi.mocked(fetchCategories).mockResolvedValue([GROCERIES])
+  const remove = screen.getByRole('button', { name: 'Delete Taxes' })
+  remove.focus()
+  fireEvent.click(remove)
+  await waitFor(() => expect(row(7)).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(slot()))
+  expect(categoryForm().hidden).toBe(true)
+})
+
+it('deleting the last category opens the inset as the empty list’s state and hands its box the caret (manage tabs spec §1.2)', async () => {
+  vi.mocked(fetchCategories).mockResolvedValue([GROCERIES])
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  expect(categoryForm().hidden).toBe(true)
+  vi.mocked(fetchCategories).mockResolvedValue([])
+  const remove = screen.getByRole('button', { name: 'Delete Groceries' })
+  remove.focus()
+  fireEvent.click(remove)
+  await screen.findByText('No categories yet — add the first one below.')
+  await waitFor(() => expect(document.activeElement).toBe(nameBox()))
+  expect(categoryForm().hidden).toBe(false)
+})
+
+it('after an edit’s save, focus waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (manage tabs spec §1.2)', async () => {
+  const reload = deferred<CategoryOut[]>()
+  vi.mocked(fetchCategories).mockResolvedValueOnce([GROCERIES, PETS, TAXES]).mockReturnValueOnce(reload.promise)
+  vi.mocked(updateCategory).mockResolvedValue({ ...GROCERIES, name: 'Food' })
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Groceries' }))
+  const form = categoryForm()
+  fireEvent.change(nameBox(), { target: { value: 'Food' } })
+  const save = screen.getByRole('button', { name: 'Save category' })
+  save.focus()
+  fireEvent.click(save)
+  // The save has answered and ended the edit; its reload is still on the wire. The inset hides with
+  // focus on its Save (jsdom would leave it there), and the hook hands focus to the slot standing in
+  // the inset's place.
+  await waitFor(() => expect(form.hidden).toBe(true))
+  expect(vi.mocked(fetchCategories)).toHaveBeenCalledTimes(2)
+  expect(document.activeElement).toBe(slot())
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
+
+  await act(async () => {
+    reload.resolve([{ ...GROCERIES, name: 'Food' }, PETS, TAXES])
+  })
+  // The page's own move still lands: the saved row's Edit.
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Food' })))
+  expect(form.hidden).toBe(true)
 })

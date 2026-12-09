@@ -133,16 +133,8 @@
   margin-bottom: 0.9rem;
 }
 
-.category-form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem 0.8rem;
-  margin-bottom: 0.9rem;
-}
-
 .settings-card-form label,
-.accounts-form label,
-.category-form label {
+.accounts-form label {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;

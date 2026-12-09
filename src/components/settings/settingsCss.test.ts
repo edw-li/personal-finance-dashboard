@@ -132,6 +132,13 @@ describe('settings.css', () => {
       'grid-template-columns: minmax(0, 1fr);',
     )
   })
+
+  // Spending categories (2026-12-08 manage tabs spec §3.4): the form is a grammar inset now, so the
+  // page's two-column form grid is gone, and its selector with it from the upper-case label stack.
+  it('drops the Spending categories form grid — the inset wears the grammar', () => {
+    expect(() => declarationsFor(settings, '.category-form')).toThrow()
+    expect(stripComments(settings)).not.toMatch(/\.category-form\b/)
+  })
 })
 
 /** CSS in a formatting-proof form: comments gone, one quote style, whitespace collapsed, and no
