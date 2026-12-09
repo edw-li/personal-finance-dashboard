@@ -207,7 +207,7 @@ export default function CategoriesCard() {
   // a save is on the wire, Close, Cancel, the × and Escape hold, so its status line — or its refusal —
   // is never put away unread: the hook's `busy` is the form's own save flag, not the card's request
   // count — drags, deletes and kind changes raise that one too, and none of them writes to the form.
-  const inset = useFormDialog({
+  const formDialog = useFormDialog({
     id: 'settings:category-form',
     formRef,
     editing: editingId !== null,
@@ -219,7 +219,7 @@ export default function CategoriesCard() {
   })
   // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
   // and renamed: `shown` is already the rows the table draws.
-  const { shown: insetShown, slotRef, dialogProps } = inset
+  const { shown: formShown, slotRef, dialogProps } = formDialog
   const latest = useLatest({ editingId, cancelEdit, load, rows: categories })
 
   const submit = () => {
@@ -293,9 +293,10 @@ export default function CategoriesCard() {
         if (latest.current.editingId === category.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else the
-      // "+ New category" slot — an emptied list shows the slot, never the form (dialog surfaces spec
-      // D10), and the form is hidden whenever its dialog is closed; never a hidden box.
+      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else, while the
+      // form's dialog is open, the form's first field; else the "+ New category" slot — an emptied list
+      // shows the slot, never the form (dialog surfaces spec D10), and the form is hidden whenever its
+      // dialog is closed; never a hidden box.
       focusAfter: () => {
         if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
         const editor = formRef.current
@@ -425,12 +426,12 @@ export default function CategoriesCard() {
               <ReorderLiveRegion text={reorder.announcement} />
             </>
           )}
-          <FormAddSlot inset={inset} label="+ New category" draftKept={editingId === null && form.name !== ''} />
+          <FormAddSlot inset={formDialog} label="+ New category" draftKept={editingId === null && form.name !== ''} />
           <Dialog {...dialogProps}>
             <form
               ref={formRef}
               className="form-inset form-inset-raised"
-              hidden={!insetShown}
+              hidden={!formShown}
               onSubmit={(e) => {
                 e.preventDefault()
                 submit()
@@ -459,7 +460,7 @@ export default function CategoriesCard() {
                     Cancel
                   </BusyButton>
                 )}
-                <FormInsetClose inset={inset} what="new category" />
+                <FormInsetClose inset={formDialog} what="new category" />
                 {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
               </div>
             </form>

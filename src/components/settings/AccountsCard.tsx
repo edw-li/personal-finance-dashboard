@@ -214,7 +214,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
   // a save is on the wire, Close, Cancel, the × and Escape hold, so its status line — or its refusal —
   // is never put away unread: the hook's `busy` is the form's own save flag, not the card's request
   // count — drags, deletes and retires raise that one too, and none of them writes to the form.
-  const inset = useFormDialog({
+  const formDialog = useFormDialog({
     id: 'settings:account-form',
     formRef,
     editing: editingId !== null,
@@ -226,7 +226,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
   })
   // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
   // and renamed: `shown` is already the rows the roster draws.
-  const { shown: insetShown, slotRef, dialogProps } = inset
+  const { shown: formShown, slotRef, dialogProps } = formDialog
   const latest = useLatest({ editingId, cancelEdit, load, rows: accounts })
 
   const submit = () => {
@@ -314,9 +314,10 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
         if (latest.current.editingId === account.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else the
-      // "+ New account" slot — an emptied roster shows the slot, never the form (dialog surfaces spec
-      // D10), and the form is hidden whenever its dialog is closed; never a hidden box.
+      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else, while the
+      // form's dialog is open, the form's first field; else the "+ New account" slot — an emptied roster
+      // shows the slot, never the form (dialog surfaces spec D10), and the form is hidden whenever its
+      // dialog is closed; never a hidden box.
       focusAfter: () => {
         if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
         const editor = formRef.current
@@ -614,7 +615,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
             </>
           )}
           <FormAddSlot
-            inset={inset}
+            inset={formDialog}
             label="+ New account"
             draftKept={editingId === null && formDirty}
           />
@@ -625,7 +626,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
             <form
               ref={formRef}
               className="form-inset form-inset-raised"
-              hidden={!insetShown}
+              hidden={!formShown}
               onSubmit={(e) => {
                 e.preventDefault()
                 submit()
@@ -717,7 +718,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                     Cancel
                   </BusyButton>
                 )}
-                <FormInsetClose inset={inset} what="new account" />
+                <FormInsetClose inset={formDialog} what="new account" />
                 {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
               </div>
             </form>
