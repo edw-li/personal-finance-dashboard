@@ -1256,6 +1256,10 @@ describe('CreditCardsPage — owner chips and the household advantage', () => {
 })
 
 describe('CreditCardsPage — task views', () => {
+  // Browser focus rules: the caret the header's press lands must land in the live dialog, never in a
+  // parked or inert box jsdom would otherwise take it to.
+  withRealisticFocus()
+
   it('opens rewards first and makes line history and management reachable', async () => {
     seedHappyPath()
     renderPage()
