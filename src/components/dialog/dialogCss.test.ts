@@ -37,7 +37,7 @@ describe('dialog.css — the layer and the frame (spec §2.1)', () => {
     expect(layer).toContain('position: fixed;')
     expect(layer).toContain('inset: 0;')
     expect(layer).toContain('z-index: 17;')
-    // The house scrim, with today's dark value as the fallback (details.css's backdrop).
+    // The house scrim: --scrim is defined in both themes (index.css); the fallback is only a guard.
     expect(rule('.dialog-backdrop')).toContain('background: var(--scrim, #0007);')
   })
 

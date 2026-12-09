@@ -10,7 +10,7 @@
   z-index: 17;
 }
 
-/* --scrim is the light theme's own; the fallback is today's dark value (details.css's backdrop). */
+/* The one modal scrim: --scrim is defined in both themes (index.css), so the fallback is only a guard. */
 .dialog-backdrop {
   position: absolute;
   inset: 0;

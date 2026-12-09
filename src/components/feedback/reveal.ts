@@ -12,7 +12,7 @@ import './feedback.css'
 // an editor.
 
 /** An editor's fields — never a hidden input or a disabled one. A form dialog's default first field. */
-export const FIELDS ='input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+export const FIELDS = 'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled)'
 
 /** The band a form that states no scroll margin of its own borrows for its reveal: clear of the sticky
  *  scope row (PageFrame measures it into --sticky-inset), as LocalSections and the Settings cards

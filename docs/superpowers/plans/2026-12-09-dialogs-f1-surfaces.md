@@ -135,10 +135,10 @@ Compiler rules.
      "Close"; the body is `.dialog-body`; `useInDialog()` true inside the body, false in the page; no page margin,
      `--dock-width` stays 0px, no mode control, no resizer.
   2. While open: `.detail-layout-content` and the dock layer carry `inert`; both released on close.
-  3. Scroll lock: `<html>` `overflow: hidden` while open; `padding-inline-end` grows by the measured growth of the
-     root box (mocked rects); both restored on close.
+  3. Scroll lock: `<html>` `overflow: hidden` while open, and nothing else (C10: no padding; `scrollbar-gutter:
+     stable` already reserves the gutter); the inline overflow restored on close.
   4. Escape: back one dialog if two are stacked, else close; ignored while the top entry is `busy` (claimed, nothing
-     closes); ignored when already `defaultPrevented`.
+     closes); ignored when already `defaultPrevented`, or while an IME composes (review I-4).
   5. Backdrop click closes (one level); not with `closeOnBackdrop: false`; not while busy.
   6. × closes every dialog (each `onClose` runs) but leaves the dock; quiet while busy (`aria-disabled`, never
      `disabled`, the press swallowed). Back reads "Back to {title}", quiet while busy.
@@ -249,3 +249,11 @@ Compiler rules.
 - Page-scoped selectors (`.comp-page …`) do not reach a dialog: its content is portaled to `<body>`.
 - Edits: the page's Edit handler still commits `editing` and may reveal its field (`revealEditor` is
   dialog-aware); the dialog's own opening focus (`focusOnOpen`, default the first field) lands the caret anyway.
+- Pass `onCancelEdit` for every edit a reader may abandon: without it the dialog's × goes quiet (aria-disabled) and
+  Escape holds during an edit (review M-2), so only the page's own Save or Cancel ends it.
+- A ref `returnTo` (useFormDialog's slot included) is read as the dialog closes (review I-2): the slot may render
+  before or after the `<Dialog>`.
+- Known limit (review M-5, note only): opening the assistant's dock asks every dialog to close, so an Explain
+  pressed in a receipt or explain dialog stacked over an edit's dialog would run that edit's `onCancelEdit`. Likely
+  unreachable: it needs a receipt or chart dialog opened from inside a form dialog, and the page's own launchers
+  are inert under any dialog.
