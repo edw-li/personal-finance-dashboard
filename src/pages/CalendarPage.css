@@ -550,6 +550,13 @@
    the header. The rows run edge to edge as they did in the drawer: they bleed through the body's side padding
    and take it back as their own. Each draws its hairline ABOVE — the first under the cash line — and the sticky
    foot's own hairline closes the list, so no double line meets the foot. */
+/* Reading content, not a form (D21): what a <Dialog> renders inherits `normal` from its host, so the day's
+   content root takes back the dialog body's reading standard (the dock read it at 1.55). The forms keep
+   `normal`. */
+.cal-day-dialog {
+  line-height: 1.5;
+}
+
 .cal-drawer-cash {
   margin: 0 0 0.6rem;
   font-size: 0.8rem;

@@ -127,6 +127,17 @@ describe('CalendarPage.css — the day dialog (2026-12-09 dialog surfaces §8 P5
     expect(expansion).not.toMatch(/border/)
   })
 
+  // D21: what a <Dialog> renders inherits `normal` from its host (dialog.css .dialog-host), right for a
+  // form. The day's rows are reading content, read at the dock body's 1.55 before: the day's content
+  // root takes back the dialog body's reading standard. The forms stay at `normal` — no rule of theirs
+  // sets a line height, and Your figure stands in a dialog of its own, outside the day's content.
+  it("reads at the dialog body's 1.5 from the day's content root; the forms keep normal", () => {
+    expect(declarationsFor('.cal-day-dialog')).toContain('line-height: 1.5;')
+    for (const rule of rules.filter((r) => /line-height/.test(r.body))) {
+      for (const selector of rule.selectors) expect(selector).not.toMatch(/\.cal-(form|figure-form)/)
+    }
+  })
+
   it('sets the cash line as a plain muted line — the first row draws the rule under it', () => {
     const cash = declarationsFor('.cal-drawer-cash')
     expect(cash).toContain('color: var(--muted);')
