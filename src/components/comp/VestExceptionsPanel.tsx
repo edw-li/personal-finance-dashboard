@@ -53,7 +53,14 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
   // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.2): the form
   // shows while it is opened for adding, or once the LOADED list is empty — its empty state. This
   // card adds and deletes only, so there is never an edit to show it; in add mode Escape closes it.
-  const inset = useFormInset({ formRef, editing: false, empty: list !== null && list.length === 0 })
+  // A save in flight holds Close and Escape, so its status or refusal is never put away unread —
+  // the form's own saving flag, not the card's busy, which a delete sets too.
+  const inset = useFormInset({
+    formRef,
+    editing: false,
+    empty: list !== null && list.length === 0,
+    busy: saveState.status === 'saving',
+  })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
   const { shown, slotRef } = inset
 

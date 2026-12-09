@@ -1571,6 +1571,33 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     scroller.dispatchEvent(new Event('scroll'))
     expect(scroller.getAttribute('data-scroll-more')).toBe('right')
   })
+
+  it('holds Close and Escape while a save is in flight, so its status is never put away unseen', async () => {
+    // The create is held, so the save's own moment can be read (spec §1.2: a save in flight holds
+    // the inset — the form's own saving flag, not the panel's busy, which a delete sets too).
+    const slow = deferred<RsuGrantOut>()
+    vi.mocked(createRsuGrant).mockReturnValueOnce(slow.promise)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    openGrantForm()
+    fillNewGrant()
+    fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
+    expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1)
+    const close = () =>
+      within(grantForm()).getByRole('button', { name: 'Close the new grant form' }) as HTMLButtonElement
+    // Still offered, so the foot does not jump — only held.
+    expect(close().disabled).toBe(true)
+    fireEvent.keyDown(field('Label'), { key: 'Escape' })
+    expect(grantForm().hidden).toBe(false)
+
+    await act(async () => {
+      slow.resolve(GRANT_NEW_HIRE)
+    })
+    // The save, its reload included, has landed: Close is Close again.
+    await waitFor(() => expect(close().disabled).toBe(false))
+    expect(grantForm().hidden).toBe(false)
+  })
 })
 
 // The page's one banner after a schedule RELOAD failed with the tiles still up

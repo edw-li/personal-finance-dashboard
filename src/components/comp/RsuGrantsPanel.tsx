@@ -115,8 +115,15 @@ export default function RsuGrantsPanel({
   // schedule feed has landed whenever this card renders, so an empty list is a loaded one. In add
   // mode Escape closes it (the hook's own binding); an edit keeps the Escape-cancel above. An edit
   // that ends with the caret still in the form (its row gone, so focusRow fell back to the submit)
-  // hands it to the slot as the form hides: the hook's guard, not code here.
-  const inset = useFormInset({ formRef: editorRef, editing: editingId !== null, empty: grants.length === 0 })
+  // hands it to the slot as the form hides: the hook's guard, not code here. A save in flight holds
+  // Close and Escape, so its status or refusal is never put away unread — this form's own saving
+  // flag, not the panel's busy, which a delete sets too.
+  const inset = useFormInset({
+    formRef: editorRef,
+    editing: editingId !== null,
+    empty: grants.length === 0,
+    busy: saveState.status === 'saving',
+  })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
   const { shown, open: openInset, slotRef } = inset
   // The table's edge cue (data-scroll-more) — the reviews table's hook: thirteen nowrap columns

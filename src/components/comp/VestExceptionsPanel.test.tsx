@@ -318,4 +318,29 @@ describe('VestExceptionsPanel — the form as an inset (2026-12-08 manage tabs r
     expect(exceptionForm().hidden).toBe(false)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add exception' }))
   })
+
+  it('holds Close and Escape while a save is in flight, so its status is never put away unseen', async () => {
+    // The create is held, so the save's own moment can be read (spec §1.2: a save in flight holds
+    // the inset — the form's own saving flag, not the card's busy, which a delete sets too).
+    let land!: (created: Awaited<ReturnType<typeof createVestException>>) => void
+    vi.mocked(createVestException).mockReturnValueOnce(new Promise((resolve) => { land = resolve }))
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+
+    openExceptionForm()
+    type('Scheduled date', '2031-06-18')
+    type('Actual date', '2031-06-17')
+    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    expect(createVestException).toHaveBeenCalledTimes(1)
+    const close = () => screen.getByRole('button', { name: 'Close the new exception form' }) as HTMLButtonElement
+    // Still offered, so the foot does not jump — only held.
+    expect(close().disabled).toBe(true)
+    fireEvent.keyDown(field('Scheduled date'), { key: 'Escape' })
+    expect(exceptionForm().hidden).toBe(false)
+
+    await act(async () => land({ data: JUNE, batchId: 'batch-7' }))
+    // The save, its reload included, has landed: Close is Close again.
+    await waitFor(() => expect(close().disabled).toBe(false))
+    expect(exceptionForm().hidden).toBe(false)
+  })
 })
