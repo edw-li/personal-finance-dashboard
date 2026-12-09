@@ -2661,6 +2661,23 @@ describe('CreditCardsPage — the header’s "+ Add card" lands in the roster’
     expect(rosterForm().hidden).toBe(false)
   })
 
+  it('spends the press once it has opened the inset: a later navigation on Manage leaves a closed inset closed', async () => {
+    renderPage('/credit-cards?section=manage')
+    await screen.findByText('Card roster')
+    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Card name')))
+    fireEvent.click(within(rosterForm()).getByRole('button', { name: 'Close the new card form' }))
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card'))
+    // A scope chip is a navigation (it writes ?owner=), so the page's effect runs again on it; the
+    // press it answered is spent by then, and nothing reopens the inset under the reader.
+    fireEvent.click(screen.getByRole('button', { name: 'Joint' }))
+    expect(screen.getByTestId('location').textContent).toContain('owner=joint')
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card'))
+  })
+
   it('only puts the caret back in the edit’s name box while an edit is open', async () => {
     renderPage('/credit-cards?section=manage')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
