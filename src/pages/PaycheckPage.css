@@ -15,7 +15,10 @@
    payload it is refreshing and the panel owns its form state, so a half-typed row survives
    the reload — the dim is a visual cue only, and the form stays finishable. */
 
-.paycheck-page .drill-hint {
+/* The page's hints keep a reading measure. The Profiles card's rules line takes the grammar's own
+   (.form-rules, panels.css; 2026-12-08 manage tabs redesign spec §1.1), which this rule's two
+   classes would otherwise outrank. */
+.paycheck-page .drill-hint:not(.form-rules) {
   max-width: 78ch;
 }
 
@@ -122,39 +125,18 @@
   white-space: nowrap;
 }
 
+/* The card's rules line (.form-rules zeroes .drill-hint's margin): the history follows it at the
+   hint's own distance. */
+.paycheck-page .form-rules {
+  margin-bottom: 0.5rem;
+}
+
+/* The profile form is a .form-inset under the history (2026-12-08 manage tabs redesign spec §3.1):
+   the grammar lays out its title row, its groups and their grids, the labels over their boxes, the
+   notes under them, one box height and the foot. What stays here is where it sits, and the spacing
+   of the three things in it that are not groups. */
 .paycheck-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.6rem;
-  align-items: end;
-  margin-bottom: 0.9rem;
-}
-
-.paycheck-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.paycheck-form .span-2 {
-  grid-column: span 2;
-}
-
-/* Free text, not a number: the monospaced right-aligned .field-input is for the figures. */
-.paycheck-form .span-2 .field-input {
-  text-align: left;
-  font-family: inherit;
-}
-
-.paycheck-form-actions {
-  display: flex;
-  align-items: end;
-  gap: 0.5rem;
+  margin-top: 0.6rem;
 }
 
 .paycheck-page .row-actions {
@@ -181,67 +163,29 @@
   margin-top: 0.6rem;
 }
 
-/* The one non-numeric picker on this form: .field-input is right-aligned monospace for
-   figures, which reads wrong on a tier name (the Notes box takes the same override). */
-.paycheck-form select.field-input {
-  text-align: left;
-  font-family: inherit;
+/* Each policy's sentence reads its boxes back under their grid (the match, the employer's HSA
+   deposit, the split's paystub hint): a .form-field-note set a step clear of the boxes. */
+.paycheck-form .paycheck-match-words {
+  margin-top: 0.45rem;
 }
 
-/* The employer match is one POLICY, so its four boxes get one rule around them rather than
-   sitting loose among the per-check figures — and the sentence under them spans the whole
-   fieldset, because it reads all four back in the order they apply. */
-.paycheck-form .paycheck-match {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.6rem;
-  align-items: end;
-  margin: 0;
-  padding: 0.5rem 0.75rem 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.paycheck-form .paycheck-match legend {
-  padding: 0 0.35rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-/* The optional split behind a disclosure (2026-09-13 polish spec §11): the <details> spans the
-   form grid like the fieldsets do; its body reuses the fieldset's inner grid without the rule
-   around it, because the disclosure's own summary row already frames it. */
+/* The optional split behind a disclosure (2026-09-13 polish spec §11), after the five groups and
+   spaced like one. Its summary reads in sentence case, as the group titles above it do. */
 .paycheck-form .paycheck-split {
-  grid-column: 1 / -1;
+  margin-top: 0.85rem;
 }
 
-.paycheck-form .paycheck-split-grid {
-  border: 0;
-  padding: 0.25rem 0 0;
-}
-.paycheck-match-words { grid-column: 1 / -1; margin: 0; font-size: 0.75rem; color: var(--muted); }
-
-/* One grid cell holding a box and its own note (the note cannot live inside the label: a
-   label's text is the box's accessible name). */
-.paycheck-form .paycheck-count-field {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+.paycheck-form .paycheck-split > summary {
+  letter-spacing: normal;
+  text-transform: none;
 }
 
-/* A note that belongs to ONE box rather than to the fieldset: the sentence under the boxes
-   speaks for all three, this speaks for the count. */
-.paycheck-form .paycheck-field-note {
-  display: block;
-  margin-top: 0.2rem;
-  font-size: 0.7rem;
-  color: var(--muted);
+/* Notes, the inset's full width under the split. */
+.paycheck-form .paycheck-notes {
+  margin-top: 0.85rem;
 }
 
-/* Save feedback belongs to the form's full action row. */
-.paycheck-form-actions { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; }
+/* Save feedback belongs to the form's foot (.form-inset-foot): the buttons keep one line each, and
+   a validation error takes a line of its own. */
 .paycheck-form-actions .button { white-space: nowrap; }
 .paycheck-form-actions .error-banner { flex-basis: 100%; margin: 0; }

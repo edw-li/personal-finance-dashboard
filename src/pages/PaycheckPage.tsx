@@ -539,6 +539,9 @@ function ProfilesPanel({
   // Seeded from the FIRST payload and never re-seeded: the panel is not remounted on a
   // reload, so a replaced `profiles` array cannot clobber typed work (TaxesPage's editors).
   const [form, setForm] = useState<ProfileFormState>(() => initialForm ?? newProfileForm(latest))
+  // An Apply mount's form holds the scenario tried, not a copy of a row: the inset's mode words say
+  // so until the form is next refilled from a row (an Edit, its end, or a save's reseed).
+  const [fromApply, setFromApply] = useState(initialForm !== undefined)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Single-flight across the panel (SecuritiesPanel's busy flag).
@@ -600,6 +603,7 @@ function ProfilesPanel({
     setEditingId(profile.id)
     const next = formFrom(profile)
     setForm(next)
+    setFromApply(false)
     feedback.begin(next)
     setError(null)
     feedback.reveal('#paycheck-effective-date')
@@ -609,6 +613,7 @@ function ProfilesPanel({
     setEditingId(null)
     const next = newProfileForm(seed)
     setForm(next)
+    setFromApply(false)
     feedback.begin(next)
   }
 
@@ -811,6 +816,7 @@ function ProfilesPanel({
       else document.getElementById('paycheck-effective-date')?.focus()
       const next = newProfileForm(latestOf([...current.current.profiles.filter((p) => p.id !== echo.id), echo]))
       setForm(next)
+      setFromApply(false)
       feedback.saved(next, echo.id, true)
       setEditingId(null)
       return current.current.onChanged()
@@ -846,6 +852,40 @@ function ProfilesPanel({
     }).finally(() => setBusy(false))
   }
 
+  // One render for the five percent boxes, which now sit in two groups (Contributions, then
+  // Withholding & benefits): PCT_FIELDS' order stays the boxes' DOM order either way.
+  const pctBox = ({ field, label }: { field: PctField; label: string }) =>
+    field === 'espp_pct' ? (
+      // The advisory sits OUTSIDE the label, under its box (the HSA count field's shape): a label's
+      // text is its box's accessible name, and a sentence swallowed into it would rename the box.
+      <div className="form-field" key={field}>
+        <label className="form-field">
+          {label}
+          <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+        </label>
+        {/* 2026-12-06 spec §7: when a rate can change, and what it never moves. */}
+        <span className="form-field-note">{ESPP_RATE_ADVISORY}</span>
+      </div>
+    ) : (
+      <label className="form-field" key={field}>
+        {label}
+        {/* State stays HUMAN-scale ("13" = 13%); the shift to the stored fraction
+            happens at the wire, in submit's `pct`. */}
+        <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+      </label>
+    )
+
+  // The inset's mode words (2026-12-08 manage tabs redesign spec §3.1): the row an edit changes, by
+  // its stored date; or what a new profile starts from — the scenario an Apply brought, until the
+  // form is next refilled from a row, else a copy of the newest-dated row (`latest`), and only when
+  // there is one to copy.
+  const edited = editingId === null ? undefined : profiles.find((p) => p.id === editingId)
+  const mode = editingId !== null
+    ? (edited === undefined ? null : `effective ${formatDate(edited.effective_date)}`)
+    : fromApply
+      ? 'starts from the changes you tried'
+      : (latest === undefined ? null : 'starts as a copy of the latest profile')
+
   return (
     <section className="card">
       <h2 className="eyebrow">
@@ -853,8 +893,9 @@ function ProfilesPanel({
         <InfoHint text="One profile per comp change; the breakdown uses the profile in force today unless a row is pinned. Percentages are entered as percents (13 = 13%) and stored as fractions with nine decimal places; withholding is a tax rather than a contribution, so it is not part of the 100% check." />
       </h2>
       {/* Two sentences (2026-09-13 polish spec §14; audit C7): the percent/fraction rule the
-          intro used to repeat lives in the heading's hint, once. */}
-      <p className="drill-hint">
+          intro used to repeat lives in the heading's hint, once. They are the card's rules line
+          (2026-12-08 manage tabs redesign spec §1.5) as they stand: they already fit. */}
+      <p className="drill-hint form-rules">
         One row per comp change, newest first. A new profile starts as a copy of the current
         one — change what moved and give it the date it takes effect on.
       </p>
@@ -1001,131 +1042,139 @@ function ProfilesPanel({
           submit()
         }}
       >
-        <label>
-          Effective date
-          <input
-            // The form's first entry field, so the save-success path can hand the caret
-            // back to it by id (spec §5.1's focus-return).
-            id="paycheck-effective-date"
-            className="field-input"
-            type="date"
-            name="effective_date" value={form.effective_date}
-            onChange={(e) => set('effective_date')(e.target.value)}
-          />
-        </label>
-        {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur, a
-            formatted echo while blurred (the percents echo "13%", the money boxes
-            "$188,930.00"). No data-entry-scope on this form — it is one profile, so Enter
-            stays the browser's own implicit submit. */}
-        <label>
-          Annual salary
-          <AmountInput id="paycheck-annual_salary" value={form.annual_salary} onValueChange={set('annual_salary')} />
-        </label>
-        <label>
-          Pay periods per year
-          <input
-            className="field-input"
-            inputMode="numeric"
-            name="pay_periods_per_year" value={form.pay_periods_per_year}
-            onChange={(e) => set('pay_periods_per_year')(e.target.value)}
-          />
-        </label>
-        {PCT_FIELDS.map(({ field, label }) =>
-          field === 'espp_pct' ? (
-            // The advisory sits OUTSIDE the label (the HSA count field's shape): a label's text is
-            // its box's accessible name, and a sentence swallowed into it would rename the box.
-            <div className="paycheck-count-field" key={field}>
-              <label>
-                {label}
-                <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
-              </label>
-              {/* 2026-12-06 spec §7: when a rate can change, and what it never moves. */}
-              <span className="paycheck-field-note">{ESPP_RATE_ADVISORY}</span>
-            </div>
-          ) : (
-            <label key={field}>
-              {label}
-              {/* State stays HUMAN-scale ("13" = 13%); the shift to the stored fraction
-                  happens at the wire, in submit's `pct`. */}
-              <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
-            </label>
-          ),
-        )}
-        <label>
-          Dental &amp; vision
-          <AmountInput
-            id="paycheck-dental_vision_per_check" value={form.dental_vision_per_check}
-            onValueChange={set('dental_vision_per_check')}
-          />
-        </label>
-        <label>
-          HSA
-          <AmountInput id="paycheck-hsa_per_check" value={form.hsa_per_check} onValueChange={set('hsa_per_check')} />
-        </label>
-        <label>
-          HSA coverage
-          {/* A tier, not a figure: the three stored values are the whole domain, so this is
-              a select and there is nothing to validate at submit. */}
-          <select
-            className="field-input"
-            name="hsa_coverage" value={form.hsa_coverage}
-            onChange={(e) => setCoverage(e.target.value)}
-          >
-            {HSA_COVERAGES.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {/* One rule around four boxes, because the match is a POLICY, not four unrelated
-            columns — and the sentence under them reads it back in the order it applies. */}
-        <fieldset className="paycheck-match">
-          <legend>Employer 401(k) match</legend>
-          {MATCH_FIELDS.map(({ field, label, rate }) => (
-            <label key={field}>
-              {label}
-              <AmountInput
-                kind={rate ? 'percent' : 'money'}
-                id={`paycheck-${field}`} value={form[field]}
-                onValueChange={set(field)}
+        {/* The inset's title row (spec §1.1, §3.1): what the form does, then in muted words the row
+            it edits or what a new one starts from. An h3, one level under the card's own h2. */}
+        <div className="form-inset-head">
+          <h3 className="form-inset-title">{editingId !== null ? 'Edit profile' : 'New profile'}</h3>
+          {mode !== null && <span className="form-inset-mode">{mode}</span>}
+        </div>
+        {/* Titled groups in the fields' own order (spec §1.3, §3.1): they add boundaries and never
+            reorder — the DOM order of the boxes is exactly the one the form always had. */}
+        <fieldset className="form-group">
+          <legend className="form-group-title">Pay</legend>
+          <div className="form-fields">
+            <label className="form-field">
+              Effective date
+              <input
+                // The form's first entry field, so the save-success path can hand the caret
+                // back to it by id (spec §5.1's focus-return).
+                id="paycheck-effective-date"
+                className="field-input"
+                type="date"
+                name="effective_date" value={form.effective_date}
+                onChange={(e) => set('effective_date')(e.target.value)}
               />
             </label>
-          ))}
-          <p className="paycheck-match-words">{matchWords(form)}</p>
+            {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur, a
+                formatted echo while blurred (the percents echo "13%", the money boxes
+                "$188,930.00"). No data-entry-scope on this form — it is one profile, so Enter
+                stays the browser's own implicit submit. */}
+            <label className="form-field">
+              Annual salary
+              <AmountInput id="paycheck-annual_salary" value={form.annual_salary} onValueChange={set('annual_salary')} />
+            </label>
+            <label className="form-field">
+              Pay periods per year
+              <input
+                className="field-input"
+                inputMode="numeric"
+                name="pay_periods_per_year" value={form.pay_periods_per_year}
+                onChange={(e) => set('pay_periods_per_year')(e.target.value)}
+              />
+            </label>
+          </div>
         </fieldset>
-        {/* The match's twin, and the same rule around it: the employer's HSA deposit is a
-            POLICY, not three unrelated columns, and the sentence reads it back in the order
-            it applies. Same class — one fieldset shape for both policies. */}
-        <fieldset className="paycheck-match">
-          <legend>Employer HSA contribution</legend>
-          {EMPLOYER_HSA_FIELDS.map(({ field, label, money }) =>
-            money ? (
-              <label key={field}>
+        <fieldset className="form-group">
+          <legend className="form-group-title">Contributions</legend>
+          <div className="form-fields">
+            {PCT_FIELDS.filter(({ field }) => field !== 'withholding_pct').map(pctBox)}
+          </div>
+        </fieldset>
+        <fieldset className="form-group">
+          <legend className="form-group-title">Withholding &amp; benefits</legend>
+          <div className="form-fields">
+            {PCT_FIELDS.filter(({ field }) => field === 'withholding_pct').map(pctBox)}
+            <label className="form-field">
+              Dental &amp; vision
+              <AmountInput
+                id="paycheck-dental_vision_per_check" value={form.dental_vision_per_check}
+                onValueChange={set('dental_vision_per_check')}
+              />
+            </label>
+            <label className="form-field">
+              HSA
+              <AmountInput id="paycheck-hsa_per_check" value={form.hsa_per_check} onValueChange={set('hsa_per_check')} />
+            </label>
+            <label className="form-field">
+              HSA coverage
+              {/* A tier, not a figure: the three stored values are the whole domain, so this is
+                  a select and there is nothing to validate at submit. */}
+              <select
+                className="field-input"
+                name="hsa_coverage" value={form.hsa_coverage}
+                onChange={(e) => setCoverage(e.target.value)}
+              >
+                {HSA_COVERAGES.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </fieldset>
+        {/* One group around four boxes, because the match is a POLICY, not four unrelated
+            columns — and the sentence under them reads it back in the order it applies. */}
+        <fieldset className="form-group">
+          <legend className="form-group-title">Employer 401(k) match</legend>
+          <div className="form-fields">
+            {MATCH_FIELDS.map(({ field, label, rate }) => (
+              <label className="form-field" key={field}>
                 {label}
-                <AmountInput id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+                <AmountInput
+                  kind={rate ? 'percent' : 'money'}
+                  id={`paycheck-${field}`} value={form[field]}
+                  onValueChange={set(field)}
+                />
               </label>
-            ) : (
-              // The note sits OUTSIDE the label: a label's text is its accessible name, and
-              // a caveat swallowed into it would rename the box.
-              <div className="paycheck-count-field" key={field}>
-                <label>
+            ))}
+          </div>
+          <p className="form-field-note paycheck-match-words">{matchWords(form)}</p>
+        </fieldset>
+        {/* The match's twin, and the same shape around it: the employer's HSA deposit is a
+            POLICY, not three unrelated columns, and the sentence reads it back in the order
+            it applies. */}
+        <fieldset className="form-group">
+          <legend className="form-group-title">Employer HSA contribution</legend>
+          <div className="form-fields">
+            {EMPLOYER_HSA_FIELDS.map(({ field, label, money }) =>
+              money ? (
+                <label className="form-field" key={field}>
                   {label}
-                  {/* A count gets a plain box: a currency mask would print "$2.00" people. */}
-                  <input
-                    className="field-input"
-                    inputMode="numeric"
-                    name={field} value={form[field]}
-                    onChange={(e) => set(field)(e.target.value)}
-                  />
+                  <AmountInput id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
                 </label>
-                {/* Self-only coverage covers nobody else, so the per-head amount is only ever
-                    earned under family coverage (spec §2.5). */}
-                <span className="paycheck-field-note">Counts only with family coverage.</span>
-              </div>
-            ),
-          )}
-          <p className="paycheck-match-words">{employerHsaWords(form)}</p>
+              ) : (
+                // The note sits OUTSIDE the label, under its box: a label's text is its accessible
+                // name, and a caveat swallowed into it would rename the box.
+                <div className="form-field" key={field}>
+                  <label className="form-field">
+                    {label}
+                    {/* A count gets a plain box: a currency mask would print "$2.00" people. */}
+                    <input
+                      className="field-input"
+                      inputMode="numeric"
+                      name={field} value={form[field]}
+                      onChange={(e) => set(field)(e.target.value)}
+                    />
+                  </label>
+                  {/* Self-only coverage covers nobody else, so the per-head amount is only ever
+                      earned under family coverage (spec §2.5). */}
+                  <span className="form-field-note">Counts only with family coverage.</span>
+                </div>
+              ),
+            )}
+          </div>
+          <p className="form-field-note paycheck-match-words">{employerHsaWords(form)}</p>
         </fieldset>
         {/* The all-in rate's optional split, LAST and behind a disclosure (2026-09-13 polish
             spec §11; audit W8): it is blank for most rows until a paystub says otherwise, and
@@ -1138,17 +1187,18 @@ function ProfilesPanel({
           className="paycheck-split"
           defaultOpen={form.fed_withholding_pct !== '' || form.state_withholding_pct !== ''}
         >
-          <div className="paycheck-match paycheck-split-grid">
+          <div className="form-fields">
             {OPTIONAL_PCT_FIELDS.map(({ field, label }) => (
-              <label key={field}>
+              <label className="form-field" key={field}>
                 {label}
                 <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
               </label>
             ))}
-            <p className="paycheck-match-words">{WITHHOLDING_SPLIT_HINT}</p>
           </div>
+          <p className="form-field-note paycheck-match-words">{WITHHOLDING_SPLIT_HINT}</p>
         </Disclosure>
-        <label className="span-2">
+        {/* Free text across the inset's full width (spec §3.1); the grammar draws it in the UI font. */}
+        <label className="form-field paycheck-notes">
           Notes
           <input
             className="field-input"
@@ -1156,12 +1206,10 @@ function ProfilesPanel({
             onChange={(e) => set('notes')(e.target.value)}
           />
         </label>
-        <div className="paycheck-form-actions">
+        <div className="paycheck-form-actions form-inset-foot">
           <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
             {editingId !== null ? 'Save profile' : 'Add profile'}
           </SaveButton>
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
           {editingId !== null && (
             <BusyButton
               type="button"
@@ -1176,6 +1224,11 @@ function ProfilesPanel({
               hands the caret to the slot; named "Close the new profile form". Escape does the same
               (useFormInset). */}
           <FormInsetClose inset={inset} what="new profile" />
+          {/* Every inset's foot reads the same way (spec §1.4): its buttons first — the submit, then
+              Cancel or Close — then the status words, then a failed save's message on a line of its
+              own (.error-banner, PaycheckPage.css). */}
+          <SaveStatus state={saveState} />
+          <FeedBanner error={error} />
         </div>
       </form>
     </section>

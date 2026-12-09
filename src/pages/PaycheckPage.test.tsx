@@ -948,8 +948,11 @@ describe('PaycheckPage — the profile form', () => {
     const note = screen.getByText(
       'Raise your rate in open enrollment for the next period; outside it you may lower it once per period. A change never moves your subscription price.',
     )
-    expect(note.className).toBe('paycheck-field-note')
-    expect(note.closest('.paycheck-count-field')).toBe(box.closest('.paycheck-count-field'))
+    // Under its box, in the grammar's note (2026-12-08 manage tabs redesign spec §1.3): the box's
+    // field and its note share one grid cell, so the note never lifts a neighbour's box.
+    expect(note.className).toBe('form-field-note')
+    expect(box.closest('div.form-field')).not.toBeNull()
+    expect(note.closest('div.form-field')).toBe(box.closest('div.form-field'))
     // Outside the label: a label's text is the box's accessible name.
     expect(note.closest('label')).toBeNull()
   })
@@ -1620,6 +1623,114 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     expect(profileForm().hidden).toBe(false)
     expect(slotRow().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add profile' }))
+  })
+
+  // The inset's insides (spec §1.1, §1.3, §3.1): a title row, the fields in titled groups that
+  // follow their own order, the split, Notes, then the foot.
+  it('keeps every box in today’s DOM order', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    const order = [...profileForm().querySelectorAll('input, select')].map((box) => box.id || box.getAttribute('name'))
+    expect(order).toEqual([
+      'paycheck-effective-date', 'paycheck-annual_salary', 'pay_periods_per_year',
+      'paycheck-trad_401k_pct', 'paycheck-roth_401k_pct', 'paycheck-after_tax_401k_pct', 'paycheck-espp_pct',
+      'paycheck-withholding_pct', 'paycheck-dental_vision_per_check', 'paycheck-hsa_per_check', 'hsa_coverage',
+      'paycheck-match_rate_1', 'paycheck-match_band_1', 'paycheck-match_rate_2', 'paycheck-match_band_2',
+      'paycheck-hsa_employer_annual', 'paycheck-hsa_employer_per_dependent', 'hsa_dependents',
+      'paycheck-fed_withholding_pct', 'paycheck-state_withholding_pct', 'notes',
+    ])
+  })
+
+  it('draws a title row, five titled groups, the split, Notes and the foot, in that order', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    const form = profileForm()
+    expect(form.className).toBe('paycheck-form form-inset form-inset-raised')
+    const head = form.querySelector('.form-inset-head')!
+    expect(head.querySelector('h3.form-inset-title')?.textContent).toBe('New profile')
+    expect(head.querySelector('.form-inset-mode')?.textContent).toBe('starts as a copy of the latest profile')
+    const legends = [...form.querySelectorAll('fieldset.form-group > legend.form-group-title')].map((legend) => legend.textContent)
+    expect(legends).toEqual(['Pay', 'Contributions', 'Withholding & benefits', 'Employer 401(k) match', 'Employer HSA contribution'])
+    const groupOf = (label: string) => field(label).closest('fieldset.form-group')?.querySelector('legend')?.textContent
+    expect(['Effective date', 'Annual salary', 'Pay periods per year'].map(groupOf)).toEqual(['Pay', 'Pay', 'Pay'])
+    expect(['Traditional 401(k) %', 'ESPP %'].map(groupOf)).toEqual(['Contributions', 'Contributions'])
+    expect(['Withholding %', 'Dental & vision', 'HSA', 'HSA coverage'].map(groupOf)).toEqual(Array(4).fill('Withholding & benefits'))
+    expect(groupOf('Second match band')).toBe('Employer 401(k) match')
+    expect(groupOf('Additional individuals covered')).toBe('Employer HSA contribution')
+    // Every box sits in the grammar's grid, its label over it in sentence case.
+    for (const label of ['Effective date', 'Pay periods per year', 'ESPP %', 'HSA coverage', 'First match band', 'Federal withholding %']) {
+      expect(field(label).closest('label')?.className, label).toBe('form-field')
+      expect(field(label).closest('.form-fields'), label).not.toBeNull()
+    }
+    // The count's caveat sits under its own box, as the ESPP advisory does.
+    expect(screen.getByText('Counts only with family coverage.').closest('div.form-field')).toBe(
+      field('Additional individuals covered').closest('div.form-field'),
+    )
+    const details = screen.getByText('Withholding split (optional)').closest('details')!
+    const notes = field('Notes').closest('label')!
+    expect(notes.className).toBe('form-field paycheck-notes')
+    const foot = form.querySelector('.form-inset-foot')!
+    expect(foot.className).toBe('paycheck-form-actions form-inset-foot')
+    expectInDocumentOrder(head, screen.getByText('Employer HSA contribution'), details, notes, foot)
+    expect(foot.contains(screen.getByRole('button', { name: 'Add profile' }))).toBe(true)
+    expect(foot.contains(screen.getByRole('button', { name: 'Close the new profile form' }))).toBe(true)
+    // The card's rules line: the two sentences it already had.
+    expect(screen.getByText(/One row per comp change, newest first./).className).toBe('drill-hint form-rules')
+  })
+
+  it('lines up the foot: the submit, then Cancel or Close, then the status words', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    type('Notes', 'A note not saved yet')
+    const foot = profileForm().querySelector('.form-inset-foot')!
+    expectInDocumentOrder(
+      screen.getByRole('button', { name: 'Add profile' }),
+      screen.getByRole('button', { name: 'Close the new profile form' }),
+      screen.getByText('Unsaved changes'),
+    )
+    expect(foot.contains(screen.getByText('Unsaved changes'))).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
+    type('Notes', 'An edited note')
+    expectInDocumentOrder(
+      screen.getByRole('button', { name: 'Save profile' }),
+      screen.getByRole('button', { name: 'Cancel the profile edit' }),
+      screen.getByText('Unsaved changes'),
+    )
+  })
+
+  it('titles an Edit with the row it changes', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
+    const head = profileForm().querySelector('.form-inset-head')!
+    expect(head.querySelector('.form-inset-title')?.textContent).toBe('Edit profile')
+    expect(head.querySelector('.form-inset-mode')?.textContent).toBe('effective Jan 1, 2025')
+  })
+
+  it('says an Apply’s form starts from the changes tried, until a save refills it from a row', async () => {
+    vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
+    renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
+    await screen.findByText('Payroll savings')
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    await screen.findAllByLabelText('Traditional 401(k) %')
+    const mode = () => profileForm().querySelector('.form-inset-mode')?.textContent
+    expect(mode()).toBe('starts from the changes you tried')
+    type('Effective date', '2026-07-01')
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    // The save's reseed refills the form from the newest row: a copy again, and the words say so.
+    await waitFor(() => expect(mode()).toBe('starts as a copy of the latest profile'))
+  })
+
+  it('names no source for a new profile when there is none to copy', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue([])
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByLabelText('Effective date')
+    expect(profileForm().querySelector('.form-inset-title')?.textContent).toBe('New profile')
+    expect(profileForm().querySelector('.form-inset-mode')).toBeNull()
   })
 })
 
