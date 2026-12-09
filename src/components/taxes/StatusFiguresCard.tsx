@@ -266,7 +266,9 @@ export default function StatusFiguresCard({
     <form
       // A sub-card of its own over the tables (2026-12-08 redesign spec §2.5): the three figures
       // were a loose pair of rows between the tabs and the first table, and read as part of neither.
-      className="tax-section status-figures"
+      // The form grammar's sub-card since the input pages redesign. `tax-section` went: its margin,
+      // from a later sheet, would override the sub-card's.
+      className="form-subcard status-figures"
       data-entry-scope=""
       // A tab load replaces this card: nothing typed now could survive it (review M1). The house's
       // loading card (MonthlyUpdatePage's review step): marked busy, and inert until it lands.
@@ -280,12 +282,12 @@ export default function StatusFiguresCard({
     >
       {/* The status these figures belong to, named beside the heading rather than in it: the
           heading stays "Deductions & credits" for a reader, and the tab above already says it. */}
-      <div className="status-figures-head">
-        <h3 className="status-figures-title">
+      <div className="form-subcard-head status-figures-head">
+        <h3 className="form-subcard-title status-figures-title">
           Deductions &amp; credits
           <InfoHint text="The three published figures that move with filing status, for this year under the status of this tab. They save on their own, apart from the tables; a cleared box unsets its figure." />
         </h3>
-        <span className="status-figures-for">{label}</span>
+        <span className="form-pill status-figures-for">{label}</span>
       </div>
       {note !== null && <p className="drill-hint">{note}</p>}
       {/* Side by side, a label over each box and its "last year's" offer under it (spec §2.5). */}

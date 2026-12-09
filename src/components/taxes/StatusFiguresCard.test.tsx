@@ -123,6 +123,14 @@ describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
     expect(heading.closest('form')?.classList.contains('status-figures')).toBe(true)
     expect(heading.parentElement?.querySelector('.status-figures-for')?.textContent).toBe('Married filing jointly')
     expect(heading.closest('form')?.querySelector('.tax-input-grid')?.classList.contains('status-figures-grid')).toBe(true)
+    // The form grammar's sub-card (2026-12-08 input pages redesign spec §1): its frame, head, title
+    // and pill — and no `.tax-section`, whose margin would fight the sub-card's from a later sheet.
+    const card = heading.closest('form') as HTMLElement
+    expect(card.classList.contains('form-subcard')).toBe(true)
+    expect(card.classList.contains('tax-section')).toBe(false)
+    expect(heading.classList.contains('form-subcard-title')).toBe(true)
+    expect(heading.parentElement?.classList.contains('form-subcard-head')).toBe(true)
+    expect(heading.parentElement?.querySelector('.status-figures-for')?.classList.contains('form-pill')).toBe(true)
   })
 
   it('shows the stored figures, and offers last year’s only to an empty box', () => {

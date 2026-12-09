@@ -1435,3 +1435,215 @@
     }
   }
 }
+
+/* ── The form grammar (2026-12-08 input pages redesign spec §1) ─────────────────────────────────
+   The Tax tables redesign's look, made generic: a page with many inputs draws its sections, cards,
+   rules line, control band, sub-card, inset panels and "add" slots with these classes, beside
+   classes of its own. Every value is the one the Tax tables page carried in taxes.css, moved here
+   verbatim — that page renders pixel-identical. At the end of the sheet on purpose: .form-rules
+   sits on a .drill-hint, and must come after it to win its margin. */
+
+/* A titled run of cards. The title carries a rule to the card's edge, so the eye reads the break
+   between two kinds of thing before it reads a single card. */
+.form-section {
+  margin-top: 1.5rem;
+}
+
+.form-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.form-section-title::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+/* Two independent stacks, the split chosen by the page from its cards' estimated heights — a
+   contiguous split, so the first stack reads down and then the second, in order for the eye, the
+   keyboard and a screen reader. Two stacks down to 900px of PAGE (the named container, so 1280 —
+   ≈990px — keeps two and the dock gets one), then the stacks stack, still in order. */
+.form-columns {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.form-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+@container page (max-width: 899px) {
+  .form-columns {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* A card: raised off its page's surface, so each group of inputs is an object of its own rather
+   than a run of rows that flows into the next — its title, and one muted line saying what it is. */
+.form-card {
+  padding: 0.85rem 1rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.form-card-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.form-card-note {
+  margin: 0.15rem 0 0.55rem;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* The entry rules, just above what they govern. */
+.form-rules {
+  max-width: 110ch;
+  margin: 0;
+}
+
+/* The control band: a label naming what the control is FOR, its hint beside it, then the control.
+   .form-tabs is the band's larger .segmented, the pressed button in the accent, painted by the
+   button itself at the tabs' own weight, so a press never shifts the others. Each rule names
+   .segmented as well, so it outranks shell.css's and this sheet's `.segmented button` whatever order
+   they load in. aria-current="location" is a scroll-spy's pressed button (the Monthly update's
+   Jump to bar). */
+.form-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.9rem;
+  margin: 0.35rem 0 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.form-bar-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.form-bar-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.segmented.form-tabs {
+  flex-wrap: wrap;
+  margin-bottom: 0;
+  background: var(--surface);
+}
+
+.segmented.form-tabs button {
+  padding: 0.45rem 0.95rem;
+  font-size: 0.88rem;
+}
+
+.segmented.form-tabs button:not(.active, [aria-current="location"]):hover {
+  color: var(--text);
+}
+
+/* The pressed tab in the accent, its ink --on-accent (the primary button's pair: 6.0:1 dark, 5.1:1
+   light). */
+.segmented.form-tabs button.active,
+.segmented.form-tabs button[aria-current="location"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Its focus ring. shell.css rings a segmented button in the accent, 2px inside its edge, and that
+   ring vanishes on the accent fill (1:1). So the pressed tab is ringed in its own ink, inset so a
+   band of accent frames it (6.0:1 dark, 5.1:1 light). */
+.segmented.form-tabs button.active:focus-visible,
+.segmented.form-tabs button[aria-current="location"]:focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: -4px;
+}
+
+/* A sub-card: the accent in its border, so it reads as the page's own figures rather than one more
+   card. Its head row holds its title and a pill naming what the figures are for. */
+.form-subcard {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface-2));
+}
+
+.form-subcard-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  margin-bottom: 0.7rem;
+}
+
+.form-subcard-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.form-pill {
+  padding: 0.05rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* An inset panel inside a card, on the page's own surface (one person's own table, say), and its
+   small title. */
+.form-inset {
+  padding: 0.6rem 0.75rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.form-inset-title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The offer to add something, drawn as a dashed slot to fill. Two classes, so it outranks .button
+   and .button:hover whatever order the sheets load in. */
+.button.form-add {
+  padding: 0.35rem 0.75rem;
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.button.form-add:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}

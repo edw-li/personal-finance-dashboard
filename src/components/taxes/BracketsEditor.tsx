@@ -50,7 +50,7 @@ const label = jurisdictionLabel
 // Mirrors the API's own ceiling (app/api/taxes.py MAX_BRACKETS).
 const MAX_BRACKETS = 12
 
-// The 1rem between two tables in a column (taxes.css .bracket-column): the split charges each column
+// The 1rem between two tables in a column (panels.css .form-column): the split charges each column
 // its own, so a column of many short tables is not mistaken for a short column.
 const STACK_GAP = 16
 
@@ -652,12 +652,12 @@ export default function BracketsEditor({
   // only when the split itself moves (a tab switch, a clone). A section the held split has no entry
   // for (an extra jurisdiction arriving mid-tab) is one stack until the split is next read.
   const columns = (groups: ReactNode[], at: number = groups.length) => [
-    <div key="first" className="bracket-column">
+    <div key="first" className="form-column bracket-column">
       {groups.slice(0, at)}
     </div>,
     ...(at < groups.length
       ? [
-          <div key="second" className="bracket-column">
+          <div key="second" className="form-column bracket-column">
             {groups.slice(at)}
           </div>,
         ]
@@ -973,7 +973,7 @@ export default function BracketsEditor({
               strip buttons all carry their context the same way. */}
           <button
             type="button"
-            className="button bracket-person-add"
+            className="button form-add bracket-person-add"
             onClick={() => addPersonTable(name, person.id)}
           >
             <Plus size={14} aria-hidden="true" />
@@ -986,7 +986,7 @@ export default function BracketsEditor({
     return (
       <BracketForm
         key={`${activeStatus}:${person.id}`}
-        className="bracket-person"
+        className="form-inset bracket-person"
         tableKey={key}
         title={title}
         dirty={JSON.stringify(rows) !== JSON.stringify(tablesOf(payload)[key])}
@@ -999,7 +999,7 @@ export default function BracketsEditor({
         onRemove={stored ? anchor => submit(name, person, [], anchor, true) : undefined}
         onDiscard={stored ? undefined : () => discardPersonTable(key)}
       >
-        <h5 className="bracket-person-head">{title}</h5>
+        <h5 className="form-inset-title bracket-person-head">{title}</h5>
         <BracketRows
           title={title}
           rows={rows}
@@ -1027,7 +1027,7 @@ export default function BracketsEditor({
     // The group is one stack entry: the table and the strip that qualifies it stay together
     // (2026-09-13 polish spec §12).
     return (
-      <div key={name} className="bracket-group">
+      <div key={name} className="form-card bracket-group">
         <BracketForm
           key={`${activeStatus}:${name}`}
           className="bracket-block"
@@ -1040,12 +1040,12 @@ export default function BracketsEditor({
           onAdd={() => addRow(name)}
           onSave={anchor => save(name, anchor)}
         >
-          <h4 className="bracket-card-title">
+          <h4 className="form-card-title bracket-card-title">
             {label(name)} brackets
             {perWorker ? ' — default for everyone' : ''}
             {badgeFor(name)}
           </h4>
-          <p className="bracket-card-note">{TABLE_NOTES[name]}</p>
+          <p className="form-card-note bracket-card-note">{TABLE_NOTES[name]}</p>
           <BracketRows
             title={label(name)}
             rows={rows}
@@ -1073,10 +1073,10 @@ export default function BracketsEditor({
 
   // An importer-written jurisdiction: shown, never written (the API only writes the six).
   const extraCard = (name: string) => (
-    <div key={name} className="bracket-group">
+    <div key={name} className="form-card bracket-group">
       <div className="bracket-block">
-        <h4 className="bracket-card-title">{label(name)} brackets</h4>
-        <p className="bracket-card-note">
+        <h4 className="form-card-title bracket-card-title">{label(name)} brackets</h4>
+        <p className="form-card-note bracket-card-note">
           Imported jurisdiction — the API only writes the six above, so this table is
           read-only here.
         </p>
@@ -1115,11 +1115,11 @@ export default function BracketsEditor({
           this control only picks the tables this card edits. First under the title, on a band
           of its own, with an empty status marked "not set up" (2026-12-08 redesign spec §2.2):
           the card's own question — whose tables are these? — is answered before anything else. */}
-      <div className="bracket-status-row">
+      <div className="form-bar bracket-status-row">
         {/* The label and its hint travel together, so a narrow page that wraps the tabs under them
             never strands the (i) on a line of its own. */}
-        <span className="bracket-status-head">
-          <span className="bracket-status-label">Tables for status</span>
+        <span className="form-bar-head bracket-status-head">
+          <span className="form-bar-label bracket-status-label">Tables for status</span>
           <InfoHint text="Which status' tables this card's Saves rewrite. The year's own filing status — the tables the engine walks — is changed with Change… in the scope row at the top of the page." />
         </span>
         {/* No sliding indicator: the pressed tab's ink is the accent's own, which on the bare bar
@@ -1127,7 +1127,7 @@ export default function BracketsEditor({
             in the frame it is pressed. */}
         <SegmentedGroup
           variant="toggle"
-          className="bracket-status-tabs"
+          className="form-tabs bracket-status-tabs"
           animateIndicator={false}
           role="group"
           aria-label="Tables for status"
@@ -1207,16 +1207,16 @@ export default function BracketsEditor({
         />
       )}
       {/* The entry rules, over the tables they govern (2026-12-08 redesign spec §2.6). */}
-      <p className="drill-hint bracket-rules">
+      <p className="drill-hint form-rules bracket-rules">
         Rates are entered as percents (37 = 37%) and stored as fractions with 4 decimal
         places, so a percent keeps 2 (37.005 saves as 37.01%); thresholds keep 2 as well.
         Every table starts at a 0 threshold and climbs; saving an empty table deletes that
         jurisdiction&apos;s rows. Each table saves on its own.
       </p>
       {sections.map((section, index) => (
-        <div key={section.id} className="bracket-section">
-          <h3 className="bracket-section-title">{section.title}</h3>
-          <div className="bracket-columns">
+        <div key={section.id} className="form-section bracket-section">
+          <h3 className="form-section-title bracket-section-title">{section.title}</h3>
+          <div className="form-columns bracket-columns">
             {columns(
               section.kind === 'imported' ? section.names.map(extraCard) : section.names.map(tableCard),
               split.at[index],
