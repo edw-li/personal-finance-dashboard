@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { MOTION } from './motion'
-import { SANKEY_MARKS, claimNodeName, describeLinks, linkDescription, makeSankeyTooltipFormatter, sankeyCsv } from './sankey'
+import {
+  SANKEY_MARKS,
+  claimNodeName,
+  describeLinks,
+  linkDescription,
+  makeSankeyTooltipFormatter,
+  sankeyCsv,
+  shareOf,
+  wholeName,
+} from './sankey'
 import type { SankeyLink, SankeyNode } from './sankey'
 import { INK } from './theme'
 import { isGrammarTooltip } from './tooltip'
@@ -108,6 +117,31 @@ describe('linkDescription / describeLinks', () => {
     expect(links).toEqual([{ source: 'Net pay', target: '<b>Rent</b>', value: 2000 }])
     // A link into a node the list does not hold still gets its lead.
     expect(describeLinks([], links)[0].description).toBe('Part of Net pay that goes to <b>Rent</b>.')
+  })
+})
+
+describe('shareOf / wholeName', () => {
+  it('works a share in whole cents: a part equal to its whole is exactly 1, and the parts of a whole sum to 1', () => {
+    expect(shareOf(250, 1000, 'Net pay')).toEqual({ value: 0.25, of: 'Net pay' })
+    // Float dust is not a figure: 0.1 + 0.2 is the 30 cents it was meant to be.
+    expect(shareOf(0.1 + 0.2, 0.3, 'Gross')).toEqual({ value: 1, of: 'Gross' })
+    const parts = [333.33, 333.33, 333.34]
+    const sum = parts.reduce((acc, part) => acc + shareOf(part, 1000, 'Gross')!.value, 0)
+    expect(Math.abs(sum - 1)).toBeLessThan(1e-12)
+  })
+
+  it('gives no share where there is no honest one: an empty whole, or a part outside it', () => {
+    expect(shareOf(10, 0, 'Gross')).toBeUndefined()
+    expect(shareOf(10, 0.004, 'Gross')).toBeUndefined() // under half a cent: an empty whole
+    expect(shareOf(1000.01, 1000, 'Gross')).toBeUndefined()
+    expect(shareOf(-1, 1000, 'Gross')).toBeUndefined()
+    expect(shareOf(Number.NaN, 1000, 'Gross')).toBeUndefined()
+    expect(shareOf(10, Number.POSITIVE_INFINITY, 'Gross')).toBeUndefined()
+  })
+
+  it('names a whole of several drawn nodes by their names, joined in drawn order', () => {
+    expect(wholeName(['Net pay'])).toBe('Net pay')
+    expect(wholeName(['Net pay', 'Refunds & credits', 'Drawdown'])).toBe('Net pay + Refunds & credits + Drawdown')
   })
 })
 

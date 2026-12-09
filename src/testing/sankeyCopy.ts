@@ -1,10 +1,10 @@
 // Test-only readers around the explain copy the sankey builders put on their option data (2026-12-09
-// dialog surfaces spec §3.5, §5.1): a node's kind, description and notes, a link's description. ECharts
-// ignores those keys, so what the chart DRAWS is the series without them: `geometry` is what every
-// geometry pin reads, and a copy test reads the raw series.
+// dialog surfaces spec §3.5, §5.1): a node's kind, description, notes and share, a link's description.
+// ECharts ignores those keys, so what the chart DRAWS is the series without them: `geometry` is what
+// every geometry pin reads, and a copy test reads the raw series.
 
 /** The only keys the copy may add to a node, and to a link. */
-export const NODE_COPY_KEYS: readonly string[] = ['kind', 'description', 'notes']
+export const NODE_COPY_KEYS: readonly string[] = ['kind', 'description', 'notes', 'share']
 export const LINK_COPY_KEYS: readonly string[] = ['description']
 
 function omit<T extends object>(value: T, keys: readonly string[]): T {

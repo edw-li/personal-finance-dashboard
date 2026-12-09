@@ -50,6 +50,16 @@ export interface SankeyNode {
   /** Short lines the dialog lists under the description. A figure here is the chart's own and the
    *  same string the tooltip prints (spec §3.4: no dialog figure may differ from the tooltip's). */
   notes?: string[]
+  /** The node's part of a whole the same chart draws, in the same time window (`shareOf`). Set only
+   *  where an honest whole exists; the dialog prints it as given and never works one out. */
+  share?: SankeyShare
+}
+
+/** A node's share (spec §3.5, C5): `value` in 0..1, worked from the figures the chart draws, and
+ *  `of` naming the whole as drawn — one node's name, or several joined by `wholeName`. */
+export interface SankeyShare {
+  value: number
+  of: string
 }
 
 export interface SankeyLink {
@@ -101,6 +111,21 @@ export function describeLinks(nodes: readonly SankeyNode[], links: readonly Sank
     ...link,
     description: linkDescription(link.source, link.target, described.get(link.target)),
   }))
+}
+
+/** A node's share of a whole, worked in whole cents: a part equal to its whole is exactly 1, and
+ *  parts that sum to their whole sum to 1. None where there is no honest share — an empty whole,
+ *  or a part outside it. */
+export function shareOf(value: number, whole: number, of: string): SankeyShare | undefined {
+  const part = Math.round(value * 100)
+  const total = Math.round(whole * 100)
+  if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0 || part < 0 || part > total) return undefined
+  return { value: part / total, of }
+}
+
+/** The name of a whole made of several drawn nodes: their names, in drawn order, joined by ' + '. */
+export function wholeName(names: readonly string[]): string {
+  return names.join(' + ')
 }
 
 export const SANKEY_MARKS: SankeySeriesOption = {
