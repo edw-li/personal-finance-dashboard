@@ -80,8 +80,9 @@ export interface CardsPanelHandle {
 }
 
 /**
- * Card roster: add/edit form + table. Archive = full-object PATCH flipping is_active
- * (history kept, optimizer ignores it). Batch Undo restores the card and every dependent row.
+ * Card roster: the table, then the add/edit inset on demand (+ New card, or a row's Edit). Archive =
+ * full-object PATCH flipping is_active (history kept, optimizer ignores it). Batch Undo restores the
+ * card and every dependent row.
  */
 export default function CardsPanel({
   cards,

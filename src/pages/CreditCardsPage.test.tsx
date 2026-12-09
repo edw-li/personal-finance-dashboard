@@ -374,6 +374,17 @@ beforeEach(() => {
   window.scrollBy = vi.fn()
 })
 
+// clearAllMocks keeps a mock's …Once queue: a test that stops before its held save or delete is called
+// (an early assertion failing) would hand its queued answers — a never-resolving promise among them —
+// to the next test that writes, so one defect would fail twice, the second time misleadingly. The six
+// write calls are reset after every test, as CompPage's and PaycheckPage's are; none has a default to
+// put back.
+afterEach(() => {
+  for (const write of [createCreditCard, updateCreditCard, deleteCreditCard, createRewardCategory, updateRewardCategory, deleteRewardCategory]) {
+    vi.mocked(write).mockReset()
+  }
+})
+
 /** The six-fetch payload the page stores under its snapshot key. */
 function snapshotFixture(cards: CreditCardOut[] = [vx(), SAVOR, RH]) {
   return {
