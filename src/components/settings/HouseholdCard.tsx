@@ -167,7 +167,7 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
         </Dialog>
         <FormAddSlot inset={memberDialog} label="+ New member" draftKept={newName.trim() !== ''} />
         <Dialog {...memberDialogProps}>
-          <form ref={memberFormRef} className="form-inset form-inset-raised household-add" hidden={!memberShown} onSubmit={(event) => { event.preventDefault(); addPerson() }}>
+          <form ref={memberFormRef} className="form-inset household-add" hidden={!memberShown} onSubmit={(event) => { event.preventDefault(); addPerson() }}>
             <div className="form-fields">
               <label className="form-field">Add a household member<input className="field-input" value={newName} readOnly={addState.status === 'saving'} onChange={(event) => { setNewName(event.target.value); addState.clearError() }} /></label>
             </div>

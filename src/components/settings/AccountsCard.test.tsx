@@ -1235,7 +1235,7 @@ it('opens the add form from the "+ New account" slot in a dialog, and Close hand
   // Never unmounted: closed, the form waits in the dialog layer's hidden holder, its own `hidden` kept.
   expect(form.hidden).toBe(true)
   expect(parked(form)).toBe(true)
-  expect(form.className).toBe('form-inset form-inset-raised')
+  expect(form.className).toBe('form-inset') // no inset fill in a dialog (D26)
   noDialog()
   // The roster first, then the slot: a dialog trigger.
   expectInDocumentOrder(table, slot())

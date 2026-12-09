@@ -625,7 +625,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                 select[name="parent_account_id"] and the one checkbox. */}
             <form
               ref={formRef}
-              className="form-inset form-inset-raised"
+              className="form-inset"
               hidden={!formShown}
               onSubmit={(e) => {
                 e.preventDefault()

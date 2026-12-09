@@ -430,7 +430,7 @@ export default function CategoriesCard() {
           <Dialog {...dialogProps}>
             <form
               ref={formRef}
-              className="form-inset form-inset-raised"
+              className="form-inset"
               hidden={!formShown}
               onSubmit={(e) => {
                 e.preventDefault()
