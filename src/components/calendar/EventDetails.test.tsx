@@ -1,7 +1,10 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import DetailPanelProvider from '../details/DetailPanelProvider'
 import { calendarEvent } from '../../testing/calendarFixtures'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 import type { CalendarEvent } from '../../types/api'
 import EventDetails from './EventDetails'
 
@@ -17,6 +20,22 @@ function mount(event: CalendarEvent) {
   return handlers
 }
 
+type DetailsProps = ComponentProps<typeof EventDetails>
+
+/** EventDetails as the shell hosts it: under the dialog layer's provider. */
+function mountInShell(event: CalendarEvent, over: Partial<DetailsProps> = {}) {
+  const handlers = { onEdit: vi.fn(), onDelete: vi.fn(), onOverride: vi.fn() }
+  const ui = (props: Partial<DetailsProps>) => (
+    <MemoryRouter>
+      <DetailPanelProvider>
+        <EventDetails event={event} deleting={false} saving={false} {...handlers} {...over} {...props} />
+      </DetailPanelProvider>
+    </MemoryRouter>
+  )
+  const view = render(ui({}))
+  return { ...handlers, rerender: (props: Partial<DetailsProps>) => view.rerender(ui(props)) }
+}
+
 const q3 = calendarEvent({
   date: '2026-09-15',
   type: 'tax_deadline',
@@ -27,14 +46,107 @@ const q3 = calendarEvent({
   basis: 'estimated',
 })
 
-describe('EventDetails', () => {
-  it('focuses Your figure and returns to its control on Cancel', () => {
-    mount(q3)
-    fireEvent.click(screen.getByRole('button', { name: 'Your figure' }))
-    expect(document.activeElement).toBe(screen.getByLabelText('Amount you paid'))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Your figure' }))
+// Your figure opens a small dialog (2026-12-09 dialog surfaces spec §4 #12): the form that mounted under
+// the details' buttons now stands over the page, and the caret goes back to its trigger when it closes.
+// It used to focus the box and return to the trigger inline (the first test here, before the batch).
+describe('EventDetails — Your figure in a dialog (2026-12-09 dialog surfaces §4 #12)', () => {
+  // Browser focus rules (review decision I7): the page under a dialog, or a parked form, refuses the caret.
+  let restoreFocus: () => void = () => {}
+  beforeEach(() => { restoreFocus = installRealisticFocus() })
+  afterEach(() => { restoreFocus() })
+
+  const figureDialog = () => screen.getByRole('dialog', { name: 'Your figure — Tax deadline — Q3 estimated payment' })
+  const trigger = () => screen.getByRole('button', { name: 'Your figure' })
+  /** A browser's click focuses the button it lands on; jsdom's does not. */
+  const press = (button: HTMLElement) => {
+    button.focus()
+    fireEvent.click(button)
+  }
+
+  it('opens a small dialog named for the event, its trigger says so, and the caret is in the amount', () => {
+    mountInShell(q3)
+    expect(trigger().getAttribute('aria-haspopup')).toBe('dialog')
+    press(trigger())
+    const dialog = figureDialog()
+    expect(dialog.classList.contains('dialog-s')).toBe(true)
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Amount you paid'))
+    expect(within(dialog).getByLabelText('Note')).toBeTruthy()
   })
+
+  it('Cancel, Escape and × each close it, and the caret returns to Your figure', () => {
+    mountInShell(q3)
+    press(trigger())
+    fireEvent.click(within(figureDialog()).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+    press(trigger())
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+    press(trigger())
+    fireEvent.click(within(figureDialog()).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('ignores a click outside: it holds a form (D6)', () => {
+    mountInShell(q3)
+    press(trigger())
+    const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(figureDialog()).toBeTruthy()
+  })
+
+  it('keeps Save figure quiet, and sends nothing, until the amount parses', () => {
+    const handlers = mountInShell(q3)
+    press(trigger())
+    const dialog = figureDialog()
+    fireEvent.change(within(dialog).getByLabelText('Amount you paid'), { target: { value: 'abc' } })
+    const save = within(dialog).getByRole('button', { name: 'Save figure' })
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(save)
+    expect(handlers.onOverride).not.toHaveBeenCalled()
+    expect(figureDialog()).toBe(dialog)
+    fireEvent.change(within(dialog).getByLabelText('Amount you paid'), { target: { value: '1250' } })
+    expect(save.getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('closes once the page confirms the save, the caret back on its trigger; a refused save stays open', async () => {
+    const onOverride = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    mountInShell(q3, { onOverride })
+    press(trigger())
+    fireEvent.change(within(figureDialog()).getByLabelText('Amount you paid'), { target: { value: '1250' } })
+    fireEvent.click(within(figureDialog()).getByRole('button', { name: 'Save figure' }))
+    // The refusal answers; the dialog keeps the typed figure for another try.
+    await act(async () => {})
+    expect((within(figureDialog()).getByLabelText('Amount you paid') as HTMLInputElement).value).toBe('1250')
+    fireEvent.click(within(figureDialog()).getByRole('button', { name: 'Save figure' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(trigger())
+    // The full override body (spec §13 — PUT is a full replace), both times.
+    expect(onOverride).toHaveBeenCalledTimes(2)
+    expect(onOverride).toHaveBeenLastCalledWith(q3, { done: false, hidden: false, note: null, amount: '1250' })
+  })
+
+  it('holds while the figure saves: × quiet, Escape kept', () => {
+    const view = mountInShell(q3)
+    press(trigger())
+    view.rerender({ saving: true })
+    const dialog = figureDialog()
+    expect(within(dialog).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(figureDialog()).toBe(dialog)
+  })
+
+  it('is for generated events only; Edit names the dialog it opens', () => {
+    mountInShell(calendarEvent({ date: '2026-08-12', type: 'custom', label: 'Zoo', id: 9 }))
+    expect(screen.queryByRole('button', { name: 'Your figure' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Edit' }).getAttribute('aria-haspopup')).toBe('dialog')
+  })
+})
+
+describe('EventDetails', () => {
   it('shows the amount with its basis badge, the detail and the Open link', () => {
     mount(q3)
     expect(screen.getByText('Tax deadline · Sep 15, 2026')).toBeTruthy()

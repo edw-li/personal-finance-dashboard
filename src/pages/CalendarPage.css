@@ -521,12 +521,13 @@
   padding: 1px 0;
 }
 
+/* Your figure's form, alone in its small dialog (2026-12-09 dialog surfaces §4 #12): the dialog body
+   brings the padding, so the 0.5rem it kept from the details' buttons above it is gone. */
 .cal-figure-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 
 .cal-figure-form label {

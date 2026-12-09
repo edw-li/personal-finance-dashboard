@@ -68,6 +68,19 @@ describe('CalendarPage.css — out-of-month days and the event popover (batch-2 
   })
 })
 
+describe('CalendarPage.css — Your figure in its dialog (2026-12-09 dialog surfaces §4 #12)', () => {
+  // The form used to mount under the details' buttons, 0.5rem below them. It now stands alone in a
+  // dialog body that brings its own padding: a top margin there was a gap above the first field.
+  it('lays the figure form out as before, without the gap it kept from the buttons above it', () => {
+    const form = declarationsFor('.cal-figure-form')
+    expect(form).toContain('display: flex;')
+    expect(form).toContain('flex-wrap: wrap;')
+    expect(form).toContain('align-items: flex-end;')
+    expect(form).toContain('gap: 0.5rem;')
+    expect(form).not.toMatch(/margin/)
+  })
+})
+
 describe('CalendarPage.css — the weekday header (2026-09-25 polish spec §3.4, PCC-04)', () => {
   // The header row is row 1 of the same grid (the ARIA rows are display: contents), and
   // grid-auto-rows sized it like a week: 76px for 15px of labels, a 65px blank band above the month.
