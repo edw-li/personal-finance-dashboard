@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -128,6 +128,30 @@ function StepButton({ name, target, icon, onStep }: {
     onClick={() => { if (target !== null) onStep(target) }}>{icon}</BusyButton>
 }
 
+interface LetGoProps {
+  held: boolean
+  onLetGo: () => void
+}
+
+/** A selection the page lets go takes its dialog with it (round 3, the Taxes lane review), and the provider
+ *  copies the dialog as it closes, for the exit fade. The commit that lets the selection go also takes the
+ *  detail out of the dialog, children first, before any effect runs: getSnapshotBeforeUpdate is the one hook
+ *  that runs before ANY of a commit's DOM changes, so the close is asked there, while the dialog is as the
+ *  reader saw it — the means F1's <Dialog> takes for its own exit copy (review I-1). Renders nothing. */
+class LetGo extends Component<LetGoProps> {
+  getSnapshotBeforeUpdate(previous: Readonly<LetGoProps>): null {
+    if (previous.held && !this.props.held) this.props.onLetGo()
+    return null
+  }
+
+  // React pairs getSnapshotBeforeUpdate with componentDidUpdate; there is nothing to do after.
+  componentDidUpdate(): void {}
+
+  render(): null {
+    return null
+  }
+}
+
 export default function ChartCard({
   title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false,
@@ -251,6 +275,8 @@ export default function ChartCard({
   // Decision D23: a closed explain dialog never reopens by itself. What this card has already shown, by
   // scope and selection id; the reader's own acts open the dialog themselves, whatever it has shown.
   const shownKey = useRef<string | null>(null)
+  // <LetGo> calls it as the page lets the selection go: closing a dialog that is not open does nothing.
+  const letGo = useCallback(() => closePanel?.(panelId), [closePanel, panelId])
   // The dialog's way back (review M16, P1-1), decided by where the pin came from. A press on the canvas
   // leaves the caret on nothing the reader can come back to — <body>, or in a browser the focusable <main>
   // the mousedown lands on — so "Show details" is the way back. On the first pin it is not drawn yet, so
@@ -285,7 +311,9 @@ export default function ChartCard({
   // same selection rebuilt by a refetch, a title that follows the data, a section shown again or an
   // Expand put away leave a closed dialog closed; an open one takes the new words (update reopens
   // nothing and leaves a dialog opened over it in place). A pin shown inline in Expand counts as shown.
-  // A selection the page clears makes its id new again.
+  // A selection the page lets go — its own Clear selection, in a page's own detail — takes its dialog
+  // with it, which would hold nothing now (round 3, the Taxes lane review; <LetGo> asks for the close
+  // before that commit empties the dialog), and its id is new again.
   useEffect(() => {
     if (!selected) {
       shownKey.current = null
@@ -414,6 +442,7 @@ export default function ChartCard({
 
   return (
     <>
+    <LetGo held={selected !== null} onLetGo={letGo} />
     {/* React context follows the React tree, not the portal: the content says itself that it is in a dialog. */}
     {selected && panel && !expanded && createPortal(<InDialogContext.Provider value={true}>{selectionContent}</InDialogContext.Provider>, detailHost)}
     {stepping && neighbours !== null && createPortal(<>

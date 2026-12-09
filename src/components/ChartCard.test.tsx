@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, useState } from 'react'
 import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -963,6 +963,41 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Table' }))
       fireEvent.click(screen.getByRole('button', { name: 'Inspect August' }))
       expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    // Round 3, the Taxes lane review: a page's own detail (CompositionPanel, AllocationPanel) clears the
+    // selection through the page; the dialog would hold nothing, so it leaves with it.
+    const PageWithClear = () => {
+      const [current, setCurrent] = useState<ChartSelection | null>(august)
+      return <ChartCard {...base} option={HISTORY} selection={current} onSelectionChange={setCurrent} selectionAdapter={() => august}
+        renderSelection={(selected) => <SelectionDetail selection={selected} chartTitle="Net worth" onClear={() => setCurrent(null)} />} />
+    }
+
+    it('closes when the page lets its selection go — the page’s own Clear selection', () => {
+      render(<DetailPanelProvider><PageWithClear /></DetailPanelProvider>)
+      const dialog = screen.getByRole('dialog', { name: 'August' })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Clear selection' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.queryByText('Pinned: August')).toBeNull()
+      // Picked again, it is new to the dialog.
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    // ...and fades out as the reader saw it, as after the card's own Clear selection: the provider copies
+    // the dialog as it closes, so the close must come before the commit that takes the detail out.
+    it('fades out with its detail in the exit copy when the page lets its selection go', () => {
+      Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+      try {
+        render(<DetailPanelProvider><PageWithClear /></DetailPanelProvider>)
+        fireEvent.click(within(screen.getByRole('dialog', { name: 'August' })).getByRole('button', { name: 'Clear selection' }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        const ghost = document.querySelector('.dialog.is-leaving') as HTMLElement
+        expect(figure(ghost)).toBe('$200.00')
+        expect(within(ghost).getByRole('button', { name: 'Clear selection', hidden: true })).toBeTruthy()
+      } finally {
+        delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+      }
     })
 
     it('hands an open dialog the new words', () => {

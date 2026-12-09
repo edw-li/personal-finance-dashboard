@@ -18,6 +18,7 @@ import type {
 import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import TaxesPage from './TaxesPage'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { installRealisticFocus } from '../testing/realisticFocus'
 import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate } from '../testing/filingFixtures'
@@ -1348,6 +1349,45 @@ describe('TaxesPage', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear selection' })[0])
     expect(trendCategories()).toBe('2023,2024')
     expect(screen.queryByText('Tax breakdown — 2023')).toBeNull()
+  })
+
+  // Production renders the page under DetailPanelProvider (round 3, the Taxes lane review): there the
+  // pinned year opens in the explain dialog — its figures, its return link and its breakdown — over the
+  // trend, which stays mounted with the pin on its card, as the dock held them on main. Clear selection
+  // in the dialog lets the year go and takes the dialog with it. The test above pins the inline path
+  // (no provider). The card is found by its heading: the dialog's subtitle repeats its title.
+  it('opens a pinned year in the explain dialog over the unchanged trend, under the provider', async () => {
+    const taxed2023 = summaryFor(2023)
+    taxed2023.federal = { ...taxed2023.federal, tax: '1000.00' }
+    vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [taxed2023, summaryFor(2024)] })
+    render(
+      <MemoryRouter initialEntries={['/taxes?section=summary']}>
+        <ConfirmProvider><DetailPanelProvider><TaxesPage /></DetailPanelProvider></ConfirmProvider>
+        <LocationProbe />
+      </MemoryRouter>,
+    )
+    const card = () => screen.getByRole('heading', { name: 'Tax composition by year' }).closest('.card') as HTMLElement
+    const chart = () => within(card()).getAllByTestId('echart')[0]
+    await waitFor(() => expect(chart().getAttribute('data-categories')).toBe('2023,2024'))
+
+    fireEvent.click(chart()) // the mock forwards the first category: 2023
+    const dialog = await screen.findByRole('dialog', { name: 'Tax year 2023' })
+    expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('Tax composition by year')
+    expect(within(dialog).getByRole('article', { name: 'Tax year 2023 selected values' })).toBeTruthy()
+    expect(within(dialog).getByText('Total tax')).toBeTruthy()
+    expect(within(dialog).getByRole('link', { name: 'Open 2023 return' }).getAttribute('href')).toBe('/taxes?section=summary&year=2023')
+    expect(within(dialog).getByText('Tax breakdown — 2023')).toBeTruthy()
+    expect(within(dialog).getByLabelText(/Donut chart of 2023.s tax by jurisdiction/)).toBeTruthy()
+    // The historical canvas stays mounted behind it, the year pinned on its card.
+    expect(chart().getAttribute('data-categories')).toBe('2023,2024')
+    expect(within(card()).getByText('Pinned: Tax year 2023')).toBeTruthy()
+    expect(screen.getByTestId('location').textContent).toContain('comp=2023')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear selection' }))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('comp='))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(card()).queryByText('Pinned: Tax year 2023')).toBeNull()
+    expect(chart().getAttribute('data-categories')).toBe('2023,2024')
   })
 
   it('offers an explicit clear action when the selected year has no drawable tax', async () => {
