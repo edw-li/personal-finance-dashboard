@@ -311,6 +311,14 @@
   display: none;
 }
 
+/* With the form's --surface-2 gone, its grant rows — --surface tiles on the page — would sit on the
+   dialog's own --surface and vanish into it. They step up to --surface-2 instead: the house grammar for
+   a panel nested on --surface (panels.css .form-inset-raised). Three classes, so they outrank the page
+   rule's two below in any load order. */
+.dialog-body .comp-review-form .comp-grant-row {
+  background: var(--surface-2);
+}
+
 .comp-review-form fieldset {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
