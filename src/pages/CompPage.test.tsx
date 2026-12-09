@@ -1381,6 +1381,30 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(within(grantForm()).getByRole('button', { name: 'Close the new grant form' })).toBeTruthy()
   })
 
+  it('keeps the inset open in add mode when a seed chip is pressed during an edit, the seed in its boxes', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    // The edit alone shows the inset: the slot was never pressed, so nothing else holds it open.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    const head = () => grantForm().querySelector(':scope > .form-inset-head') as HTMLElement
+    expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('Edit grant')
+
+    // The chip drops the edit and fills the form (spec §1.6): the inset stays, now adding the offer.
+    fireEvent.click(screen.getByRole('button', { name: 'Add FY30 Focal grant — 3,600 sh @ $6.25' }))
+    expect(grantForm().hidden).toBe(false)
+    expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('New grant')
+    expect(head().querySelector('.form-inset-mode')).toBeNull()
+    expect(field('Label').value).toBe('FY30 Focal grant')
+    expect(field('Review').value).toBe('1')
+    expect(field('Shares').value).toBe('3600')
+    expect(field('Price at grant').value).toBe('6.2500')
+    // Add mode's own foot: the add and Close, never the edit's Cancel.
+    expect(within(grantForm()).getByRole('button', { name: 'Add grant' })).toBeTruthy()
+    expect(within(grantForm()).getByRole('button', { name: 'Close the new grant form' })).toBeTruthy()
+    expect(within(grantForm()).queryByRole('button', { name: 'Cancel the grant edit' })).toBeNull()
+  })
+
   it('shows the form as the empty state, with no Close, and keeps it open once the first grant lands', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValueOnce(EMPTY_SCHEDULE).mockResolvedValueOnce(SCHEDULE)
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
