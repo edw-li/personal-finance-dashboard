@@ -248,7 +248,14 @@ Compiler rules.
   formDialog.test.tsx pins both sides: a Cancel's focus lands from an effect, and a synchronous one does not.
 - Page-scoped selectors (`.comp-page …`) do not reach a dialog: its content is portaled to `<body>`.
 - Edits: the page's Edit handler still commits `editing` and may reveal its field (`revealEditor` is
-  dialog-aware); the dialog's own opening focus (`focusOnOpen`, default the first field) lands the caret anyway.
+  dialog-aware); the dialog's own opening focus (`focusOnOpen`, default the first field) lands the caret anyway, and
+  selects a text field's text as `revealEditor` does (round 2, B; both use `focusEditorField`): the first keystroke
+  replaces an Edit's loaded name or a kept draft, as on main.
+- A page may reset its form (a save's success, a Cancel) in the very commit that closes its dialog: the exit copy is
+  taken before that commit touches the DOM, so the fade shows what the reader saw, typed values included (round 2, A).
+- What a `<Dialog>` renders keeps the page's line-height, `normal` (D21, `.dialog-host`): a form reads as it did
+  inline. The body's 1.5 is for the provider's own content (explain, the inspector). A lane's own line-height rule
+  on anything inside still wins.
 - Pass `onCancelEdit` for every edit a reader may abandon: without it the dialog's × goes quiet (aria-disabled) and
   Escape holds during an edit (review M-2), so only the page's own Save or Cancel ends it.
 - A ref `returnTo` (useFormDialog's slot included) is read as the dialog closes (review I-2): the slot may render
