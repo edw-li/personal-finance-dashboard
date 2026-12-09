@@ -6,7 +6,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useConfirm } from '../feedback/confirm'
-import { flashElement, revealEditor } from '../feedback/reveal'
+import { blurActiveInside, flashElement, revealEditor } from '../feedback/reveal'
 import { useLatest } from '../reorder/useLatest'
 import Dialog from '../dialog/Dialog'
 import { useAfterDialog } from '../portfolio/useAfterDialog'
@@ -146,12 +146,14 @@ export default function BudgetPanel({
   const entryFor = (id: number) => panelRef.current?.querySelector<HTMLElement>(`[data-budget-category="${id}"]`) ?? null
   // The dialog's onClose — Escape and × — and the toggle's own close without a dialog layer. The caret
   // goes back to the row's toggle, looked up in the row wherever the row now stands, once the dialog
-  // has let go of the page.
+  // has let go of the page. The box's blur happens now, as the toggle's focus used to make it (spec
+  // D16): the amount box commits what was typed into this category's draft before the editor goes.
   const closeEditor = () => {
     const id = openEditor
     setOpenEditor(null)
     setEditorError(null)
     saveState.clearError()
+    blurActiveInside(editorRef)
     if (id !== null) afterDialog(() => entryFor(id)?.querySelector<HTMLElement>('.budget-editor-toggle')?.focus())
   }
   const [busy, setBusy] = useState(false)

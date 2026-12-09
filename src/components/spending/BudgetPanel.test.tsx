@@ -813,6 +813,23 @@ describe('the budget editor in its dialog (dialog surfaces spec #13)', () => {
     expect(document.activeElement).toBe(toggle)
   })
 
+  // The toggle's focus used to blur the box as the editor closed, and the blur commits what was typed (an
+  // "=" sum becomes its figure) into the category's draft. Under the dialog that focus waits, so the close
+  // blurs the box itself (spec D16): × leaves the caret in the box here, as a click does in Safari.
+  it('commits a typed figure into the category’s draft as it closes, as the toggle’s focus used to (D16)', () => {
+    renderPanel(0)
+    const toggle = screen.getByRole('button', { name: 'Edit Food budget' })
+    fireEvent.click(toggle)
+    const amount = within(dialogOf('Budget — Food')).getByLabelText('Food budget amount') as HTMLInputElement
+    expect(document.activeElement).toBe(amount)
+    fireEvent.change(amount, { target: { value: '=400+25' } })
+    fireEvent.click(within(dialogOf('Budget — Food')).getByRole('button', { name: 'Close' }))
+    noDialog()
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.click(toggle)
+    expect((within(dialogOf('Budget — Food')).getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('425.00')
+  })
+
   it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
     renderPanel(0)
     fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
