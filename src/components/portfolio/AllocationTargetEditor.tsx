@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
+import { flushSync } from 'react-dom'
+import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
-import { revealEditor, useEscapeCancel } from '../feedback/reveal'
-import { allocationLabel, ASSET_CLASSES, displayLabel, GEOGRAPHIES, saveAllocationTargets } from '../../api/allocation'
+import { blurActiveInside, revealEditor } from '../feedback/reveal'
+import { ALLOCATION_DIMENSIONS, allocationLabel, ASSET_CLASSES, displayLabel, GEOGRAPHIES, saveAllocationTargets } from '../../api/allocation'
 import type { AllocationData, AllocationTarget } from '../../api/allocation'
 import type { OwnerScope } from '../../api/netWorth'
 import { errorDetail } from '../../api/client'
@@ -9,6 +12,9 @@ import { undoBatch } from '../../api/lifecycle'
 import { formatCurrency, formatDate, formatPct } from '../../utils/format'
 import { useToast } from '../ToastProvider'
 import ClassifyButton from './ClassifyButton'
+import { useAfterDialog } from './useAfterDialog'
+
+type Saving = 'draft' | 'active' | null
 
 function percentageUnits(raw: string): number | null {
   if (!/^\d{1,3}(\.\d{1,4})?$/.test(raw.trim())) return null
@@ -25,23 +31,72 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   unclassifiedCount?: number
 }) {
   const [editing, setEditing] = useState(false)
+  // The editor opens in a dialog (2026-12-09 dialog surfaces spec #14), kept mounted so that Classify —
+  // which puts the dialog layer away (AllocationPanel's classify) — keeps what was typed (I10). The form
+  // mounts on the first Set/Edit targets; `formId` is its generation. A press after Close editor, ×,
+  // Escape or a save starts a fresh form, seeded from the data as main's unmount-and-mount did; a press
+  // after Classify finds the typed targets waiting. The generation moves as the dialog OPENS, never as it
+  // closes, so the closing dialog still shows the form the reader closed.
+  const [formId, setFormId] = useState(0)
+  const freshNext = useRef(true)
+  // Raised while the page's onClassify runs: its close of the dialog layer reaches onClose, which then
+  // keeps the typed targets and leaves the caret to Classify.
+  const classifying = useRef(false)
+  // The form's own save, held here so the dialog can hold ×, Escape and Close editor while it is on the wire.
+  const [saving, setSaving] = useState<Saving>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const form = useRef<HTMLDivElement>(null)
+  const afterDialog = useAfterDialog()
   const focusTrigger = () => trigger.current?.focus()
-  const cancel = () => { focusTrigger(); setEditing(false) }
+  // Ending the edit: the next press starts a fresh form, and the caret goes back to the trigger once the
+  // dialog has let go of the page (the dialog's handlers run while the page under it is inert) — the
+  // field that held it blurred first, as the trigger's focus used to blur it (D16).
+  const landOnTrigger = () => {
+    blurActiveInside(form)
+    freshNext.current = true
+    afterDialog(focusTrigger)
+  }
+  const cancel = () => { landOnTrigger(); setEditing(false) }
+  const openEditor = () => {
+    flushSync(() => {
+      if (freshNext.current) {
+        freshNext.current = false
+        setFormId((id) => id + 1)
+      }
+      setEditing(true)
+    })
+    // Reveal the first target's cell even when the complete target table is taller than the dialog.
+    revealEditor(form.current?.querySelector('tbody input')?.closest('td') ?? form.current)
+  }
+  const classify = onClassify && (() => {
+    classifying.current = true
+    try {
+      onClassify()
+    } finally {
+      classifying.current = false
+    }
+  })
   const saved = data.draft_target_set ?? data.target_set
+  const dimension = ALLOCATION_DIMENSIONS.find((option) => option.value === data.by)?.label ?? data.by
   return <section className="card allocation-targets" aria-label="Allocation targets">
     <div className="card-title-row">
       <h2 className="eyebrow">Your allocation targets</h2>
-      <button ref={trigger} className="button" onClick={() => setEditing((v) => !v)}>
-        {editing ? 'Close editor' : saved ? 'Edit targets' : 'Set targets'}
+      <button ref={trigger} className="button" aria-haspopup="dialog" onClick={openEditor}>
+        {saved ? 'Edit targets' : 'Set targets'}
       </button>
     </div>
     <p className="hint">Targets are your planning choices. Drift uses {formatCurrency(data.total_market_value)} in priced holdings
       {data.as_of ? ` · quotes from ${formatDate(data.as_of)}` : ''}. Positive drift means above target.</p>
     {data.draft_target_set && <p className="hint">An unfinished draft is saved. Current drift still uses your active targets.</p>}
-    {editing && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}`}
-      data={data} owner={owner} onSaved={() => { focusTrigger(); onChanged(); setEditing(false) }} onCancel={cancel} onUndoFailed={focusTrigger}
-      onClassify={onClassify} unclassifiedCount={unclassifiedCount} />}
+    {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. */}
+    <Dialog id="portfolio:allocation-targets" open={editing} title={`Allocation targets — ${dimension}`} size="m" keepMounted
+      closeOnBackdrop={false} busy={saving !== null} returnTo={trigger}
+      onClose={() => { if (classifying.current) setEditing(false); else cancel() }}>
+      {formId > 0 && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}:${formId}`} formRef={form}
+        data={data} owner={owner} saving={saving} setSaving={setSaving}
+        onSaved={() => { landOnTrigger(); onChanged(); setEditing(false) }} onCancel={cancel} onUndoFailed={focusTrigger}
+        onClassify={classify} unclassifiedCount={unclassifiedCount} />}
+    </Dialog>
     {data.target_set ? <div className="holdings-scroll"><table className="port-table">
       <thead><tr><th scope="col">Category</th><th scope="col" className="num">Current</th><th scope="col" className="num">Target</th>
         <th scope="col" className="num">Tolerance (pp)</th><th scope="col" className="num">Drift (pp)</th><th scope="col" className="num">Dollar drift</th><th scope="col">Status</th></tr></thead>
@@ -52,20 +107,27 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
         <td className="num">{formatCurrency(row.drift_amount)}</td>
         <td>{row.has_unpriced ? 'Missing quote' : row.outside_tolerance === null ? 'Unavailable' : row.outside_tolerance ? 'Outside tolerance' : 'Within tolerance'}</td>
       </tr>)}</tbody>
-    </table></div> : !editing && <p className="empty-note">No active targets for this dimension and owner. Set your own weights when you are ready.</p>}
+    </table></div> : <p className="empty-note">No active targets for this dimension and owner. Set your own weights when you are ready.</p>}
     {data.coverage.unpriced_count > 0 && <p className="hint">Missing quotes are excluded from the priced book. Dollar drift is unavailable for a category with an unpriced holding.</p>}
   </section>
 }
 
-function TargetForm({ data, owner, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
-  data: AllocationData; owner: OwnerScope; onSaved: () => void; onCancel: () => void; onUndoFailed: () => void
+function TargetForm({ formRef, data, owner, saving, setSaving, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
+  formRef: RefObject<HTMLDivElement | null>
+  data: AllocationData; owner: OwnerScope
+  saving: Saving; setSaving: (saving: Saving) => void
+  onSaved: () => void; onCancel: () => void; onUndoFailed: () => void
   onClassify?: () => void; unclassifiedCount: number
 }) {
-  const editor = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // Reveal the first target's cell even when the complete target table is taller than the viewport.
-    revealEditor(editor.current?.querySelector('tbody input')?.closest('td') ?? editor.current)
-  }, [])
+    // In the dialog, a form seeded afresh while it is open (a set saved since: the key) does so here, as
+    // every mount did inline; a form mounted as the dialog opens still waits in the hidden holder at
+    // this point, and the open reveals it (openEditor).
+    const root = formRef.current
+    if (root === null || root.closest('[hidden]') !== null) return
+    revealEditor(root.querySelector('tbody input')?.closest('td') ?? root)
+  }, [formRef])
   const saved = data.draft_target_set ?? data.target_set
   const [rows, setRows] = useState<AllocationTarget[]>(() => {
     const initial = [...(saved?.targets ?? [])]
@@ -85,9 +147,7 @@ function TargetForm({ data, owner, onSaved, onCancel, onUndoFailed, onClassify, 
     ? Number(data.coverage.unknown_market_value) / Number(data.total_market_value)
     : null
   const [category, setCategory] = useState('')
-  const [saving, setSaving] = useState<'draft' | 'active' | null>(null)
   const busy = saving !== null
-  useEscapeCancel(editor, onCancel, !busy)
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
   const totalUnits = rows.reduce((sum, row) => sum + (percentageUnits(row.target_pct) ?? 0), 0)
@@ -113,7 +173,7 @@ function TargetForm({ data, owner, onSaved, onCancel, onUndoFailed, onClassify, 
       onSaved()
     } catch (err) { setError(errorDetail(err)) } finally { setSaving(null) }
   }
-  return <div ref={editor} className="allocation-target-form" onChangeCapture={() => setError(null)}>
+  return <div ref={formRef} className="allocation-target-form" onChangeCapture={() => setError(null)}>
     <p className="hint">Save an unfinished draft at any total. Activate at exactly 100%. Tolerance is in percentage points: a 40% target with 5 pp tolerance allows 35–45%.</p>
     {unknownShare !== null && <p className="hint allocation-classify-hint">
       <span>Unclassified holdings are {formatPct(unknownShare, { signed: false })} of the priced book — classify them first.</span>
@@ -144,9 +204,12 @@ function TargetForm({ data, owner, onSaved, onCancel, onUndoFailed, onClassify, 
       {totalUnits !== 1_000_000 ? ' · Needs 100% to activate' : ' · Ready to activate'}</p>
     {!valid && <p role="alert" className="error-banner">Use numbers from 0 to 100 with up to four decimal places.</p>}
     {error && <p role="alert" className="error-banner">{error}</p>}
-    <div className="form-actions">
+    {/* The dialog's foot: Close editor is the name the trigger carried while the editor was open
+        inline (spec D18); it holds while a save is on the wire, as × and Escape do. */}
+    <div className="form-actions dialog-foot">
       <BusyButton className="button" busy={saving === 'draft'} inert={busy && saving !== 'draft'} disabled={!valid} onClick={() => void save('draft')}>Save draft</BusyButton>
       <BusyButton className="button" busy={saving === 'active'} inert={busy && saving !== 'active'} disabled={!valid || totalUnits !== 1_000_000} onClick={() => void save('active')}>Activate targets</BusyButton>
+      <BusyButton className="button" inert={busy} onClick={onCancel}>Close editor</BusyButton>
     </div>
   </div>
 }
