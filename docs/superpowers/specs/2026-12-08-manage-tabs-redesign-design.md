@@ -232,7 +232,10 @@ Each pinned sentence keeps its exact text where tests pin it, and the pins move 
   delay is not enough once the form sits below the list. While an edit is open it opens nothing new:
   it reveals the edit's name box, focused and selected, as that card's Edit press does.
 - **Paycheck Apply** (from Try changes): it mounts the panel with the inset open (`initiallyOpen`).
-  The existing on-mount focus of the date runs unchanged.
+  The existing on-mount focus of the date runs unchanged. The form now sits below the history, and
+  the section's scroll restore runs after that focus, so one frame after the restore brings the
+  date back into view when it is off-screen (the "+ Add card" ordering). The seed rides the tab
+  switch's transition, so the mount never focuses inside a hidden tab.
 - **Comp:** the seed chips, a review's "Add grant to this review" and the failed-check fixes that
   focus a grant field all open the grant inset first.
 - **Links that only reach a card** land as today, one click short of the form. That is acceptable,
