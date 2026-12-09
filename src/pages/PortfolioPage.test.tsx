@@ -18,6 +18,7 @@ import type {
   TransactionOut,
 } from '../types/api'
 import PortfolioPage from './PortfolioPage'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { expectInDocumentOrder } from '../testing/domOrder'
 
 // importOriginal spread: the panels below import mutation helpers from the same module,
@@ -315,6 +316,26 @@ it('opens the holding named by ?ticker= straight into its detail', async () => {
   // Uppercased on the way in: tickers are stored that way, and a deep link typed by hand
   // must not miss on case alone.
   expect(await screen.findByRole('heading', { name: /Holdings — VOO/ })).toBeTruthy()
+})
+
+// A holding's details are the one provider-owned surface on this page: a large dialog (2026-12-09 dialog
+// surfaces spec, holding details at `l`), with the provider's own × and a backdrop that puts it away.
+it('opens a holding’s details as a large dialog', async () => {
+  render(
+    <MemoryRouter initialEntries={['/portfolio?ticker=voo']}>
+      <DetailPanelProvider>
+        <PortfolioPage />
+      </DetailPanelProvider>
+    </MemoryRouter>,
+  )
+  const dialog = await screen.findByRole('dialog', { name: 'VOO' })
+  expect(dialog.classList.contains('dialog-l')).toBe(true)
+  expect(within(dialog).getByText('Holding details')).toBeTruthy()
+  expect(within(dialog).getByRole('button', { name: 'Close details' })).toBeTruthy()
+  const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
 it('leaves the table up for a ?ticker= nobody holds', async () => {

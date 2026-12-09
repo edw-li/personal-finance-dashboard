@@ -597,7 +597,8 @@ export default function PortfolioPage() {
 
   useEffect(() => {
     if (detailHolding === null || views.section !== 'holdings') { closeDetailPanel?.('portfolio-holding'); return }
-    openDetailPanel?.({ id: 'portfolio-holding', title: detailHolding.ticker, subtitle: 'Holding details', content: <HoldingDetailPanel key={detailHolding.security_id} holding={detailHolding} transactions={transactions} dividends={dividends} />, onClose: () => setDetailTicker(null) })
+    // A large dialog (2026-12-09 dialog surfaces spec): the facts, the price chart and two ledgers side by side.
+    openDetailPanel?.({ id: 'portfolio-holding', title: detailHolding.ticker, subtitle: 'Holding details', size: 'l', content: <HoldingDetailPanel key={detailHolding.security_id} holding={detailHolding} transactions={transactions} dividends={dividends} />, onClose: () => setDetailTicker(null) })
   }, [detailHolding, transactions, dividends, views.section, openDetailPanel, closeDetailPanel])
   useEffect(() => () => closeDetailPanel?.('portfolio-holding'), [closeDetailPanel, scope.owner])
 
