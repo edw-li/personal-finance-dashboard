@@ -14,6 +14,8 @@ import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import PaycheckPage from './PaycheckPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { readAssistantView } from '../components/assistant/viewState'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import { framePartSelector } from '../components/shell/pageFrameParts'
 
 // Every request is stubbed.
@@ -280,14 +282,23 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>
 }
 
-/** The page under a real router entry — the scope row reads the owner off the URL. */
-function renderPage(entry = '/paycheck') {
-  return render(
+/**
+ * The page as the app mounts it (App.tsx), under a real router entry — the scope row reads the owner
+ * off the URL. The detail panel provider sits around the page: it holds the dialog layer the profile
+ * form opens in (2026-12-09 dialog surfaces spec §4 row #10). The toasts option puts the app's toast region
+ * above the router, for the tests that read a delete's toast or press its Undo; the others leave it
+ * out, since its always-present live region would answer their "no alert on the page" checks.
+ */
+function renderPage(entry = '/paycheck', { toasts = false }: { toasts?: boolean } = {}) {
+  const page = (
     <MemoryRouter initialEntries={[entry]}>
-      <PaycheckPage />
-      <LocationProbe />
-    </MemoryRouter>,
+      <DetailPanelProvider>
+        <PaycheckPage />
+        <LocationProbe />
+      </DetailPanelProvider>
+    </MemoryRouter>
   )
+  return render(toasts ? <ToastProvider>{page}</ToastProvider> : page)
 }
 
 function deferred<T>() {
@@ -359,7 +370,7 @@ it('reveals the profile effective date and returns Escape to its row', async () 
 
 it('restores the original profile id and focuses it after its reload', async () => {
   vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce(PROFILES)
-  render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+  renderPage('/paycheck?section=profiles', { toasts: true })
   const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2025' })
   remove.focus()
   fireEvent.click(remove)
@@ -396,7 +407,13 @@ it('does not show the Summary breakdown ghost on a Profiles deep link', async ()
   expect(screen.queryByLabelText('Loading the breakdown…')).toBeNull()
 })
 
+// A browser's focus rules (2026-12-09 dialog surfaces I7): focus() does nothing on an element that is
+// detached, inert or inside a hidden holder, so a caret handed to the parked form or to the page
+// behind an open dialog fails here as it does on screen.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   clearSnapshots()
   // The scope remembers the owner across pages (useScope's localStorage mirror); a chip
   // pressed in one test would otherwise decide which person the next one opens on.
@@ -412,6 +429,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   vi.clearAllMocks()
 })
 
@@ -470,7 +488,7 @@ describe('PaycheckPage — the waterfall', () => {
     // only (spec §8), and a settling number is not a string this test can pin. The
     // revalidation below still goes out — and lands the identical payload.
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
 
     await netPayLanded()
     expect(line('Gross')).toBe('$7,872.08')
@@ -500,7 +518,7 @@ describe('PaycheckPage — the waterfall', () => {
   // waterfall adds up — where a line under the waterfall said it before.
   it('names the employer match in its own tile, outside the pay it adds up', async () => {
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdownOf(profile2026, { employer_match: '479.17' }))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const match = (await screen.findByText('Employer match per check')).closest('.stat-tile') as HTMLElement
     await waitFor(() => expect(match.querySelector('.stat-value')?.textContent).toBe('$479.17'))
     expect(match.querySelector('.stat-delta')?.textContent).toBe('not part of your pay')
@@ -513,14 +531,14 @@ describe('PaycheckPage — the waterfall', () => {
     clearSnapshots()
     // No policy: the tile says so rather than printing a deduction-shaped "+$0.00".
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdownOf(profile2026, { employer_match: '0.00' }))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const none = (await screen.findByText('Employer match per check')).closest('.stat-tile') as HTMLElement
     await waitFor(() => expect(none.querySelector('.stat-value')?.textContent).toBe('$0.00'))
     expect(none.querySelector('.stat-delta')?.textContent).toBe('no employer match')
   })
 
   it('marks the net-pay line as the one that counts', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     const net = screen.getAllByText('Net pay').find((el) => el.tagName === 'DT')
@@ -534,7 +552,7 @@ describe('PaycheckPage — the waterfall', () => {
         warnings: ['contribution percentages exceed 100%', 'net pay is negative'],
       }),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
 
     expect(await screen.findByText('contribution percentages exceed 100%')).toBeTruthy()
     expect(screen.getByText('net pay is negative')).toBeTruthy()
@@ -547,7 +565,7 @@ describe('PaycheckPage — the waterfall', () => {
     vi.mocked(fetchBreakdown)
       .mockResolvedValueOnce(breakdownOf(profile2026))
       .mockResolvedValueOnce(breakdown2025)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -578,7 +596,7 @@ describe('PaycheckPage — the waterfall', () => {
     // profile at all, which is exactly the case a `pinnedId` highlight would get wrong
     // (it would light nothing up, or light up the wrong row after a delete).
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdown2025)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayShows('$2,984.91')
 
     expect(vi.mocked(fetchBreakdown).mock.calls[0][0]).toBeUndefined()
@@ -592,7 +610,7 @@ describe('PaycheckPage — the waterfall', () => {
   it('points at the form when there are no profiles at all', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue([])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     expect(
       await screen.findByText('no paycheck profiles — add a profile to see the breakdown.'),
@@ -610,7 +628,7 @@ describe('PaycheckPage — the waterfall', () => {
     // The other 404 on this route: the row was deleted from somewhere else, so the answer
     // is the table, not the form.
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('paycheck profile not found', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     expect(
       await screen.findByText('paycheck profile not found — choose an available row in Profiles.'),
@@ -620,7 +638,7 @@ describe('PaycheckPage — the waterfall', () => {
 
   it('keeps a breakdown failure off the profiles table', async () => {
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('breakdown unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     // A FIRST-load failure: the bare sentence, with no stale cue, because there is no
     // earlier waterfall for one to be about.
@@ -633,7 +651,7 @@ describe('PaycheckPage — the waterfall', () => {
     vi.mocked(fetchBreakdown)
       .mockResolvedValueOnce(breakdownOf(profile2026))
       .mockRejectedValueOnce(new ApiError('breakdown unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
@@ -654,7 +672,7 @@ describe('PaycheckPage — the waterfall', () => {
 
 describe('PaycheckPage — the profile form', () => {
   it('prefills the new-profile form from the latest profile, percents in percent form', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -683,7 +701,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('posts the full profile with every percent shifted, never divided', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -726,7 +744,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('PATCHes the FULL profile shape, never a delta', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(
@@ -766,7 +784,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('treats a blanked optional money box as a real zero', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(
@@ -787,7 +805,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('deletes a profile instantly without a native confirm', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     expect(confirmSpy).not.toHaveBeenCalled()
@@ -799,7 +817,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('falls back to the server default when the profile on screen is deleted', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -816,7 +834,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('requires the three NOT NULL columns before spending a request', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -829,7 +847,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('answers a zero pay-period count in the server’s own sentence', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -845,7 +863,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('bounds a percent in the box’s own vocabulary, not the stored fraction’s', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -867,7 +885,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it("holds the ESPP box to the plan's 1–25%, in the server's words (2026-12-06 spec §7)", async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -894,7 +912,7 @@ describe('PaycheckPage — the profile form', () => {
 
   it("keeps a stored rate outside the plan's range editable while it goes back unchanged", async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
 
@@ -907,7 +925,7 @@ describe('PaycheckPage — the profile form', () => {
 
   it('lets a new profile carry the rate in force on its date, as a raise copies it', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -921,7 +939,7 @@ describe('PaycheckPage — the profile form', () => {
 
   it('holds a CHANGED rate to the range on an edit and on a new profile', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -943,7 +961,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('says when an ESPP rate can change, under the box and outside its label', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     const box = await screen.findByLabelText('ESPP %')
     await openNewProfile()
     const note = screen.getByText(
@@ -959,7 +977,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses exponent notation in a percent box, client-side', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -981,7 +999,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('canonicalizes a grouped salary at the wire boundary, with no blur', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1001,7 +1019,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses an =-expression in a percent box, which the box itself will not evaluate', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1023,7 +1041,7 @@ describe('PaycheckPage — the profile form', () => {
     // the newest thing in the table, so the next new profile must copy the 2025 row —
     // seeding from the echo would carry a salary that is no longer the current one.
     vi.mocked(updateProfile).mockResolvedValue({ ...profile2026, effective_date: '2024-06-01' })
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(
@@ -1046,7 +1064,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('puts the caret back on the effective date after a save', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1072,7 +1090,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(createProfile).mockRejectedValue(
       new ApiError('a paycheck profile for 2026-07-01 already exists', 409),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1090,7 +1108,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(createProfile).mockRejectedValue(
       new ApiError('annual_salary must be positive', 422),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1102,7 +1120,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('carries the HSA coverage tier on a save and shows it in the history', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1127,7 +1145,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('carries the match policy forward into the next profile, in the box’s own words', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // The stored fraction is 1.000000000; the box holds a percent, like every other rate.
@@ -1142,14 +1160,14 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue([
       { ...profile2026, match_rate_1: '0.000000000', match_band_1: '0.00', match_rate_2: '0.000000000', match_band_2: '0.00' },
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(await screen.findByText('No employer match entered.')).toBeTruthy()
   })
 
   it('reads a band box the way SUBMIT will, and never prints a $NaN', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // A money box evaluates "=" arithmetic, so the sentence has to parse with the same
@@ -1170,7 +1188,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('posts the match rates as fractions and the bands as money', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1186,7 +1204,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('carries the employer HSA policy forward into the next profile', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(field('Employer HSA per year').value).toBe('$2,000.00')
@@ -1200,7 +1218,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('prints the per-head clause only when it is worth something', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     fireEvent.change(field('HSA coverage'), { target: { value: 'family' } })
@@ -1219,7 +1237,7 @@ describe('PaycheckPage — the profile form', () => {
     // 2026-09-09 audit item 29: the sentence promised "$500.00 for each of 2 additional
     // individuals" while `limit_check.employer_hsa` pays the per-head term under FAMILY
     // coverage and nowhere else — the stored count is ignored the moment the tier drops.
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(field('HSA coverage').value).toBe('self')
@@ -1244,14 +1262,14 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue([
       { ...profile2026, hsa_employer_annual: '0.00', hsa_employer_per_dependent: '0.00' },
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(await screen.findByText('No employer HSA contribution entered.')).toBeTruthy()
   })
 
   it('posts the employer HSA deposit as money and the covered count as a whole number', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1274,7 +1292,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('leaves an unentered withholding split blank and posts it as null, never a zero rate', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(field('Federal withholding %').value).toBe('')
@@ -1299,7 +1317,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue([
       { ...profile2026, fed_withholding_pct: '0.220000000', state_withholding_pct: '0.080000000' },
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // Percent form in the box, fraction on the wire — the five pcts' own rule.
@@ -1319,7 +1337,7 @@ describe('PaycheckPage — the profile form', () => {
       { ...profile2026, fed_withholding_pct: '0.220000000', state_withholding_pct: '0.080000000' },
       profile2025,
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     const rows = screen.getAllByRole('row')
     const split = rows.find((row) => row.textContent?.includes('22.0%'))
@@ -1331,7 +1349,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses a withholding split outside 0–100', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1343,7 +1361,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses a covered count that is not a whole number in range', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1364,7 +1382,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('bounds a match rate at a full doubling, in the box’s vocabulary', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1382,7 +1400,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('folds the optional withholding split behind a disclosure, after the employer policies', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1408,7 +1426,7 @@ describe('PaycheckPage — the profile form', () => {
       { ...profile2026, fed_withholding_pct: '0.180000000', state_withholding_pct: '0.060000000' },
       profile2025,
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // The carry-forward form copies the latest row's split, so the disclosure opens with it.
@@ -1418,7 +1436,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('pins the identity column and the row actions of the history scroller (spec §7)', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     const table = document.querySelector('.paycheck-scroll .data-table') as HTMLTableElement
     expect(table.querySelector('thead th.col-identity')?.textContent).toBe('Effective')
@@ -1444,7 +1462,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('lists the history first, then "+ New profile", with the form closed under it', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     expect(profileForm().hidden).toBe(true)
     expect(slotRow().hidden).toBe(false)
@@ -1461,7 +1479,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
 
   // The count PaycheckPage.css's scroll rule and the scroller's note give, read off the table itself.
   it('draws the history in fifteen columns, eleven of them numeric', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     const table = document.querySelector('.paycheck-scroll table')!
     expect(table.querySelectorAll('thead th')).toHaveLength(15)
@@ -1469,7 +1487,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('opens from "+ New profile" with the caret on the effective date, the box an Edit focuses', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     fireEvent.click(newProfileSlot())
     expect(profileForm().hidden).toBe(false)
@@ -1480,7 +1498,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('closes on Close with the draft kept, the caret on the slot that now says so', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     type('Notes', 'Half-typed raise')
@@ -1492,7 +1510,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('closes on Escape in add mode, the way Close does', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
@@ -1505,7 +1523,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     // profile2026 under a new id and the typed date (use the file's own create mock and types).
     let land: (echo: typeof profile2026) => void = () => {}
     vi.mocked(createProfile).mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1524,7 +1542,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('shows the form for an Edit, with no Close, and hides it again when the edit is cancelled', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
     fireEvent.click(edit)
     expect(profileForm().hidden).toBe(false)
@@ -1537,7 +1555,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('goes back to add mode, still open, when an Edit began with the form open for adding', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     const edit = screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
@@ -1554,7 +1572,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   // Focus never falls with the inset (spec §1.2): a save ends the edit and closes the form, and the
   // caret is never on <body> — not before the reload lands, not after it.
   it('never leaves the caret on <body> when an edit is saved: the form closes, the row’s Edit keeps it', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
     type('Notes', 'A note edited in place')
     const save = screen.getByRole('button', { name: 'Save profile' })
@@ -1574,7 +1592,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     // the caret instead (useFormInset), never <body>.
     const other = { ...profile2025, id: 9, effective_date: '2024-01-01', notes: null }
     vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([other])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
     await screen.findByText('Deleted the profile effective Jan 1, 2025')
@@ -1590,7 +1608,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   it('shows the form as an empty history’s empty state, with no slot and no Close, and keeps it open after the first add', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce([]).mockResolvedValueOnce([profile2026])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     expect(profileForm().hidden).toBe(false)
     expect(screen.queryByRole('button', { name: /^\+ New profile/ })).toBeNull()
@@ -1623,7 +1641,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     // A one-row history that reloads with a row added elsewhere: the delete has no neighbour to
     // hand the caret to, so its fallback is the form's submit — hidden here.
     vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([profile2025])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
     remove.focus()
     fireEvent.click(remove)
@@ -1636,7 +1654,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   // neighbour's Delete (useRecordFeedback.focusAfterDelete), though the form is closed.
   it('lands a delete on the neighbour row’s Delete with the form closed, not on the slot', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([profile2025])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
     expect(profileForm().hidden).toBe(true)
     remove.focus()
@@ -1648,7 +1666,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
 
   it('opens the form, the caret on Add profile, when the last row is deleted', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
     expect(profileForm().hidden).toBe(true)
     remove.focus()
@@ -1663,7 +1681,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   // The inset's insides (spec §1.1, §1.3, §3.1): a title row, the fields in titled groups that
   // follow their own order, the split, Notes, then the foot.
   it('keeps every box in today’s DOM order', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     const order = [...profileForm().querySelectorAll('input, select')].map((box) => box.id || box.getAttribute('name'))
@@ -1678,7 +1696,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('draws a title row, five titled groups, the split, Notes and the foot, in that order', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     const form = profileForm()
@@ -1725,7 +1743,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('lines up the foot: the submit, then Cancel or Close, then the status words', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     type('Notes', 'A note not saved yet')
@@ -1746,7 +1764,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('titles an Edit with the row it changes', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
     // Shown, not merely mounted: a hidden form's title row reads the very same words.
     expect(profileForm().hidden).toBe(false)
@@ -1792,7 +1810,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   it('names no source for a new profile when there is none to copy', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue([])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     // Shown, not merely mounted: the label query above finds a hidden form's boxes too.
     expect(profileForm().hidden).toBe(false)
@@ -1927,7 +1945,7 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
 describe('PaycheckPage — loading', () => {
   it('offers a retry when the profiles load fails, with no stale cue behind it', async () => {
     vi.mocked(fetchProfiles).mockRejectedValueOnce(new ApiError('profiles unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     expect(await screen.findByText("Couldn't load the profiles — the server had a problem (HTTP 503)")).toBeTruthy()
     // One banner for the page needs no disambiguating label (motion spec §9).
@@ -1940,7 +1958,7 @@ describe('PaycheckPage — loading', () => {
     vi.mocked(fetchProfiles)
       .mockResolvedValueOnce(PROFILES)
       .mockRejectedValueOnce(new ApiError('profiles unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1966,7 +1984,7 @@ describe('PaycheckPage — loading', () => {
       .mockResolvedValueOnce(breakdownOf(profile2026)) // the mount
       .mockResolvedValueOnce(breakdown2025) // the row pressed mid-save
       .mockResolvedValueOnce(breakdown2025) // the write's own refetch
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1997,7 +2015,7 @@ describe('PaycheckPage — loading', () => {
       .mockResolvedValueOnce(breakdownOf(profile2026)) // the mount
       .mockReturnValueOnce(slow.promise) // the 2025 row
       .mockReturnValueOnce(fast.promise) // back to the current one
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -2021,7 +2039,7 @@ describe('PaycheckPage — loading', () => {
 
 describe('PaycheckPage — the flow card', () => {
   it('draws the flow beside the waterfall from the same payload, zero branches omitted', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     expect(screen.getByText('Where each check goes')).toBeTruthy()
@@ -2045,7 +2063,7 @@ describe('PaycheckPage — the flow card', () => {
     vi.mocked(fetchBreakdown).mockResolvedValue(
       breakdownOf(profile2026, { net_pay: '-120.00' }),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayShows('-$120.00')
 
     // The table (which handles negatives fine) stays; the sankey steps aside (spec §4).
@@ -2059,7 +2077,7 @@ describe('PaycheckPage — the flow card', () => {
   })
 
   it("names the sankey for assistive tech and offers the card's export row", async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Where each check goes')
     expect(screen.getByLabelText('Sankey flow of one paycheck from gross to net')).toBeTruthy()
     // Mounted through ChartCard: PNG/Copy/CSV/Table (F12).
@@ -2084,7 +2102,7 @@ describe('PaycheckPage — the flow card', () => {
         ],
       }),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     // 2026-09-13 polish spec §12 (audit W1: the waterfall used 41% of a full-width card).
@@ -2116,7 +2134,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
     // Never-resolving fetch: whatever is on screen came from the seed alone.
     vi.mocked(fetchBreakdown).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     expect(line('Gross')).toBe('$7,872.08')
     expect(screen.queryByText('Loading the breakdown…')).toBeNull()
     // The flow card rides the same payload and renders still on a cached paint.
@@ -2128,7 +2146,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
     setSnapshot('paycheck:profiles', PROFILES)
     vi.mocked(fetchProfiles).mockReturnValue(new Promise(() => {}))
     vi.mocked(fetchBreakdown).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     // Both effective dates are on screen before either request answers.
     expect(screen.getByText('Jan 1, 2026')).toBeTruthy()
     expect(screen.getByText('Jan 1, 2025')).toBeTruthy()
@@ -2137,7 +2155,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
   it('a changed revalidation payload updates the waterfall and re-arms the flow', async () => {
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdown2025)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     expect(line('Gross')).toBe('$7,872.08')
     await waitFor(() => expect(line('Gross')).toBe('$6,750.00'))
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('true')
@@ -2145,7 +2163,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
 
   it('leaves the flow still when the revalidation payload is identical', async () => {
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await waitFor(() => expect(fetchBreakdown).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('false')
@@ -2275,7 +2293,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     vi.mocked(fetchHousehold).mockReturnValue(gate.promise)
     vi.mocked(fetchProfiles).mockResolvedValue(TWO_PERSON_PROFILES)
     routeBreakdowns()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     // The profiles are on screen and the household is still in flight.
     expect(screen.queryByRole('button', { name: 'Sam' })).toBeNull()
@@ -2291,7 +2309,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
   })
 
   it('shows no switcher at all for a one-person household', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
     // Nothing to switch between: a one-option control is not an affordance, it is noise.
@@ -2300,7 +2318,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('renders one chip per person, primary first, with the primary lit', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const chips = await screen.findByRole('group', { name: 'Whose' })
     // Primary first, then everyone else by id — the same order NetWorthPage's owner chips
     // use, so a person sits in the same place on both pages.
@@ -2314,7 +2332,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('switches the waterfall to the chip’s person and drops the pinned row', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByRole('group', { name: 'Whose' })
 
     // Pin a row of MY history first: the switch has to abandon it, or the next request
@@ -2337,7 +2355,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('filters the history to the chip’s person and reseeds the form from THEIR latest row', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('group', { name: 'Whose' })
 
     // My two rows, and no sign of Sam's — one list on the wire, grouped here.
@@ -2358,7 +2376,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('carries the picked person on a create, and nothing at all on the primary’s', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('group', { name: 'Whose' })
     await openNewProfile()
 
@@ -2381,7 +2399,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
   it('keeps the whole page when the household endpoint fails', async () => {
     vi.mocked(fetchHousehold).mockRejectedValue(new ApiError('household down', 503))
     vi.mocked(fetchProfiles).mockResolvedValue(TWO_PERSON_PROFILES)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
 
@@ -2398,7 +2416,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('adds the two in-force nets into a household take-home tile', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
 
     expect(await screen.findByText('Household take-home')).toBeTruthy()
     // 6768.33 + 5231.34. Each leg is the AUTHORITATIVE monthly figure of one person's
@@ -2418,7 +2436,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('leaves the tile out when the partner has no profile in force', async () => {
     twoEarners(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByRole('group', { name: 'Whose' })
     await waitFor(() =>
       expect(vi.mocked(fetchBreakdown).mock.calls).toContainEqual([undefined, SAM.id]),
@@ -2433,7 +2451,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
   })
 
   it('leaves the tile out for a one-person household', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
     expect(screen.queryByText('Household take-home')).toBeNull()
@@ -2444,7 +2462,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('refreshes the household tile after a profile write', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await waitFor(() => expect(fetchBreakdown).toHaveBeenCalledTimes(3))
     vi.mocked(fetchBreakdown).mockClear()
@@ -2463,7 +2481,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     // The default arrangement IS the one-person one, which is the point of this file: every
     // test above is the pre-batch page, unedited. This one states the invariant outright so
     // a future change to the chips cannot leak into the single-earner page unnoticed.
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
 
@@ -2489,7 +2507,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('prints each person’s take-home in the household tile’s delta, with no orphan caption', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     // The legs are the profiles in force: mine at $6,768.33 a month, Sam's at $5,231.34.
     const tile = (await screen.findByText('Household take-home')).closest('.stat-tile') as HTMLElement
     expect(tile.textContent).toContain('$11,999.67')
@@ -2517,7 +2535,7 @@ it('renders the pace strip under the waterfall', async () => {
       ],
     }),
   )
-  render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+  renderPage('/paycheck?section=summary')
 
   expect(await screen.findByRole('region', { name: 'Contribution pace' })).toBeTruthy()
   expect(screen.getByRole('meter')).toBeTruthy()
@@ -2554,7 +2572,7 @@ describe('person switching keeps the rendered check truthful', () => {
 
   it('recovers the waterfall after visiting a person with no profile', async () => {
     twoEarners(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Per-check breakdown — effective Jan 1, 2026')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
@@ -2576,7 +2594,7 @@ describe('person switching keeps the rendered check truthful', () => {
     // Sam has been seen before, and the revalidation answers with exactly what the cache
     // holds — the peeked paint IS the live payload.
     setSnapshot('paycheck:breakdown:current:person:2', samBreakdown)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Per-check breakdown — effective Jan 1, 2026')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
@@ -2593,7 +2611,7 @@ describe('person switching keeps the rendered check truthful', () => {
     // Sam’s key is already warm (an earlier visit), and the revalidation will answer with
     // a payload identical to it.
     setSnapshot('paycheck:breakdown:current:person:2', samBreakdown)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Per-check breakdown — effective Jan 1, 2026')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
@@ -2606,7 +2624,7 @@ describe('person switching keeps the rendered check truthful', () => {
 describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)', () => {
   it('lays one row: household take-home, monthly net, net pay and match per check — no tile in the card', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Household take-home')
     const row = document.querySelector('.kpi-row.paycheck-tiles') as HTMLElement
     await waitFor(() =>
@@ -2624,7 +2642,7 @@ describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)',
   })
 
   it('makes the monthly net the hero for one person, and names nobody', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     const row = document.querySelector('.kpi-row.paycheck-tiles') as HTMLElement
     expect(row.querySelectorAll('.stat-tile')).toHaveLength(3)
@@ -2634,7 +2652,7 @@ describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)',
 
   it('stands the row as ghosts while the check loads, so nothing below moves when it lands (TPC-04)', () => {
     vi.mocked(fetchBreakdown).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const row = document.querySelector('.kpi-row.paycheck-tiles') as HTMLElement
     const ghosts = row.querySelectorAll('.stat-tile.skeleton-tile')
     expect(ghosts).toHaveLength(3)
