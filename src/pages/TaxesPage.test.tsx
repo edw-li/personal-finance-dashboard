@@ -24,8 +24,9 @@ import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate 
 import { ConfirmProvider } from '../components/feedback/confirm'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
 
-// Page tests choose answers to discard questions; the year-delete popover stays real so
-// its menu and focus behavior are exercised here as well as in TaxYearMenu's own tests.
+// Page tests choose answers to discard questions; the year delete's question (the house confirm,
+// asked over the year dialog) stays real so its focus behavior is exercised here as well as in
+// TaxYearMenu's own tests.
 vi.mock('../components/feedback/confirm', async (importOriginal) => {
   const original = await importOriginal<typeof import('../components/feedback/confirm')>()
   return {
@@ -1399,7 +1400,7 @@ describe('TaxesPage', () => {
     expect(vi.mocked(deleteTaxYear)).not.toHaveBeenCalled()
   })
 
-  it('arms the delete inside the popover and asks nothing else — a "Keep" leaves the typed work', async () => {
+  it('asks the delete’s one question from the year dialog and nothing else — Cancel leaves the typed work', async () => {
     renderPage('/taxes?section=inputs')
     await readyInputs()
     // Unsaved work, so the discard gate would fire too if the page stacked questions.
@@ -1421,31 +1422,43 @@ describe('TaxesPage', () => {
   })
 
   it('deletes the selected year, then reloads the list and clears the detail panel', async () => {
-    vi.mocked(fetchTaxYears)
-      .mockResolvedValueOnce([year2023, year2024])
-      .mockResolvedValueOnce([year2023])
-    renderPage('/taxes?section=summary')
-    await readyInputs()
-    await waitFor(() => expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(false))
+    // Through the app's dialog layer, under browser focus rules (dialog surfaces, review decision
+    // I7): the inert page takes no caret while the year dialog is up, so the landing below is real.
+    const restoreFocus = installRealisticFocus()
+    try {
+      vi.mocked(fetchTaxYears)
+        .mockResolvedValueOnce([year2023, year2024])
+        .mockResolvedValueOnce([year2023])
+      renderPage('/taxes?section=summary', { withDialogs: true })
+      await readyInputs()
+      await waitFor(() => expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(false))
 
-    fireEvent.click(deleteYearButton())
-    fireEvent.click(confirmDeleteButton())
-    await waitFor(() => expect(vi.mocked(deleteTaxYear)).toHaveBeenCalledWith(2024))
+      fireEvent.click(deleteYearButton())
+      fireEvent.click(confirmDeleteButton())
+      await waitFor(() => expect(vi.mocked(deleteTaxYear)).toHaveBeenCalledWith(2024))
 
-    // The list is reloaded and the deleted year is gone from the chips...
-    await waitFor(() => expect(vi.mocked(fetchTaxYears)).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByRole('button', { name: '2024' })).toBeNull())
-    expect(screen.getByRole('button', { name: '2023' })).toBeTruthy()
-    // ...and nothing is selected, so the editors and the totals went with it rather than
-    // sitting there as a year the server no longer has.
-    expect(await screen.findByText(/select a tax year/i)).toBeTruthy()
-    expect(screen.queryByLabelText('Annual Salary')).toBeNull()
-    expect(screen.queryByText('$123,456.78')).toBeNull()
-    expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(true)
-    // Nothing was refetched for the year that is gone.
-    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(fetchTaxSummary)).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('alert')).toBeNull()
+      // The list is reloaded and the deleted year is gone from the chips...
+      await waitFor(() => expect(vi.mocked(fetchTaxYears)).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByRole('button', { name: '2024' })).toBeNull())
+      expect(screen.getByRole('button', { name: '2023' })).toBeTruthy()
+      // ...and nothing is selected, so the editors and the totals went with it rather than
+      // sitting there as a year the server no longer has.
+      expect(await screen.findByText(/select a tax year/i)).toBeTruthy()
+      expect(screen.queryByLabelText('Annual Salary')).toBeNull()
+      expect(screen.queryByText('$123,456.78')).toBeNull()
+      // The delete has settled with its dialog closed and the caret on the door that opened it.
+      expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull()
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New tax year…' }))
+      // Nothing was refetched for the year that is gone.
+      expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(fetchTaxSummary)).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+      // With no year selected the delete door is shut (read by opening the dialog again, last,
+      // since opening it moves the caret).
+      expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(true)
+    } finally {
+      restoreFocus()
+    }
   })
 
   it('drops an inputs save that echoes into the year being deleted', async () => {
@@ -2926,7 +2939,7 @@ function openYearManagement() {
 }
 function newYearInput() { openYearManagement(); return screen.getByLabelText('New year') as HTMLInputElement }
 function createYearButton() { openYearManagement(); return screen.getByRole('button', { name: /create year/i }) }
-/** The arm-and-confirm's second button: the delete itself (TaxYearMenu). */
+/** The delete question's accept button, "Delete {year}": the delete itself (TaxYearMenu's anchored confirm). */
 function confirmDeleteButton() { return screen.getByRole('button', { name: /^Delete \d{4}$/ }) as HTMLButtonElement }
 async function readyInputs() { const current = (await screen.findByRole('tab', { selected: true })).textContent!; fireEvent.click(screen.getByRole('tab', { name: 'Inputs' })); const field = await screen.findByLabelText('Annual Salary'); fireEvent.click(screen.getByRole('tab', { name: current })); return field }
 

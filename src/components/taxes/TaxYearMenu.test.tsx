@@ -118,16 +118,21 @@ describe('New tax year… opens a dialog (2026-12-09 dialog surfaces spec §4 #1
     expect(document.activeElement).toBe(trigger())
   })
 
-  it('stays open on a refused year, with the page’s sentence in its banner', async () => {
+  it('stays open on a refused year, with the page’s sentence in its banner and the caret on Create', async () => {
     const { update } = mount({ onCreate: vi.fn().mockResolvedValue(false) })
     fireEvent.click(trigger())
-    fireEvent.click(within(dialog()).getByRole('button', { name: 'Create year' }))
+    const create = within(dialog()).getByRole('button', { name: 'Create year' })
+    // Where a pointer press leaves the caret in a browser (fireEvent.click alone moves nothing).
+    act(() => create.focus())
+    fireEvent.click(create)
     await act(async () => {})
     update({ createError: 'Enter a year between 1900 and 2100' })
     const banner = within(dialog()).getByRole('alert')
     expect(banner.textContent).toBe('Enter a year between 1900 and 2100')
     expect(banner.closest('.tax-year-dialog')).not.toBeNull()
-    expect(document.activeElement).toBe(yearBox())
+    // The refusal moves nothing: the caret stays on the button that was pressed.
+    expect(dialog()).toBeTruthy()
+    expect(document.activeElement).toBe(create)
   })
 
   it('holds while the year is being created: × quiet, Escape claimed, Create busy and never disabled', () => {

@@ -442,6 +442,27 @@ describe('a refused change, said in the dialog (decision D22)', () => {
     expect(within(dialog()).queryByRole('alert')).toBeNull()
   })
 
+  it('says a sentence that replaces the standing one outright, with no clear between', async () => {
+    let answer: (accepted: boolean) => void = () => {}
+    const onChange = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const { update } = mount('married_joint', { onChange, yearError: 'Failed to refresh the totals' })
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(radio(/^Single/))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Change to Single' }))
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    // After the press the page's sentence goes straight from the standing one to another, never
+    // through null: the new one is the answer.
+    update({ yearError: 'filing_status is not settable' })
+    await act(async () => answer(false))
+    expect(within(dialog()).getByRole('alert').textContent).toBe('filing_status is not settable')
+  })
+
   it('opens clean after a refusal, and says a second refusal in the same words again', async () => {
     let answer: (accepted: boolean) => void = () => {}
     const onChange = vi.fn(
