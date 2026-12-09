@@ -2194,7 +2194,8 @@ function MonthlyUpdateWizard() {
               </div>}
             </div>
             {/* The entry rules, above the table they govern (spec §3.2) — hidden once a finished load
-                leaves no category to type, the test the Balances table hides by over no accounts. */}
+                leaves no category to type, the same test the Balances rules line hides on when the
+                book has no accounts. */}
             <p className="drill-hint form-rules" hidden={!loading && categories.length === 0}>
               Type each category’s spend for {monthNameOf(month)}. A column pasted from a spreadsheet
               fills down from the box it lands in, in this order. A budget is a guide, never a limit.
