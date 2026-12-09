@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { FOCUSABLE, focusablesIn } from './focusable'
+import { FOCUSABLE, focusablesIn, tabbablesIn } from './focusable'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -33,5 +33,34 @@ describe('focusablesIn', () => {
     link.href = '/x'
     expect(link.matches(FOCUSABLE)).toBe(true)
     expect(document.createElement('li').matches(FOCUSABLE)).toBe(false)
+  })
+})
+
+describe('tabbablesIn', () => {
+  const ids = (root: string) => tabbablesIn(document.getElementById(root) as HTMLElement).map((el) => el.id)
+
+  it('keeps one stop per radio group: the checked radio, or the first while none is checked', () => {
+    document.body.innerHTML =
+      '<div id="root"><button id="before">Before</button>' +
+      '<input type="radio" name="status" id="single"><input type="radio" name="status" id="joint" checked>' +
+      '<input type="radio" name="year" id="y2025"><input type="radio" name="year" id="y2026">' +
+      '<input type="radio" id="loose"><button id="after">After</button></div>'
+    expect(ids('root')).toEqual(['before', 'joint', 'y2025', 'loose', 'after'])
+  })
+
+  it('treats the same name in two forms as two groups', () => {
+    document.body.innerHTML =
+      '<div id="root"><form><input type="radio" name="kind" id="a1"><input type="radio" name="kind" id="a2"></form>' +
+      '<form><input type="radio" name="kind" id="b1"><input type="radio" name="kind" id="b2" checked></form></div>'
+    expect(ids('root')).toEqual(['a1', 'b2'])
+  })
+
+  it('passes over inert and hidden subtrees, tabindex -1, and a closed details but its summary', () => {
+    document.body.innerHTML =
+      '<div id="root"><div inert><button id="inert">Inert</button></div><div hidden><button id="hidden">Hidden</button></div>' +
+      '<span tabindex="-1" id="minus">Not a stop</span>' +
+      '<details><summary id="closed">More</summary><button id="folded">Folded</button></details>' +
+      '<details open><summary id="opened">Less</summary><button id="shown">Shown</button></details></div>'
+    expect(ids('root')).toEqual(['closed', 'opened', 'shown'])
   })
 })
