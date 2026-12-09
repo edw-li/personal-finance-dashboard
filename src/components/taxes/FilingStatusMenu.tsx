@@ -106,7 +106,8 @@ export default function FilingStatusMenu({
   // The caret was on a radio the arriving rules just disabled (review nit): the effect after the
   // answer's render moves it to the radio that is checked now, rather than leave it stranded.
   const strandedRef = useRef(false)
-  // The dialog was open in the last commit: its close is the one that lands the caret on Change….
+  // The dialog was open in an earlier commit: the fallback landing below tells a close from a first
+  // render.
   const wasOpen = useRef(false)
   const nowId = useId()
   const radioName = useId()
@@ -172,9 +173,12 @@ export default function FilingStatusMenu({
     checkedRadio()?.focus()
   }, [options])
 
-  // Every close — Keep, a change that went through, Escape, × — lands the caret on Change…, in the
-  // commit that closes: the dialog's own cleanup has released the page by then (spec §10.1 "Early
-  // release"), so the trigger is no longer inert.
+  // Where the caret goes when the dialog closes (Keep, a change that went through, Escape or ×).
+  // The primary landing is the provider's: the dialog's returnTo, Change…, takes it back after the
+  // commit that removes the entry. This effect is the fallback for a render without the provider
+  // (tests, embeds). Under the provider it focuses the same trigger in the closing commit, once the
+  // dialog's cleanup has released the inert page (spec §10.1 "Early release"), so the provider
+  // finds the caret already there.
   useLayoutEffect(() => {
     if (open) {
       wasOpen.current = true

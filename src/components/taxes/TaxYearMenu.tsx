@@ -55,15 +55,19 @@ export default function TaxYearMenu({
   const createRef = useRef<HTMLButtonElement>(null)
   const confirm = useConfirm()
   const latest = useLatest({ selectedYear, deleteDisabled, onDelete })
-  // The dialog was open in an earlier commit: the commit that closes it hands the caret back.
+  // The dialog was open in an earlier commit: the fallback landing below tells a close from a first
+  // render.
   const wasOpen = useRef(false)
 
   const close = () => setOpen(false)
 
-  // Create, a delete, × and Escape all close the dialog from a handler that runs while it is
-  // still open over the inert page, where a focus() does not land. The commit that closes it has
-  // already let the page go (the dialog's own cleanup closed the entry), so the caret lands on the
-  // trigger here; the dialog's returnTo names the same trigger.
+  // Where the caret goes when the dialog closes (Create, a delete, × or Escape). The primary
+  // landing is the provider's: the dialog's returnTo, this trigger, takes it back after the commit
+  // that removes the entry. This effect is the fallback for a render without the provider (tests,
+  // embeds), where the content renders inline and nothing else would land it. Under the provider
+  // it focuses the same trigger in the closing commit, once the dialog's cleanup has released the
+  // inert page, so the provider finds the caret already there. No handler focuses the trigger
+  // itself: they all run while the page is still inert.
   useLayoutEffect(() => {
     if (open) {
       wasOpen.current = true
