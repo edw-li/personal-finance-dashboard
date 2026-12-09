@@ -450,11 +450,14 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const existing = current.findIndex((entry) => entry.id === request.id)
     if (existing !== -1) {
       // Reopening an existing dialog updates it and returns to it, never duplicates it. Every entry
-      // above it leaves, and each one's onClose runs, top first (I3).
+      // above it is put away, each one's onClose running, top first (I3): a provider-owned one leaves
+      // now; a page-owned one is only asked (I5, review M-4) and stays over it until its page lets it
+      // go — as it stays over a dock that opens.
       const entry = current[existing]
       const above = current.slice(existing + 1)
-      const next = [...current.slice(0, existing), { ...entry, ...request, returnTo: entry.returnTo }]
-      if (above.length === 0) commit(next)
+      const kept = above.filter((item) => item.controlled === true)
+      const next = [...current.slice(0, existing), { ...entry, ...request, returnTo: entry.returnTo }, ...kept]
+      if (kept.length === above.length) commit(next)
       else settle(next)
       for (const closed of [...above].reverse()) closed.onClose?.()
       return

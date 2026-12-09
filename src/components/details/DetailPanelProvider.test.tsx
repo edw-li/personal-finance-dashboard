@@ -661,16 +661,35 @@ describe('the dialog layer', () => {
       expect(dialogOf('First')).toBeTruthy()
     })
 
-    it('reopening an entry below the top returns to it; every entry above leaves, each onClose running, top first (I3)', () => {
+    it('reopening an entry below the top returns to it: every entry above is put away, each onClose running, top first (I3)', () => {
       const closed: string[] = []
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
       act(() => panel().open(request('first', 'First')))
       act(() => panel().open(request('second', 'Second', { onClose: () => closed.push('second') })))
-      act(() => panel().open(request('third', 'Third', { controlled: true, onClose: () => closed.push('third') })))
+      // A page-owned entry whose page answers at once, as a <Dialog>'s does: open false, closed by id.
+      act(() => panel().open(request('third', 'Third', { controlled: true, onClose: () => { closed.push('third'); panel().close('third') } })))
       act(() => panel().open(request('first', 'First again')))
       expect(dialogOf('First again')).toBeTruthy()
       expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
       expect(closed).toEqual(['third', 'second'])
+    })
+
+    it('reopening an entry below asks a page-owned entry above it, and keeps it over it until its page lets go (M-4, I5)', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      act(() => panel().open(request('form', 'New card', { controlled: true, onClose: () => closed.push('form') })))
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => closed.push('receipt') })))
+      act(() => panel().open(request('first', 'First again')))
+      // Asked, top first; the provider-owned receipt is gone, the declining form stays — over the reopened entry.
+      expect(closed).toEqual(['receipt', 'form'])
+      const form = dialogOf('New card')
+      expect(within(form).getByRole('button', { name: 'Back to First again' })).toBeTruthy()
+      // Its page lets go: the reopened entry is on top.
+      act(() => panel().close('form'))
+      expect(dialogOf('First again')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
+      expect(closed).toEqual(['receipt', 'form'])
     })
   })
 
