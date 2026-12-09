@@ -8,7 +8,7 @@ import { useFormInset } from '../components/feedback/useFormInset'
 import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useArrivalValue } from '../components/useArrivalParam'
 import { ApiError, describeLoadFailures, errorDetail } from '../api/client'
@@ -1747,11 +1747,17 @@ export default function PaycheckPage() {
                   defaultOpen
                   onApply={(seed) => {
                     views.setSection('profiles')
-                    setApplySeed((current) => ({
-                      seed,
-                      nonce: (current?.nonce ?? 0) + 1,
-                      forKey: profilesKey,
-                    }))
+                    // The tab switch is a router navigation, which BrowserRouter commits as a
+                    // transition. The seed joins it, so the keyed remount and the Profiles tab
+                    // showing commit together: set at once, it remounted the panel while a visited
+                    // Profiles tab was still hidden, and the remount's focus had nowhere to land.
+                    startTransition(() => {
+                      setApplySeed((current) => ({
+                        seed,
+                        nonce: (current?.nonce ?? 0) + 1,
+                        forKey: profilesKey,
+                      }))
+                    })
                   }}
                 />
               </LocalSectionPanel>
