@@ -148,6 +148,10 @@ export default function CalendarPage() {
   const anchorRef = useRef<HTMLElement | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
   const addEventBtnRef = useRef<HTMLButtonElement | null>(null)
+  // Where the day dialog hands the caret back: the day's cell, whichever opener was pressed — the day
+  // number and "+N more" are only the way in (review P1-M1). Focus-only: set as the day opens, read by
+  // the dialog layer, never in render.
+  const dayReturnRef = useRef<HTMLElement | null>(null)
   const toast = useToast()
   // The add/edit form's surface (2026-12-09 dialog surfaces §4 #11): a centered dialog when the shell
   // provides the dialog layer — the grid never moves for it (audit C-4) — and the old inline card in
@@ -337,6 +341,7 @@ export default function CalendarPage() {
   }
 
   const openDay = (day: string) => {
+    dayReturnRef.current = dayElement(day)
     setOpenKey(null)
     setActiveDay(day)
     setDrawerDay(day)
@@ -815,6 +820,7 @@ export default function CalendarPage() {
           // the form's own tick puts the caret in the date box.
           onAddOnDay={openAddForm}
           renderDetails={renderDetails}
+          returnTo={dayReturnRef}
         />
       )}
     </div>

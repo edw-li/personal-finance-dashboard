@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { CalendarEvent } from '../../types/api'
 import { formatDate } from '../../utils/format'
 import Dialog from '../dialog/Dialog'
@@ -14,6 +14,9 @@ export interface DayDrawerProps {
   onClose: () => void
   onAddOnDay: (day: string) => void
   renderDetails: (event: CalendarEvent) => ReactNode
+  /** Where the caret goes when the day closes — the page passes the day's cell, whichever opener was
+   *  pressed. Read as the day opens. Default: the element focused then (the Dialog's). */
+  returnTo?: RefObject<HTMLElement | null>
 }
 
 /** The dialog layer's entry for the day: one day is open at a time. */
@@ -30,6 +33,7 @@ export default function DayDrawer({
   onClose,
   onAddOnDay,
   renderDetails,
+  returnTo,
 }: DayDrawerProps) {
   const [open, setOpen] = useState<string | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -51,6 +55,7 @@ export default function DayDrawer({
       subtitle={`${events.length} ${events.length === 1 ? 'event' : 'events'}`}
       size="m"
       closeLabel="Close the day"
+      returnTo={returnTo}
       onClose={onClose}
     >
       <div ref={contentRef} className="cal-day-dialog">

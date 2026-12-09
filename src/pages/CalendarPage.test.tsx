@@ -515,6 +515,27 @@ describe('CalendarPage — the day dialog (2026-12-09 dialog surfaces §8 P5)', 
     await screen.findByRole('button', { name: 'Undo' })
     expect(screen.queryByRole('dialog')).toBeNull()
   })
+
+  // Every opener of the day — the day number, "+N more", Enter on the cell — hands the caret back to the
+  // cell. A Delete inside it closes it with no landing of the page's own (the caret is not lost once the
+  // dialog has put it back), so the dialog's returnTo is the landing (review P1-M1).
+  it('a Delete inside a day opened by mouse leaves the caret on the cell, not on the opener', async () => {
+    vi.mocked(deleteCustomEvent).mockResolvedValue({ batchId: 'event-delete' })
+    renderInShell()
+    await screen.findByRole('grid')
+    const number = screen.getByRole('button', { name: `Open ${formatDate(DAY_15)}` })
+    number.focus()
+    fireEvent.click(number)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: /^Car insurance/ }))
+    vi.mocked(fetchCalendar).mockResolvedValue(payload(fixtureEvents().filter((event) => event.id !== 41)))
+    const remove = within(day).getByRole('button', { name: 'Delete' })
+    remove.focus()
+    fireEvent.click(remove)
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(cell(DAY_15))
+  })
 })
 
 // Your figure on the page (2026-12-09 dialog surfaces §4 #12, §10.3 C9 and D17): over the chip popover,
