@@ -950,7 +950,7 @@ describe('PaycheckPage — the profile form', () => {
     )
     // Under its box, in the grammar's note (2026-12-08 manage tabs redesign spec §1.3): the box's
     // field and its note share one grid cell, so the note never lifts a neighbour's box.
-    expect(note.className).toBe('form-field-note')
+    expect(note.classList.contains('form-field-note')).toBe(true)
     expect(box.closest('div.form-field')).not.toBeNull()
     expect(note.closest('div.form-field')).toBe(box.closest('div.form-field'))
     // Outside the label: a label's text is the box's accessible name.
@@ -1663,7 +1663,9 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     const form = profileForm()
-    expect(form.className).toBe('paycheck-form form-inset form-inset-raised')
+    for (const name of ['paycheck-form', 'form-inset', 'form-inset-raised']) {
+      expect(form.classList.contains(name), name).toBe(true)
+    }
     const head = form.querySelector('.form-inset-head')!
     expect(head.querySelector('h3.form-inset-title')?.textContent).toBe('New profile')
     expect(head.querySelector('.form-inset-mode')?.textContent).toBe('starts as a copy of the latest profile')
@@ -1677,7 +1679,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     expect(groupOf('Additional individuals covered')).toBe('Employer HSA contribution')
     // Every box sits in the grammar's grid, its label over it in sentence case.
     for (const label of ['Effective date', 'Pay periods per year', 'ESPP %', 'HSA coverage', 'First match band', 'Federal withholding %']) {
-      expect(field(label).closest('label')?.className, label).toBe('form-field')
+      expect(field(label).closest('label')?.classList.contains('form-field'), label).toBe(true)
       expect(field(label).closest('.form-fields'), label).not.toBeNull()
     }
     // The count's caveat sits under its own box, as the ESPP advisory does.
@@ -1686,14 +1688,21 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     )
     const details = screen.getByText('Withholding split (optional)').closest('details')!
     const notes = field('Notes').closest('label')!
-    expect(notes.className).toBe('form-field paycheck-notes')
+    for (const name of ['form-field', 'paycheck-notes']) {
+      expect(notes.classList.contains(name), name).toBe(true)
+    }
     const foot = form.querySelector('.form-inset-foot')!
-    expect(foot.className).toBe('paycheck-form-actions form-inset-foot')
+    for (const name of ['paycheck-form-actions', 'form-inset-foot']) {
+      expect(foot.classList.contains(name), name).toBe(true)
+    }
     expectInDocumentOrder(head, screen.getByText('Employer HSA contribution'), details, notes, foot)
     expect(foot.contains(screen.getByRole('button', { name: 'Add profile' }))).toBe(true)
     expect(foot.contains(screen.getByRole('button', { name: 'Close the new profile form' }))).toBe(true)
     // The card's rules line: the two sentences it already had.
-    expect(screen.getByText(/One row per comp change, newest first./).className).toBe('drill-hint form-rules')
+    const rules = screen.getByText(/One row per comp change, newest first./)
+    for (const name of ['drill-hint', 'form-rules']) {
+      expect(rules.classList.contains(name), name).toBe(true)
+    }
   })
 
   it('lines up the foot: the submit, then Cancel or Close, then the status words', async () => {
