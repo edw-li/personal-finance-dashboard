@@ -1,0 +1,529 @@
+# Dialog surfaces: forms and chart details in centered dialogs (2026-12-09)
+
+Batch 3 of the input pages redesign: batch 1 was 1–2 (`2026-12-08-input-pages-redesign-design.md`); batch 2 was
+`2026-12-08-manage-tabs-redesign-design.md`, deployed as 066b4c1d.
+
+## Ask
+
+The user's words (2026-12-09):
+
+> "can we adjust the design language such that whenever a user clicks on a "+ New ..." button to create a new
+> entry anywhere on the dashboard, the form shows up as a modal/popup element overlaying the page (and dimming
+> the page) instead of appearing in-line to the section of the page? … long forms result in the need to scroll,
+> and it bumps elements further down on the page when the form is expanded"
+
+They chose "option A", a centered dialog, and set its scope:
+
+> "Address (1) all instances of a "+ New ..." button, (2) all instances of a button that results in expanding a
+> hidden form, such as the "record a comp review" button", and (3) any other instances you find across the
+> dashboard where a hidden form is revealed in-line that would be better served as a centered modal popup -
+> these could be in elements already ported to this updated design language, or may not be ported over yet."
+
+On chart details:
+
+> "when a user clicks on an element in one of the sankey graphs, a sidebar pops up with just the value. What if
+> we open a centered modal that displays the value and also briefly explains what the section represents …"
+
+> "there is already a popup modal option, but I just find it really lacking in content and poor in design and
+> space management."
+
+> "no, dock just for the assistant — chart details go centered"
+
+Standing rules:
+- **Cosmetic only.** "ensure nothing breaks the dashboard data or logic but rather changes are cosmetic only"
+  and "don't compromise on the actual underlying data itself".
+- **Parallelize** the implementation.
+- **The user defers to my recommendations** and will not review this document. Every decision is therefore
+  recorded here as **D1…Dn**, so the final report can list them.
+
+**Sources.** Two read-only inventories of main at 066b4c1d (2026-12-09):
+- every hidden or on-demand form;
+- every informational surface (side panel, drawers, popovers, tooltips).
+
+Their facts are restated below with `file:line` citations.
+
+## 1. The surface grammar (D1)
+
+Each surface does one job:
+
+| Surface | Job | Examples |
+|---|---|---|
+| **Hover tooltip / InfoHint bubble** | Glance: a figure or a sentence while pointing. | ECharts tooltips, ⓘ bubbles. Unchanged. |
+| **Anchored popover** | A small menu or quick look tied to one control. | Overview Customize, month actions, chart Export, the reward-condition popover, the calendar chip's event popover, confirm questions. Unchanged. |
+| **Centered dialog** (new) | Attention: a form to fill in, or an element to understand. | Every add/edit record form in scope (§4). Every chart selection, metric receipt, holding, assistant evidence and calendar day (§5). |
+| **Dock** | Work beside the page. | The AI assistant **only** (D2). |
+
+**D2.** The detail panel's `overlay` and `expanded` ("Reading mode") layouts serve only the assistant. Every
+other request renders as a centered dialog. The assistant keeps the dock and its own mode control: dock, the
+overlay fallback when the window is too narrow to dock, and reading mode. Nothing about the assistant
+changes, apart from what a dialog opened from it does (§3.6).
+
+## 2. The dialog frame (`src/components/dialog/`)
+
+### 2.1 Anatomy
+
+```
+.dialog-layer   position: fixed; inset: 0; z-index: 17          (portaled to <body>)
+  .dialog-backdrop   inset: 0; background: var(--scrim, #0007)  (dims the page)
+  section.dialog.dialog-{s|m|l}   role="dialog" aria-modal="true" aria-labelledby={title id} tabIndex=-1
+    header.dialog-header     [Back?] [h2 title / p subtitle] [actions?] [× Close]
+    div.dialog-body          the content; the only part that scrolls
+```
+
+- **Placement (D3).** Centered horizontally and anchored near the top: `margin-top: max(1rem, 6vh)`. It is not
+  centered vertically: a dialog whose content grows (a validation error, a disclosure opening) grows downward
+  and never jumps.
+- **Height.** `max-height: calc(100dvh - 2 * max(1rem, 6vh))`. The header never scrolls away; the body
+  scrolls (`overflow: auto; overscroll-behavior: contain`).
+- **Sizes (D4).** Width is `min(W, 100vw - 2rem)`, where W is:
+
+  | Size | W | Grammar columns (11rem) | Used for |
+  |---|---|---|---|
+  | `s` | 30rem | 2 | one or two fields |
+  | `m` | 42rem | 3 | the default: explain dialogs, mid-size forms |
+  | `l` | 60rem | 4 | long forms, and records with a chart and tables |
+
+- **Narrow windows (D5).** At `max-width: 640px` the dialog becomes a sheet: `inset: 0`, width `100vw`, height
+  `100dvh`, no radius, no top margin.
+- **The foot.** Inside `.dialog-body`, a form's `.form-inset-foot` and any element with `.dialog-foot` are
+  `position: sticky; bottom: 0`. They take the dialog's surface background and a top hairline, so Save and its
+  status are always on screen however long the form.
+- **Surfaces and type.** The dialog's surface is `var(--surface)`, with a `1px solid var(--border)` edge,
+  radius 12px and `var(--shadow)` ink. The title uses the card-title type; the subtitle uses
+  `--text-secondary` and never truncates. Inside a dialog, the batch-1 grammar applies unchanged to a form: groups, the 11rem grid,
+  labels over boxes, one box height. A `.form-inset` inside `.dialog-body` loses its own frame (border,
+  background, padding, raised shadow), because the dialog is the frame. Its `.form-inset-head` is not rendered:
+  the dialog header carries the same title and mode words (§3.3).
+- **Motion.** The backdrop fades and the dialog fades in while rising 8px. Both use the app's `--t-fast` and
+  the motion grammar's easing, and live in the `prefers-reduced-motion: no-preference` block only. The
+  entrance must leave **no lasting transform**: a transformed ancestor would become the containing block of
+  the fixed-position bubbles inside. The exit mirrors it, using the provider's existing exit ghost.
+
+### 2.2 Behaviour
+
+| Concern | Rule |
+|---|---|
+| **Modality** | While any dialog is open, the page (`.detail-layout-content`) **and the dock layer** are `inert`. `aria-modal="true"`. Tab is trapped in the dialog (the provider's existing trap). |
+| **Opening focus** | A form dialog focuses its first field, or the field the page names (§3.3). Any other dialog focuses itself (`tabIndex=-1`), as the panel does today. |
+| **Return focus** | On close, focus returns to `returnTo` (the trigger, or a landmark the request names), as `DetailPanelProvider` does today (DPP:250-258). A page that moves focus on afterwards (a saved row's Edit) still wins. |
+| **Escape** | Goes back one dialog if two are stacked, otherwise closes the top dialog. Never while that entry is `busy`. An event that a control inside already handled (`defaultPrevented`) is left alone, so a native select or a confirm question closes first. |
+| **× Close** | In the header, named "Close". Quiet while `busy`, the house way: `aria-disabled`, the press swallowed, never natively disabled. |
+| **Backdrop click** | Closes info dialogs. **Ignored by form dialogs (D6).** A stray click must not put a form away mid-entry, even though the draft would be kept. |
+| **Scroll lock (D7)** | While any dialog is open, the document scroller is `overflow: hidden`. Its `padding-inline-end` grows by the measured scrollbar width, so nothing behind the scrim moves sideways. It is restored on close. |
+| **Stacking** | Dialogs stack: Back in the header ("Back to {previous title}") returns to the one below. Only the top dialog renders; the one below keeps its state (its content is page-owned, §3.2). |
+| **Command palette** | Its shortcut does nothing while a dialog is open (D8). The palette lives inside the page subtree, which is inert then. |
+| **Layers** | Dock 16, **dialogs 17**, reward-condition popover 19, palette 20, confirm questions 25, toasts 30. These are unchanged except the new 17. A confirm asked from inside a dialog therefore stands over it, and an Undo toast stays clickable over a dialog: the ToastProvider and ConfirmProvider sit outside `DetailPanelProvider` (App.tsx:40-80), so neither is inert. |
+
+## 3. Foundation: one provider, two layers
+
+### 3.1 `DetailPanelProvider` gains a dialog layer
+
+`src/components/details/DetailPanelProvider.tsx` keeps its name and its API (`open`, `update`, `close`, `back`,
+`setMode`, `activeId`, `mode`), so every caller keeps working. Requests gain:
+
+```ts
+export interface DetailPanelRequest {
+  // … every existing field …
+  /** 'dialog' (the default) renders centered and modal; 'dock' is the assistant's surface (D2). */
+  surface?: 'dialog' | 'dock'
+  /** Dialog width (§2.1). Default 'm'. */
+  size?: 's' | 'm' | 'l'
+  /** Default true. Form dialogs pass false (D6). */
+  closeOnBackdrop?: boolean
+  /** The entry's own work is in flight: Escape, × and the backdrop hold (§2.2). */
+  busy?: boolean
+}
+```
+
+- **One stack, two layers.** The stack stays one array. The dock shows the top-most `surface: 'dock'` entry;
+  the dialog layer shows the top-most dialog entry.
+- **Back and Escape.** `back()` and Escape act on the dialog entries when any is open, otherwise on the dock
+  entry.
+- **`activeId`.** It names the top dialog entry if one is open, otherwise the dock entry. A new
+  `dialogOpen: boolean` and `dockId: string | null` join the API for the callers below.
+- **Opening the dock closes every dialog entry first.** "Explain selection" and "Explain this number" are
+  pressed inside a dialog; they close it, and the assistant opens beside the page (each closed entry's
+  `onClose` runs).
+- **The mode control, resizer, `--dock-width` and `holdPosition`** apply to the dock entry only. A dialog never
+  narrows the page.
+- **`GuideCompanion`** (GuideCompanion:31, 40) folds its instructions only while the **dock** is open, never for
+  a dialog.
+- **The assistant** opens with `surface: 'dock'` (AssistantDrawer:676-687). `AssistantEvidence` keeps the default
+  and opens as a dialog over the page and the dock. Its close returns focus to the evidence link in the
+  assistant.
+- **`useInDialog(): boolean`** is true inside a dialog's body. A `ChartCard` rendered there shows its selection
+  inline under the chart, as it already does when expanded or without a panel (ChartCard:193, 200, 326). It
+  never stacks a second dialog for its own selection. This also fixes the holding panel's price chart, which
+  today pushes an entry that unmounts the panel holding it (inventory note 4).
+
+### 3.2 `<Dialog>`: page-owned content in the dialog layer
+
+The Calendar's portal idiom (CalendarPage:145-163, 821) becomes a shared component. A page renders its own
+content, it stays in the page's React tree with its state, refs and context, and its DOM shows in the dialog
+body:
+
+```tsx
+<Dialog
+  id="cards:card-form"          // the provider entry id
+  open={shown}
+  title="New card" subtitle="…" size="l"
+  keepMounted                   // children stay rendered while closed, parked in a hidden holder
+  busy={busy}
+  closeOnBackdrop={false}
+  returnTo={slotRef}            // element or ref; default: the focused element at open
+  onClose={() => …}             // the provider closed it (×, Escape, backdrop, Back), not the page
+  actions={…}                   // optional header controls
+>
+  <form …>…</form>
+</Dialog>
+```
+
+- **The portal target.** `Dialog` owns a stable host `<div>` and `createPortal`s its children into it. While
+  open, the provider's entry content mounts that host in `.dialog-body`. While closed:
+  - with `keepMounted`, the host is parked in a `hidden` holder that the provider renders under `<body>`. The
+    form stays in the document (ids resolve, `closest('[hidden]')` is true) and never unmounts. This is the
+    batch-2 contract: "the form never unmounts";
+  - without `keepMounted`, the children are not rendered at all.
+- **`open` becoming true** calls `provider.open({ id, title, subtitle, size, content: <host mount>, returnTo,
+  onClose, closeOnBackdrop, busy, actions })`. Becoming false calls `provider.close(id)`, after which the
+  provider returns focus. Prop changes while open go through `provider.update`.
+- **`onClose`** runs only when the provider closed the entry itself (×, Escape, backdrop, Back, or a dock
+  opening). It does not run when the page set `open` to false.
+
+### 3.3 `useFormDialog`: the batch-2 inset contract, as a dialog
+
+`src/components/feedback/useFormDialog.ts` replaces `useFormInset` for every manage form. `useFormInset`,
+`.form-inset-raised` and the `.form-add-row + .form-inset` rule are deleted once no caller remains.
+
+```ts
+export interface FormDialogOptions {
+  id: string
+  formRef: RefObject<HTMLFormElement | null>
+  editing: boolean               // a row is in edit: the dialog shows, in edit mode
+  initiallyOpen?: boolean        // Paycheck's Apply mount
+  busy?: boolean                 // the form's OWN save in flight (saveState.status === 'saving')
+  title: string                  // the page's current words: "New card" / "Edit card"
+  subtitle?: string              // the mode words the inset head showed
+  size?: 's' | 'm' | 'l'
+  onCancelEdit?: () => void      // × / Escape during an edit = the page's Cancel
+  focusOnOpen?: string           // '#card-name'; default: the form's first field
+}
+export interface FormDialog {
+  shown: boolean                 // opened for adding, or a row in edit
+  closable: boolean              // add mode: the foot offers Close
+  busy: boolean
+  open: () => void               // open for adding, committed (flushSync) before it returns
+  close: () => void              // put away; the draft stays; focus returns to the slot
+  slotRef: RefObject<HTMLButtonElement | null>
+  formRef: RefObject<HTMLFormElement | null>
+  dialogProps: DialogProps       // spread onto <Dialog keepMounted …>
+}
+```
+
+**What stays exactly as batch 2 built it:**
+- `FormAddSlot` under the list (D9). It reads "+ New ‹thing›", or "+ New ‹thing› · draft kept" while a draft
+  waits.
+- `FormInsetClose` in the foot in add mode. Its name stays "Close the {what} form".
+- The form's ids and names.
+- Every button name.
+- The field order.
+- The busy hold: Close, ×, Escape quiet.
+- The never-unmount rule (`keepMounted`).
+- The saved row's reveal, flash and focus (`useRecordFeedback`).
+
+**What changes:**
+- **The empty list (D10).** It no longer opens the form by itself. The slot stands under the empty state, and
+  the user presses it. The guide's "with none yet, the form is already open" changes with it (§6).
+- **The slot.** It is always visible; it no longer hides while its form shows. Focus returns to it on Close.
+- **Close and Escape in add mode.** They put the dialog away with the draft kept, then focus the slot.
+- **× and Escape in an edit.** They run `onCancelEdit`: the page's existing Cancel, which ends the edit. The
+  hook sees `editing` turn false and closes the dialog.
+- **Save.** The page's handlers are unchanged. An add's save ends in the page's usual state, and the hook
+  closes the dialog once the page reports it done. The cases:
+  - Add, where the page resets the form after the save: the dialog closes on success, and the reveal lands on
+    the saved row.
+  - Edit: the page clears `editingId`, and the dialog closes.
+  - A refusal keeps the dialog open with its banner in the foot (`.form-inset-foot .error-banner`, batch 2).
+  Pages whose add flow keeps the form open on purpose keep doing so; see Vest exceptions in §4.
+- **Reveal and scroll choreography.** The batch-2 code that waited for a section's scroll restore to reveal an
+  inline form is deleted: the Paycheck Apply reveal (PaycheckPage:1257-1281) and the Credit cards "+ Add card"
+  rAF (CreditCardsPage:75-92). A dialog does not depend on scroll. The **entry points** still land: the tab
+  switch, then the dialog, then the named field.
+- **Escape during an add.** `useEscapeCancel(formRef, close, …)` inside the hook goes away. The provider's
+  Escape is the only Escape. Pages remove their own form-level Escape-cancel when they move to the hook, and
+  that Escape keeps its behaviour through `onCancelEdit`.
+
+### 3.4 The explain dialog (charts) (D11)
+
+`SelectionDetail` becomes the explain layout, and `ChartCard`'s `inspect()` opens it with `size: 'm'`. Its body,
+top to bottom; each part shows only when it has content:
+
+1. **The figure.** The selection's first value, large, formatted by its unit. Its label is underneath, in
+   secondary ink.
+2. **The share.** One line, for example "23.5% of Gross pay" or "41.2% of this flow's source". This comes from
+   `selection.explain.share`.
+3. **About.** `selection.explain.about`, one or two plain sentences on what the element is. When the text
+   describes the chart rather than the element, it is headed "About this chart" (`aboutScope: 'chart'`, the
+   chart's own hint).
+4. **Values.** The rest of `selection.values` and the Scope row, as today's receipt list, every value formatted
+   (§3.5).
+5. **Flows** (sankey nodes). Two small tables, "Comes from" and "Goes to". Each lists the connected node, the
+   amount, and the share of this node's total, largest first. A link shows "From {source}" and "To {target}"
+   rows instead.
+6. **Notes.** `selection.explain.notes` as a short list, for example Money flow's estimate note.
+7. **Calculation.** The existing evidence disclosures, unchanged.
+8. **Actions.** The source link, **Explain selection** and **Clear selection**, unchanged.
+
+**Previous and next.** The header carries **‹ ›** controls, named "Previous: {label}" and "Next: {label}"
+after the adjacent element. They step through the chart's elements:
+- sankey nodes in data order, or links in link order;
+- for the generic adapter, the selected series' data points (`dataIndex ± 1`, skipping null values).
+
+The controls are quiet (`aria-disabled`) at either end. ArrowLeft and ArrowRight do the same while focus is on
+the dialog itself, not in a field. Each step re-runs the chart's own `inspect` for the neighbour, so the pin
+under the chart ("Pinned: {label}") follows it. Custom adapters (B1b's 11 charts) may offer a step function;
+without one they show no ‹ ›.
+
+**Data rule (cosmetic only).** Every figure in an explain dialog comes from the chart's own option data, the
+same series and links it draws:
+- a share is the element's value divided by its whole (the sankey's first-depth total, the source node's
+  outflow, or a pie's sum);
+- flows are the chart's links.
+
+No request is made, and nothing is recomputed from other data. A share shows one decimal. No figure may
+differ from what the tooltip shows for the same element.
+
+### 3.5 Selections carry units and explanations (contract)
+
+`src/types/metrics.ts`:
+
+```ts
+export interface SelectionFlow { label: string; value: number; share: number | null }
+export interface SelectionExplain {
+  about?: string
+  aboutScope?: 'element' | 'chart'
+  share?: { value: number; of: string }          // 0..1
+  flows?: { incoming: SelectionFlow[]; outgoing: SelectionFlow[] }
+  notes?: string[]
+}
+// SelectionBase gains: explain?: SelectionExplain
+```
+
+- **`ChartCard` gains `selectionUnit?: string`**, which uses `formatEvidenceValue`'s units: `'USD'`, `'percent'`,
+  `'ratio'`, `'count'`. The generic adapter (`selectionFromOption`) puts it on every value it builds.
+- **Every chart is formatted.** Each of the 19 generic-adapter cards and the three sankeys passes the unit its
+  tooltip already formats with, so no selection prints a raw number again. The cards:
+  - OverviewPage:714, PortfolioPage:791, HoldingDetailPanel:261, DividendsPanel:485;
+  - SpendingPage:845, the nested donut at SpendingPage:655, NetWorthPage:840, NetWorthPage:870;
+  - ProjectionTrendPanel:38, CompositionPanel:183, MarginalPanel:88, SummaryPanel:367, WhatIfPanel:654;
+  - CompPage:177, VestingSchedulePanel:250, EsppPriceCard:84;
+  - CreditCardsPage:519, CreditCardsPage:536, CardDetail:481.
+
+  A chart whose series mix units (a count beside dollars, a share beside dollars) passes a per-series map:
+  `selectionUnit={{ Shares: 'count', default: 'USD' }}`.
+- **Helper series are skipped.** A series that does not react to the mouse (`silent: true`, the waterfall's
+  invisible "placeholder", waterfall.ts:68-76) never becomes a value row (inventory note 4).
+- **Pies.** A pie slice gets `explain.share` against the pie's sum. `explain.about` is the chart's hint, with
+  `aboutScope: 'chart'`.
+- **Sankeys.** A sankey node gets `explain.share` against the total of the depth-0 nodes, and `explain.flows`
+  from the links. A link gets `share` against its source's outflow.
+- **Explanation text comes from the chart's builder.** A sankey node datum may carry `kind`, `description` and
+  `notes`, and a link may carry `description`. The adapter copies them into `explain`. Each builder writes them
+  once, next to the code that computes the node. Where a tooltip already explains a node, the tooltip reads
+  the same field: one source, never two copies (§5.1).
+
+### 3.6 What opens where after the foundation
+
+| Today (side panel) | After |
+|---|---|
+| A chart selection (33 cards, B1) | Explain dialog `m` |
+| KPI "About this number" (MetricInspector, B2) | Dialog `m`, with the receipt laid out like an explain dialog (figure, definition, rows, components) |
+| Holding details (`portfolio-holding`, B2) | Dialog `l` (§4, Portfolio) |
+| Assistant evidence (`assistant-metric:*`) | Dialog `m` over the page and the dock |
+| Calendar's event form (`calendar-add`) | Form dialog `m` (§4, Calendar) |
+| The assistant | The dock, unchanged (D2) |
+
+## 4. Forms in scope
+
+Every row in the table below moves into a dialog. The inventory's must-keep facts are each lane's acceptance
+list.
+
+| # | Page → place · trigger(s) | Today | Dialog | Must keep (beyond §3.3) |
+|---|---|---|---|---|
+| 1 | Comp → Manage · **+ New grant**; row **Edit**; seed chips "Add {label} — {shares} sh @ {price}" | INSET (RsuGrantsPanel:528-754) | `useFormDialog`, `l`; title "New grant" / "Edit grant" | A seed prefills the form linked to its review, opens the dialog and saves nothing (184-213, pages-income:214). Escape cancels an edit (112). The saved row gets focus (337-338). Delete uses `insetFocusAfter` (363), which now lands on the slot or the neighbouring row. Custom vesting's Cliff % and Step % boxes. |
+| 2 | Comp → Manage · **+ New exception** | INSET, add only (VestExceptionsPanel:222-286) | `useFormDialog`, `s`; title "New exception" | After a save the form empties and focus returns to Scheduled date for the next entry (126-130). **The dialog stays open** for that next entry; Close ends it. A missing date reveals its box (112). Undo toast (90-104, 131). |
+| 3 | Comp → Manage · **Record a comp review**; row **Edit** | Toggle mounts the form above the table (CompReviewsPanel:393-431; CompReviewForm) | `<Dialog>` (mount on open), `l`; title "Record a comp review" / "Edit {label}" | Only one review form open at a time. The draft lives in the panel and survives closing, and the trigger reads "· draft kept" (259-264, 406). **Discard draft**. Escape, except while saving. Grant rows add and remove with focus (640-657). The live preview. A blocked save focuses `#comp-review-checks`. Save focuses the trigger, clears the draft, reveals the row and shows a toast with batch Undo (322-353). The trigger goes quiet while busy. Opening focuses `#comp-review-label`. The trigger keeps `aria-expanded`, now true while the dialog is open. |
+| 4 | Credit cards → Manage · **+ New card**; row **Edit**; header **+ Add card** | INSET (CardsPanel:614-776) | `useFormDialog`, `l` | The header button switches to Manage, then opens the dialog and focuses `#card-name`. With an edit open it only focuses the edit's name (133-134). A save flashes the row (311-328). Deleting the card being edited ends the edit and closes the dialog (371-393; previously it reopened the add form, now the slot shows). |
+| 5 | Credit cards → Manage · **+ New category**; row **Edit** | INSET (CategoriesPanel:575-670) | `useFormDialog`, `m` | The saved row flashes. Deleting the category being edited ends the edit (305-310). |
+| 6 | Settings → Household · **+ New account**; row **Edit** | INSET (AccountsCard:603-709) | `useFormDialog`, `m`; subtitle "lands at the end of its group" | After a save the row is revealed, flashed and its Edit focused (131-140). Submit reveals the parent select or the checkbox (608-610, 220-258). Delete's focus-after (308-313). `busy` is the form's own save. |
+| 7 | Settings → Household · **+ New category**; row **Edit** | INSET (CategoriesCard:415-451) | `useFormDialog`, `s` | After a save: reveal, flash and focus the row (134-143). Delete's focus-after (285-290). |
+| 8 | Settings → Household · **+ New member** | INSET, add only (HouseholdCard:140-150) | `useFormDialog`, `s` | Submit is "Add member". |
+| 9 | Settings → Household · **Rename** (per member) | In-place form (HouseholdCard:122-136) | `<Dialog>` (mount on open), `s`; title "Rename {name}" | Same submit name and validation. Close and Save return focus to that member's Rename. |
+| 10 | Paycheck → Profiles · **+ New profile**; row **Edit**; Try changes **Save as profile effective {date}…** | INSET (PaycheckPage:1030-1237); Apply = keyed remount with `initiallyOpen` (1774-1827) | `useFormDialog`, `l` | The new form is prefilled from the newest profile (542). Apply: the seed rides the tab switch's `startTransition` (1781-1789), the Profiles panel remounts with the dialog open (`initiallyOpen`), and focus lands on `#paycheck-effective-date`. Apply's mode words become the subtitle (545, 882-891). The disclosure's open state is keyed on editingId (1189-1192). The field order test (856-860). After a delete, focus goes to the slot (845-852). Delete the Apply reveal code (1257-1281) and its tests. |
+| 11 | Calendar · header **Add event**; EventDetails **Edit**; the day's **Add event on {date}**; `?add=1[&date=]` (palette **Add custom event**, guide) | The side panel's `calendar-add`, a portaled host (CalendarPage:145-163, 410-435, 821) | `<Dialog>` (mount on open, as today), `m`; titles unchanged ("Add event", "Add event on {date}", "Edit event") | Focus after save lands on the month and the day or list item (514-528). Cancel returns to whatever opened it (530-538). Validation focuses Amount or Until (491-500). On arrival, the viewed month may change in the same URL write (444-447). Leaving the page closes it (435). The header SaveStatus stays hidden while it is open (656). From the day dialog it **stacks** (Back to the day); after a save the stack pops back to the day, which shows the new event. |
+| 12 | Calendar · a generated event's **Your figure** | Mounted under EventDetails' buttons (EventDetails:161-226) | `<Dialog>`, `s`; title "Your figure — {event label}" | Generated events only. **Use the estimate** stays a one-click write in EventDetails. Escape. Close focuses the trigger. It closes after a successful save. Save stays inert until the amount parses (219). From the chip popover, the popover closes first, then the dialog opens; afterwards focus returns to the chip. From a day dialog it stacks. |
+| 13 | Spending → Budgets · **Set budget** / **Edit budget** (per row) | Mounted under its row (BudgetPanel:379-488) | `<Dialog>`, `m`; title "Budget — {category}" | Suggestion chips. The dated history with Delete. One editor at a time. Typed drafts kept per category (118-122). Escape closes and focuses the toggle (135-142). **After Save it stays open and lists the history it wrote** (318-350, pages-tracking:521). |
+| 14 | Portfolio → Allocation · **Set targets** / **Edit targets** | Mounted above the drift table; the button turns into **Close editor** (AllocationTargetEditor:35-152) | `<Dialog>`, `m`; title "Allocation targets — {dimension}" | The trigger keeps its label ("Set targets" / "Edit targets"). "Close editor" leaves the trigger; the dialog has Close in its foot and ×. On mount the first target cell is revealed (65-68). Escape (90). Undo toast (107-112). Save focuses the trigger and closes (43). Keyed by dimension, scope and updated_at (42). |
+| 15 | Portfolio → Manage → Securities · **Set price** (manual-priced rows) | Mounted in the row's actions cell (SecuritiesPanel:328-368) | `<Dialog>`, `s`; title "Set price — {ticker}" | Escape (343-345). The inline error. Save closes and flashes the row (186-188). |
+| 16 | Taxes header · **New tax year…** | Anchored popover with the form and **Delete {year}…** (TaxYearMenu:74-155) | `<Dialog>`, `s`; title "New tax year" | The year box takes the caret. The bounds hint. `FeedBanner`. Create closes and returns focus to the trigger. **Delete {year}…** stays in the dialog's foot with its anchored confirm (unchanged wording). The trigger keeps `aria-haspopup="dialog"` and `aria-expanded`. |
+| 17 | Taxes · **Change…** (filing status) | Anchored popover (FilingStatusMenu:176-284) | `<Dialog>`, `m`; title "Filing status for {year}" | The radios, the reasons, the live region of consequences, "Change to {status}" / "Keep {label}", the warning line, loading text and retry, the BusyButton rules. Focus lands on the checked radio. `aria-haspopup`/`aria-expanded` stay. |
+
+### Not in scope, and why (D12)
+
+| Surface | Why it stays |
+|---|---|
+| Taxes → Inputs boxes; Tax tables bracket rows and **Add a table for {person}**; Monthly update steps; Credit cards → Rewards **Edit multipliers**; Portfolio classification grid; selects that save on change | The page itself is the form (grid editing). A dialog would separate the boxes from the table they belong to. |
+| What-if, Try changes, Projection assumptions, **Pin this scenario** | Sandboxes: open by default, save nothing; their point is the live page beside them. |
+| **Always-visible** record forms: Portfolio dividends, transactions, securities; ESPP lots and offerings; card detail credits and credit-line limits; Settings singletons; Calendar feed link | Not hidden, so outside the ask. Porting them to "list first, + New … → dialog" is the natural next batch; it is named in the final report, not done here. |
+| Calendar chip popover (the event quick look), the reward-condition popover, Overview Customize, month actions, chart Export, confirm questions | Anchored popovers (§1). A quick look or a menu belongs next to its control. A confirmation stays next to the row it deletes. |
+| The expanded chart (native `<dialog>`), the command palette | Already centered full-window surfaces. |
+| Comp follow-up chips, the card-category seed, **Use the estimate** | One-click writes; no form. |
+
+## 5. Explain content
+
+### 5.1 Sankeys
+
+Each builder tags every node with a `kind` and a `description`: one or two sentences, true to how the builder
+computes that node. Builders:
+- `paycheckSankeyOptions.ts` for "Where each check goes";
+- `moneyFlowOptions.ts` for Overview's "Money flow";
+- `spendingSankeyOptions.ts` for "Where {period} went".
+
+**Copy rules (D13):**
+- Plain words.
+- No figure in the sentence: the dialog shows the figures.
+- Say what the element is and where its money goes or comes from.
+- Name the page where it is entered when one exists ("entered on Paycheck → Profiles").
+- Never claim more than the code computes.
+
+Reuse existing text **verbatim** where it exists:
+- Money flow's tooltip explanations (moneyFlowOptions:137-176, 416-446) become those nodes' `description` and
+  `notes`, read by both the tooltip and the dialog;
+- the chart hints and footers (PaycheckPage:277-282, SpendingPage:766-769, MoneyFlowCard:66).
+
+Dynamic names (a category, an account, a person) are interpolated into a kind's template. Links take their
+target's description, prefixed with "Part of {source} that goes to {target}."
+
+**The paycheck sankey's node classes.** "Gray is the check itself — gross, taxable, post-tax — and the net pay".
+Each deduction, tax and contribution kind the builder emits gets its own description.
+
+### 5.2 The other charts
+
+- **Generic-adapter charts:** formatted values (§3.5), "About this chart" from the card's hint, ‹ › stepping,
+  and share for pies.
+- **Custom-adapter charts:** they already show formatted rows and links. They gain the layout, and the chart
+  hint as "About this chart" when they carry no element text of their own.
+
+### 5.3 The metric receipt
+
+MetricInspector keeps every part it shows today:
+- the large value, the definition, Scope, Data status, Period, Months included and As of;
+- Components, Included months, Excluded months and Data notes;
+- the source link and **Explain this number**.
+
+In a dialog `m` it uses the explain layout: the figure block first, then the definition as About, then the
+rows. Nothing is added or removed.
+
+## 6. Guide copy (D14)
+
+Placement wording changes from "under the list" to "opens in a dialog" where a step describes it.
+- **Pinned wording.** These steps change, and the tests that pin them change with them:
+  - pages-income:36 (guideContent.test:298);
+  - pages-tracking:594 (cardsGuide.test:19);
+  - pages-tracking:633 (cardsGuide.test:35): "with none yet, the form is already open" becomes "press **+ New
+    category**";
+  - reference:234-235 (guideContent.test:312);
+  - settingsGuide.test:21-44;
+  - guideContent.test:361-364.
+- **Unpinned wording.** These steps are checked and corrected: pages-income:194, 252 and 398, pages-tracking:521
+  and routines:438.
+- **The label fence.** It still holds (guideContent.test:148-180): every bold label stays a literal in the source.
+
+## 7. Invariants
+
+Nothing below may change, and every lane's review checks it.
+- **Storage and the API.** Frontend only: no backend file changes, no new requests. Every write sends today's
+  payload.
+- **Handlers, state and drafts.** Every submit, save, delete, undo, reorder and seed handler is unchanged.
+  Drafts stay in the component that holds them.
+- **Ids and names.** Every element id, every `name`, and every existing button's accessible name stays. New
+  controls (×, ‹ ›, Back) take new names.
+- **Order.** Field order and list order are unchanged.
+- **Figures.** Every figure still shows, with the same value. Values formerly printed raw are now formatted:
+  the same number, displayed with its unit.
+- **Focus.** Every focus landing listed in §4 still lands, and no path leaves focus on `<body>`.
+- **Help text.** Every sentence stays reachable. Placement words change only as §6 says.
+
+## 8. Lanes and verification
+
+**Branch.** Integration is `feat/dialogs` in `.worktrees/dialogs`. Each lane gets its own worktree and branch,
+with a PowerShell junction for node_modules. Implementers use opus. Each lane follows TDD. Its vitest runs at
+`--maxWorkers=1`, and type checks use `tsc -p … --noEmit`.
+
+**Phase 0 (controller).** This spec, plus a contract commit:
+- the types in §3.1 and §3.5;
+- `useInDialog` returning false;
+- empty `src/components/dialog/` exports.
+
+**Phase 1** (parallel, from the contract):
+- **F1 Surfaces.** The provider (§3.1), `Dialog` (§3.2), `useFormDialog` + `FormAddSlot` + `FormInsetClose`
+  (§3.3), the frame CSS (§2), scroll lock, the palette guard, GuideCompanion, the assistant's
+  `surface: 'dock'`, and the provider's and inset hook's tests.
+- **F2 Explain.** `SelectionDetail` becomes the explain layout (§3.4), with ‹ › stepping in ChartCard, the
+  inline selection inside dialogs, `selectionUnit` on all 22 cards (§3.5), the skipped helper series, and
+  MetricInspector's layout (§5.3).
+- **F3 Sankey copy.** `kind`, `description` and `notes` in the three builders (§5.1), each tooltip reading the
+  same fields, and the tests that pin the text to the builder's semantics.
+
+**Phase 2** (parallel, from Phase 1 merged), forms by page, each with its guide copy and tests:
+- **P1 Settings:** #6–9.
+- **P2 Comp:** #1–3.
+- **P3 Paycheck:** #10.
+- **P4 Credit cards:** #4–5.
+- **P5 Calendar:** #11–12, plus the day drawer becomes the day dialog `m`, titled with the date. It keeps the
+  events with their expanding details, the cash line, and **Add event on {date}**.
+- **P6 Spending and Portfolio:** #13–15, plus holding details at size `l`.
+- **P7 Taxes:** #16–17.
+
+**Reviews.** Each lane gets a spec review, then a quality review (code-reviewer, opus), then fixes. After that
+it is cherry-picked onto `feat/dialogs` (`+` commits only, no `-x`). A final whole-branch review comes last.
+
+**Verification before merge** (controller, prod data read-only, through the tunnel):
+- **Two dev servers.** Main on 5301 and the branch on 5302, both behind the GET-only proxy.
+- **Every form in §4:**
+  - open it from each trigger;
+  - the dialog is centered at its size;
+  - its controls (tag, id, name, label, value, in order) equal main's inline form;
+  - focus lands where §4 says;
+  - Escape, × and Close behave as §3.3 says;
+  - focus returns.
+  - **No layout shift:** the page's scroll position and an anchor element's box are identical before open,
+    while open and after close.
+- **Every sankey, and one chart of each other kind per page:**
+  - click an element, and the dialog's figure equals the tooltip's;
+  - flows equal the chart's links, and shares sum to 100% ± 0.1;
+  - ‹ › step;
+  - "Show details" reopens;
+  - Escape closes, and focus returns.
+- **Screenshots** of each dialog at 1440, 1024 and 390 (sheet), in dark and light, for a visual pass.
+- **Gates:** full vitest; tsc app and node; eslint with no new warnings against main; build; leak scan.
+- **Deploy:** the batch-2 runbook (pre/post dumps, backup_db.sh, merge --no-ff, push, host rebuild, checks), then a
+  deployed smoke against the branch dev server.
+
+## 9. Decisions (for the final report)
+
+- **D1.** Three surfaces: glance (tooltip/bubble), attention (centered dialog), beside (dock).
+- **D2.** The dock serves the assistant only. Its overlay/reading modes stay for it alone.
+- **D3.** Dialogs are top-anchored, not vertically centered, so they never jump as they grow.
+- **D4.** There are three sizes: `s` 30rem, `m` 42rem, `l` 60rem.
+- **D5.** At ≤ 640px a dialog becomes a full-screen sheet.
+- **D6.** The backdrop closes info dialogs, never forms.
+- **D7.** The page scroll is locked under a dialog without a sideways shift.
+- **D8.** The palette shortcut is ignored while a dialog is open.
+- **D9.** The "+ New …" slot stays under its list, always visible.
+- **D10.** An empty list no longer auto-opens its form.
+- **D11.** Chart details become an explain dialog with figure, share, about, flows, notes, actions and ‹ ›.
+  Every figure comes from the chart's own data.
+- **D12.** The exclusions are listed in §4.
+- **D13.** Sankey copy lives in the builders, written once, shared with tooltips.
+- **D14.** Guide wording says "opens in a dialog".
