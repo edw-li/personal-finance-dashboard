@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
@@ -27,6 +27,8 @@ vi.mock('../api/household', () => ({ fetchHousehold: vi.fn() }))
 
 type PanelApi = {
   activeId: string | null
+  dialogOpen: boolean
+  dockId: string | null
   mode: 'dock' | 'overlay' | 'expanded'
   open: ReturnType<typeof vi.fn>
   update: ReturnType<typeof vi.fn>
@@ -696,70 +698,227 @@ describe('CalendarPage — snapshot cache', () => {
   })
 })
 
-describe('CalendarPage — Add event in the shared detail panel (2026-09-13 spec §12)', () => {
-  it('asks the shell panel for the form — id calendar-add, titled with the day — and mounts no inline card', async () => {
+// The event form's surface (2026-12-09 dialog surfaces §4 #11): a centered dialog, calendar-add, size m, a
+// form dialog (a click outside is ignored; × and Escape are Cancel), mounted on open. It replaced the shell's
+// detail panel (2026-09-13 spec §12): the panel-mock test now pins the dialog's request, and the two
+// real-provider tests ('hosts the form in a real provider…', 'saves from the panel…') run in the shell with
+// browser focus rules — the caret is in the date box at once, no frame later.
+describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surfaces §4 #11)', () => {
+  let restoreFocus: () => void = () => {}
+  beforeEach(() => { restoreFocus = installRealisticFocus() })
+  afterEach(() => restoreFocus())
+
+  const backdropClick = () => {
+    const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+  }
+  const saved = (date: string, id = 99) => ({ id, date, label: 'Trip', detail: null, person_id: null, amount: null, direction: 'neutral', recurrence: 'none', until: null }) as Awaited<ReturnType<typeof createCustomEvent>>
+
+  it('asks the dialog layer for the form — calendar-add, m, a form dialog — and mounts no inline card', async () => {
     const open = vi.fn()
     const close = vi.fn()
-    panelMock.api = { activeId: null, mode: 'dock', open, update: vi.fn(), close, back: vi.fn(), setMode: vi.fn() }
+    panelMock.api = { activeId: null, dialogOpen: false, dockId: null, mode: 'dock', open, update: vi.fn(), close, back: vi.fn(), setMode: vi.fn() }
     const { unmount } = renderPage(fixtureEvents(), `/calendar?add=1&date=${DAY_16}`)
     await screen.findByRole('grid')
     await waitFor(() => expect(open).toHaveBeenCalled())
-    expect(open.mock.calls.at(-1)?.[0]).toMatchObject({ id: 'calendar-add', title: `Add event on ${formatDate(DAY_16)}` })
+    expect(open.mock.calls.at(-1)?.[0]).toMatchObject({
+      id: 'calendar-add',
+      title: `Add event on ${formatDate(DAY_16)}`,
+      size: 'm',
+      closeOnBackdrop: false,
+      busy: false,
+      controlled: true,
+    })
     // No card above the grid: the grid stays where it was (audit C-4 measured +206px).
     expect(document.querySelector('.card .cal-form')).toBeNull()
     expect((screen.getByRole('grid').closest('.card') as HTMLElement).previousElementSibling).toBeNull()
     await waitFor(() => expect(url()).toBe('/calendar'))
-    // Leaving the page takes the panel with it.
+    // Leaving the page takes the dialog with it.
     unmount()
     expect(close).toHaveBeenCalledWith('calendar-add')
   })
 
+  it('Add event opens it with the caret in the date box; the header status stands aside; × lands on Add event', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    const add = screen.getByRole('button', { name: 'Add event' })
+    expect(add.getAttribute('aria-haspopup')).toBe('dialog')
+    add.focus()
+    fireEvent.click(add)
+    const dialog = await screen.findByRole('dialog', { name: 'Add event' })
+    expect(dialog.classList.contains('dialog-m')).toBe(true)
+    // Exactly one form, and it is the dialog's.
+    expect(document.querySelectorAll('.cal-form')).toHaveLength(1)
+    expect(dialog.contains(document.querySelector('.cal-form'))).toBe(true)
+    const date = within(dialog).getByLabelText('Date') as HTMLInputElement
+    expect(date.value).toBe(todayIso())
+    expect(document.activeElement).toBe(date)
+    // Its verbs are the dialog's sticky foot.
+    expect(within(dialog).getByRole('button', { name: 'Save event' }).closest('.dialog-foot')).not.toBeNull()
+    // The form says it is dirty beside its Save; the header's status stays away while the form is open.
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Dentist' } })
+    expect(within(dialog).getByText('Unsaved changes')).toBeTruthy()
+    expect(document.querySelector('.page-frame-actions .save-status')).toBeNull()
+    // A form dialog: a click outside puts nothing away (D6).
+    backdropClick()
+    expect(screen.getByRole('dialog', { name: 'Add event' })).toBe(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(add))
+    expect(createCustomEvent).not.toHaveBeenCalled()
+  })
+
   it('hosts the form in a real provider: prefilled, focused, Cancel closes it', async () => {
-    vi.mocked(fetchCalendar).mockResolvedValue(payload())
-    render(
-      <MemoryRouter>
-        <DetailPanelProvider>
-          <ToastProvider>
-            <CalendarPage />
-          </ToastProvider>
-        </DetailPanelProvider>
-      </MemoryRouter>,
-    )
+    renderInShell()
     await screen.findByRole('grid')
     fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add event' })
     const date = within(dialog).getByLabelText('Date') as HTMLInputElement
     expect(date.value).toBe(todayIso())
-    // Exactly one form, and it is the panel's.
-    expect(document.querySelectorAll('.cal-form')).toHaveLength(1)
-    expect(dialog.contains(document.querySelector('.cal-form'))).toBe(true)
-    // Focus lands in the panel a frame after it opens (the provider focuses the aside first).
-    await waitFor(() => expect(document.activeElement).toBe(date))
+    expect(document.activeElement).toBe(date)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add event' })))
   })
 
-  it('saves from the panel and closes it, landing on the saved day', async () => {
-    vi.mocked(fetchCalendar).mockResolvedValue(payload())
-    vi.mocked(createCustomEvent).mockResolvedValue({ id: 99, date: DAY_16, label: 'Trip', detail: null, person_id: null, amount: null, direction: 'neutral', recurrence: 'none', until: null })
-    render(
-      <MemoryRouter>
-        <DetailPanelProvider>
-          <ToastProvider>
-            <CalendarPage />
-          </ToastProvider>
-        </DetailPanelProvider>
-      </MemoryRouter>,
-    )
+  it('Edit from the chip popover opens "Edit event" with the caret in the title; Escape returns to the chip', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    const chip = chipIn(DAY_15, 'Car insurance')
+    chip.focus()
+    fireEvent.click(chip)
+    const popover = screen.getByRole('dialog', { name: 'Car insurance' })
+    const edit = within(popover).getByRole('button', { name: 'Edit' })
+    expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
+    fireEvent.click(edit)
+    const dialog = await screen.findByRole('dialog', { name: 'Edit event' })
+    // The popover went with the press: one dialog on screen.
+    expect(screen.queryByRole('dialog', { name: 'Car insurance' })).toBeNull()
+    const title = within(dialog).getByLabelText('Title') as HTMLInputElement
+    expect(title.value).toBe('Car insurance')
+    expect(document.activeElement).toBe(title)
+    expect(within(dialog).getByRole('button', { name: 'Save changes' }).getAttribute('aria-disabled')).toBe('true')
+    // Cancel returns to whatever opened it — here the chip, once the page is live again.
+    fireEvent.keyDown(title, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(chipIn(DAY_15, 'Car insurance')))
+    expect(updateCustomEvent).not.toHaveBeenCalled()
+  })
+
+  it('a save closes it and lands on the saved day, in another month too (?month= written)', async () => {
+    const day = `${NEXT.slice(0, 8)}12`
+    vi.mocked(createCustomEvent).mockResolvedValue(saved(day))
+    renderInShell()
+    await screen.findByRole('grid')
+    // The refetch answers over the network, after the router's transition has shown the new month (the
+    // landing awaits that refetch, then lands on the month's cell) — not inside the save's microtasks.
+    const answers: Array<() => void> = []
+    vi.mocked(fetchCalendar).mockImplementation(() => new Promise((resolve) => { answers.push(() => resolve(payload())) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add event' })
+    fireEvent.change(within(dialog).getByLabelText('Date'), { target: { value: day } })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Trip' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save event' }))
+    await waitFor(() => expect(createCustomEvent).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await shownMonth(NEXT)
+    expect(url()).toBe(`/calendar?month=${NEXT.slice(0, 7)}`)
+    await act(async () => answers.splice(0).forEach((answer) => answer()))
+    await waitFor(() => expect(document.activeElement).toBe(cell(day)))
+  })
+
+  it('saves from the dialog the day opened and closes it, landing on the saved day', async () => {
+    vi.mocked(createCustomEvent).mockResolvedValue(saved(DAY_16))
+    renderInShell()
     await screen.findByRole('grid')
     fireEvent.click(screen.getByRole('button', { name: `Open ${formatDate(DAY_16)}` }))
-    fireEvent.click(screen.getByRole('button', { name: `Add event on ${formatDate(DAY_16)}` }))
+    fireEvent.click(await screen.findByRole('button', { name: `Add event on ${formatDate(DAY_16)}` }))
     const dialog = await screen.findByRole('dialog', { name: `Add event on ${formatDate(DAY_16)}` })
     fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Trip' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save event' }))
     await waitFor(() => expect(createCustomEvent).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(cell(DAY_16).getAttribute('tabindex')).toBe('0')
+    await waitFor(() => expect(document.activeElement).toBe(cell(DAY_16)))
+  })
+
+  it('a save from the list lands on the saved row', async () => {
+    vi.mocked(createCustomEvent).mockResolvedValue(saved(DAY_16))
+    renderInShell(fixtureEvents(), '/calendar?view=list')
+    await screen.findByRole('button', { name: /^Payday/ })
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add event' })
+    fireEvent.change(within(dialog).getByLabelText('Date'), { target: { value: DAY_16 } })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Trip' } })
+    vi.mocked(fetchCalendar).mockResolvedValue(payload([...fixtureEvents(), calendarEvent({ date: DAY_16, id: 99, type: 'custom', label: 'Trip', short_label: 'Trip' })]))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save event' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect((document.activeElement as HTMLElement).dataset.customEventId).toBe('99'))
+  })
+
+  it('a bad amount or an Until before the date keeps it open, the caret on the box at fault', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add event' })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Rent' } })
+    const amount = within(dialog).getByLabelText('Amount (optional)') as HTMLInputElement
+    fireEvent.change(amount, { target: { value: '12 dollars' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save event' }))
+    expect(within(dialog).getByText('Amount must be a plain number.')).toBeTruthy()
+    expect(document.activeElement).toBe(amount)
+    fireEvent.change(amount, { target: { value: '' } })
+    fireEvent.change(within(dialog).getByLabelText('Repeats'), { target: { value: 'monthly' } })
+    const until = within(dialog).getByLabelText('Until (optional)') as HTMLInputElement
+    fireEvent.change(until, { target: { value: addDays(todayIso(), -1) } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save event' }))
+    expect(within(dialog).getByText('Until must be on or after the date.')).toBeTruthy()
+    expect(document.activeElement).toBe(until)
+    expect(screen.getByRole('dialog', { name: 'Add event' })).toBe(dialog)
+    expect(createCustomEvent).not.toHaveBeenCalled()
+  })
+
+  it('?add=1&date= in another month opens "Add event on {date}" there, the URL left with only ?month=', async () => {
+    const day = `${NEXT.slice(0, 8)}09`
+    renderInShell(fixtureEvents(), `/calendar?add=1&date=${day}`)
+    const dialog = await screen.findByRole('dialog', { name: `Add event on ${formatDate(day)}` })
+    const date = within(dialog).getByLabelText('Date') as HTMLInputElement
+    expect(date.value).toBe(day)
+    expect(document.activeElement).toBe(date)
+    await waitFor(() => expect(url()).toBe(`/calendar?month=${NEXT.slice(0, 7)}`))
+    await shownMonth(NEXT)
+  })
+
+  it('saving holds it — × quiet, Escape claimed — until the request answers', async () => {
+    let answer: (value: Awaited<ReturnType<typeof createCustomEvent>>) => void = () => {}
+    vi.mocked(createCustomEvent).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add event' })
+    const title = within(dialog).getByLabelText('Title')
+    fireEvent.change(title, { target: { value: 'Trip' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save event' }))
+    const close = within(dialog).getByRole('button', { name: 'Close' })
+    await waitFor(() => expect(close.getAttribute('aria-disabled')).toBe('true'))
+    fireEvent.keyDown(title, { key: 'Escape' })
+    fireEvent.click(close)
+    expect(screen.getByRole('dialog', { name: 'Add event' })).toBe(dialog)
+    expect(createCustomEvent).toHaveBeenCalledTimes(1)
+    await act(async () => answer(saved(todayIso())))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('leaving the page takes the dialog and its form with it', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+    await screen.findByRole('dialog', { name: 'Add event' })
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }))
+    expect(await screen.findByText('Elsewhere')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.querySelector('.cal-form')).toBeNull()
   })
 
   it('falls back to the inline card when the shell provides no panel', async () => {

@@ -81,6 +81,30 @@ describe('CalendarPage.css — Your figure in its dialog (2026-12-09 dialog surf
   })
 })
 
+describe('CalendarPage.css — the event form in its dialog (2026-12-09 dialog surfaces §4 #11)', () => {
+  // The form stood in the shell's ~400px dock as `.cal-form-panel`, its boxes fluid instead of the card's
+  // fixed 170px. It now stands in the m dialog as `.cal-form-dialog`, with the same fluid columns.
+  it('keeps the fluid columns, the note on a row of its own', () => {
+    expect(declarationsFor('.cal-form-dialog .cal-form-field')).toContain('flex: 1 1 160px;')
+    expect(declarationsFor('.cal-form-dialog .cal-form-field .cal-form-input')).toContain('width: 100%;')
+    expect(declarationsFor('.cal-form-dialog .cal-form-note')).toContain('flex-basis: 100%;')
+  })
+
+  // Its verbs are the dialog's sticky foot (dialog.css .dialog-foot, whose negative margins reach the
+  // dialog's edges). In the wrapping form the foot takes a line of its own, edge to edge: its basis adds
+  // back the 2 × --dialog-pad-x the margins take away.
+  it('gives the verbs, the sticky foot, a line of their own from edge to edge', () => {
+    expect(declarationsFor('.cal-form-dialog .cal-form-actions')).toContain(
+      'flex: 0 0 calc(100% + 2 * var(--dialog-pad-x, 0px));',
+    )
+  })
+
+  it('names the dock no more', () => {
+    const named = rules.flatMap((rule) => rule.selectors)
+    expect(named.filter((selector) => selector.includes('.cal-form-panel'))).toEqual([])
+  })
+})
+
 describe('CalendarPage.css — the day dialog (2026-12-09 dialog surfaces §8 P5)', () => {
   // The drawer's rows ran edge to edge under its own 0.75rem of padding, each closed by a hairline below. In
   // the dialog the body brings --dialog-pad-x on both sides: the rows bleed through it and take it back as
