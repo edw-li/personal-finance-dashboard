@@ -92,7 +92,10 @@ export function waterfallSeries(steps: WaterfallStep[]) {
     emphasis: { itemStyle: { borderColor: INK } },
     // Direct labels: a waterfall is read step by step, and hover-only numbers make that a hunt.
     label: capLabel((p) => formatCurrencyCompact(steps[p.dataIndex]?.amount ?? 0)),
-    data: steps.map((s) => ({ value: s.height, itemStyle: { color: s.color } })),
+    // `figure` is what the step REPORTS beside the height it draws: the explain dialog's figure
+    // (2026-12-09 dialog surfaces spec §3.5) must be the tooltip's amount, not |delta|. echarts
+    // ignores the key.
+    data: steps.map((s) => ({ value: s.height, figure: s.amount, itemStyle: { color: s.color } })),
   }
   // Returned as a TUPLE: the two series have different shapes, and a plain array literal
   // widens to a union in which `label` (only the Amount series has one) reads as possibly

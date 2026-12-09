@@ -11,6 +11,7 @@ import {
 } from '../../charts/theme'
 import { lightFromDark, recolorOption } from '../../charts/recolor'
 import { WARM_TINT } from '../../charts/scales'
+import { selectionFromOption } from '../../charts/selection'
 import { isGrammarTooltip } from '../../charts/tooltip'
 import { tooltipRows } from '../../testing/tooltipRows'
 import { DARK, LIGHT, contrastRatio, luminance } from '../../theme/tokens'
@@ -854,6 +855,17 @@ describe('marginalLadderOption', () => {
       [50000, 'Federal'],
       [60000, 'State'],
     ])
+  })
+
+  // 2026-12-09 dialog surfaces spec §3.5 (plan E5): a cell's bar is the bracket's span, but its
+  // tooltip leads with the rate — the explain dialog's figure is the rate.
+  it("carries each bracket's rate as its datum's figure, which a selection reads", () => {
+    const option = marginalLadderOption([fedRow, stateRow])!
+    const series = option.series as { data: ({ value: number; figure: number } | null)[] }[]
+    expect(series[2].data[0]).toMatchObject({ value: 53375, figure: 0.22 })
+    expect(series[1].data[1]).toMatchObject({ value: 59000, figure: 0.093 })
+    expect(selectionFromOption(option, { seriesIndex: 2, dataIndex: 0, name: 'Federal' }, 'marginal-ladder', { unit: { 'Taxable income': 'USD', default: 'ratio' } }))
+      .toMatchObject({ label: 'Federal', values: [{ label: 'Bracket 3', value: 0.22, unit: 'ratio' }] })
   })
 
   it('caps the open top bracket 15% past the larger of income and top floor', () => {
