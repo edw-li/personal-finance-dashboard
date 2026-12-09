@@ -241,10 +241,16 @@ export default function ChartCard({
   }, [dismissSelection, closePanel, panelId])
   // The explain dialog (spec §3.4): size m, named after the selection, the chart its subtitle. Its ‹ ›
   // slot joins it apart (below), so nothing that comes and goes with the dialog reopens a closed one.
+  // `words` is what an open dialog takes again when they change (decision D23, below).
+  const words = useCallback((current: ChartSelection) => ({
+    title: current.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView, size: 'm' as const,
+  }), [title, panelContent, selectionScopeKey, anchorIfInView])
   const request = useCallback((current: ChartSelection, returnTo?: HTMLElement | null): DetailPanelRequest => ({
-    id: panelId, title: current.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView, size: 'm',
-    ...(returnTo ? { returnTo } : {}),
-  }), [panelId, title, panelContent, selectionScopeKey, anchorIfInView])
+    id: panelId, ...words(current), ...(returnTo ? { returnTo } : {}),
+  }), [panelId, words])
+  // Decision D23: a closed explain dialog never reopens by itself. What this card has already shown, by
+  // scope and selection id; the reader's own acts open the dialog themselves, whatever it has shown.
+  const shownKey = useRef<string | null>(null)
   // The dialog's way back (review M16, P1-1), decided by where the pin came from. A press on the canvas
   // leaves the caret on nothing the reader can come back to — <body>, or in a browser the focusable <main>
   // the mousedown lands on — so "Show details" is the way back. On the first pin it is not drawn yet, so
@@ -255,6 +261,7 @@ export default function ChartCard({
   const inspect = (next: ChartSelection, anchor: SelectionAnchor | null, from: PinFrom) => {
     setPinned({ scope: selectionScopeKey, value: next, anchor })
     onSelectionChange?.(next)
+    shownKey.current = `${selectionScopeKey}\n${next.id}`
     if (expanded || !activeView || !openPanel) return
     const focused = document.activeElement
     const toShowDetails = from === 'canvas' || !(focused instanceof HTMLElement) || focused === document.body
@@ -274,10 +281,25 @@ export default function ChartCard({
   [shown, renderSelection, title, clearSelection])
   // A selection the page sets (a ?month= on arrival) opens its dialog as the panel always did (review
   // minor 1); its way back is Show details, drawn by now. A dialog already open keeps its own.
+  // Decision D23: once per selection id in a scope — a new ?month= opens, and nothing else does. The
+  // same selection rebuilt by a refetch, a title that follows the data, a section shown again or an
+  // Expand put away leave a closed dialog closed; an open one takes the new words (update reopens
+  // nothing and leaves a dialog opened over it in place). A pin shown inline in Expand counts as shown.
+  // A selection the page clears makes its id new again.
   useEffect(() => {
-    if (!selected || expanded || !activeView) return
-    openPanel?.(request(selected, showDetailsRef.current))
-  }, [selected, expanded, activeView, openPanel, request])
+    if (!selected) {
+      shownKey.current = null
+      return
+    }
+    if (!activeView) return
+    const key = `${selectionScopeKey}\n${selected.id}`
+    if (shownKey.current === key) {
+      updatePanel?.(panelId, words(selected))
+      return
+    }
+    shownKey.current = key
+    if (!expanded) openPanel?.(request(selected, showDetailsRef.current))
+  }, [selected, expanded, activeView, selectionScopeKey, panelId, openPanel, updatePanel, words, request])
   // ‹ › (spec §3.4, review M10): the neighbours of a generic pin while its dialog is open (P2 minor 3) —
   // never for an inline selection — inside the window the chart shows, selected exactly as a click on
   // them would be. A pin with no neighbour either way offers no ‹ › at all.
@@ -329,6 +351,10 @@ export default function ChartCard({
     }
   }, [selectionScopeKey, onSelectionChange])
   useEffect(() => () => closePanel?.(panelId), [closePanel, panelId, selectionScopeKey, activeView, expanded])
+  // StrictMode's rehearsal (main.tsx, development only) unmounts and mounts every card again: the line
+  // above closes the dialog the first mount opened, so the second must open it again, as production
+  // never closed it (decision D23). Only an unmount forgets what was shown — never a hidden section.
+  useEffect(() => () => { shownKey.current = null }, [])
   const handleClick = (params: EChartEventParams) => {
     if (selectionAdapter) {
       const next = selectionAdapter(params)

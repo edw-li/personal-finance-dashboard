@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -230,6 +231,9 @@ describe('ChartCard persistent interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close expanded Net worth' }))
     expect(screen.getByTestId('echart')).toBe(canvas)
     expect(screen.getByText('Pinned: August')).toBeTruthy()
+    // Decision D23: putting Expand away opens no modal over the page — the pin stays, Show details opens it.
+    expect(screen.queryByRole('dialog', { name: 'August' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
     expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
   })
   // 2026-09-23 spec §C10: a drill docks the detail panel and the page narrows around the chart —
@@ -868,6 +872,131 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
       fireEvent.click(screen.getByRole('button', { name: 'Previous: Aug' }))
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+    })
+  })
+
+  // Decision D23 (2026-12-09 dialog surfaces): as a modal, a dialog the reader closed must never come back
+  // over the page uninvited — not when a refetch rebuilds the page's selection, nor when the card's title
+  // follows the data. A selection the page sets opens it once per id (and scope); the reader's own acts
+  // open it whenever they like.
+  describe('a closed explain dialog never reopens by itself (decision D23)', () => {
+    const page = (selection: ChartSelection | null, title = base.title) => (
+      <DetailPanelProvider><ChartCard {...base} title={title} option={HISTORY} selection={selection} selectionAdapter={() => august} /></DetailPanelProvider>
+    )
+    const subtitle = () => screen.getByRole('dialog').querySelector('.dialog-subtitle')?.textContent
+
+    it('stays closed when the page rebuilds the same selection as a new object', () => {
+      const { rerender } = render(page(august))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      rerender(page({ ...august, values: [...august.values] })) // a background refetch's answer
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByText('Pinned: August')).toBeTruthy()
+    })
+
+    it('stays closed when the card’s title changes', () => {
+      const { rerender } = render(page(august))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(page(august, 'Net worth — 3 accounts'))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      // A pin the card holds itself (a page with no selection of its own) keeps it closed too.
+      cleanup()
+      const own = (title: string) => <DetailPanelProvider><ChartCard {...base} title={title} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>
+      const again = render(own(base.title))
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      again.rerender(own('Net worth — 3 accounts'))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+    })
+
+    it('stays closed when its section is shown again; one that arrived while hidden still opens', () => {
+      const inSection = (visible: boolean) => (
+        <DetailPanelProvider><LocalSectionVisibility.Provider value={visible}>
+          <ChartCard {...base} option={HISTORY} selection={august} />
+        </LocalSectionVisibility.Provider></DetailPanelProvider>
+      )
+      const { rerender } = render(inSection(true))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(inSection(false))
+      rerender(inSection(true))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      cleanup()
+      const hidden = render(inSection(false))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      hidden.rerender(inSection(true))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    it('opens for a new id the page sets — a new ?month=', () => {
+      const { rerender } = render(page(august))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(page({ ...august, id: 'sep', period: '2026-09-01', label: 'September' }))
+      expect(screen.getByRole('dialog', { name: 'September' })).toBeTruthy()
+      // ...and after a clear, the same id set again is new to the dialog.
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(page(null))
+      rerender(page(august))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    it('opens on Show details after a close', () => {
+      const { rerender } = render(page(august))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(page({ ...august }))
+      fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    it('opens on every other act of the reader’s after a close: a click on the chart, a Table row', () => {
+      const withTable = (selection: ChartSelection | null) => (
+        <DetailPanelProvider><ChartCard {...base} option={HISTORY} selection={selection} selectionAdapter={() => august}
+          csv={() => ({ headers: ['Month', 'Net worth'], rows: [['August', 200]] })} rowSelection={() => august} /></DetailPanelProvider>
+      )
+      const { rerender } = render(withTable(august))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(withTable({ ...august }))
+      fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Inspect August' }))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    it('hands an open dialog the new words', () => {
+      const { rerender } = render(page(august))
+      expect(subtitle()).toBe('Net worth')
+      rerender(page({ ...august, label: 'August 2026' }, 'Net worth — 3 accounts'))
+      expect(screen.getByRole('dialog', { name: 'August 2026' })).toBeTruthy()
+      expect(subtitle()).toBe('Net worth — 3 accounts')
+    })
+
+    it('leaves a dialog opened over it in place when the page rebuilds its selection', () => {
+      const september: ChartSelection = { ...august, id: 'sep', period: '2026-09-01', label: 'September' }
+      const two = (selection: ChartSelection) => <DetailPanelProvider>
+        <ChartCard {...base} option={HISTORY} selection={selection} selectionAdapter={() => august} />
+        <ChartCard {...base} title="Second chart" exportName="second-chart" option={HISTORY} selectionAdapter={() => september} />
+      </DetailPanelProvider>
+      const { rerender } = render(two(august))
+      fireEvent.click(screen.getAllByTestId('echart')[1])
+      expect(screen.getByRole('dialog', { name: 'September' })).toBeTruthy()
+      rerender(two({ ...august }))
+      expect(screen.getByRole('dialog', { name: 'September' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Back to August' }))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    })
+
+    // main.tsx renders the app in StrictMode: in development every card mounts, unmounts and mounts
+    // again, and the unmount closes the dialog the first mount opened. The page-set selection still
+    // opens it, as in production; a reader’s close still holds after that.
+    it('opens a page-set selection under StrictMode’s double mount, and a close still holds', () => {
+      const { rerender } = render(<StrictMode>{page(august)}</StrictMode>)
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      rerender(<StrictMode>{page({ ...august })}</StrictMode>)
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 })
