@@ -1071,7 +1071,7 @@ function ProfilesPanel({
             </label>
             {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur, a
                 formatted echo while blurred (the percents echo "13%", the money boxes
-                "$188,930.00"). No data-entry-scope on this form — it is one profile, so Enter
+                "$150,000.00"). No data-entry-scope on this form — it is one profile, so Enter
                 stays the browser's own implicit submit. */}
             <label className="form-field">
               Annual salary

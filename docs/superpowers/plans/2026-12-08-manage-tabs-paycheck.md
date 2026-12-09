@@ -193,7 +193,7 @@ A closed form stays in the DOM, so label queries still find its boxes, but role 
 | 13 | 933 | the profile form | refuses exponent notation in a percent box, client-side | 935: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
 | 14 | 954 | the profile form | canonicalizes a grouped salary at the wire boundary, with no blur | 956: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
 | 15 | 973 | the profile form | refuses an =-expression in a percent box, which the box itself will not evaluate | 975: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
-| 16 | 990 | the profile form | reseeds the form from the row that is newest AFTER the save | 1007: `await waitFor(() => expect(field('Annual salary').value).toBe('$162,000.00'))` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
+| 16 | 990 | the profile form | reseeds the form from the row that is newest AFTER the save | 1007: `await waitFor(() => expect(field('Annual salary').value).toBe('$…'))` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
 | 17 | 1016 | the profile form | puts the caret back on the effective date after a save | 1018: `await screen.findByLabelText('Effective date')` | replace the whole test (lines 1016–1031) with the version below the table; it inserts `await openNewProfile()` here | types into it; presses or finds **Add profile** by role |
 | 18 | 1032 | the profile form | renders a 409 verbatim and keeps the typed row | 1037: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
 | 19 | 1049 | the profile form | renders a 422 verbatim | 1054: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
@@ -216,12 +216,12 @@ A closed form stays in the DOM, so label queries still find its boxes, but role 
 | 36 | 1349 | the profile form | opens the split disclosure when the row it seeds from stores a split | 1355: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
 | 37 | 1385 | loading | says the table may be behind when a RELOAD fails, and keeps the rows | 1390: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it |
 | 38 | 1407 | loading | keeps a row chosen DURING a save when the save lands | 1415: `await screen.findByLabelText('Effective date')` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
-| 39 | 1714 | two earners (2026-08-27 spec §5) | seeds the carry-forward form from the PRIMARY’s latest row even when the household lands late | 1731: `await waitFor(() => expect(field('Annual salary').value).toBe('$188,930.00'))` | after it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
-| 40 | 1781 | two earners (2026-08-27 spec §5) | filters the history to the chip’s person and reseeds the form from THEIR latest row | 1797: `await waitFor(() => expect(field('Annual salary').value).toBe('$120,000.00'))` | after it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
+| 39 | 1714 | two earners (2026-08-27 spec §5) | seeds the carry-forward form from the PRIMARY’s latest row even when the household lands late | 1731: `await waitFor(() => expect(field('Annual salary').value).toBe('$…'))` | after it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
+| 40 | 1781 | two earners (2026-08-27 spec §5) | filters the history to the chip’s person and reseeds the form from THEIR latest row | 1797: `await waitFor(() => expect(field('Annual salary').value).toBe('$…'))` | after it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
 | 41 | 1801 | two earners (2026-08-27 spec §5) | carries the picked person on a create, and nothing at all on the primary’s | 1804: `await screen.findByRole('group', { name: 'Whose' })` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
-|  | ″ | ″ | ″ (second edit) | 1814: `await waitFor(() => expect(field('Annual salary').value).toBe('$120,000.00'))` | after it, insert `await openNewProfile()` |  |
+|  | ″ | ″ | ″ (second edit) | 1814: `await waitFor(() => expect(field('Annual salary').value).toBe('$…'))` | after it, insert `await openNewProfile()` |  |
 | 42 | 1885 | two earners (2026-08-27 spec §5) | refreshes the household tile after a profile write | 1890: `vi.mocked(fetchBreakdown).mockClear()` | after it, insert `await openNewProfile()` | types into it; presses or finds **Add profile** by role |
-| 43 | 1901 | two earners (2026-08-27 spec §5) | renders byte-identically for a one-person household | 1925: `expect(field('Annual salary').value).toBe('$188,930.00')` | before it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
+| 43 | 1901 | two earners (2026-08-27 spec §5) | renders byte-identically for a one-person household | 1925: `expect(field('Annual salary').value).toBe('$…')` | before it, insert `await openNewProfile()` | reads its boxes or notes (would pass on a hidden form) |
 
 Three of these need more than the line in the table:
 - **#3, line 577** (`points at the form when there are no profiles at all`) gets an assertion only. An empty history's form is its empty state, shown with no slot, so there is nothing to press. The test now proves the form is shown before it reads the empty boxes.
@@ -1160,7 +1160,7 @@ The sentences are unchanged, word for word.
             </label>
             {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur, a
                 formatted echo while blurred (the percents echo "13%", the money boxes
-                "$188,930.00"). No data-entry-scope on this form — it is one profile, so Enter
+                "$150,000.00"). No data-entry-scope on this form — it is one profile, so Enter
                 stays the browser's own implicit submit. */}
             <label className="form-field">
               Annual salary
