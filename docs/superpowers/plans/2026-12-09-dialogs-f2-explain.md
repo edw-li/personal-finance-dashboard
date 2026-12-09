@@ -271,3 +271,77 @@ The second review found no criticals; these are its required fixes and the quali
 - **Follow-ups (not built):** the custom adapters with qualifiers of their own (Overview › Net worth trend and
   Recent spending, Spending's bars, the tax trend) carry no `explain.notes` yet; ChartCard's open effect re-opens a
   closed dialog when its request's identity changes (a title change) — pre-existing, kept.
+
+## Review round 3 — as built (2026-12-09)
+
+Three items: the custom adapters' qualifiers, decision D23, and the Taxes lane review's question about the
+composition test under the provider. Both round-2 follow-ups are built here.
+
+- **The custom adapters' qualifiers reach the dialog.** Each note is the tooltip's own words, read from the helper
+  the tooltip reads, so the two cannot drift. Drawn values and figures are unchanged.
+  - `explainNotes(...notes)` (`selection.ts`) is what a custom adapter spreads: `{ explain: { notes } }` with empty
+    and repeated notes dropped, `{}` when none is left.
+  - `periodSentence(month, todayIso, partly)` (`partlyEntered.ts`) is the period head's note as a sentence, `null`
+    for a whole month. The Period column (`periodColumnFor`) reads it too.
+  - Overview › Net worth trend: `netWorthTrendNotes(ts, index)` is `provisionalHead(ts)`'s sentence. The trend's
+    tooltip head now reads `provisionalHead` too, with the same words as before.
+  - Overview › Recent spending: `recentSpendNotes(month, notEntered, { todayIso, flowsDue })` gives the period
+    sentence, plus "Not entered" for a month the tooltip marks "(not entered)". One constant serves both.
+  - Spending's bars: `spendingBarsNotes(month, { todayIso, flowsDue })`, through the bars card's own
+    `barsSelection`, so a canvas pin, a Table row and `?month=` all carry it. Savings rate keeps `periodSelection`,
+    because its tooltip draws every month whole.
+  - The tax trend: `trendYearNotes(year, today)` gives "Estimate (in progress)" for a year still running, through
+    CompositionPanel's `selectYear`. `ESTIMATE_STATUS` is the tooltip head's `ESTIMATE_NOTE` as a sentence, and the
+    CSV's status cell reads it too.
+  - Tests cover each helper and builder, and the pages through the inline selection (page tests render without the
+    provider): Overview's trend and bars, Spending's bars from a row and from `?month=`, and Taxes' `?comp=`.
+- **Decision D23: a closed explain dialog never reopens by itself.** ChartCard keys its open effect by scope and
+  selection id (`shownKey`).
+  - A selection the page sets opens its dialog once per id in a scope.
+  - The same id again leaves a closed dialog closed. That covers a refetch's new object, a title that follows the
+    data, a section shown again, and an Expand put away. An open dialog takes the new words through
+    `update(id, words)`, which reopens nothing and leaves a dialog opened over it in place.
+  - The reader's own acts open it whatever was shown: a click, Show details, a Table row, ‹ ›. A pin shown inline in
+    Expand counts as shown. A cleared selection makes its id new again.
+  - An unmount forgets what was shown (a `[]` cleanup). In development, StrictMode's rehearsal mount therefore
+    opens what its first mount opened. Without it, a `?month=` arrival never opened under `npm run dev`; production
+    was unaffected.
+  - Per page that passes `selection=`, these re-ran the old effect with no act of the reader's:
+    - Spending's bars: the period selection is rebuilt on every matrix refetch, on the coverage answer and when today
+      rolls over; the title follows the top-N count.
+    - Projection: `readout(selectedIndex)` is a new object every render (sandbox runs, the legend,
+      window/log/dollars, revalidation); the panel id follows the dollars toggle; the scope follows the start month
+      and years.
+    - Taxes › composition: `selectYear(...)` is a new object on every page render, a keystroke in a field included,
+      and on every refresh.
+    - Allocation: the selection is state the reader alone sets; its title follows the dimension and its scope the
+      data.
+    - Cards without `selection=` re-ran it only for a title that follows the data (Net worth's movers), an Expand and
+      a section.
+  - One assertion changed. "pins a source-backed selection and expands the same live canvas…" expected the dialog
+    back once Expand was put away; it now stays closed and Show details opens it. In a browser the modal blocks
+    Expand, so the reader had already closed the dialog.
+  - Known consequence: a page that re-picks the same id through its own control (Allocation's aside, the same slice
+    after a close) no longer reopens the dialog. Show details does.
+- **The Taxes lane review: the composition test under the provider.** "pins a year beside the unchanged trend…"
+  fails under `DetailPanelProvider` only on a locator. The dialog's subtitle repeats the card's title, as main's
+  dock did, so `getByText('Tax composition by year')` finds two.
+  - What the reader sees matches main. The dialog (the dock on main) holds the year's figures, its return link and
+    its breakdown donut. The trend stays mounted with both years and the pin on its card, and `?comp=` stays in the
+    URL.
+  - The inline test stays as it is. A separate test pins the dialog under the provider.
+  - That test found one change from main. The page's own Clear selection left the dialog open over nothing; main's
+    dock also stayed open and empty, but a modal blocks the page. A selection the page lets go now takes its dialog
+    with it.
+  - The close is asked from `getSnapshotBeforeUpdate` (`<LetGo>`), before that commit takes the detail out of the
+    dialog. The exit fade therefore copies the dialog as the reader saw it, not a header over an empty body. It is
+    the means F1's `<Dialog>` takes for review I-1, and it covers a scope change too.
+- **Notes for the integrator.** D23 relies on `update(id, …)` doing nothing for an absent id and leaving entries
+  above in place. `<LetGo>` relies on `close(id)` doing nothing for an absent id, and on the provider copying the
+  dialog as `close` runs (`beginDialogExit`). The tests ran on e43277b5's provider. Read at c0317ae8 (F1 rounds
+  1–2), the provider keeps all three, and F1's rounds touch none of this lane's files.
+- **Follow-ups (not built):**
+  - The Overview trend's Table twin row has no provisional note (the generic row reader).
+  - Recent spending's Table carries a Period column, not notes.
+  - Savings rate's dialog has no period note; it is one line into `periodSelection` if wanted.
+  - The unit-map key collision and the "Unavailable" empty cells are on the coordinator's list.
