@@ -21,6 +21,9 @@ function declarationsFor(css: string, selector: string): string {
 }
 
 const settings = readFileSync(path.resolve(__dirname, 'settings.css'), 'utf8')
+// The page's own sheet, read only to keep the rename box's alignment in step with the page rule it
+// mirrors (2026-12-09 dialog surfaces spec #9).
+const settingsPage = readFileSync(path.resolve(__dirname, '../../pages/SettingsPage.css'), 'utf8')
 // Lane R0's stylesheet owns the reorderable tables' border model and the sticky Actions cell's
 // row states; the two Settings tables lean on both, so they are pinned here as a dependency guard.
 const reorderCss = readFileSync(path.resolve(__dirname, '../reorder/reorder.css'), 'utf8')
@@ -137,6 +140,15 @@ describe('settings.css', () => {
     expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
       'grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));',
     )
+  })
+
+  // Rename opens in a dialog (2026-12-09 dialog surfaces spec #9): its form is portaled out of the
+  // page, beyond the reach of SettingsPage.css's `.settings-page .field-input`, which drew the name
+  // from the left. A rule keyed on the form itself keeps it there (it outranks the shared class's
+  // `text-align: right`), and the page rule stays as it was for every box still in the page.
+  it('keeps the rename box’s name left-aligned in its dialog through a rule of its own, the page rule unchanged', () => {
+    expect(declarationsFor(settings, '.household-rename .field-input')).toContain('text-align: left;')
+    expect(declarationsFor(settingsPage, '.settings-page .field-input')).toContain('text-align: left;')
   })
 
   // Spending categories (2026-12-08 manage tabs spec §3.4): the form is a grammar inset now, so the

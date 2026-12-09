@@ -154,8 +154,8 @@
   gap: 0.5rem;
 }
 
-/* The people list: one row per member, the rename editor swapping in place. The "+ New member" slot
-   row and the inset under it bring their own space (2026-12-08 manage tabs spec §3.4). */
+/* The people list: one row per member; Rename and "+ New member" open dialogs (2026-12-09 dialog
+   surfaces spec #8, #9). The slot row brings its own space (2026-12-08 manage tabs spec §3.4). */
 .household-people {
   list-style: none;
   margin: 0;
@@ -593,6 +593,10 @@
 .system-fact dd .system-overdue { color: var(--negative); }
 
 .household-rename { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+/* The rename form opens in a dialog (2026-12-09 dialog surfaces spec #9), portaled out of the page,
+   where SettingsPage.css's `.settings-page .field-input { text-align: left; }` drew its name from the
+   left: the same rule, keyed on the form, so the box reads as it did in the row. */
+.household-rename .field-input { text-align: left; }
 .activity-report { flex-basis: 100%; min-width: 0; }
 
 /* The marriage date: a compact row under the members (2026-12-08 manage tabs spec §3.4). Its label
