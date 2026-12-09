@@ -71,9 +71,9 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Jump from a chart into its page',
         where: 'Overview → Net worth trend · Recent spending',
         steps: [
-          'Click a point on **Net worth trend** — a panel opens with that month\u2019s figure.',
+          'Click a point on **Net worth trend** — a dialog opens with that month\u2019s figure.',
           'Press **Open net worth records** for that month\u2019s accounts.',
-          'A **Recent spending** bar opens the same panel with **Open spending**.',
+          'A **Recent spending** bar opens the same dialog with **Open spending**.',
         ],
         to: '/',
         keywords: ['drill', 'chart click'],
@@ -328,8 +328,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         where: 'Portfolio → Holdings',
         steps: [
           'Click a row — the heading keeps the section name and adds the ticker.',
-          'The panel carries that holding’s price history, transactions and income.',
-          'Press **Clear selection** to close it.',
+          'A large dialog opens with that holding’s price history, transactions and income.',
+          'Press Escape or the dialog’s × to close it.',
         ],
         to: '/portfolio?section=holdings',
         keywords: ['holding detail', 'position'],
@@ -493,7 +493,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         steps: [
           'Pick **Absolute**, **Row** or **vs average** for the colour scale.',
           'Categories with nothing recorded are folded away until you show the dormant rows.',
-          'Click a cell — the panel that opens carries **Open monthly entries** for that month.',
+          'Click a cell — the dialog that opens carries **Open monthly entries** for that month.',
         ],
         to: '/spending?section=history',
         keywords: ['heatmap', 'history'],

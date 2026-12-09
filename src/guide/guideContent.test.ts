@@ -382,6 +382,35 @@ describe('guide content — Comp → Manage, the list first, its forms in dialog
   })
 })
 
+// The dialog surfaces (2026-12-09 spec §3.6, §4 #16, §8 P5): what opened in the side panel — a chart
+// element, a holding — or in the day drawer opens as a centered dialog, and New tax year…'s popover
+// is a dialog that keeps Delete in its foot. Each line names the dialog. A holding's dialog closes
+// with Escape or its ×: the page's Clear selection sits under the dialog's scrim while it is open.
+describe('guide content — the details open in dialogs (2026-12-09 spec §3.6, §6, §10.3)', () => {
+  it('a chart point, a bar and a heatmap cell open a dialog that carries the source link', () => {
+    expect(taskText('overview-drill')).toContain('Click a point on **Net worth trend** — a dialog opens with that month’s figure.')
+    expect(taskText('overview-drill')).toContain('A **Recent spending** bar opens the same dialog with **Open spending**.')
+    expect(taskText('spending-heatmap')).toContain('Click a cell — the dialog that opens carries **Open monthly entries** for that month.')
+  })
+
+  it('a holding opens a large dialog, closed with Escape or its ×', () => {
+    expect(taskText('portfolio-holding-detail')).toContain('A large dialog opens with that holding’s price history, transactions and income.')
+    expect(taskText('portfolio-holding-detail')).toContain('Press Escape or the dialog’s × to close it.')
+    expect(taskText('portfolio-holding-detail')).not.toContain('**Clear selection**')
+  })
+
+  it('a calendar day opens in a dialog that Escape closes', () => {
+    expect(taskText('calendar-open-day')).toContain('Click the day number, or the more chip when a day is full — the day opens in a dialog.')
+    expect(taskText('calendar-open-day')).toContain('**Add event on** that date sits in the dialog.')
+    expect(taskText('calendar-open-day')).toContain('Escape closes the dialog and returns focus to the cell.')
+  })
+
+  it('a tax year is deleted from the foot of the New tax year… dialog', () => {
+    expect(taskText('taxes-delete-year')).toContain('Open **New tax year…**, press the delete entry at the foot of the dialog, then confirm.')
+    expect(taskText('taxes-delete-year')).not.toContain('popover')
+  })
+})
+
 // The input pages redesign (2026-12-08 spec §5): Taxes → Inputs is drawn as cards with the totals at
 // the bottom and no "derived" badge; the Balances step has a Jump to bar; the Spending step a Budget
 // column. No line may still describe a badge or a budget "underneath".

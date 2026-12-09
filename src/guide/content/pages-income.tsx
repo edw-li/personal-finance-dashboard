@@ -669,7 +669,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Delete a tax year',
         where: 'Taxes → New tax year…',
         steps: [
-          'Open **New tax year…**, press the delete entry, then confirm inside the popover.',
+          'Open **New tax year…**, press the delete entry at the foot of the dialog, then confirm.',
           'The year’s inputs and its tax tables go with it.',
         ],
         to: '/taxes',

@@ -233,10 +233,10 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Open a day',
         where: 'Calendar → Grid',
         steps: [
-          'Click the day number, or the more chip when a day is full.',
+          'Click the day number, or the more chip when a day is full — the day opens in a dialog.',
           'Enter on a focused cell opens it too.',
-          '**Add event on** that date sits in the drawer.',
-          'Escape closes the drawer and returns focus to the cell.',
+          '**Add event on** that date sits in the dialog.',
+          'Escape closes the dialog and returns focus to the cell.',
         ],
         to: '/calendar',
       },
