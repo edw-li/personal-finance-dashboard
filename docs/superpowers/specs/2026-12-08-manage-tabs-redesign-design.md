@@ -190,7 +190,8 @@ const inset = useFormInset({
 
 ### 1.4 The foot
 - `.form-inset-foot` holds the existing submit, Cancel and status elements, moved and otherwise
-  unchanged, plus Close in add mode.
+  unchanged, plus Close in add mode. Their order in every inset: the submit, Cancel (edit mode),
+  Close (add mode), then the status text.
 - The submit's look is unchanged, including its quiet style while the form is clean.
 - The submit stays inside the `<form>`: native Enter-to-submit depends on it.
 - The grammar adds no `.form-actions`, because portfolio.css owns that name.
