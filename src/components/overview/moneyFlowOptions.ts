@@ -37,7 +37,7 @@ import {
   shareOf,
   wholeName,
 } from '../../charts/sankey'
-import type { SankeyLink, SankeyNode } from '../../charts/sankey'
+import type { DescribedSankeyNode, SankeyLink, SankeyNode } from '../../charts/sankey'
 import { brandTooltip } from '../../charts/tooltip'
 import type { MoneyFlowCategoryTotal, MoneyFlowOut } from '../../types/api'
 import { toCents } from '../../utils/cents'
@@ -113,6 +113,31 @@ const WORDS = {
   unmatched: 'Take-home entered for months with no spending entered — it joins the spending fan once their spending is entered.',
 } as const
 
+/** Each node's `kind`: the payload field it draws where there is one (the fixed sources' keys
+ *  among them), else one earner's `salary_person` and the fan's `category` / `other_spend`. A closed
+ *  set, so a misspelt kind does not compile. */
+export type MoneyFlowKind =
+  | 'salary_and_bonus'
+  | 'salary_person'
+  | 'rsu_vests'
+  | 'espp'
+  | 'investment_income'
+  | 'other_income'
+  | 'gross_income'
+  | 'taxes'
+  | 'pre_tax_savings'
+  | 'retained_equity'
+  | 'take_home_cash'
+  | 'take_home_pending'
+  | 'refunds'
+  | 'drawdown'
+  | 'category'
+  | 'other_spend'
+  | 'saved'
+  | 'take_home_unmatched'
+/** A node as this chart emits it: one of its own kinds, and its words. */
+type FlowNode = DescribedSankeyNode<MoneyFlowKind>
+
 // The four FIXED sources on their registry ENTITY colours: an omitted zero source never
 // reshuffles its neighbours' hues. Salary is not here because it is one node or many; it is
 // always emitted FIRST, on the salary hue family (SALARY_TINTS). Each source's kind is its key.
@@ -165,7 +190,7 @@ const SOURCES: {
 // column and the middle are the full year, each a share of Gross income; the fan and Saved are the
 // matched months, each a share of what funds the fan, as are the fan's sources beside take-home.
 // The estimate and the pay-without-spending terminal carry none.
-const SHARE_OF_GROSS: ReadonlySet<string> = new Set([
+const SHARE_OF_GROSS: ReadonlySet<MoneyFlowKind> = new Set<MoneyFlowKind>([
   'salary_and_bonus',
   'salary_person',
   ...SOURCES.map((source) => source.key),
@@ -174,8 +199,8 @@ const SHARE_OF_GROSS: ReadonlySet<string> = new Set([
   'retained_equity',
   'take_home_cash',
 ])
-const FAN_KINDS: ReadonlySet<string> = new Set(['category', 'other_spend', 'saved'])
-const SHARE_OF_FAN: ReadonlySet<string> = new Set([...FAN_KINDS, 'refunds', 'drawdown'])
+const FAN_KINDS: ReadonlySet<MoneyFlowKind> = new Set<MoneyFlowKind>(['category', 'other_spend', 'saved'])
+const SHARE_OF_FAN: ReadonlySet<MoneyFlowKind> = new Set<MoneyFlowKind>([...FAN_KINDS, 'refunds', 'drawdown'])
 
 // The claim seed: every structural node this builder can emit, seeded UNCONDITIONALLY
 // (a zero-omitted source or a surplus year's absent Drawdown must not change how a
@@ -201,7 +226,7 @@ interface SourceNode {
   label: string
   value: number
   color: string
-  kind: string
+  kind: MoneyFlowKind
   description: string
 }
 
@@ -449,7 +474,7 @@ export function moneyFlowOption(
   // spelled 'Salary — Sam' must wear the suffix, not take the node.
   const taken = new Set([...STRUCTURAL_NAMES, ...salary.map((node) => node.label)])
 
-  const nodes: SankeyNode[] = []
+  const nodes: FlowNode[] = []
   const links: SankeyLink[] = []
 
   const sourceNodes: SourceNode[] = [
@@ -492,7 +517,7 @@ export function moneyFlowOption(
   const taxLines = JURISDICTION_LINES.filter((line) => flow.taxes[line.key] !== undefined).map(
     (line) => `${line.label} ${formatCurrency(flow.taxes[line.key])}`,
   )
-  const mid: { name: string; value: number; color: string; copy: Pick<SankeyNode, 'kind' | 'description' | 'notes'> }[] = [
+  const mid: { name: string; value: number; color: string; copy: Pick<FlowNode, 'kind' | 'description' | 'notes'> }[] = [
     {
       name: TAXES,
       value: Number(flow.taxes.total),
@@ -643,7 +668,7 @@ export function moneyFlowOption(
 
   // Each node's share (spec review C5; SHARE_OF_GROSS / SHARE_OF_FAN say whose whole is which).
   for (const node of nodes) {
-    if (!SHARE_OF_GROSS.has(node.kind ?? '')) continue
+    if (!SHARE_OF_GROSS.has(node.kind)) continue
     const share = shareOf(node.value, gross, GROSS)
     if (share !== undefined) node.share = share
   }
@@ -652,7 +677,7 @@ export function moneyFlowOption(
   // matched months' part does, named by those months in the lede's words and parenthesised like the
   // terminal's own name — "Take-home cash (Jan–May, Jul–Aug)" — so the runs never read as more
   // sources after a ' + '.
-  const fan = new Set(nodes.filter((node) => FAN_KINDS.has(node.kind ?? '')).map((node) => node.name))
+  const fan = new Set(nodes.filter((node) => FAN_KINDS.has(node.kind)).map((node) => node.name))
   const centsIntoFan = (from?: string) =>
     links
       .filter((link) => fan.has(link.target) && (from === undefined || link.source === from))
@@ -667,7 +692,7 @@ export function moneyFlowOption(
     const fanOf = wholeName(funders)
     const fanWhole = centsIntoFan() / 100
     for (const node of nodes) {
-      if (!SHARE_OF_FAN.has(node.kind ?? '')) continue
+      if (!SHARE_OF_FAN.has(node.kind)) continue
       const share = shareOf(node.value, fanWhole, fanOf)
       if (share !== undefined) node.share = share
     }

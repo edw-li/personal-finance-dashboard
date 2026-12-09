@@ -17,6 +17,7 @@ import {
   moneyFlowOption,
   runWords,
 } from './moneyFlowOptions'
+import type { MoneyFlowKind } from './moneyFlowOptions'
 
 // Nine categories over a fully matched year. FIXTURE figures shaped like the server's (the
 // engine truth is pinned backend-side): sources sum to gross, the mid column sums back to
@@ -1071,6 +1072,38 @@ describe('moneyFlowOption — the explain copy', () => {
     ['a real Other', realOther(), OTHER_FOLD, '2026-09-23'],
     ['before the window', preWindow(), null, '2026-09-23'],
   ]
+
+  // The @ts-expect-error lines ARE the assertions (EChart.test.tsx's posture): should the kinds widen
+  // back to any string, tsc fails on the now-unused directive. Every branch draws only these.
+  it('types each kind as one of the chart’s own, so a misspelt kind does not compile', () => {
+    const own: MoneyFlowKind[] = [
+      'salary_and_bonus',
+      'salary_person',
+      'rsu_vests',
+      'espp',
+      'investment_income',
+      'other_income',
+      'gross_income',
+      'taxes',
+      'pre_tax_savings',
+      'retained_equity',
+      'take_home_cash',
+      'take_home_pending',
+      'refunds',
+      'drawdown',
+      'category',
+      'other_spend',
+      'saved',
+      'take_home_unmatched',
+    ]
+    // @ts-expect-error take-home is take_home_cash
+    const takeHome: MoneyFlowKind = 'take_home'
+    // @ts-expect-error the estimate is take_home_pending
+    const estimate: MoneyFlowKind = 'estimate'
+    const drawn = everyFlow().flatMap(([, flow, fold, todayIso]) => wordsOf(flow, fold, todayIso).map((node) => node.kind))
+    expect([...new Set(drawn)].sort()).toEqual([...own].sort())
+    expect([takeHome, estimate]).toEqual(['take_home', 'estimate'])
+  })
 
   it('a complete year says what every node is, the Taxes node listing its jurisdictions', () => {
     const fromInputs = 'Taxes → Inputs'

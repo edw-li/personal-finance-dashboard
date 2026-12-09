@@ -7,6 +7,7 @@ import { NORMAL_VISION_FLOOR, separation } from '../../testing/perceptual'
 import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
 import type { PaycheckBreakdownOut, PaycheckProfileOut } from '../../types/api'
 import { paycheckSankeyCsv, paycheckSankeyOption } from './paycheckSankeyOptions'
+import type { PaycheckLine } from './paycheckSankeyOptions'
 
 // The Workbook reference profile (PaycheckPage.test.tsx's golden fixture). Its display-
 // rounded lines deliberately do NOT reconcile (post_tax 4486.26 vs 236.16 + 865.93 +
@@ -354,6 +355,30 @@ describe('paycheckSankeyOption — the explain copy', () => {
           "What lands in the account from one check — the breakdown's authoritative last line. It is post-tax pay less the post-tax contributions.",
       },
     ])
+  })
+
+  // The @ts-expect-error lines ARE the assertions (EChart.test.tsx's posture): should the kinds widen
+  // back to any string, tsc fails on the now-unused directive.
+  it('types each kind as one of the eleven lines, so a misspelt kind does not compile', () => {
+    const eleven: PaycheckLine[] = [
+      'gross',
+      'taxable',
+      'post_tax',
+      'trad_401k',
+      'dental_vision',
+      'hsa',
+      'withholding',
+      'roth_401k',
+      'after_tax_401k',
+      'espp',
+      'net_pay',
+    ]
+    // @ts-expect-error a misspelt line
+    const misspelt: PaycheckLine = 'net_pya'
+    // @ts-expect-error a payload field that is not a line: the match is not part of the pay
+    const match: PaycheckLine = 'employer_match'
+    expect(rawOf(withRoth()).data.map((node) => node.kind)).toEqual(eleven)
+    expect([misspelt, match]).toEqual(['net_pya', 'employer_match'])
   })
 
   // The sentences' claims, held against the builder's own links: what Gross sends beside Taxable

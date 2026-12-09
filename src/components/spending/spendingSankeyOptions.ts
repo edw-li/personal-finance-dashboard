@@ -19,7 +19,7 @@ import {
   shareOf,
   wholeName,
 } from '../../charts/sankey'
-import type { SankeyLink, SankeyNode } from '../../charts/sankey'
+import type { DescribedSankeyNode, SankeyLink, SankeyNode } from '../../charts/sankey'
 import {
   MATCHED_DRAWDOWN_DESCRIPTION,
   MATCHED_MONTHS,
@@ -173,6 +173,12 @@ const SAVED = 'Saved'
 const DRAWDOWN = 'Drawdown'
 const REFUNDS = 'Refunds & credits'
 
+/** Each node's `kind`: the three sources, a category or the fold's remainder, and Saved. A closed
+ *  set, so a misspelt kind does not compile. */
+export type SpendingSankeyKind = 'net_pay' | 'refunds' | 'drawdown' | 'category' | 'other_spend' | 'saved'
+/** A slice as the fan draws it: its fold colour, and its kind and words. */
+type FanSlice = MonthSlice & { kind: 'category' | 'other_spend'; description: string }
+
 // What each node is, in plain words (2026-12-09 dialog surfaces spec §5.1): written once, here,
 // beside the code that computes the node, and read by the explain dialog. A MONTH is its own
 // column; a YEAR is its window's matched months (FlowWindow). No figure in a sentence — the
@@ -246,7 +252,7 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
   // real category named 'Other' keeps its name and the fold wears the suffix.
   const taken = new Set([NET_PAY, SAVED, DRAWDOWN, REFUNDS])
   const words = period.window === undefined ? MONTH_WORDS : YEAR_WORDS
-  const slices = period.slices.map((slice) => ({
+  const slices = period.slices.map((slice): FanSlice => ({
     ...slice,
     name: claimNodeName(slice.name, taken),
     // Words name the category as the user did, not by its claimed node name.
@@ -262,7 +268,7 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
 
   // Node order is render order (SANKEY_MARKS.layoutIterations 0): sources first, then
   // categories biggest-first (the slices' own order), Saved at the bottom.
-  const nodes: SankeyNode[] = []
+  const nodes: DescribedSankeyNode<SpendingSankeyKind>[] = []
   // MUTED-family neutral: the node restates income, it is not a destination (spec §3).
   if (netPay >= A_CENT) {
     nodes.push({

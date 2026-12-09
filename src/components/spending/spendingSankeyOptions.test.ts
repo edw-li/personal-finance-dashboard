@@ -13,7 +13,7 @@ import {
   spendingSankeyCsv,
   spendingSankeyOption,
 } from './spendingSankeyOptions'
-import type { SpendingFlowPeriod } from './spendingSankeyOptions'
+import type { SpendingFlowPeriod, SpendingSankeyKind } from './spendingSankeyOptions'
 import { spendingBarsOption } from './spendingChartOptions'
 
 // Wire shape of GET /spending/matrix — Decimal strings, parallel arrays. The category
@@ -629,6 +629,19 @@ describe('spendingSankeyOption — the explain copy', () => {
       kind: 'drawdown',
       description: `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`,
     })
+  })
+
+  // The @ts-expect-error line IS the assertion (EChart.test.tsx's posture): should the kinds widen
+  // back to any string, tsc fails on the now-unused directive.
+  it('types each kind as one of the chart’s six, so a misspelt kind does not compile', () => {
+    const six: SpendingSankeyKind[] = ['net_pay', 'refunds', 'drawdown', 'category', 'other_spend', 'saved']
+    // @ts-expect-error the fold's remainder is other_spend, not other
+    const remainder: SpendingSankeyKind = 'other'
+    const drawn = [july(), yearWindow(), yearDeficit()].flatMap((period) =>
+      rawOf(spendingSankeyOption(period)!).data.map((node) => node.kind),
+    )
+    expect([...new Set(drawn)].sort()).toEqual([...six].sort())
+    expect(remainder).toBe('other')
   })
 
   // The sentences' claims, held against the figures the builder draws.

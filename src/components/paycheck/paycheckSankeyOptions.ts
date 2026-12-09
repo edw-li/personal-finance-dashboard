@@ -7,12 +7,26 @@
 import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY } from '../../charts/entities'
 import { SANKEY_MARKS, describeLinks, makeSankeyTooltipFormatter, sankeyCsv, shareOf } from '../../charts/sankey'
-import type { SankeyLink, SankeyNode } from '../../charts/sankey'
+import type { DescribedSankeyNode, SankeyLink, SankeyNode } from '../../charts/sankey'
 import { MUTED } from '../../charts/theme'
 import type { PaycheckBreakdownOut } from '../../types/api'
 import type { ExportTable } from '../../utils/download'
 
-type FlowKey = Exclude<keyof PaycheckBreakdownOut, 'profile' | 'warnings' | 'monthly_net'>
+/** The eleven lines, by their payload keys: what the chart draws, and each node's `kind`. A closed
+ *  set, so a misspelt line does not compile — and the builder indexes the payload by it, so every
+ *  member is checked to be a payload field. */
+export type PaycheckLine =
+  | 'gross'
+  | 'taxable'
+  | 'post_tax'
+  | 'trad_401k'
+  | 'dental_vision'
+  | 'hsa'
+  | 'withholding'
+  | 'roth_401k'
+  | 'after_tax_401k'
+  | 'espp'
+  | 'net_pay'
 
 // The eleven lines in the table's own order and vocabulary (PaycheckPage's WATERFALL).
 // depth pins the column: intermediates restate money in transit at 0/1/2; every terminal
@@ -42,7 +56,7 @@ type FlowKey = Exclude<keyof PaycheckBreakdownOut, 'profile' | 'warnings' | 'mon
 const ROUNDING_NOTE =
   'Each line is rounded for display out of a full-precision chain, so they can disagree with the net by a cent — the net is the authoritative figure.'
 const FLOW_NODES: {
-  key: FlowKey
+  key: PaycheckLine
   label: string
   depth: 0 | 1 | 2 | 3
   color: string
@@ -142,12 +156,12 @@ const FLOW_NODES: {
   },
 ]
 
-const LABELS = new Map<FlowKey, string>(FLOW_NODES.map((node) => [node.key, node.label]))
+const LABELS = new Map<PaycheckLine, string>(FLOW_NODES.map((node) => [node.key, node.label]))
 
 // Each link carries its TARGET's table figure: gross splits into the pre-tax lines and
 // taxable; taxable into withholding and post-tax; post-tax into the post-tax lines and
 // net pay (spec §4's table).
-const FLOW_LINKS: { source: FlowKey; target: FlowKey }[] = [
+const FLOW_LINKS: { source: PaycheckLine; target: PaycheckLine }[] = [
   { source: 'gross', target: 'trad_401k' },
   { source: 'gross', target: 'dental_vision' },
   { source: 'gross', target: 'hsa' },
@@ -161,7 +175,7 @@ const FLOW_LINKS: { source: FlowKey; target: FlowKey }[] = [
 ]
 
 export function paycheckSankeyOption(data: PaycheckBreakdownOut): EChartsOption | null {
-  const values = new Map<FlowKey, number>()
+  const values = new Map<PaycheckLine, number>()
   for (const node of FLOW_NODES) {
     const value = Number(data[node.key])
     // Negative guard (spec §4): net_pay — and in pathological profiles taxable /
@@ -175,7 +189,7 @@ export function paycheckSankeyOption(data: PaycheckBreakdownOut): EChartsOption 
   // link exists only when its target line is positive, a node only when a link touches
   // it — so a zeroed intermediate takes its whole downstream out with it.
   const links: SankeyLink[] = []
-  const linked = new Set<FlowKey>()
+  const linked = new Set<PaycheckLine>()
   for (const { source, target } of FLOW_LINKS) {
     const value = values.get(target) ?? 0
     if (value > 0) {
@@ -190,7 +204,7 @@ export function paycheckSankeyOption(data: PaycheckBreakdownOut): EChartsOption 
   }
   // Only an all-zero check lands here — same empty-note as the guard.
   if (links.length === 0) return null
-  const nodes: SankeyNode[] = FLOW_NODES.filter((node) => linked.has(node.key)).map((node) => ({
+  const nodes: DescribedSankeyNode<PaycheckLine>[] = FLOW_NODES.filter((node) => linked.has(node.key)).map((node) => ({
     name: node.label,
     // The table's own display-rounded figure rides the node; the tooltip factory closes
     // over it, so a node can never show the link sum that drifts a cent off the table.
