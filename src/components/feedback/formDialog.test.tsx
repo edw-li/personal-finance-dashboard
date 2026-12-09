@@ -1,0 +1,279 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Dialog from '../dialog/Dialog'
+import DetailPanelProvider from '../details/DetailPanelProvider'
+import { installRealisticFocus } from '../../testing/realisticFocus'
+import { FormAddSlot, FormInsetClose } from './FormAddSlot'
+import { useFormDialog } from './useFormDialog'
+import type { SaveStatusKind } from './useSaveState'
+
+// Browser focus rules (review decision I7): a parked field, or the page under a dialog, refuses the caret.
+let restoreFocus: () => void = () => {}
+beforeEach(() => { restoreFocus = installRealisticFocus() })
+afterEach(() => {
+  cleanup()
+  restoreFocus()
+  vi.restoreAllMocks()
+})
+
+interface CardProps {
+  rows?: string[]
+  /** Stands in for the form's saveState.status. */
+  status?: SaveStatusKind
+  initiallyOpen?: boolean
+  focusOnOpen?: string
+  stayOpenAfterAdd?: boolean
+  onOpen?: () => void
+  /** The page's Cancel declines (a page that holds its edit for a reason of its own). */
+  vetoCancel?: boolean
+  /** The page lands on the saved row's Edit in a layout effect declared BEFORE the hook. */
+  landOnSaved?: boolean
+}
+
+/** A manage card in miniature, wired the way Phase 2 wires one: the list, its "+ New card" slot, and
+ *  the add/edit form inside <Dialog {...dialogProps}>, keeping its own `hidden` (review decision C7).
+ *  Edit opens a row; the form's submit ends an edit the way a page's save does. */
+function Card({
+  rows = ['Visa', 'Amex'],
+  status = 'clean',
+  initiallyOpen,
+  focusOnOpen,
+  stayOpenAfterAdd,
+  onOpen,
+  vetoCancel = false,
+  landOnSaved = false,
+}: CardProps) {
+  const formRef = useRef<HTMLFormElement>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  // The earliest a page can land after its add's save: a layout effect of the commit that saw 'saved',
+  // declared before the hook — it finds the page live only if the dialog let go in that same commit.
+  useLayoutEffect(() => {
+    if (landOnSaved && status === 'saved') document.querySelector<HTMLElement>('[data-edit="Visa"]')?.focus()
+  }, [landOnSaved, status])
+  const dialog = useFormDialog({
+    id: 'cards:card-form',
+    formRef,
+    editing: editing !== null,
+    initiallyOpen,
+    status,
+    stayOpenAfterAdd,
+    title: editing === null ? 'New card' : 'Edit card',
+    subtitle: editing === null ? 'Lands at the end of the list' : undefined,
+    size: 'l',
+    onCancelEdit: () => {
+      if (!vetoCancel) setEditing(null)
+    },
+    focusOnOpen,
+  })
+  return (
+    <>
+      <ul>
+        {rows.map((row) => (
+          <li key={row}>
+            {row}
+            <button type="button" data-edit={row} onClick={() => setEditing(row)}>
+              Edit {row}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <FormAddSlot inset={dialog} label="+ New card" draftKept={draft !== '' && editing === null} onOpen={onOpen} />
+      <Dialog {...dialog.dialogProps}>
+        <form
+          ref={formRef}
+          aria-label="Card form"
+          className="form-inset"
+          hidden={!dialog.shown}
+          onSubmit={(event) => {
+            event.preventDefault()
+            setEditing(null)
+          }}
+        >
+          <input aria-label="Card name" value={draft} onChange={(event) => setDraft(event.target.value)} />
+          <input id="card-limit" aria-label="Card limit" />
+          <div className="form-inset-foot">
+            <button type="submit">Save card</button>
+            <FormInsetClose inset={dialog} what="new card" />
+          </div>
+        </form>
+      </Dialog>
+    </>
+  )
+}
+
+function renderCard(props: CardProps = {}) {
+  const view = render(<DetailPanelProvider><Card {...props} /></DetailPanelProvider>)
+  return (next: CardProps) => view.rerender(<DetailPanelProvider><Card {...next} /></DetailPanelProvider>)
+}
+
+// No jest-dom: visibility is the `hidden` property, the holder is `.dialog-holder`, focus is
+// document.activeElement. The parked form is hidden, so its fields are found by selector.
+const form = () => document.querySelector<HTMLFormElement>('form[aria-label="Card form"]')!
+const nameBox = () => document.querySelector<HTMLInputElement>('input[aria-label="Card name"]')!
+const slot = () => screen.getByRole('button', { name: /^\+ New card/ })
+const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+const parked = () => form().closest('.dialog-holder') !== null
+const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+const pressBackdrop = () => {
+  const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+}
+
+describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, §10.1)', () => {
+  it('starts closed even over an empty list (D10): the form parked and hidden, the slot offered as a dialog trigger', () => {
+    renderCard({ rows: [] })
+    noDialog()
+    expect(form().hidden).toBe(true)
+    expect(parked()).toBe(true)
+    expect(slot().parentElement!.hidden).toBe(false)
+    expect(slot().getAttribute('aria-haspopup')).toBe('dialog')
+    expect([...slot().classList]).toEqual(['button', 'form-add'])
+  })
+
+  it('opens from the slot: titled and sized, the same form in the body, its first field holding the caret, the slot still in place', () => {
+    renderCard()
+    const before = form()
+    fireEvent.click(slot())
+    const dialog = dialogOf('New card')
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('Lands at the end of the list')
+    expect(form()).toBe(before)
+    expect(form().closest('.dialog-body')).not.toBeNull()
+    expect(form().hidden).toBe(false)
+    expect(document.activeElement).toBe(nameBox())
+    // The slot no longer hides while its form shows (spec §3.3, "The slot").
+    expect(slot().parentElement!.hidden).toBe(false)
+  })
+
+  it('puts the caret on focusOnOpen, and runs the page reveal once the dialog is open', () => {
+    const onOpen = vi.fn(() => {
+      expect(dialogOf('New card')).toBeTruthy()
+    })
+    renderCard({ focusOnOpen: '#card-limit', onOpen })
+    fireEvent.click(slot())
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(document.getElementById('card-limit'))
+  })
+
+  it('Close puts it away with the draft kept, the caret on the slot, and the same draft back on the next open', () => {
+    renderCard()
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new card form' }))
+    noDialog()
+    expect(form().hidden).toBe(true)
+    expect(parked()).toBe(true)
+    expect(slot().textContent).toBe('+ New card · draft kept')
+    expect(document.activeElement).toBe(slot())
+    fireEvent.click(slot())
+    expect(nameBox().value).toBe('Travel card')
+  })
+
+  it('Escape and × in add mode put it away the same way', () => {
+    renderCard()
+    fireEvent.click(slot())
+    escape()
+    noDialog()
+    expect(parked()).toBe(true)
+    expect(document.activeElement).toBe(slot())
+    fireEvent.click(slot())
+    fireEvent.click(within(dialogOf('New card')).getByRole('button', { name: 'Close' }))
+    noDialog()
+    expect(document.activeElement).toBe(slot())
+  })
+
+  it("shows an edit without Close; × and Escape run the page's Cancel, and the dialog leaves when the edit ends", () => {
+    renderCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    const dialog = dialogOf('Edit card')
+    expect(within(dialog).queryByRole('button', { name: 'Close the new card form' })).toBeNull()
+    escape()
+    noDialog()
+    expect(parked()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Amex' }))
+    fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Close' }))
+    noDialog()
+  })
+
+  it('keeps an edit whose Cancel declines, the very same dialog, without a flicker (I5)', () => {
+    renderCard({ vetoCancel: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    const dialog = dialogOf('Edit card')
+    escape()
+    expect(dialogOf('Edit card')).toBe(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(dialogOf('Edit card')).toBe(dialog)
+  })
+
+  it("closes an edit's dialog once the page ends the edit (its save)", () => {
+    renderCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Save card' }))
+    noDialog()
+    expect(parked()).toBe(true)
+  })
+
+  it('holds ×, Escape and Close while its own save is in flight, and the backdrop never closes it (D6)', () => {
+    const rerender = renderCard()
+    fireEvent.click(slot())
+    rerender({ status: 'saving' })
+    escape()
+    fireEvent.click(within(dialogOf('New card')).getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new card form' }))
+    expect(dialogOf('New card')).toBeTruthy()
+    rerender({ status: 'error' })
+    pressBackdrop()
+    expect(dialogOf('New card')).toBeTruthy()
+  })
+
+  it("closes on an add's successful save, the caret back on the slot (D15)", () => {
+    const rerender = renderCard()
+    fireEvent.click(slot())
+    rerender({ status: 'saving' })
+    rerender({ status: 'saved' })
+    noDialog()
+    expect(form().hidden).toBe(true)
+    expect(parked()).toBe(true)
+    expect(document.activeElement).toBe(slot())
+  })
+
+  it('stays open on a refused save, and only saving → saved closes it', () => {
+    // "Saved ✓" still showing from an earlier save when the dialog opens again.
+    const rerender = renderCard({ status: 'saved' })
+    fireEvent.click(slot())
+    rerender({ status: 'dirty' })
+    // The draft typed back to what was saved: the same 'saved', but no save ran.
+    rerender({ status: 'saved' })
+    expect(dialogOf('New card')).toBeTruthy()
+    rerender({ status: 'saving' })
+    rerender({ status: 'error' })
+    expect(dialogOf('New card')).toBeTruthy()
+  })
+
+  it('stays open after an add with stayOpenAfterAdd, for the next entry (Vest exceptions)', () => {
+    const rerender = renderCard({ stayOpenAfterAdd: true })
+    fireEvent.click(slot())
+    rerender({ stayOpenAfterAdd: true, status: 'saving' })
+    rerender({ stayOpenAfterAdd: true, status: 'saved' })
+    expect(dialogOf('New card')).toBeTruthy()
+  })
+
+  it("lets go in the commit that saw the save: the page's own landing there finds the page live and keeps the caret", () => {
+    const rerender = renderCard({ landOnSaved: true })
+    fireEvent.click(slot())
+    rerender({ landOnSaved: true, status: 'saving' })
+    rerender({ landOnSaved: true, status: 'saved' })
+    noDialog()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Visa' }))
+  })
+
+  it("mounts open with initiallyOpen, focusOnOpen's field holding the caret (Paycheck's Apply)", () => {
+    renderCard({ initiallyOpen: true, focusOnOpen: '#card-limit' })
+    expect(dialogOf('New card')).toBeTruthy()
+    expect(document.activeElement).toBe(document.getElementById('card-limit'))
+  })
+})
