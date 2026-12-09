@@ -458,6 +458,22 @@ describe('CalendarPage — the day dialog (2026-12-09 dialog surfaces §8 P5)', 
     expect(document.activeElement).toBe(date)
   })
 
+  // The day left as the form replaced it, so the form's Cancel has no day to hand the caret back to: it
+  // lands on the header's Add event, the landmark that outlives every opener (review P2-M7).
+  it('Cancel after "Add event on {date}" lands on the header\'s Add event, the day not reopened', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: `Add event on ${formatDate(DAY_15)}` }))
+    const form = await screen.findByRole('dialog', { name: `Add event on ${formatDate(DAY_15)}` })
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add event' })))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(createCustomEvent).not.toHaveBeenCalled()
+  })
+
   it("an event's Edit replaces it the same way, and the form's Cancel lands on the event's chip", async () => {
     renderInShell()
     await screen.findByRole('grid')
@@ -650,6 +666,46 @@ describe('CalendarPage — Your figure over the popover and over the day', () =>
     fireEvent.click(within(second).getByRole('button', { name: `Back to ${formatDate(DAY_15)}` }))
     const third = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
     await waitFor(() => expect(document.activeElement).toBe(within(third).getByRole('button', { name: 'Your figure' })))
+  })
+
+  // × is the whole dialog layer's, not the top dialog's (the foundation's I3): over the day it closes Your
+  // figure and the day together, nothing saved, and the caret goes back to the day's cell. Pinned as it
+  // stands (review P2-M7).
+  it("× on it over the day closes both dialogs, the caret back on the day's cell", async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    const more = cell(DAY_15).querySelector('button.cal-more') as HTMLElement
+    more.focus()
+    fireEvent.click(more)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: /^Payday/ }))
+    fireEvent.click(within(day).getByRole('button', { name: 'Your figure' }))
+    const figure = await screen.findByRole('dialog', { name: 'Your figure — Payday' })
+    fireEvent.click(within(figure).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toEqual([]))
+    expect(putCalendarOverride).not.toHaveBeenCalled()
+    await waitFor(() => expect(document.activeElement).toBe(cell(DAY_15)))
+  })
+
+  // The list's rows open the same details. From a list row Your figure is a dialog of its own — a stack
+  // of one, no Back — and its close lands on Your figure in the row (review P2-M7).
+  it('opens from a list row on its own, no Back; Escape lands on Your figure in the row', async () => {
+    renderInShell(fixtureEvents(), '/calendar?view=list')
+    fireEvent.click(await screen.findByRole('button', { name: /^Payday/ }))
+    const expansion = document.querySelector('.cal-list-expansion') as HTMLElement
+    const trigger = within(expansion).getByRole('button', { name: 'Your figure' })
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    trigger.focus()
+    fireEvent.click(trigger)
+    const figure = await screen.findByRole('dialog', { name: 'Your figure — Payday' })
+    expect(screen.getAllByRole('dialog')).toEqual([figure])
+    expect(within(figure).queryByRole('button', { name: /^Back to/ })).toBeNull()
+    const amount = within(figure).getByLabelText('Amount you paid')
+    expect(document.activeElement).toBe(amount)
+    fireEvent.keyDown(amount, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(trigger)
+    expect(trigger.closest('.cal-list-expansion')).not.toBeNull()
   })
 })
 
