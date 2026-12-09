@@ -27,6 +27,15 @@ export interface DetailPanelRequest {
    *  the requester can decline then (ChartCard: never on arrival, never off screen — review
    *  round 1); null holds nothing. */
   anchor?: HTMLElement | null | (() => HTMLElement | null)
+  /** 2026-12-09 dialog surfaces spec §3.1: 'dialog' (the default) renders centered and modal;
+   *  'dock' is the assistant's surface alone. */
+  surface?: 'dialog' | 'dock'
+  /** A dialog's width (spec §2.1): s 30rem, m 42rem (the default), l 60rem. */
+  size?: 's' | 'm' | 'l'
+  /** Default true. Form dialogs pass false: a stray click must not put a form away (spec D6). */
+  closeOnBackdrop?: boolean
+  /** The entry's own work is in flight: Escape, × and the backdrop hold (spec §2.2). */
+  busy?: boolean
 }
 
 /** Holds the request's anchor if it names one NOW — measured before the commit that moves it. */
