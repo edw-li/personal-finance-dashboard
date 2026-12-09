@@ -481,6 +481,9 @@ describe('CompPage — loading', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
     type('Review notes', 'half-typed edit')
+    // A reload while the edit's dialog is up: the other review's Delete stands in for whatever starts
+    // one (another tab, an Undo toast). In a browser that button sits under the scrim (2026-12-09
+    // dialog surfaces spec §2.2); jsdom presses it anyway, and the reload is what is under test.
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
     await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
 
@@ -729,16 +732,25 @@ describe('CompPage — vesting schedule', () => {
   })
 
   it('keeps comp records in Manage and preserves a draft through Vesting', async () => {
-    render(<MemoryRouter initialEntries={['/comp']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByLabelText(/Stacked bar chart of base salary/)
     expect(screen.queryByRole('heading', { name: 'Comp reviews' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
     await screen.findByRole('heading', { name: 'Comp reviews' })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    // The forms open in dialogs now (2026-12-09 dialog surfaces spec §4 #3), and the tabs sit under
+    // the scrim while one is up: a draft goes through Vesting kept behind its trigger, the statement
+    // form's draft living in the reviews card. An edit's own draft never could: closing an edit drops
+    // it, as its Cancel always did.
+    const trigger = () => screen.getByRole('button', { name: /^Record a comp review/ })
+    fireEvent.click(trigger())
     type('Review notes', 'draft comp change')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Record a comp review' })).getByRole('button', { name: 'Close' }))
+    expect(trigger().textContent).toBe('Record a comp review · draft kept')
     fireEvent.click(screen.getByRole('tab', { name: 'Vesting' }))
     await screen.findByRole('heading', { name: 'Vesting schedule' })
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
+    expect(trigger().textContent).toBe('Record a comp review · draft kept')
+    fireEvent.click(trigger())
     expect(field('Review notes').value).toBe('draft comp change')
   })
 

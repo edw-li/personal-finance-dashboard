@@ -1,10 +1,10 @@
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { revealEditor } from '../feedback/reveal'
 import { useSaveState } from '../feedback/useSaveState'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
 import { ApiError, errorDetail } from '../../api/client'
 import { createReview, previewReview, updateEvent } from '../../api/comp'
@@ -278,10 +278,13 @@ interface EditProps {
   review: CompEventOut
   /** After the server accepted the edit; the panel reloads and puts the caret back on the row. */
   onSaved: (reviewId: number) => void | Promise<void>
-  /** Escape or Cancel: the edit is dropped. */
+  /** Cancel (and the dialog's Escape and ×, through the panel): the edit is dropped. */
   onCancel: () => void
   /** The panel's row actions stand still while a save is in flight. */
   onSavingChange?: (saving: boolean) => void
+  /** The form element, for the panel (2026-12-09 dialog surfaces spec D16): a handler that ends the
+   *  form by moving the caret to the page blurs the box inside it first. The form's own ref otherwise. */
+  formRef?: RefObject<HTMLFormElement | null>
 }
 
 /**
@@ -289,20 +292,23 @@ interface EditProps {
  * vesting truth. It owns its draft: the panel keys it by the review being edited, and a reload
  * that replaces the feed does not remount it, so a half-typed edit survives a refresh.
  */
-function EditReviewForm({ review, onSaved, onCancel, onSavingChange }: EditProps) {
+function EditReviewForm({ review, onSaved, onCancel, onSavingChange, formRef: panelRef }: EditProps) {
   const [initial] = useState(() => draftFromReview(review))
   const [draft, setDraft] = useState<ReviewDraft>(initial)
   const [error, setError] = useState<string | null>(null)
   const saveState = useSaveState({ dirty: JSON.stringify(draft) !== JSON.stringify(initial) })
   const saving = saveState.status === 'saving'
-  const formRef = useRef<HTMLFormElement>(null)
-  useEscapeCancel(formRef, onCancel, !saving)
+  const ownRef = useRef<HTMLFormElement>(null)
+  const formRef = panelRef ?? ownRef
+  // Escape is the dialog's around it (2026-12-09 dialog surfaces spec §3.3): the provider's is the only
+  // one, held while the save is in flight, and it ends the edit through the panel's own Cancel.
 
-  // Opening the form puts the caret in its first box and brings the form into view — the
-  // panel's Edit click mounts it, so mount IS the open. A DOM call, no setState.
+  // Opening the form puts the caret in its first box and brings the form into view — its dialog
+  // mounts it once the dialog is up, so mount IS the open. A DOM call, no setState. (formRef is a
+  // ref object either way — the panel's or the form's own — so the effect still runs once.)
   useEffect(() => {
     revealEditor(formRef.current, '#comp-review-label')
-  }, [])
+  }, [formRef])
 
   const set: SetField = (field) => (value) => setDraft((current) => ({ ...current, [field]: value }))
 
@@ -340,7 +346,9 @@ function EditReviewForm({ review, onSaved, onCancel, onSavingChange }: EditProps
         Edit {review.label}
       </h3>
       <ReviewBoxes draft={draft} set={set} focalRsus />
-      <div className="comp-form-actions">
+      {/* The form's last child: in its dialog the sticky foot (dialog.css's .dialog-foot), so Save and
+          its status stay on screen however long the form. */}
+      <div className="comp-form-actions dialog-foot">
         <SaveButton type="submit" className="button button-primary" state={saveState}>
           Save review
         </SaveButton>
@@ -604,9 +612,12 @@ interface CreateProps {
   onDraftChange: Dispatch<SetStateAction<CreateDraft>>
   /** The server stored the review and its grants in one batch — the batch is the Undo. */
   onCreated: (created: ReviewCreatedOut, batchId: string | null) => void | Promise<void>
-  /** Escape or Cancel: the form closes; the draft stays the panel's. */
+  /** Cancel (and the dialog's Escape and ×, through the panel): the form closes; the draft stays the
+   *  panel's. */
   onCancel: () => void
   onSavingChange?: (saving: boolean) => void
+  /** The form element, for the panel (D16), as the edit form's. */
+  formRef?: RefObject<HTMLFormElement | null>
 }
 
 /**
@@ -614,18 +625,19 @@ interface CreateProps {
  * and the statement's totals, checked live against the statement's own arithmetic before a single
  * row is written, then saved as one undoable batch.
  */
-function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingChange }: CreateProps) {
+function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingChange, formRef: panelRef }: CreateProps) {
   const [error, setError] = useState<string | null>(null)
   const saveState = useSaveState({ dirty: !isUntouched(draft) })
   const saving = saveState.status === 'saving'
-  const formRef = useRef<HTMLFormElement>(null)
+  const ownRef = useRef<HTMLFormElement>(null)
+  const formRef = panelRef ?? ownRef
   const addRef = useRef<HTMLButtonElement>(null)
   const saveRef = useRef<HTMLButtonElement>(null)
-  useEscapeCancel(formRef, onCancel, !saving)
+  // Escape is the dialog's around it, as the edit form's: held while the save is in flight.
 
   useEffect(() => {
     revealEditor(formRef.current, '#comp-review-label')
-  }, [])
+  }, [formRef])
 
   // Every write goes through the panel's setter as an UPDATER: an AmountInput's blur commit can
   // land in the same tick as another change, and a spread of this render's `draft` would drop
@@ -775,8 +787,9 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
         Record a comp review
       </h3>
       <ReviewBoxes draft={draft.review} set={set} focalRsus={false} grants={grants} checks={checks} />
+      {/* The dialog's sticky foot, as the edit form's. */}
       <div
-        className="comp-form-actions"
+        className="comp-form-actions dialog-foot"
         // The capture phase sees a press the quiet Save then swallows — a click, or the Enter a
         // box's implicit submission turns into one — so it can still be answered.
         onClickCapture={(event) => {

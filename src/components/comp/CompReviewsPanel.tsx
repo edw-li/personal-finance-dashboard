@@ -1,4 +1,6 @@
+import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
+import { blurActiveInside } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
@@ -239,8 +241,9 @@ function ReviewDetail({ review, grants }: { review: CompEventOut; grants: RsuGra
 
 /**
  * The comp reviews card (2026-12-06 spec §8.1, replacing "Focal history"): one row per review
- * statement, its checks against the grants, and the forms that record and edit one. The page hands
- * it replaced feeds rather than remounting it, so an open form survives a reload.
+ * statement, its checks against the grants, and the forms that record and edit one — each in its
+ * own dialog (2026-12-09 dialog surfaces spec §4 #3). The page hands it replaced feeds rather than
+ * remounting it, so an open form survives a reload.
  */
 export default function CompReviewsPanel({
   events,
@@ -263,6 +266,11 @@ export default function CompReviewsPanel({
   const [createDraft, setCreateDraft] = useState<CreateDraft>(EMPTY_CREATE)
   const draftKept = !creating && !isUntouched(createDraft)
   const addRef = useRef<HTMLButtonElement>(null)
+  // Each open form's element (2026-12-09 dialog surfaces spec D16): a handler that ends a form by
+  // moving the caret to the page blurs the box inside it first. Under the dialog the page is inert,
+  // and that focus() alone would neither blur nor commit the box it leaves.
+  const createFormRef = useRef<HTMLFormElement>(null)
+  const editFormRef = useRef<HTMLFormElement>(null)
   const toast = useToast()
   // Whose next steps the strip under the table offers: the review just saved or edited, else the
   // newest (spec §8.1). An id, not a row: the row it names is looked up in every new feed.
@@ -295,6 +303,12 @@ export default function CompReviewsPanel({
   // The review being edited, looked up in the current feed — a reload that replaces the array
   // keeps answering for the same id, and a review deleted under the form closes it.
   const editing = editingId === null ? undefined : reviews.find((r) => r.id === editingId)
+  // The edit dialog's form outlives its edit by the dialog's exit: the dialog's closing copy is taken
+  // from what it holds, so its children are never cut off by the edit ending. The review last edited,
+  // kept until the next edit (React's adjust-state-while-rendering idiom); the dialog mounts it only
+  // while it is open or leaving.
+  const [lastEdited, setLastEdited] = useState<CompEventOut | undefined>(undefined)
+  if (editing !== undefined && editing !== lastEdited) setLastEdited(editing)
   // A followed review that was deleted hands the strip back to the newest.
   const followed = reviews.find((r) => r.id === followUpId) ?? reviews[reviews.length - 1]
 
@@ -314,7 +328,10 @@ export default function CompReviewsPanel({
   const closeCreate = () => {
     if (saving) return
     // The caret goes back to the button that opened the form, and goes FIRST: a money box's blur
-    // commits into the kept draft while the form is still there to commit it.
+    // commits into the kept draft while the form is still there to commit it. Under the dialog the
+    // page is inert and the focus() below moves nothing, so the box is blurred first (D16), and the
+    // dialog hands the caret to the button once it has closed (its returnTo).
+    blurActiveInside(createFormRef)
     addRef.current?.focus()
     setCreating(false)
   }
@@ -323,7 +340,10 @@ export default function CompReviewsPanel({
     const { label } = created.event
     const n = created.grants.length
     // Focus out of the form BEFORE the draft is cleared: the focused box's blur commit is queued
-    // ahead of the reset, so it lands in the draft being spent rather than the next one.
+    // ahead of the reset, so it lands in the draft being spent rather than the next one. The blur
+    // itself first (D16): under the dialog the focus() below moves nothing, and the dialog hands the
+    // caret to the button once it has closed (its returnTo).
+    blurActiveInside(createFormRef)
     addRef.current?.focus({ preventScroll: true })
     setCreateDraft(EMPTY_CREATE)
     setCreating(false)
@@ -353,7 +373,9 @@ export default function CompReviewsPanel({
   }
 
   const editSaved = (reviewId: number) => {
-    // Focus before closing: an AmountInput blur must commit into the form it belongs to.
+    // Focus before closing: an AmountInput blur must commit into the form it belongs to. The blur
+    // itself first (D16): under the dialog the row's Edit takes the caret once the dialog has closed.
+    blurActiveInside(editFormRef)
     feedback.focusRow(reviewId)
     feedback.saved(null, reviewId, true)
     setEditingId(null)
@@ -389,12 +411,14 @@ export default function CompReviewsPanel({
           <InfoHint text={REVIEWS_HINT} />
         </h2>
         {/* Quiet, never natively disabled, while a save or delete is in flight: opening the
-            statement form closes an edit, and an edit must not vanish under its own request. */}
+            statement form closes an edit, and an edit must not vanish under its own request. It
+            opens a dialog, and says whether that dialog is up. */}
         <BusyButton
           ref={addRef}
           id="comp-review-add"
           type="button"
           className="button"
+          aria-haspopup="dialog"
           aria-expanded={creating}
           inert={locked}
           onClick={() => {
@@ -409,26 +433,53 @@ export default function CompReviewsPanel({
       {/* The rules line (2026-12-08 manage tabs redesign spec §1.5): what a row is. The checks'
           sentences moved to the end of the title's hint (REVIEWS_HINT). */}
       <p className="drill-hint form-rules">One row per comp review — the employer&apos;s Total Pay statement for it.</p>
-      {creating && (
+      {/* The two forms, each in its own dialog (2026-12-09 dialog surfaces spec §4 #3), mounted on
+          open: the statement's draft lives here in the panel, so closing keeps it. Escape and × run
+          the form's own Cancel, and hold while a save is in flight; a click outside never closes a
+          form (D6). The caret comes back to the button that opened the statement form — and, for an
+          edit, to the row's Edit, or to that button when the row has gone. */}
+      <Dialog
+        id="comp:review-create"
+        open={creating}
+        title="Record a comp review"
+        size="l"
+        busy={saving}
+        closeOnBackdrop={false}
+        returnTo={addRef}
+        onClose={closeCreate}
+      >
         <CompReviewForm
           mode="create"
+          formRef={createFormRef}
           draft={createDraft}
           onDraftChange={setCreateDraft}
           onCreated={createSaved}
           onCancel={closeCreate}
           onSavingChange={setSaving}
         />
-      )}
-      {editing !== undefined && (
-        <CompReviewForm
-          key={editing.id}
-          mode="edit"
-          review={editing}
-          onSaved={editSaved}
-          onCancel={closeEdit}
-          onSavingChange={setSaving}
-        />
-      )}
+      </Dialog>
+      <Dialog
+        id="comp:review-edit"
+        open={editing !== undefined}
+        title={`Edit ${(editing ?? lastEdited)?.label ?? 'review'}`}
+        size="l"
+        busy={saving}
+        closeOnBackdrop={false}
+        returnTo={addRef}
+        onClose={closeEdit}
+      >
+        {lastEdited !== undefined && (
+          <CompReviewForm
+            key={lastEdited.id}
+            mode="edit"
+            formRef={editFormRef}
+            review={lastEdited}
+            onSaved={editSaved}
+            onCancel={closeEdit}
+            onSavingChange={setSaving}
+          />
+        )}
+      </Dialog>
       {reviews.length > 0 && (
         <div className="comp-column-set">
           <span className="eyebrow">Columns</span>
@@ -508,6 +559,7 @@ export default function CompReviewsPanel({
                             type="button"
                             className="button"
                             aria-label={`Edit the ${review.label} review`}
+                            aria-haspopup="dialog"
                             data-edit
                             inert={locked}
                             onClick={() => startEdit(review)}
