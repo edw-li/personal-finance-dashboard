@@ -92,6 +92,14 @@ const VIEW_OPTIONS = [
   { value: 'list' as const, label: 'List' },
 ]
 
+/** The event began inside the dialog layer — Your figure, opened from the popover and standing over it
+ *  (2026-12-09 dialog surfaces D17): a press or a key there is the dialog's, never the popover's. Read
+ *  from the dispatch path, not the target's ancestors now: by the time the popover's document listener
+ *  hears an Escape, the provider's has closed the dialog and its DOM has left the document. */
+function fromDialogLayer(event: Event): boolean {
+  return event.composedPath().some((node) => node instanceof Element && node.classList.contains('dialog-layer'))
+}
+
 export default function CalendarPage() {
   // The visible month lives in the URL (2026-09-03 calendar spec §9): null = the current
   // month, never written. No ScopeBar ribbon — ‹ Today ›, the month input and Grid/List are
@@ -287,16 +295,18 @@ export default function CalendarPage() {
   }
 
   // Popover lifecycle (the v1 grammar): focus on open, Escape closes and refocuses the chip,
-  // an outside mousedown closes.
+  // an outside mousedown closes. Your figure opens over it as a dialog and the popover stays: what
+  // happens inside the dialog layer is the dialog's (D17).
   useEffect(() => {
     if (openKey === null) return
     popoverRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || fromDialogLayer(e)) return
       setOpenKey(null)
       anchorRef.current?.focus()
     }
     const onDown = (e: MouseEvent) => {
+      if (fromDialogLayer(e)) return
       const target = e.target as Node
       // The chip's own mousedown must not close-then-reopen via its click toggle.
       if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return

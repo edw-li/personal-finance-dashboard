@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { flushSync } from 'react-dom'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
@@ -345,18 +346,6 @@ describe('CalendarPage — month, views, grid', () => {
     expect(screen.getByRole('group', { name: 'Vesting' }).textContent).toContain('~$41,200.00')
   })
 
-  it('"Add event on {day}" leaves the drawer for the FORM, not back onto the grid', async () => {
-    renderPage()
-    await screen.findByRole('grid')
-    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
-    fireEvent.click(screen.getByRole('button', { name: `Add event on ${formatDate(DAY_15)}` }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    const date = screen.getByLabelText('Date') as HTMLInputElement
-    expect(date.value).toBe(DAY_15)
-    // The drawer's Escape hands focus back to the cell; this button must not.
-    expect(document.activeElement).toBe(date)
-  })
-
   it('exports the fetched window through the server renderer', async () => {
     vi.mocked(downloadCalendarIcs).mockResolvedValue(undefined)
     renderPage()
@@ -398,7 +387,8 @@ describe('CalendarPage — month, views, grid', () => {
 // The "+N more" / day-number drawer is the day dialog (2026-12-09 dialog surfaces §8 P5). It replaced
 // '"+N more" and the day number open the drawer; Escape returns focus to the cell', which found the
 // drawer by its old name ("{date} — {n} events") outside any provider: the dialog's name is the date,
-// its count the subtitle, and only the shell's provider makes it a dialog.
+// its count the subtitle, and only the shell's provider makes it a dialog. '"Add event on {day}" leaves
+// the drawer for the FORM, not back onto the grid' is here too, as the C8 replace (spec §10.3).
 describe('CalendarPage — the day dialog (2026-12-09 dialog surfaces §8 P5)', () => {
   let restoreFocus: () => void = () => {}
   beforeEach(() => { restoreFocus = installRealisticFocus() })
@@ -451,6 +441,170 @@ describe('CalendarPage — the day dialog (2026-12-09 dialog surfaces §8 P5)', 
     expect(document.activeElement).toBe(cell(DAY_16))
     fireEvent.keyDown(cell(DAY_16), { key: ' ' })
     expect(await screen.findByRole('dialog', { name: formatDate(DAY_16) })).toBeTruthy()
+  })
+
+  // C8: the form never stacks on the day. Its Escape would otherwise hand the caret back to the day.
+  it('"Add event on {date}" REPLACES it with the form: one dialog, no way back, the caret in the date box', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: `Add event on ${formatDate(DAY_15)}` }))
+    const form = await screen.findByRole('dialog', { name: `Add event on ${formatDate(DAY_15)}` })
+    expect(screen.getAllByRole('dialog')).toEqual([form])
+    expect(within(form).queryByRole('button', { name: /^Back to/ })).toBeNull()
+    const date = within(form).getByLabelText('Date') as HTMLInputElement
+    expect(date.value).toBe(DAY_15)
+    expect(document.activeElement).toBe(date)
+  })
+
+  it("an event's Edit replaces it the same way, and the form's Cancel lands on the event's chip", async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: /^Car insurance/ }))
+    fireEvent.click(within(day).getByRole('button', { name: 'Edit' }))
+    const form = await screen.findByRole('dialog', { name: 'Edit event' })
+    expect(screen.getAllByRole('dialog')).toEqual([form])
+    expect(within(form).queryByRole('button', { name: /^Back to/ })).toBeNull()
+    expect(document.activeElement).toBe(within(form).getByLabelText('Title'))
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(chipIn(DAY_15, 'Car insurance')))
+  })
+
+  // Hide takes the row (and the button pressed) away; the page's own landing, the cell, is inert under
+  // the dialog. The caret stays with the day.
+  it('Hide inside it keeps the caret in the dialog as the row leaves', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: /^Payday/ }))
+    const hide = within(day).getByRole('button', { name: 'Hide' })
+    hide.focus()
+    fireEvent.click(hide)
+    expect(within(day).queryByRole('button', { name: /^Payday/ })).toBeNull()
+    expect(day.querySelector('.dialog-subtitle')?.textContent).toBe('3 events')
+    expect(document.activeElement).toBe(day)
+    await screen.findByText('Hid Payday')
+    expect(document.activeElement).toBe(day)
+  })
+})
+
+// Your figure on the page (2026-12-09 dialog surfaces §4 #12, §10.3 C9 and D17): over the chip popover,
+// which stays mounted under it, and stacked over the day dialog.
+describe('CalendarPage — Your figure over the popover and over the day', () => {
+  let restoreFocus: () => void = () => {}
+  beforeEach(() => { restoreFocus = installRealisticFocus() })
+  afterEach(() => restoreFocus())
+
+  const Q3_LABEL = 'Tax deadline — Q3 estimated payment'
+  const popover = () => document.querySelector('.cal-popover') as HTMLElement | null
+  /** The Q3 chip's popover, then Your figure in it. */
+  const openFromPopover = async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(chipIn(DAY_15, 'Q3 est. tax'))
+    const trigger = within(screen.getByRole('dialog', { name: Q3_LABEL })).getByRole('button', { name: 'Your figure' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    return screen.findByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })
+  }
+
+  it('opens over the popover, which stays; a press inside is no press outside it; Escape closes the dialog only', async () => {
+    const figure = await openFromPopover()
+    const amount = within(figure).getByLabelText('Amount you paid')
+    expect(document.activeElement).toBe(amount)
+    expect(popover()).not.toBeNull()
+    fireEvent.mouseDown(within(figure).getByLabelText('Note'))
+    expect(popover()).not.toBeNull()
+    expect(chipIn(DAY_15, 'Q3 est. tax').getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(amount, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })).toBeNull())
+    expect(popover()).not.toBeNull()
+    // Close focuses the trigger, in the popover.
+    expect(document.activeElement).toBe(within(popover() as HTMLElement).getByRole('button', { name: 'Your figure' }))
+    // The popover's own Escape still closes it.
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    expect(popover()).toBeNull()
+    expect(document.activeElement).toBe(chipIn(DAY_15, 'Q3 est. tax'))
+  })
+
+  // A browser runs React's microtask between two document listeners: the provider's Escape has closed
+  // the dialog and its DOM is gone before the popover's listener hears the key — the key's target is
+  // detached by then. flushSync, from a listener between the two, stands in for that checkpoint.
+  it("ignores the dialog's Escape even once the dialog has left the document", async () => {
+    let figureWasConnected: boolean | null = null
+    let amount: HTMLElement | null = null
+    const checkpoint = () => {
+      flushSync(() => {})
+      figureWasConnected = amount?.isConnected ?? null
+    }
+    renderInShell()
+    await screen.findByRole('grid')
+    // After the provider's listener (mounted with the shell), before the popover's (added as it opens).
+    document.addEventListener('keydown', checkpoint)
+    try {
+      fireEvent.click(chipIn(DAY_15, 'Q3 est. tax'))
+      fireEvent.click(within(screen.getByRole('dialog', { name: Q3_LABEL })).getByRole('button', { name: 'Your figure' }))
+      const figure = await screen.findByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })
+      amount = within(figure).getByLabelText('Amount you paid')
+      fireEvent.keyDown(amount, { key: 'Escape' })
+      expect(figureWasConnected).toBe(false)
+      expect(popover()).not.toBeNull()
+    } finally {
+      document.removeEventListener('keydown', checkpoint)
+    }
+  })
+
+  it('Save figure sends the full override body and closes on success, the caret on Your figure in the open popover', async () => {
+    const figure = await openFromPopover()
+    fireEvent.change(within(figure).getByLabelText('Amount you paid'), { target: { value: '2350' } })
+    fireEvent.click(within(figure).getByRole('button', { name: 'Save figure' }))
+    expect(putCalendarOverride).toHaveBeenCalledWith(Q3_KEY, { done: false, hidden: false, note: null, amount: '2350' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })).toBeNull())
+    expect(popover()).not.toBeNull()
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(popover() as HTMLElement).getByRole('button', { name: 'Your figure' })),
+    )
+  })
+
+  // The dialog's content is portaled, but React events follow the React tree — and the popover's dialog
+  // sits inside the grid there. A key typed in it is the dialog's: it edits the box, and never moves the
+  // grid's day or month under the scrim (PageDown would have closed the popover, and the dialog with it).
+  it("keeps the keys typed in it: the grid's day and month stay put, the dialog open", async () => {
+    const figure = await openFromPopover()
+    const before = cursor()
+    const amount = within(figure).getByLabelText('Amount you paid')
+    for (const key of ['ArrowLeft', 'ArrowDown', 'Home', 'End', 'PageDown', 'PageUp']) {
+      expect(fireEvent.keyDown(amount, { key })).toBe(true)
+    }
+    expect(cursor()).toBe(before)
+    expect(url()).toBe('/calendar')
+    expect(screen.getByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })).toBe(figure)
+    expect(document.activeElement).toBe(amount)
+  })
+
+  it('stacks over the day dialog: Back to the day, by Escape or by Back, lands on its Your figure', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    fireEvent.click(within(day).getByRole('button', { name: /^Payday/ }))
+    fireEvent.click(within(day).getByRole('button', { name: 'Your figure' }))
+    const figure = await screen.findByRole('dialog', { name: 'Your figure — Payday' })
+    expect(within(figure).getByRole('button', { name: `Back to ${formatDate(DAY_15)}` })).toBeTruthy()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    const again = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    await waitFor(() => expect(document.activeElement).toBe(within(again).getByRole('button', { name: 'Your figure' })))
+
+    fireEvent.click(within(again).getByRole('button', { name: 'Your figure' }))
+    const second = await screen.findByRole('dialog', { name: 'Your figure — Payday' })
+    fireEvent.click(within(second).getByRole('button', { name: `Back to ${formatDate(DAY_15)}` }))
+    const third = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    await waitFor(() => expect(document.activeElement).toBe(within(third).getByRole('button', { name: 'Your figure' })))
   })
 })
 

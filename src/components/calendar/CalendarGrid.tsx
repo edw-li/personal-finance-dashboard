@@ -102,6 +102,10 @@ export default function CalendarGrid({
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement
+    // A key typed in a dialog the popover opened (Your figure) reaches here through the React tree,
+    // but its DOM is portaled out of the grid: it is the dialog's key — an arrow edits its box, and
+    // PageDown must not page the month (and close the popover, and the dialog with it) under the scrim.
+    if (!e.currentTarget.contains(target)) return
     let next: string | null = null
     switch (e.key) {
       case 'ArrowLeft':
