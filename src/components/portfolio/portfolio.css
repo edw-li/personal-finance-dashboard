@@ -76,22 +76,28 @@
 .entry-form input[type='checkbox'] { width: 16px; height: 16px; padding: 0; align-self: start; }
 .entry-form .notes-field { grid-column: span 2; }
 .form-actions { display: flex; gap: 8px; }
-.row-actions button { margin-right: 6px; }
-/* SecuritiesPanel's manual-price mini-form: the one .field-input outside a column-flex
-   label, so its width:100% would stretch this nowrap cell past the panel edge. */
-.row-actions .price-mini { width: 12ch; }
+.row-actions button, .price-form button { margin-right: 6px; }
+/* SecuritiesPanel's manual-price mini-form, in its "Set price — {ticker}" dialog since
+   2026-12-09 (dialog surfaces spec #15; it used to open in the row's actions cell). Its rules
+   are anchored on the form itself: the dialog is portaled to <body>, so nothing reaches it
+   through the table any more. The 13px is the table's, which the form inherited inline. */
+.price-form { font-size: 13px; }
+/* The one .field-input outside a column-flex label, so its width:100% would stretch it
+   across the form's line and push the buttons onto the next. */
+.price-form .price-mini { width: 12ch; }
 /* The panel action buttons carry no shared .button class, and a native control renders
    as light chrome on the dark surface — same tokens as panels.css .button. */
-.form-actions button, .row-actions button { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 0.85rem; padding: 0.35rem 0.75rem; cursor: pointer; }
-.form-actions button:hover, .row-actions button:hover { border-color: var(--muted); }
-.form-actions button:disabled, .row-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+.form-actions button, .row-actions button, .price-form button { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 0.85rem; padding: 0.35rem 0.75rem; cursor: pointer; }
+.form-actions button:hover, .row-actions button:hover, .price-form button:hover { border-color: var(--muted); }
+.form-actions button:disabled, .row-actions button:disabled, .price-form button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Keyboard reachability: these controls all suppress or replace the UA chrome, so the
    focus ring has to be stated (panels.css .button:focus-visible idiom). */
 .th-sort:focus-visible,
 .entry-form button:focus-visible,
 .form-actions button:focus-visible,
-.row-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-actions button:focus-visible,
+.price-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The row an open editor describes; the same theme token as the other money tables. */
 .port-table tr.is-editing > td,
