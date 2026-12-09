@@ -24,6 +24,11 @@
 .dialog {
   --dialog-w: 42rem;
   --dialog-pad-x: 1.25rem;
+  /* The pinned foot's measures (below): its padding, and its whole height: the hairline, that padding twice and
+     one row of .button (panels.css: 0.5rem of padding above and below, a 1px border, one line of its 0.85rem
+     type, 36px). The foot's own rule and the band kept clear of it read these, so the two cannot drift. */
+  --dialog-foot-pad-y: 0.75rem;
+  --dialog-foot-h: calc(1px + 2 * var(--dialog-foot-pad-y) + 2.25rem);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -155,9 +160,27 @@
   bottom: 0;
   z-index: 1;
   margin-inline: calc(-1 * var(--dialog-pad-x));
-  padding: 0.75rem var(--dialog-pad-x);
+  padding: var(--dialog-foot-pad-y) var(--dialog-pad-x);
   background: var(--surface);
   border-top: 1px solid var(--border);
+}
+
+/* What the browser brings into view on its own (a Tab, an anchor, a scrollIntoView) stops clear of the pinned foot.
+   In a body that ends in one, everything keeps a scroll margin of the foot's height below it, plus 4px for a focus
+   ring (tableScroll.css's allowance). Never a scroll-padding on the body, which is tableScroll.css's lesson,
+   measured in Edge: it would count the foot's own buttons, pinned inside that very band, as out of view. Focusing
+   one while the foot is pinned (Shift+Tab from the top wraps to the last) would then scroll the form about half its
+   height. :where() leaves this a default, so a lane's own scroll margin wins, and so does a nested table-scroll's.
+   revealEditor clears the foot by its own arithmetic. The page's `html { scroll-padding-top }` (panels.css) is the
+   root scroller's own and never reaches the body: scroll-padding is not inherited. */
+:where(.dialog-body:has(.form-inset-foot, .dialog-foot)) * {
+  scroll-margin-bottom: calc(var(--dialog-foot-h) + 4px);
+}
+
+/* The foot's own controls are never under it. */
+.dialog-body :is(.form-inset-foot, .dialog-foot),
+.dialog-body :is(.form-inset-foot, .dialog-foot) * {
+  scroll-margin-bottom: 0;
 }
 
 /* A form inset inside a dialog loses its own frame: the dialog is the frame. Two classes, so it outranks

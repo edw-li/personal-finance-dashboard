@@ -96,6 +96,25 @@ describe('dialog.css — a form inside the frame (spec §2.1)', () => {
     expect(foot).toContain('border-top: 1px solid var(--border);')
   })
 
+  // Round 3 (the Comp review): Tab's own scrolling left a field at the bottom of a long form under the
+  // pinned foot — the comp review, grant, paycheck profile and card forms. revealEditor clears the foot by
+  // its own arithmetic; the browser needs it in CSS.
+  it('keeps what the browser scrolls into view clear of the pinned foot: a scroll margin of its height, never a scroll padding', () => {
+    // The foot's real height, one measure: its hairline, its padding twice, and one row of .button (36px).
+    const frame = rule('.dialog')
+    expect(frame).toContain('--dialog-foot-pad-y: 0.75rem;')
+    expect(frame).toContain('--dialog-foot-h: calc(1px + 2 * var(--dialog-foot-pad-y) + 2.25rem);')
+    // The foot's own padding reads the same measure, so the band cannot drift from the foot it clears.
+    expect(rule('.dialog-body :is(.form-inset-foot, .dialog-foot)')).toContain('padding: var(--dialog-foot-pad-y) var(--dialog-pad-x);')
+    // Everything under the foot keeps clear of it, 4px to spare for a focus ring; the foot's own controls do not.
+    expect(rule(':where(.dialog-body:has(.form-inset-foot, .dialog-foot)) *')).toContain('scroll-margin-bottom: calc(var(--dialog-foot-h) + 4px);')
+    expect(rule('.dialog-body :is(.form-inset-foot, .dialog-foot), .dialog-body :is(.form-inset-foot, .dialog-foot) *'))
+      .toContain('scroll-margin-bottom: 0;')
+    // Never a scroll padding on the body (tableScroll.css's lesson): it would count the foot's own buttons,
+    // pinned in that very band, as out of view, and focusing one would scroll the form.
+    expect(css).not.toContain('scroll-padding')
+  })
+
   it('takes the inset frame off a form: the dialog is the frame', () => {
     const inset = rule('.dialog-body .form-inset')
     expect(inset).toContain('padding: 0;')
