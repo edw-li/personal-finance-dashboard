@@ -69,6 +69,30 @@ the app's tokens, ESLint with eslint-plugin-react-hooks 7. Per-file runs:
   React tree, so F1's provider context cannot reach it: ChartCard supplies `InDialogContext` `true` around that
   portal (and around the inline selection while expanded, a native dialog too).
 
+## Binding decisions from the independent review (2026-12-09, spec §10.2) — as built
+
+These override the spec's first draft and the decisions above where they differ; the code follows them.
+
+- **C3 — units reproduce the tooltip.** `selectionUnit?: SelectionUnit | Record<string, SelectionUnit>`,
+  `SelectionUnit = { unit: 'USD' | 'ratio' | 'percent' | 'count'; precision?: number }`, describing the series
+  DATA (replaces the string units). `formatSelectionValue` (utils/metricReceipt.ts) prints the tooltip's string.
+  Every card's entry lives in `src/charts/selectionUnits.ts` (`SELECTION_UNITS`, `SHARE_OF`); pages pass the
+  entry, never a literal. `selectionUnits.test.tsx` holds each of the 22 cards to its tooltip, and its page to
+  the entry; `mounts.audit.test.ts` fences `selectionUnit` on every generic card, nested ones included.
+- **C4 — the figure is the clicked series** (`selection.series`), never `values[0]` (E1 amended). The datum key a
+  builder sets beside drawn geometry is `explainValue` (E5 renamed): the movers, the tax waterfall, the ladder.
+- **C5 — sankey shares come from the builders.** A node's share is F3's `share: { value, of }`, copied as given;
+  E6's computed depth-0 whole is withdrawn. A link's share and a flow row's share divide by a node's own drawn
+  `value` (E7 kept for the total; `max(in, out)` only where a node has none).
+- **C6 — context through portals** (E10 as planned): ChartCard wraps the portaled selection in
+  `InDialogContext` true. Inside a dialog a ChartCard pins inline, offers no Show details, no Expand, no Export
+  menu (I17, I11) — its Table twin stays.
+- **I12 — pies.** The share is the click's own `percent / 100` (E8 replaced); `of` is the card's `shareOf`
+  ("tax", "the month"). A ‹ › step has no click, so it seats the slice as echarts' percent does.
+- **M10 — stepping.** No ‹ › on inline selections; steps stay inside the zoom window (the preset or the
+  reader's); the figure block is a polite live region.
+- **M16 — the way back.** A dialog a click on the canvas opened returns focus to "Show details".
+
 ## Task 1 — the generic adapter formats, skips helpers, reads markers and figures (`src/charts/selection.ts`)
 
 Files: `src/charts/selection.ts`, `src/charts/selection.test.ts`.
@@ -185,7 +209,15 @@ Files: `src/components/details/MetricInspector.tsx`, `MetricInspector.test.tsx`.
 
 ## Notes for the integrator (filled in at the end)
 
-- F3's builder fields the adapter reads: node `description: string`, `notes: string[] | string`; link
-  `description: string`. `kind` is not read.
+- F3's builder fields the adapter reads: node `share: { value: number (0..1), of: string }` (copied as given; a
+  malformed one is ignored), `description: string`, `notes: string[] | string` (verbatim, figures included —
+  review I13); link `description: string`. `kind` is not read. A node's drawn `value` is the total its flow
+  shares divide by.
 - F1's `<Dialog>` portals page-owned children too: like ChartCard, it must provide `InDialogContext` `true` around
   them itself, because React context follows the React tree, not the DOM.
+- The ‹ › pair travels in the request's `actions` (a stable slot, the detail-host idiom): F1's header renders
+  `actions`. The arrow keys find the dialog as the content host's `[role="dialog"]` ancestor and step only while
+  that element itself, or the pair, holds the caret.
+- M16 relies on `update(id, { returnTo })` overwriting the way back, and on the provider returning focus there
+  when the caret is lost.
+- Every explain open passes `size: 'm'`; MetricInfoButton too.
