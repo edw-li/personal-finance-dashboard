@@ -12,6 +12,7 @@ import {
   estimateNodeName,
   estimateSentence,
   monthRuns,
+  monthWords,
   moneyFlowCsv,
   moneyFlowOption,
   runWords,
@@ -907,9 +908,11 @@ describe('moneyFlowOption — the explain copy', () => {
   interface CopyNode {
     name: string
     value: number
+    depth?: number
     kind?: string
     description?: string
     notes?: string[]
+    share?: { value: number; of: string }
   }
   interface CopyLink {
     source: string
@@ -1255,6 +1258,77 @@ describe('moneyFlowOption — the explain copy', () => {
       for (const link of links) {
         expect(link.description, label).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
       }
+    }
+  })
+
+  // Spec review C5, never across the two windows (the builder's header): the income column and the
+  // middle are the full year, each a share of Gross income; the fan and Saved are the matched months,
+  // each a share of what funds the fan, and so are the fan's sources beside take-home. The estimate
+  // and the pay-without-spending terminal carry none.
+  it('gives the year a share of Gross income, the fan a share of what funds it, and the estimate and terminal none', () => {
+    const shares = (flow: MoneyFlowOut, fold: CategoryFold | null = FOLD) =>
+      new Map(rawOf(optionOf(flow, fold)).data.map((node) => [node.name, node.share]))
+    const year = shares(flowOut())
+    expect(year.get('Gross income')).toBeUndefined()
+    expect(year.get('Salary & bonus')).toEqual({ value: 22000000 / 30750000, of: 'Gross income' })
+    expect(year.get('Taxes')).toEqual({ value: 6701605 / 30750000, of: 'Gross income' })
+    expect(year.get('Take-home cash')).toEqual({ value: 12000000 / 30750000, of: 'Gross income' })
+    expect(year.get('Rent')).toEqual({ value: 2400000 / 12000000, of: 'Take-home cash' })
+    expect(year.get('Saved')).toEqual({ value: 7600000 / 12000000, of: 'Take-home cash' })
+    expect(shares(split()).get('Salary — Sam')).toEqual({ value: 8800000 / 30750000, of: 'Gross income' })
+
+    const estimated = shares(partial(), null)
+    expect(estimated.get('Est. take-home, Sep–Dec')).toBeUndefined()
+    expect(estimated.get('Rent')).toEqual({ value: 1600000 / 5200000, of: 'Take-home cash' })
+
+    // Take-home cash also feeds the terminal, so only its matched months fund the fan: the whole is
+    // named as the card's lede names those months.
+    const unpaired = shares(unmatched(), null)
+    expect(unpaired.get('Take-home, spending not entered (Feb–Mar)')).toBeUndefined()
+    expect(unpaired.get('Take-home cash')).toEqual({ value: 1510000 / 30750000, of: 'Gross income' })
+    expect(unpaired.get('Rent')).toEqual({ value: 200000 / 500000, of: 'Take-home cash, Jan' })
+    expect(unpaired.get('Saved')).toEqual({ value: 300000 / 500000, of: 'Take-home cash, Jan' })
+
+    const short = shares(deficit(), null)
+    const funding = 'Take-home cash + Refunds & credits + Drawdown'
+    expect(short.get('Refunds & credits')).toEqual({ value: 30000 / 1600000, of: funding })
+    expect(short.get('Drawdown')).toEqual({ value: 570000 / 1600000, of: funding })
+    expect(short.get('Rent')).toEqual({ value: 1, of: funding })
+  })
+
+  it('shares partition their wholes in every branch, each named by what the chart draws', () => {
+    const YEAR_SOURCES = ['salary_and_bonus', 'salary_person', 'rsu_vests', 'espp', 'investment_income', 'other_income']
+    const MIDDLE = ['taxes', 'pre_tax_savings', 'retained_equity', 'take_home_cash']
+    const FAN = ['category', 'other_spend', 'saved']
+    const total = (nodes: CopyNode[]) => nodes.reduce((acc, node) => acc + node.share!.value, 0)
+    for (const [label, flow, fold, todayIso] of everyFlow()) {
+      const { data } = rawOf(optionOf(flow, fold, todayIso))
+      const names = new Set(data.map((node) => node.name))
+      const ofKind = (kinds: string[]) => data.filter((node) => kinds.includes(node.kind ?? ''))
+      for (const node of data) {
+        if (node.share === undefined) continue
+        expect(node.share.value, `${label}: ${node.name}`).toBeGreaterThanOrEqual(0)
+        expect(node.share.value, `${label}: ${node.name}`).toBeLessThanOrEqual(1)
+      }
+      // The whole and the two estimates of the year carry none.
+      for (const kind of ['gross_income', 'take_home_pending', 'take_home_unmatched']) {
+        for (const node of ofKind([kind])) expect(node.share, `${label}: ${node.name}`).toBeUndefined()
+      }
+      // The year: the sources share all of Gross income, and so does the middle with the estimate.
+      const gross = data.find((node) => node.kind === 'gross_income')!.value
+      for (const node of ofKind([...YEAR_SOURCES, ...MIDDLE])) expect(node.share?.of, `${label}: ${node.name}`).toBe('Gross income')
+      expect(Math.abs(total(ofKind(YEAR_SOURCES)) - 1), label).toBeLessThan(0.001)
+      const estimate = ofKind(['take_home_pending']).reduce((acc, node) => acc + node.value, 0)
+      expect(Math.abs(total(ofKind(MIDDLE)) + estimate / gross - 1), label).toBeLessThan(0.001)
+      // The matched months: the fan shares all of its funding, and its sources beside take-home
+      // share it too; the whole is named by drawn nodes — Take-home cash by its matched months when
+      // part of it went to the terminal instead.
+      const fan = ofKind(FAN)
+      const of = fan[0].share!.of
+      for (const node of [...fan, ...ofKind(['refunds', 'drawdown'])]) expect(node.share?.of, `${label}: ${node.name}`).toBe(of)
+      expect(Math.abs(total(fan) - 1), label).toBeLessThan(0.001)
+      const matched = `Take-home cash, ${monthWords(flow.matched_months ?? [])}`
+      for (const part of of.split(' + ')) expect(names.has(part) || part === matched, `${label}: ${part}`).toBe(true)
     }
   })
 

@@ -18,7 +18,15 @@ import { ENTITY, SALARY_TINTS, foldCategories, foldColor } from '../../charts/en
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL, fanCents } from '../../charts/grammar'
 import { monthOrdinal as ordinal, monthRuns, monthWords, runWords } from '../../charts/windowWords'
-import { SANKEY_MARKS, claimNodeName, describeLinks, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
+import {
+  SANKEY_MARKS,
+  claimNodeName,
+  describeLinks,
+  makeSankeyTooltipFormatter,
+  sankeyCsv,
+  shareOf,
+  wholeName,
+} from '../../charts/sankey'
 import type { SankeyLink, SankeyNode } from '../../charts/sankey'
 import { brandTooltip } from '../../charts/tooltip'
 import type { MoneyFlowCategoryTotal, MoneyFlowOut } from '../../types/api'
@@ -143,6 +151,22 @@ const SOURCES: {
       "such as other 1099 income, the employer's HSA contribution and capital gains on ESPP shares.",
   },
 ]
+
+// Whose share is of which whole (spec review C5), never across the two windows above: the income
+// column and the middle are the full year, each a share of Gross income; the fan and Saved are the
+// matched months, each a share of what funds the fan, as are the fan's sources beside take-home.
+// The estimate and the pay-without-spending terminal carry none.
+const SHARE_OF_GROSS: ReadonlySet<string> = new Set([
+  'salary_and_bonus',
+  'salary_person',
+  ...SOURCES.map((source) => source.key),
+  'taxes',
+  'pre_tax_savings',
+  'retained_equity',
+  'take_home_cash',
+])
+const FAN_KINDS: ReadonlySet<string> = new Set(['category', 'other_spend', 'saved'])
+const SHARE_OF_FAN: ReadonlySet<string> = new Set([...FAN_KINDS, 'refunds', 'drawdown'])
 
 // The claim seed: every structural node this builder can emit, seeded UNCONDITIONALLY
 // (a zero-omitted source or a surplus year's absent Drawdown must not change how a
@@ -606,6 +630,36 @@ export function moneyFlowOption(
       description: WORDS.unmatched,
     })
     links.push({ source: TAKE_HOME, target: unmatchedName, value: cents(unmatched) })
+  }
+
+  // Each node's share (spec review C5; SHARE_OF_GROSS / SHARE_OF_FAN say whose whole is which).
+  for (const node of nodes) {
+    if (!SHARE_OF_GROSS.has(node.kind ?? '')) continue
+    const share = shareOf(node.value, gross, GROSS)
+    if (share !== undefined) node.share = share
+  }
+  // The fan's whole is the sum of the links into it, named by the nodes those links come from, in
+  // drawn order. Take-home cash funds the fan whole unless it also feeds the terminal; then only its
+  // matched months' part does, named as the card's lede names those months.
+  const fan = new Set(nodes.filter((node) => FAN_KINDS.has(node.kind ?? '')).map((node) => node.name))
+  const centsIntoFan = (from?: string) =>
+    links
+      .filter((link) => fan.has(link.target) && (from === undefined || link.source === from))
+      .reduce((acc, link) => acc + Math.round(link.value * 100), 0)
+  const matchedWords = monthWords(flow.matched_months ?? [])
+  const takeHomePart =
+    centsIntoFan(TAKE_HOME) === Math.round(takeHome * 100) ? TAKE_HOME : matchedWords === '' ? null : `${TAKE_HOME}, ${matchedWords}`
+  const funders = nodes
+    .filter((node) => centsIntoFan(node.name) > 0)
+    .map((node) => (node.name === TAKE_HOME ? takeHomePart : node.name))
+  if (funders.every((name): name is string => name !== null)) {
+    const fanOf = wholeName(funders)
+    const fanWhole = centsIntoFan() / 100
+    for (const node of nodes) {
+      if (!SHARE_OF_FAN.has(node.kind ?? '')) continue
+      const share = shareOf(node.value, fanWhole, fanOf)
+      if (share !== undefined) node.share = share
+    }
   }
 
   // Every link says whose money it is and where it goes: the lead, then its target's words.
