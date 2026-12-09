@@ -1813,6 +1813,98 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(profileDialog()).toBeNull()
   })
 
+  // Whether the Profiles tab was showing each time the date took the caret. The tab's panel is looked up
+  // then, not before: a tab never visited renders no panel at all. `restore` runs in the test, before
+  // afterEach restores the realistic focus this wraps.
+  function watchProfilesTabAsTheDateFocuses() {
+    const panelId = screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-controls')!
+    const realFocus = HTMLElement.prototype.focus
+    const showing: (boolean | 'no panel')[] = []
+    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (this.id === 'paycheck-effective-date') {
+        const panel = document.getElementById(panelId)
+        showing.push(panel === null ? 'no panel' : !panel.hidden)
+      }
+      realFocus.call(this, options)
+    })
+    return { showing, restore: () => spy.mockRestore() }
+  }
+
+  // Spec D24: the Summary's "Add a profile" is an explicit request to add one, so D10's "nothing opens
+  // by itself" is not about it. It ends as it did inline — the form in front of the reader — the way an
+  // Apply does: the Profiles tab, the New profile dialog open over it, with the plain new-profile form.
+  it('opens "New profile" over Profiles from the Summary’s "Add a profile", the caret in its first box (D24)', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue([])
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
+    renderPage('/paycheck')
+    const add = await screen.findByRole('button', { name: 'Add a profile' })
+    expect(add.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(profileDialog()).toBeNull()
+    const watch = watchProfilesTabAsTheDateFocuses()
+    let dialog: HTMLElement
+    try {
+      fireEvent.click(add)
+      dialog = await screen.findByRole('dialog', { name: 'New profile' })
+    } finally {
+      watch.restore()
+    }
+    expect(watch.showing).toEqual([true])
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    expect(screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-selected')).toBe('true')
+    expect(dialog.contains(profileForm())).toBe(true)
+    expect(profileForm().hidden).toBe(false)
+    // The plain new-profile form: nothing to copy and nothing applied, so no source is named.
+    expect(subtitleOf(dialog)).toBeNull()
+    expect(field('Annual salary').value).toBe('')
+    expect(field('Pay periods per year').value).toBe('24')
+    // The caret where "+ New profile" puts it: the date, the form's first box.
+    expect(profileForm().querySelector('input, select, textarea')).toBe(field('Effective date'))
+    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
+    // The Summary's button is off screen behind the dialog now: Escape (as Close and × do) hands the
+    // caret to the slot under the empty history, D10's landing.
+    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+  })
+
+  it('opens it over a Profiles tab visited before, the tab showing as the date takes the caret (D24)', async () => {
+    // A look at the empty Profiles tab first, so its panel is mounted, hidden, when the Summary's button
+    // asks for the dialog. The request joins the tab switch's transition, as an Apply's seed does: set
+    // at once, the remount opened the dialog over the Summary a beat before the tab behind it switched.
+    vi.mocked(fetchProfiles).mockResolvedValue([])
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
+    renderPage('/paycheck')
+    await screen.findByRole('button', { name: 'Add a profile' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+    await screen.findByRole('button', { name: '+ New profile' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const add = await screen.findByRole('button', { name: 'Add a profile' })
+    const watch = watchProfilesTabAsTheDateFocuses()
+    try {
+      fireEvent.click(add)
+      await screen.findByRole('dialog', { name: 'New profile' })
+    } finally {
+      watch.restore()
+    }
+    expect(watch.showing).toEqual([true])
+    expect(document.activeElement).toBe(field('Effective date'))
+  })
+
+  it('keeps "Choose a profile" a plain tab switch, with no dialog behind it (D24)', async () => {
+    // The other 404: the pinned row has gone, rows remain, and the answer is the table.
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('paycheck profile not found', 404))
+    renderPage('/paycheck')
+    const choose = await screen.findByRole('button', { name: 'Choose a profile' })
+    expect(choose.hasAttribute('aria-haspopup')).toBe(false)
+    fireEvent.click(choose)
+    expect(screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-selected')).toBe('true')
+    await act(async () => {})
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })).toBeTruthy()
+  })
+
   it('opens the dialog on an Apply from Try changes, over the Profiles tab, the date focused and Close offered', async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')

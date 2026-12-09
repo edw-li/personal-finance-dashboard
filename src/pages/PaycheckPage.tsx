@@ -517,6 +517,7 @@ function ProfilesPanel({
   onShowCurrent,
   onChanged,
   initialForm,
+  openOnMount = false,
 }: {
   profiles: PaycheckProfileOut[]
   /** The person the CHIPS picked, or null for "the default" (the primary, or a household
@@ -535,8 +536,11 @@ function ProfilesPanel({
   onShowCurrent: () => void
   /** `deletedId` is set only by a delete, so the page can drop a selection that just died. */
   onChanged: (deletedId?: number) => void | Promise<void>
-  /** Apply from the Try it card: the New profile dialog opens on these values (a keyed remount, see the page). */
+  /** Apply from the Try it card: the values the New profile dialog opens on (a keyed remount, see the page). */
   initialForm?: ApplySeed
+  /** The New profile dialog opens as the panel mounts (a keyed remount, see the page): an Apply's, which
+   *  brings `initialForm`, or the Summary's "Add a profile" (spec D24), which brings none. */
+  openOnMount?: boolean
 }) {
   const latest = latestOf(profiles)
   // Seeded from the FIRST payload and never re-seeded: the panel is not remounted on a
@@ -617,12 +621,13 @@ function ProfilesPanel({
   // profile" under the history opens it for adding, and an Edit opens it for as long as the edit lasts.
   // The panel mounts only once the list has loaded (the page's Feed), so an empty `profiles` is a person
   // with no profile yet: the slot under the empty history is their way in, nothing opens by itself
-  // (spec D10). An Apply mount (a keyed remount carrying `initialForm`) opens it, the caret on the date.
+  // (spec D10). A mount the page asks to open it (a keyed remount: an Apply, carrying `initialForm`, or
+  // the Summary's "Add a profile", carrying none — spec D24) opens it, the caret on the date.
   const dialog = useFormDialog({
     id: 'paycheck:profile-form',
     formRef: editorRef,
     editing: editingId !== null,
-    initiallyOpen: initialForm !== undefined,
+    initiallyOpen: openOnMount,
     // The form's OWN save, never the panel's single-flight `busy` (which a delete also sets): an add's
     // saving → saved closes the dialog (spec D15) — the save reseeds the form and its clean baseline
     // together (feedback.saved), so the prefilled next profile reads clean and the status reaches
@@ -1030,7 +1035,8 @@ function ProfilesPanel({
       )}
       {/* "+ New profile" (2026-12-08 manage tabs redesign spec §1.1, §3.1): the slot under the
           history. It opens the form in a dialog and always stays, behind the scrim while the dialog
-          is open: Close, Escape and × hand the caret back to it, an Apply mount's dialog included.
+          is open: Close, Escape and × hand the caret back to it, from a dialog a remount opened too
+          (an Apply's, the Summary's "Add a profile").
           While the form holds an unsaved add draft it reads "+ New profile · draft kept". The
           dialog's opening focus puts the caret on the date — the box an Edit focuses too (spec §1.2). */}
       <FormAddSlot inset={dialog} label="+ New profile" draftKept={feedback.dirty && editingId === null} />
@@ -1297,7 +1303,8 @@ export default function PaycheckPage() {
   const [breakdownError, setBreakdownError] = useState<string | null>(null)
   // The 404 branch is not a failure to recover from — it is "there is nothing to model
   // yet", so it gets its own flag rather than the error banner: an empty seed has no
-  // profile to break down, and the answer is the Profiles tab's "+ New profile", not a Retry.
+  // profile to break down, and the answer is "Add a profile" — the New profile dialog, over the
+  // Profiles tab (2026-12-09 dialog surfaces spec D24) — not a Retry.
   const [breakdownMissing, setBreakdownMissing] = useState(false)
   const [breakdownBusy, setBreakdownBusy] = useState(true)
   // An OBJECT, not a bare id: a fresh identity re-runs the load effect, so a write can
@@ -1332,15 +1339,19 @@ export default function PaycheckPage() {
   // Apply from the Try it card (2026-09-03 planning-sandboxes spec §9): the seed pre-fills the
   // profile form by REMOUNTING the panel with it (the nonce rides its key) — an explicit user
   // action, so replacing a half-typed row is the asked-for outcome, and no effect ever
-  // setStates to do it. The form's own Add profile stays the only write.
+  // setStates to do it. The form's own Add profile stays the only write. The Summary's "Add a
+  // profile" makes the same request with no seed (2026-12-09 dialog surfaces spec D24): the
+  // remount opens the New profile dialog on the plain new-profile form, which a draft kept from
+  // an earlier add gives way to, as it does to an Apply.
   //
   // `forKey` is the profile panel's key AT THE MOMENT OF THE CLICK. The panel remounts for
   // reasons of its own — a person chip, the household landing and flipping `switchable` —
   // and a seed with no owner attached would be handed to whichever form mounted next: one
   // person's scenario pre-filling another person's new-profile row, scrolled and focused as
   // if they had asked for it (review I1).
-  const [applySeed, setApplySeed] = useState<{
-    seed: ApplySeed
+  const [formRequest, setFormRequest] = useState<{
+    /** Apply's scenario; none for "Add a profile". */
+    seed?: ApplySeed
     nonce: number
     forKey: string
   } | null>(null)
@@ -1555,9 +1566,10 @@ export default function PaycheckPage() {
       setBreakdown(peeked)
     }
     // An applied scenario belongs to the person it was modelled for; leaving them drops it
-    // (the same reason the pinned profile is dropped just above). The key check at the mount
-    // below is the fence — this only keeps a parked seed from coming back on a switch home.
-    setApplySeed(null)
+    // (the same reason the pinned profile is dropped just above), and an "Add a profile" with it.
+    // The key check at the mount below is the fence — this only keeps a parked request from
+    // coming back on a switch home.
+    setFormRequest(null)
     setSelection({ profileId: null, personId })
   }
 
@@ -1633,9 +1645,10 @@ export default function PaycheckPage() {
   useArrivalValue('profile', arriveOnProfile)
 
   // The profile panel's identity: the chip's pick, and whether the list is scoped yet (see
-  // the mount below). An Apply seed is only ever handed to the panel it was applied FROM.
+  // the mount below). A request to open the form — an Apply's seed, an "Add a profile" — is only
+  // ever handed to the panel it was made FROM.
   const profilesKey = `${selection.personId ?? 'primary'}:${switchable ? 'scoped' : 'unscoped'}`
-  const seedForPanel = applySeed?.forKey === profilesKey ? applySeed : null
+  const requestForPanel = formRequest?.forKey === profilesKey ? formRequest : null
 
   // The check the Summary shows — the Feed's data and busy, read once for the tile row as well.
   const summaryCheck = breakdownMissing || profileArrival !== null ? null : breakdown
@@ -1727,7 +1740,26 @@ export default function PaycheckPage() {
                     ? `${breakdownError} — choose an available row in Profiles.`
                     : `${breakdownError} — add a profile to see the breakdown.`}
                 </p>
-                <button type="button" className="button" onClick={() => views.setSection('profiles')}>{shownProfiles.length ? 'Choose a profile' : 'Add a profile'}</button>
+                <button
+                  type="button"
+                  className="button"
+                  // "Add a profile" opens the New profile dialog over Profiles (2026-12-09 dialog
+                  // surfaces spec D24); "Choose a profile" is the tab alone, the table its answer.
+                  aria-haspopup={shownProfiles.length ? undefined : 'dialog'}
+                  onClick={() => {
+                    views.setSection('profiles')
+                    // An explicit add, so it ends with the form in front of the reader, as it did
+                    // inline: the same request as an Apply's, with no seed, joining the tab switch's
+                    // transition for the same reason (see onApply below).
+                    if (shownProfiles.length === 0) {
+                      startTransition(() => {
+                        setFormRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, forKey: profilesKey }))
+                      })
+                    }
+                  }}
+                >
+                  {shownProfiles.length ? 'Choose a profile' : 'Add a profile'}
+                </button>
               </section>
             ) : undefined
           }
@@ -1759,7 +1791,7 @@ export default function PaycheckPage() {
                     // committed first, and the dialog opened over Try changes a beat before the tab
                     // behind it switched.
                     startTransition(() => {
-                      setApplySeed((current) => ({
+                      setFormRequest((current) => ({
                         seed,
                         nonce: (current?.nonce ?? 0) + 1,
                         forKey: profilesKey,
@@ -1794,7 +1826,7 @@ export default function PaycheckPage() {
                  household resolves re-seeds from the primary's own latest row; the only
                  typing that can be lost is whatever landed in that first instant. */
               <ProfilesPanel
-                key={`${profilesKey}:${seedForPanel?.nonce ?? 0}`}
+                key={`${profilesKey}:${requestForPanel?.nonce ?? 0}`}
                 profiles={shownProfiles}
                 personId={selection.personId}
                 shownId={breakdown?.profile.id ?? null}
@@ -1802,7 +1834,8 @@ export default function PaycheckPage() {
                 onSelect={selectProfile}
                 onShowCurrent={showCurrent}
                 onChanged={onProfilesChanged}
-                initialForm={seedForPanel?.seed}
+                initialForm={requestForPanel?.seed}
+                openOnMount={requestForPanel !== null}
               />
             )}
           </Feed>
