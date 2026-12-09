@@ -1525,6 +1525,38 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
       within(foot).getByText('Unsaved changes'),
     )
   })
+
+  it('hands the caret to the slot when a delete’s last fallback is the closed form', async () => {
+    // The neighbour the delete aimed for is gone after the reload too (another tab's work), so the
+    // record feedback falls back to the form's submit — hidden while the inset is closed.
+    vi.mocked(fetchVestingSchedule)
+      .mockResolvedValueOnce(SCHEDULE)
+      .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_SPECIAL] })
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    const remove = await screen.findByRole('button', { name: 'Delete the FY31 Focal grant' })
+    remove.focus()
+    fireEvent.click(remove)
+
+    await screen.findByText('Deleted the FY31 Focal grant')
+    expect(grantForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(grantSlot())
+    expect(document.activeElement?.closest('[hidden]')).toBeNull()
+  })
+
+  it('lands a delete that empties the list on Add grant, the form open as the empty state', async () => {
+    vi.mocked(fetchVestingSchedule)
+      .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_FOCAL] })
+      .mockResolvedValueOnce(EMPTY_SCHEDULE)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    const remove = await screen.findByRole('button', { name: 'Delete the FY31 Focal grant' })
+    expect(grantForm().hidden).toBe(true)
+    remove.focus()
+    fireEvent.click(remove)
+
+    await screen.findByText('Deleted the FY31 Focal grant')
+    expect(grantForm().hidden).toBe(false)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add grant' }))
+  })
 })
 
 // The page's one banner after a schedule RELOAD failed with the tiles still up

@@ -19,6 +19,7 @@ import { isPercentBox, money, vestingDraftOf, vestingOf, withPreset } from './re
 import type { VestingDraft } from './reviewDraft'
 import { KIND_LABELS, KINDS, PRESET_OPTIONS, grantName, sortReviews } from './reviewFormat'
 import type { PresetId } from './reviewFormat'
+import { insetFocusAfter } from './insetFocus'
 
 // The router's own fences (app/api/comp.py), quoted so a typo is refused here rather than
 // spending a request on a 422 that says the same thing.
@@ -116,7 +117,7 @@ export default function RsuGrantsPanel({
   // hands it to the slot as the form hides: the hook's guard, not code here.
   const inset = useFormInset({ formRef: editorRef, editing: editingId !== null, empty: grants.length === 0 })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown, open: openInset } = inset
+  const { shown, open: openInset, slotRef } = inset
 
   const set = (field: Exclude<keyof GrantFormState, 'kind' | 'preset'>) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
@@ -346,7 +347,7 @@ export default function RsuGrantsPanel({
       },
       onRestored: () => current.current.onChanged(),
       restoredRow: () => feedback.row(grant.id),
-      focusAfter: feedback.focusAfterDelete(grant.id),
+      focusAfter: insetFocusAfter(feedback.focusAfterDelete(grant.id), editorRef, slotRef),
     }).finally(() => setBusy(false))
   }
 
