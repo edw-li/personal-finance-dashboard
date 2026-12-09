@@ -4,7 +4,7 @@ import { ENTITY } from '../../charts/entities'
 import { SANKEY_MARKS } from '../../charts/sankey'
 import { MUTED, POSITIVE } from '../../charts/theme'
 import { NORMAL_VISION_FLOOR, separation } from '../../testing/perceptual'
-import { geometry } from '../../testing/sankeyCopy'
+import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
 import type { PaycheckBreakdownOut, PaycheckProfileOut } from '../../types/api'
 import { paycheckSankeyCsv, paycheckSankeyOption } from './paycheckSankeyOptions'
 
@@ -253,6 +253,156 @@ describe('paycheckSankeyOption', () => {
       net_pay: '0.00',
     }
     expect(paycheckSankeyOption(breakdown(zeros))).toBeNull()
+  })
+})
+
+// --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
+interface CopyNode {
+  name: string
+  kind?: string
+  description?: string
+  notes?: string[]
+}
+interface CopyLink {
+  source: string
+  target: string
+  description?: string
+}
+/** The raw series — the copy included — as the explain dialog's adapter reads it. */
+function rawOf(option: EChartsOption): { data: CopyNode[]; links: CopyLink[] } {
+  return (option as unknown as { series: { data: CopyNode[]; links: CopyLink[] }[] }).series[0]
+}
+
+// The breakdown card's own sentence (PaycheckPage), on the three stages whose flows out are other
+// display-rounded lines — the dialog's flow table can sum a cent off them.
+const ROUNDING =
+  'Each line is rounded for display out of a full-precision chain, so they can disagree with the net by a cent — the net is the authoritative figure.'
+
+describe('paycheckSankeyOption — the explain copy', () => {
+  const withRoth = () => paycheckSankeyOption(breakdown({ roth_401k: '150.00' }))!
+
+  it('says what each line is and where it is entered (paycheck_calc.breakdown’s own chain)', () => {
+    expect(rawOf(withRoth()).data.map(({ name, kind, description, notes }) => ({ name, kind, description, notes }))).toEqual([
+      {
+        name: 'Gross',
+        kind: 'gross',
+        description:
+          "The check itself before anything comes out: the profile's annual salary divided by its pay periods per year, both entered on Paycheck → Profiles.",
+        notes: [ROUNDING],
+      },
+      {
+        name: 'Taxable',
+        kind: 'taxable',
+        description:
+          'Gross less the pre-tax deductions — Traditional 401(k), dental & vision and HSA. Withholding is figured on it, and the rest is post-tax pay.',
+        notes: [ROUNDING],
+      },
+      {
+        name: 'Post-tax',
+        kind: 'post_tax',
+        description:
+          'Taxable pay less withholding. The post-tax contributions — Roth 401(k), after-tax 401(k) and ESPP — come out of it, and the rest is net pay.',
+        notes: [ROUNDING],
+      },
+      {
+        name: 'Traditional 401(k)',
+        kind: 'trad_401k',
+        description:
+          "Pre-tax retirement savings: the profile's Traditional 401(k) % of gross, entered on Paycheck → Profiles. It comes out before withholding, so it lowers taxable pay.",
+      },
+      {
+        name: 'Dental & vision',
+        kind: 'dental_vision',
+        description:
+          "The profile's dental & vision deduction per check, entered on Paycheck → Profiles. It comes out before withholding, so it lowers taxable pay.",
+      },
+      {
+        name: 'HSA',
+        kind: 'hsa',
+        description:
+          "The profile's HSA contribution per check, entered on Paycheck → Profiles. It comes out before withholding, so it lowers taxable pay.",
+      },
+      {
+        name: 'Withholding',
+        kind: 'withholding',
+        description: "Tax withheld from the check: the profile's Withholding % of taxable pay, entered on Paycheck → Profiles.",
+      },
+      {
+        name: 'Roth 401(k)',
+        kind: 'roth_401k',
+        description:
+          "Roth retirement savings: the profile's Roth 401(k) % of gross, entered on Paycheck → Profiles. It comes out of post-tax pay.",
+      },
+      {
+        name: 'After-tax 401(k)',
+        kind: 'after_tax_401k',
+        description:
+          "After-tax retirement savings: the profile's After-tax 401(k) % of gross, entered on Paycheck → Profiles. It comes out of post-tax pay.",
+      },
+      {
+        name: 'ESPP',
+        kind: 'espp',
+        description:
+          "Savings toward ESPP share purchases: the profile's ESPP % of gross, entered on Paycheck → Profiles. It comes out of post-tax pay.",
+      },
+      {
+        name: 'Net pay',
+        kind: 'net_pay',
+        description:
+          "What lands in the account from one check — the breakdown's authoritative last line. It is post-tax pay less the post-tax contributions.",
+      },
+    ])
+  })
+
+  // The sentences' claims, held against the builder's own links: what Gross sends beside Taxable
+  // comes out before withholding; what Post-tax sends beside Net pay comes out of post-tax pay; the
+  // rounding note rides exactly the nodes that send flows on; and only an input names its page.
+  it('says each claim of exactly the lines the flow makes it true of', () => {
+    const { data, links } = rawOf(withRoth())
+    const said = (phrase: string) => data.filter((node) => node.description?.includes(phrase)).map((node) => node.name)
+    const fed = (source: string, besides: string) =>
+      links.filter((link) => link.source === source && link.target !== besides).map((link) => link.target)
+    expect(said('It comes out before withholding')).toEqual(fed('Gross', 'Taxable'))
+    expect(said('It comes out of post-tax pay')).toEqual(fed('Post-tax', 'Net pay'))
+    expect(data.filter((node) => node.notes !== undefined).map((node) => node.name)).toEqual([...new Set(links.map((link) => link.source))])
+    expect(data.filter((node) => !node.description?.includes('entered on Paycheck → Profiles')).map((node) => node.name)).toEqual([
+      'Taxable',
+      'Post-tax',
+      'Net pay',
+    ])
+  })
+
+  it('gives every node a kind and words, and every link its lead and then its target’s words', () => {
+    for (const option of [paycheckSankeyOption(breakdown())!, withRoth()]) {
+      const { data, links } = rawOf(option)
+      const words = new Map(data.map((node) => [node.name, node.description]))
+      for (const node of data) {
+        expect(node.kind, node.name).toMatch(/^[a-z0-9_]+$/)
+        expect(node.description, node.name).toMatch(/\S/)
+      }
+      expect(links.length).toBeGreaterThan(0)
+      for (const link of links) {
+        expect(link.description).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
+      }
+    }
+  })
+
+  it('puts no figure in a sentence — the dialog shows the figures', () => {
+    const { data, links } = rawOf(withRoth())
+    for (const node of data) expect(figuresIn(node.description ?? '', [node.name]), node.name).toEqual([])
+    for (const link of links) expect(figuresIn(link.description ?? '', [link.source, link.target]), link.target).toEqual([])
+  })
+
+  it('adds the copy beside the drawing and nothing else, and leaves the tooltip as it was', () => {
+    const option = withRoth()
+    const series = (option as unknown as { series: { data: object[]; links: object[] }[] }).series[0]
+    const drawn = ['name', 'value', 'depth', 'itemStyle']
+    for (const node of series.data) expect(Object.keys(node).filter((key) => !drawn.includes(key) && !NODE_COPY_KEYS.includes(key))).toEqual([])
+    for (const link of series.links) expect(Object.keys(link).sort()).toEqual(['description', 'source', 'target', 'value'])
+    // The tooltip never explained a node here: still the figure and the name, nothing more.
+    const format = tooltipOf(option)
+    expect(format({ dataType: 'node', name: 'Withholding' })).toBe('<strong>$2,249.96</strong><br/>Withholding')
+    expect(format({ dataType: 'edge', data: { source: 'Gross', target: 'Taxable' } })).toBe('<strong>$6,736.21</strong><br/>Gross → Taxable')
   })
 })
 

@@ -6,7 +6,7 @@
 // link-width scale; the tooltip reads the table figure (charts/sankey.ts factory).
 import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY } from '../../charts/entities'
-import { SANKEY_MARKS, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
+import { SANKEY_MARKS, describeLinks, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
 import type { SankeyLink, SankeyNode } from '../../charts/sankey'
 import { MUTED } from '../../charts/theme'
 import type { PaycheckBreakdownOut } from '../../types/api'
@@ -31,18 +31,115 @@ type FlowKey = Exclude<keyof PaycheckBreakdownOut, 'profile' | 'warnings' | 'mon
 // PAYCHECK LINES: reused slots, picked so no two touching lines collapse for a colour-blind
 // reader), fixed per LINE so an omitted zero branch never reshuffles its neighbours' hues, and
 // no two lines share one.
-const FLOW_NODES: { key: FlowKey; label: string; depth: 0 | 1 | 2 | 3; color: string }[] = [
-  { key: 'gross', label: 'Gross', depth: 0, color: MUTED },
-  { key: 'taxable', label: 'Taxable', depth: 1, color: MUTED },
-  { key: 'post_tax', label: 'Post-tax', depth: 2, color: MUTED },
-  { key: 'trad_401k', label: 'Traditional 401(k)', depth: 1, color: ENTITY.preTaxSavings },
-  { key: 'dental_vision', label: 'Dental & vision', depth: 1, color: ENTITY.dentalVision },
-  { key: 'hsa', label: 'HSA', depth: 1, color: ENTITY.hsa },
-  { key: 'withholding', label: 'Withholding', depth: 2, color: ENTITY.tax },
-  { key: 'roth_401k', label: 'Roth 401(k)', depth: 3, color: ENTITY.roth401k },
-  { key: 'after_tax_401k', label: 'After-tax 401(k)', depth: 3, color: ENTITY.afterTax401k },
-  { key: 'espp', label: 'ESPP', depth: 3, color: ENTITY.espp },
-  { key: 'net_pay', label: 'Net pay', depth: 3, color: ENTITY.structural },
+//
+// THE EXPLAIN COPY (2026-12-09 dialog surfaces spec §5.1): each line's `description` says what the
+// server's chain (paycheck_calc.breakdown) does to make it — gross = annual salary ÷ pay periods;
+// Traditional 401(k), dental & vision and HSA come off gross before tax (taxable); withholding is its
+// percent of taxable; Roth, after-tax 401(k) and ESPP are percents OF GROSS taken out of post-tax pay;
+// net pay is what is left — and names Paycheck → Profiles wherever the line is an input. The kind is
+// the line's payload key. The three stages whose flows out are other display-rounded lines carry the
+// breakdown card's own rounding sentence as a note.
+const ROUNDING_NOTE =
+  'Each line is rounded for display out of a full-precision chain, so they can disagree with the net by a cent — the net is the authoritative figure.'
+const FLOW_NODES: {
+  key: FlowKey
+  label: string
+  depth: 0 | 1 | 2 | 3
+  color: string
+  description: string
+  notes?: string[]
+}[] = [
+  {
+    key: 'gross',
+    label: 'Gross',
+    depth: 0,
+    color: MUTED,
+    description:
+      "The check itself before anything comes out: the profile's annual salary divided by its pay periods per year, both entered on Paycheck → Profiles.",
+    notes: [ROUNDING_NOTE],
+  },
+  {
+    key: 'taxable',
+    label: 'Taxable',
+    depth: 1,
+    color: MUTED,
+    description:
+      'Gross less the pre-tax deductions — Traditional 401(k), dental & vision and HSA. Withholding is figured on it, and the rest is post-tax pay.',
+    notes: [ROUNDING_NOTE],
+  },
+  {
+    key: 'post_tax',
+    label: 'Post-tax',
+    depth: 2,
+    color: MUTED,
+    description:
+      'Taxable pay less withholding. The post-tax contributions — Roth 401(k), after-tax 401(k) and ESPP — come out of it, and the rest is net pay.',
+    notes: [ROUNDING_NOTE],
+  },
+  {
+    key: 'trad_401k',
+    label: 'Traditional 401(k)',
+    depth: 1,
+    color: ENTITY.preTaxSavings,
+    description:
+      "Pre-tax retirement savings: the profile's Traditional 401(k) % of gross, entered on Paycheck → Profiles. It comes out before withholding, so it lowers taxable pay.",
+  },
+  {
+    key: 'dental_vision',
+    label: 'Dental & vision',
+    depth: 1,
+    color: ENTITY.dentalVision,
+    description:
+      "The profile's dental & vision deduction per check, entered on Paycheck → Profiles. It comes out before withholding, so it lowers taxable pay.",
+  },
+  {
+    key: 'hsa',
+    label: 'HSA',
+    depth: 1,
+    color: ENTITY.hsa,
+    description:
+      "The profile's HSA contribution per check, entered on Paycheck → Profiles. It comes out before withholding, so it lowers taxable pay.",
+  },
+  {
+    key: 'withholding',
+    label: 'Withholding',
+    depth: 2,
+    color: ENTITY.tax,
+    description: "Tax withheld from the check: the profile's Withholding % of taxable pay, entered on Paycheck → Profiles.",
+  },
+  {
+    key: 'roth_401k',
+    label: 'Roth 401(k)',
+    depth: 3,
+    color: ENTITY.roth401k,
+    description:
+      "Roth retirement savings: the profile's Roth 401(k) % of gross, entered on Paycheck → Profiles. It comes out of post-tax pay.",
+  },
+  {
+    key: 'after_tax_401k',
+    label: 'After-tax 401(k)',
+    depth: 3,
+    color: ENTITY.afterTax401k,
+    description:
+      "After-tax retirement savings: the profile's After-tax 401(k) % of gross, entered on Paycheck → Profiles. It comes out of post-tax pay.",
+  },
+  {
+    key: 'espp',
+    label: 'ESPP',
+    depth: 3,
+    color: ENTITY.espp,
+    description:
+      "Savings toward ESPP share purchases: the profile's ESPP % of gross, entered on Paycheck → Profiles. It comes out of post-tax pay.",
+  },
+  {
+    key: 'net_pay',
+    label: 'Net pay',
+    depth: 3,
+    color: ENTITY.structural,
+    // The Summary's "Net pay per check" tile hint, verbatim, then the chain's last step.
+    description:
+      "What lands in the account from one check — the breakdown's authoritative last line. It is post-tax pay less the post-tax contributions.",
+  },
 ]
 
 const LABELS = new Map<FlowKey, string>(FLOW_NODES.map((node) => [node.key, node.label]))
@@ -100,10 +197,15 @@ export function paycheckSankeyOption(data: PaycheckBreakdownOut): EChartsOption 
     value: values.get(node.key) ?? 0,
     depth: node.depth,
     itemStyle: { color: node.color },
+    kind: node.key,
+    description: node.description,
+    ...(node.notes === undefined ? {} : { notes: [...node.notes] }),
   }))
+  // Every link's sentence, read off the line it reaches (charts/sankey.ts describeLinks).
+  const described = describeLinks(nodes, links)
   return {
-    tooltip: { trigger: 'item', formatter: makeSankeyTooltipFormatter(nodes, links) },
-    series: [{ ...SANKEY_MARKS, data: nodes, links }],
+    tooltip: { trigger: 'item', formatter: makeSankeyTooltipFormatter(nodes, described) },
+    series: [{ ...SANKEY_MARKS, data: nodes, links: described }],
   }
 }
 
