@@ -105,9 +105,11 @@
   color: var(--muted);
 }
 
-/* --- household / accounts / categories cards (2026-08-26 spec §6) --- */
+/* --- the shared card form; the household / accounts / categories lists (2026-08-26 spec §6) --- */
 
-/* The field stack the management cards share. A deliberate near-twin of SettingsPage.css's
+/* The field stack of the settings cards that keep a plain form: Assistant, Calendar feed, Limits,
+   Plan assumptions and Price refresh. Household, Accounts and Categories left it for the grammar's
+   .form-inset (2026-12-08 manage tabs spec §3.4). A deliberate near-twin of SettingsPage.css's
    .settings-form: that sheet is page-only and no component imports it, so a card leaning on
    it would depend on the page happening to be in the bundle — the same reasoning that keeps
    .settings-note here rather than there. */
@@ -124,9 +126,6 @@
 
 .settings-card-form label {
   max-width: 320px;
-}
-
-.settings-card-form label {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -651,8 +650,9 @@
   margin-top: 0.6rem;
 }
 
-/* The member inset's one field, in a span-4 card that can be ~190px wide inside: one column that
-   fits it, where the grammar's 11rem track would overflow the card. */
+/* The member inset's one field: the grammar's 11rem column wherever the inset has room for it — so a
+   card spanning the row (≤1000px) never stretches the box across it — and the inset's own width where
+   it has not (a narrow span-4 card), where a bare 11rem track would overflow. */
 .household-add .form-fields {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
 }

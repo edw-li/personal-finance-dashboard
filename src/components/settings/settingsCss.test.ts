@@ -11,8 +11,8 @@ function stripComments(css: string): string {
 /** Every declaration of `selector`, concatenated — a rule split across two blocks (or
  *  repeated under a media query) still answers as one. The `}`, `{` or `,` before a selector is
  *  looked behind at, not consumed: consumed, the `}` closing one block could not also open the
- *  next, so a block straight after another of the same selector went unread (the shared card
- *  form's two label blocks, adjacent since the Accounts form left the stack — 2026-12-08). */
+ *  next, so a block straight after another of the same selector went unread (found 2026-12-08,
+ *  when the shared card form's label rule stood as two adjacent blocks). */
 function declarationsFor(css: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const blocks = [...stripComments(css).matchAll(new RegExp(`(?<=^|[,{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g'))]
@@ -128,11 +128,13 @@ describe('settings.css', () => {
     expect(declarationsFor(settings, '.household-date .field-input')).toContain('font-family: inherit;')
   })
 
-  it('lets the slot row and the inset bring their own space under the members, the member inset one column wide', () => {
+  // The member field keeps the grammar's 11rem column where the card has room for it — not stretched
+  // across a card that spans the row (≤1000px) — and shrinks to the card where it has not.
+  it('lets the slot row and the inset bring their own space under the members, the member field the grammar’s column, never wider than the card', () => {
     expect(declarationsFor(settings, '.household-people')).toContain('margin: 0;')
     expect(declarationsFor(settings, '.settings-page .form-inset')).toContain('margin-top: 0.6rem;')
     expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
-      'grid-template-columns: minmax(0, 1fr);',
+      'grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));',
     )
   })
 
