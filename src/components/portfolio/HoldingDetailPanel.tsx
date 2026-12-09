@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { fetchPriceHistory } from '../../api/prices'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import Segmented from '../shell/Segmented'
 import type { DividendOut, HoldingOut, PricePoint, TransactionOut } from '../../types/api'
 import {
@@ -259,6 +260,7 @@ export default function HoldingDetailPanel({
           holding.is_manual_priced ? ' — manual pricing adds one point per entry.' : '.'
         }`}
         exportName={`${ticker.toLowerCase()}-price-history`}
+        selectionUnit={SELECTION_UNITS.priceHistory}
         csv={points === null ? undefined : () => priceHistoryCsv(points)}
         height={260}
         zoomable

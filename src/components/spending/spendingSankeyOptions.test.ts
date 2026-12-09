@@ -3,7 +3,10 @@ import type { EChartsOption } from '../../charts/echarts'
 import { CATEGORY_HUES, ENTITY } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
+import { SANKEY_MARKS } from '../../charts/sankey'
+import type { SankeyNode } from '../../charts/sankey'
 import { distinguishable } from '../../testing/perceptual'
+import { NODE_COPY_KEYS, figuresIn, geometry, rawOf } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, POSITIVE } from '../../charts/theme'
 import type { SpendingMatrix, SpendingYearly } from '../../types/api'
 import {
@@ -11,6 +14,8 @@ import {
   spendingSankeyCsv,
   spendingSankeyOption,
 } from './spendingSankeyOptions'
+import type { SpendingFlowPeriod, SpendingSankeyKind } from './spendingSankeyOptions'
+import { spendingBarsOption } from './spendingChartOptions'
 
 // Wire shape of GET /spending/matrix — Decimal strings, parallel arrays. The category
 // name carries markup on purpose: user text must survive to the escapeHtml boundary.
@@ -134,7 +139,7 @@ describe('spendingFlowPeriod', () => {
       slices: [
         { name: 'Rent', value: 4000, color: CATEGORY_HUES[0] },
         { name: 'Groceries <b>& more</b>', value: 1180, color: CATEGORY_HUES[1] },
-        { name: 'Other', value: 150, color: OTHER_SERIES_COLOR },
+        { name: 'Other', value: 150, color: OTHER_SERIES_COLOR, remainder: true },
       ],
       window: {
         months: ['2026-01-01', '2026-02-01'],
@@ -188,8 +193,10 @@ interface SankeyLike {
   data?: NodeLike[]
   links?: LinkLike[]
 }
+/** The series as DRAWN: the explain copy on each node and link (testing/sankeyCopy) stripped, so
+ *  every geometry pin below is a deep-equal of what echarts renders. */
 function sankeyOf(option: EChartsOption): SankeyLike {
-  return (option as unknown as { series: SankeyLike[] }).series[0]
+  return geometry((option as unknown as { series: SankeyLike[] }).series[0])
 }
 function tooltipOf(option: EChartsOption): (params: unknown) => string {
   return (option as unknown as { tooltip: { formatter: (params: unknown) => string } })
@@ -439,6 +446,358 @@ describe('spendingSankeyOption — deficit and degenerate periods', () => {
       target: 'Net pay (spending)',
       value: 2000,
     })
+  })
+})
+
+// Pinned BEFORE the explain copy landed (2026-12-09 dialog surfaces spec §5.1, §7): the whole
+// drawing of a month, a year window and a deficit year — the marks, every node's figure and colour,
+// every link — so the copy fields that ride beside them can never move a pixel.
+describe('spendingSankeyOption — the whole drawing', () => {
+  it('a month', () => {
+    expect(sankeyOf(spendingSankeyOption(july())!)).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Net pay', value: 6000, itemStyle: { color: MUTED } },
+        { name: 'Rent', value: 2000, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Groceries <b>& more</b>', value: 580, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Saved', value: 3420, itemStyle: { color: POSITIVE } },
+      ],
+      links: [
+        { source: 'Net pay', target: 'Rent', value: 2000 },
+        { source: 'Net pay', target: 'Groceries <b>& more</b>', value: 580 },
+        { source: 'Net pay', target: 'Saved', value: 3420 },
+      ],
+    })
+  })
+
+  it('a year window with refunds', () => {
+    expect(sankeyOf(spendingSankeyOption(spendingFlowPeriod(windowMatrix(), windowYearly(), TOP, 0, 'year')!)!)).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Net pay', value: 12000, itemStyle: { color: MUTED } },
+        { name: 'Refunds & credits', value: 25, itemStyle: { color: MUTED } },
+        { name: 'Rent', value: 4000, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Groceries <b>& more</b>', value: 1180, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Other', value: 150, itemStyle: { color: OTHER_SERIES_COLOR } },
+        { name: 'Saved', value: 6695, itemStyle: { color: POSITIVE } },
+      ],
+      links: [
+        { source: 'Net pay', target: 'Rent', value: 3981.24 },
+        { source: 'Refunds & credits', target: 'Rent', value: 18.76 },
+        { source: 'Net pay', target: 'Groceries <b>& more</b>', value: 1174.46 },
+        { source: 'Refunds & credits', target: 'Groceries <b>& more</b>', value: 5.54 },
+        { source: 'Net pay', target: 'Other', value: 149.3 },
+        { source: 'Refunds & credits', target: 'Other', value: 0.7 },
+        { source: 'Net pay', target: 'Saved', value: 6695 },
+      ],
+    })
+  })
+
+  it('a deficit year', () => {
+    const period = spendingFlowPeriod(windowMatrix(['2000.00', '2000.00', null, '6100.00']), windowYearly('-1305.00'), TOP, 0, 'year')!
+    expect(sankeyOf(spendingSankeyOption(period)!)).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Net pay', value: 4000, itemStyle: { color: MUTED } },
+        { name: 'Refunds & credits', value: 25, itemStyle: { color: MUTED } },
+        { name: 'Drawdown', value: 1305, itemStyle: { color: NEGATIVE, decal: DEFICIT_DECAL } },
+        { name: 'Rent', value: 4000, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Groceries <b>& more</b>', value: 1180, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Other', value: 150, itemStyle: { color: OTHER_SERIES_COLOR } },
+      ],
+      links: [
+        { source: 'Net pay', target: 'Rent', value: 3001.88 },
+        { source: 'Refunds & credits', target: 'Rent', value: 18.76 },
+        { source: 'Drawdown', target: 'Rent', value: 979.36 },
+        { source: 'Net pay', target: 'Groceries <b>& more</b>', value: 885.55 },
+        { source: 'Refunds & credits', target: 'Groceries <b>& more</b>', value: 5.54 },
+        { source: 'Drawdown', target: 'Groceries <b>& more</b>', value: 288.91 },
+        { source: 'Net pay', target: 'Other', value: 112.57 },
+        { source: 'Refunds & credits', target: 'Other', value: 0.7 },
+        { source: 'Drawdown', target: 'Other', value: 36.73 },
+      ],
+    })
+  })
+})
+
+// --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
+const wordsOf = (option: EChartsOption) =>
+  rawOf(option).data.map(({ name, kind, description, notes }) => ({ name, kind, description, notes }))
+
+const MATCHED = 'the months with both take-home and spending entered'
+// Other adds only the categories with spending: a month leaves out one whose refunds outweighed its
+// spending, and a year sends it to Refunds & credits (review item 1).
+const MONTH_OTHER =
+  'Every category the stacked chart folds into Other, added together for the month — except one whose refunds outweighed its spending, which is left out.'
+const YEAR_OTHER =
+  `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED} — ` +
+  'except one whose refunds outweighed its spending, which flows in as Refunds & credits.'
+const MONTH_SAVED_NOTE =
+  "Transfers count as spending here, and a category whose refunds outweighed its spending is left out, so this can differ from the month's cash saved."
+
+describe('spendingSankeyOption — the explain copy', () => {
+  const monthDeficit = () => spendingFlowPeriod(matrix({ net_pay: ['6000.00', '1000.00'] }), YEARLY, TOP, 1, 'month')!
+  const yearWindow = () => spendingFlowPeriod(windowMatrix(), windowYearly(), TOP, 0, 'year')!
+  const yearDeficit = () => spendingFlowPeriod(windowMatrix(['2000.00', '2000.00', null, '6100.00']), windowYearly('-1305.00'), TOP, 0, 'year')!
+  // January of the window matrix as a month: Brokerage (a transfer) and Fun fold into Other, and
+  // Returns (a net refund) is left out.
+  const monthWithTransfer = () => spendingFlowPeriod(windowMatrix(), windowYearly(), TOP, 0, 'month')!
+
+  it('a month says what each node is over the month', () => {
+    expect(wordsOf(spendingSankeyOption(july())!)).toEqual([
+      {
+        name: 'Net pay',
+        kind: 'net_pay',
+        description: "The take-home entered for the month on Monthly update → Spending, fanned out across the month's categories.",
+      },
+      { name: 'Rent', kind: 'category', description: 'What went to Rent in the month, as entered on Monthly update → Spending.' },
+      {
+        name: 'Groceries <b>& more</b>',
+        kind: 'category',
+        // Plain text: the user's name as typed — the tooltip escapes, the dialog renders text.
+        description: 'What went to Groceries <b>& more</b> in the month, as entered on Monthly update → Spending.',
+      },
+      {
+        name: 'Saved',
+        kind: 'saved',
+        description: "What is left of the month's net pay after every category drawn here.",
+        notes: [MONTH_SAVED_NOTE],
+      },
+    ])
+    expect(wordsOf(spendingSankeyOption(monthWithTransfer())!).find((node) => node.name === 'Other')).toEqual({
+      name: 'Other',
+      kind: 'other_spend',
+      description: MONTH_OTHER,
+    })
+    expect(wordsOf(spendingSankeyOption(monthDeficit())!).find((node) => node.name === 'Drawdown')).toEqual({
+      name: 'Drawdown',
+      kind: 'drawdown',
+      description:
+        "Covers the overspend: what went to the month's categories beyond its net pay. Each category draws on it in proportion to its size.",
+    })
+  })
+
+  it('a year says what each node is over its matched months', () => {
+    expect(wordsOf(spendingSankeyOption(yearWindow())!)).toEqual([
+      {
+        name: 'Net pay',
+        kind: 'net_pay',
+        description: `The take-home entered on Monthly update → Spending for ${MATCHED}, fanned out across their categories.`,
+      },
+      {
+        name: 'Refunds & credits',
+        kind: 'refunds',
+        // Money flow's tooltip sentence, verbatim: the same money, by the same rule.
+        description:
+          'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund the rest.',
+      },
+      { name: 'Rent', kind: 'category', description: `What went to Rent over ${MATCHED}, as entered on Monthly update → Spending.` },
+      {
+        name: 'Groceries <b>& more</b>',
+        kind: 'category',
+        description: `What went to Groceries <b>& more</b> over ${MATCHED}, as entered on Monthly update → Spending.`,
+      },
+      {
+        name: 'Other',
+        kind: 'other_spend',
+        description: YEAR_OTHER,
+      },
+      {
+        name: 'Saved',
+        kind: 'saved',
+        description: `Cash saved over ${MATCHED} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
+      },
+    ])
+    expect(wordsOf(spendingSankeyOption(yearDeficit())!).find((node) => node.name === 'Drawdown')).toEqual({
+      name: 'Drawdown',
+      kind: 'drawdown',
+      description: `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`,
+    })
+  })
+
+  // The @ts-expect-error line IS the assertion (EChart.test.tsx's posture): should the kinds widen
+  // back to any string, tsc fails on the now-unused directive.
+  it('types each kind as one of the chart’s six, so a misspelt kind does not compile', () => {
+    const six: SpendingSankeyKind[] = ['net_pay', 'refunds', 'drawdown', 'category', 'other_spend', 'saved']
+    // @ts-expect-error the fold's remainder is other_spend, not other
+    const remainder: SpendingSankeyKind = 'other'
+    const drawn = [july(), yearWindow(), yearDeficit()].flatMap((period) =>
+      rawOf(spendingSankeyOption(period)!).data.map((node) => node.kind),
+    )
+    expect([...new Set(drawn)].sort()).toEqual([...six].sort())
+    expect(remainder).toBe('other')
+  })
+
+  // The sentences' claims, held against the figures the builder draws.
+  it('says of Saved and Drawdown exactly what the builder computed', () => {
+    // A month: what is left of net pay after every drawn category — the transfer counted, the net
+    // refund left out — so it sits below the month's cash saved by exactly those two (the note).
+    const month = rawOf(spendingSankeyOption(monthWithTransfer())!).data
+    const drawnSpend = month.filter((node) => node.kind === 'category' || node.kind === 'other_spend').reduce((acc, node) => acc + node.value, 0)
+    const saved = month.find((node) => node.kind === 'saved')!
+    expect(saved.value).toBe(6000 - drawnSpend)
+    const cashSaved = 6000 - (2000 + 600 + 150 - 25) // take-home less living and tax, the refund netted
+    expect(saved.value).toBe(cashSaved - 1000 - 25)
+    // A month's Drawdown: what went to its categories beyond its net pay.
+    const deficit = rawOf(spendingSankeyOption(monthDeficit())!).data
+    expect(deficit.find((node) => node.kind === 'drawdown')!.value).toBe(2000 + 580 - 1000)
+    // A year: Saved IS the window's cash saved; Drawdown is spending beyond take-home and refunds.
+    expect(rawOf(spendingSankeyOption(yearWindow())!).data.find((node) => node.kind === 'saved')!.value).toBe(
+      Number(yearWindow().window!.saved),
+    )
+    const year = rawOf(spendingSankeyOption(yearDeficit())!).data
+    expect(year.find((node) => node.kind === 'drawdown')!.value).toBe(4000 + 1180 + 150 - 4000 - 25)
+  })
+
+  // The adding-up sentences, held against what the builder adds. Other adds only the categories with
+  // spending — so it is not the stacked chart's Other, which nets a refund in — and the year's Net pay
+  // is its matched months' take-home alone.
+  it('says of Other, Refunds & credits and Net pay exactly what the builder adds up', () => {
+    const window = windowMatrix()
+    // January's folded cells: Fun 150, Returns −25 (a net refund) and Brokerage 1,000 (a transfer).
+    const january = rawOf(spendingSankeyOption(monthWithTransfer())!).data
+    const other = january.find((node) => node.kind === 'other_spend')!.value
+    const folded = window.series.filter((series) => !TOP.ids.includes(series.category_id)).map((series) => Number(series.values[0] ?? 0))
+    expect(other).toBe(folded.filter((cell) => cell > 0).reduce((acc, cell) => acc + cell, 0))
+    // The stacked chart's own Other for the month nets the refund in: the month's Other is it plus
+    // the refund that was left out.
+    const bars = spendingBarsOption({
+      matrix: window,
+      fold: TOP,
+      nameById: new Map(window.categories.map((category) => [category.id, category.name])),
+      monthLabels: window.months,
+      range: { preset: 'all' },
+      selected: {},
+    })
+    const stacked = (bars as unknown as { series: { id?: string; data: (number | null)[] }[] }).series.find((series) => series.id === 'other')!
+    expect(other).toBe(stacked.data[0]! + 25)
+    // The year (Jan–Feb): Fun's 150 is Other, Returns' net refund flows in as Refunds & credits, and
+    // the transfer is in neither; Net pay is the two matched months' take-home — April's, with no
+    // spending beside it, is left out.
+    const year = rawOf(spendingSankeyOption(yearWindow())!).data
+    const valueOf = (kind: string) => year.find((node) => node.kind === kind)!.value
+    expect(valueOf('other_spend')).toBe(150)
+    expect(valueOf('refunds')).toBe(25)
+    expect(valueOf('net_pay')).toBe(6000 + 6000)
+  })
+
+  it('tells the folded remainder from a real category named Other, and names a renamed category by its own name', () => {
+    const option = spendingSankeyOption({
+      label: 'Jul 2026',
+      netPay: '6000.00',
+      slices: [
+        { name: 'Net pay', value: 2000, color: CATEGORY_HUES[0] },
+        { name: 'Other', value: 500, color: CATEGORY_HUES[1] },
+        { name: 'Other', value: 200, color: OTHER_SERIES_COLOR, remainder: true },
+      ],
+    })!
+    expect(wordsOf(option).slice(1, 4)).toEqual([
+      { name: 'Net pay (spending)', kind: 'category', description: 'What went to Net pay in the month, as entered on Monthly update → Spending.' },
+      { name: 'Other', kind: 'category', description: 'What went to Other in the month, as entered on Monthly update → Spending.' },
+      {
+        name: 'Other (spending)',
+        kind: 'other_spend',
+        description: MONTH_OTHER,
+      },
+    ])
+    // The fold's own mark decides, not the name and the gray: a slice that does not say it is the
+    // remainder is a category.
+    const unmarked = spendingSankeyOption({
+      label: 'Jul 2026',
+      netPay: '6000.00',
+      slices: [{ name: 'Other', value: 200, color: OTHER_SERIES_COLOR }],
+    })!
+    expect(wordsOf(unmarked).find((node) => node.name === 'Other')?.kind).toBe('category')
+  })
+
+  const everyPeriod = (): [string, SpendingFlowPeriod][] => [
+    ['month', july()],
+    ['month deficit', monthDeficit()],
+    ['month with no net pay', spendingFlowPeriod(matrix({ net_pay: ['6000.00', '0.00'] }), YEARLY, TOP, 1, 'month')!],
+    ['month with a transfer', monthWithTransfer()],
+    ['year window', yearWindow()],
+    ['year deficit', yearDeficit()],
+    ['year of the plain matrix', spendingFlowPeriod(matrix(), YEARLY, TOP, 1, 'year')!],
+  ]
+
+  it('gives every node a kind and words, and every link its lead and then its target’s words', () => {
+    for (const [label, period] of everyPeriod()) {
+      const { data, links } = rawOf(spendingSankeyOption(period)!)
+      const words = new Map(data.map((node) => [node.name, node.description]))
+      for (const node of data) {
+        expect(node.kind, `${label}: ${node.name}`).toMatch(/^[a-z0-9_]+$/)
+        expect(node.description, `${label}: ${node.name}`).toMatch(/\S/)
+      }
+      expect(links.length, label).toBeGreaterThan(0)
+      for (const link of links) {
+        expect(link.description, label).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
+      }
+    }
+  })
+
+  // Spec review C5: a node's share of what funds the period — the sum of its sources as drawn (Net
+  // pay, and Refunds & credits and Drawdown when drawn), named by them. A lone source is the whole.
+  it('gives every node its share of what funds the period, named by the sources as drawn', () => {
+    const shares = (period: SpendingFlowPeriod) =>
+      new Map(rawOf(spendingSankeyOption(period)!).data.map((node) => [node.name, node.share]))
+    const month = shares(july())
+    expect(month.get('Net pay')).toBeUndefined()
+    expect(month.get('Rent')).toEqual({ value: 200000 / 600000, of: 'Net pay' })
+    expect(month.get('Saved')).toEqual({ value: 342000 / 600000, of: 'Net pay' })
+    const year = shares(yearWindow())
+    expect(year.get('Net pay')).toEqual({ value: 1200000 / 1202500, of: 'Net pay + Refunds & credits' })
+    expect(year.get('Refunds & credits')).toEqual({ value: 2500 / 1202500, of: 'Net pay + Refunds & credits' })
+    expect(year.get('Saved')).toEqual({ value: 669500 / 1202500, of: 'Net pay + Refunds & credits' })
+    expect(shares(yearDeficit()).get('Drawdown')).toEqual({ value: 130500 / 533000, of: 'Net pay + Refunds & credits + Drawdown' })
+    // No net pay: the Drawdown alone funds the month, so it is the whole.
+    const unpaid = shares(spendingFlowPeriod(matrix({ net_pay: ['6000.00', '0.00'] }), YEARLY, TOP, 1, 'month')!)
+    expect(unpaid.get('Drawdown')).toBeUndefined()
+    expect(unpaid.get('Rent')).toEqual({ value: 200000 / 258000, of: 'Drawdown' })
+  })
+
+  it('shares partition what funds the period: the sources share all of it, and so do the nodes they fund', () => {
+    for (const [label, period] of everyPeriod()) {
+      const { data, links } = rawOf(spendingSankeyOption(period)!)
+      const sources = data.filter((node) => !links.some((link) => link.target === node.name))
+      const funded = data.filter((node) => links.some((link) => link.target === node.name))
+      const of = sources.map((node) => node.name).join(' + ')
+      const lone = sources.length === 1 ? sources[0] : undefined
+      for (const node of data) {
+        if (node === lone) {
+          expect(node.share, `${label}: ${node.name}`).toBeUndefined()
+          continue
+        }
+        expect(node.share?.of, `${label}: ${node.name}`).toBe(of)
+        expect(node.share!.value, `${label}: ${node.name}`).toBeGreaterThanOrEqual(0)
+        expect(node.share!.value, `${label}: ${node.name}`).toBeLessThanOrEqual(1)
+      }
+      const total = (nodes: SankeyNode[]) => nodes.reduce((acc, node) => acc + (node === lone ? 1 : node.share!.value), 0)
+      expect(Math.abs(total(funded) - 1), label).toBeLessThan(0.001)
+      expect(Math.abs(total(sources) - 1), label).toBeLessThan(0.001)
+    }
+  })
+
+  it('puts no figure in a sentence — the dialog shows the figures', () => {
+    for (const [label, period] of everyPeriod()) {
+      const { data, links } = rawOf(spendingSankeyOption(period)!)
+      for (const node of data) expect(figuresIn(node.description ?? '', [node.name]), `${label}: ${node.name}`).toEqual([])
+      for (const link of links) expect(figuresIn(link.description ?? '', [link.source, link.target]), label).toEqual([])
+    }
+  })
+
+  it('adds the copy beside the drawing and nothing else, and leaves the tooltip as it was', () => {
+    for (const [, period] of everyPeriod()) {
+      const series = (spendingSankeyOption(period) as unknown as { series: { data: object[]; links: object[] }[] }).series[0]
+      const drawn = ['name', 'value', 'itemStyle']
+      for (const node of series.data) expect(Object.keys(node).filter((key) => !drawn.includes(key) && !NODE_COPY_KEYS.includes(key))).toEqual([])
+      for (const link of series.links) expect(Object.keys(link).sort()).toEqual(['description', 'source', 'target', 'value'])
+    }
+    // The tooltip never explained a node here: still the figure and the escaped name, nothing more.
+    const format = tooltipOf(spendingSankeyOption(july())!)
+    expect(format({ dataType: 'node', name: 'Saved' })).toBe('<strong>$3,420.00</strong><br/>Saved')
+    expect(format({ dataType: 'edge', data: { source: 'Net pay', target: 'Groceries <b>& more</b>' } })).toBe(
+      '<strong>$580.00</strong><br/>Net pay → Groceries &lt;b&gt;&amp; more&lt;/b&gt;',
+    )
   })
 })
 

@@ -142,6 +142,9 @@ vi.mock('../components/EChart', async () => {
         // enough to walk the click-through door without a canvas (SpendingPage.test's
         // idiom). Charts given no handler stay inert, like the real thing.
         onClick: () => onClick?.({ dataIndex: 0 }),
+        // A double-click stands in for a click on its LAST point (review round 3): the newest
+        // snapshot, the month under way.
+        onDoubleClick: () => onClick?.({ dataIndex: Math.max(0, (option?.xAxis?.data?.length ?? 1) - 1) }),
         // The weekly axis's label set, counted; a right-click stands in for a 630px measurement.
         'data-xlabels': String(option?.xAxis?.axisLabel?.customValues?.length ?? ''),
         'data-option': option === null ? '' : String(optionId(option)),
@@ -1809,6 +1812,50 @@ describe('OverviewPage click-through (2026-08-25 spec §2d)', () => {
     expect(screen.getByTestId('location').textContent).toBe('/?owner=all')
     fireEvent.click(screen.getByRole('link', { name: 'Open net worth records' }))
     expect(screen.getByTestId('location').textContent).toBe(`/net-worth?month=${NW_MONTHS[0]}`)
+  })
+})
+
+// Review round 3 (2026-12-09 dialog surfaces): the page's own adapters note what each chart's tooltip
+// qualifies, in the tooltip's words — an early snapshot on the trend; on the bars, the month under way
+// and a month nobody entered. A whole, final point notes nothing.
+describe('OverviewPage — the explain notes say what the tooltip qualifies (review round 3)', () => {
+  const notesOf = (label: string) =>
+    [...screen.getByRole('article', { name: `${label} selected values` }).querySelectorAll('.explain-notes li')].map(
+      (note) => note.textContent,
+    )
+
+  it('notes an early snapshot on the Net worth trend in the tooltip head’s sentence', async () => {
+    setServerToday('2026-09-23')
+    serve({
+      ts: timeseriesOut({
+        months: ['2026-08-01', '2026-09-01', '2026-10-01'],
+        net_worth: ['700000.00', '806667.88', '933250.90'],
+        mom_pct: [null, '0.152383', '0.156920'],
+        notes: [null, null, null],
+        recorded_on: ['2026-08-01', '2026-09-01', '2026-09-22'],
+        provisional: [false, false, true],
+      }),
+    })
+    renderPage()
+    const trend = await screen.findByLabelText('Line chart of net worth at every monthly snapshot')
+    fireEvent.doubleClick(trend)
+    expect(notesOf('Oct 2026')).toEqual(['Oct 1 balances recorded early, on Sep 22 — provisional'])
+    fireEvent.click(trend)
+    expect(notesOf('Aug 2026')).toEqual([])
+  })
+
+  it('notes the month under way and a month nobody entered on Recent spending, in the tooltip’s words', async () => {
+    setServerToday('2026-09-23')
+    serve({
+      matrix: matrixOut({ months: monthsFrom('2026-07-01', 3), totals: ['4000.00', '4200.00', '0.00'] }),
+      coverage: coverageOut({ spending_missing: ['2026-09-01'] }),
+    })
+    renderPage()
+    const bars = await screen.findByLabelText(/Bar chart of living spending/)
+    fireEvent.doubleClick(bars)
+    expect(notesOf('Sep 2026')).toEqual(['Month to date (in progress)', 'Not entered'])
+    fireEvent.click(bars)
+    expect(notesOf('Jul 2026')).toEqual([])
   })
 })
 

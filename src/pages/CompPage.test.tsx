@@ -17,7 +17,9 @@ import { TC_CHART_LABEL } from '../components/comp/compChartOptions'
 import CompPage from './CompPage'
 import { compReview } from '../testing/compFixtures'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import ToastProvider from '../components/ToastProvider'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
 
 vi.mock('../api/comp', () => ({
   fetchEvents: vi.fn(),
@@ -363,14 +365,17 @@ const confirmSpy = vi.spyOn(window, 'confirm')
 
 it('focuses a newly created grant after its schedule reloads', async () => {
   vi.mocked(fetchVestingSchedule).mockResolvedValueOnce(EMPTY_SCHEDULE).mockResolvedValueOnce(SCHEDULE)
-  render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-  await screen.findByLabelText('Label')
-  // No grant yet: the form is the card's empty state, so it shows without a click.
-  expect(grantForm().hidden).toBe(false)
+  render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+  await screen.findByText('No grants yet.')
+  // No grant yet, and the form still waits behind its slot (2026-12-09 dialog surfaces D10).
+  expect(grantForm().hidden).toBe(true)
+  openGrantForm()
   fillNewGrant()
   fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
   const edit = await screen.findByRole('button', { name: 'Edit the FY29 new hire grant' })
+  // The add's save closes its dialog (D15); the saved row is the confirmation.
   await waitFor(() => expect(document.activeElement).toBe(edit))
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
 })
 
@@ -382,10 +387,10 @@ it.each([
   ['Vest rounding', '0'],
 ])(
   'focuses the named invalid grant field: %s', async (label, value) => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByLabelText('Label')
-    // No grant yet: the form is the card's empty state, so it shows without a click.
-    expect(grantForm().hidden).toBe(false)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+    await screen.findByText('No grants yet.')
+    // No grant yet: the slot opens the form (2026-12-09 dialog surfaces D10).
+    openGrantForm()
     fillNewGrant()
     type(label, value)
     const add = screen.getByRole('button', { name: 'Add grant' })
@@ -396,7 +401,12 @@ it.each([
   },
 )
 
+// Browser focus rules (2026-12-09 dialog surfaces, review decision I7): a form parked out of the page,
+// or the page under an open dialog, refuses the caret here as it does in a browser.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   clearSnapshots()
   // Appearance (theme, Chart patterns) and the persisted legends ride localStorage — a
   // leak from one test would redraw the next one (NetWorthPage.test.tsx hygiene).
@@ -417,6 +427,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   vi.clearAllMocks()
 })
 
@@ -452,7 +463,7 @@ describe('CompPage — comp reviews', () => {
 describe('CompPage — loading', () => {
   it('offers a retry when the first load fails, with no stale cue behind it', async () => {
     vi.mocked(fetchEvents).mockRejectedValueOnce(new ApiError('comp unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
 
     expect(await screen.findByText("Couldn't load the comp reviews — the server had a problem (HTTP 503)")).toBeTruthy()
     // One banner for the page needs no disambiguating label (motion spec §9).
@@ -464,14 +475,30 @@ describe('CompPage — loading', () => {
   it('keeps the table (and a half-typed edit) when a RELOAD fails, and says so', async () => {
     vi.mocked(fetchEvents)
       .mockResolvedValueOnce(EVENTS)
+      // The delete's reload: the list without FY32.
+      .mockResolvedValueOnce([REVIEW_FY30, REVIEW_FY31])
+      // The Undo's reload, under the edit's dialog.
       .mockRejectedValueOnce(new ApiError('comp unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    // The app's order (App.tsx): the toasts outside the dialog layer's provider, the page inside it.
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     await screen.findByText('raise letter')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
-    type('Review notes', 'half-typed edit')
+    // A reload that lands while an edit's dialog is up, the way one can start there: a review is
+    // deleted with no dialog open, an edit opens, and the delete's Undo is pressed on its toast,
+    // which sits outside the page the dialog makes inert (2026-12-09 dialog surfaces spec §2.2).
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
-    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(2))
+    await screen.findByText('Deleted the comp review "FY32 Focal" — its grants stay')
+    const edit = screen.getByRole('button', { name: 'Edit the FY31 Focal review' })
+    // The delete holds the panel until its toast is up; the Edit takes a press again after it.
+    await waitFor(() => expect(edit.hasAttribute('inert')).toBe(false))
+    fireEvent.click(edit)
+    type('Review notes', 'half-typed edit')
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    expect(edit.closest('[inert]')).not.toBeNull()
+    expect(undo.closest('[inert]')).toBeNull()
+    fireEvent.click(undo)
+    await waitFor(() => expect(vi.mocked(fetchEvents)).toHaveBeenCalledTimes(3))
+    expect(undoBatch).toHaveBeenCalledWith('event-batch')
 
     expect(
       await screen.findByText(
@@ -485,7 +512,7 @@ describe('CompPage — loading', () => {
   it('dims the chart card as well as the table while a reload is in flight', async () => {
     const slow = deferred<CompEventOut[]>()
     vi.mocked(fetchEvents).mockResolvedValueOnce(EVENTS).mockReturnValueOnce(slow.promise)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('raise letter')
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
@@ -512,7 +539,7 @@ describe('CompPage — loading', () => {
   it('keeps review actions quiet until the changed list has arrived', async () => {
     const slow = deferred<CompEventOut[]>()
     vi.mocked(fetchEvents).mockResolvedValueOnce(EVENTS).mockReturnValueOnce(slow.promise)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('raise letter')
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY30 Focal review' }))
     await waitFor(() => expect(fetchEvents).toHaveBeenCalledTimes(2))
@@ -562,7 +589,7 @@ describe('CompPage — vesting schedule', () => {
 
   it('keeps the vest tiles off Manage and above the chart on Summary (2026-09-13 polish spec §12)', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByRole('heading', { name: 'Comp reviews' })
     // The tiles have no bearing on the two forms, so Manage does not draw the strip.
     expect(screen.queryByText('Next vest')).toBeNull()
@@ -718,16 +745,25 @@ describe('CompPage — vesting schedule', () => {
   })
 
   it('keeps comp records in Manage and preserves a draft through Vesting', async () => {
-    render(<MemoryRouter initialEntries={['/comp']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByLabelText(/Stacked bar chart of base salary/)
     expect(screen.queryByRole('heading', { name: 'Comp reviews' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
     await screen.findByRole('heading', { name: 'Comp reviews' })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    // The forms open in dialogs now (2026-12-09 dialog surfaces spec §4 #3), and the tabs sit under
+    // the scrim while one is up: a draft goes through Vesting kept behind its trigger, the statement
+    // form's draft living in the reviews card. An edit's own draft never could: closing an edit drops
+    // it, as its Cancel always did.
+    const trigger = () => screen.getByRole('button', { name: /^Record a comp review/ })
+    fireEvent.click(trigger())
     type('Review notes', 'draft comp change')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Record a comp review' })).getByRole('button', { name: 'Close' }))
+    expect(trigger().textContent).toBe('Record a comp review · draft kept')
     fireEvent.click(screen.getByRole('tab', { name: 'Vesting' }))
     await screen.findByRole('heading', { name: 'Vesting schedule' })
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
+    expect(trigger().textContent).toBe('Record a comp review · draft kept')
+    fireEvent.click(trigger())
     expect(field('Review notes').value).toBe('draft comp change')
   })
 
@@ -764,7 +800,7 @@ describe('CompPage — vesting schedule', () => {
   })
 
   it('renders the grants table with the server’s computed split and the statement facts', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const table = within(grantsTable())
@@ -785,7 +821,7 @@ describe('CompPage — vesting schedule', () => {
   })
 
   it('names the grants card’s form, so its boxes are told apart from the statement form’s', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
     const form = screen.getByRole('form', { name: 'RSU grants' })
@@ -795,7 +831,7 @@ describe('CompPage — vesting schedule', () => {
   })
 
   it('keeps the vest-date exceptions under the grants, in Manage', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     const none = await screen.findByText(
       'None — every vest follows the company grid: the 3rd Wednesday of March, June and September, and the 2nd Wednesday of December.',
     )
@@ -805,7 +841,7 @@ describe('CompPage — vesting schedule', () => {
 
   it('keeps the vest-date exceptions when the schedule fails to load — they are their own list', async () => {
     vi.mocked(fetchVestingSchedule).mockRejectedValueOnce(new ApiError('vesting unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     expect(
       await screen.findByText("Couldn't load the vesting schedule — the server had a problem (HTTP 503)"),
     ).toBeTruthy()
@@ -839,7 +875,7 @@ describe('CompPage — RSU grant writes', () => {
       ...SCHEDULE,
       grants: [GRANT_NEW_HIRE, GRANT_FOCAL, GRANT_SPECIAL],
     })
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     // The statements' words for the three kinds — "refresh" is only the stored value.
@@ -879,7 +915,7 @@ describe('CompPage — RSU grant writes', () => {
       warnings: [REFUSAL],
     }
     vi.mocked(fetchVestingSchedule).mockResolvedValue({ ...SCHEDULE, grants: [GRANT_NEW_HIRE, refused] })
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     expect(within(grantRow('FY32 Special grant')).getByText(REFUSAL)).toBeTruthy()
@@ -888,7 +924,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('prefills the form from a seed chip — its review link and vest rounding too — and saves nothing', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Add FY30 Focal grant — 3,600 sh @ $6.25' }))
@@ -916,7 +952,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('sends the full row on create: its own vesting, the statement facts and the review link', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -953,7 +989,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('vests a "2 years, quarterly" grant in eighths — the vesting, not the kind, sets the schedule', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -971,7 +1007,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('reveals the cliff and step boxes only for a custom vesting, starting from the shape it leaves', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -994,7 +1030,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('fences a custom percent that is not a plain decimal, where no 422 is behind it', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1010,7 +1046,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('points a refused custom vesting at the box that is wrong — a typed % sign is not wrong', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1027,7 +1063,14 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('puts the caret back on the LABEL after a save, never on the kind select', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    // The reload is held, so the save's own caret can be read before the list lands: since the
+    // dialogs, an add's save then closes its dialog (2026-12-09 dialog surfaces D15) and the caret
+    // moves on to the saved row. The create answers the new-hire grant, which the reload adds.
+    const reload = deferred<VestingScheduleOut>()
+    vi.mocked(fetchVestingSchedule)
+      .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_FOCAL] })
+      .mockReturnValueOnce(reload.promise)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
     // The slot's own reveal puts the caret in Label. It is moved to Add grant below, so the caret
@@ -1045,10 +1088,19 @@ describe('CompPage — RSU grant writes', () => {
     // silently changing a grant's kind.
     await waitFor(() => expect(document.activeElement).toBe(field('Label')))
     expect(field('Label').value).toBe('')
+    expect(screen.getByRole('dialog', { name: 'New grant' })).toBeTruthy()
+
+    await act(async () => {
+      reload.resolve(SCHEDULE)
+    })
+    // The list has the saved grant: the dialog lets go, and its row takes the caret.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' })))
+    expect(grantForm().hidden).toBe(true)
   })
 
   it('reads a stored grant’s vesting as its preset on edit, sends the FULL row, and keeps it when the kind changes', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
@@ -1111,7 +1163,7 @@ describe('CompPage — RSU grant writes', () => {
       ...SCHEDULE,
       grants: [GRANT_NEW_HIRE, { ...GRANT_FOCAL, cliff_pct: '0.3125' }],
     })
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal grant' }))
@@ -1121,7 +1173,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('clears the nullable columns with an explicit null', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal grant' }))
@@ -1145,7 +1197,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('clears a copied award ID with an explicit null', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
@@ -1159,7 +1211,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('fences a fractional share count before spending a request', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1172,7 +1224,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('fences a price that is not a plain decimal, where no 422 is behind it', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1186,7 +1238,7 @@ describe('CompPage — RSU grant writes', () => {
   })
 
   it('answers a mistyped focal year in the server’s own sentence', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1202,7 +1254,7 @@ describe('CompPage — RSU grant writes', () => {
     vi.mocked(createRsuGrant).mockRejectedValue(
       new ApiError("award ID 'AW-2041' is already on another grant", 409),
     )
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1219,7 +1271,7 @@ describe('CompPage — RSU grant writes', () => {
   it('shuts the seed chips and the row Edits while a save is in flight', async () => {
     const slow = deferred<RsuGrantOut>()
     vi.mocked(createRsuGrant).mockReturnValueOnce(slow.promise)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const chip = () =>
@@ -1251,7 +1303,7 @@ describe('CompPage — RSU grant writes', () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValueOnce(SCHEDULE)
       .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_NEW_HIRE] })
       .mockResolvedValueOnce(SCHEDULE)
-    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     const remove = await screen.findByRole('button', { name: 'Delete the FY31 Focal grant' })
     remove.focus()
     fireEvent.click(remove)
@@ -1285,7 +1337,7 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('says what a grant is in one line, the schedule on Vesting, and keeps the rest in the title’s hint', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const rules = grantsCard().querySelector('p.drill-hint') as HTMLElement
@@ -1300,30 +1352,40 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('lists the grants first, with the form closed behind "+ New grant"', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     expect(grantForm().hidden).toBe(true)
     expect(grantSlot().textContent).toBe('+ New grant')
     expect(grantSlot().parentElement!.hidden).toBe(false)
-    // Under the table, the form after it — the inset stands in the slot's place.
-    expectInDocumentOrder(grantsTable(), grantSlot(), grantForm())
+    expectInDocumentOrder(grantsTable(), grantSlot())
+    // The slot opens a dialog (2026-12-09 dialog surfaces spec §4 #1): closed, the form waits out of
+    // the page, never unmounted, and no dialog is up.
+    expect(grantSlot().getAttribute('aria-haspopup')).toBe('dialog')
+    expect(grantsCard().contains(grantForm())).toBe(false)
+    expect(screen.queryByRole('dialog')).toBeNull()
     // Out of the accessibility tree while closed: its submit is not offered.
     expect(screen.queryByRole('button', { name: 'Add grant' })).toBeNull()
   })
 
-  it('opens from the slot with the caret in Label, never on the Kind picker', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+  it('opens from the slot in its own dialog, with the caret in Label, never on the Kind picker', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(grantSlot())
     expect(grantForm().hidden).toBe(false)
-    expect(grantSlot().parentElement!.hidden).toBe(true)
+    // Titled with the inset head's words, large for its four groups (spec §4 #1). The slot stays under
+    // the list: the caret comes back to it.
+    const dialog = screen.getByRole('dialog', { name: 'New grant' })
+    expect(dialog.contains(grantForm())).toBe(true)
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    expect(dialog.querySelector('.dialog-subtitle')).toBeNull()
+    expect(grantSlot().parentElement!.hidden).toBe(false)
     await waitFor(() => expect(document.activeElement).toBe(field('Label')))
   })
 
   it('closes on Close, keeping the draft, with the caret on the slot that now says so', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     openGrantForm()
@@ -1331,68 +1393,100 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     await waitFor(() => expect(document.activeElement).toBe(field('Label')))
     type('Label', 'FY33 Focal grant')
     // Its name says which form it shuts; its face says only "Close".
-    const close = within(grantsCard()).getByRole('button', { name: 'Close the new grant form' })
+    const close = within(grantForm()).getByRole('button', { name: 'Close the new grant form' })
     expect(close.textContent).toBe('Close')
     fireEvent.click(close)
     expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(grantSlot())
     expect(grantSlot().textContent).toBe('+ New grant · draft kept')
     openGrantForm()
     expect(field('Label').value).toBe('FY33 Focal grant')
   })
 
-  it('closes on Escape in add mode, the way Close does', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+  it('closes on Escape or the dialog’s × in add mode, the way Close does', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     openGrantForm()
     await waitFor(() => expect(document.activeElement).toBe(field('Label')))
     fireEvent.keyDown(field('Label'), { key: 'Escape' })
     expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(grantSlot())
+
+    openGrantForm()
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'New grant' })).getByRole('button', { name: 'Close' }))
+    expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(grantSlot())
   })
 
-  it('shows the form for a row’s Edit, and hides it again when the edit is cancelled', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+  it('ignores a click outside the dialog: a stray click never puts the form away (D6)', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    openGrantForm()
+    type('Label', 'FY33 Focal grant')
+    const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(grantForm().hidden).toBe(false)
+    expect(screen.getByRole('dialog', { name: 'New grant' })).toBeTruthy()
+    expect(field('Label').value).toBe('FY33 Focal grant')
+  })
+
+  it('opens a row’s Edit in the dialog; Cancel, Escape and × each end the edit on the row’s Edit', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     expect(grantForm().hidden).toBe(true)
 
     const edit = screen.getByRole('button', { name: 'Edit the FY29 new hire grant' })
-    fireEvent.click(edit)
-    expect(grantForm().hidden).toBe(false)
-    await waitFor(() => expect(document.activeElement).toBe(field('Label')))
-    // An edit has its own Cancel, never add mode's Close.
-    expect(within(grantForm()).queryByRole('button', { name: 'Close the new grant form' })).toBeNull()
-    fireEvent.click(within(grantForm()).getByRole('button', { name: 'Cancel the grant edit' }))
-    expect(grantForm().hidden).toBe(true)
-    expect(document.activeElement).toBe(edit)
-    expect(grantSlot().parentElement!.hidden).toBe(false)
+    expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
+    const endings = [
+      () => fireEvent.click(within(grantForm()).getByRole('button', { name: 'Cancel the grant edit' })),
+      // The provider's Escape is the edit's Escape now (spec §3.3): it runs the edit's own Cancel.
+      () => fireEvent.keyDown(field('Label'), { key: 'Escape' }),
+      () => fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit grant' })).getByRole('button', { name: 'Close' })),
+    ]
+    for (const end of endings) {
+      fireEvent.click(edit)
+      expect(grantForm().hidden).toBe(false)
+      // The inset head's words: the mode as the title, the row's label under it (spec §3.3).
+      const dialog = screen.getByRole('dialog', { name: 'Edit grant' })
+      expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('FY29 new hire')
+      await waitFor(() => expect(document.activeElement).toBe(field('Label')))
+      // An edit has its own Cancel, never add mode's Close.
+      expect(within(grantForm()).queryByRole('button', { name: 'Close the new grant form' })).toBeNull()
+      end()
+      expect(grantForm().hidden).toBe(true)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(edit)
+      expect(grantSlot().parentElement!.hidden).toBe(false)
+    }
   })
 
-  it('keeps the form open in add mode when an Edit ends that began with it open', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+  it('keeps the rows and the seed chips under the scrim while the dialog is open: one form at a time', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
+    const page = () => grantsCard().closest('.detail-layout-content') as HTMLElement
+    expect(page().hasAttribute('inert')).toBe(false)
 
+    // Batch 2's inset let a row's Edit or a seed chip take over a form already open. Under a dialog
+    // the page is inert (2026-12-09 dialog surfaces spec §2.2): neither can be pressed until it closes.
     openGrantForm()
+    expect(page().hasAttribute('inert')).toBe(true)
+    fireEvent.click(within(grantForm()).getByRole('button', { name: 'Close the new grant form' }))
+    expect(page().hasAttribute('inert')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    expect(page().hasAttribute('inert')).toBe(true)
     fireEvent.click(within(grantForm()).getByRole('button', { name: 'Cancel the grant edit' }))
-    expect(grantForm().hidden).toBe(false)
-    expect(within(grantForm()).getByRole('button', { name: 'Add grant' })).toBeTruthy()
-    expect(within(grantForm()).getByRole('button', { name: 'Close the new grant form' })).toBeTruthy()
-  })
+    expect(page().hasAttribute('inert')).toBe(false)
 
-  it('keeps the inset open in add mode when a seed chip is pressed during an edit, the seed in its boxes', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
-    await screen.findByText('RSU grants')
-
-    // The edit alone shows the inset: the slot was never pressed, so nothing else holds it open.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
-    const head = () => grantForm().querySelector(':scope > .form-inset-head') as HTMLElement
-    expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('Edit grant')
-
-    // The chip drops the edit and fills the form (spec §1.6): the inset stays, now adding the offer.
+    // With no dialog up, a chip opens the add dialog with its offer in the boxes (spec §1.6).
     fireEvent.click(screen.getByRole('button', { name: 'Add FY30 Focal grant — 3,600 sh @ $6.25' }))
-    expect(grantForm().hidden).toBe(false)
+    expect(screen.getByRole('dialog', { name: 'New grant' })).toBeTruthy()
+    const head = () => grantForm().querySelector(':scope > .form-inset-head') as HTMLElement
     expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('New grant')
     expect(head().querySelector('.form-inset-mode')).toBeNull()
     expect(field('Label').value).toBe('FY30 Focal grant')
@@ -1405,45 +1499,71 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(within(grantForm()).queryByRole('button', { name: 'Cancel the grant edit' })).toBeNull()
   })
 
-  it('shows the form as the empty state, with no Close, and keeps it open once the first grant lands', async () => {
+  it('shows the slot, not the form, for an empty list, and the first add closes its dialog (D10, D15)', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValueOnce(EMPTY_SCHEDULE).mockResolvedValueOnce(SCHEDULE)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('No grants yet.')
 
-    expect(grantForm().hidden).toBe(false)
-    expect(grantSlot().parentElement!.hidden).toBe(true)
-    expect(within(grantsCard()).queryByRole('button', { name: 'Close the new grant form' })).toBeNull()
+    // Batch 2 opened the form as the empty state; an empty list now waits behind its slot (D10).
+    expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(grantSlot().parentElement!.hidden).toBe(false)
+    expectInDocumentOrder(within(grantsCard()).getByText('No grants yet.'), grantSlot())
+    openGrantForm()
+    // Add mode offers Close even with no list behind it: the draft waits behind the slot.
+    expect(within(grantForm()).getByRole('button', { name: 'Close the new grant form' })).toBeTruthy()
     fillNewGrant()
     fireEvent.click(screen.getByRole('button', { name: 'Add grant' }))
     await screen.findByRole('button', { name: 'Edit the FY29 new hire grant' })
-    // Latched open: the first add does not close the form under the caret.
-    expect(grantForm().hidden).toBe(false)
-    expect(within(grantsCard()).getByRole('button', { name: 'Close the new grant form' })).toBeTruthy()
+    // No latch any more: the first add closes its dialog, as every add does (D15).
+    await waitFor(() => expect(grantForm().hidden).toBe(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('never strands the caret in a form that hides: an edit whose row went away ends on the slot', async () => {
-    // Another tab deleted the grant under the open edit; a review write here reloads the schedule
-    // without it, so Cancel's focusRow falls back to the form's own submit just before it hides.
-    // The hook hands that caret to the slot (spec §1.2: focus never falls with the inset).
+    // Another tab deleted the grant under the open edit, and a reload lands while the edit's dialog is
+    // up, the way one can start there: a grant is deleted with no dialog open, an edit opens, and the
+    // delete's Undo is pressed on its toast, outside the page the dialog makes inert (spec §2.2). The
+    // Undo's reload brings that grant back and not the one in edit. Cancel's focusRow then has no row,
+    // and falls back to the form's own submit, parked with its form as the dialog closes: the dialog
+    // hands the caret to its slot instead (spec §10.1 I1), never to <body>.
     vi.mocked(fetchVestingSchedule)
       .mockResolvedValueOnce(SCHEDULE)
+      // The delete's reload: the list without the new-hire grant.
+      .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_FOCAL] })
+      // The Undo's reload: the new-hire grant back, the focal grant gone in the other tab.
       .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_NEW_HIRE] })
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     await screen.findByText('RSU grants')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal grant' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY32 Focal review' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY29 new hire grant' }))
+    await screen.findByText('Deleted the FY29 new hire grant')
+    const edit = screen.getByRole('button', { name: 'Edit the FY31 Focal grant' })
+    // The delete holds the panel until its toast is up; the Edit takes a press again after it.
+    await waitFor(() => expect(edit.getAttribute('aria-disabled')).not.toBe('true'))
+    fireEvent.click(edit)
+    expect(grantForm().hidden).toBe(false)
+    const undo = screen.getByRole('button', { name: 'Undo' })
+    expect(edit.closest('[inert]')).not.toBeNull()
+    expect(undo.closest('[inert]')).toBeNull()
+    fireEvent.click(undo)
+    await screen.findByText('Restored the FY29 new hire grant')
+    expect(undoBatch).toHaveBeenCalledWith('grant-batch')
+    expect(screen.queryByRole('button', { name: 'Edit the FY31 Focal grant' })).toBeNull()
+    // Still in its edit: the row going away is no Cancel.
+    expect(grantForm().hidden).toBe(false)
+
     fireEvent.click(within(grantForm()).getByRole('button', { name: 'Cancel the grant edit' }))
     expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(grantSlot())
   })
 
-  it('never drops the caret to <body> when an edit’s save hides the form: the row’s Edit holds it', async () => {
+  it('never drops the caret to <body> when an edit’s save closes the dialog: the row’s Edit holds it', async () => {
     // The reload is held, so the moment between the edit ending and the list landing can be read.
     const reload = deferred<VestingScheduleOut>()
     vi.mocked(fetchVestingSchedule).mockResolvedValueOnce(SCHEDULE).mockReturnValueOnce(reload.promise)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const edit = screen.getByRole('button', { name: 'Edit the FY29 new hire grant' })
@@ -1455,9 +1575,11 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     save.focus()
     fireEvent.click(save)
 
-    // The save ends the edit before its reload lands, so the form hides first. The save's focusRow
-    // has already put the caret on the row's Edit, so the hook's guard leaves it there.
+    // The save ends the edit before its reload lands, so the dialog closes first. The save's focusRow
+    // waited for it (the page under it is inert) and lands on the row's Edit as it closes; the
+    // dialog's own hand-back to the slot then finds the caret settled, and leaves it there.
     await waitFor(() => expect(grantForm().hidden).toBe(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).not.toBe(document.body)
     expect(document.activeElement).toBe(edit)
     reload.resolve({ ...SCHEDULE, grants: [{ ...GRANT_NEW_HIRE, notes: 'statement checked' }, GRANT_FOCAL] })
@@ -1467,7 +1589,7 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('keeps every box, its id and its place in the typing order', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1483,7 +1605,7 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('groups the boxes in their typing order: Grant, Terms, Vesting, Records', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1503,21 +1625,29 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(field('Grant notes').closest('label')!.className).toBe('form-field form-field-wide')
   })
 
-  it('titles the inset by its mode: New grant, or Edit grant with the row’s label', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+  it('titles the form by its mode: New grant, or Edit grant with the row’s label', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
+    // The dialog's header carries the head's words (spec §3.3); the head itself stays in the form
+    // as on main, hidden by the dialog's CSS (M9).
+    const subtitle = () => screen.getByRole('dialog').querySelector('.dialog-subtitle')
     const head = () => grantForm().querySelector(':scope > .form-inset-head') as HTMLElement
+    expect(screen.getByRole('dialog', { name: 'New grant' })).toBeTruthy()
+    expect(subtitle()).toBeNull()
     expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('New grant')
     expect(head().querySelector('.form-inset-mode')).toBeNull()
+    fireEvent.click(within(grantForm()).getByRole('button', { name: 'Close the new grant form' }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    expect(screen.getByRole('dialog', { name: 'Edit grant' })).toBeTruthy()
+    expect(subtitle()?.textContent).toBe('FY29 new hire')
     expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('Edit grant')
     expect(head().querySelector('.form-inset-mode')?.textContent).toBe('FY29 new hire')
   })
 
   it('keeps the save, then Close, then the status text and any refusal in the add inset’s foot', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1526,8 +1656,9 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     // Still inside the <form>: native Enter-to-submit depends on it.
     expect(add.getAttribute('type')).toBe('submit')
     const close = within(foot).getByRole('button', { name: 'Close the new grant form' })
-    // The page's old grid is gone from the form: the grammar draws it now.
-    expect(grantForm().className).toBe('form-inset form-inset-raised')
+    // The page's old grid is gone from the form: the grammar draws it now, in a dialog that is its
+    // frame (no raised inset: 2026-12-09 dialog surfaces spec §3.3), under the form's own class.
+    expect(grantForm().className).toBe('form-inset comp-grant-form')
     expect(grantForm().querySelector('.comp-form-actions, .span-2')).toBeNull()
     fillNewGrant()
     type('Shares', '240.6')
@@ -1539,7 +1670,7 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('puts Cancel beside the save in edit mode, the status text after it', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
@@ -1560,7 +1691,7 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     vi.mocked(fetchVestingSchedule)
       .mockResolvedValueOnce(SCHEDULE)
       .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_SPECIAL] })
-    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     const remove = await screen.findByRole('button', { name: 'Delete the FY31 Focal grant' })
     remove.focus()
     fireEvent.click(remove)
@@ -1571,23 +1702,27 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(document.activeElement?.closest('[hidden]')).toBeNull()
   })
 
-  it('lands a delete that empties the list on Add grant, the form open as the empty state', async () => {
+  it('lands a delete that empties the list on the slot, the form still closed (D10)', async () => {
     vi.mocked(fetchVestingSchedule)
       .mockResolvedValueOnce({ ...SCHEDULE, grants: [GRANT_FOCAL] })
       .mockResolvedValueOnce(EMPTY_SCHEDULE)
-    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     const remove = await screen.findByRole('button', { name: 'Delete the FY31 Focal grant' })
     expect(grantForm().hidden).toBe(true)
     remove.focus()
     fireEvent.click(remove)
 
+    // Batch 2 opened the form as the empty state and landed on its Add grant; an empty list now
+    // waits behind its slot (2026-12-09 dialog surfaces D10), which takes the caret.
     await screen.findByText('Deleted the FY31 Focal grant')
-    expect(grantForm().hidden).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add grant' }))
+    await screen.findByText('No grants yet.')
+    expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(grantSlot())
   })
 
   it('says when the grants table runs on under its pinned actions', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     expect((grantsTable().parentElement as HTMLElement).className).toBe('comp-scroll')
@@ -1605,7 +1740,7 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 
   it('holds each grant’s actions in a flex row inside a plain cell, so the cell spans a tall row', async () => {
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     const rows = grantsTable().querySelectorAll('tbody tr')
@@ -1619,12 +1754,12 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     }
   })
 
-  it('holds Close and Escape while a save is in flight, so its status is never put away unseen', async () => {
+  it('holds Close, × and Escape while a save is in flight, so its status is never put away unseen', async () => {
     // The create is held, so the save's own moment can be read (spec §1.2: a save in flight holds
-    // the inset — the form's own saving flag, not the panel's busy, which a delete sets too).
+    // the form — the form's own saving flag, not the panel's busy, which a delete sets too).
     const slow = deferred<RsuGrantOut>()
     vi.mocked(createRsuGrant).mockReturnValueOnce(slow.promise)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     openGrantForm()
@@ -1641,33 +1776,41 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(grantForm().hidden).toBe(false)
     fireEvent.keyDown(field('Label'), { key: 'Escape' })
     expect(grantForm().hidden).toBe(false)
+    // The dialog's own × is held the same way.
+    const x = within(screen.getByRole('dialog', { name: 'New grant' })).getByRole('button', { name: 'Close' })
+    expect(x.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(x)
+    expect(grantForm().hidden).toBe(false)
 
     await act(async () => {
       slow.resolve(GRANT_NEW_HIRE)
     })
-    // The save, its reload included, has landed: Close is Close again, and closes.
-    await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
-    expect(grantForm().hidden).toBe(false)
-    fireEvent.click(close())
-    expect(grantForm().hidden).toBe(true)
+    // The save, its reload included, has landed: the add's dialog closes itself (2026-12-09 dialog
+    // surfaces D15). The reload brought no new row to land on, so the caret is back on the slot.
+    await waitFor(() => expect(grantForm().hidden).toBe(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(grantSlot())
   })
 
   it('leaves Close a plain Close while a delete runs: the hold is the form’s own save, not the card’s', async () => {
     // The delete is held, so the card's single-flight busy stays up (spec §1.2: only the form's own
-    // saving flag holds the inset — with nothing of the form's in flight there is no status to guard).
+    // saving flag holds the form — with nothing of the form's in flight there is no status to guard).
     const held = deferred<{ batchId: string | null }>()
     vi.mocked(deleteRsuGrant).mockReturnValueOnce(held.promise)
-    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter></ToastProvider>)
     await screen.findByText('RSU grants')
 
-    openGrantForm()
+    // The delete first: while a dialog is open its button sits under the scrim (spec §2.2).
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
     expect(vi.mocked(deleteRsuGrant)).toHaveBeenCalledTimes(1)
+    openGrantForm()
     // The card is busy: the form's submit waits its turn behind the delete ...
     expect(screen.getByRole('button', { name: 'Add grant' }).getAttribute('aria-disabled')).toBe('true')
-    // ... but its Close is not held, and closes.
+    // ... but neither its Close nor the dialog's × is held, and Close closes.
     const close = within(grantForm()).getByRole('button', { name: 'Close the new grant form' })
     expect(close.getAttribute('aria-disabled')).toBeNull()
+    const x = within(screen.getByRole('dialog', { name: 'New grant' })).getByRole('button', { name: 'Close' })
+    expect(x.getAttribute('aria-disabled')).toBeNull()
     fireEvent.click(close)
     expect(grantForm().hidden).toBe(true)
 
@@ -1675,6 +1818,29 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
       held.resolve({ batchId: 'grant-batch' })
     })
     await screen.findByText('Deleted the FY31 Focal grant')
+  })
+})
+
+describe('CompPage — the forms in dialogs (2026-12-09 dialog surfaces spec §10.3)', () => {
+  it('holds no card, rules line or drill hint inside any of its forms, so no page rule for those reaches in', async () => {
+    // CompPage.css scopes .card, .drill-hint and .form-rules by .comp-page. In a dialog the forms sit
+    // outside .comp-page, where those rules would no longer reach them — and nothing in the forms is
+    // theirs to reach, so none needs another anchor (the hints, asides and foot buttons that were are
+    // re-anchored on the forms: compPageCss.test.ts).
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+    await screen.findByText('RSU grants')
+    const holdsNone = (form: Element | null | undefined, which: string) => {
+      expect(form, which).toBeTruthy()
+      expect(form!.querySelector('.card, .drill-hint, .form-rules'), which).toBeNull()
+    }
+    holdsNone(grantForm(), 'the grant form')
+    holdsNone(document.getElementById('comp-exception-scheduled')?.closest('form'), 'the exception form')
+    // The review forms mount with their dialogs.
+    fireEvent.click(screen.getByRole('button', { name: /^Record a comp review/ }))
+    holdsNone(document.getElementById('comp-review-label')?.closest('form'), 'the statement form')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Record a comp review' })).getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    holdsNone(document.getElementById('comp-review-label')?.closest('form'), 'the review edit form')
   })
 })
 
@@ -1688,7 +1854,7 @@ describe('CompPage — shell frame', () => {
     vi.mocked(fetchVestingSchedule)
       .mockResolvedValueOnce(SCHEDULE)
       .mockRejectedValueOnce(new ApiError('vesting unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     // One header for every page (spec §5) — the page's own title row is gone.
@@ -1707,7 +1873,7 @@ describe('CompPage — the two feeds are independent', () => {
   it('collapses both failed loads into one banner with one Retry', async () => {
     vi.mocked(fetchEvents).mockRejectedValueOnce(new ApiError('comp unavailable', 503))
     vi.mocked(fetchVestingSchedule).mockRejectedValueOnce(new ApiError('comp unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     // One reason behind both, so it is said once — above the tiles it disclaims.
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(
@@ -1724,7 +1890,7 @@ describe('CompPage — the two feeds are independent', () => {
       new ApiError('vesting unavailable', 503),
     )
     vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
 
     expect(
       await screen.findByText("Couldn't load the vesting schedule — the server had a problem (HTTP 503)"),
@@ -1744,7 +1910,7 @@ describe('CompPage — the two feeds are independent', () => {
     vi.mocked(fetchVestingSchedule)
       .mockResolvedValueOnce(SCHEDULE)
       .mockRejectedValueOnce(new ApiError('vesting unavailable', 503))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
     openGrantForm()
 
@@ -1770,7 +1936,7 @@ describe('CompPage — the two feeds are independent', () => {
 
   it('reloads BOTH feeds after a comp review write', async () => {
     vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByRole('button', { name: 'Delete the FY31 Focal review' })
 
     // A review is what the seed chips and the drift sentences are built from, so a review
@@ -1787,7 +1953,7 @@ describe('CompPage — the two feeds are independent', () => {
       .mockResolvedValueOnce(SCHEDULE)
       .mockReturnValueOnce(slow.promise)
       .mockReturnValueOnce(fast.promise)
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
@@ -1821,7 +1987,7 @@ describe('CompPage — snapshot cache (2026-08-27 spec §1)', () => {
     setSnapshot('comp:events', EVENTS)
     // Never-resolving fetch: whatever is on screen came from the seed alone.
     vi.mocked(fetchEvents).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     expect(screen.getByText('raise letter')).toBeTruthy() // FY31's note
     fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
     expect(screen.getByTestId('echart').getAttribute('data-categories')).toBe('Mar 2029,Mar 2030,Mar 2031')

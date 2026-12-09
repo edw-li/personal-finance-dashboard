@@ -86,6 +86,7 @@ export const REFERENCE_CARDS: GuideCard[] = [
         steps: [
           'Ctrl+K, or ⌘K on a Mac — the same keys close it.',
           'Up and down move, Enter runs, Escape closes.',
+          'With a dialog open, close it first — the keys wait until it is gone.',
         ],
         keywords: ['ctrl k', 'command palette', 'search'],
       },
@@ -101,8 +102,10 @@ export const REFERENCE_CARDS: GuideCard[] = [
         title: 'Back out',
         where: 'Any page',
         steps: [
-          'Escape closes the palette, a hint bubble, a popover, a day drawer and the assistant.',
+          'Escape closes the palette, a hint bubble, a popover, a dialog and the assistant.',
           'It steps out one level at a time.',
+          'A click outside closes a dialog that shows details, but never a form.',
+          'Closing a form opened from a + New button keeps what you typed; the button then says draft kept.',
         ],
       },
       {
@@ -232,8 +235,8 @@ export const REFERENCE_CARDS: GuideCard[] = [
           <h4>The doors out</h4>
           <p>
             Nothing in a sandbox writes. The doors out are explicit and few: Paycheck opens its{' '}
-            <b className="guide-label">New profile</b> form already filled in, and you press its own{' '}
-            <b className="guide-label">Add profile</b>; Taxes writes input overrides after showing you
+            <b className="guide-label">New profile</b> form in a dialog, already filled in, and you press its
+            own <b className="guide-label">Add profile</b>; Taxes writes input overrides after showing you
             before and after; Projection has no apply at all.
           </p>
         </div>

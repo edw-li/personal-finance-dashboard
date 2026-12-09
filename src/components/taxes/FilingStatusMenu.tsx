@@ -1,11 +1,11 @@
-import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { describeError } from '../../api/client'
 import { fetchStatusOptions, FILING_STATUS_LABELS, FILING_STATUSES } from '../../api/taxes'
 import type { FilingStatus, TaxStatusOptions } from '../../types/api'
 import InfoHint from '../InfoHint'
+import Dialog from '../dialog/Dialog'
 import { FeedBanner } from '../shell/Feed'
 import BusyButton from '../feedback/BusyButton'
-import { usePopoverDismiss } from '../usePopoverDismiss'
 import './taxes.css'
 
 /** "Alex" / "Alex’s and Sam’s": the people a sentence is about, each possessive. */
@@ -59,14 +59,20 @@ function consequences(
  * The year's filing status in the scope row (2026-09-23 spec §W8): plain text with a Change… door,
  * never a toggle that PATCHes on one click. The dialog reads the server's status options when it
  * opens and names, for the status chosen, what changing to it means; "Change to …" hands the
- * choice to the page, which asks about unsaved work, PATCHes and offers the Undo. TaxYearMenu's
- * popover pattern: `role="dialog"`, dismissed by the shared usePopoverDismiss.
+ * choice to the page, which asks about unsaved work, PATCHes and offers the Undo.
+ *
+ * The dialog is the app's (2026-12-09 dialog surfaces spec §4 #17): "Filing status for {year}",
+ * size m, mounted on open, held while the page saves (`busy`), and never closed by a click outside
+ * it (D6). Escape and × ask it to close (`onClose`); Keep closes it; so does a change that went
+ * through. Every close lands the caret back on Change…. A refused change is said inside it, in the
+ * page's own words (decision D22): the page's banner beside the year is under the dialog's scrim.
  */
 export default function FilingStatusMenu({
   year,
   status,
   disabled,
   saving = false,
+  yearError = null,
   onChange,
 }: {
   year: number
@@ -74,6 +80,9 @@ export default function FilingStatusMenu({
   /** The page is loading the year or already PATCHing: the dialog can open, not confirm. */
   disabled: boolean
   saving?: boolean
+  /** The page's own sentence about the year (its banner beside the year). The dialog repeats it
+   *  only as the answer to a Change to … pressed in this opening (decision D22). */
+  yearError?: string | null
   onChange: (next: FilingStatus, anchor: HTMLElement) => void | Promise<boolean>
 }) {
   const [open, setOpen] = useState(false)
@@ -81,24 +90,34 @@ export default function FilingStatusMenu({
   const [options, setOptions] = useState<TaxStatusOptions | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // D22: a Change to … pressed in this opening, and the page's sentence as it stood at that press.
+  // The page clears its sentence when the change's save starts and words a refusal afresh, so the
+  // dialog says the page's sentence once it is no longer the one from before the press. A sentence
+  // from before (a failed load, a refusal in an earlier opening) never shows here — not even after
+  // a press the page never saved (a declined discard question). Cleared on every open and close.
+  const [press, setPress] = useState<{ before: string | null } | null>(null)
+  if (press !== null && press.before !== null && yearError !== press.before) setPress({ before: null })
+  const refusal = press !== null && yearError !== press.before ? yearError : null
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const surfaceRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const checkedRef = useRef<HTMLInputElement>(null)
   // Stale answers never land: a close, a reopen or another year makes the older read moot.
   const seqRef = useRef(0)
   // The caret was on a radio the arriving rules just disabled (review nit): the effect after the
   // answer's render moves it to the radio that is checked now, rather than leave it stranded.
   const strandedRef = useRef(false)
+  // The dialog was open in an earlier commit: the fallback landing below tells a close from a first
+  // render.
+  const wasOpen = useRef(false)
   const nowId = useId()
   const radioName = useId()
   const warningId = useId()
 
-  // Stable, so usePopoverDismiss does not re-add its listeners every render.
-  const close = useCallback(() => {
+  const close = () => {
     seqRef.current += 1
+    setPress(null)
     setOpen(false)
-  }, [])
-  usePopoverDismiss(open, close, triggerRef, surfaceRef)
+  }
 
   const load = () => {
     const seq = ++seqRef.current
@@ -136,21 +155,39 @@ export default function FilingStatusMenu({
     // since the last open changes what a status would mean.
     setSelected(status)
     setOptions(null)
+    setPress(null)
     setOpen(true)
     load()
   }
 
-  // The caret lands on the year's own status when the dialog opens — a DOM call, no state.
-  useEffect(() => {
-    if (open) checkedRef.current?.focus()
-  }, [open])
+  /** The radio checked now — the year's own status, or the choice made since. */
+  const checkedRadio = () =>
+    contentRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked') ?? null
 
-  // …and back on the checked radio when the rules disabled the one it was on (see `load`).
+  // The caret lands on the year's own status when the dialog opens: the dialog's `initialFocus`
+  // (checkedRef), once its content is mounted. It goes back on the checked radio when the rules
+  // disabled the one it was on (see `load`).
   useEffect(() => {
     if (!strandedRef.current) return
     strandedRef.current = false
-    surfaceRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus()
+    checkedRadio()?.focus()
   }, [options])
+
+  // Where the caret goes when the dialog closes (Keep, a change that went through, Escape or ×).
+  // The primary landing is the provider's: the dialog's returnTo, Change…, takes it back after the
+  // commit that removes the entry. This effect is the fallback for a render without the provider
+  // (tests, embeds). Under the provider it focuses the same trigger in the closing commit, once the
+  // dialog's cleanup has released the inert page (spec §10.1 "Early release"), so the provider
+  // finds the caret already there.
+  useLayoutEffect(() => {
+    if (open) {
+      wasOpen.current = true
+      return
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    triggerRef.current?.focus()
+  }, [open])
 
   const label = FILING_STATUS_LABELS[status]
   const chosen = selected !== status
@@ -185,13 +222,18 @@ export default function FilingStatusMenu({
         Change…
       </button>
       <InfoHint text="Which bracket tables the engine walks for this year, and whose inputs count on its return. A year you add starts as Married filing jointly when your marriage date (Settings → Household) is on or before its Dec 31, and as Single otherwise." />
-      {open && (
-        <div
-          ref={surfaceRef}
-          className="popover-surface filing-status-popover"
-          role="dialog"
-          aria-label={`Filing status for ${year}`}
-        >
+      <Dialog
+        id="taxes:filing-status"
+        open={open}
+        title={`Filing status for ${year}`}
+        size="m"
+        closeOnBackdrop={false}
+        busy={saving}
+        returnTo={triggerRef}
+        initialFocus={checkedRef}
+        onClose={close}
+      >
+        <div ref={contentRef} className="filing-status-dialog">
           <fieldset className="filing-status-options">
             <legend className="eyebrow">How {year} is filed</legend>
             {FILING_STATUSES.map((candidate) => {
@@ -230,7 +272,15 @@ export default function FilingStatusMenu({
             })}
           </fieldset>
           {loading && <p className="drill-hint">Reading what each status means for {year}…</p>}
-          <FeedBanner error={error} retry={load} />
+          <FeedBanner
+            error={error}
+            retry={() => {
+              // The Retry leaves with its banner: the caret moves to the checked radio first, so it
+              // never falls to <body> inside the dialog.
+              checkedRadio()?.focus()
+              load()
+            }}
+          />
           {/* A live region that is always there, so a reader hears what a status would mean
               the moment it is chosen (review nit) — the list inside it comes and goes — and the
               warning about the year's own status the moment the rules arrive. */}
@@ -248,7 +298,12 @@ export default function FilingStatusMenu({
               </ul>
             )}
           </div>
-          <div className="filing-status-actions">
+          {/* A refused change, in the page's own words (D22) — the New tax year dialog's banner
+              and place: the last thing above the foot. */}
+          <FeedBanner error={refusal} />
+          {/* The dialog's foot (spec §2.1): the change and its way out stay on screen however long
+              the reasons and consequences run. */}
+          <div className="filing-status-actions dialog-foot">
             <BusyButton
               type="button"
               className="button button-primary"
@@ -258,10 +313,13 @@ export default function FilingStatusMenu({
               busy={saving}
               inert={!chosen || loading || disabled || refused(selected)}
               onClick={(event) => {
+                // From this press, a new sentence from the page is its answer (D22).
+                setPress({ before: yearError })
+                // Handed to the page, which asks about unsaved work and PATCHes. It answers false
+                // when nothing changed (a declined question, a refusal): the dialog stays.
                 const finish = (accepted: boolean | void) => {
                   if (accepted === false) return
                   close()
-                  triggerRef.current?.focus()
                 }
                 const result = onChange(selected, event.currentTarget)
                 if (result === undefined) finish(undefined)
@@ -270,19 +328,12 @@ export default function FilingStatusMenu({
             >
               {chosen ? `Change to ${FILING_STATUS_LABELS[selected]}` : 'Change to…'}
             </BusyButton>
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                close()
-                triggerRef.current?.focus()
-              }}
-            >
+            <button type="button" className="button" onClick={close}>
               Keep {label}
             </button>
           </div>
         </div>
-      )}
+      </Dialog>
     </div>
   )
 }

@@ -1,6 +1,7 @@
-import type { MetricEvidence } from '../types/metrics'
+import type { MetricEvidence, SelectionValue } from '../types/metrics'
 import type { HouseholdOut } from '../types/api'
 import { getSnapshot } from '../api/snapshotCache'
+import { formatCurrency, formatPct } from './format'
 
 /** Resolve a stored scope identifier for reading without changing the evidence. */
 export function formatMetricScope(scope: MetricEvidence['scope']): string {
@@ -31,6 +32,26 @@ export function formatEvidenceValue(value: string | number | null, unit?: string
   if (unit === 'percent') return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: precision ?? 2 }).format(number)}%`
   if (unit === 'count') return new Intl.NumberFormat('en-US', { maximumFractionDigits: precision ?? 6 }).format(number)
   return `${value} ${unit}`
+}
+
+/** A chart selection's value exactly as the chart's tooltip prints it (2026-12-09 dialog surfaces
+ *  spec §3.5). The unit describes the series' DATA and `precision` is the tooltip's fixed decimals:
+ *  a 'ratio' (a fraction) prints as the tooltip's percent does, formatPct ×100; a 'percent' (0–100
+ *  data) as formatPct(v / 100); 'USD' as formatCurrency at two decimals, or whole dollars at 0; a
+ *  'count' grouped, at exactly its decimals. Without a precision it is the receipt's own notation,
+ *  which for USD and count is already the tooltip's money and shares string. */
+export function formatSelectionValue({ value, unit, precision }: Pick<SelectionValue, 'value' | 'unit' | 'precision'>): string {
+  if (value === null || !unit || precision === undefined) return formatEvidenceValue(value, unit)
+  const number = Number(value)
+  if (!Number.isFinite(number)) return String(value)
+  if (unit === 'ratio') return formatPct(number, { signed: false, decimals: precision })
+  if (unit === 'percent') return formatPct(number / 100, { signed: false, decimals: precision })
+  if (unit === 'USD') {
+    return precision === 2 ? formatCurrency(number) : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: precision, maximumFractionDigits: precision }).format(number)
+  }
+  // A count's precision is fixed decimals too (review P2 minor 8), never a ceiling that drops a zero.
+  if (unit === 'count') return new Intl.NumberFormat('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision }).format(number)
+  return formatEvidenceValue(value, unit, precision)
 }
 
 /** Reader-facing words for the completeness enum (2026-09-13 spec §5): the server's six values

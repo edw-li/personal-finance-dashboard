@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { everyOpeningTag, topLevelProps } from '../testing/sourceTags'
 
 // The chart grammar's STRUCTURAL promises (2026-09-03 spec §6 success criteria), enforced
 // over the source tree rather than by review: "no `<EChart` outside `ChartCard` (tests
@@ -208,6 +209,30 @@ describe('chart mount audits (spec §6)', () => {
     expect(nameless).toEqual([])
   })
 
+  it('every card the generic adapter explains says what its data is (2026-12-09 dialog surfaces spec §10.2)', () => {
+    // Review C3: a card with no domain adapter and no legacy click handler is explained by the generic
+    // adapter, which prints each value in the card's `selectionUnit` — without one, a raw number. Nested
+    // cards count: the donuts a card's renderSelection draws in its own explain dialog.
+    const generic = chartHosts.flatMap(({ file, text }) => everyOpeningTag(text, 'ChartCard')
+      .map((tag) => ({ file, tag, own: topLevelProps(tag) }))
+      .filter(({ own }) => !/\bselectionAdapter=/.test(own) && !/\bonClick=/.test(own)))
+    // 22 at the 2026-12-09 dialogs batch (spec §3.5's list): a floor, so a walk that stopped seeing them fails.
+    expect(generic.length).toBeGreaterThanOrEqual(22)
+    expect(generic.filter(({ own }) => !/\bselectionUnit=/.test(own)).map(({ file, tag }) => `${file}: ${tag.slice(0, 80)}`)).toEqual([])
+  })
+
+  it('every card whose Table twin the generic row reader reads says what its numbers are (review minor 2)', () => {
+    // A card with a table and no rowSelection of its own pins a row through selectionFromRow, which prints
+    // each number in the card's `selectionUnit` — without one, a raw number. A page adapter's card counts:
+    // its clicks are the page's, its table rows are not.
+    const tabled = chartHosts.flatMap(({ file, text }) => everyOpeningTag(text, 'ChartCard')
+      .map((tag) => ({ file, tag, own: topLevelProps(tag) }))
+      .filter(({ own }) => /\bcsv=/.test(own) && !/\browSelection=/.test(own)))
+    // 23 at the 2026-12-09 dialogs batch: a floor, so a walk that stopped seeing them fails.
+    expect(tabled.length).toBeGreaterThanOrEqual(23)
+    expect(tabled.filter(({ own }) => !/\bselectionUnit=/.test(own)).map(({ file, tag }) => `${file}: ${tag.slice(0, 80)}`)).toEqual([])
+  })
+
   it('every ChartCard also carries the card’s other required prose (hint, empty, exportName)', () => {
     // The compiler already requires these; asserting them here means the audit's own
     // ariaLabel check is reading WHOLE tags — a truncated read would drop these too.
@@ -239,6 +264,17 @@ describe('the matchers themselves', () => {
   it('reads both the self-closing and the children form, and every tag in a file', () => {
     const text = `<ChartCard a="1" />\n<div/>\n<ChartCard b="2">\n  <p/>\n</ChartCard>`
     expect(openingTags(text, 'ChartCard')).toEqual(['<ChartCard a="1" />', '<ChartCard b="2">'])
+  })
+
+  it('reads a card nested in another card\'s expression, and tells each tag\'s own props from its children\'s', () => {
+    const text = `<ChartCard a="1" selectionAdapter={pick} renderSelection={(s) => <ChartCard b="2" selectionUnit={U} />} />`
+    const tags = everyOpeningTag(text, 'ChartCard')
+    expect(tags).toEqual([text, '<ChartCard b="2" selectionUnit={U} />'])
+    // The outer card's own props hold its adapter, not the nested card's unit.
+    expect(topLevelProps(tags[0])).toBe('<ChartCard a="1" selectionAdapter={} renderSelection={} />')
+    expect(/\bselectionUnit=/.test(topLevelProps(tags[0]))).toBe(false)
+    expect(/\bselectionUnit=/.test(topLevelProps(tags[1]))).toBe(true)
+    expect(everyOpeningTag('<ChartCardProps x="1" />', 'ChartCard')).toEqual([])
   })
 
   it('finds no tag when the component is absent', () => {

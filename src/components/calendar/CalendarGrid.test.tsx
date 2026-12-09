@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
+import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { calendarEvent } from '../../testing/calendarFixtures'
 import type { CalendarEvent } from '../../types/api'
@@ -186,6 +187,25 @@ describe('CalendarGrid', () => {
     expect(handlers.onActiveDay).toHaveBeenLastCalledWith('2026-10-15')
     fireEvent.keyDown(active, { key: 'Enter' })
     expect(handlers.onOpenDay).toHaveBeenCalledWith(SEP15)
+  })
+
+  // A popover's details may open a dialog (Your figure, 2026-12-09 dialog surfaces §4 #12): its content is
+  // portaled out of the grid but stays in the grid's React tree, so its keys bubble to the grid's handler.
+  // They are the dialog's: an arrow edits its box, and PageDown must not page the month under the scrim.
+  it("leaves a portaled dialog's keys alone; the day's openers name the dialog they open", () => {
+    const handlers = mount({
+      openKey: 'rsu:vest:2026-09-16',
+      renderDetails: () => createPortal(<input aria-label="Amount you paid" />, document.body),
+    })
+    const box = screen.getByLabelText('Amount you paid')
+    for (const key of ['ArrowLeft', 'ArrowDown', 'Home', 'End', 'PageDown', 'PageUp', 'Enter', ' ']) {
+      expect(fireEvent.keyDown(box, { key })).toBe(true)
+    }
+    expect(handlers.onActiveDay).not.toHaveBeenCalled()
+    expect(handlers.onMonthStep).not.toHaveBeenCalled()
+    expect(handlers.onOpenDay).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Open Sep 16, 2026' }).getAttribute('aria-haspopup')).toBe('dialog')
+    expect(cell(SEP15).querySelector('button.cal-more')?.getAttribute('aria-haspopup')).toBe('dialog')
   })
 
   it('an arrow off the last day of the month steps the month', () => {

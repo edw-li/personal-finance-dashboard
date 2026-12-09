@@ -6,7 +6,9 @@ import { ApiError } from '../../api/client'
 import { compReview, rsuGrant } from '../../testing/compFixtures'
 import type { CompEventOut, ReviewPreviewOut, RsuGrantOut } from '../../types/api'
 import ToastProvider from '../ToastProvider'
+import DetailPanelProvider from '../details/DetailPanelProvider'
 import { hintLabel } from '../InfoHint'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 import CompReviewsPanel from './CompReviewsPanel'
 
 vi.mock('../../api/comp', () => ({
@@ -165,6 +167,8 @@ const NEW_GRANT = rsuGrant({ id: 24, label: 'FY33 Focal Grant', shares: 160, com
 
 let stored: CompEventOut[] = []
 const reloads = vi.fn()
+// A test that reads the moment between a save and its reload holds the reload here.
+let reloadHeld: Promise<void> | null = null
 
 function Harness({ grants }: { grants: RsuGrantOut[] | null }) {
   const [events, setEvents] = useState<CompEventOut[]>(stored)
@@ -174,6 +178,7 @@ function Harness({ grants }: { grants: RsuGrantOut[] | null }) {
       grants={grants}
       onChanged={async () => {
         reloads()
+        if (reloadHeld !== null) await reloadHeld
         setEvents([...stored])
       }}
     />
@@ -182,10 +187,13 @@ function Harness({ grants }: { grants: RsuGrantOut[] | null }) {
 
 function renderPanel({ events = [DECEMBER, MARCH], grants = GRANTS }: { events?: CompEventOut[]; grants?: RsuGrantOut[] | null } = {}) {
   stored = events
+  // The app's order (App.tsx): the toasts outside the dialog layer's provider, the page inside it.
   return render(
     <MemoryRouter>
       <ToastProvider>
-        <Harness grants={grants} />
+        <DetailPanelProvider>
+          <Harness grants={grants} />
+        </DetailPanelProvider>
       </ToastProvider>
     </MemoryRouter>,
   )
@@ -200,8 +208,19 @@ const cell = (id: number, header: string) => {
   return row(id).children[index] as HTMLElement
 }
 const polite = () => document.querySelector('.toast-region:not(.toast-region-alert)')?.textContent ?? ''
+/** The page under the dialogs: inert while one is open (2026-12-09 dialog surfaces spec §2.2). */
+const page = () => (document.querySelector('section.comp-reviews') as HTMLElement).closest('.detail-layout-content') as HTMLElement
+const backdrop = () => document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+/** A dialog's own × ("Close"), never a form's Close or Cancel. */
+const closeX = (name: string) => within(screen.getByRole('dialog', { name })).getByRole('button', { name: 'Close' })
+
+// Browser focus rules (2026-12-09 dialog surfaces, review decision I7): a form parked out of the page,
+// or the page under an open dialog, refuses the caret here as it does in a browser.
+let restoreFocus: () => void
 
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
+  reloadHeld = null
   reloads.mockReset()
   vi.mocked(updateEvent).mockReset()
   vi.mocked(deleteEvent).mockReset()
@@ -219,6 +238,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
 })
 
@@ -405,15 +425,35 @@ describe('CompReviewsPanel — a row’s grants and checks', () => {
 })
 
 describe('CompReviewsPanel — editing a review', () => {
-  it('reveals the editor, marks its row, and returns Escape to the row’s Edit', async () => {
+  it('opens the editor in its own dialog, marks its row, and returns Escape, × and Cancel to the row’s Edit', async () => {
     renderPanel()
     const edit = screen.getByRole('button', { name: 'Edit the FY31 Focal review' })
-    fireEvent.click(edit)
-    await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
-    expect(row(1).getAttribute('aria-current')).toBe('true')
-    fireEvent.keyDown(field('Review name'), { key: 'Escape' })
-    expect(document.activeElement).toBe(edit)
-    expect(screen.queryByLabelText('Review name')).toBeNull()
+    // It opens a dialog (2026-12-09 dialog surfaces spec §4 #3), and says so.
+    expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
+    const endings = [
+      // The provider's Escape is the form's Escape now: it runs the edit's own Cancel.
+      () => fireEvent.keyDown(field('Review name'), { key: 'Escape' }),
+      () => fireEvent.click(closeX('Edit FY31 Focal')),
+      () => fireEvent.click(screen.getByRole('button', { name: 'Cancel the comp review edit' })),
+    ]
+    for (const end of endings) {
+      fireEvent.click(edit)
+      // Titled with the form's own heading words, large; the caret in the review's name.
+      const dialog = screen.getByRole('dialog', { name: 'Edit FY31 Focal' })
+      expect(dialog.classList.contains('dialog-l')).toBe(true)
+      expect(dialog.querySelector('.dialog-subtitle')).toBeNull()
+      await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+      expect(dialog.contains(field('Review name'))).toBe(true)
+      // The form's actions are its last child: in the dialog, its sticky foot.
+      expect(dialog.querySelector('form')!.lastElementChild!.className).toBe('comp-form-actions dialog-foot')
+      expect(row(1).getAttribute('aria-current')).toBe('true')
+      expect(page().hasAttribute('inert')).toBe(true)
+      end()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(edit)
+      expect(screen.queryByLabelText('Review name')).toBeNull()
+      expect(row(1).hasAttribute('aria-current')).toBe(false)
+    }
   })
 
   it('pre-fills from the row and PATCHes the FULL row, a cleared box as an explicit null', async () => {
@@ -469,10 +509,67 @@ describe('CompReviewsPanel — editing a review', () => {
 
     await waitFor(() => expect(reloads).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(cell(1, 'Notes').textContent).toBe('promotion letter'))
+    // The save ended the edit, and its dialog with it.
+    expect(screen.queryByRole('dialog')).toBeNull()
     const edit = screen.getByRole('button', { name: 'Edit the FY31 Focal review' })
     await waitFor(() => expect(document.activeElement).toBe(edit))
     expect(row(1).hasAttribute('data-flash')).toBe(true)
     expect(screen.queryByLabelText('Review name')).toBeNull()
+  })
+
+  it('never strands the caret when the edited review goes away under its dialog: the trigger takes it', async () => {
+    // Another tab deleted the review under the open edit, and the page's next feed lands while the
+    // dialog is up: the panel is handed the other tab's events, without it. The dialog closes with
+    // its review, and the caret goes to the button that records a review, never to <body>: the row's
+    // own Edit has gone with it. Rendered straight, not through the harness, so a rerender can hand
+    // the panel that feed.
+    const panel = (events: CompEventOut[]) => (
+      <MemoryRouter>
+        <ToastProvider>
+          <DetailPanelProvider>
+            <CompReviewsPanel events={events} grants={GRANTS} onChanged={reloads} />
+          </DetailPanelProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+    const view = render(panel([DECEMBER, MARCH]))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+
+    view.rerender(panel([DECEMBER]))
+
+    expect(row(1)).toBeNull()
+    expect(row(2)).not.toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Record a comp review/ }))
+    // Nothing on this page asked for that feed.
+    expect(reloads).not.toHaveBeenCalled()
+  })
+
+  it('holds Escape, × and Cancel while the edit saves, so its status is never put away unseen', async () => {
+    let land!: (saved: CompEventOut) => void
+    vi.mocked(updateEvent).mockReturnValueOnce(new Promise((resolve) => { land = resolve }))
+    renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('Review notes', 'promotion letter')
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    expect(updateEvent).toHaveBeenCalledTimes(1)
+
+    // Held the house way: quiet, never natively disabled, and a press is swallowed.
+    const x = closeX('Edit FY31 Focal') as HTMLButtonElement
+    expect(x.getAttribute('aria-disabled')).toBe('true')
+    expect(x.disabled).toBe(false)
+    fireEvent.click(x)
+    fireEvent.keyDown(field('Review notes'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the comp review edit' }))
+    expect(screen.getByRole('dialog', { name: 'Edit FY31 Focal' })).toBeTruthy()
+    expect(field('Review notes').value).toBe('promotion letter')
+
+    stored = [DECEMBER, { ...MARCH, notes: 'promotion letter' }]
+    await act(async () => land({ ...MARCH, notes: 'promotion letter' }))
+    // The landed save ends the edit, and its dialog closes itself.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
   })
 
   it('canonicalizes a grouped base and evaluates an = in a money box, but ships a count’s = verbatim', async () => {
@@ -616,31 +713,92 @@ describe('CompReviewsPanel — recording a review from its statement', () => {
     type('Target value', '20000')
   }
 
-  it('opens the form in place; closing keeps what was typed, and Discard draft lets it go', async () => {
+  it('opens the form in its own dialog; closing keeps what was typed, and Discard draft lets it go', async () => {
     renderPanel()
+    // It opens a dialog (2026-12-09 dialog surfaces spec §4 #3), and says whether that dialog is up.
+    expect(add().getAttribute('aria-haspopup')).toBe('dialog')
+    expect(add().getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(add())
     expect(add().getAttribute('aria-expanded')).toBe('true')
+    const dialog = screen.getByRole('dialog', { name: 'Record a comp review' })
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
     await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+    expect(dialog.contains(field('Review name'))).toBe(true)
     type('Review name', 'FY33 Focal')
 
     // Escape closes it and hands the caret back to the button that opened it.
     fireEvent.keyDown(field('Review name'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByLabelText('Review name')).toBeNull()
+    expect(add().getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(add())
     expect(add().textContent).toBe('Record a comp review · draft kept')
 
-    // An edit takes the card's one form slot; the statement's draft waits for it.
+    // The dialog's × and the form's Cancel do the same, the draft kept through each.
+    const endings = [
+      () => fireEvent.click(closeX('Record a comp review')),
+      () => fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' })),
+    ]
+    for (const end of endings) {
+      fireEvent.click(add())
+      await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+      expect(field('Review name').value).toBe('FY33 Focal')
+      end()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(add())
+      expect(add().textContent).toBe('Record a comp review · draft kept')
+    }
+
+    // One form at a time: batch 2 let a row's Edit take the card's one form slot over the open
+    // statement form. Under a dialog the page is inert (spec §2.2), so the rows wait until it closes;
+    // the edit is a dialog of its own, and the statement's draft waits through it.
     fireEvent.click(add())
+    expect(page().hasAttribute('inert')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' }))
+    expect(page().hasAttribute('inert')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
-    expect(screen.getByRole('heading', { name: 'Edit FY31 Focal' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Edit FY31 Focal' })).toBeTruthy()
+    // The form keeps its own heading (the dialog's CSS hides it under the header's same words).
+    expect(document.getElementById('comp-review-form-title')?.textContent).toBe('Edit FY31 Focal')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the comp review edit' }))
     fireEvent.click(add())
     expect(field('Review name').value).toBe('FY33 Focal')
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }))
     expect(field('Review name').value).toBe('')
     expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull()
-    fireEvent.click(add())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' }))
     expect(add().textContent).toBe('Record a comp review')
+  })
+
+  it('ignores a click outside either dialog: a stray click never puts a form away (D6)', () => {
+    renderPanel()
+    fireEvent.click(add())
+    type('Review name', 'FY33 Focal')
+    fireEvent.pointerDown(backdrop())
+    fireEvent.click(backdrop())
+    expect(screen.getByRole('dialog', { name: 'Record a comp review' })).toBeTruthy()
+    expect(field('Review name').value).toBe('FY33 Focal')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('Review notes', 'promotion letter')
+    fireEvent.pointerDown(backdrop())
+    fireEvent.click(backdrop())
+    expect(screen.getByRole('dialog', { name: 'Edit FY31 Focal' })).toBeTruthy()
+    expect(field('Review notes').value).toBe('promotion letter')
+  })
+
+  it('adds and removes a grant row inside the dialog, the caret following', async () => {
+    renderPanel()
+    fireEvent.click(add())
+    const dialog = screen.getByRole('dialog', { name: 'Record a comp review' })
+    await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+    // A new row's first box takes the caret; its Remove hands it to Add grant — in the dialog.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add grant to this review' }))
+    expect(document.activeElement).toBe(document.getElementById('comp-review-grant-label-1'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant 2' }))
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Add grant to this review' }))
   })
 
   it('saves the review with its grants, says so with an Undo, and puts the caret on the new row', async () => {
@@ -648,6 +806,9 @@ describe('CompReviewsPanel — recording a review from its statement', () => {
       stored = [DECEMBER, MARCH, NEW_REVIEW]
       return { data: { event: NEW_REVIEW, grants: [NEW_GRANT] }, batchId: 'review-batch-5' }
     })
+    // The reload is held, so the moment between the save and its list can be read.
+    let release!: () => void
+    reloadHeld = new Promise<void>((resolve) => { release = resolve })
     renderPanel()
     fireEvent.click(add())
     fillNewReview()
@@ -659,6 +820,12 @@ describe('CompReviewsPanel — recording a review from its statement', () => {
       refresh_rsus: '160',
       grants: [{ label: 'FY33 Focal Grant', shares: 160, grant_value: '20000' }],
     })
+    // The save closes the dialog and the caret goes to the button that opened it — handed there once
+    // the dialog has closed, the page under it inert until then (2026-12-09 dialog surfaces §10.1) ...
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(add())
+    // ... until the reloaded list has the row: its Edit takes the caret.
+    await act(async () => release())
     const edit = await screen.findByRole('button', { name: 'Edit the FY33 Focal review' })
     await waitFor(() => expect(document.activeElement).toBe(edit))
     expect(row(5).hasAttribute('data-flash')).toBe(true)
@@ -709,6 +876,54 @@ describe('CompReviewsPanel — recording a review from its statement', () => {
     fireEvent.click(add())
     expect(field('Annual pay').value).toBe('')
     expect(field('Review name').value).toBe('')
+  })
+
+  it('commits a money box’s figure into the kept draft when the dialog closes from it (D16)', async () => {
+    renderPanel()
+    fireEvent.click(add())
+    await waitFor(() => expect(document.activeElement).toBe(field('Review name')))
+    // The caret stays in a money box whose blur rewrites it ("$145,000" → "145000") while the dialog's
+    // × is pressed — a press that leaves the caret where it was, as Safari's does. The close must blur
+    // the box, so its figure lands in the draft the panel keeps, before the form goes (2026-12-09
+    // dialog surfaces spec D16): under the dialog the page is inert, and the caret's move to the
+    // trigger no longer blurs it by itself.
+    act(() => field('Annual pay').focus())
+    type('Annual pay', '$145,000')
+    fireEvent.click(closeX('Record a comp review'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(add())
+
+    fireEvent.click(add())
+    act(() => field('Annual pay').focus())
+    // Focused, the box shows the draft's own text: the canonical figure its blur committed.
+    expect(field('Annual pay').value).toBe('145000')
+  })
+
+  it('holds Escape, × and Cancel while the statement saves, the trigger quiet too', async () => {
+    let land!: (created: Awaited<ReturnType<typeof createReview>>) => void
+    vi.mocked(createReview).mockReturnValueOnce(new Promise((resolve) => { land = resolve }))
+    renderPanel()
+    fireEvent.click(add())
+    fillNewReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    expect(createReview).toHaveBeenCalledTimes(1)
+
+    // Held the house way: quiet, never natively disabled, and a press is swallowed.
+    const x = closeX('Record a comp review') as HTMLButtonElement
+    expect(x.getAttribute('aria-disabled')).toBe('true')
+    expect(x.disabled).toBe(false)
+    fireEvent.click(x)
+    fireEvent.keyDown(field('Review name'), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' }))
+    expect(screen.getByRole('dialog', { name: 'Record a comp review' })).toBeTruthy()
+    expect(add().getAttribute('aria-disabled')).toBe('true')
+    expect(field('Review name').value).toBe('FY33 Focal')
+
+    stored = [DECEMBER, MARCH, NEW_REVIEW]
+    await act(async () => land({ data: { event: NEW_REVIEW, grants: [NEW_GRANT] }, batchId: 'review-batch-5' }))
+    // The landed save closes its dialog itself.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(add().getAttribute('aria-disabled')).toBeNull())
   })
 })
 

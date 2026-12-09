@@ -42,9 +42,15 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
   })
 
   it('keeps an inset foot’s buttons from breaking their words, and leaves the refusal’s line to the grammar', () => {
-    expect(declarationsFor('.comp-page .form-inset-foot .button')).toContain('white-space: nowrap;')
-    // The refusal's own line is panels.css's now (.form-inset-foot .error-banner, formGrammar.test.ts),
-    // for every inset's foot: a page copy here would only shadow it.
+    // Anchored on the two forms, not the page (2026-12-09 dialog surfaces spec §10.3): in a dialog the
+    // forms sit outside .comp-page, where a page-scoped rule no longer reaches them. Same weight, (0,3,0).
+    for (const form of ['.comp-grant-form', '.comp-exception-form']) {
+      expect(declarationsFor(`${form} .form-inset-foot .button`), form).toContain('white-space: nowrap;')
+      // The refusal's own line is panels.css's now (.form-inset-foot .error-banner, formGrammar.test.ts),
+      // for every inset's foot: a page copy here would only shadow it.
+      expect(() => declarationsFor(`${form} .form-inset-foot .error-banner`), form).toThrow()
+    }
+    expect(() => declarationsFor('.comp-page .form-inset-foot .button')).toThrow()
     expect(() => declarationsFor('.comp-page .form-inset-foot .error-banner')).toThrow()
   })
 
@@ -97,5 +103,40 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     // The review form keeps its actions row and its word boxes.
     expect(declarationsFor('.comp-form-actions')).toContain('flex-wrap: wrap;')
     expect(declarationsFor('.comp-review-form .comp-text')).toContain('font-family: inherit;')
+  })
+})
+
+// The three forms open in dialogs (2026-12-09 dialog surfaces spec §4 #1–#3): portaled to <body>, out of
+// .comp-page, so a rule scoped by the page no longer reaches them. Each that did is anchored on the form as
+// well, at the same weight (spec §10.3); the controller compares the computed styles, inline against dialog.
+describe('CompPage.css — the forms in dialogs (2026-12-09 dialog surfaces spec §10.3)', () => {
+  it('gives the review form’s hints and asides the page’s look in its dialog: one rule, two anchors', () => {
+    expect(declarationsFor('.comp-review-form .hint')).toBe(declarationsFor('.comp-page .hint'))
+    expect(declarationsFor('.comp-review-form .sub')).toBe(declarationsFor('.comp-page .sub'))
+    expect(declarationsFor('.comp-review-form .hint')).toContain('font-size: 0.75rem;')
+    expect(declarationsFor('.comp-review-form .sub')).toContain('font-size: 11px;')
+    // The checks box's hints keep their own margin: the same weight, later in the sheet.
+    expect(declarationsFor('.comp-checks-box .hint')).toContain('margin: 0;')
+    expect(css.indexOf('.comp-checks-box .hint')).toBeGreaterThan(css.indexOf('.comp-review-form .hint'))
+  })
+
+  it('lets the dialog frame the review form, its header carrying the form’s title', () => {
+    // As dialog.css does for an inset (.dialog-body .form-inset): the dialog is the frame. Two classes,
+    // so it outranks the form's own (0,1,0) frame in any load order.
+    const frame = declarationsFor('.dialog-body .comp-review-form')
+    for (const declaration of ['margin: 0;', 'padding: 0;', 'border: 0;', 'border-radius: 0;', 'background: none;']) {
+      expect(frame, declaration).toContain(declaration)
+    }
+    // The header says "Record a comp review" or "Edit {label}" already (as .form-inset-head, M9); the
+    // form keeps its heading for its own name (aria-labelledby).
+    expect(declarationsFor('.dialog-body .comp-review-form-title')).toContain('display: none;')
+    // On the page — outside a dialog — the form keeps its frame and title.
+    expect(declarationsFor('.comp-review-form')).toContain('border: 1px solid var(--border);')
+    expect(declarationsFor('.comp-review-form-title')).toContain('font-size: 0.95rem;')
+    // Its grant rows are --surface tiles on the form's own --surface-2 on the page. On the dialog's
+    // --surface they step up to --surface-2: the house grammar for a panel nested on --surface
+    // (the raised inset's fill before forms moved into dialogs). Three classes, over the page rule's two.
+    expect(declarationsFor('.dialog-body .comp-review-form .comp-grant-row')).toContain('background: var(--surface-2);')
+    expect(declarationsFor('.comp-review-form .comp-grant-row')).toContain('background: var(--surface);')
   })
 })

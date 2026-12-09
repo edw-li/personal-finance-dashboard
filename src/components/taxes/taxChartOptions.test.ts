@@ -11,6 +11,8 @@ import {
 } from '../../charts/theme'
 import { lightFromDark, recolorOption } from '../../charts/recolor'
 import { WARM_TINT } from '../../charts/scales'
+import { selectionFromOption } from '../../charts/selection'
+import { formatSelectionValue } from '../../utils/metricReceipt'
 import { isGrammarTooltip } from '../../charts/tooltip'
 import { tooltipRows } from '../../testing/tooltipRows'
 import { DARK, LIGHT, contrastRatio, luminance } from '../../theme/tokens'
@@ -24,6 +26,7 @@ import {
   marginalLadderOption,
   taxTrendCsv,
   trendOption,
+  trendYearNotes,
   waterfallCsv,
   waterfallOption,
   whatIfDeltaBarOption,
@@ -680,6 +683,15 @@ describe('trendOption — the year still in progress (2026-09-23 spec §C5, §C7
     expect(hover(1, '2025').foot).toEqual(['Effective rate 31.5%'])
   })
 
+  // Review round 3 (2026-12-09 dialog surfaces): the panel's own year adapter notes what that head says,
+  // in its words — the table's Status cell — and nothing for a year that has ended.
+  it("gives the explain dialog the head's estimate words for that year, and none once it has ended", () => {
+    expect(trendYearNotes(2026, '2026-09-23')).toEqual({ explain: { notes: ['Estimate (in progress)'] } })
+    expect(taxTrendCsv([summaryFixture(2026)], { today: '2026-09-23' }).rows[0].at(-1)).toBe('Estimate (in progress)')
+    expect(trendYearNotes(2025, '2026-09-23')).toEqual({})
+    expect(trendYearNotes(2026, '2027-01-02')).toEqual({})
+  })
+
   it('draws nothing as an estimate without a today, or once every year has ended', () => {
     expect(seriesOf(trendOption(feed()))[0].data).toEqual([40782.88, 51355.09, 57160.35])
     expect(seriesOf(trendOption(feed(), { today: '2027-01-02' }))[0].data).toEqual([
@@ -854,6 +866,25 @@ describe('marginalLadderOption', () => {
       [50000, 'Federal'],
       [60000, 'State'],
     ])
+  })
+
+  // 2026-12-09 dialog surfaces spec §3.5 (review C4): a cell's bar is the bracket's span, but its
+  // tooltip leads with the rate; the income diamond is [income, lane]. The explain dialog prints
+  // each tooltip's own lead.
+  it("carries each bracket's rate as its explainValue: the dialog prints the tooltip's lead for a cell and a diamond", () => {
+    const option = marginalLadderOption([fedRow, stateRow])! as unknown as EChartsOption & {
+      tooltip: { formatter: (p: unknown) => string }
+      series: { data: ({ value: number; explainValue: number } | null)[]; tooltip?: { formatter: (p: unknown) => string } }[]
+    }
+    expect(option.series[2].data[0]).toMatchObject({ value: 53375, explainValue: 0.22 })
+    expect(option.series[1].data[1]).toMatchObject({ value: 59000, explainValue: 0.093 })
+    const unit = { 'Taxable income': { unit: 'USD' }, default: { unit: 'ratio', precision: 1 } } as const
+    const cell = selectionFromOption(option, { seriesIndex: 2, dataIndex: 0, name: 'Federal' }, 'marginal-ladder', { unit })
+    expect(cell).toMatchObject({ label: 'Federal', values: [{ label: 'Bracket 3', value: 0.22, unit: 'ratio', precision: 1 }] })
+    expect(formatSelectionValue(cell!.values[0])).toBe(tooltipRows(option.tooltip.formatter({ dataIndex: 0, seriesIndex: 2 })).lead)
+    const diamond = selectionFromOption(option, { seriesIndex: 4, dataIndex: 1, name: 'State' }, 'marginal-ladder', { unit })
+    expect(diamond).toMatchObject({ label: 'State', values: [{ label: 'Taxable income', value: 60000, unit: 'USD' }] })
+    expect(formatSelectionValue(diamond!.values[0])).toBe(tooltipRows(option.series[4].tooltip!.formatter({ dataIndex: 1 })).lead)
   })
 
   it('caps the open top bracket 15% past the larger of income and top floor', () => {

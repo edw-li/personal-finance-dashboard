@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
 import { useConfirm } from '../feedback/confirm'
 import { useLatest } from '../reorder/useLatest'
-import { usePopoverDismiss } from '../usePopoverDismiss'
 import { FeedBanner } from '../shell/Feed'
 import './taxes.css'
 
 /**
  * "New tax year…" — the page's primary action, in PageFrame's actions slot (2026-09-13 polish
  * spec §11; audit A3/S1: the create/delete row sat in a <details> above every view's results).
- * One popover holds the whole year-management row: the year box and Create, and under a rule the
- * "Delete {year}…" door. Its confirmation leaves the menu standing, so Cancel and Escape return
- * to the control that asked and an accepted question still names the same year.
+ * It opens a dialog (2026-12-09 dialog surfaces spec §4 #16) that holds the whole year-management
+ * row: the year box and Create, and in the dialog's foot the "Delete {year}…" door. Its
+ * confirmation is anchored to that door and stands over the dialog, so Cancel and Escape return to
+ * the control that asked and an accepted question still names the same year.
  *
  * The PAGE keeps the state and the requests (newYear, createYear, deleteYear); this component
- * owns whether it is open. `onCreate` resolves true when the
- * year now exists — the popover closes on it and hands focus back to the trigger.
+ * owns whether the dialog is open. `onCreate` resolves true when the year now exists — the dialog
+ * closes on it and hands focus back to the trigger.
  */
 export default function TaxYearMenu({
   newYear,
@@ -33,7 +34,7 @@ export default function TaxYearMenu({
 }: {
   newYear: string
   onNewYearChange: (value: string) => void
-  /** Resolves true when the year was created (the popover closes), false when it was refused. */
+  /** Resolves true when the year was created (the dialog closes), false when it was refused. */
   onCreate: (anchor: HTMLElement) => Promise<boolean>
   creating: boolean
   createError: string | null
@@ -44,31 +45,39 @@ export default function TaxYearMenu({
   createHint: string
   /** null → the delete door renders shut, as "Delete year…". */
   selectedYear: number | null
-  /** Runs AFTER the in-popover confirm: the page's deleteYear asks nothing further. */
+  /** Runs AFTER the in-dialog confirm: the page's deleteYear asks nothing further. */
   onDelete: () => void
   deleteDisabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const surfaceRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const createRef = useRef<HTMLButtonElement>(null)
   const confirm = useConfirm()
   const latest = useLatest({ selectedYear, deleteDisabled, onDelete })
+  // The dialog was open in an earlier commit: the fallback landing below tells a close from a first
+  // render.
+  const wasOpen = useRef(false)
 
-  // Stable across renders: usePopoverDismiss keys its effect on the callback, so a fresh closure
-  // per keystroke in the year box would tear the document listeners down and re-add them on every
-  // character typed (2026-09-13 review round).
-  const close = useCallback(() => {
-    setOpen(false)
-  }, [])
-  // Outside pointerdown and Escape close it; focus returns to the trigger (the shared hook).
-  usePopoverDismiss(open, close, triggerRef, surfaceRef)
+  const close = () => setOpen(false)
 
-  // The year box takes the caret when the popover opens — DOM calls only, no state.
-  useEffect(() => {
-    if (open) inputRef.current?.focus()
+  // Where the caret goes when the dialog closes (Create, a delete, × or Escape). The primary
+  // landing is the provider's: the dialog's returnTo, this trigger, takes it back after the commit
+  // that removes the entry. This effect is the fallback for a render without the provider (tests,
+  // embeds), where the content renders inline and nothing else would land it. Under the provider
+  // it focuses the same trigger in the closing commit, once the dialog's cleanup has released the
+  // inert page, so the provider finds the caret already there. No handler focuses the trigger
+  // itself: they all run while the page is still inert.
+  useLayoutEffect(() => {
+    if (open) {
+      wasOpen.current = true
+      return
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    triggerRef.current?.focus()
   }, [open])
+
   return (
     <div className="tax-year-menu">
       <BusyButton
@@ -82,13 +91,20 @@ export default function TaxYearMenu({
       >
         New tax year…
       </BusyButton>
-      {open && (
-        <div
-          ref={surfaceRef}
-          className="popover-surface tax-year-popover"
-          role="dialog"
-          aria-label="New tax year"
-        >
+      {/* Mount on open; a form, so a click outside never puts it away (spec D6). The year box
+          takes the caret once the dialog is up. */}
+      <Dialog
+        id="taxes:new-tax-year"
+        open={open}
+        title="New tax year"
+        size="s"
+        closeOnBackdrop={false}
+        busy={creating}
+        returnTo={triggerRef}
+        initialFocus={inputRef}
+        onClose={close}
+      >
+        <div className="tax-year-dialog">
           <form
             className="new-year-form"
             // The bounds are enforced (and worded) by the page's createYear. Left to the browser,
@@ -101,7 +117,6 @@ export default function TaxYearMenu({
               void onCreate(createRef.current).then((created) => {
                 if (!created) return
                 close()
-                triggerRef.current?.focus()
               })
             }}
           >
@@ -123,8 +138,8 @@ export default function TaxYearMenu({
             <span className="drill-hint">{createHint}</span>
           </form>
           <FeedBanner error={createError} />
-          {/* Create names the year in the box; Delete names the selected year. */}
-          <div className="tax-year-delete">
+          {/* The dialog's foot. Create names the year in the box; Delete names the selected year. */}
+          <div className="tax-year-delete dialog-foot">
             <BusyButton
               type="button"
               className="button"
@@ -143,14 +158,13 @@ export default function TaxYearMenu({
                 if (!accepted || latest.current.selectedYear !== year || latest.current.deleteDisabled) return
                 latest.current.onDelete()
                 close()
-                triggerRef.current?.focus()
               }}
             >
               {selectedYear === null ? 'Delete year…' : `Delete ${selectedYear}…`}
             </BusyButton>
           </div>
         </div>
-      )}
+      </Dialog>
     </div>
   )
 }

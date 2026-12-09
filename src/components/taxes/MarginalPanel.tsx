@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import type { TaxBracketsOut, TaxSummaryOut } from '../../types/api'
 import { formatCurrency } from '../../utils/format'
 import {
@@ -86,6 +87,7 @@ export default function MarginalPanel({
       option={model.option}
       empty="No federal or state bracket tables for this year yet — the ladder has nothing to walk. Enter them in Tax tables."
       exportName={`marginal-ladder-${summary.year}`}
+      selectionUnit={SELECTION_UNITS.marginalLadder}
       csv={() => ladderCsv(model.rows)}
       height={170}
       footer={

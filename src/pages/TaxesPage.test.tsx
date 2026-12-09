@@ -18,12 +18,15 @@ import type {
 import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import TaxesPage from './TaxesPage'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate } from '../testing/filingFixtures'
 import { ConfirmProvider } from '../components/feedback/confirm'
 
-// Page tests choose answers to discard questions; the year-delete popover stays real so
-// its menu and focus behavior are exercised here as well as in TaxYearMenu's own tests.
+// Page tests choose answers to discard questions; the year delete's question (the house confirm,
+// asked over the year dialog) stays real so its focus behavior is exercised here as well as in
+// TaxYearMenu's own tests.
 vi.mock('../components/feedback/confirm', async (importOriginal) => {
   const original = await importOriginal<typeof import('../components/feedback/confirm')>()
   return {
@@ -467,11 +470,16 @@ function LocationProbe() {
 const navType = () => screen.getByTestId('nav-type').textContent
 
 // Every render goes through a router: the page reads the what-if deep-link params with
-// useSearchParams, which is not optional about its router.
-const renderPage = (entry = '/taxes') =>
+// useSearchParams, which is not optional about its router. `withDialogs` adds the app's dialog
+// layer, nested as App.tsx nests it: New tax year… and the filing status's Change… open in it
+// (2026-12-09 dialog surfaces spec §4 #16–#17). Opt-in: under it a chart selection opens a dialog
+// too, which the trend's own tests here do not expect.
+const renderPage = (entry = '/taxes', { withDialogs = false }: { withDialogs?: boolean } = {}) =>
   render(
     <MemoryRouter initialEntries={[entry]}>
-      <ConfirmProvider><TaxesPage /></ConfirmProvider>
+      <ConfirmProvider>
+        {withDialogs ? <DetailPanelProvider><TaxesPage /></DetailPanelProvider> : <TaxesPage />}
+      </ConfirmProvider>
       <LocationProbe />
     </MemoryRouter>,
   )
@@ -667,7 +675,7 @@ describe('TaxesPage — the server’s year (2026-09-23 spec §W11)', () => {
   it('offers the server’s year as the first year to create on an empty database', async () => {
     newYearEve()
     vi.mocked(fetchTaxYears).mockResolvedValue([])
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await screen.findByText(/no tax years yet/i)
     fireEvent.click(screen.getByRole('button', { name: 'New tax year…' }))
     const dialog = screen.getByRole('dialog', { name: 'New tax year' })
@@ -1342,6 +1350,45 @@ describe('TaxesPage', () => {
     expect(screen.queryByText('Tax breakdown — 2023')).toBeNull()
   })
 
+  // Production renders the page under DetailPanelProvider (round 3, the Taxes lane review): there the
+  // pinned year opens in the explain dialog — its figures, its return link and its breakdown — over the
+  // trend, which stays mounted with the pin on its card, as the dock held them on main. Clear selection
+  // in the dialog lets the year go and takes the dialog with it. The test above pins the inline path
+  // (no provider). The card is found by its heading: the dialog's subtitle repeats its title.
+  it('opens a pinned year in the explain dialog over the unchanged trend, under the provider', async () => {
+    const taxed2023 = summaryFor(2023)
+    taxed2023.federal = { ...taxed2023.federal, tax: '1000.00' }
+    vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [taxed2023, summaryFor(2024)] })
+    render(
+      <MemoryRouter initialEntries={['/taxes?section=summary']}>
+        <ConfirmProvider><DetailPanelProvider><TaxesPage /></DetailPanelProvider></ConfirmProvider>
+        <LocationProbe />
+      </MemoryRouter>,
+    )
+    const card = () => screen.getByRole('heading', { name: 'Tax composition by year' }).closest('.card') as HTMLElement
+    const chart = () => within(card()).getAllByTestId('echart')[0]
+    await waitFor(() => expect(chart().getAttribute('data-categories')).toBe('2023,2024'))
+
+    fireEvent.click(chart()) // the mock forwards the first category: 2023
+    const dialog = await screen.findByRole('dialog', { name: 'Tax year 2023' })
+    expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('Tax composition by year')
+    expect(within(dialog).getByRole('article', { name: 'Tax year 2023 selected values' })).toBeTruthy()
+    expect(within(dialog).getByText('Total tax')).toBeTruthy()
+    expect(within(dialog).getByRole('link', { name: 'Open 2023 return' }).getAttribute('href')).toBe('/taxes?section=summary&year=2023')
+    expect(within(dialog).getByText('Tax breakdown — 2023')).toBeTruthy()
+    expect(within(dialog).getByLabelText(/Donut chart of 2023.s tax by jurisdiction/)).toBeTruthy()
+    // The historical canvas stays mounted behind it, the year pinned on its card.
+    expect(chart().getAttribute('data-categories')).toBe('2023,2024')
+    expect(within(card()).getByText('Pinned: Tax year 2023')).toBeTruthy()
+    expect(screen.getByTestId('location').textContent).toContain('comp=2023')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear selection' }))
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('comp='))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(card()).queryByText('Pinned: Tax year 2023')).toBeNull()
+    expect(chart().getAttribute('data-categories')).toBe('2023,2024')
+  })
+
   it('offers an explicit clear action when the selected year has no drawable tax', async () => {
     // Every jurisdiction is zero in the shared fixture: the drill-in opens on a year
     // with no drawable slice, and the button is the only chart-free way back.
@@ -1381,8 +1428,8 @@ describe('TaxesPage', () => {
     renderPage('/taxes?section=summary')
     await screen.findByText(/no tax years yet/i)
 
-    // The exact label, pinned once: every other test here finds it by pattern. It lives inside
-    // the year menu's popover now, so the helper opens that first.
+    // The exact label, pinned once: every other test here finds it by pattern. It lives in the
+    // year menu's dialog now, so the helper opens that first.
     expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(true)
     expect(screen.getByRole('button', { name: 'Delete year…' })).toBeTruthy()
     // A shut door asks nothing and sends nothing.
@@ -1392,7 +1439,7 @@ describe('TaxesPage', () => {
     expect(vi.mocked(deleteTaxYear)).not.toHaveBeenCalled()
   })
 
-  it('arms the delete inside the popover and asks nothing else — a "Keep" leaves the typed work', async () => {
+  it('asks the delete’s one question from the year dialog and nothing else — Cancel leaves the typed work', async () => {
     renderPage('/taxes?section=inputs')
     await readyInputs()
     // Unsaved work, so the discard gate would fire too if the page stacked questions.
@@ -1414,31 +1461,43 @@ describe('TaxesPage', () => {
   })
 
   it('deletes the selected year, then reloads the list and clears the detail panel', async () => {
-    vi.mocked(fetchTaxYears)
-      .mockResolvedValueOnce([year2023, year2024])
-      .mockResolvedValueOnce([year2023])
-    renderPage('/taxes?section=summary')
-    await readyInputs()
-    await waitFor(() => expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(false))
+    // Through the app's dialog layer, under browser focus rules (dialog surfaces, review decision
+    // I7): the inert page takes no caret while the year dialog is up, so the landing below is real.
+    const restoreFocus = installRealisticFocus()
+    try {
+      vi.mocked(fetchTaxYears)
+        .mockResolvedValueOnce([year2023, year2024])
+        .mockResolvedValueOnce([year2023])
+      renderPage('/taxes?section=summary', { withDialogs: true })
+      await readyInputs()
+      await waitFor(() => expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(false))
 
-    fireEvent.click(deleteYearButton())
-    fireEvent.click(confirmDeleteButton())
-    await waitFor(() => expect(vi.mocked(deleteTaxYear)).toHaveBeenCalledWith(2024))
+      fireEvent.click(deleteYearButton())
+      fireEvent.click(confirmDeleteButton())
+      await waitFor(() => expect(vi.mocked(deleteTaxYear)).toHaveBeenCalledWith(2024))
 
-    // The list is reloaded and the deleted year is gone from the chips...
-    await waitFor(() => expect(vi.mocked(fetchTaxYears)).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByRole('button', { name: '2024' })).toBeNull())
-    expect(screen.getByRole('button', { name: '2023' })).toBeTruthy()
-    // ...and nothing is selected, so the editors and the totals went with it rather than
-    // sitting there as a year the server no longer has.
-    expect(await screen.findByText(/select a tax year/i)).toBeTruthy()
-    expect(screen.queryByLabelText('Annual Salary')).toBeNull()
-    expect(screen.queryByText('$123,456.78')).toBeNull()
-    expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(true)
-    // Nothing was refetched for the year that is gone.
-    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(fetchTaxSummary)).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('alert')).toBeNull()
+      // The list is reloaded and the deleted year is gone from the chips...
+      await waitFor(() => expect(vi.mocked(fetchTaxYears)).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByRole('button', { name: '2024' })).toBeNull())
+      expect(screen.getByRole('button', { name: '2023' })).toBeTruthy()
+      // ...and nothing is selected, so the editors and the totals went with it rather than
+      // sitting there as a year the server no longer has.
+      expect(await screen.findByText(/select a tax year/i)).toBeTruthy()
+      expect(screen.queryByLabelText('Annual Salary')).toBeNull()
+      expect(screen.queryByText('$123,456.78')).toBeNull()
+      // The delete has settled with its dialog closed and the caret on the door that opened it.
+      expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull()
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New tax year…' }))
+      // Nothing was refetched for the year that is gone.
+      expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(fetchTaxSummary)).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+      // With no year selected the delete door is shut (read by opening the dialog again, last,
+      // since opening it moves the caret).
+      expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(true)
+    } finally {
+      restoreFocus()
+    }
   })
 
   it('drops an inputs save that echoes into the year being deleted', async () => {
@@ -1772,7 +1831,7 @@ describe('TaxesPage', () => {
   it('reloads the card when the year’s status changes, and again when the change is undone', async () => {
     const thisYear = new Date().getFullYear()
     vi.mocked(fetchTaxYears).mockResolvedValue([yearRow(thisYear)])
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await screen.findByText(`Will I owe? — ${thisYear}`)
     await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalledTimes(1))
 
@@ -1994,6 +2053,29 @@ describe('?comp= composition drill (2026-08-25 spec §2d)', () => {
     }
   })
 
+  // Review round 3 (2026-12-09 dialog surfaces): the drilled year's explain notes what the trend's
+  // tooltip head says of it, in its words — the table's Status cell — and nothing once it has ended.
+  it('notes a drilled year still in progress as the estimate its tooltip head names', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2024, 5, 15)) // mid-June 2024: 2024 has not ended, 2023 has
+    const notesOf = (label: string) =>
+      [...screen.getByRole('article', { name: `${label} selected values` }).querySelectorAll('.explain-notes li')].map(
+        (note) => note.textContent,
+      )
+    try {
+      vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [summaryFor(2023), summaryFor(2024)] })
+      renderPage('/taxes?comp=2024')
+      await screen.findByRole('article', { name: 'Tax year 2024 selected values' })
+      expect(notesOf('Tax year 2024')).toEqual(['Estimate (in progress)'])
+      cleanup()
+      renderPage('/taxes?comp=2023')
+      await screen.findByRole('article', { name: 'Tax year 2023 selected values' })
+      expect(notesOf('Tax year 2023')).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // Review round 1: the hint's estimate sentence and the table's mark exist only while a charted
   // year is still in progress — never as boilerplate on a book of finished years.
   it('says a year is an estimate — in the hint and the table — only while one is charted', async () => {
@@ -2098,7 +2180,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   })
 
   it('names what a status would mean from the server’s rules, and sends nothing until confirmed', async () => {
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
     openStatus()
     expect(vi.mocked(fetchStatusOptions)).toHaveBeenCalledWith(2024)
@@ -2119,7 +2201,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   })
 
   it('PATCHes the new status and reloads the year under it', async () => {
-    renderPage('/taxes?section=inputs')
+    renderPage('/taxes?section=inputs', { withDialogs: true })
     await readyInputs()
     await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1))
 
@@ -2145,8 +2227,37 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     await waitFor(() => expect(statusText()).toBe('Filing status: Married filing jointly · Change…'))
   })
 
+  it('lands the caret on Change… once a status change has closed its dialog, with the year reloading behind it', async () => {
+    // Browser focus rules (dialog surfaces, review decision I7): the inert page takes no caret
+    // while the dialog is up, so Change… can only take it once the dialog has gone.
+    const restoreFocus = installRealisticFocus()
+    try {
+      renderPage('/taxes?section=inputs', { withDialogs: true })
+      await readyInputs()
+      await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1))
+      const trigger = screen.getByRole('button', { name: 'Change…' })
+      openStatus()
+      expect(trigger.closest('[inert]')).not.toBeNull()
+      // The caret opens on the year's own status: 2024 is filed single here.
+      expect(document.activeElement).toBe(within(statusDialog()).getByRole('radio', { name: /^Single/ }))
+      fireEvent.click(within(statusDialog()).getByRole('radio', { name: /^Married filing jointly/ }))
+      await waitFor(() => expect(changeTo('Married filing jointly').getAttribute('aria-disabled') === 'true').toBe(false))
+      fireEvent.click(changeTo('Married filing jointly'))
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Filing status for / })).toBeNull())
+      expect(trigger.closest('[inert]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      // …and it stays there while the year reloads under its new status.
+      await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(statusText()).toBe('Filing status: Married filing jointly · Change…'))
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      restoreFocus()
+    }
+  })
+
   it('offers the standard Undo, which restores the status and reloads the year under it', async () => {
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
     await chooseStatus('Married filing separately')
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
@@ -2177,7 +2288,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   })
 
   it('the Undo asks about unsaved work on the year it reloads, and an accepted answer forgets its drafts', async () => {
-    renderPage('/taxes?section=inputs')
+    renderPage('/taxes?section=inputs', { withDialogs: true })
     await readyInputs()
     await chooseStatus('Married filing separately')
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
@@ -2196,7 +2307,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   })
 
   it('an Undo for a year no longer on screen asks nothing about this year’s edits', async () => {
-    renderPage('/taxes?section=inputs')
+    renderPage('/taxes?section=inputs', { withDialogs: true })
     await readyInputs()
     await chooseStatus('Married filing separately')
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
@@ -2219,7 +2330,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
 
   it('says a refused Undo in the server’s words', async () => {
     vi.mocked(undoBatch).mockRejectedValue(new ApiError('this change was already undone', 409))
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
     await chooseStatus('Married filing separately')
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
@@ -2231,7 +2342,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   it('preserves focus chosen while filing-status Undo is pending', async () => {
     const answer = deferred<Awaited<ReturnType<typeof undoBatch>>>()
     vi.mocked(undoBatch).mockReturnValueOnce(answer.promise)
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
     await chooseStatus('Married filing separately')
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
@@ -2252,7 +2363,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   })
 
   it('a status flip refetches the all-years trend — the composition follows the new status', async () => {
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
     await waitFor(() => expect(vi.mocked(fetchAllTaxSummaries)).toHaveBeenCalledTimes(1))
 
@@ -2265,7 +2376,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
   })
 
   it('neither asks nor sends when the year’s own status stays chosen', async () => {
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
 
     openStatus()
@@ -2282,7 +2393,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
 
   it('asks before a status change that would discard typed work', async () => {
     confirmSpy.mockReturnValue(false)
-    renderPage('/taxes?section=inputs')
+    renderPage('/taxes?section=inputs', { withDialogs: true })
     await readyInputs()
     fireEvent.change(salary(), { target: { value: '999' } })
 
@@ -2298,15 +2409,17 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     vi.mocked(patchTaxYear).mockRejectedValue(
       new ApiError('filing_status must be one of single, married_joint, married_separate', 422),
     )
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
 
     await chooseStatus('Married filing separately')
-    expect(
-      await screen.findByText(
-        'filing_status must be one of single, married_joint, married_separate',
-      ),
-    ).toBeTruthy()
+    // Verbatim in the page's own banner beside the year — and, since decision D22, repeated in
+    // the dialog the change was pressed in (the page's banner is under its scrim).
+    const said = await screen.findAllByText(
+      'filing_status must be one of single, married_joint, married_separate',
+    )
+    expect(said.filter((element) => element.closest('.dialog-layer') === null)).toHaveLength(1)
+    expect(said.filter((element) => element.closest('[role="dialog"]') !== null)).toHaveLength(1)
     // Nothing was reloaded, the text still reads the row the server has, and no Undo is offered.
     expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
     expect(document.querySelector('.filing-status-now')?.textContent).toBe('Filing status: Single')
@@ -2316,25 +2429,85 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
 
   it('keeps a status refusal an ALERT beside the year, not the frame stale line', async () => {
     vi.mocked(patchTaxYear).mockRejectedValue(new ApiError('filing_status is not settable', 422))
-    renderPage('/taxes?section=inputs')
+    renderPage('/taxes?section=inputs', { withDialogs: true })
     await readyInputs()
 
     await chooseStatus('Married filing jointly')
 
     // The PATCH changed nothing, so "Showing earlier data" — the year LIST's grammar —
-    // would be a lie about it. The year's own bucket keeps the assertive banner.
-    const banner = await screen.findByRole('alert')
-    expect(banner.textContent).toContain('filing_status is not settable')
+    // would be a lie about it. The year's own bucket keeps the assertive banner (the dialog's
+    // repeat of it, decision D22, is the other alert).
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
+    const banner = screen.getAllByRole('alert').find((alert) => alert.closest('.dialog-layer') === null)
+    expect(banner?.textContent).toContain('filing_status is not settable')
     expect(screen.queryByText(/showing earlier data/i)).toBeNull()
     // ...and the year it is about is still on screen behind it.
     expect(salary().value).toBe('$200,000.00')
+  })
+
+  // Decision D22: the page's banner beside the year is under the dialog's scrim, in the inert page,
+  // so a change refused from the dialog is said in it too — only as the answer to a press there.
+  it('says a refused change in the server’s words inside the dialog, open with the choice kept (D22)', async () => {
+    vi.mocked(patchTaxYear).mockRejectedValue(new ApiError('filing_status is not settable', 422))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    await readyInputs()
+
+    await chooseStatus('Married filing jointly')
+    const inDialog = await within(statusDialog()).findByRole('alert')
+    expect(inDialog.textContent).toBe('filing_status is not settable')
+    expect(
+      within(statusDialog()).getByRole('radio', { name: /^Married filing jointly/ }),
+    ).toHaveProperty('checked', true)
+    expect(changeTo('Married filing jointly')).toBeTruthy()
+    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the page’s own sentence in the dialog when the network loses a status change (D22)', async () => {
+    vi.mocked(patchTaxYear).mockRejectedValue(new TypeError('Failed to fetch'))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    await readyInputs()
+
+    await chooseStatus('Married filing separately')
+    expect((await within(statusDialog()).findByRole('alert')).textContent).toBe(
+      'Failed to set the filing status for 2024',
+    )
+    expect(
+      within(statusDialog()).getByRole('radio', { name: /^Married filing separately/ }),
+    ).toHaveProperty('checked', true)
+  })
+
+  it('keeps a sentence the year already had out of the dialog (D22)', async () => {
+    vi.mocked(fetchTaxInputs).mockRejectedValue(new ApiError('tax year unavailable', 503))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't load tax year 2024")
+
+    openStatus()
+    await waitFor(() => expect(statusDialog().textContent).not.toMatch(/Reading what/))
+    expect(within(statusDialog()).queryByRole('alert')).toBeNull()
+  })
+
+  it('opens clean after a refusal, while the page’s banner still says it (D22)', async () => {
+    vi.mocked(patchTaxYear).mockRejectedValue(new ApiError('filing_status is not settable', 422))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    await readyInputs()
+    await chooseStatus('Married filing jointly')
+    await within(statusDialog()).findByRole('alert')
+    fireEvent.click(within(statusDialog()).getByRole('button', { name: 'Keep Single' }))
+    expect(screen.queryByRole('dialog', { name: /^Filing status for / })).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('filing_status is not settable')
+
+    openStatus()
+    await waitFor(() => expect(statusDialog().textContent).not.toMatch(/Reading what/))
+    expect(within(statusDialog()).queryByRole('alert')).toBeNull()
+    // The page's banner is the year's own and stays.
+    expect(screen.getByRole('alert').textContent).toContain('filing_status is not settable')
   })
 
   it('stands the California community-property caveat under MFS only', async () => {
     vi.mocked(fetchTaxYears).mockResolvedValue([
       { ...year2024, filing_status: 'married_separate' },
     ])
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
 
     // Verbatim, and not dismissible: an MFS calculation without Form-8958 community-income
@@ -2374,7 +2547,7 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     vi.mocked(fetchTaxInputs)
       .mockResolvedValueOnce(inputsFor(2024))
       .mockResolvedValueOnce(marriedInputsFor(2024))
-    renderPage('/taxes?section=inputs')
+    renderPage('/taxes?section=inputs', { withDialogs: true })
     await readyInputs()
 
     await chooseStatus('Married filing jointly')
@@ -2680,7 +2853,7 @@ describe('TaxesPage — section order (2026-08-31 audit)', () => {
 
 describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–12)', () => {
   it('puts the year chips and the filing status in the sticky scope row, wired to the same handlers', async () => {
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
     const scope = document.querySelector('.page-frame-scope') as HTMLElement
     expect(scope).toBeTruthy()
@@ -2711,11 +2884,11 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     await waitFor(() => expect(vi.mocked(patchTaxYear)).toHaveBeenCalledWith(2023, { filing_status: 'married_joint' }))
   })
 
-  it('creates a year from the New tax year popover and closes it; Escape dismisses it', async () => {
+  it('creates a year from the New tax year dialog and closes it; Escape dismisses it', async () => {
     vi.mocked(fetchTaxYears)
       .mockResolvedValueOnce([year2023, year2024])
       .mockResolvedValueOnce([year2023, year2024, year2025])
-    renderPage('/taxes?section=summary')
+    renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
 
     // Shut until asked: the page's primary action lives in the title row (spec §11, audit A3).
@@ -2724,8 +2897,11 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
     expect(trigger.closest('.page-frame-actions')).toBeTruthy()
     fireEvent.click(trigger)
+    // A small dialog over the page now, where the anchored popover was (2026-12-09 dialog
+    // surfaces spec §4 #16); the trigger stays in the title row.
     const dialog = screen.getByRole('dialog', { name: 'New tax year' })
-    expect(dialog.classList.contains('popover-surface')).toBe(true)
+    expect(dialog.classList.contains('dialog-s')).toBe(true)
+    expect(dialog.closest('.page-frame-actions')).toBeNull()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect((within(dialog).getByLabelText('New year') as HTMLInputElement).value).toBe('2025')
     // The create hint names what is copied: the newest year's Single tables and their deductions
@@ -2738,15 +2914,43 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create year' }))
     await waitFor(() => expect(vi.mocked(cloneBrackets)).toHaveBeenCalledWith(2025, 2024))
-    // Created: the popover closes and the page is on the new year.
+    // Created: the dialog closes and the page is on the new year.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
     expect(await screen.findByRole('button', { name: '2025' })).toBeTruthy()
 
-    // Escape dismisses it (the shared usePopoverDismiss).
+    // Escape dismisses it (the dialog layer's own Escape).
     fireEvent.click(screen.getByRole('button', { name: 'New tax year…' }))
     const reopened = screen.getByRole('dialog', { name: 'New tax year' })
     fireEvent.keyDown(within(reopened).getByLabelText('New year'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
+  })
+
+  it('lands the caret on New tax year… once Create has closed its dialog, with the new year loading behind it', async () => {
+    // Browser focus rules (dialog surfaces, review decision I7): the inert page takes no caret
+    // while the dialog is up, so the trigger can only take it once the dialog has gone.
+    const restoreFocus = installRealisticFocus()
+    try {
+      vi.mocked(fetchTaxYears)
+        .mockResolvedValueOnce([year2023, year2024])
+        .mockResolvedValueOnce([year2023, year2024, year2025])
+      renderPage('/taxes?section=summary', { withDialogs: true })
+      await readyInputs()
+      const trigger = screen.getByRole('button', { name: 'New tax year…' })
+      fireEvent.click(trigger)
+      expect(trigger.closest('[inert]')).not.toBeNull()
+      expect(document.activeElement).toBe(screen.getByLabelText('New year'))
+
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'New tax year' })).getByRole('button', { name: 'Create year' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
+      expect(trigger.closest('[inert]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      // …and it stays there while the page moves onto the year it made.
+      expect(await screen.findByRole('button', { name: '2025' })).toBeTruthy()
+      await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2025))
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      restoreFocus()
+    }
   })
 
   it('a delete accepted while create is in flight or after a year switch cannot run', async () => {
@@ -2787,16 +2991,17 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
   })
 })
 
-/** The year menu's popover — opened when a helper needs what is inside it (the year box, Create,
- *  the delete door). Idempotent: a popover already open is left alone. */
+/** The year menu's dialog — opened when a helper needs what is inside it (the year box, Create,
+ *  the delete door). Idempotent: a dialog already open is left alone. Mounted on open, so the year
+ *  box is there exactly while it is open — in the dialog layer, or inline without one. */
 function openYearManagement() {
-  if (document.querySelector('.tax-year-menu .popover-surface') === null) {
+  if (document.getElementById('new-tax-year') === null) {
     fireEvent.click(screen.getByRole('button', { name: 'New tax year…' }))
   }
 }
 function newYearInput() { openYearManagement(); return screen.getByLabelText('New year') as HTMLInputElement }
 function createYearButton() { openYearManagement(); return screen.getByRole('button', { name: /create year/i }) }
-/** The arm-and-confirm's second button: the delete itself (TaxYearMenu). */
+/** The delete question's accept button, "Delete {year}": the delete itself (TaxYearMenu's anchored confirm). */
 function confirmDeleteButton() { return screen.getByRole('button', { name: /^Delete \d{4}$/ }) as HTMLButtonElement }
 async function readyInputs() { const current = (await screen.findByRole('tab', { selected: true })).textContent!; fireEvent.click(screen.getByRole('tab', { name: 'Inputs' })); const field = await screen.findByLabelText('Annual Salary'); fireEvent.click(screen.getByRole('tab', { name: current })); return field }
 
@@ -2988,7 +3193,7 @@ describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §
       })
       const save = deferred<TaxInputsOut>()
       vi.mocked(putTaxInputs).mockImplementationOnce(() => save.promise)
-      renderPage('/taxes?section=inputs')
+      renderPage('/taxes?section=inputs', { withDialogs: true })
       await readyInputs()
       await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
       fireEvent.change(salary(), { target: { value: '$250,000' } })
@@ -3018,7 +3223,7 @@ describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §
         .mockImplementationOnce(async (year: number) => noDateSingle(year))
         .mockImplementationOnce(() => stale.promise)
         .mockImplementation(async (year: number) => unmarriedByDate(year))
-      renderPage('/taxes?section=inputs')
+      renderPage('/taxes?section=inputs', { withDialogs: true })
       await readyInputs()
       await waitFor(() => expect(fetchFilingComparison).toHaveBeenCalledTimes(1))
       fireEvent.change(salary(), { target: { value: '$250,000' } })
@@ -3115,7 +3320,7 @@ describe('TaxesPage — the Filing status view (2026-12-07 filing-status spec §
 
     it('comes back on screen when the dialog changes the year back to it', async () => {
       vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, filed))
-      renderPage('/taxes?section=summary')
+      renderPage('/taxes?section=summary', { withDialogs: true })
       expect(await screen.findByText('$123,456.78')).toBeTruthy()
 
       const changeTo = async (radio: RegExp, label: string) => {
@@ -3650,7 +3855,7 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     marriedYear()
     vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, 'married_joint'))
     vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
-    renderPage('/taxes?section=filing')
+    renderPage('/taxes?section=filing', { withDialogs: true })
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open Married filing separately tables' }))
     await waitFor(() => expect(pressed('Married filing separately')).toBe('true'))
@@ -3711,7 +3916,7 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     marriedYear()
     vi.mocked(fetchStatusOptions).mockImplementation(async (year: number) => statusOptionsFor(year, 'married_joint'))
     vi.mocked(fetchFilingComparison).mockImplementation(async (year: number) => missingFigures(year))
-    renderPage('/taxes?section=tables')
+    renderPage('/taxes?section=tables', { withDialogs: true })
     await waitFor(() => expect(pressed('Married filing jointly')).toBe('true'))
     await tabsIdle()
 

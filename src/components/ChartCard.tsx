@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
 import type { ZoomWindow } from '../charts/timeZoom'
-import { initialZoomWindow, sameZoom, selectionFromOption, selectionFromRow } from '../charts/selection'
+import { anchorFromEvent, initialZoomWindow, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from '../charts/selection'
+import type { SelectionAnchor, SelectionUnits } from '../charts/selection'
 import type { ChartSelection } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import ChartExportMenu from './ChartExportMenu'
@@ -14,7 +16,10 @@ import type { EChartEventParams, EChartsInstance } from './EChart'
 import InfoHint from './InfoHint'
 import ChartSurface from './ChartSurface'
 import { useDetailPanel } from './details/DetailPanelProvider'
+import type { DetailPanelRequest } from './details/DetailPanelProvider'
+import { InDialogContext, useInDialog } from './details/inDialog'
 import SelectionDetail from './details/SelectionDetail'
+import BusyButton from './feedback/BusyButton'
 import { usePageFrame } from './shell/PageFrame'
 import { inputSince } from './shell/holdPosition'
 import { useLocalSectionVisible } from './shell/localSectionContext'
@@ -86,6 +91,13 @@ export interface ChartCardProps {
   zoomWindow?: ZoomWindow
   /** Domain adapters read source data and attach real identifiers/source links. */
   selectionAdapter?: (params: EChartEventParams) => ChartSelection | null
+  /** What the generic adapter's series data is, as the chart's tooltip prints it (2026-12-09 dialog
+   *  surfaces spec §10.2, review C3): one unit for every series, or a per-series map with a `default`.
+   *  The Table twin's rows read it too, a map's keys naming columns as well (review minor 2). Every card
+   *  that leaves a click or a row to the generic readers passes one (mounts.audit.test.ts). */
+  selectionUnit?: SelectionUnits
+  /** A pie's whole, worded as its tooltip words it — "tax", "the month" (review I12). */
+  shareOf?: string
   rowSelection?: (row: (string | number)[], index: number) => ChartSelection | null
   selection?: ChartSelection | null
   onSelectionChange?: (selection: ChartSelection | null) => void
@@ -96,11 +108,55 @@ export interface ChartCardProps {
   allowExpand?: boolean
 }
 
+/** A pin's neighbour, as stepFromOption finds it. */
+interface Neighbour { selection: ChartSelection; anchor: SelectionAnchor }
+
+/** Where a pin came from — it decides the dialog's way back (review M16, P1-1). */
+type PinFrom = 'canvas' | 'row' | 'step'
+
+/** ‹ or ›, named after the neighbour it selects (spec §3.4), drawn as the dialog header's own Back and
+ *  Close are. At either end it is quiet — aria-disabled, never natively disabled, so the caret it
+ *  holds stays — and a press does nothing. */
+function StepButton({ name, target, icon, onStep }: {
+  name: 'Previous' | 'Next'
+  target: Neighbour | null
+  icon: ReactNode
+  onStep: (target: Neighbour) => void
+}) {
+  const label = target === null ? name : `${name}: ${target.selection.label}`
+  return <BusyButton type="button" className="dialog-icon-button" aria-label={label} title={label} inert={target === null}
+    onClick={() => { if (target !== null) onStep(target) }}>{icon}</BusyButton>
+}
+
+interface LetGoProps {
+  held: boolean
+  onLetGo: () => void
+}
+
+/** A selection the page lets go takes its dialog with it (round 3, the Taxes lane review), and the provider
+ *  copies the dialog as it closes, for the exit fade. The commit that lets the selection go also takes the
+ *  detail out of the dialog, children first, before any effect runs: getSnapshotBeforeUpdate is the one hook
+ *  that runs before ANY of a commit's DOM changes, so the close is asked there, while the dialog is as the
+ *  reader saw it — the means F1's <Dialog> takes for its own exit copy (review I-1). Renders nothing. */
+class LetGo extends Component<LetGoProps> {
+  getSnapshotBeforeUpdate(previous: Readonly<LetGoProps>): null {
+    if (previous.held && !this.props.held) this.props.onLetGo()
+    return null
+  }
+
+  // React pairs getSnapshotBeforeUpdate with componentDidUpdate; there is nothing to do after.
+  componentDidUpdate(): void {}
+
+  render(): null {
+    return null
+  }
+}
+
 export default function ChartCard({
   title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false,
   onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow,
-  selectionAdapter, rowSelection, selection, onSelectionChange, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
+  selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
 }: ChartCardProps) {
   const { fromCache } = usePageFrame()
   // C5: a half-width card fills unless it says otherwise; an aside card never does (above).
@@ -109,13 +165,25 @@ export default function ChartCard({
   const [expanded, setExpanded] = useState(false)
   const activeView = useLocalSectionVisible()
   if (!activeView && expanded) setExpanded(false)
-  const [pinned, setPinned] = useState<{ scope: string; value: ChartSelection | null; blocked?: ChartSelection | null }>({ scope: selectionScopeKey, value: null })
+  // `anchor`: where a generic-adapter pin sits in its chart, so ‹ › can step from it (spec §3.4).
+  const [pinned, setPinned] = useState<{ scope: string; value: ChartSelection | null; blocked?: ChartSelection | null; anchor?: SelectionAnchor | null }>({ scope: selectionScopeKey, value: null })
   if (pinned.scope !== selectionScopeKey) setPinned({ scope: selectionScopeKey, value: null, blocked: selection })
   const selected = pinned.scope !== selectionScopeKey ? null : selection === undefined ? pinned.value : selection === pinned.blocked ? null : selection
-  const panel = useDetailPanel()
+  // Inside a dialog (2026-12-09 dialog surfaces spec §10.1–10.2, review C6, I17, I11) a selection shows
+  // inline, so no chart stacks a second dialog over the one it sits in; the card offers no Expand (a
+  // native top-layer dialog fights the dialog's own trap) and no Export (its popover would be clipped by
+  // the dialog's scroller) — only the Table twin.
+  const inDialog = useInDialog()
+  const providerPanel = useDetailPanel()
+  const panel = inDialog ? null : providerPanel
   const openPanel = panel?.open
   const closePanel = panel?.close
+  const updatePanel = panel?.update
   const panelId = `chart:${exportName}`
+  // This card's explain dialog is the one on top (review P2 minor 3): only then does a pin step.
+  const dialogUp = panel !== null && panel.activeId === panelId
+  // Only a pin the generic adapter made can be stepped; a domain adapter or a legacy handler owns its own.
+  const generic = selectionAdapter === undefined && onClick === undefined
   // Render live detail content from this tree. The panel receives a stable host, so
   // parent renders can refresh its values without reopening a dismissed selection.
   const [detailHost] = useState(() => document.createElement('div'))
@@ -123,6 +191,14 @@ export default function ChartCard({
     if (node && detailHost.parentNode !== node) node.appendChild(detailHost)
     else if (!node) detailHost.parentNode?.removeChild(detailHost)
   }} />, [detailHost])
+  // The ‹ › controls sit in the dialog's header (spec §3.4) by the same idiom: the open dialog is handed a
+  // stable slot (the effect after `stepping` below) and the live buttons are portaled into its host, so a
+  // step re-renders them and reopens nothing.
+  const [stepHost] = useState(() => Object.assign(document.createElement('span'), { className: 'explain-step' }))
+  const stepSlot = useMemo(() => generic ? <span className="explain-step-slot" ref={(node) => {
+    if (node && stepHost.parentNode !== node) node.appendChild(stepHost)
+    else if (!node) stepHost.parentNode?.removeChild(stepHost)
+  }} /> : undefined, [generic, stepHost])
   const previousScope = useRef(selectionScopeKey)
   const initialZoom = initialZoomWindow(option, zoomWindow)
   const [zoom, setZoom] = useState<{ baseline: ZoomWindow | null; manual: ZoomWindow | null; scope: string }>({ baseline: initialZoom, manual: null, scope: selectionScopeKey })
@@ -187,19 +263,109 @@ export default function ChartCard({
     dismissSelection()
     closePanel?.(panelId)
   }, [dismissSelection, closePanel, panelId])
-  const inspect = (next: ChartSelection) => {
-    setPinned({ scope: selectionScopeKey, value: next })
+  // The explain dialog (spec §3.4): size m, named after the selection, the chart its subtitle. Its ‹ ›
+  // slot joins it apart (below), so nothing that comes and goes with the dialog reopens a closed one.
+  // `words` is what an open dialog takes again when they change (decision D23, below).
+  const words = useCallback((current: ChartSelection) => ({
+    title: current.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView, size: 'm' as const,
+  }), [title, panelContent, selectionScopeKey, anchorIfInView])
+  const request = useCallback((current: ChartSelection, returnTo?: HTMLElement | null): DetailPanelRequest => ({
+    id: panelId, ...words(current), ...(returnTo ? { returnTo } : {}),
+  }), [panelId, words])
+  // Decision D23: a closed explain dialog never reopens by itself. What this card has already shown, by
+  // scope and selection id; the reader's own acts open the dialog themselves, whatever it has shown.
+  const shownKey = useRef<string | null>(null)
+  // <LetGo> calls it as the page lets the selection go: closing a dialog that is not open does nothing.
+  const letGo = useCallback(() => closePanel?.(panelId), [closePanel, panelId])
+  // The dialog's way back (review M16, P1-1), decided by where the pin came from. A press on the canvas
+  // leaves the caret on nothing the reader can come back to — <body>, or in a browser the focusable <main>
+  // the mousedown lands on — so "Show details" is the way back. On the first pin it is not drawn yet, so
+  // the commit that draws it names it (the effect below). A Table twin row and a ‹ › step keep the rule
+  // before: the control that holds the caret, unless the caret is lost.
+  const showDetailsRef = useRef<HTMLButtonElement>(null)
+  const returnToShowDetails = useRef(false)
+  const inspect = (next: ChartSelection, anchor: SelectionAnchor | null, from: PinFrom) => {
+    setPinned({ scope: selectionScopeKey, value: next, anchor })
     onSelectionChange?.(next)
-    if (!expanded && activeView) openPanel?.({ id: panelId, title: next.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView })
+    shownKey.current = `${selectionScopeKey}\n${next.id}`
+    if (expanded || !activeView || !openPanel) return
+    const focused = document.activeElement
+    const toShowDetails = from === 'canvas' || !(focused instanceof HTMLElement) || focused === document.body
+    returnToShowDetails.current = toShowDetails && showDetailsRef.current === null
+    openPanel(request(next, toShowDetails ? showDetailsRef.current : null))
   }
-  const selectionContent = useMemo(() => selected === null ? null : renderSelection
-    ? renderSelection(selected)
-    : <SelectionDetail selection={selected} chartTitle={title} onClear={clearSelection} />,
-  [selected, renderSelection, title, clearSelection])
   useEffect(() => {
-    if (!selected || expanded || !activeView) return
-    openPanel?.({ id: panelId, title: selected.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView })
-  }, [selected, expanded, activeView, openPanel, panelId, title, panelContent, selectionScopeKey, anchorIfInView])
+    if (!returnToShowDetails.current || showDetailsRef.current === null) return
+    returnToShowDetails.current = false
+    panel?.update(panelId, { returnTo: showDetailsRef.current })
+  })
+  // Spec §3.4 item 3: a selection that says nothing about itself is explained by the card's hint.
+  const shown = useMemo(() => selected === null ? null : withChartAbout(selected, hint), [selected, hint])
+  const selectionContent = useMemo(() => shown === null ? null : renderSelection
+    ? renderSelection(shown)
+    : <SelectionDetail selection={shown} chartTitle={title} onClear={clearSelection} />,
+  [shown, renderSelection, title, clearSelection])
+  // A selection the page sets (a ?month= on arrival) opens its dialog as the panel always did (review
+  // minor 1); its way back is Show details, drawn by now. A dialog already open keeps its own.
+  // Decision D23: once per selection id in a scope — a new ?month= opens, and nothing else does. The
+  // same selection rebuilt by a refetch, a title that follows the data, a section shown again or an
+  // Expand put away leave a closed dialog closed; an open one takes the new words (update reopens
+  // nothing and leaves a dialog opened over it in place). A pin shown inline in Expand counts as shown.
+  // A selection the page lets go — its own Clear selection, in a page's own detail — takes its dialog
+  // with it, which would hold nothing now (round 3, the Taxes lane review; <LetGo> asks for the close
+  // before that commit empties the dialog), and its id is new again.
+  useEffect(() => {
+    if (!selected) {
+      shownKey.current = null
+      return
+    }
+    if (!activeView) return
+    const key = `${selectionScopeKey}\n${selected.id}`
+    if (shownKey.current === key) {
+      updatePanel?.(panelId, words(selected))
+      return
+    }
+    shownKey.current = key
+    if (!expanded) openPanel?.(request(selected, showDetailsRef.current))
+  }, [selected, expanded, activeView, selectionScopeKey, panelId, openPanel, updatePanel, words, request])
+  // ‹ › (spec §3.4, review M10): the neighbours of a generic pin while its dialog is open (P2 minor 3) —
+  // never for an inline selection — inside the window the chart shows, selected exactly as a click on
+  // them would be. A pin with no neighbour either way offers no ‹ › at all.
+  const stepAnchor = selected !== null && pinned.value !== null && pinned.value.id === selected.id ? pinned.anchor ?? null : null
+  const stepOptions = { unit: selectionUnit, shareOf, window: zoom.manual ?? zoom.baseline }
+  const neighbours = generic && dialogUp && !expanded && activeView && option !== null && stepAnchor !== null
+    ? { previous: stepFromOption(option, stepAnchor, -1, exportName, stepOptions), next: stepFromOption(option, stepAnchor, 1, exportName, stepOptions) }
+    : null
+  const stepping = neighbours !== null && (neighbours.previous !== null || neighbours.next !== null)
+  const step = (target: Neighbour | null) => {
+    if (target !== null) inspect(target.selection, target.anchor, 'step')
+  }
+  // The open dialog holds the ‹ › slot only while there is something to step (review P2 minor 2): a row
+  // pin, a page adapter's pin or a one-point chart leaves no empty slot in its header. Before paint, so
+  // the header never draws without the pair it is about to get.
+  useLayoutEffect(() => {
+    if (stepSlot !== undefined) updatePanel?.(panelId, { actions: stepping ? stepSlot : undefined })
+  }, [updatePanel, panelId, stepping, stepSlot])
+  // ArrowLeft / ArrowRight step while the dialog itself or its ‹ › hold the caret — never from a field or
+  // any other control, which keep their own arrow keys (plan E9). Read through a ref: the listener stays.
+  const stepByKey = useRef<(direction: -1 | 1) => void>(() => {})
+  useEffect(() => {
+    stepByKey.current = (direction) => step(direction === -1 ? neighbours?.previous ?? null : neighbours?.next ?? null)
+  })
+  useEffect(() => {
+    if (!stepping) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      const dialog = detailHost.closest('[role="dialog"]')
+      const target = event.target
+      if (dialog === null || !(target instanceof Node) || (target !== dialog && !stepHost.contains(target))) return
+      event.preventDefault()
+      stepByKey.current(event.key === 'ArrowLeft' ? -1 : 1)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [stepping, detailHost, stepHost])
   // AFTER the open effect on purpose: a commit that opens the panel still reads what the commit
   // before it left, so the open that arrives with the page, with the chart's first drawing or
   // with its section never holds. Stamped once per settling, not per render.
@@ -213,18 +379,24 @@ export default function ChartCard({
     }
   }, [selectionScopeKey, onSelectionChange])
   useEffect(() => () => closePanel?.(panelId), [closePanel, panelId, selectionScopeKey, activeView, expanded])
+  // StrictMode's rehearsal (main.tsx, development only) unmounts and mounts every card again: the line
+  // above closes the dialog the first mount opened, so the second must open it again, as production
+  // never closed it (decision D23). Only an unmount forgets what was shown — never a hidden section.
+  useEffect(() => () => { shownKey.current = null }, [])
   const handleClick = (params: EChartEventParams) => {
     if (selectionAdapter) {
       const next = selectionAdapter(params)
-      if (next) inspect(next)
+      if (next) inspect(next, null, 'canvas')
     } else if (onClick) {
       // Existing domain handlers keep working until their page supplies a typed adapter.
       onClick(params)
     } else if (option) {
-      const next = selectionFromOption(option, params, exportName)
-      if (next) inspect(next)
+      const next = selectionFromOption(option, params, exportName, { unit: selectionUnit, shareOf })
+      if (next) inspect(next, anchorFromEvent(option, params), 'canvas')
     }
   }
+  // A row of the Table twin: the generic card's units reach its numbers too (review minor 2).
+  const pinRow = (next: ChartSelection) => inspect(next, null, 'row')
   const handleZoom = (window: ZoomWindow) => {
     setZoom((current) => ({ ...current, manual: sameZoom(current.baseline, window) ? null : window }))
     onDataZoom?.(window)
@@ -270,7 +442,13 @@ export default function ChartCard({
 
   return (
     <>
-    {selected && panel && !expanded && createPortal(selectionContent, detailHost)}
+    <LetGo held={selected !== null} onLetGo={letGo} />
+    {/* React context follows the React tree, not the portal: the content says itself that it is in a dialog. */}
+    {selected && panel && !expanded && createPortal(<InDialogContext.Provider value={true}>{selectionContent}</InDialogContext.Provider>, detailHost)}
+    {stepping && neighbours !== null && createPortal(<>
+      <StepButton name="Previous" target={neighbours.previous} onStep={step} icon={<ChevronLeft size={14} aria-hidden="true" />} />
+      <StepButton name="Next" target={neighbours.next} onStep={step} icon={<ChevronRight size={14} aria-hidden="true" />} />
+    </>, stepHost)}
     <ChartSurface title={title} expanded={expanded} onClose={() => setExpanded(false)} span={span}>
     <section
       ref={cardRef}
@@ -300,14 +478,16 @@ export default function ChartCard({
         {option !== null && (
           <div className="chart-card-utility">
           {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
-          {allowExpand && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={() => setExpanded((value) => !value)}>{expanded ? 'Close expanded chart' : 'Expand'}</button>}
+          {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={() => setExpanded((value) => !value)}>{expanded ? 'Close expanded chart' : 'Expand'}</button>}
           {zoomable && zoom.manual && <button type="button" className="button" onClick={resetZoom}>Reset zoom</button>}
-          <ChartExportMenu
-            config={{ name: exportName, csv, title, caption }}
-            getChart={() => chartRef.current}
-            tableShown={showTable}
-            onToggleTable={csv === undefined ? undefined : toggleTable}
-          />
+          {inDialog
+            ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}>Table</button>
+            : <ChartExportMenu
+              config={{ name: exportName, csv, title, caption }}
+              getChart={() => chartRef.current}
+              tableShown={showTable}
+              onToggleTable={csv === undefined ? undefined : toggleTable}
+            />}
           </div>
         )}
       </div>
@@ -320,14 +500,16 @@ export default function ChartCard({
       {selected && <div className="chart-selection-summary">
         {/* Live region on the TEXT only (audit D3): each pin announces "Pinned: …", never the buttons. */}
         <span role="status">Pinned: {selected.label}</span>
-        {panel && !expanded && <button type="button" className="button" onClick={() => panel.open({ id: panelId, title: selected.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView })}>Show details</button>}
+        {panel && !expanded && <button ref={showDetailsRef} type="button" className="button" onClick={() => panel.open(request(selected, showDetailsRef.current))}>Show details</button>}
         <button type="button" className="button" onClick={clearSelection}>Clear selection</button>
       </div>}
-      {selected && (!panel || expanded) && <div className="chart-inline-selection">{selectionContent}</div>}
+      {/* Expanded, the card sits in a native modal dialog: a chart inside its selection is in one too. */}
+      {selected && (!panel || expanded) && <div className="chart-inline-selection"><InDialogContext.Provider value={inDialog || expanded}>{selectionContent}</InDialogContext.Provider></div>}
       {zoomable && (
         <div className="chart-card-row chart-card-row-zoom">{option !== null && <ChartZoomHint />}</div>
       )}
-      {table && <ChartTable table={table} caption={`${title} — data table`} selectedId={selected?.id} onSelect={inspect} rowSelection={rowSelection ?? ((row, index) => selectionFromRow(table, row, index, exportName))} />}
+      {table && <ChartTable table={table} caption={`${title} — data table`} selectedId={selected?.id} onSelect={pinRow}
+        rowSelection={rowSelection ?? ((row, index) => selectionFromRow(table, row, index, exportName, selectionUnit))} />}
       {footer !== undefined && <div className="chart-card-row chart-card-row-caption">{footer}</div>}
     </section>
     </ChartSurface>

@@ -24,3 +24,13 @@ describe('the Allocation aside beside the donut (allocation.css)', () => {
     expect(CSS).not.toContain('allocation-missing-quotes[open]')
   })
 })
+
+describe('the targets form in its dialog (allocation.css, dialog surfaces spec #14)', () => {
+  // The dialog is the frame: the form's own panel would draw a second box inside it, and its padding would
+  // keep the sticky foot (.dialog-foot) from reaching the body's edges.
+  it('drops the form’s own panel inside the dialog body', () => {
+    expect(CSS).toContain('.dialog-body .allocation-target-form { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }')
+    // Inline (no dialog layer) it keeps its panel.
+    expect(CSS).toContain('.allocation-target-form { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin: 12px 0; }')
+  })
+})

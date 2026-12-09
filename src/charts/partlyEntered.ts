@@ -45,6 +45,14 @@ export function periodNote(month: string, todayIso: string | null | undefined, p
   return flows === undefined ? null : `spending partly entered (due by ${dueByName(flows)})`
 }
 
+/** The head's note as a sentence — "Month to date (in progress)", "Spending partly entered (due by
+ *  Oct 15)" — the one string a table's Period cell and an explain dialog's note print (review round 3),
+ *  so neither drifts from the tooltip. Null for a whole month. */
+export function periodSentence(month: string, todayIso: string | null | undefined, partly: PartlyEntered): string | null {
+  const note = periodNote(month, todayIso, partly)
+  return note === null ? null : note.charAt(0).toUpperCase() + note.slice(1)
+}
+
 /** A month-per-row table's Period column — the one for every chart's CSV: null when no month is
  *  drawn partial, so an ordinary table keeps its columns. */
 export function periodColumnFor(
@@ -53,10 +61,7 @@ export function periodColumnFor(
   partly: PartlyEntered,
 ): string[] | null {
   if (!drawnPartial(months, todayIso, partly).some(Boolean)) return null
-  return months.map((month) => {
-    const note = periodNote(month, todayIso, partly)
-    return note === null ? 'Whole month' : note.charAt(0).toUpperCase() + note.slice(1)
-  })
+  return months.map((month) => periodSentence(month, todayIso, partly) ?? 'Whole month')
 }
 
 /** A month-per-column table's header: "(in progress)" or "(partly entered)". */

@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, describeError } from '../../api/client'
 import { createVestException, deleteVestException, fetchVestExceptions } from '../../api/comp'
 import { undoBatch } from '../../api/lifecycle'
+import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
 import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { blurActiveInside } from '../feedback/reveal'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { useFormInset } from '../feedback/useFormInset'
+import { useFormDialog } from '../feedback/useFormDialog'
 import InfoHint from '../InfoHint'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
 import { useLatest } from '../reorder/useLatest'
@@ -50,19 +52,24 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
   const toast = useToast()
   // Two writes in a row are two loads in flight; only the newest may land (the seqRef recipe).
   const seqRef = useRef(0)
-  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.2): the form
-  // shows while it is opened for adding, or once the LOADED list is empty — its empty state. This
-  // card adds and deletes only, so there is never an edit to show it; in add mode Escape closes it.
-  // A save in flight holds Close and Escape, so its status or refusal is never put away unread —
-  // the form's own saving flag, not the card's busy, which a delete sets too.
-  const inset = useFormInset({
+  // The list first, the form on demand in its own small dialog (2026-12-08 manage tabs redesign spec
+  // §3.2; 2026-12-09 dialog surfaces spec §4 #2). It opens only from its slot — an empty list waits
+  // behind the slot too (D10). This card adds and deletes only, so there is never an edit to show it;
+  // Close, Escape and the dialog's × put it away with the draft kept. An add keeps it open for the
+  // next entry, emptied (stayOpenAfterAdd). A save in flight holds Close, × and Escape, so its status
+  // or refusal is never put away unread — the form's own save status, not the card's busy, which a
+  // delete sets too.
+  const dialog = useFormDialog({
+    id: 'comp:exception-form',
     formRef,
     editing: false,
-    empty: list !== null && list.length === 0,
-    busy: saveState.status === 'saving',
+    status: saveState.status,
+    stayOpenAfterAdd: true,
+    title: 'New exception',
+    size: 's',
   })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown, slotRef } = inset
+  const { shown, slotRef } = dialog
 
   const load = () => {
     const seq = ++seqRef.current
@@ -124,7 +131,9 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
         createVestException(body).then(
           ({ data, batchId }) => {
             // The caret waits in the first box for the next one — moved there before the reset,
-            // the house order for a form that empties itself.
+            // the house order for a form that empties itself. The box it leaves is blurred first, as
+            // every handler that moves the caret out of a field in a dialog does (spec D16).
+            blurActiveInside(formRef)
             document.getElementById('comp-exception-scheduled')?.focus()
             setForm(EMPTY)
             feedback.saved(EMPTY, data.id, false)
@@ -217,73 +226,78 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
           </table>
         </div>
       )}
-      {/* The slot under the list (2026-12-08 manage tabs redesign spec §3.2); the form after it
-          stands in its place while open, its first box taking the caret (the slot's own reveal). */}
-      <FormAddSlot inset={inset} label="+ New exception" draftKept={feedback.dirty} />
-      <form
-        ref={formRef}
-        className="form-inset form-inset-raised"
-        hidden={!shown}
-        onChangeCapture={() => {
-          setError(null)
-          saveState.clearError()
-        }}
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        {/* Drawn as the card's inset (spec §1.1, §1.3): a title row, then the three boxes straight
-            in the grid — one group needs no legend, the title names them — then the foot. */}
-        <div className="form-inset-head">
-          <h3 className="form-inset-title">New exception</h3>
-        </div>
-        <div className="form-fields">
-          <label className="form-field">
-            Scheduled date
-            <input
-              id="comp-exception-scheduled"
-              className="field-input"
-              type="date"
-              value={form.scheduled_date}
-              onChange={(e) => set('scheduled_date')(e.target.value)}
-            />
-          </label>
-          <label className="form-field">
-            Actual date
-            <input
-              id="comp-exception-actual"
-              className="field-input"
-              type="date"
-              value={form.actual_date}
-              onChange={(e) => set('actual_date')(e.target.value)}
-            />
-          </label>
-          <label className="form-field form-field-wide">
-            Exception note
-            <input
-              id="comp-exception-note"
-              className="field-input"
-              // The column's own width (the router's max_length).
-              maxLength={200}
-              value={form.note}
-              onChange={(e) => set('note')(e.target.value)}
-            />
-          </label>
-        </div>
-        {/* Every inset's foot order (spec §1.4): the submit, Close in add mode, then the status
-            text and any refusal. Each element is today's, unchanged. */}
-        <div className="form-inset-foot">
-          <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            Add exception
-          </SaveButton>
-          {/* Add mode's Close (spec §1.2): renders only while the inset is closable, and is named
-              for the form it shuts — "Close the new exception form". */}
-          <FormInsetClose inset={inset} what="new exception" />
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-        </div>
-      </form>
+      {/* The slot under the list (2026-12-08 manage tabs redesign spec §3.2), rendered before the
+          dialog whose caret comes back to it; the dialog's own opening puts the caret in the first box. */}
+      <FormAddSlot inset={dialog} label="+ New exception" draftKept={feedback.dirty} />
+      {/* The form in its dialog (2026-12-09 dialog surfaces spec §4 #2): kept mounted, so closed it
+          waits in the dialog layer's holder with its draft, its ids and its own `hidden`. */}
+      <Dialog {...dialog.dialogProps}>
+        <form
+          ref={formRef}
+          className="form-inset comp-exception-form"
+          hidden={!shown}
+          onChangeCapture={() => {
+            setError(null)
+            saveState.clearError()
+          }}
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          {/* The form grammar (spec §1.1, §1.3): a title row — hidden in the dialog, whose header
+              carries its words — then the three boxes straight in the grid (one group needs no
+              legend, the title names them), then the foot. */}
+          <div className="form-inset-head">
+            <h3 className="form-inset-title">New exception</h3>
+          </div>
+          <div className="form-fields">
+            <label className="form-field">
+              Scheduled date
+              <input
+                id="comp-exception-scheduled"
+                className="field-input"
+                type="date"
+                value={form.scheduled_date}
+                onChange={(e) => set('scheduled_date')(e.target.value)}
+              />
+            </label>
+            <label className="form-field">
+              Actual date
+              <input
+                id="comp-exception-actual"
+                className="field-input"
+                type="date"
+                value={form.actual_date}
+                onChange={(e) => set('actual_date')(e.target.value)}
+              />
+            </label>
+            <label className="form-field form-field-wide">
+              Exception note
+              <input
+                id="comp-exception-note"
+                className="field-input"
+                // The column's own width (the router's max_length).
+                maxLength={200}
+                value={form.note}
+                onChange={(e) => set('note')(e.target.value)}
+              />
+            </label>
+          </div>
+          {/* Every form's foot order (spec §1.4): the submit, Close in add mode, then the status
+              text and any refusal. Each element is today's, unchanged. */}
+          <div className="form-inset-foot">
+            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              Add exception
+            </SaveButton>
+            {/* Add mode's Close (spec §1.2), named for the form it shuts — "Close the new exception
+                form". It puts the dialog away with the draft kept, the caret on the slot. */}
+            <FormInsetClose inset={dialog} what="new exception" />
+            <SaveStatus state={saveState} />
+            <FeedBanner error={error} />
+          </div>
+        </form>
+      </Dialog>
     </section>
   )
 }

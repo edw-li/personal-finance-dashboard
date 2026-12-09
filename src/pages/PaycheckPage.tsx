@@ -1,16 +1,16 @@
 import BusyButton from '../components/feedback/BusyButton'
 import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
-import { useEscapeCancel } from '../components/feedback/reveal'
+import { blurActiveInside } from '../components/feedback/reveal'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
 import { FormAddSlot, FormInsetClose } from '../components/feedback/FormAddSlot'
-import { useFormInset } from '../components/feedback/useFormInset'
+import { useFormDialog } from '../components/feedback/useFormDialog'
+import Dialog from '../components/dialog/Dialog'
 import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
-import { framePartSelector } from '../components/shell/pageFrameParts'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useArrivalValue } from '../components/useArrivalParam'
 import { ApiError, describeLoadFailures, errorDetail } from '../api/client'
 import {
@@ -24,6 +24,7 @@ import { fetchHousehold } from '../api/household'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import AmountInput from '../components/AmountInput'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import Disclosure from '../components/Disclosure'
 import { useScrollEdges } from '../components/useScrollEdges'
@@ -262,6 +263,7 @@ function FlowPanel({ data }: { data: PaycheckBreakdownOut }) {
       option={option}
       empty="This profile's deductions exceed pay — see the table."
       exportName="paycheck-flow"
+      selectionUnit={SELECTION_UNITS.paycheckSankey}
       csv={() => paycheckSankeyCsv(data)}
       // The plot's FLOOR, under the breakdown's own height (2026-09-25 polish review): the pair's row is
       // then the list's, and the plot fills what is left (283px at 1440) instead of the list's card
@@ -515,6 +517,7 @@ function ProfilesPanel({
   onShowCurrent,
   onChanged,
   initialForm,
+  openOnMount = false,
 }: {
   profiles: PaycheckProfileOut[]
   /** The person the CHIPS picked, or null for "the default" (the primary, or a household
@@ -533,15 +536,18 @@ function ProfilesPanel({
   onShowCurrent: () => void
   /** `deletedId` is set only by a delete, so the page can drop a selection that just died. */
   onChanged: (deletedId?: number) => void | Promise<void>
-  /** Apply from the Try it card: the form opens on these values (a keyed remount, see the page). */
+  /** Apply from the Try it card: the values the New profile dialog opens on (a keyed remount, see the page). */
   initialForm?: ApplySeed
+  /** The New profile dialog opens as the panel mounts (a keyed remount, see the page): an Apply's, which
+   *  brings `initialForm`, or the Summary's "Add a profile" (spec D24), which brings none. */
+  openOnMount?: boolean
 }) {
   const latest = latestOf(profiles)
   // Seeded from the FIRST payload and never re-seeded: the panel is not remounted on a
   // reload, so a replaced `profiles` array cannot clobber typed work (TaxesPage's editors).
   const [form, setForm] = useState<ProfileFormState>(() => initialForm ?? newProfileForm(latest))
-  // An Apply mount's form holds the scenario tried, not a copy of a row: the inset's mode words say
-  // so until the form is next refilled from a row (an Edit, its end, or a save's reseed).
+  // An Apply mount's form holds the scenario tried, not a copy of a row: the dialog's mode words (its
+  // subtitle) say so until the form is next refilled from a row (an Edit, its end, or a save's reseed).
   const [fromApply, setFromApply] = useState(initialForm !== undefined)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -550,22 +556,6 @@ function ProfilesPanel({
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, profiles, 'data-profile-id', newProfileForm(latest))
   const current = useLatest({ onChanged, editingId, profiles })
   const deleteWithUndo = useDeleteWithUndo()
-  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.1): the form
-  // sits under the history as an inset that "+ New profile" opens; an Edit shows it for as long as
-  // it lasts. The panel mounts only once the list has loaded (the page's Feed), so an empty
-  // `profiles` here is a person with no profile yet — the form is the empty state, shown. An Apply
-  // mount (a keyed remount carrying `initialForm`) opens it, so the seeded-mount focus below lands.
-  const inset = useFormInset({
-    formRef: editorRef,
-    editing: editingId !== null,
-    empty: profiles.length === 0,
-    initiallyOpen: initialForm !== undefined,
-    // The form's OWN save, not the panel's single-flight `busy` (which a delete also sets): while it
-    // runs, Close and Escape hold, so "Saved ✓" or a failed save's error is never put away unseen.
-    busy: saveState.status === 'saving',
-  })
-  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown, slotRef } = inset
 
   const fail = (field: keyof ProfileFormState, text: string) => {
     setError(text)
@@ -591,15 +581,6 @@ function ProfilesPanel({
     if (next !== undefined) setForm((f) => ({ ...f, hsa_coverage: next.value }))
   }
 
-  // A seeded mount brings the date box into view and focuses it (spec §9) — DOM calls only,
-  // no state. Guarded: jsdom has no scrollIntoView.
-  useEffect(() => {
-    if (initialForm === undefined) return
-    const el = document.getElementById('paycheck-effective-date')
-    el?.scrollIntoView?.({ block: 'center' })
-    el?.focus()
-  }, [initialForm])
-
   const startEdit = (profile: PaycheckProfileOut) => {
     setEditingId(profile.id)
     const next = formFrom(profile)
@@ -624,7 +605,43 @@ function ProfilesPanel({
     stopEditing(latestOf(current.current.profiles))
     setError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+
+  // The form's mode words (2026-12-08 manage tabs redesign spec §3.1), the dialog's subtitle now: the
+  // row an edit changes, by its stored date; or what a new profile starts from — the scenario an Apply
+  // brought, until the form is next refilled from a row, else a copy of the newest-dated row (`latest`),
+  // and only when there is one to copy.
+  const edited = editingId === null ? undefined : profiles.find((p) => p.id === editingId)
+  const mode = editingId !== null
+    ? (edited === undefined ? null : `effective ${formatDate(edited.effective_date)}`)
+    : fromApply
+      ? 'starts from the changes you tried'
+      : (latest === undefined ? null : 'starts as a copy of the latest profile')
+
+  // The list first, the form on demand — in a dialog (2026-12-09 dialog surfaces spec §4 row #10): "+ New
+  // profile" under the history opens it for adding, and an Edit opens it for as long as the edit lasts.
+  // The panel mounts only once the list has loaded (the page's Feed), so an empty `profiles` is a person
+  // with no profile yet: the slot under the empty history is their way in, nothing opens by itself
+  // (spec D10). A mount the page asks to open it (a keyed remount: an Apply, carrying `initialForm`, or
+  // the Summary's "Add a profile", carrying none — spec D24) opens it, the caret on the date.
+  const dialog = useFormDialog({
+    id: 'paycheck:profile-form',
+    formRef: editorRef,
+    editing: editingId !== null,
+    initiallyOpen: openOnMount,
+    // The form's OWN save, never the panel's single-flight `busy` (which a delete also sets): an add's
+    // saving → saved closes the dialog (spec D15) — the save reseeds the form and its clean baseline
+    // together (feedback.saved), so the prefilled next profile reads clean and the status reaches
+    // saved — and while it runs, Close, × and Escape hold, so its status is never put away unseen.
+    status: saveState.status,
+    title: editingId !== null ? 'Edit profile' : 'New profile',
+    subtitle: mode ?? undefined,
+    size: 'l',
+    // × and Escape during an edit end it as Cancel does: the provider's Escape is the only one now.
+    onCancelEdit: cancelEdit,
+    focusOnOpen: '#paycheck-effective-date',
+  })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown, slotRef, dialogProps } = dialog
 
   const submit = () => {
     if (busy) return
@@ -812,7 +829,11 @@ function ProfilesPanel({
     }
     const request = editingId !== null ? updateProfile(editingId, body) : createProfile(body)
     void saveState.run(() => request.then((echo) => {
-      // Commit a focused AmountInput's old text before reseeding the next profile.
+      // Commit a focused AmountInput's old text before reseeding the next profile. The save blurs the
+      // box itself, first (spec D16), so the box commits its text now, into the form it was typed in,
+      // whatever takes the caret next — an add's date, inside the dialog, or an edit's row once the
+      // dialog has closed — and never later, into the reseeded form.
+      blurActiveInside(editorRef)
       if (editingId !== null) feedback.focusRow(editingId)
       else document.getElementById('paycheck-effective-date')?.focus()
       const next = newProfileForm(latestOf([...current.current.profiles.filter((p) => p.id !== echo.id), echo]))
@@ -842,9 +863,9 @@ function ProfilesPanel({
       },
       onRestored: () => current.current.onChanged(),
       restoredRow: () => feedback.row(profile.id),
-      // The last fallback is the form's submit. A closed inset hides it, so while the history still
-      // has rows the slot takes the caret instead (spec §1.2). An emptied history shows the form —
-      // committed before this runs — so the submit is on screen and keeps it.
+      // The last fallback is the form's submit, which the closed form hides in the dialog holder: the
+      // slot takes the caret instead (spec §1.2) — an emptied history's too, since it no longer opens
+      // the form (2026-12-09 dialog surfaces spec D10).
       focusAfter: () => {
         const target = fallback()
         const form = editorRef.current
@@ -878,17 +899,6 @@ function ProfilesPanel({
         <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
       </label>
     )
-
-  // The inset's mode words (2026-12-08 manage tabs redesign spec §3.1): the row an edit changes, by
-  // its stored date; or what a new profile starts from — the scenario an Apply brought, until the
-  // form is next refilled from a row, else a copy of the newest-dated row (`latest`), and only when
-  // there is one to copy.
-  const edited = editingId === null ? undefined : profiles.find((p) => p.id === editingId)
-  const mode = editingId !== null
-    ? (edited === undefined ? null : `effective ${formatDate(edited.effective_date)}`)
-    : fromApply
-      ? 'starts from the changes you tried'
-      : (latest === undefined ? null : 'starts as a copy of the latest profile')
 
   return (
     <section className="card">
@@ -988,6 +998,7 @@ function ProfilesPanel({
                       aria-label={`Edit the profile effective ${formatDate(
                         profile.effective_date,
                       )}`}
+                      aria-haspopup="dialog"
                       data-edit inert={busy} onClick={() => startEdit(profile)}
                     >
                       Edit
@@ -1024,217 +1035,217 @@ function ProfilesPanel({
         </button>
       )}
       {/* "+ New profile" (2026-12-08 manage tabs redesign spec §1.1, §3.1): the slot under the
-          history, standing in for the form while it is closed. While the form holds an unsaved
-          add draft it reads "+ New profile · draft kept". A press opens the form, then reveals the
-          date — the box an Edit focuses too (spec §1.2). */}
-      <FormAddSlot
-        inset={inset}
-        label="+ New profile"
-        draftKept={feedback.dirty && editingId === null}
-        onOpen={() => feedback.reveal('#paycheck-effective-date')}
-      />
-      {/* A save that failed, not a feed that is behind: the bare alert, with no stale cue
-          and nothing to retry — the form itself is the retry. Closed is `hidden` (spec §1.2): the
-          form never unmounts, so its draft, its refs and its listeners stay where they are. */}
-      <form
-        ref={editorRef}
-        hidden={!shown}
-        onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="paycheck-form form-inset form-inset-raised"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        {/* The inset's title row (spec §1.1, §3.1): what the form does, then in muted words the row
-            it edits or what a new one starts from. An h3, one level under the card's own h2. */}
-        <div className="form-inset-head">
-          <h3 className="form-inset-title">{editingId !== null ? 'Edit profile' : 'New profile'}</h3>
-          {mode !== null && <span className="form-inset-mode">{mode}</span>}
-        </div>
-        {/* Titled groups in the fields' own order (spec §1.3, §3.1): they add boundaries and never
-            reorder — the DOM order of the boxes is exactly the one the form always had. */}
-        <fieldset className="form-group">
-          <legend className="form-group-title">Pay</legend>
-          <div className="form-fields">
-            <label className="form-field">
-              Effective date
-              <input
-                // The form's first entry field, so the save-success path can hand the caret
-                // back to it by id (spec §5.1's focus-return).
-                id="paycheck-effective-date"
-                className="field-input"
-                type="date"
-                name="effective_date" value={form.effective_date}
-                onChange={(e) => set('effective_date')(e.target.value)}
-              />
-            </label>
-            {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur, a
-                formatted echo while blurred (the percents echo "13%", the money boxes
-                "$150,000.00"). No data-entry-scope on this form — it is one profile, so Enter
-                stays the browser's own implicit submit. */}
-            <label className="form-field">
-              Annual salary
-              <AmountInput id="paycheck-annual_salary" value={form.annual_salary} onValueChange={set('annual_salary')} />
-            </label>
-            <label className="form-field">
-              Pay periods per year
-              <input
-                className="field-input"
-                inputMode="numeric"
-                name="pay_periods_per_year" value={form.pay_periods_per_year}
-                onChange={(e) => set('pay_periods_per_year')(e.target.value)}
-              />
-            </label>
-          </div>
-        </fieldset>
-        <fieldset className="form-group">
-          <legend className="form-group-title">Contributions</legend>
-          <div className="form-fields">
-            {PCT_FIELDS.filter(({ field }) => field !== 'withholding_pct').map(pctBox)}
-          </div>
-        </fieldset>
-        <fieldset className="form-group">
-          <legend className="form-group-title">Withholding &amp; benefits</legend>
-          <div className="form-fields">
-            {PCT_FIELDS.filter(({ field }) => field === 'withholding_pct').map(pctBox)}
-            <label className="form-field">
-              Dental &amp; vision
-              <AmountInput
-                id="paycheck-dental_vision_per_check" value={form.dental_vision_per_check}
-                onValueChange={set('dental_vision_per_check')}
-              />
-            </label>
-            <label className="form-field">
-              HSA
-              <AmountInput id="paycheck-hsa_per_check" value={form.hsa_per_check} onValueChange={set('hsa_per_check')} />
-            </label>
-            <label className="form-field">
-              HSA coverage
-              {/* A tier, not a figure: the three stored values are the whole domain, so this is
-                  a select and there is nothing to validate at submit. */}
-              <select
-                className="field-input"
-                name="hsa_coverage" value={form.hsa_coverage}
-                onChange={(e) => setCoverage(e.target.value)}
-              >
-                {HSA_COVERAGES.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </fieldset>
-        {/* One group around four boxes, because the match is a POLICY, not four unrelated
-            columns — and the sentence under them reads it back in the order it applies. */}
-        <fieldset className="form-group">
-          <legend className="form-group-title">Employer 401(k) match</legend>
-          <div className="form-fields">
-            {MATCH_FIELDS.map(({ field, label, rate }) => (
-              <label className="form-field" key={field}>
-                {label}
-                <AmountInput
-                  kind={rate ? 'percent' : 'money'}
-                  id={`paycheck-${field}`} value={form[field]}
-                  onValueChange={set(field)}
+          history. It opens the form in a dialog and always stays, behind the scrim while the dialog
+          is open: Close, Escape and × hand the caret back to it, from a dialog a remount opened too
+          (an Apply's, the Summary's "Add a profile").
+          While the form holds an unsaved add draft it reads "+ New profile · draft kept". The
+          dialog's opening focus puts the caret on the date — the box an Edit focuses too (spec §1.2). */}
+      <FormAddSlot inset={dialog} label="+ New profile" draftKept={feedback.dirty && editingId === null} />
+      {/* The form in a large dialog (2026-12-09 dialog surfaces spec §4 row #10). Never unmounted: closed,
+          it waits in the provider's hidden holder with its own `hidden` set (spec §10.1 C7), so its
+          draft, its refs and its listeners stay where they are. The dialog's header carries the title
+          and the mode words the inset's title row showed, and its body is the frame (spec §10). */}
+      <Dialog {...dialogProps}>
+        <form
+          ref={editorRef}
+          hidden={!shown}
+          onChangeCapture={() => { setError(null); saveState.clearError() }}
+          // The grammar's inset classes, its own frame neutralised in the dialog body (dialog.css); the
+          // raised variant was the inline inset's lift off the card, which the dialog now draws.
+          className="paycheck-form form-inset"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          {/* No title row of its own: the dialog's header carries what the form does (its title) and,
+              muted, the row it edits or what a new one starts from (its subtitle) — the inset's h3 and
+              mode words, which a dialog does not draw twice (spec §10). */}
+          {/* Titled groups in the fields' own order (spec §1.3, §3.1): they add boundaries and never
+              reorder — the DOM order of the boxes is exactly the one the form always had. */}
+          <fieldset className="form-group">
+            <legend className="form-group-title">Pay</legend>
+            <div className="form-fields">
+              <label className="form-field">
+                Effective date
+                <input
+                  // The form's first entry field, so the save-success path can hand the caret
+                  // back to it by id (spec §5.1's focus-return).
+                  id="paycheck-effective-date"
+                  className="field-input"
+                  type="date"
+                  name="effective_date" value={form.effective_date}
+                  onChange={(e) => set('effective_date')(e.target.value)}
                 />
               </label>
-            ))}
-          </div>
-          <p className="form-field-note paycheck-match-words">{matchWords(form)}</p>
-        </fieldset>
-        {/* The match's twin, and the same shape around it: the employer's HSA deposit is a
-            POLICY, not three unrelated columns, and the sentence reads it back in the order
-            it applies. */}
-        <fieldset className="form-group">
-          <legend className="form-group-title">Employer HSA contribution</legend>
-          <div className="form-fields">
-            {EMPLOYER_HSA_FIELDS.map(({ field, label, money }) =>
-              money ? (
+              {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur, a
+                  formatted echo while blurred (the percents echo "13%", the money boxes
+                  "$150,000.00"). No data-entry-scope on this form — it is one profile, so Enter
+                  stays the browser's own implicit submit. */}
+              <label className="form-field">
+                Annual salary
+                <AmountInput id="paycheck-annual_salary" value={form.annual_salary} onValueChange={set('annual_salary')} />
+              </label>
+              <label className="form-field">
+                Pay periods per year
+                <input
+                  className="field-input"
+                  inputMode="numeric"
+                  name="pay_periods_per_year" value={form.pay_periods_per_year}
+                  onChange={(e) => set('pay_periods_per_year')(e.target.value)}
+                />
+              </label>
+            </div>
+          </fieldset>
+          <fieldset className="form-group">
+            <legend className="form-group-title">Contributions</legend>
+            <div className="form-fields">
+              {PCT_FIELDS.filter(({ field }) => field !== 'withholding_pct').map(pctBox)}
+            </div>
+          </fieldset>
+          <fieldset className="form-group">
+            <legend className="form-group-title">Withholding &amp; benefits</legend>
+            <div className="form-fields">
+              {PCT_FIELDS.filter(({ field }) => field === 'withholding_pct').map(pctBox)}
+              <label className="form-field">
+                Dental &amp; vision
+                <AmountInput
+                  id="paycheck-dental_vision_per_check" value={form.dental_vision_per_check}
+                  onValueChange={set('dental_vision_per_check')}
+                />
+              </label>
+              <label className="form-field">
+                HSA
+                <AmountInput id="paycheck-hsa_per_check" value={form.hsa_per_check} onValueChange={set('hsa_per_check')} />
+              </label>
+              <label className="form-field">
+                HSA coverage
+                {/* A tier, not a figure: the three stored values are the whole domain, so this is
+                    a select and there is nothing to validate at submit. */}
+                <select
+                  className="field-input"
+                  name="hsa_coverage" value={form.hsa_coverage}
+                  onChange={(e) => setCoverage(e.target.value)}
+                >
+                  {HSA_COVERAGES.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </fieldset>
+          {/* One group around four boxes, because the match is a POLICY, not four unrelated
+              columns — and the sentence under them reads it back in the order it applies. */}
+          <fieldset className="form-group">
+            <legend className="form-group-title">Employer 401(k) match</legend>
+            <div className="form-fields">
+              {MATCH_FIELDS.map(({ field, label, rate }) => (
                 <label className="form-field" key={field}>
                   {label}
-                  <AmountInput id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+                  <AmountInput
+                    kind={rate ? 'percent' : 'money'}
+                    id={`paycheck-${field}`} value={form[field]}
+                    onValueChange={set(field)}
+                  />
                 </label>
-              ) : (
-                // The note sits OUTSIDE the label, under its box: a label's text is its accessible
-                // name, and a caveat swallowed into it would rename the box.
-                <div className="form-field" key={field}>
-                  <label className="form-field">
+              ))}
+            </div>
+            <p className="form-field-note paycheck-match-words">{matchWords(form)}</p>
+          </fieldset>
+          {/* The match's twin, and the same shape around it: the employer's HSA deposit is a
+              POLICY, not three unrelated columns, and the sentence reads it back in the order
+              it applies. */}
+          <fieldset className="form-group">
+            <legend className="form-group-title">Employer HSA contribution</legend>
+            <div className="form-fields">
+              {EMPLOYER_HSA_FIELDS.map(({ field, label, money }) =>
+                money ? (
+                  <label className="form-field" key={field}>
                     {label}
-                    {/* A count gets a plain box: a currency mask would print "$2.00" people. */}
-                    <input
-                      className="field-input"
-                      inputMode="numeric"
-                      name={field} value={form[field]}
-                      onChange={(e) => set(field)(e.target.value)}
-                    />
+                    <AmountInput id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
                   </label>
-                  {/* Self-only coverage covers nobody else, so the per-head amount is only ever
-                      earned under family coverage (spec §2.5). */}
-                  <span className="form-field-note">Counts only with family coverage.</span>
-                </div>
-              ),
+                ) : (
+                  // The note sits OUTSIDE the label, under its box: a label's text is its accessible
+                  // name, and a caveat swallowed into it would rename the box.
+                  <div className="form-field" key={field}>
+                    <label className="form-field">
+                      {label}
+                      {/* A count gets a plain box: a currency mask would print "$2.00" people. */}
+                      <input
+                        className="field-input"
+                        inputMode="numeric"
+                        name={field} value={form[field]}
+                        onChange={(e) => set(field)(e.target.value)}
+                      />
+                    </label>
+                    {/* Self-only coverage covers nobody else, so the per-head amount is only ever
+                        earned under family coverage (spec §2.5). */}
+                    <span className="form-field-note">Counts only with family coverage.</span>
+                  </div>
+                ),
+              )}
+            </div>
+            <p className="form-field-note paycheck-match-words">{employerHsaWords(form)}</p>
+          </fieldset>
+          {/* The all-in rate's optional split, LAST and behind a disclosure (2026-09-13 polish
+              spec §11; audit W8): it is blank for most rows until a paystub says otherwise, and
+              sitting between the pay figures and the deductions it split the primary fields.
+              Keyed on the row being edited, so a stored split opens it and a new row without one
+              starts shut; defaultOpen is read once per key, which is exactly that. */}
+          <Disclosure
+            key={editingId ?? 'new'}
+            summary="Withholding split (optional)"
+            className="paycheck-split"
+            defaultOpen={form.fed_withholding_pct !== '' || form.state_withholding_pct !== ''}
+          >
+            <div className="form-fields">
+              {OPTIONAL_PCT_FIELDS.map(({ field, label }) => (
+                <label className="form-field" key={field}>
+                  {label}
+                  <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
+                </label>
+              ))}
+            </div>
+            <p className="form-field-note paycheck-match-words">{WITHHOLDING_SPLIT_HINT}</p>
+          </Disclosure>
+          {/* Free text across the form's full width (spec §3.1); the grammar draws it in the UI font. */}
+          <label className="form-field paycheck-notes">
+            Notes
+            <input
+              className="field-input"
+              name="notes" value={form.notes}
+              onChange={(e) => set('notes')(e.target.value)}
+            />
+          </label>
+          <div className="paycheck-form-actions form-inset-foot">
+            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              {editingId !== null ? 'Save profile' : 'Add profile'}
+            </SaveButton>
+            {editingId !== null && (
+              <BusyButton
+                type="button"
+                className="button"
+                aria-label="Cancel the profile edit"
+                 onClick={cancelEdit} inert={busy}
+              >
+                Cancel
+              </BusyButton>
             )}
+            {/* Add mode (spec §1.2): closes the dialog, keeps the draft and hands the caret to the slot;
+                named "Close the new profile form". Escape and the dialog's × do the same (useFormDialog). */}
+            <FormInsetClose inset={dialog} what="new profile" />
+            {/* Every inset's foot reads the same way (spec §1.4): its buttons first — the submit, then
+                Cancel or Close — then the status words, then a failed save's message on a line of its
+                own (the grammar's .form-inset-foot .error-banner, panels.css). */}
+            <SaveStatus state={saveState} />
+            {/* A save that failed, not a feed that is behind: the bare alert, with no stale cue and
+                nothing to retry — the form itself is the retry. */}
+            <FeedBanner error={error} />
           </div>
-          <p className="form-field-note paycheck-match-words">{employerHsaWords(form)}</p>
-        </fieldset>
-        {/* The all-in rate's optional split, LAST and behind a disclosure (2026-09-13 polish
-            spec §11; audit W8): it is blank for most rows until a paystub says otherwise, and
-            sitting between the pay figures and the deductions it split the primary fields.
-            Keyed on the row being edited, so a stored split opens it and a new row without one
-            starts shut; defaultOpen is read once per key, which is exactly that. */}
-        <Disclosure
-          key={editingId ?? 'new'}
-          summary="Withholding split (optional)"
-          className="paycheck-split"
-          defaultOpen={form.fed_withholding_pct !== '' || form.state_withholding_pct !== ''}
-        >
-          <div className="form-fields">
-            {OPTIONAL_PCT_FIELDS.map(({ field, label }) => (
-              <label className="form-field" key={field}>
-                {label}
-                <AmountInput kind="percent" id={`paycheck-${field}`} value={form[field]} onValueChange={set(field)} />
-              </label>
-            ))}
-          </div>
-          <p className="form-field-note paycheck-match-words">{WITHHOLDING_SPLIT_HINT}</p>
-        </Disclosure>
-        {/* Free text across the inset's full width (spec §3.1); the grammar draws it in the UI font. */}
-        <label className="form-field paycheck-notes">
-          Notes
-          <input
-            className="field-input"
-            name="notes" value={form.notes}
-            onChange={(e) => set('notes')(e.target.value)}
-          />
-        </label>
-        <div className="paycheck-form-actions form-inset-foot">
-          <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            {editingId !== null ? 'Save profile' : 'Add profile'}
-          </SaveButton>
-          {editingId !== null && (
-            <BusyButton
-              type="button"
-              className="button"
-              aria-label="Cancel the profile edit"
-               onClick={cancelEdit} inert={busy}
-            >
-              Cancel
-            </BusyButton>
-          )}
-          {/* Add mode with a history to go back to (spec §1.2): hides the form, keeps the draft and
-              hands the caret to the slot; named "Close the new profile form". Escape does the same
-              (useFormInset). */}
-          <FormInsetClose inset={inset} what="new profile" />
-          {/* Every inset's foot reads the same way (spec §1.4): its buttons first — the submit, then
-              Cancel or Close — then the status words, then a failed save's message on a line of its
-              own (the grammar's .form-inset-foot .error-banner, panels.css). */}
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-        </div>
-      </form>
+        </form>
+      </Dialog>
     </section>
   )
 }
@@ -1254,31 +1265,6 @@ const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"changes","label
 
 export default function PaycheckPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'summary', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('profile') ? 'summary' : hash.includes('profile') ? 'profiles' : searchParams.has('scenario') || searchParams.has('whatif') || hash.includes('try') ? 'changes' : null })
-  // An Apply's landing (spec §1.6). The remounted form centres its date box and puts the caret in
-  // it at once; a frame later the tab switch's scroll restore takes the page back to the depth
-  // Profiles was left at (the top, on a first visit), and the box with it. Declared after
-  // useLocalSections, this effect requests its frame after the restore's in the same commit, so it
-  // runs after it. One frame per Apply, and it only scrolls, never moving the caret: it centres the
-  // box again when the box is in the page, showing (not in a hidden tab, nor in the closed form a
-  // seed dropped for another panel leaves) and out of view. The view's top bound is the stuck row's
-  // bottom (PageFrame's scope part: the tabs and the scope row), measured as InfoHint measures it,
-  // not 0: Profiles left scrolled into an open form restores the date to where it was, which can
-  // be just under the row, covered. A hidden box measures 0×0 at the top and would read as under
-  // the row, so the [hidden] check is what keeps a hidden date from being scrolled to.
-  const location = useLocation()
-  const applyPending = useRef(false)
-  useEffect(() => {
-    if (!applyPending.current) return
-    const frame = requestAnimationFrame(() => {
-      applyPending.current = false
-      const date = document.getElementById('paycheck-effective-date')
-      if (date === null || date.closest('[hidden]') !== null) return
-      const clear = document.querySelector(framePartSelector('scope'))?.getBoundingClientRect().bottom ?? 0
-      const box = date.getBoundingClientRect()
-      if (box.top < clear || box.bottom > window.innerHeight) date.scrollIntoView?.({ block: 'center' })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [location.key, views.section])
   // The scope row's person chip IS this page's person picker (spec §6), so the URL — not a
   // piece of page state — is where the pick lives.
   const { scope } = useScope({ owner: true })
@@ -1318,7 +1304,8 @@ export default function PaycheckPage() {
   const [breakdownError, setBreakdownError] = useState<string | null>(null)
   // The 404 branch is not a failure to recover from — it is "there is nothing to model
   // yet", so it gets its own flag rather than the error banner: an empty seed has no
-  // profile to break down, and the answer on screen is the form below, not a Retry.
+  // profile to break down, and the answer is "Add a profile" — the New profile dialog, over the
+  // Profiles tab (2026-12-09 dialog surfaces spec D24) — not a Retry.
   const [breakdownMissing, setBreakdownMissing] = useState(false)
   const [breakdownBusy, setBreakdownBusy] = useState(true)
   // An OBJECT, not a bare id: a fresh identity re-runs the load effect, so a write can
@@ -1353,15 +1340,19 @@ export default function PaycheckPage() {
   // Apply from the Try it card (2026-09-03 planning-sandboxes spec §9): the seed pre-fills the
   // profile form by REMOUNTING the panel with it (the nonce rides its key) — an explicit user
   // action, so replacing a half-typed row is the asked-for outcome, and no effect ever
-  // setStates to do it. The form's own Add profile stays the only write.
+  // setStates to do it. The form's own Add profile stays the only write. The Summary's "Add a
+  // profile" makes the same request with no seed (2026-12-09 dialog surfaces spec D24): the
+  // remount opens the New profile dialog on the plain new-profile form, which a draft kept from
+  // an earlier add gives way to, as it does to an Apply.
   //
   // `forKey` is the profile panel's key AT THE MOMENT OF THE CLICK. The panel remounts for
   // reasons of its own — a person chip, the household landing and flipping `switchable` —
   // and a seed with no owner attached would be handed to whichever form mounted next: one
-  // person's scenario pre-filling another person's new-profile row, scrolled and focused as
-  // if they had asked for it (review I1).
-  const [applySeed, setApplySeed] = useState<{
-    seed: ApplySeed
+  // person's scenario opening in another person's New profile dialog, the caret on its date,
+  // as if they had asked for it (review I1).
+  const [formRequest, setFormRequest] = useState<{
+    /** Apply's scenario; none for "Add a profile". */
+    seed?: ApplySeed
     nonce: number
     forKey: string
   } | null>(null)
@@ -1576,9 +1567,10 @@ export default function PaycheckPage() {
       setBreakdown(peeked)
     }
     // An applied scenario belongs to the person it was modelled for; leaving them drops it
-    // (the same reason the pinned profile is dropped just above). The key check at the mount
-    // below is the fence — this only keeps a parked seed from coming back on a switch home.
-    setApplySeed(null)
+    // (the same reason the pinned profile is dropped just above), and an "Add a profile" with it.
+    // The key check at the mount below is the fence — this only keeps a parked request from
+    // coming back on a switch home.
+    setFormRequest(null)
     setSelection({ profileId: null, personId })
   }
 
@@ -1621,6 +1613,8 @@ export default function PaycheckPage() {
         : profiles.filter((p) => p.person_id === activePersonId),
     [profiles, switchable, activePersonId],
   )
+  // The person on screen has no profile yet: the Summary's empty state offers "Add a profile".
+  const noProfiles = shownProfiles.length === 0
 
   const arriveOnProfile = useCallback((raw: string) => {
     const showCurrentFallback = (note: string) => {
@@ -1654,9 +1648,23 @@ export default function PaycheckPage() {
   useArrivalValue('profile', arriveOnProfile)
 
   // The profile panel's identity: the chip's pick, and whether the list is scoped yet (see
-  // the mount below). An Apply seed is only ever handed to the panel it was applied FROM.
+  // the mount below). A request to open the form — an Apply's seed, an "Add a profile" — is only
+  // ever handed to the panel it was made FROM.
   const profilesKey = `${selection.personId ?? 'primary'}:${switchable ? 'scoped' : 'unscoped'}`
-  const seedForPanel = applySeed?.forKey === profilesKey ? applySeed : null
+  const requestForPanel = formRequest?.forKey === profilesKey ? formRequest : null
+
+  // Ask for the New profile dialog — an Apply, with its seed, or the Summary's "Add a profile", with
+  // none (spec D24) — right after the press switches to the Profiles tab. The tab switch is a router
+  // navigation, which BrowserRouter commits as a transition. The request joins it, so the keyed
+  // remount — which opens the New profile dialog, the caret on its date — commits with the Profiles
+  // tab showing, and the dialog opens over the tab it belongs to. Set at once, the remount committed
+  // first, and the dialog opened over the tab the press came from a beat before the tab behind it
+  // switched.
+  const requestProfileForm = (seed?: ApplySeed) => {
+    startTransition(() => {
+      setFormRequest((current) => ({ seed, nonce: (current?.nonce ?? 0) + 1, forKey: profilesKey }))
+    })
+  }
 
   // The check the Summary shows — the Feed's data and busy, read once for the tile row as well.
   const summaryCheck = breakdownMissing || profileArrival !== null ? null : breakdown
@@ -1748,7 +1756,21 @@ export default function PaycheckPage() {
                     ? `${breakdownError} — choose an available row in Profiles.`
                     : `${breakdownError} — add a profile to see the breakdown.`}
                 </p>
-                <button type="button" className="button" onClick={() => views.setSection('profiles')}>{shownProfiles.length ? 'Choose a profile' : 'Add a profile'}</button>
+                <button
+                  type="button"
+                  className="button"
+                  // "Add a profile" opens the New profile dialog over Profiles (2026-12-09 dialog
+                  // surfaces spec D24); "Choose a profile" is the tab alone, the table its answer.
+                  aria-haspopup={noProfiles ? 'dialog' : undefined}
+                  onClick={() => {
+                    views.setSection('profiles')
+                    // An explicit add, so it ends with the form in front of the reader, as it did
+                    // inline: the same request as an Apply's, with no seed.
+                    if (noProfiles) requestProfileForm()
+                  }}
+                >
+                  {noProfiles ? 'Add a profile' : 'Choose a profile'}
+                </button>
               </section>
             ) : undefined
           }
@@ -1772,21 +1794,8 @@ export default function PaycheckPage() {
                   breakdown={data}
                   defaultOpen
                   onApply={(seed) => {
-                    // Brings the date back into view after the switch's scroll restore (the
-                    // effect after useLocalSections).
-                    applyPending.current = true
                     views.setSection('profiles')
-                    // The tab switch is a router navigation, which BrowserRouter commits as a
-                    // transition. The seed joins it, so the keyed remount and the Profiles tab
-                    // showing commit together: set at once, it remounted the panel while a visited
-                    // Profiles tab was still hidden, and the remount's focus had nowhere to land.
-                    startTransition(() => {
-                      setApplySeed((current) => ({
-                        seed,
-                        nonce: (current?.nonce ?? 0) + 1,
-                        forKey: profilesKey,
-                      }))
-                    })
+                    requestProfileForm(seed)
                   }}
                 />
               </LocalSectionPanel>
@@ -1816,7 +1825,7 @@ export default function PaycheckPage() {
                  household resolves re-seeds from the primary's own latest row; the only
                  typing that can be lost is whatever landed in that first instant. */
               <ProfilesPanel
-                key={`${profilesKey}:${seedForPanel?.nonce ?? 0}`}
+                key={`${profilesKey}:${requestForPanel?.nonce ?? 0}`}
                 profiles={shownProfiles}
                 personId={selection.personId}
                 shownId={breakdown?.profile.id ?? null}
@@ -1824,7 +1833,8 @@ export default function PaycheckPage() {
                 onSelect={selectProfile}
                 onShowCurrent={showCurrent}
                 onChanged={onProfilesChanged}
-                initialForm={seedForPanel?.seed}
+                initialForm={requestForPanel?.seed}
+                openOnMount={requestForPanel !== null}
               />
             )}
           </Feed>

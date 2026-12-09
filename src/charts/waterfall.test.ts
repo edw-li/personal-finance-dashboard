@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { tooltipRows } from '../testing/tooltipRows'
 import { OTHER_SERIES_COLOR, POSITIVE, SEQUENTIAL_BLUE, SURFACE } from './theme'
+import type { EChartsOption } from './echarts'
+import { selectionFromOption } from './selection'
+import { formatSelectionValue } from '../utils/metricReceipt'
 import { isGrammarTooltip } from './tooltip'
 import { waterfallCsv, waterfallSeries, waterfallSteps, waterfallTooltip } from './waterfall'
 
@@ -49,8 +52,26 @@ describe('waterfallSeries', () => {
       name: 'Amount', type: 'bar', stack: 'waterfall', stackStrategy: 'all', barMaxWidth: 24,
       itemStyle: { borderColor: SURFACE, borderWidth: 1 },
     })
-    expect(amount.data[1]).toEqual({ value: 40782.88, itemStyle: { color: SEQUENTIAL_BLUE[4] } })
+    expect(amount.data[1]).toEqual({ value: 40782.88, explainValue: 40782.88, itemStyle: { color: SEQUENTIAL_BLUE[4] } })
     expect(amount.label.formatter({ dataIndex: 1 })).toBe('$40.8K')
+  })
+
+  // 2026-12-09 dialog surfaces spec §3.5 (review C4): a bar's height is geometry — |delta| — but the
+  // step REPORTS its signed amount, and the explain dialog's figure must print the tooltip's string.
+  it("carries each step's reported amount as its explainValue: the dialog prints the tooltip's lead, a credit never a gain", () => {
+    const credit = waterfallSteps(
+      { label: 'Start', amount: 100, color: OTHER_SERIES_COLOR },
+      [{ label: 'Credit', amount: -25, delta: 25, color: POSITIVE }],
+      { label: 'End', amount: 125, color: POSITIVE },
+    )
+    const series = waterfallSeries(credit)
+    expect(series[1].data.map((d) => [d.value, d.explainValue])).toEqual([[100, 100], [25, -25], [125, 125]])
+    const option = { xAxis: { type: 'category', data: credit.map((s) => s.label) }, series } as unknown as EChartsOption
+    const selection = selectionFromOption(option, { seriesIndex: 1, dataIndex: 1, name: 'Credit' }, 'waterfall', { unit: { unit: 'USD' } })
+    expect(selection?.values).toEqual([{ label: 'Amount', value: -25, unit: 'USD' }])
+    const lead = tooltipRows(waterfallTooltip(credit).formatter({ dataIndex: 1 })).lead
+    expect(formatSelectionValue(selection!.values[0])).toBe(lead)
+    expect(lead).toBe('-$25.00')
   })
 
   // The stagger belongs to the SHARED builder, not to each caller: the net-worth bridge used

@@ -92,14 +92,17 @@ describe('assistant evidence and working context', () => {
     act(() => { handlers.onComputedSummary?.(bundle); handlers.onDone({ model_used: 'kimi-k3' }) })
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask the assistant' }), { target: { value: 'Keep this draft' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Inspect Living spending' })[0])
-    expect(screen.getByRole('dialog', { name: 'Living spending' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Assistant' }))
+    // The evidence opens as a dialog over the page and the dock (2026-12-09 dialog surfaces spec §3.1): its ×
+    // puts it away, and the assistant is still there beneath it, draft and all.
+    const evidence = screen.getByRole('dialog', { name: 'Living spending' })
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Close details' }))
+    expect(screen.queryByRole('dialog', { name: 'Living spending' })).toBeNull()
     expect((screen.getByRole('textbox', { name: 'Ask the assistant' }) as HTMLTextAreaElement).value).toBe('Keep this draft')
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('raises a retained assistant from Explain and the launcher without losing its draft', async () => {
+  it('raises a retained assistant from Explain without losing its draft; the launcher stays aside while it is docked', async () => {
     mount(true)
     fireEvent.click(screen.getByRole('button', { name: 'Open assistant' }))
     await screen.findByRole('textbox', { name: 'Ask the assistant' })
@@ -107,13 +110,18 @@ describe('assistant evidence and working context', () => {
     act(() => { handlers.onComputedSummary?.(bundle); handlers.onDone({ model_used: 'kimi-k3' }) })
     fireEvent.change(screen.getByRole('textbox', { name: 'Ask the assistant' }), { target: { value: 'Keep this draft' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Inspect Living spending' })[0])
-    expect(screen.getByRole('button', { name: 'Open assistant' }).getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(screen.getByRole('button', { name: 'Open assistant' }))
-    expect(screen.getByRole('dialog', { name: 'Assistant' })).toBeTruthy()
+    // The evidence dialog stands over the dock; the assistant is still the dock's entry (review decision I8), so
+    // the launcher stays stepped aside and reads expanded, and the conversation keeps its draft beneath.
+    expect(screen.getByRole('dialog', { name: 'Living spending' })).toBeTruthy()
+    // Hidden, so it has no accessible name to query by.
+    const launcher = document.querySelector('.assistant-launcher') as HTMLButtonElement
+    expect(launcher.hidden).toBe(true)
+    expect(launcher.getAttribute('aria-expanded')).toBe('true')
     expect((screen.getByRole('textbox', { name: 'Ask the assistant' }) as HTMLTextAreaElement).value).toBe('Keep this draft')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Inspect Living spending' })[0])
+    // Explain re-opens the dock, which puts the evidence dialog away first (spec §3.1).
     fireEvent.click(screen.getByRole('button', { name: 'Explain this number' }))
     await waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('dialog', { name: 'Living spending' })).toBeNull()
     expect(screen.getByRole('dialog', { name: 'Assistant' })).toBeTruthy()
     expect(mocks.stream.mock.calls[1][0].context.selection.selection.evidence[0]).toEqual(bundle.metrics[0])
   })

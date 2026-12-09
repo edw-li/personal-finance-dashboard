@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import StatTile from '../StatTile'
 import { useChartDecals } from '../useChartDecals'
 import type { VestDayOut, VestingScheduleOut, VestOut } from '../../types/api'
@@ -248,6 +249,7 @@ export default function VestingSchedulePanel({
           : 'Nothing priced to draw yet — see the notes below.'
       }
       exportName="vesting-calendar"
+      selectionUnit={SELECTION_UNITS.vestingCalendar}
       csv={() => vestingCsv(schedule.vests, schedule.grants, latestPrice)}
       height={260}
       onLegendChange={(selected) => setLegend((current) => ({ ...current, ...selected }))}

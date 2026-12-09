@@ -29,9 +29,36 @@ export type SelectionValue = {
   label: string
   value: string | number | null
   unit?: string
+  /** The fixed decimals the chart's tooltip prints this value with (2026-12-09 dialog surfaces spec
+   *  §3.5): with it, `formatSelectionValue` prints the tooltip's exact string. */
+  precision?: number
 }
 
 export type SelectionContextValue = string | number | boolean | null | SelectionContextValue[] | { [key: string]: SelectionContextValue }
+
+/** One connected element of a sankey node: the node across the link, the link's amount, and that
+ *  amount's share of the selected node's total (0..1; null when the total is zero). Read from the
+ *  chart's own links (2026-12-09 dialog surfaces spec §3.4–3.5). */
+export interface SelectionFlow {
+  label: string
+  value: number
+  share: number | null
+}
+
+/** What an explain dialog says about a selection beyond its values (2026-12-09 dialog surfaces spec
+ *  §3.5). Every figure here comes from the chart's own option data; the text comes from the chart's
+ *  builder (an element) or its hint (the chart). */
+export interface SelectionExplain {
+  /** One or two plain sentences: what the element is. */
+  about?: string
+  /** 'chart' when `about` describes the chart rather than the element ("About this chart"). */
+  aboutScope?: 'element' | 'chart'
+  /** The element's share of a whole (0..1), and the whole's name: "23.5% of Gross pay". */
+  share?: { value: number; of: string }
+  /** A sankey node's links in and out, largest first. */
+  flows?: { incoming: SelectionFlow[]; outgoing: SelectionFlow[] }
+  notes?: string[]
+}
 
 interface SelectionBase {
   /** Stable within this chart and scope; never a display label used as a database id. */
@@ -42,6 +69,7 @@ interface SelectionBase {
   source?: { href: string; label: string }
   evidence?: MetricEvidence[]
   context?: Record<string, SelectionContextValue>
+  explain?: SelectionExplain
 }
 
 export type ChartSelection = SelectionBase & (

@@ -1,9 +1,12 @@
 import { useState } from 'react'
+import type { ReactElement } from 'react'
 import ToastProvider from '../ToastProvider'
 import { undoBatch } from '../../api/lifecycle'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SecurityOut } from '../../types/api'
+import DetailPanelProvider from '../details/DetailPanelProvider'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 import SecuritiesPanel from './SecuritiesPanel'
 
 vi.mock('../../api/portfolio', () => ({
@@ -19,9 +22,22 @@ import { putManualPrice } from '../../api/prices'
 
 vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn().mockResolvedValue({}) }))
 
-afterEach(cleanup)
+// Browser focus rules (dialog surfaces spec §10.1, I7): the page under a dialog is inert and refuses the
+// caret, so every focus assertion below is one a browser would make too.
+let restoreFocus: () => void = () => {}
+afterEach(() => {
+  cleanup()
+  restoreFocus()
+})
 // Call counts are per-test; clearAllMocks keeps the factory's mockResolvedValue.
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  restoreFocus = installRealisticFocus()
+})
+
+/** The panel as the app renders it: inside the detail panel provider, whose dialog layer holds the
+ *  manual-price form (2026-12-09 dialog surfaces spec #15). */
+const renderWithDialogs = (ui: ReactElement) => render(<DetailPanelProvider>{ui}</DetailPanelProvider>)
 
 it('focuses the newly created security after its list reloads', async () => {
   vi.mocked(createSecurity).mockResolvedValueOnce(manualPriced)
@@ -39,7 +55,7 @@ it('focuses the newly created security after its list reloads', async () => {
 })
 
 it('focuses the missing security field and the missing manual price', async () => {
-  render(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+  renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('Ticker'), { target: { value: 'NEW' } })
   const add = screen.getByRole('button', { name: 'Add security' })
   add.focus()
@@ -57,7 +73,7 @@ it('focuses the missing security field and the missing manual price', async () =
 })
 
 it('focuses the manual price when its editor opens', async () => {
-  render(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+  renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: 'Set price' }))
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Price')))
 })
@@ -106,16 +122,17 @@ describe('SecuritiesPanel', () => {
 
   it('canonicalizes a manual price at the wire boundary with no blur', async () => {
     const onChanged = vi.fn()
-    render(<SecuritiesPanel securities={[manualPriced]} onChanged={onChanged} />)
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={onChanged} />)
     fireEvent.click(screen.getByRole('button', { name: 'Set price' }))
     // Exact 'Price': the entry form's checkbox label reads "Manual price", which a loose
     // /price/i would match too.
     const input = screen.getByLabelText('Price') as HTMLInputElement
     // The one AmountInput that is NOT inside a column-flex label: .field-input's width:100%
-    // would spill this nowrap actions cell past the panel edge, so the parent bounds it.
-    // Asserted because jsdom cannot see the layout the class exists to fix — if the hook
-    // ever detaches, only this catches it.
+    // would stretch it across its line, so `.price-form .price-mini` bounds it (it did the same
+    // in the old nowrap actions cell). Asserted because jsdom cannot see the layout the class
+    // exists to fix — if the hook ever detaches, only this catches it.
     expect(input.className).toContain('price-mini')
+    expect(input.closest('form')?.className).toBe('price-form')
     fireEvent.change(input, { target: { value: '$123.4567' } })
     // kind="plain" still runs the tolerant parse — parseAmount is kind-independent, so "$"
     // and grouping commas are stripped for the display exactly as for money. Only the
@@ -130,7 +147,7 @@ describe('SecuritiesPanel', () => {
 
   it('never evaluates an =-expression in the manual price — cell AND belt refuse', async () => {
     const onChanged = vi.fn()
-    render(<SecuritiesPanel securities={[manualPriced]} onChanged={onChanged} />)
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={onChanged} />)
     fireEvent.click(screen.getByRole('button', { name: 'Set price' }))
     const input = screen.getByLabelText('Price') as HTMLInputElement
     // A REAL focus/blur cycle, which is the half a payload-only pin cannot reach: with a
@@ -205,4 +222,106 @@ it('restores the original security and focuses it after the list reload', async 
   expect(row.hasAttribute('data-flash')).toBe(true)
   expect(undoBatch).toHaveBeenCalledWith('security-batch')
   expect(createSecurity).not.toHaveBeenCalled()
+})
+
+// --- Set price in its dialog (2026-12-09 dialog surfaces spec #15) ------------------------------------
+
+describe('Set price in its dialog (dialog surfaces spec #15)', () => {
+  const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+  const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+  const setPrice = () => screen.getByRole('button', { name: 'Set price' })
+
+  it('opens a small dialog named for its ticker, the Price box on the caret', async () => {
+    renderWithDialogs(<SecuritiesPanel securities={[autoPriced, manualPriced]} onChanged={vi.fn()} />)
+    // Manual-priced rows only; it says it opens a dialog.
+    expect(screen.getAllByRole('button', { name: 'Set price' })).toHaveLength(1)
+    expect(setPrice().getAttribute('aria-haspopup')).toBe('dialog')
+    noDialog()
+    fireEvent.click(setPrice())
+    const dialog = dialogOf('Set price — HOUSE')
+    expect(dialog.classList.contains('dialog-s')).toBe(true)
+    const box = within(dialog).getByLabelText('Price')
+    expect(box.closest('form')?.className).toBe('price-form')
+    await waitFor(() => expect(document.activeElement).toBe(box))
+    // The row's actions cell keeps its buttons only: the form is the dialog's.
+    expect(setPrice().closest('td')?.querySelector('form')).toBeNull()
+  })
+
+  it('closes on Escape, × and Cancel, the caret back on the row’s Set price', async () => {
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+    const ways: Array<[string, (dialog: HTMLElement) => void]> = [
+      ['Escape', (dialog) => fireEvent.keyDown(within(dialog).getByLabelText('Price'), { key: 'Escape' })],
+      ['×', (dialog) => fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))],
+      ['Cancel', (dialog) => fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))],
+    ]
+    for (const [way, close] of ways) {
+      fireEvent.click(setPrice())
+      const dialog = dialogOf('Set price — HOUSE')
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Price')))
+      close(dialog)
+      noDialog()
+      expect(document.activeElement, way).toBe(setPrice())
+    }
+    expect(putManualPrice).not.toHaveBeenCalled()
+  })
+
+  it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+    fireEvent.click(setPrice())
+    const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(dialogOf('Set price — HOUSE')).toBeTruthy()
+  })
+
+  it('says "Price is required" inside the still-open dialog and puts the caret back in the box', async () => {
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+    fireEvent.click(setPrice())
+    const dialog = dialogOf('Set price — HOUSE')
+    const save = within(dialog).getByRole('button', { name: 'Save price' })
+    save.focus()
+    fireEvent.click(save)
+    expect(within(dialog).getByText('Price is required')).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Price')))
+    expect(dialogOf('Set price — HOUSE')).toBe(dialog)
+    expect(putManualPrice).not.toHaveBeenCalled()
+  })
+
+  it('closes after a save, flashes the row and hands the caret back to its Set price', async () => {
+    const onChanged = vi.fn()
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={onChanged} />)
+    fireEvent.click(setPrice())
+    const dialog = dialogOf('Set price — HOUSE')
+    fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '123.4567' } })
+    const save = within(dialog).getByRole('button', { name: 'Save price' })
+    save.focus()
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(putManualPrice).toHaveBeenCalledWith('HOUSE', { price: '123.4567' })
+    expect(onChanged).toHaveBeenCalled()
+    expect(setPrice().closest('tr')?.hasAttribute('data-flash')).toBe(true)
+    expect(document.activeElement).toBe(setPrice())
+  })
+
+  it('holds ×, Escape and Cancel while the price is on the wire', async () => {
+    let finish!: () => void
+    vi.mocked(putManualPrice).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({} as never) }))
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+    fireEvent.click(setPrice())
+    const dialog = dialogOf('Set price — HOUSE')
+    fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '123.4567' } })
+    const save = within(dialog).getByRole('button', { name: 'Save price' })
+    fireEvent.click(save)
+    const x = within(dialog).getByRole('button', { name: 'Close' })
+    await waitFor(() => expect(x.getAttribute('aria-disabled')).toBe('true'))
+    expect(save.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(x)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.keyDown(save, { key: 'Escape' })
+    expect(dialogOf('Set price — HOUSE')).toBe(dialog)
+    await act(async () => {
+      finish()
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
 })

@@ -894,11 +894,13 @@ form.bracket-person {
   margin-top: calc(1.1rem - var(--density-grid-gap));
 }
 
-/* --- the year menu (TaxYearMenu, in the frame's actions slot) --- */
+/* --- the year menu (TaxYearMenu: its trigger in the frame's actions slot, its dialog) --- */
 
 /* The create row that used to be TaxesPage.css's .new-year-form, moved here WITH the form: the
    menu is a component now, and a component must not depend on the page sheet being in the
-   bundle (the note at the top of this file). The hint takes its own line under the row. */
+   bundle (the note at the top of this file). The hint takes its own line under the row. Since
+   2026-12-09 (dialog surfaces spec §4 #16) the row lives in a dialog portaled to <body>: every
+   rule here is anchored on the dialog's own content, never on the menu left in the title row. */
 .new-year-form {
   display: flex;
   align-items: center;
@@ -922,66 +924,32 @@ form.bracket-person {
   flex-basis: 100%;
 }
 
-/* The trigger anchors the popover (panels.css's .popover-surface is position: absolute); it
-   opens under the button's right edge, so it never runs off the page's right side. */
-.tax-year-menu {
-  position: relative;
-}
-
-.tax-year-menu .popover-surface {
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 22rem;
-}
-
-.tax-year-menu .error-banner {
+/* The create sentence sits closer under the row than a banner's own top margin. Anchored on the
+   dialog's content (it reached the banner through the title row's .tax-year-menu when the row was
+   a popover there). */
+.tax-year-dialog .error-banner {
   margin-top: 0.6rem;
 }
 
-/* The delete door under a rule; armed, the question and its two answers appear beneath it. */
+/* The delete door under a rule — in the dialog, its foot: the frame's foot rule (dialog.css, two
+   classes) draws the same hairline and pads it edge to edge, and this margin still spaces it from
+   the row above. Its question is the house confirm, anchored to the door over the dialog. */
 .tax-year-delete {
   margin-top: 0.75rem;
   padding-top: 0.75rem;
   border-top: 1px solid var(--border);
 }
 
-.tax-year-delete-confirm {
-  margin-top: 0.6rem;
-}
-
-.tax-year-delete-confirm .drill-hint {
-  margin: 0 0 0.5rem;
-  max-width: 40ch;
-}
-
-.tax-year-delete-actions {
-  display: flex;
-  gap: 0.5rem;
-}
-
 /* The year's filing status in the scope row (2026-09-23 spec §W8): plain text with a Change…
-   door. The dialog anchors under it like the year menu's popover, opening rightward from the
-   group's left edge — the group sits beside the year chips, well left of the page's edge — and
-   never wider than the viewport on a phone. */
-.filing-status-menu {
-  position: relative;
-}
-
+   door. Since 2026-12-09 (dialog surfaces spec §4 #17) the door opens a dialog portaled to <body>,
+   out of the sticky scope row: every rule for its content below is anchored on that content
+   (.filing-status-dialog, .filing-status-options, …), never on the group left in the row. */
 .filing-status-now strong {
   font-weight: 600;
 }
 
 .filing-status-dot {
   color: var(--muted);
-}
-
-.filing-status-popover {
-  top: calc(100% + 6px);
-  left: 0;
-  /* Wide enough that "Change to Married filing separately" and "Keep Married filing jointly"
-     share one row (the real-data walk wrapped them at 24rem and at 29rem). */
-  min-width: min(31rem, calc(100vw - 2rem));
-  max-width: min(36rem, calc(100vw - 2rem));
 }
 
 .filing-status-options {
@@ -992,8 +960,12 @@ form.bracket-person {
   border: 0;
 }
 
+/* Flush, as the legend has always sat: in the scope row, shell.css's eyebrow resets
+   (.page-frame-scope .eyebrow and .scope-bar-group .eyebrow, two classes each) outranked a
+   margin-bottom here, and panels.css's .eyebrow bottom margin with it. The dialog is out of the row,
+   so this rule says it itself — and outranks .eyebrow (one class) on its own. */
 .filing-status-options legend {
-  margin-bottom: 0.4rem;
+  margin: 0;
   padding: 0;
 }
 
@@ -1048,14 +1020,18 @@ form.bracket-person {
   line-height: 1.45;
 }
 
-.filing-status-popover .drill-hint {
+/* The loading line and the read's banner sit closer under the options than their own margins.
+   Anchored on the dialog's content (they reached both through the popover's surface). */
+.filing-status-dialog .drill-hint {
   margin: 0.6rem 0 0;
 }
 
-.filing-status-popover .error-banner {
+.filing-status-dialog .error-banner {
   margin-top: 0.6rem;
 }
 
+/* Change to … and Keep …, the dialog's foot: the frame's foot rule (dialog.css, two classes) pins it
+   under a hairline, edge to edge; this margin still spaces it from what the status would mean. */
 .filing-status-actions {
   display: flex;
   flex-wrap: wrap;

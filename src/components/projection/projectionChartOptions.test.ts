@@ -460,16 +460,35 @@ describe('netWorthProjectionOption', () => {
   it('draws a provisional snapshot HOLLOW — balances recorded before their date (2026-09-23 spec §R8)', () => {
     // The house hollow (the ESPP page's sold lots, the Overview's unentered month): the series
     // colour as an outline, no fill. The flag is K's snapshot state, read off the timeseries.
+    setServerToday('2026-09-23')
     const history = { ...HISTORY, provisional: [false, false, true], recorded_on: [null, '2026-07-01', '2026-07-22'] }
     const dots = readNw(netWorthProjectionOption(history, FIT, '2026-08-01', 1)).series[0]
     expect(dots.data).toEqual([
       100000,
       101000,
       // A zero-alpha TOKEN, not 'transparent': still no fill, but the tooltip swatch reads a token
-      // at an alpha as its token (charts/tooltip.ts), so the hovered row keeps the dots' blue.
-      { value: 102010, itemStyle: { color: withAlpha(PALETTE[0], 0), borderColor: PALETTE[0], borderWidth: 1.5 } },
+      // at an alpha as its token (charts/tooltip.ts), so the hovered row keeps the dots' blue. The
+      // head's words ride along for the explain dialog (review minor 3, the test below).
+      {
+        value: 102010,
+        itemStyle: { color: withAlpha(PALETTE[0], 0), borderColor: PALETTE[0], borderWidth: 1.5 },
+        explainNote: 'Aug 1 balances recorded early, on Jul 22 — provisional',
+      },
     ])
     expect(withAlpha(PALETTE[0], 0)).toMatch(/^#[0-9a-f]{6}00$/i)
+  })
+
+  // Review minor 3 (2026-12-09 dialog surfaces): the explain dialog notes a hollow dot in the words its
+  // tooltip head prints — the note IS the head's, carried on the datum the generic adapter reads.
+  it('carries the tooltip head’s words on the hollow dot for the explain dialog', () => {
+    const history = { ...HISTORY, provisional: [false, false, true], recorded_on: [null, '2026-07-01', '2026-07-22'] }
+    const option = readNw(netWorthProjectionOption(history, FIT, '2026-08-01', 1))
+    const hollow = option.series[0].data[2] as { explainNote?: string }
+    const head = tooltipRows(option.tooltip.formatter([
+      { seriesName: NET_WORTH_PROJECTION_SERIES[0], seriesType: 'scatter', axisValueLabel: 'Aug 2026', dataIndex: 2, value: 1, color: PALETTE[0] },
+    ])).head
+    expect(hollow.explainNote).toMatch(/— provisional$/)
+    expect(head).toBe(`Aug 2026 — ${hollow.explainNote}`)
   })
 
   // Code review I1 (the integration owner's check): a LINE series culls per-point symbols once its

@@ -4,8 +4,16 @@ import { ApiError } from '../../api/client'
 import type { ActivityBatch, CategoryOut } from '../../types/api'
 import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
-import CategoriesCard from './CategoriesCard'
+import DetailPanelProvider from '../details/DetailPanelProvider'
+import CategoriesCardOnPage from './CategoriesCard'
 import { expectInDocumentOrder } from '../../testing/domOrder'
+import { installRealisticFocus } from '../../testing/realisticFocus'
+
+/** The card as the app renders it: inside the detail panel provider (App.tsx), whose dialog layer
+ *  holds its form (2026-12-09 dialog surfaces spec #7). Toasts stand outside it, as in the app. */
+function CategoriesCard() {
+  return <DetailPanelProvider><CategoriesCardOnPage /></DetailPanelProvider>
+}
 
 vi.mock('../../api/spending', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/spending')>()),
@@ -91,7 +99,12 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+// Browser focus rules (dialog surfaces spec §10.1, I7): the page under a dialog and a parked form refuse
+// the caret, so every focus assertion below is one a browser would make too.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES])
   vi.mocked(createCategory).mockResolvedValue(GROCERIES)
   vi.mocked(updateCategory).mockResolvedValue(GROCERIES)
@@ -106,6 +119,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   // Reset, not clear: a test that fails before consuming its mockReturnValueOnce answers would
   // leave them queued for the next test. beforeEach re-seeds every mock in this file.
   vi.resetAllMocks()
@@ -125,30 +139,41 @@ const row = (id: number) =>
   document.querySelector(`.category-table tbody tr[data-reorder-id="${id}"]`)
 /** The card's reorder live region (the toast layer's alert region is a <div>). */
 const live = () => document.querySelector('span[aria-live="assertive"]')?.textContent ?? ''
-/** The add/edit form, found through its one box: a label query reaches a hidden form too. */
+/** The add/edit form, found through its one box: a label query reaches a parked form too. */
 const nameBox = () => screen.getByLabelText('Category name') as HTMLInputElement
 const categoryForm = () => nameBox().closest('form') as HTMLFormElement
-/** The "+ New category" slot. "· draft kept" may trail its name, and its row hides while the inset shows. */
-const slot = () => screen.getByRole('button', { name: /^\+ New category/, hidden: true })
-/** Opens the inset the way a reader does, and proves it opened (2026-12-08 manage tabs spec §4). */
+/** The "+ New category" slot. "· draft kept" may trail its name; it never hides (dialog surfaces spec §3.3). */
+const slot = () => screen.getByRole('button', { name: /^\+ New category/ })
+const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+/** Closed, the form waits in the dialog layer's hidden holder — in the document, never unmounted. Keyed
+ *  on what Dialog documents for a keepMounted host (connected, under a `[hidden]` element), not on the
+ *  provider's own class names. */
+const parked = (element: Element) => element.isConnected && element.closest('[hidden]') !== null
+const subtitleOf = (dialog: HTMLElement) => dialog.querySelector('.dialog-subtitle')?.textContent
+/** Opens the add dialog the way a reader does, and proves it opened: a label query would find the box
+ *  in a parked form too. */
 function openForm() {
   fireEvent.click(slot())
+  expect(dialogOf('New category').contains(categoryForm())).toBe(true)
   expect(categoryForm().hidden).toBe(false)
 }
 
-it('reveals the editor and returns Escape to its row', async () => {
+it('opens an Edit in its dialog with the caret in the name, and returns Escape to its row (dialog surfaces spec #7)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
   const edit = screen.getByRole('button', { name: 'Edit Groceries' })
+  expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
   fireEvent.click(edit)
+  const dialog = dialogOf('Edit category')
   const input = screen.getByLabelText('Category name') as HTMLInputElement
+  expect(dialog.contains(input)).toBe(true)
   expect(document.activeElement).toBe(input)
   expect(input.selectionEnd).toBe(input.value.length)
+  // The row under edit stays marked in the list under the dialog.
   expect(row(5)?.getAttribute('aria-current')).toBe('true')
-  edit.focus()
-  fireEvent.click(edit)
-  expect(document.activeElement).toBe(input)
   fireEvent.keyDown(input, { key: 'Escape' })
+  noDialog()
   expect(document.activeElement).toBe(edit)
   expect(row(5)?.hasAttribute('aria-current')).toBe(false)
 })
@@ -178,7 +203,8 @@ it('deletes before offering Undo and restores the identical category with focus'
   fireEvent.click(remove)
   const undo = await screen.findByRole('button', { name: 'Undo' })
   expect(row(5)).toBeNull()
-  expect(document.activeElement).not.toBe(document.body)
+  // The caret the deleted row took with it lands on its neighbour's Delete.
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Pets' }))
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES])
   fireEvent.click(undo)
   await waitFor(() => expect(row(5)?.hasAttribute('data-flash')).toBe(true))
@@ -215,7 +241,7 @@ it('offers no Sort order box: the order is the table’s (reorder spec §4.1)', 
   expect(screen.queryByLabelText('Sort order')).toBeNull()
 })
 
-it('renames through the inline editor', async () => {
+it('renames through the edit dialog', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
 
@@ -396,6 +422,8 @@ it('renders a validation error inline with no Retry beside it (motion spec §9)'
 
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toBe('Category name is required.')
+  // In the dialog it answers, which stays open, its box given the caret.
+  expect(dialogOf('New category').contains(alert)).toBe(true)
   expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
   // Retry re-runs the FETCH: here it would invite a re-send of a form the client refused.
   expect(within(alert).queryByRole('button')).toBeNull()
@@ -807,113 +835,174 @@ it('reserves its loaded height while the list is on the wire (2026-09-13 spec §
   expect((document.querySelector('.settings-ghost') as HTMLElement).dataset.ghostHeight).toBe('565')
 })
 
-// --- the list first, the form on demand (2026-12-08 manage tabs spec §1.2, §3.4) ---
+// --- the list first, the form on demand in a dialog (2026-12-08 manage tabs spec §1.2, §3.4; 2026-12-09
+// dialog surfaces spec #7, §3.3, §10.1) ---
 
-it('opens the add form from the "+ New category" slot under the table, and Close hands the caret back (manage tabs spec §1.2)', async () => {
+it('opens the add form from the "+ New category" slot in a small dialog, and Close hands the caret back, the draft kept (dialog surfaces spec #7)', async () => {
   render(<CategoriesCard />)
   const table = await screen.findByRole('table')
   const form = categoryForm()
+  // Never unmounted: closed, the form waits in the dialog layer's hidden holder, its own `hidden` kept.
   expect(form.hidden).toBe(true)
-  expect(form.className).toBe('form-inset form-inset-raised')
-  // The list first, then the slot, the inset standing in its place.
-  expectInDocumentOrder(table, slot(), form)
+  expect(parked(form)).toBe(true)
+  expect(form.className).toBe('form-inset') // no inset fill in a dialog (D26)
+  noDialog()
+  // The list first, then the slot: a dialog trigger.
+  expectInDocumentOrder(table, slot())
+  expect(slot().getAttribute('aria-haspopup')).toBe('dialog')
 
   fireEvent.click(slot())
+  const dialog = dialogOf('New category')
+  expect(dialog.classList.contains('dialog-s')).toBe(true)
+  // The inset head's words, now the dialog's (the head itself is hidden in a dialog).
+  expect(subtitleOf(dialog)).toBe('lands at the end of the list')
+  expect(dialog.contains(form)).toBe(true)
   expect(form.hidden).toBe(false)
-  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
+  // The slot stays where it stood (spec §3.3, "The slot").
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
   // The field an Edit focuses too: the form's first input.
   expect(document.activeElement).toBe(nameBox())
-  expect(within(form).getByRole('heading', { name: 'New category' })).toBeTruthy()
-  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('lands at the end of the list')
+  // The grammar travels with the form; the rules line stays above the list, in the page.
   expect(nameBox().closest('label')?.className).toBe('form-field')
   expect(nameBox().closest('.form-fields')).not.toBeNull()
   expect(
-    form.querySelector('.form-inset-foot')?.contains(screen.getByRole('button', { name: 'Add category' })),
+    form.querySelector('.form-inset-foot')?.contains(within(dialog).getByRole('button', { name: 'Add category' })),
   ).toBe(true)
+  expect(form.querySelector('.form-rules')).toBeNull()
 
   fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Close the new category form' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close the new category form' }))
+  noDialog()
   expect(form.hidden).toBe(true)
+  expect(parked(form)).toBe(true)
   expect(document.activeElement).toBe(slot())
   // The draft stays as typed, and the slot says so.
   expect(slot().textContent).toBe('+ New category · draft kept')
   expect(nameBox().value).toBe('Wedding')
 })
 
-it('Escape folds the add form away like Close, keeping the draft (manage tabs spec §1.2)', async () => {
+it('Escape and the dialog’s × put the add form away like Close, keeping the draft (dialog surfaces spec #7)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
   openForm()
   fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
   expect(categoryForm().hidden).toBe(true)
+  expect(document.activeElement).toBe(slot())
+  expect(nameBox().value).toBe('Wedding')
+
+  openForm()
+  expect(nameBox().value).toBe('Wedding')
+  fireEvent.click(within(dialogOf('New category')).getByRole('button', { name: 'Close' }))
+  noDialog()
   expect(document.activeElement).toBe(slot())
   expect(nameBox().value).toBe('Wedding')
 })
 
-it('an Edit opens the inset as "Edit category", naming the row, and its Escape folds it back to the row (manage tabs spec §1.2)', async () => {
+it('an Edit opens the dialog as "Edit category", naming the row; it has Cancel, not Close, and Escape, × and Cancel each fold it back to the row’s Edit (dialog surfaces spec #7)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
   const edit = screen.getByRole('button', { name: 'Edit Groceries' })
   fireEvent.click(edit)
   const form = categoryForm()
-  expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
-  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('Groceries')
+  const dialog = dialogOf('Edit category')
+  expect(dialog.classList.contains('dialog-s')).toBe(true)
+  expect(subtitleOf(dialog)).toBe('Groceries')
+  expect(dialog.contains(form)).toBe(true)
   // An edit has Cancel; Close is add mode's.
   expect(screen.queryByRole('button', { name: 'Close the new category form', hidden: true })).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeTruthy()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
   expect(document.activeElement).toBe(edit)
   expect(form.hidden).toBe(true)
+
+  fireEvent.click(edit)
+  fireEvent.click(within(dialogOf('Edit category')).getByRole('button', { name: 'Close' }))
+  noDialog()
+  expect(document.activeElement).toBe(edit)
+
+  fireEvent.click(edit)
+  fireEvent.change(nameBox(), { target: { value: 'Food' } })
+  fireEvent.click(within(dialogOf('Edit category')).getByRole('button', { name: 'Cancel' }))
+  noDialog()
+  expect(document.activeElement).toBe(edit)
+  // Nothing was sent, and the edit's text went with it: no add draft is left behind.
+  expect(vi.mocked(updateCategory)).not.toHaveBeenCalled()
+  expect(slot().textContent).toBe('+ New category')
 })
 
-it('an Edit begun with the add form open leaves it open in add mode when the edit ends (manage tabs spec §1.2)', async () => {
+it('while its dialog is open the list under it is inert — no row’s Edit or Delete can be reached, so an edit and an add never share the form (dialog surfaces spec #7, §2.2)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
-  openForm()
   const edit = screen.getByRole('button', { name: 'Edit Groceries' })
-  fireEvent.click(edit)
-  expect(within(categoryForm()).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+  const remove = screen.getByRole('button', { name: 'Delete Groceries' })
+
+  openForm()
+  expect(edit.closest('[inert]')).not.toBeNull()
+  expect(remove.closest('[inert]')).not.toBeNull()
+  // Under the scrim a row's Edit takes no caret.
+  edit.focus()
+  expect(document.activeElement).toBe(nameBox())
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
+  expect(edit.closest('[inert]')).toBeNull()
+
+  // Nor can the row under edit be deleted from under its own dialog.
+  fireEvent.click(edit)
+  expect(dialogOf('Edit category')).toBeTruthy()
+  expect(remove.closest('[inert]')).not.toBeNull()
+  remove.focus()
+  expect(document.activeElement).toBe(nameBox())
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
+  expect(remove.closest('[inert]')).toBeNull()
   expect(document.activeElement).toBe(edit)
-  expect(categoryForm().hidden).toBe(false)
-  expect(within(categoryForm()).getByRole('heading', { name: 'New category' })).toBeTruthy()
-  expect(within(categoryForm()).getByRole('button', { name: 'Close the new category form' })).toBeTruthy()
 })
 
-it('shows the inset as the empty list’s state — no Close, under the note that says so (manage tabs spec §1.2)', async () => {
+it('shows an empty list the slot under its note, never the form by itself (dialog surfaces spec D10)', async () => {
   vi.mocked(fetchCategories).mockResolvedValue([])
   render(<CategoriesCard />)
   const note = await screen.findByText('No categories yet — add the first one below.')
+  noDialog()
   const form = categoryForm()
-  expect(form.hidden).toBe(false)
-  expect(screen.queryByRole('button', { name: 'Close the new category form', hidden: true })).toBeNull()
-  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
-  expectInDocumentOrder(note, form)
+  expect(form.hidden).toBe(true)
+  expect(parked(form)).toBe(true)
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
+  expectInDocumentOrder(note, slot())
   // As today, the rules speak only about a list that is there.
   expect(document.querySelector('#categories .form-rules')).toBeNull()
+  // The reader presses it.
+  fireEvent.click(slot())
+  expect(dialogOf('New category').contains(form)).toBe(true)
+  expect(document.activeElement).toBe(nameBox())
 })
 
-it('stays open after an add, the box cleared for the next one, the caret on the new row (manage tabs spec §1.2)', async () => {
+it('closes after an add — the new row revealed, flashed and its Edit given the caret once the dialog has let the page go (dialog surfaces spec D15, §10.1)', async () => {
   vi.mocked(createCategory).mockResolvedValue(WEDDING)
   render(<CategoriesCard />)
   await screen.findByRole('table')
   openForm()
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES, WEDDING])
   fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+  fireEvent.click(within(dialogOf('New category')).getByRole('button', { name: 'Add category' }))
 
+  // Under browser focus rules only a landing made once the page is live again can take the caret.
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Wedding' })))
-  expect(categoryForm().hidden).toBe(false)
+  noDialog()
+  expect(row(8)?.hasAttribute('data-flash')).toBe(true)
+  expect(parked(categoryForm())).toBe(true)
   expect(nameBox().value).toBe('')
+  expect(slot().textContent).toBe('+ New category')
 })
 
-it('a delete whose neighbour went too hands the caret to the slot while the inset is closed (manage tabs spec §1.2)', async () => {
+it('a delete whose neighbour went too hands the caret to the slot while no dialog is open (manage tabs spec §1.2)', async () => {
   render(<CategoriesCard />)
   await screen.findByRole('table')
   expect(categoryForm().hidden).toBe(true)
   // Pets went in another tab meanwhile: the reload after the delete brings Groceries alone, so the
-  // row beside Taxes is gone too, and the form's box is hidden.
+  // row beside Taxes is gone too, and the form's box is parked.
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES])
   const remove = screen.getByRole('button', { name: 'Delete Taxes' })
   remove.focus()
@@ -921,9 +1010,10 @@ it('a delete whose neighbour went too hands the caret to the slot while the inse
   await waitFor(() => expect(row(7)).toBeNull())
   await waitFor(() => expect(document.activeElement).toBe(slot()))
   expect(categoryForm().hidden).toBe(true)
+  noDialog()
 })
 
-it('deleting the last category opens the inset as the empty list’s state and hands its box the caret (manage tabs spec §1.2)', async () => {
+it('deleting the last category hands the caret to the slot under the empty note; no dialog opens by itself (dialog surfaces spec D10)', async () => {
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES])
   render(<CategoriesCard />)
   await screen.findByRole('table')
@@ -933,11 +1023,12 @@ it('deleting the last category opens the inset as the empty list’s state and h
   remove.focus()
   fireEvent.click(remove)
   await screen.findByText('No categories yet — add the first one below.')
-  await waitFor(() => expect(document.activeElement).toBe(nameBox()))
-  expect(categoryForm().hidden).toBe(false)
+  await waitFor(() => expect(document.activeElement).toBe(slot()))
+  noDialog()
+  expect(categoryForm().hidden).toBe(true)
 })
 
-it('after an edit’s save, focus waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (manage tabs spec §1.2)', async () => {
+it('after an edit’s save the dialog closes and the caret waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (dialog surfaces spec #7, §10.1)', async () => {
   const reload = deferred<CategoryOut[]>()
   vi.mocked(fetchCategories).mockResolvedValueOnce([GROCERIES, PETS, TAXES]).mockReturnValueOnce(reload.promise)
   vi.mocked(updateCategory).mockResolvedValue({ ...GROCERIES, name: 'Food' })
@@ -946,95 +1037,99 @@ it('after an edit’s save, focus waits on the slot while the reload is on the w
   fireEvent.click(screen.getByRole('button', { name: 'Edit Groceries' }))
   const form = categoryForm()
   fireEvent.change(nameBox(), { target: { value: 'Food' } })
-  const save = screen.getByRole('button', { name: 'Save category' })
+  const save = within(dialogOf('Edit category')).getByRole('button', { name: 'Save category' })
   save.focus()
   fireEvent.click(save)
-  // The save has answered and ended the edit; its reload is still on the wire. The inset hides with
-  // focus on its Save (jsdom would leave it there), and the hook hands focus to the slot standing in
-  // the inset's place.
-  await waitFor(() => expect(form.hidden).toBe(true))
+  // The save has answered and ended the edit; its reload is still on the wire. The dialog has closed
+  // and parked its form with the caret on its Save, and handed the caret to the slot.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(form.hidden).toBe(true)
   expect(vi.mocked(fetchCategories)).toHaveBeenCalledTimes(2)
   expect(document.activeElement).toBe(slot())
-  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
 
   await act(async () => {
     reload.resolve([{ ...GROCERIES, name: 'Food' }, PETS, TAXES])
   })
-  // The page's own move still lands: the saved row's Edit.
+  // The page's own move still lands: the saved row's Edit, the row flashed.
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Food' })))
+  expect(row(5)?.hasAttribute('data-flash')).toBe(true)
   expect(form.hidden).toBe(true)
 })
 
-it('holds Close and Escape while an add is on the wire, so its status is never put away unseen (manage tabs spec §1.2)', async () => {
+it('holds Close, × and Escape while an add is on the wire, so its status is never put away unseen; once saved the dialog has closed and the new row holds the caret (dialog surfaces spec #7, D15)', async () => {
   const create = deferred<CategoryOut>()
   vi.mocked(createCategory).mockReturnValue(create.promise)
   render(<CategoriesCard />)
   await screen.findByRole('table')
   openForm()
-  const form = categoryForm()
-  const close = () => within(form).getByRole('button', { name: 'Close the new category form' }) as HTMLButtonElement
+  const dialog = dialogOf('New category')
+  const close = () => within(dialog).getByRole('button', { name: 'Close the new category form' }) as HTMLButtonElement
   fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add category' }))
 
-  // The add is on the wire (the submit ran, not swallowed): Close shows but goes quiet the house way
-  // — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and Escape in
-  // the box does nothing — the caret stays where it was.
+  // The add is on the wire (the submit ran, not swallowed): Close and the dialog's × show but go quiet
+  // the house way — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and
+  // Escape in the box does nothing — the caret stays where it was.
   expect(vi.mocked(createCategory)).toHaveBeenCalledWith({ name: 'Wedding' })
   expect(close().getAttribute('aria-disabled')).toBe('true')
   expect(close().disabled).toBe(false)
   fireEvent.click(close())
-  expect(form.hidden).toBe(false)
+  const x = within(dialog).getByRole('button', { name: 'Close' })
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(x)
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(false)
+  expect(dialogOf('New category')).toBe(dialog)
+  expect(categoryForm().hidden).toBe(false)
   expect(document.activeElement).toBe(nameBox())
 
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES, WEDDING])
   await act(async () => {
     create.resolve(WEDDING)
   })
-  // Saved and reloaded, its status read in the still-open inset: Close is offered again, and Escape
-  // puts the form away.
-  await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
-  expect(form.hidden).toBe(false)
-  fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(true)
+  // Saved and reloaded: the dialog let go (D15), and the new row's Edit holds the caret.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Wedding' })))
+  expect(categoryForm().hidden).toBe(true)
 })
 
-it('holds an edit’s Cancel and Escape while its save is on the wire, so its refusal never lands in a closed form (manage tabs spec §1.2)', async () => {
+it('holds an edit’s Cancel, × and Escape while its save is on the wire, so its refusal never lands in a closed form (dialog surfaces spec #7)', async () => {
   const update = deferred<CategoryOut>()
   vi.mocked(updateCategory).mockReturnValue(update.promise)
   render(<CategoriesCard />)
   await screen.findByRole('table')
   fireEvent.click(screen.getByRole('button', { name: 'Edit Groceries' }))
   const form = categoryForm()
+  const dialog = dialogOf('Edit category')
   const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
   fireEvent.change(nameBox(), { target: { value: 'Food' } })
-  const save = screen.getByRole('button', { name: 'Save category' })
+  const save = within(dialog).getByRole('button', { name: 'Save category' })
   save.focus()
   fireEvent.click(save)
 
-  // The save is on the wire (the submit ran, not swallowed): Escape in the box does nothing, and
-  // Cancel goes quiet the house way — BusyButton's aria-disabled, never natively disabled — its press
-  // swallowed. The form stays shown, still editing the row, the draft as typed.
+  // The save is on the wire (the submit ran, not swallowed): Escape in the box does nothing, and Cancel
+  // and the dialog's × go quiet the house way — BusyButton's aria-disabled, never natively disabled —
+  // their presses swallowed. The dialog stays open, still editing the row, the draft as typed.
   expect(vi.mocked(updateCategory)).toHaveBeenCalledWith(5, { name: 'Food' })
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+  expect(dialogOf('Edit category')).toBe(dialog)
   expect(nameBox().value).toBe('Food')
+  const x = within(dialog).getByRole('button', { name: 'Close' })
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(x)
   expect(cancel().getAttribute('aria-disabled')).toBe('true')
   expect(cancel().disabled).toBe(false)
   fireEvent.click(cancel())
+  expect(dialogOf('Edit category')).toBe(dialog)
   expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
   expect(document.activeElement).toBe(save)
 
-  // The save lands: the edit ends as today — the inset folds away and the saved row's Edit takes the
-  // caret.
+  // The save lands: the edit ends as today — the dialog closes and the saved row's Edit takes the caret.
   vi.mocked(fetchCategories).mockResolvedValue([{ ...GROCERIES, name: 'Food' }, PETS, TAXES])
   await act(async () => {
     update.resolve({ ...GROCERIES, name: 'Food' })
   })
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Food' })))
+  noDialog()
   expect(form.hidden).toBe(true)
 
   // A fresh edit's Cancel and Escape answer again.
@@ -1042,46 +1137,17 @@ it('holds an edit’s Cancel and Escape while its save is on the wire, so its re
   fireEvent.click(editTaxes)
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(true)
+  noDialog()
   expect(document.activeElement).toBe(editTaxes)
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Food' }))
+  const editFood = screen.getByRole('button', { name: 'Edit Food' })
+  fireEvent.click(editFood)
   fireEvent.click(cancel())
+  noDialog()
   expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(editFood)
 })
 
-it('deleting the row under edit ends the edit, keeps the inset closed, and hands the caret to the neighbour’s Delete — never <body> (manage tabs spec §1.2)', async () => {
-  const reload = deferred<CategoryOut[]>()
-  vi.mocked(fetchCategories).mockResolvedValueOnce([GROCERIES, PETS, TAXES]).mockReturnValueOnce(reload.promise)
-  render(<CategoriesCard />)
-  await screen.findByRole('table')
-  const form = categoryForm()
-  expect(form.hidden).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Groceries' }))
-  expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
-
-  const remove = screen.getByRole('button', { name: 'Delete Groceries' })
-  remove.focus()
-  fireEvent.click(remove)
-  // The delete has answered, and the page's own onDeleted has ended the edit; its reload is still on
-  // the wire. cancelEdit put the caret on the row's Edit — outside the form — so the inset folds away
-  // and the hook leaves the caret where the page put it.
-  await waitFor(() => expect(form.hidden).toBe(true))
-  expect(vi.mocked(deleteCategory)).toHaveBeenCalledWith(5)
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Groceries' }))
-
-  await act(async () => {
-    reload.resolve([PETS, TAXES])
-  })
-  // The row goes with the caret on it; the delete's own hand-back finds it lost and lands it on the
-  // neighbour's Delete — today's fallback, never <body>. The inset stays closed: the list is not empty.
-  await waitFor(() => expect(row(5)).toBeNull())
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Pets' })))
-  expect(form.hidden).toBe(true)
-  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
-})
-
-it('a refused edit stays in its form with the server’s sentence in the foot, and Cancel and Escape answer again (manage tabs spec §1.2)', async () => {
+it('a refused edit stays in its dialog with the server’s sentence in the foot, and Cancel and Escape answer again (dialog surfaces spec #7)', async () => {
   const update = deferred<CategoryOut>()
   vi.mocked(updateCategory).mockReturnValue(update.promise)
   render(<CategoriesCard />)
@@ -1089,9 +1155,10 @@ it('a refused edit stays in its form with the server’s sentence in the foot, a
   const edit = screen.getByRole('button', { name: 'Edit Groceries' })
   fireEvent.click(edit)
   const form = categoryForm()
+  const dialog = dialogOf('Edit category')
   const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
   fireEvent.change(nameBox(), { target: { value: 'Taxes' } })
-  const save = screen.getByRole('button', { name: 'Save category' })
+  const save = within(dialog).getByRole('button', { name: 'Save category' })
   save.focus()
   fireEvent.click(save)
   expect(cancel().getAttribute('aria-disabled')).toBe('true')
@@ -1100,41 +1167,77 @@ it('a refused edit stays in its form with the server’s sentence in the foot, a
     update.reject(new ApiError("category 'taxes' already exists", 409))
   })
   // Refused: the edit is still open on its row, the draft as typed, and the server's own sentence
-  // stands in the inset's foot — the form it answers, still on screen.
-  const refusal = await within(form).findByRole('alert')
+  // stands in the form's foot — in the dialog it answers, still open.
+  const refusal = await within(dialog).findByRole('alert')
   expect(refusal.textContent).toBe("category 'taxes' already exists")
   expect(form.querySelector('.form-inset-foot')?.contains(refusal)).toBe(true)
+  expect(dialogOf('Edit category')).toBe(dialog)
   expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
   expect(nameBox().value).toBe('Taxes')
   // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row.
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
   expect(form.hidden).toBe(true)
   expect(document.activeElement).toBe(edit)
 })
 
-it('a delete on the wire leaves the add form’s Close alone — the hold is the form’s own save, not the card’s requests (manage tabs spec §1.2)', async () => {
+it('a delete on the wire leaves the add dialog’s Close and × alone — the hold is the form’s own save, not the card’s requests (dialog surfaces spec #7)', async () => {
   const removal = deferred<{ batchId: string | null }>()
   vi.mocked(deleteCategory).mockReturnValue(removal.promise)
   render(<CategoriesCard />)
   await screen.findByRole('table')
-  openForm()
-  const form = categoryForm()
-  const close = () => within(form).getByRole('button', { name: 'Close the new category form' }) as HTMLButtonElement
+  // The list is live until a dialog opens: the delete first, then the slot.
   fireEvent.click(screen.getByRole('button', { name: 'Delete Taxes' }))
 
   // The delete is on the wire and the card is busy — the rows' controls wait for it…
   expect(vi.mocked(deleteCategory)).toHaveBeenCalledWith(7)
   expect(screen.getByRole('button', { name: 'Delete Groceries' }).getAttribute('aria-disabled')).toBe('true')
-  // …but it writes nothing to the inset, so Close is not held, and puts the form away.
-  expect(close().getAttribute('aria-disabled')).toBeNull()
-  fireEvent.click(close())
-  expect(form.hidden).toBe(true)
+  // …but it writes nothing to the form, so the add dialog's Close and × are not held, and Close puts
+  // it away.
+  openForm()
+  const dialog = dialogOf('New category')
+  const close = within(dialog).getByRole('button', { name: 'Close the new category form' })
+  expect(close.getAttribute('aria-disabled')).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBeNull()
+  fireEvent.click(close)
+  noDialog()
+  expect(categoryForm().hidden).toBe(true)
 
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS])
   await act(async () => {
     removal.resolve({ batchId: null })
   })
   await waitFor(() => expect(row(7)).toBeNull())
+})
+
+it('an Undo pressed on a toast while the add dialog is open lands on its row only once the dialog has let the page go (dialog surfaces spec §10.1)', async () => {
+  vi.mocked(updateCategoryLogged).mockResolvedValue({ data: { ...GROCERIES, is_active: false }, batchId: 'retire-batch' })
+  render(<ToastProvider><CategoriesCard /></ToastProvider>)
+  await screen.findByRole('table')
+  vi.mocked(fetchCategories).mockResolvedValue([{ ...GROCERIES, is_active: false }, PETS, TAXES])
+  fireEvent.click(screen.getByRole('button', { name: 'Retire Groceries' }))
+  const undo = await screen.findByRole('button', { name: 'Undo' })
+  await screen.findByRole('button', { name: 'Restore Groceries' })
+
+  // The reader opens the add dialog, then presses the toast's Undo — the toasts stand over the dialog.
+  openForm()
+  fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
+  vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES])
+  fireEvent.click(undo)
+  await waitFor(() => expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('retire-batch'))
+  await screen.findByText('Restored Groceries')
+  await screen.findByRole('button', { name: 'Retire Groceries' })
+  // Restored under the dialog: the page is inert, so the landing waits — no flash behind the scrim, and
+  // the caret stays in the dialog with the draft.
+  expect(dialogOf('New category')).toBeTruthy()
+  expect(row(5)?.hasAttribute('data-flash')).toBe(false)
+  expect(document.activeElement).toBe(nameBox())
+
+  // The dialog lets go: the restored row is revealed, flashed and its Edit takes the caret.
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Groceries' })))
+  expect(row(5)?.hasAttribute('data-flash')).toBe(true)
+  expect(nameBox().value).toBe('Wedding')
 })

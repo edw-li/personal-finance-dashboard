@@ -1,9 +1,18 @@
+import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { HouseholdOut, PersonOut } from '../../types/api'
 import { expectInDocumentOrder } from '../../testing/domOrder'
-import HouseholdCard from './HouseholdCard'
+import { installRealisticFocus } from '../../testing/realisticFocus'
+import DetailPanelProvider from '../details/DetailPanelProvider'
+import HouseholdCardOnPage from './HouseholdCard'
+
+/** The card as the app renders it: inside the detail panel provider (App.tsx), whose dialog layer
+ *  holds its forms (2026-12-09 dialog surfaces spec #8, #9). */
+function HouseholdCard({ onPeopleChange }: { onPeopleChange: (people: PersonOut[]) => void }) {
+  return <DetailPanelProvider><HouseholdCardOnPage onPeopleChange={onPeopleChange} /></DetailPanelProvider>
+}
 
 vi.mock('../../api/household', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/household')>()),
@@ -21,7 +30,12 @@ function household(over: Partial<HouseholdOut> = {}): HouseholdOut {
   return { people: [ME], marriage_date: null, ...over }
 }
 
+// Browser focus rules (dialog surfaces spec §10.1, I7): the page under a dialog and a parked form refuse
+// the caret, so every focus assertion below is one a browser would make too.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   vi.mocked(fetchHousehold).mockResolvedValue(household())
   vi.mocked(createPerson).mockResolvedValue(PARTNER)
   vi.mocked(updatePerson).mockResolvedValue({ ...ME, name: 'Jordan' })
@@ -30,18 +44,26 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   vi.clearAllMocks()
 })
 
-/** The add form, found through its one box: a label query reaches a hidden form too. */
+/** The add form, found through its one box: a label query reaches a parked form too. */
 const memberBox = () => screen.getByLabelText('Add a household member') as HTMLInputElement
 const memberForm = () => memberBox().closest('form') as HTMLFormElement
-/** The "+ New member" slot. "· draft kept" may trail its name, and its row hides while the inset shows. */
-const memberSlot = () => screen.getByRole('button', { name: /^\+ New member/, hidden: true })
-/** Opens the inset the way a reader does, and proves it opened: a label query would find the box in
- *  a hidden form too (2026-12-08 manage tabs spec §4). */
+/** The "+ New member" slot. "· draft kept" may trail its name; it never hides (dialog surfaces spec §3.3). */
+const memberSlot = () => screen.getByRole('button', { name: /^\+ New member/ })
+const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+/** Closed, a form waits in the dialog layer's hidden holder — in the document, never unmounted. Keyed
+ *  on what Dialog documents for a keepMounted host (connected, under a `[hidden]` element), not on the
+ *  provider's own class names. */
+const parked = (element: Element) => element.isConnected && element.closest('[hidden]') !== null
+/** Opens the member dialog the way a reader does, and proves it opened: a label query would find the
+ *  box in a parked form too. */
 function openMemberForm() {
   fireEvent.click(memberSlot())
+  expect(dialogOf('New member').contains(memberForm())).toBe(true)
   expect(memberForm().hidden).toBe(false)
 }
 
@@ -78,16 +100,26 @@ it('adds a member on the trimmed name and refetches', async () => {
   await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalledTimes(2))
 })
 
-it('renames a member through the inline editor', async () => {
+it('renames a member in a dialog: Save name sends the trimmed name, re-reads the household and hands the caret back to that member’s Rename (dialog surfaces spec #9)', async () => {
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
+  vi.mocked(updatePerson).mockResolvedValue({ ...PARTNER, name: 'Robin' })
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
-  await screen.findByText('Me')
+  const rename = await screen.findByRole('button', { name: 'Rename Partner' })
+  expect(rename.getAttribute('aria-haspopup')).toBe('dialog')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Rename Me' }))
-  fireEvent.change(screen.getByLabelText('New name for Me'), { target: { value: 'Jordan' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+  fireEvent.click(rename)
+  const dialog = dialogOf('Rename Partner')
+  fireEvent.change(within(dialog).getByLabelText('New name for Partner'), { target: { value: '  Robin  ' } })
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, { ...PARTNER, name: 'Robin' }] }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save name' }))
 
-  await waitFor(() => expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(1, 'Jordan'))
+  await waitFor(() => expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(2, 'Robin'))
   await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  // The member's row never swapped out for the form: the same Rename, renamed, holds the caret — the
+  // second member's, not the first button in the list.
+  expect(screen.getByRole('button', { name: 'Rename Robin' })).toBe(rename)
+  expect(document.activeElement).toBe(rename)
 })
 
 it('saves the marriage date and sends an explicit null when cleared', async () => {
@@ -118,8 +150,8 @@ it('renders a rejected add verbatim and keeps the typed name', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
 
   // The server's own sentence: it names the row that collided, which no client-side
-  // paraphrase does.
-  expect(await screen.findByText("person 'Partner' already exists")).toBeTruthy()
+  // paraphrase does — read in the dialog it answers, which a refusal keeps open (spec §3.3).
+  expect(await within(dialogOf('New member')).findByText("person 'Partner' already exists")).toBeTruthy()
   expect(box.value).toBe('Partner')
 })
 
@@ -148,6 +180,8 @@ it('renders a validation error inline with no Retry beside it (motion spec §9)'
 
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toBe('Enter a name for the new household member.')
+  // In the dialog it answers, which stays open.
+  expect(dialogOf('New member').contains(alert)).toBe(true)
   // Retry re-runs the FETCH: here it would invite a re-send of a form the client refused.
   expect(within(alert).queryByRole('button')).toBeNull()
 })
@@ -166,20 +200,33 @@ it('keeps the saved form quiet without removing its Save control from the tab or
   expect(save.hasAttribute('disabled')).toBe(false)
 })
 
-it('selects an inline rename and Escape restores its Rename button without leaking its error', async () => {
+it('selects the name in a small Rename dialog; a refusal stays in it, and Escape restores its Rename button without leaking its error (dialog surfaces spec #9)', async () => {
   vi.mocked(updatePerson).mockRejectedValueOnce(new ApiError('Name is taken', 409))
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
-  const box = screen.getByLabelText('New name for Me') as HTMLInputElement
+  const rename = await screen.findByRole('button', { name: 'Rename Me' })
+  fireEvent.click(rename)
+  const dialog = dialogOf('Rename Me')
+  expect(dialog.classList.contains('dialog-s')).toBe(true)
+  const box = within(dialog).getByLabelText('New name for Me') as HTMLInputElement
   expect(document.activeElement).toBe(box)
   expect(box.selectionStart).toBe(0)
   expect(box.selectionEnd).toBe(2)
+  // The member's row stays in the list under the dialog — nothing in the card swaps out.
+  expect(rename.isConnected).toBe(true)
+  expect(rename.closest('#household')).not.toBeNull()
+  expect(box.closest('#household')).toBeNull()
   fireEvent.change(box, { target: { value: 'Partner' } })
   fireEvent.submit(box.closest('form')!)
-  expect(await screen.findByText('Name is taken')).toBeTruthy()
+  // The server's sentence, in the dialog it answers, which stays open.
+  expect(await within(dialog).findByText('Name is taken')).toBeTruthy()
+  expect(dialogOf('Rename Me')).toBe(dialog)
   fireEvent.keyDown(box, { key: 'Escape' })
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename Me' }))
+  noDialog()
+  expect(document.activeElement).toBe(rename)
   expect(screen.queryByText('Name is taken')).toBeNull()
+  // Opened again, the refusal is gone with the rename it answered.
+  fireEvent.click(rename)
+  expect(within(dialogOf('Rename Me')).queryByText('Name is taken')).toBeNull()
 })
 
 it('adding a member leaves a separately edited marriage date intact', async () => {
@@ -204,53 +251,74 @@ it('says the marriage date also decides each tax year’s filing statuses (2026-
   expectInDocumentOrder(date, hint, screen.getByText(/^Blank = not set\./))
 })
 
-// --- the list first, the form on demand (2026-12-08 manage tabs spec §1.2, §3.4) ---
+// --- the list first, the form on demand in a dialog (2026-12-08 manage tabs spec §1.2, §3.4; 2026-12-09
+// dialog surfaces spec #8, §3.3) ---
 
-it('offers "+ New member" under the list; it opens a one-field inset that Close and Escape fold away, the draft kept (manage tabs spec §3.4)', async () => {
+it('offers "+ New member" under the list; it opens a small dialog that Close, × and Escape put away, the draft kept (dialog surfaces spec #8)', async () => {
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
   await screen.findByText('Me')
   const form = memberForm()
+  // Never unmounted: closed, the form waits in the dialog layer's hidden holder, its own `hidden` kept.
   expect(form.hidden).toBe(true)
-  expect(form.className).toBe('form-inset form-inset-raised household-add')
-  // The list first, then the slot, the inset standing in its place.
-  expectInDocumentOrder(screen.getByText('Me'), memberSlot(), form)
+  expect(parked(form)).toBe(true)
+  expect(form.className).toBe('form-inset household-add') // no inset fill in a dialog (D26)
+  noDialog()
+  // The list first, then the slot: a dialog trigger.
+  expectInDocumentOrder(screen.getByText('Me'), memberSlot())
+  expect(memberSlot().getAttribute('aria-haspopup')).toBe('dialog')
 
   fireEvent.click(memberSlot())
+  const dialog = dialogOf('New member')
+  expect(dialog.classList.contains('dialog-s')).toBe(true)
+  expect(dialog.contains(form)).toBe(true)
   expect(form.hidden).toBe(false)
-  expect((memberSlot().parentElement as HTMLElement).hidden).toBe(true)
-  // The box takes the caret, as revealEditor's first field.
+  // The slot stays where it stood (spec §3.3, "The slot").
+  expect((memberSlot().parentElement as HTMLElement).hidden).toBe(false)
+  // The box takes the caret: the dialog's first field.
   expect(document.activeElement).toBe(memberBox())
   expect(memberBox().closest('label')?.className).toBe('form-field')
   expect(
-    form.querySelector('.form-inset-foot')?.contains(screen.getByRole('button', { name: 'Add member' })),
+    form.querySelector('.form-inset-foot')?.contains(within(dialog).getByRole('button', { name: 'Add member' })),
   ).toBe(true)
 
   fireEvent.change(memberBox(), { target: { value: 'Partner' } })
   // Close says "Close" and is named for the form it shuts (FormInsetClose).
-  const close = within(form).getByRole('button', { name: 'Close the new member form' })
+  const close = within(dialog).getByRole('button', { name: 'Close the new member form' })
   expect(close.textContent).toBe('Close')
   fireEvent.click(close)
-  expect(form.hidden).toBe(true)
+  noDialog()
+  expect(parked(form)).toBe(true)
   expect(document.activeElement).toBe(memberSlot())
   expect(memberSlot().textContent).toBe('+ New member · draft kept')
 
   fireEvent.click(memberSlot())
   expect(memberBox().value).toBe('Partner')
   fireEvent.keyDown(memberBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(true)
+  noDialog()
   expect(document.activeElement).toBe(memberSlot())
+
+  // The dialog's own × does the same.
+  fireEvent.click(memberSlot())
+  fireEvent.click(within(dialogOf('New member')).getByRole('button', { name: 'Close' }))
+  noDialog()
+  expect(document.activeElement).toBe(memberSlot())
+  expect(memberBox().value).toBe('Partner')
 })
 
-it('opens the member inset as an empty household’s state, with no Close to fold it into (manage tabs spec §1.2)', async () => {
+it('shows an empty household the slot under the list, never the form by itself (dialog surfaces spec D10)', async () => {
   vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [] }))
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
   await screen.findByLabelText('Marriage date')
-  expect(memberForm().hidden).toBe(false)
-  expect(screen.queryByRole('button', { name: 'Close the new member form', hidden: true })).toBeNull()
-  expect((memberSlot().parentElement as HTMLElement).hidden).toBe(true)
+  noDialog()
+  expect(memberForm().hidden).toBe(true)
+  expect((memberSlot().parentElement as HTMLElement).hidden).toBe(false)
+  // The reader presses it.
+  fireEvent.click(memberSlot())
+  expect(dialogOf('New member').contains(memberForm())).toBe(true)
+  expect(document.activeElement).toBe(memberBox())
 })
 
-it('keeps the marriage date a visible row of its own, under the member slot and inset (manage tabs spec §3.4)', async () => {
+it('keeps the marriage date a visible row of its own under the member slot; the member form lives in the dialog layer, not the card (manage tabs spec §3.4)', async () => {
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
   const date = (await screen.findByLabelText('Marriage date')) as HTMLInputElement
   const dateForm = date.closest('form') as HTMLFormElement
@@ -258,9 +326,10 @@ it('keeps the marriage date a visible row of its own, under the member slot and 
   expect(dateForm.hidden).toBe(false)
   expect(dateForm.className).toBe('household-date')
   expect(date.closest('label')?.className).toBe('form-field')
-  // Under the add slot and its inset, inside neither.
+  // Under the add slot; the member form is no longer in the card at all.
   expect(memberForm().contains(date)).toBe(false)
-  expectInDocumentOrder(memberSlot(), memberForm(), dateForm)
+  expect(memberForm().closest('#household')).toBeNull()
+  expectInDocumentOrder(memberSlot(), dateForm)
   // Its own order is today's: the box, the two help lines, then Save (settings.css draws Save beside
   // the box without moving it in the DOM).
   expectInDocumentOrder(
@@ -271,51 +340,171 @@ it('keeps the marriage date a visible row of its own, under the member slot and 
   )
 })
 
-it('stays open after an add, the box cleared for the next name and Saved in its foot (manage tabs spec §1.2)', async () => {
+it('closes after an add — one add per press — the box cleared and the caret back on the slot (dialog surfaces spec D15)', async () => {
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
   await screen.findByText('Me')
   openMemberForm()
   vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
   fireEvent.change(memberBox(), { target: { value: 'Partner' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
+  fireEvent.click(within(dialogOf('New member')).getByRole('button', { name: 'Add member' }))
 
   expect(await screen.findByText('Partner')).toBeTruthy()
-  expect(await within(memberForm()).findByText(/^Saved/)).toBeTruthy()
-  expect(memberForm().hidden).toBe(false)
+  // Not stayOpenAfterAdd: the save closes the dialog, and the next person is the slot's next press.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(parked(memberForm())).toBe(true)
   expect(memberBox().value).toBe('')
+  expect(document.activeElement).toBe(memberSlot())
+  expect(memberSlot().textContent).toBe('+ New member')
 })
 
-it('holds Close and Escape while an add is on the wire, so its status is never put away unseen (manage tabs spec §1.2)', async () => {
+it('holds Close, × and Escape while an add is on the wire, so its status is never put away unseen; once saved the dialog has closed (manage tabs spec §1.2; dialog surfaces spec D15)', async () => {
   let finishAdd!: (person: PersonOut) => void
   vi.mocked(createPerson).mockReturnValue(new Promise<PersonOut>((resolve) => { finishAdd = resolve }))
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
   await screen.findByText('Me')
   openMemberForm()
-  const form = memberForm()
-  const close = () => within(form).getByRole('button', { name: 'Close the new member form' }) as HTMLButtonElement
+  const dialog = dialogOf('New member')
+  const close = () => within(dialog).getByRole('button', { name: 'Close the new member form' }) as HTMLButtonElement
   fireEvent.change(memberBox(), { target: { value: 'Partner' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add member' }))
 
-  // The add is on the wire (the submit ran, not swallowed): Close shows but goes quiet the house way
-  // — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and Escape in
-  // the box does nothing — the caret stays where it was.
+  // The add is on the wire (the submit ran, not swallowed): Close and the dialog's × show but go quiet
+  // the house way — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and
+  // Escape in the box does nothing — the caret stays where it was, in a box that takes no keystroke.
   expect(vi.mocked(createPerson)).toHaveBeenCalledWith('Partner')
   expect(close().getAttribute('aria-disabled')).toBe('true')
   expect(close().disabled).toBe(false)
   fireEvent.click(close())
-  expect(form.hidden).toBe(false)
+  const x = within(dialog).getByRole('button', { name: 'Close' })
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(x)
   fireEvent.keyDown(memberBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(false)
+  expect(dialogOf('New member')).toBe(dialog)
+  expect(memberForm().hidden).toBe(false)
+  expect(memberBox().readOnly).toBe(true)
   expect(document.activeElement).toBe(memberBox())
 
   vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
   await act(async () => {
     finishAdd(PARTNER)
   })
-  // Saved, its status read in the still-open inset: Close is offered again, and puts the form away.
-  await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
-  expect(form.hidden).toBe(false)
-  fireEvent.click(close())
-  expect(form.hidden).toBe(true)
+  // Saved: the dialog let go (D15), and the caret is back on the slot for the next person.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByText('Partner')).toBeTruthy()
   expect(document.activeElement).toBe(memberSlot())
+})
+
+// --- Rename: a small dialog of its own, opened on demand (dialog surfaces spec #9) ---
+
+it('puts a rename away with ×, Escape or Cancel, the caret back on that member’s Rename every time (dialog surfaces spec #9)', async () => {
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  // The second member's, so "that member's Rename" is never just the list's first button. jsdom's
+  // click focuses nothing (Safari's neither): the dialog knows its opener from the press itself.
+  const rename = await screen.findByRole('button', { name: 'Rename Partner' })
+  const box = () => within(dialogOf('Rename Partner')).getByLabelText('New name for Partner')
+
+  fireEvent.click(rename)
+  expect(document.activeElement).toBe(box())
+  fireEvent.click(within(dialogOf('Rename Partner')).getByRole('button', { name: 'Close' }))
+  noDialog()
+  expect(document.activeElement).toBe(rename)
+
+  fireEvent.click(rename)
+  fireEvent.keyDown(box(), { key: 'Escape' })
+  noDialog()
+  expect(document.activeElement).toBe(rename)
+
+  fireEvent.click(rename)
+  fireEvent.change(box(), { target: { value: 'Robin' } })
+  fireEvent.click(within(dialogOf('Rename Partner')).getByRole('button', { name: 'Cancel' }))
+  noDialog()
+  expect(document.activeElement).toBe(rename)
+  // Nothing was sent, and the next rename starts from the stored name.
+  expect(vi.mocked(updatePerson)).not.toHaveBeenCalled()
+  fireEvent.click(rename)
+  expect((box() as HTMLInputElement).value).toBe('Partner')
+})
+
+it('refuses a blank name in the Rename dialog, which stays open; the backdrop never puts it away (dialog surfaces spec #9, D6)', async () => {
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
+  const dialog = dialogOf('Rename Me')
+  const box = within(dialog).getByLabelText('New name for Me') as HTMLInputElement
+  fireEvent.change(box, { target: { value: '   ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save name' }))
+
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toBe('Enter a name.')
+  expect(vi.mocked(updatePerson)).not.toHaveBeenCalled()
+  expect(dialogOf('Rename Me')).toBe(dialog)
+  // A press that begins and ends on the scrim: a form dialog ignores it, the typed text kept.
+  const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+  expect(dialogOf('Rename Me')).toBe(dialog)
+  expect(box.value).toBe('   ')
+})
+
+it('holds ×, Escape and Cancel while a rename is on the wire, its box read-only; once saved the dialog has closed and the caret is on the renamed Rename (dialog surfaces spec #9)', async () => {
+  let finishRename!: (person: PersonOut) => void
+  vi.mocked(updatePerson).mockReturnValue(new Promise<PersonOut>((resolve) => { finishRename = resolve }))
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  const rename = await screen.findByRole('button', { name: 'Rename Me' })
+  fireEvent.click(rename)
+  const dialog = dialogOf('Rename Me')
+  const box = within(dialog).getByLabelText('New name for Me') as HTMLInputElement
+  fireEvent.change(box, { target: { value: 'Jordan' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save name' }))
+
+  // On the wire: the × and Cancel go quiet the house way (aria-disabled, never natively disabled), so
+  // a press is swallowed; Escape is claimed and closes nothing; the box takes no keystroke.
+  expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(1, 'Jordan')
+  const x = within(dialog).getByRole('button', { name: 'Close' }) as HTMLButtonElement
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  expect(cancel.getAttribute('aria-disabled')).toBe('true')
+  expect(cancel.disabled).toBe(false)
+  fireEvent.click(x)
+  fireEvent.click(cancel)
+  fireEvent.keyDown(box, { key: 'Escape' })
+  expect(dialogOf('Rename Me')).toBe(dialog)
+  expect(box.readOnly).toBe(true)
+  expect(document.activeElement).toBe(box)
+
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [{ ...ME, name: 'Jordan' }] }))
+  await act(async () => {
+    finishRename({ ...ME, name: 'Jordan' })
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(rename.getAttribute('aria-label')).toBe('Rename Jordan')
+  expect(document.activeElement).toBe(rename)
+})
+
+it("opens one Rename dialog under StrictMode's double mount, the name selected in its box", async () => {
+  render(<StrictMode><HouseholdCard onPeopleChange={vi.fn()} /></StrictMode>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  const box = within(dialogOf('Rename Me')).getByLabelText('New name for Me') as HTMLInputElement
+  expect(screen.getAllByLabelText('New name for Me')).toHaveLength(1)
+  expect(document.activeElement).toBe(box)
+  expect(box.selectionStart).toBe(0)
+  expect(box.selectionEnd).toBe(2)
+  fireEvent.keyDown(box, { key: 'Escape' })
+  noDialog()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename Me' }))
+})
+
+it('selects the name once, as the Rename dialog opens: typing leaves the caret where it put it (dialog surfaces spec #9)', async () => {
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
+  const box = within(dialogOf('Rename Me')).getByLabelText('New name for Me') as HTMLInputElement
+  expect(box.selectionEnd).toBe(2)
+  // The keystroke's render keeps the form's ref callback, so nothing selects the name again: the caret
+  // stays after the last character typed.
+  fireEvent.change(box, { target: { value: 'Jordan' } })
+  expect(box.value).toBe('Jordan')
+  expect(document.activeElement).toBe(box)
+  expect(box.selectionStart).toBe(box.value.length)
+  expect(box.selectionEnd).toBe(box.value.length)
 })

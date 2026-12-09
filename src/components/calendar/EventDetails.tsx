@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import BusyButton from '../feedback/BusyButton'
-import { revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { FIELDS } from '../feedback/reveal'
+import Dialog from '../dialog/Dialog'
 import { NavLink } from 'react-router-dom'
 import type { CalendarEvent, CalendarOverrideBody } from '../../types/api'
 import { canonicalAmount, isAmount } from '../../utils/amount'
@@ -29,7 +29,7 @@ function overlayOf(event: CalendarEvent): CalendarOverrideBody {
   }
 }
 
-// The one details body (spec §7, §13), shared by the grid popover, the day drawer and the
+// The one details body (spec §7, §13), shared by the grid popover, the day dialog and the
 // list expansion: type · date, label, amount with its basis, items, detail, the series, the
 // note, then the verbs — Open, Edit/Delete for custom rows, Mark done / Hide / Your figure
 // for generated ones.
@@ -44,13 +44,12 @@ export default function EventDetails({
   const [figureOpen, setFigureOpen] = useState(false)
   const [figureBox, setFigureBox] = useState(event.amount_overridden ? (event.amount ?? '') : '')
   const [noteBox, setNoteBox] = useState(event.note ?? '')
-  const figureRef = useRef<HTMLFormElement>(null)
   const figureButtonRef = useRef<HTMLButtonElement>(null)
-  const closeFigure = () => {
-    flushSync(() => setFigureOpen(false))
-    figureButtonRef.current?.focus()
-  }
-  useEscapeCancel(figureRef, closeFigure, figureOpen)
+  // Your figure is a dialog (2026-12-09 dialog surfaces spec §4 #12). Its close is the page's word —
+  // Cancel, a confirmed save, or the dialog asking (×, Escape, Back to the day) — and the caret goes
+  // back to the trigger as the dialog leaves (its returnTo): in the popover, which stays open under it
+  // (D17), in the list's expansion, or in the day dialog once that is uncovered.
+  const closeFigure = () => setFigureOpen(false)
   const generated = event.id === null
   const overlay = overlayOf(event)
   // Items that carry no money at all — the monthly reminder's pending parts (2026-09-23 spec §T6)
@@ -125,7 +124,7 @@ export default function EventDetails({
         )}
         {!generated && (
           <>
-            <BusyButton type="button" className="button" onClick={() => onEdit(event)}>
+            <BusyButton type="button" className="button" aria-haspopup="dialog" onClick={() => onEdit(event)}>
               Edit
             </BusyButton>
             <BusyButton
@@ -158,19 +157,19 @@ export default function EventDetails({
             {event.hidden ? 'Unhide' : 'Hide'}
           </BusyButton>
         )}
-        {generated && !figureOpen && (
+        {/* Standing while its dialog is open: the caret comes back to it. Rendered BEFORE the dialog,
+            whose returnTo it is (a ref is read as the dialog opens). */}
+        {generated && (
           <BusyButton
             type="button"
             className="button"
             inert={saving}
             ref={figureButtonRef}
+            aria-haspopup="dialog"
             onClick={() => {
-              flushSync(() => {
-                setFigureBox(event.amount_overridden ? (event.amount ?? '') : '')
-                setNoteBox(event.note ?? '')
-                setFigureOpen(true)
-              })
-              revealEditor(figureRef.current)
+              setFigureBox(event.amount_overridden ? (event.amount ?? '') : '')
+              setNoteBox(event.note ?? '')
+              setFigureOpen(true)
             }}
           >
             Your figure
@@ -187,42 +186,56 @@ export default function EventDetails({
           </BusyButton>
         )}
       </div>
-      {generated && figureOpen && (
-        <form
-          className="cal-figure-form"
-          ref={figureRef}
-          onSubmit={(e) => {
-            e.preventDefault()
-            saveFigure()
-          }}
+      {/* Mounted on open, small, a form: a click outside never puts it away (D6). The event's override
+          in flight — this figure's save — holds it (busy). Its first field takes the caret (the amount
+          box selects its figure on focus). Generated events only. */}
+      {generated && (
+        <Dialog
+          id={`calendar-figure:${event.key}`}
+          open={figureOpen}
+          title={`Your figure — ${event.label}`}
+          size="s"
+          closeOnBackdrop={false}
+          busy={saving}
+          returnTo={figureButtonRef}
+          initialFocus={FIELDS}
+          onClose={closeFigure}
         >
-          <label>
-            Amount you paid
-            <AmountInput
-              kind="money"
-              value={figureBox}
-              onValueChange={setFigureBox}
-              aria-label="Amount you paid"
-              placeholder="$0.00"
-            />
-          </label>
-          <label>
-            Note
-            <input
-              className="field-input cal-form-input"
-              aria-label="Note"
-              maxLength={300}
-              value={noteBox}
-              onChange={(e) => setNoteBox(e.target.value)}
-            />
-          </label>
-          <BusyButton type="submit" className="button button-primary" busy={saving} inert={!figureValid}>
-            Save figure
-          </BusyButton>
-          <BusyButton type="button" className="button" onClick={closeFigure}>
-            Cancel
-          </BusyButton>
-        </form>
+          <form
+            className="cal-figure-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              saveFigure()
+            }}
+          >
+            <label>
+              Amount you paid
+              <AmountInput
+                kind="money"
+                value={figureBox}
+                onValueChange={setFigureBox}
+                aria-label="Amount you paid"
+                placeholder="$0.00"
+              />
+            </label>
+            <label>
+              Note
+              <input
+                className="field-input cal-form-input"
+                aria-label="Note"
+                maxLength={300}
+                value={noteBox}
+                onChange={(e) => setNoteBox(e.target.value)}
+              />
+            </label>
+            <BusyButton type="submit" className="button button-primary" busy={saving} inert={!figureValid}>
+              Save figure
+            </BusyButton>
+            <BusyButton type="button" className="button" onClick={closeFigure}>
+              Cancel
+            </BusyButton>
+          </form>
+        </Dialog>
       )}
     </div>
   )

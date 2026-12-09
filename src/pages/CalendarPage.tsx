@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { undoBatch } from '../api/lifecycle'
 import { errorDetail } from '../api/client'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
 import { useSaveState } from '../components/feedback/useSaveState'
 import { SaveStatus } from '../components/feedback/SaveStatus'
-import { flashElement, revealEditor } from '../components/feedback/reveal'
+import { flashElement } from '../components/feedback/reveal'
 import { useLatest } from '../components/reorder/useLatest'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -34,6 +33,7 @@ import {
   visibleEvents,
 } from '../components/calendar/calendarView'
 import { useDetailPanel } from '../components/details/DetailPanelProvider'
+import Dialog from '../components/dialog/Dialog'
 import PageFrame from '../components/shell/PageFrame'
 import Segmented from '../components/shell/Segmented'
 import { useScope } from '../components/shell/useScope'
@@ -68,11 +68,12 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 const ADD_ARRIVALS = ['1'] as const
 const ISO_MONTH = /^\d{4}-\d{2}$/
 type ViewMode = 'grid' | 'list'
-/** `day` is the day the form was opened FOR (the drawer's "Add event on …", ?add=1&date=) — the
- *  panel's title; the date box itself is `fields.date` and may be edited away from it. */
+/** `day` is the day the form was opened FOR (the day dialog's "Add event on …", ?add=1&date=) — the
+ *  dialog's title; the date box itself is `fields.date` and may be edited away from it. */
 type FormState = { mode: 'add'; day?: string } | { mode: 'edit'; id: number } | null
-/** One surface for add and edit: reopening the id updates the panel instead of stacking a second. */
-const FORM_PANEL_ID = 'calendar-add'
+/** The event form's entry in the dialog layer (2026-12-09 dialog surfaces §3.6): one surface for add
+ *  and edit. */
+const FORM_DIALOG_ID = 'calendar-add'
 /** Every box empty. '' = unset; the form IS the body a save sends, so a field the PATCH replaces
  *  has a box here even when the form does not show it (a one-off's `until`). Kept in the page, not
  *  the form module: a value export beside a component costs a react-refresh warning. */
@@ -90,6 +91,14 @@ const VIEW_OPTIONS = [
   { value: 'grid' as const, label: 'Grid' },
   { value: 'list' as const, label: 'List' },
 ]
+
+/** The event began inside the dialog layer — Your figure, opened from the popover and standing over it
+ *  (2026-12-09 dialog surfaces D17): a press or a key there is the dialog's, never the popover's. Read
+ *  from the dispatch path, not the target's ancestors now: by the time the popover's document listener
+ *  hears an Escape, the provider's has closed the dialog and its DOM has left the document. */
+function fromDialogLayer(event: Event): boolean {
+  return event.composedPath().some((node) => node instanceof Element && node.classList.contains('dialog-layer'))
+}
 
 export default function CalendarPage() {
   // The visible month lives in the URL (2026-09-03 calendar spec §9): null = the current
@@ -115,14 +124,17 @@ export default function CalendarPage() {
   const [activeDay, setActiveDay] = useState<string>(todayIso)
   const [focusTick, setFocusTick] = useState(0)
   // Bumped whenever the form is opened, so the caret lands in it rather than wherever the
-  // button that opened it used to be (the drawer's "Add event on …" unmounts with it).
+  // button that opened it used to be (the day dialog's "Add event on …" leaves with the day).
   const [formTick, setFormTick] = useState(0)
-  const formDateRef = useRef<HTMLInputElement | null>(null)
-  const formTitleRef = useRef<HTMLInputElement | null>(null)
   const landingRef = useRef<{ id: number; day: string; focus?: boolean } | null>(null)
   const formReturnRef = useRef<{ key: string; day: string } | null>(null)
   const deleteWithUndo = useDeleteWithUndo()
   const [form, setForm] = useState<FormState>(null)
+  // The form's last mode, kept while its dialog closes: the dialog's content is never gated on `open`
+  // (its exit copy is taken from it), so "Save changes" must not turn into "Save event" on the way out.
+  // It follows the form at render, so no opener has to set it.
+  const [formMode, setFormMode] = useState<'add' | 'edit'>('add')
+  if (form !== null && form.mode !== formMode) setFormMode(form.mode)
   const [fields, setFields] = useState<EventFields>(EMPTY_FIELDS)
   // Its own fetch, outside the per-month snapshot: the roster does not change with the
   // month, and folding it in would invalidate every cached month.
@@ -138,29 +150,15 @@ export default function CalendarPage() {
   const anchorRef = useRef<HTMLElement | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
   const addEventBtnRef = useRef<HTMLButtonElement | null>(null)
+  // Where the day dialog hands the caret back: the day's cell, whichever opener was pressed — the day
+  // number and "+N more" are only the way in (review P1-M1). Focus-only: set as the day opens, read by
+  // the dialog layer, never in render.
+  const dayReturnRef = useRef<HTMLElement | null>(null)
   const toast = useToast()
-  // The add/edit form's surface (2026-09-13 polish spec §12): the shell's detail panel when the
-  // shell provides one — the grid narrows beside the dock instead of dropping 206px under a new
-  // card (audit C-4) — and the old inline card in tests and embeds, where useDetailPanel() is null.
-  const panel = useDetailPanel()
-  const hasPanel = panel !== null
-  const openPanel = panel?.open
-  const closePanel = panel?.close
-  // The panel receives a STABLE host node; the form itself is portaled into that node from this
-  // tree, so every keystroke re-renders the form in place without reopening the panel (ChartCard's
-  // detail-host idiom).
-  const [formHost] = useState(() => document.createElement('div'))
-  const formHostMount = useMemo(
-    () => (
-      <div
-        ref={(node) => {
-          if (node && formHost.parentNode !== node) node.appendChild(formHost)
-          else if (!node) formHost.parentNode?.removeChild(formHost)
-        }}
-      />
-    ),
-    [formHost],
-  )
+  // The add/edit form's surface (2026-12-09 dialog surfaces §4 #11): a centered dialog when the shell
+  // provides the dialog layer — the grid never moves for it (audit C-4) — and the old inline card in
+  // tests and embeds, where useDetailPanel() is null.
+  const hasPanel = useDetailPanel() !== null
   // Undo closures and the arrival handler can outlive a month change: they read the month
   // on screen through this ref (unkeyed effect, not a render-time assignment).
   const monthRef = useRef(month)
@@ -239,8 +237,14 @@ export default function CalendarPage() {
 
   const cursorRef = useLatest(cursorDay)
   const viewRef = useLatest(view)
-  const eventElement = (key: string) => Array.from(document.querySelectorAll<HTMLElement>('[data-event-key]'))
-    .find((element) => element.dataset.eventKey === key && !element.closest('[hidden]')) ?? null
+  // An event open in the day dialog has two elements: its chip in the grid, first in the document but
+  // inert under the scrim, and its row in the dialog. The live one is the one a delete fades, a landing
+  // flashes and focuses; an inert one still counts as there (the restore's "is its chip on the grid?").
+  const eventElement = (key: string) => {
+    const found = Array.from(document.querySelectorAll<HTMLElement>('[data-event-key]'))
+      .filter((element) => element.dataset.eventKey === key && !element.closest('[hidden]'))
+    return found.find((element) => !element.closest('[inert]')) ?? found[0] ?? null
+  }
   const dayElement = (day: string) => document.querySelector<HTMLElement>(`[role="gridcell"][data-day="${day}"]`)
   const focusDay = (day: string) => (dayElement(day) ?? addEventBtnRef.current)?.focus({ preventScroll: true })
   const revalidate = (monthIso: string) => {
@@ -303,16 +307,18 @@ export default function CalendarPage() {
   }
 
   // Popover lifecycle (the v1 grammar): focus on open, Escape closes and refocuses the chip,
-  // an outside mousedown closes.
+  // an outside mousedown closes. Your figure opens over it as a dialog and the popover stays: what
+  // happens inside the dialog layer is the dialog's (D17).
   useEffect(() => {
     if (openKey === null) return
     popoverRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || fromDialogLayer(e)) return
       setOpenKey(null)
       anchorRef.current?.focus()
     }
     const onDown = (e: MouseEvent) => {
+      if (fromDialogLayer(e)) return
       const target = e.target as Node
       // The chip's own mousedown must not close-then-reopen via its click toggle.
       if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return
@@ -337,6 +343,7 @@ export default function CalendarPage() {
   }
 
   const openDay = (day: string) => {
+    dayReturnRef.current = dayElement(day)
     setOpenKey(null)
     setActiveDay(day)
     setDrawerDay(day)
@@ -389,24 +396,10 @@ export default function CalendarPage() {
     setFormTick((tick) => tick + 1)
   }, [cursorRef, clearSaveError])
 
-  // The caret lands in the date box when the form opens; tick 0 is the initial render, where there
-  // is no form. Inline, the box is mounted by the time this runs. In the panel it is attached only
-  // once the provider has rendered the aside — and the provider's own effect then focuses the
-  // aside — so the move waits a frame and runs after it. A DOM call, no state.
-  const formShown = form !== null && (panel === null || panel.activeId === FORM_PANEL_ID)
-  useEffect(() => {
-    if (formTick === 0 || !formShown) return
-    if (!hasPanel) {
-      revealEditor(formDateRef.current?.form ?? null, form?.mode === 'edit' ? '#cal-event-title' : '#cal-event-date')
-      return
-    }
-    const frame = requestAnimationFrame(() => revealEditor(formDateRef.current?.form ?? null, form?.mode === 'edit' ? '#cal-event-title' : '#cal-event-date'))
-    return () => cancelAnimationFrame(frame)
-  }, [formTick, formShown, hasPanel, form?.mode])
-
-  // The panel follows the form: open (or retitle) it while a form is up, close it when the form
-  // goes. Save and Cancel end here; a close the panel itself started (×, Escape) has already
-  // cleared the form through onClose, and closePanel finds nothing to close.
+  // The dialog follows the form: open while a form is up, titled with what it does; it closes when
+  // the form goes — Save and Cancel end here, and so do ×, Escape and leaving the page (the dialog
+  // asks through cancelForm, or unmounts with the page). The caret's landing in the form is the
+  // form's own (AddEventForm, on mount and on formTick).
   const formTitle =
     form === null
       ? null
@@ -415,24 +408,6 @@ export default function CalendarPage() {
         : form.day === undefined
           ? 'Add event'
           : `Add event on ${formatDate(form.day)}`
-  useEffect(() => {
-    if (openPanel === undefined || closePanel === undefined) return
-    if (formTitle === null) {
-      closePanel(FORM_PANEL_ID)
-      return
-    }
-    openPanel({
-      id: FORM_PANEL_ID,
-      title: formTitle,
-      content: formHostMount,
-      // Where focus lands when the panel closes: the header's Add event button — a landmark that
-      // outlives whichever button opened the form (the drawer's unmounts with the drawer).
-      returnTo: addEventBtnRef.current,
-      onClose: () => setForm(null),
-    })
-  }, [formTitle, openPanel, closePanel, formHostMount])
-  // Leaving the page takes the form's panel with it.
-  useEffect(() => () => closePanel?.(FORM_PANEL_ID), [closePanel])
 
   // ?add=1 (the palette) opens the form; ?add=1&date=YYYY-MM-DD prefills it and views that
   // day's month. Both params are consumed in ONE replace, and the month this jumps to rides
@@ -624,22 +599,20 @@ export default function CalendarPage() {
     <K extends keyof EventFields>(key: K) =>
     (value: EventFields[K]) =>
       { setFormError(null); saveState.clearError(); setFields((current) => ({ ...current, [key]: value })) }
-  const eventForm =
-    form === null ? null : (
-      <AddEventForm
-        mode={form.mode}
-        fields={fields}
-        onField={field}
-        people={orderedPeople}
-        error={formError}
-        saveState={saveState}
-        onSave={saveForm}
-        onCancel={cancelForm}
-        dateRef={formDateRef}
-        titleRef={formTitleRef}
-        hosted={hasPanel ? 'panel' : 'card'}
-      />
-    )
+  const eventForm = (
+    <AddEventForm
+      mode={formMode}
+      fields={fields}
+      onField={field}
+      people={orderedPeople}
+      error={formError}
+      saveState={saveState}
+      onSave={saveForm}
+      onCancel={cancelForm}
+      focusTick={formTick}
+      hosted={hasPanel ? 'dialog' : 'card'}
+    />
+  )
   // The list shows the SHOWN month only, hidden rows included (dimmed) so Unhide is reachable.
   const monthEvents = (shown?.events ?? []).filter((e) => e.date.slice(0, 7) === month.slice(0, 7))
   const listGroups = [...groupByDate(monthEvents).entries()]
@@ -650,7 +623,7 @@ export default function CalendarPage() {
         title="Calendar"
         actions={
           <>
-            <button type="button" className="button" ref={addEventBtnRef} onClick={() => openAddForm()}>
+            <button type="button" className="button" ref={addEventBtnRef} aria-haspopup="dialog" onClick={() => openAddForm()}>
               Add event
             </button>
             {form === null && <SaveStatus state={saveState} />}
@@ -818,17 +791,36 @@ export default function CalendarPage() {
           </>
         )}
       </PageFrame>
-      {form !== null && hasPanel && createPortal(eventForm, formHost)}
+      {/* The event form's dialog (2026-12-09 dialog surfaces §4 #11): a form dialog — a click outside
+          is ignored, × and Escape are Cancel, the save in flight holds it. After the header (its
+          returnTo, the landmark that outlives every other opener); its content is never gated on
+          `open`, so the exit copy shows the form that closed. */}
+      {hasPanel && (
+        <Dialog
+          id={FORM_DIALOG_ID}
+          open={form !== null}
+          title={formTitle ?? ''}
+          size="m"
+          closeOnBackdrop={false}
+          busy={saving}
+          returnTo={addEventBtnRef}
+          onClose={cancelForm}
+        >
+          {eventForm}
+        </Dialog>
+      )}
       {drawerDay !== null && (
         <DayDrawer
           day={drawerDay}
           events={sortForCell(byDate.get(drawerDay) ?? [])}
           onClose={closeDrawer}
           // NOT closeDrawer(): its focusTick pulls the caret back to the grid cell, and the
-          // whole point of this button is to land in the form. openAddForm already clears
-          // the drawer, and its own tick puts focus on the date field.
+          // whole point of this button is to land in the form. openAddForm clears the day, so
+          // the event dialog REPLACES the day dialog (spec §10.3 C8: no stacking, no Back), and
+          // the form's own tick puts the caret in the date box.
           onAddOnDay={openAddForm}
           renderDetails={renderDetails}
+          returnTo={dayReturnRef}
         />
       )}
     </div>

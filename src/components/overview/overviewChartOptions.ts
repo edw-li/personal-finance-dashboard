@@ -18,14 +18,15 @@ import {
   partialItemStyle,
 } from '../../charts/grammar'
 import { legendFor } from '../../charts/legend'
-import { drawnPartial, partlyEnteredMonths, periodColumnFor, periodNote } from '../../charts/partlyEntered'
+import { drawnPartial, partlyEnteredMonths, periodColumnFor, periodNote, periodSentence } from '../../charts/partlyEntered'
 import { referenceLine } from '../../charts/reference'
+import { explainNotes } from '../../charts/selection'
 import { INK, MUTED, OTHER_SERIES_COLOR, PALETTE } from '../../charts/theme'
 import { axisTooltip } from '../../charts/tooltip'
 import type { CoverageOut, FlowsPartOut, NetWorthTimeseries, SpendingMatrix, TaxSummaryOut } from '../../types/api'
 import type { ExportTable } from '../../utils/download'
 import { formatMonth } from '../../utils/format'
-import { provisionalNote } from '../../utils/asOf'
+import { provisionalHead } from '../networth/netWorthChartOptions'
 
 // A full trend chart, dressed exactly like its two card siblings below it. It began life
 // as an axis-free "spark" (Sparkline.tsx's license), but at 220px in a full-width card
@@ -47,10 +48,7 @@ export function netWorthTrendOption(
     // A washed area over a VISIBLE axis needs the honest zero baseline — no scale:true.
     yAxis: moneyAxis(),
     // Default axis pointer kept: a line chart ships its crosshair by default (dataviz law).
-    tooltip: axisTooltip({
-      unit: 'money',
-      headNote: (i) => (provisional[i] ? provisionalNote(ts.months[i], ts.recorded_on?.[i]) : null),
-    }),
+    tooltip: axisTooltip({ unit: 'money', headNote: provisionalHead(ts) }),
     series: [
       {
         ...LINE,
@@ -71,6 +69,15 @@ export function netWorthTrendOption(
   }
 }
 
+/** What the trend's tooltip head says of point `index` — an early snapshot's sentence, in its words —
+ *  as the explain dialog's note (review round 3): spread into the page's own month selection. */
+export function netWorthTrendNotes(
+  ts: Pick<NetWorthTimeseries, 'months'> & Partial<Pick<NetWorthTimeseries, 'recorded_on' | 'provisional'>>,
+  index: number,
+) {
+  return explainNotes(provisionalHead(ts)(index))
+}
+
 /** The trend as a table (F12): the server's own month strings and figures, verbatim. */
 export function netWorthTrendCsv(ts: Pick<NetWorthTimeseries, 'months' | 'net_worth'>): ExportTable {
   return { headers: ['Month', 'Net worth'], rows: ts.months.map((m, i) => [m, ts.net_worth[i]]) }
@@ -82,6 +89,8 @@ export const RECENT_SPEND_MONTHS = 12
 
 const AVERAGE_SERIES = '12-mo average'
 const SPEND_SERIES = 'Spend'
+/** A blank month's word: the tooltip row's "(not entered)", the explain dialog's "Not entered". */
+const NOT_ENTERED = 'not entered'
 type SpendingDisplay = Pick<SpendingMatrix, 'months' | 'totals'> & Partial<Pick<SpendingMatrix, 'living_total' | 'comparison_average' | 'default_month' | 'review_state' | 'eligible_spending'>>
 
 /** Nothing to exclude — one shared empty set, so the default costs no allocation. */
@@ -213,7 +222,7 @@ export function recentSpendOption(
         param.seriesName === SPEND_SERIES &&
         typeof param.dataIndex === 'number' &&
         blank.has(param.dataIndex)
-          ? '(not entered)'
+          ? `(${NOT_ENTERED})`
           : null,
       headNote: (i) => (partial.has(i) ? periodNote(shown[i], todayIso, partly) : null),
     }),
@@ -234,6 +243,20 @@ export function recentSpendOption(
       ...average,
     ],
   }
+}
+
+/** What the bars' tooltip says of `month` beyond its figure, as the explain dialog's notes (review
+ *  round 3): the head's period note and a blank month's "(not entered)", each as a sentence (the table
+ *  twin's Period cell). Given what the option was given, it says what the option's tooltip says. */
+export function recentSpendNotes(
+  month: string,
+  notEntered: ReadonlySet<string> = NO_MONTHS,
+  { todayIso = null, flowsDue = null }: Pick<RecentSpendOptions, 'todayIso' | 'flowsDue'> = {},
+) {
+  return explainNotes(
+    periodSentence(month, todayIso, partlyEnteredMonths(flowsDue)),
+    notEntered.has(month) ? `${NOT_ENTERED.charAt(0).toUpperCase()}${NOT_ENTERED.slice(1)}` : null,
+  )
 }
 
 /** The shown months as a table (F12) — the same trailing window the bars draw. With a today,

@@ -9,6 +9,7 @@ import { describeError } from '../api/client'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import { FeedBanner } from '../components/shell/Feed'
 import PageFrame from '../components/shell/PageFrame'
@@ -33,6 +34,7 @@ import {
   netWorthMoversLede,
   netWorthMoversOption,
   netWorthStackOption,
+  provisionalHead,
 } from '../components/networth/netWorthChartOptions'
 import type { MoversMode, StackMode } from '../components/networth/netWorthChartOptions'
 import { netWorthHeadline, receiptAsOf, recordedSentence } from '../components/networth/headline'
@@ -579,14 +581,18 @@ export default function NetWorthPage() {
   // not at their raw sheet-column sort position.
   const orderedAccounts = useMemo(() => (data ? nestComponents(data.accounts) : []), [data])
 
+  // The stack's own month adapter. A provisional month's note is its tooltip head's, in every mode
+  // (2026-12-09 dialog surfaces, review minor 3).
   const inspectMonth = (index: number | undefined): ChartSelection | null => {
     const month = index === undefined ? undefined : months[index]
     if (month === undefined || index === undefined || data === null) return null
+    const provisional = provisionalHead(data)(index)
     return {
       kind: 'period', id: `net-worth:${owner ?? 'all'}:${month}`, period: month, label: formatMonth(month), scope: owner,
       values: [{ label: 'Net worth', value: data.net_worth[index] ?? null, unit: 'USD' }, { label: 'Change from prior snapshot', value: data.mom_pct[index] ?? null, unit: 'ratio' }],
       source: { href: `/net-worth?section=accounts&month=${month.slice(0, 7)}&owner=${owner ?? 'all'}`, label: 'Open this snapshot’s accounts' },
       context: { granularity },
+      ...(provisional === null ? {} : { explain: { notes: [provisional] } }),
     }
   }
 
@@ -838,6 +844,7 @@ export default function NetWorthPage() {
                     option={moversOption}
                     empty={`Nothing moved between these two ${priorNoun}s.`}
                     exportName="net-worth-movers"
+                    selectionUnit={SELECTION_UNITS.netWorthMovers}
                     csv={() => netWorthMoversCsv(data, viewedIndex, moversBy)}
                     height={moversHeight(movers.length)}
                     controls={
@@ -868,6 +875,7 @@ export default function NetWorthPage() {
                   option={drillOption}
                   empty="No accounts selected."
                   exportName="net-worth-accounts"
+                  selectionUnit={SELECTION_UNITS.netWorthDrill}
                   csv={data === null ? undefined : () => netWorthDrillCsv(data, drill)}
                   height={280}
                   zoomable

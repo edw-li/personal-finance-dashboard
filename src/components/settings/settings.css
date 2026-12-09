@@ -109,11 +109,11 @@
 
 /* The field stack of the settings cards that keep a plain form: Assistant, Calendar feed, Limits,
    Plan assumptions and Price refresh. Accounts and Categories left it for the grammar's .form-inset,
-   Household for its member inset and its own .household-date row (2026-12-08 manage tabs spec
-   §3.4). A deliberate near-twin of SettingsPage.css's
-   .settings-form: that sheet is page-only and no component imports it, so a card leaning on
-   it would depend on the page happening to be in the bundle — the same reasoning that keeps
-   .settings-note here rather than there. */
+   Household for its member form (an inset too, in a dialog since 2026-12-09: dialog surfaces spec #8)
+   and its own .household-date row (2026-12-08 manage tabs spec §3.4). A deliberate near-twin of
+   SettingsPage.css's .settings-form: that sheet is page-only and no component imports it, so a card
+   leaning on it would depend on the page happening to be in the bundle — the same reasoning that
+   keeps .settings-note here rather than there. */
 .settings-card-form {
   display: grid;
   gap: 0.75rem;
@@ -154,8 +154,8 @@
   gap: 0.5rem;
 }
 
-/* The people list: one row per member, the rename editor swapping in place. The "+ New member" slot
-   row and the inset under it bring their own space (2026-12-08 manage tabs spec §3.4). */
+/* The people list: one row per member; Rename and "+ New member" open dialogs (2026-12-09 dialog
+   surfaces spec #8, #9). The slot row brings its own space (2026-12-08 manage tabs spec §3.4). */
 .household-people {
   list-style: none;
   margin: 0;
@@ -593,6 +593,15 @@
 .system-fact dd .system-overdue { color: var(--negative); }
 
 .household-rename { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+/* The rename form opens in a dialog (2026-12-09 dialog surfaces spec #9), portaled out of the page,
+   where SettingsPage.css's `.settings-page .field-input { text-align: left; }` drew its name from the
+   left: the same rule, keyed on the form, so the box reads as it did in the row. Its width is the
+   member box's (.household-add .form-fields below), so the two small Household dialogs read alike:
+   the first of the grammar's two tracks across the 30rem dialog, (30rem - 2px of border - 2 × 1.25rem
+   of padding - 0.9rem of gap) / 2. On a narrow window's sheet (≤640px) the member grid fits as many
+   tracks as the window holds, so there the two boxes can differ; the cap still keeps this one off
+   the window's full width. */
+.household-rename .field-input { text-align: left; max-width: calc(13.3rem - 1px); }
 .activity-report { flex-basis: 100%; min-width: 0; }
 
 /* The marriage date: a compact row under the members (2026-12-08 manage tabs spec §3.4). Its label
@@ -646,9 +655,10 @@
   margin-bottom: 0.6rem;
 }
 
-/* The member inset's one field: the grammar's 11rem column wherever the inset has room for it — so a
-   card spanning the row (≤1000px) never stretches the box across it — and the inset's own width where
-   it has not (a narrow span-4 card), where a bare 11rem track would overflow. */
+/* The member form's one field, in its small dialog (2026-12-09 dialog surfaces spec #8): the grammar's
+   11rem tracks, two across the 30rem dialog, the box the first of them (the width the rename box is
+   capped to, above), and never a track wider than the form itself, which a bare 11rem track would
+   overflow on a sheet narrower than it (a large text size in a narrow window). */
 .household-add .form-fields {
   grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
 }

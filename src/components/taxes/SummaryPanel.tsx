@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react'
 import { FILING_STATUS_LABELS, jurisdictionLabel } from '../../api/taxes'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import StatTile from '../StatTile'
 import { metricReceipt } from '../../utils/metricReceipt'
@@ -365,6 +366,7 @@ export default function SummaryPanel({
           option={waterfall}
           empty="Nothing to chart yet — this year computes to zero until its inputs are filled in (the Inputs view)."
           exportName={`tax-waterfall-${summary.year}`}
+          selectionUnit={SELECTION_UNITS.taxWaterfall}
           csv={() => waterfallCsv(summary)}
           height={320}
         />

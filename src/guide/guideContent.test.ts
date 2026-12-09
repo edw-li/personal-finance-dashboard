@@ -286,8 +286,10 @@ describe('guide content — the Projection card claims no direction it cannot kn
 
 // Paycheck → Profiles lists the history first and opens its form from "+ New profile" (2026-12-08
 // manage tabs redesign spec §3.1, §5): the steps that typed straight into an always-open form start
-// at the slot now, and Apply opens the New profile form filled in.
-describe('guide content — Paycheck → Profiles opens its form from + New profile (2026-12-08 spec §3.1)', () => {
+// at the slot now, and Apply opens the New profile form filled in. Since the dialog surfaces
+// (2026-12-09 spec §4 #10, §6) that form opens in a dialog — from the slot and from Apply alike —
+// so no step may still place it under the history.
+describe('guide content — Paycheck → Profiles opens its form from + New profile, in a dialog (2026-12-08 spec §3.1; 2026-12-09 spec §6)', () => {
   afterEach(cleanup)
 
   it('the add, carry-forward and split steps start at the slot', () => {
@@ -295,21 +297,22 @@ describe('guide content — Paycheck → Profiles opens its form from + New prof
     // The two policies are groups in the form, not things to open.
     expect(taskText('paycheck-profile-add')).toContain('Fill **Employer 401(k) match** and **Employer HSA contribution**')
     expect(taskText('paycheck-profile-add')).not.toContain('Open **Employer 401(k) match**')
-    expect(taskText('paycheck-profile-carry-forward')).toContain('Press **+ New profile** — the form opens under the history')
+    expect(taskText('paycheck-profile-carry-forward')).toContain('Press **+ New profile** — the form opens in a dialog, pre-filled from the newest profile')
+    expect(taskText('paycheck-profile-carry-forward')).not.toContain('under the history')
     expect(taskText('paycheck-profile-carry-forward')).not.toContain('The form opens pre-filled')
     expect(taskText('paycheck-withholding-split')).toContain('Press **+ New profile** (or a row’s **Edit**), open the disclosure')
   })
 
-  it('Apply opens the New profile form, filled in, with the date focused', () => {
-    expect(taskText('paycheck-apply-scenario')).toContain('Profiles opens its **New profile** form, filled in, with the date focused')
+  it('Apply opens the New profile form in a dialog, filled in, with the date focused', () => {
+    expect(taskText('paycheck-apply-scenario')).toContain('Profiles opens its **New profile** form in a dialog, filled in, with the date focused')
     expect(taskText('paycheck-apply-scenario')).not.toContain('with the form filled and focused')
   })
 
-  it('the sandboxes card says which form Apply opens', () => {
+  it('the sandboxes card says which form Apply opens, and where', () => {
     const card = allCards.find(({ card }) => card.id === 'ref-sandboxes')?.card
     expect(card).toBeDefined()
     const text = render(createElement(MemoryRouter, null, card?.body)).container.textContent ?? ''
-    expect(text).toContain('Paycheck opens its New profile form already filled in, and you press its own Add profile')
+    expect(text).toContain('Paycheck opens its New profile form in a dialog, already filled in, and you press its own Add profile')
   })
 })
 
@@ -355,13 +358,88 @@ describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
 
 // Comp → Manage, the list first (2026-12-08 manage tabs redesign spec §3.2, §5): the grant and
 // exception forms open from their "+ New …" slots under their lists, and a seed chip opens the grant
-// form itself — no step may still send the reader to a form that is always open.
-describe('guide content — Comp → Manage, the list first (2026-12-08 manage tabs spec §3.2)', () => {
-  it('opens the grant and exception forms from their slots', () => {
-    expect(taskText('comp-grant-add')).toContain('Press **+ New grant**')
-    expect(taskText('comp-grant-seed')).toContain('the grant form opens filled in')
-    expect(taskText('comp-vest-exception')).toContain('press **+ New exception**')
-    expect(taskText('review-broker-check')).toContain('**+ New exception**')
+// form itself — no step may still send the reader to a form that is always open. Since the dialog
+// surfaces (2026-12-09 spec §4 #1–#2, §6) each form opens in a dialog, the slot is always there
+// (D9), an empty list no longer opens its form by itself (D10), and of the two only the exceptions
+// dialog stays open after its save, for the next entry (D15).
+describe('guide content — Comp → Manage, the list first, its forms in dialogs (2026-12-08 spec §3.2; 2026-12-09 spec §6)', () => {
+  it('opens the grant and exception forms from their slots, in a dialog', () => {
+    expect(taskText('comp-grant-add')).toContain('Press **+ New grant** — the form opens in a dialog.')
+    expect(taskText('comp-grant-seed')).toContain('the grant form opens in a dialog, filled in, linked to the review, and nothing is saved')
+    expect(taskText('comp-vest-exception')).toContain('press **+ New exception** — the form opens in a dialog.')
+    expect(taskText('review-broker-check')).toContain('press **+ New exception** under **Vest-date exceptions** — the form opens in a dialog.')
+  })
+
+  it('no step has an empty list open its form, or waits for a form to close (D9, D10)', () => {
+    for (const id of ['comp-grant-add', 'comp-vest-exception', 'review-broker-check']) {
+      expect(taskText(id), id).not.toContain('already open')
+      expect(taskText(id), id).not.toContain('when its form is closed')
+    }
+  })
+
+  it('says the exceptions dialog stays open for the next entry, and how it is put away (D15)', () => {
+    expect(taskText('comp-vest-exception')).toContain('The dialog stays open, emptied for the next one; **Close** puts it away.')
+  })
+})
+
+// The dialog surfaces (2026-12-09 spec §3.6, §4 #16, §8 P5): what opened in the side panel — a chart
+// element, a holding — or in the day drawer opens as a centered dialog, and New tax year… opens a
+// dialog that keeps Delete in its foot. Each line names the dialog. A holding's dialog closes
+// with Escape or its ×: the page's Clear selection sits under the dialog's scrim while it is open.
+describe('guide content — the details open in dialogs (2026-12-09 spec §3.6, §6, §10.3)', () => {
+  it('a chart point, a bar and a heatmap cell open a dialog that carries the source link', () => {
+    expect(taskText('overview-drill')).toContain('Click a point on **Net worth trend** — a dialog opens with that month’s figure.')
+    expect(taskText('overview-drill')).toContain('A **Recent spending** bar opens the same dialog with **Open spending**.')
+    expect(taskText('spending-heatmap')).toContain('Click a cell — the dialog that opens carries **Open monthly entries** for that month.')
+  })
+
+  it('a holding opens a large dialog, closed with Escape or its ×', () => {
+    expect(taskText('portfolio-holding-detail')).toContain('A large dialog opens with that holding’s price history, transactions and income.')
+    expect(taskText('portfolio-holding-detail')).toContain('Press Escape or the dialog’s × to close it.')
+    expect(taskText('portfolio-holding-detail')).not.toContain('**Clear selection**')
+    // The heading's ticker and Clear selection show only while the dialog is up, under its scrim.
+    expect(taskText('portfolio-holding-detail')).not.toContain('the heading keeps the section name')
+  })
+
+  it('a calendar day opens in a dialog that Escape closes', () => {
+    expect(taskText('calendar-open-day')).toContain('Click the day number, or the more chip when a day is full — the day opens in a dialog.')
+    expect(taskText('calendar-open-day')).toContain('**Add event on** that date sits in the dialog.')
+    expect(taskText('calendar-open-day')).toContain('Escape closes the dialog and returns focus to the cell.')
+  })
+
+  it('a tax year is deleted from the foot of the New tax year… dialog', () => {
+    expect(taskText('taxes-delete-year')).toContain('Open **New tax year…**, press the delete entry at the foot of the dialog, then confirm.')
+    expect(taskText('taxes-delete-year')).not.toContain('popover')
+  })
+})
+
+// Backing out of a dialog (2026-12-09 spec §2.2, §3.3, D2, D6). Escape closes the top dialog (the
+// day drawer it used to close is one now), and goes back one when two are stacked. A click outside
+// closes a dialog of details but never a form. Closing a form opened from a "+ New …" slot keeps
+// what was typed, and the slot then reads "· draft kept". The surfaces this batch retired may not
+// come back in any line: the side panel is gone, and the dock holds the assistant alone, the one
+// drawer left.
+describe('guide content — backing out of a dialog (2026-12-09 spec §2.2, §3.3)', () => {
+  it('Escape closes a dialog, one level at a time', () => {
+    expect(taskText('keys-escape')).toContain('Escape closes the palette, a hint bubble, a popover, a dialog and the assistant.')
+    expect(taskText('keys-escape')).toContain('It steps out one level at a time.')
+  })
+
+  it('a click outside never closes a form, and closing a + New form keeps its draft (D6, §3.3)', () => {
+    expect(taskText('keys-escape')).toContain('A click outside closes a dialog that shows details, but never a form.')
+    expect(taskText('keys-escape')).toContain('Closing a form opened from a + New button keeps what you typed; the button then says draft kept.')
+  })
+
+  it('no line names a side panel, or a drawer other than the assistant’s (D2)', () => {
+    const lines = [
+      ...allTasks.flatMap(({ task }) => [...task.steps, ...(task.watch ?? [])].map((text) => ({ owner: task.id, text }))),
+      ...allCards.flatMap(({ card }) => [card.purpose, ...(card.watch ?? [])].map((text) => ({ owner: card.id, text }))),
+    ]
+    expect(lines.filter(({ text }) => /\bpanels?\b/i.test(text))).toEqual([])
+    // Only the assistant's own tasks may call it a drawer (setup-assistant: "to turn the drawer on");
+    // a line that merely mentions the assistant beside a drawer — Escape's list — does not count.
+    const assistantTask = /^(setup-)?assistant(-|$)/
+    expect(lines.filter(({ owner, text }) => /\bdrawers?\b/i.test(text) && !assistantTask.test(owner))).toEqual([])
   })
 })
 

@@ -212,7 +212,9 @@ export default function AssistantDrawer() {
   const [open, setOpen] = useState(false)
   const [openRequest, setOpenRequest] = useState(0)
   const requestOpen = useCallback(() => { setOpen(true); setOpenRequest((n) => n + 1) }, [])
-  const visible = open && (!panel || panel.activeId === 'assistant')
+  // The conversation lives in the dock (2026-12-09 dialog surfaces spec §3.1, I8): it is showing while it is the
+  // dock's entry, an evidence dialog standing over it or not.
+  const visible = open && (!panel || panel.dockId === 'assistant')
   const [tab, setTab] = useState<'chat' | 'findings'>('chat')
   const [findingsRevision, setFindingsRevision] = useState(0)
   const [pendingSelection, setPendingSelection] = useState<{ prompt: string; context: AssistantContextIn } | null>(null)
@@ -680,6 +682,8 @@ export default function AssistantDrawer() {
       title: 'Assistant',
       content: <AssistantDockMount host={portalHost} />,
       actions: headerActionsRef.current,
+      // The dock — the one surface that stays beside the page (2026-12-09 dialog surfaces spec §3.1).
+      surface: 'dock',
       // Non-modal (spec §4, audit G1): in overlay mode the page stays live — no backdrop, no inert.
       modal: false,
       onClose: () => { setOpen(false); setPreviewOpen(false) },
@@ -956,7 +960,7 @@ export default function AssistantDrawer() {
     <>
       <button ref={launcherRef} type="button" className="assistant-launcher" aria-label="Open assistant" aria-expanded={visible}
         // Hidden while the conversation IS the active panel (spec §2.2): the panel's Close is the exit.
-        hidden={panel !== null && panel.activeId === 'assistant'}
+        hidden={panel !== null && panel.dockId === 'assistant'}
         onClick={() => (visible ? close() : requestOpen())}><Sparkles size={18} aria-hidden="true" /></button>
       {panel && drawer ? createPortal(drawer, portalHost) : drawer}
     </>

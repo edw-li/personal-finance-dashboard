@@ -17,7 +17,7 @@ import type { CashSummary } from './cashflow'
 
 // The month grid as a real ARIA grid (2026-09-03 calendar spec §8): rows of gridcells, one
 // tab stop (the active day) with a roving tabindex, arrows ±1/±7, Home/End across the week,
-// PageUp/PageDown across months, Enter/Space opening the day drawer. Chips are buttons in
+// PageUp/PageDown across months, Enter/Space opening the day dialog. Chips are buttons in
 // the active cell's tab order only. Every row ends with a week-totals gutter. The grid owns
 // no data: events, the active day, the open popover key and every verb come from the page.
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -29,7 +29,7 @@ export interface CalendarGridProps {
   events: CalendarEvent[]
   today: string
   activeDay: string
-  /** Bump to pull focus back to the active cell (the drawer's Escape does). */
+  /** Bump to pull focus back to the active cell (closing the day dialog does). */
   focusTick: number
   /** The event whose anchored popover is open, by key. */
   openKey: string | null
@@ -102,6 +102,10 @@ export default function CalendarGrid({
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement
+    // A key typed in a dialog the popover opened (Your figure) reaches here through the React tree,
+    // but its DOM is portaled out of the grid: it is the dialog's key — an arrow edits its box, and
+    // PageDown must not page the month (and close the popover, and the dialog with it) under the scrim.
+    if (!e.currentTarget.contains(target)) return
     let next: string | null = null
     switch (e.key) {
       case 'ArrowLeft':
@@ -130,7 +134,7 @@ export default function CalendarGrid({
         break
       case 'Enter':
       case ' ':
-        // Only the CELL opens the drawer — a chip or button handles its own Enter.
+        // Only the CELL opens the day dialog — a chip or button handles its own Enter.
         if (target.getAttribute('role') === 'gridcell') {
           e.preventDefault()
           onOpenDay(activeDay)
@@ -196,6 +200,7 @@ export default function CalendarGrid({
                   className="cal-day-number"
                   tabIndex={tab}
                   aria-label={`Open ${formatDate(day)}`}
+                  aria-haspopup="dialog"
                   onClick={(e) => {
                     e.stopPropagation()
                     onOpenDay(day)
@@ -256,6 +261,7 @@ export default function CalendarGrid({
                     type="button"
                     className="cal-more"
                     tabIndex={tab}
+                    aria-haspopup="dialog"
                     onClick={(e) => {
                       e.stopPropagation()
                       onOpenDay(day)

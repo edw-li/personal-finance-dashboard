@@ -310,18 +310,25 @@
   font-family: inherit;
 }
 
-/* The same form inside the shell's detail panel (2026-09-13 spec §12): fluid two-up columns in a
-   ~400px dock instead of the card's fixed 170px boxes, the note on a row of its own. */
-.cal-form-panel .cal-form-field {
+/* The same form in its dialog (2026-12-09 dialog surfaces §4 #11): fluid columns — three across the m
+   dialog — instead of the card's fixed 170px boxes, the note on a row of its own. */
+.cal-form-dialog .cal-form-field {
   flex: 1 1 160px;
 }
 
-.cal-form-panel .cal-form-field .cal-form-input {
+.cal-form-dialog .cal-form-field .cal-form-input {
   width: 100%;
 }
 
-.cal-form-panel .cal-form-note {
+.cal-form-dialog .cal-form-note {
   flex-basis: 100%;
+}
+
+/* Its verbs are the dialog's sticky foot (dialog.css .dialog-foot, whose negative margins reach the
+   dialog's edges): a line of their own in the wrapping form, the basis adding back the 2 × --dialog-pad-x
+   the margins take away. */
+.cal-form-dialog .cal-form-actions {
+  flex: 0 0 calc(100% + 2 * var(--dialog-pad-x, 0px));
 }
 
 /* ── Calendar v2 (2026-09-03 calendar spec §7–§10) ───────────────────────── */
@@ -383,7 +390,7 @@
   outline-offset: -2px;
 }
 
-/* The day number is now a BUTTON that opens the drawer — reset its chrome to the old text. */
+/* The day number is now a BUTTON that opens the day dialog — reset its chrome to the old text. */
 .cal-day-number {
   padding: 0;
   border: none;
@@ -521,12 +528,13 @@
   padding: 1px 0;
 }
 
+/* Your figure's form, alone in its small dialog (2026-12-09 dialog surfaces §4 #12): the dialog body
+   brings the padding, so the 0.5rem it kept from the details' buttons above it is gone. */
 .cal-figure-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 
 .cal-figure-form label {
@@ -537,27 +545,31 @@
   color: var(--muted);
 }
 
-/* The day drawer rides the assistant drawer's shell (position, surface, shadow) and adds
-   its own rows. Narrower than the assistant: a day is a list, not a conversation. */
-.cal-drawer {
-  width: min(380px, 100vw);
-}
-
-.cal-drawer-title:focus {
-  outline: none;
+/* The day dialog (2026-12-09 dialog surfaces §8 P5): the day drawer's rows in a dialog body, which brings the
+   surface, the header, the padding and the one scroll (dialog.css). The cash line is a plain muted line under
+   the header. The rows run edge to edge as they did in the drawer: they bleed through the body's side padding
+   and take it back as their own. Each draws its hairline ABOVE — the first under the cash line — and the sticky
+   foot's own hairline closes the list, so no double line meets the foot. */
+/* Reading content, not a form (D21): what a <Dialog> renders inherits `normal` from its host, so the day's
+   content root takes back the dialog body's reading standard (the dock read it at 1.55). The forms keep
+   `normal`. */
+.cal-day-dialog {
+  line-height: 1.5;
 }
 
 .cal-drawer-cash {
-  margin: 0;
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid var(--border);
+  margin: 0 0 0.6rem;
   font-size: 0.8rem;
   color: var(--muted);
 }
 
 .cal-drawer-rows {
-  flex: 1;
-  overflow-y: auto;
+  margin-inline: calc(-1 * var(--dialog-pad-x, 0px));
+}
+
+/* "Nothing on this day." stays inside the body's padding. */
+.cal-drawer-rows > .empty-note {
+  padding-inline: var(--dialog-pad-x, 0px);
 }
 
 .cal-drawer-row {
@@ -565,9 +577,9 @@
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem var(--dialog-pad-x, 0.75rem);
   border: none;
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   background: none;
   color: var(--text);
   font: inherit;
@@ -604,14 +616,9 @@
   font-size: 0.8rem;
 }
 
+/* An open row's details, 0.65rem in from the row's own text; the next row's hairline closes them. */
 .cal-drawer-expansion {
-  padding: 0.25rem 0.75rem 0.75rem 1.4rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.cal-drawer-footer {
-  padding: 0.6rem 0.75rem;
-  border-top: 1px solid var(--border);
+  padding: 0.25rem var(--dialog-pad-x, 0.75rem) 0.75rem calc(var(--dialog-pad-x, 0.75rem) + 0.65rem);
 }
 
 /* Narrow screens: the week totals are the first thing to go, not the month itself. */
@@ -626,7 +633,7 @@
   }
 }
 
-/* Feedback stays with the event form's verbs in the card and the dock. */
+/* Feedback stays with the event form's verbs in the card and the dialog. */
 .cal-form-actions {
   display: flex;
   align-items: center;

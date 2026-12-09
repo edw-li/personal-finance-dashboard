@@ -30,6 +30,7 @@ import { refreshPrices } from '../api/prices'
 import { fetchCategories } from '../api/spending'
 import type { SecurityOut } from '../types/api'
 import CommandPalette from './CommandPalette'
+import DetailPanelProvider, { useDetailPanel } from './details/DetailPanelProvider'
 import { requestPaletteOpen } from './paletteBus'
 import ToastProvider from './ToastProvider'
 
@@ -315,6 +316,34 @@ describe('CommandPalette', () => {
 
   it('opens from the sidebar bus', () => {
     renderPalette()
+    act(() => requestPaletteOpen())
+    expect(screen.getByRole('combobox')).toBeTruthy()
+  })
+
+  it('waits out a dialog: Ctrl+K stays claimed but opens nothing, the bus is ignored, and both work once it closes', () => {
+    // Layer 20 over a modal dialog would fight its Tab loop and its Escape (2026-12-09 dialog surfaces spec §2.2).
+    function DialogOpener() {
+      const panel = useDetailPanel()
+      return <button onClick={() => panel?.open({ id: 'metric:net-worth', title: 'Net worth', content: <p>Figure</p> })}>Open a dialog</button>
+    }
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <ToastProvider>
+          <DetailPanelProvider>
+            <CommandPalette />
+            <DialogOpener />
+          </DetailPanelProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Open a dialog' }))
+    expect(screen.getByRole('dialog', { name: 'Net worth' })).toBeTruthy()
+    expect(fireEvent.keyDown(window, { key: 'k', ctrlKey: true })).toBe(false)
+    expect(screen.queryByRole('combobox')).toBeNull()
+    act(() => requestPaletteOpen())
+    expect(screen.queryByRole('combobox')).toBeNull()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Net worth' })).toBeNull()
     act(() => requestPaletteOpen())
     expect(screen.getByRole('combobox')).toBeTruthy()
   })

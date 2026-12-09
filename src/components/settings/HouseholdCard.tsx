@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { describeError } from '../../api/client'
 import { createPerson, fetchHousehold, putMarriageDate, updatePerson } from '../../api/household'
 import type { PersonOut } from '../../types/api'
@@ -6,10 +6,11 @@ import InfoHint from '../InfoHint'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
-import { revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { revealEditor } from '../feedback/reveal'
 import BusyButton from '../feedback/BusyButton'
 import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
-import { useFormInset } from '../feedback/useFormInset'
+import { useFormDialog } from '../feedback/useFormDialog'
+import Dialog from '../dialog/Dialog'
 import { FeedBanner } from '../shell/Feed'
 import SettingsGhost from './SettingsGhost'
 import { WARM, warmSource } from './settingsPrefetch'
@@ -26,26 +27,33 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
   const [dateBox, setDateBox] = useState('')
   const [savedDate, setSavedDate] = useState('')
   const seqRef = useRef(0)
-  const renameRef = useRef<HTMLFormElement>(null)
   const memberFormRef = useRef<HTMLFormElement>(null)
   const focusPerson = useRef<number | null>(null)
+  // The Rename button pressed: its dialog hands the caret back there (a click need not focus it — Safari's
+  // does not).
+  const renameFrom = useRef<HTMLButtonElement | null>(null)
+  // The member under rename: the dialog's title and its box's name.
+  const renaming = editingId === null ? undefined : people.find((person) => person.id === editingId)
   const addState = useSaveState({ dirty: newName.trim() !== '' })
   const dateState = useSaveState({ dirty: dateBox !== savedDate })
-  const renameState = useSaveState({ dirty: editName.trim() !== (people.find((person) => person.id === editingId)?.name ?? '') })
+  const renameState = useSaveState({ dirty: editName.trim() !== (renaming?.name ?? '') })
   const renameBusy = renameState.status === 'saving'
-  // The add form opens on demand under the list, from its "+ New member" slot (2026-12-08 manage
-  // tabs spec §3.4). Add-only — a rename edits in place, in its own row — so nothing edits in it. An
-  // empty household (the list has LOADED and holds nobody) shows it as the card's empty state. While
-  // an add is on the wire its Close and Escape hold (busy: this form's own save flag), so the add's
-  // status line — or its refusal — is never put away unread inside a closed form (spec §1.2).
-  const memberInset = useFormInset({
+  // The add form opens on demand, in a dialog, from its "+ New member" slot under the list (2026-12-08
+  // manage tabs spec §3.4; 2026-12-09 dialog surfaces spec #8). Add-only — a rename has a dialog of its
+  // own — so nothing edits in it. An empty household shows the slot like any other (D10): the reader
+  // presses it. While an add is on the wire its Close, × and Escape hold (busy: this form's own save
+  // flag, the hook's default), so the add's status line — or its refusal — is never put away unread.
+  // A save closes it (D15), one add per press: the caret goes back to the slot for the next person.
+  const memberDialog = useFormDialog({
+    id: 'settings:member-form',
     formRef: memberFormRef,
     editing: false,
-    empty: loaded && people.length === 0,
-    busy: addState.status === 'saving',
+    status: addState.status,
+    title: 'New member',
+    size: 's',
   })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown: memberShown } = memberInset
+  const { shown: memberShown, dialogProps: memberDialogProps } = memberDialog
 
   // A roster refresh must not replace a marriage date the other form is still editing.
   const load = (initial = false, seedDate = true) => {
@@ -70,9 +78,19 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
     load(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // The rename box takes the caret, the stored name selected, as its form mounts — in the dialog's body,
+  // which a dialog that mounts on open fills only once it is up (dialog surfaces spec #9, §3.2). It stays
+  // a useCallback: React calls a ref callback again whenever its identity changes, and this build has no
+  // React Compiler to keep an inline one stable — every keystroke's render would select the name again.
+  const revealRename = useCallback((form: HTMLFormElement | null) => {
+    if (form !== null) revealEditor(form, 'input')
+  }, [])
+  // A rename that ends — saved, or put away with Cancel, Escape or the dialog's × — hands the caret back
+  // to that member's Rename, in the commit that closes its dialog: never from the handlers, which run
+  // while the page is still inert under it. The dialog's own hand-back (returnTo) goes to the same
+  // button, so the caret lands there whichever of the two gets it.
   useLayoutEffect(() => {
-    if (editingId !== null) revealEditor(renameRef.current, 'input')
-    else if (focusPerson.current !== null) {
+    if (editingId === null && focusPerson.current !== null) {
       document.querySelector<HTMLButtonElement>(`#household [data-person="${focusPerson.current}"] button`)?.focus()
       focusPerson.current = null
     }
@@ -83,7 +101,6 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
     setEditName('')
     renameState.clearError()
   }
-  useEscapeCancel(renameRef, cancelRename, editingId !== null && !renameBusy)
 
   const addPerson = () => void addState.run(async () => {
     const name = newName.trim()
@@ -119,35 +136,48 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
       {loaded && <>
         <ul className="household-people">
           {people.map((person) => <li key={person.id} className="household-person" data-person={person.id}>
-            {editingId === person.id ? (
-              <form key="rename" ref={renameRef} className="household-rename" onSubmit={(event) => { event.preventDefault(); saveRename() }}>
-                <input className="field-input" aria-label={`New name for ${person.name}`} value={editName} readOnly={renameBusy} onChange={(event) => { setEditName(event.target.value); renameState.clearError() }} />
-                <div className="settings-card-actions">
-                  <SaveButton type="submit" className="button button-primary" state={renameState}>Save name</SaveButton>
-                  <BusyButton type="button" className="button" inert={renameBusy} onClick={cancelRename}>Cancel</BusyButton>
-                </div>
-                <SaveStatus state={renameState} />
-              </form>
-            ) : (
-              <div key="name" className="household-person">
-                <span className="household-name">{person.name}</span>
-                {person.is_primary && <span className="badge">Primary</span>}
-                <button type="button" className="button" aria-label={`Rename ${person.name}`} onClick={() => { setEditingId(person.id); setEditName(person.name); renameState.clearError() }}>Rename</button>
-              </div>
-            )}
+            <div className="household-person">
+              <span className="household-name">{person.name}</span>
+              {person.is_primary && <span className="badge">Primary</span>}
+              <button type="button" className="button" aria-label={`Rename ${person.name}`} aria-haspopup="dialog" onClick={(event) => { renameFrom.current = event.currentTarget; setEditingId(person.id); setEditName(person.name); renameState.clearError() }}>Rename</button>
+            </div>
           </li>)}
         </ul>
-        <FormAddSlot inset={memberInset} label="+ New member" draftKept={newName.trim() !== ''} />
-        <form ref={memberFormRef} className="form-inset form-inset-raised household-add" hidden={!memberShown} onSubmit={(event) => { event.preventDefault(); addPerson() }}>
-          <div className="form-fields">
-            <label className="form-field">Add a household member<input className="field-input" value={newName} readOnly={addState.status === 'saving'} onChange={(event) => { setNewName(event.target.value); addState.clearError() }} /></label>
-          </div>
-          <div className="form-inset-foot">
-            <SaveButton type="submit" className="button" state={addState}>Add member</SaveButton>
-            <FormInsetClose inset={memberInset} what="new member" />
-            <SaveStatus state={addState} />
-          </div>
-        </form>
+        {/* Rename opens a small dialog (2026-12-09 dialog surfaces spec #9), mounted on open; the member's
+            row stays in the list under it. Cancel, Escape and the × put the rename away (cancelRename) —
+            the three hold while it is on the wire — and a stray click on the scrim never does (D6). */}
+        <Dialog
+          id="settings:rename-member"
+          open={renaming !== undefined}
+          title={`Rename ${renaming?.name ?? ''}`}
+          size="s"
+          closeOnBackdrop={false}
+          busy={renameBusy}
+          returnTo={renameFrom}
+          onClose={cancelRename}
+        >
+          <form ref={revealRename} className="household-rename" onSubmit={(event) => { event.preventDefault(); saveRename() }}>
+            <input className="field-input" aria-label={`New name for ${renaming?.name ?? ''}`} value={editName} readOnly={renameBusy} onChange={(event) => { setEditName(event.target.value); renameState.clearError() }} />
+            <div className="settings-card-actions">
+              <SaveButton type="submit" className="button button-primary" state={renameState}>Save name</SaveButton>
+              <BusyButton type="button" className="button" inert={renameBusy} onClick={cancelRename}>Cancel</BusyButton>
+            </div>
+            <SaveStatus state={renameState} />
+          </form>
+        </Dialog>
+        <FormAddSlot inset={memberDialog} label="+ New member" draftKept={newName.trim() !== ''} />
+        <Dialog {...memberDialogProps}>
+          <form ref={memberFormRef} className="form-inset household-add" hidden={!memberShown} onSubmit={(event) => { event.preventDefault(); addPerson() }}>
+            <div className="form-fields">
+              <label className="form-field">Add a household member<input className="field-input" value={newName} readOnly={addState.status === 'saving'} onChange={(event) => { setNewName(event.target.value); addState.clearError() }} /></label>
+            </div>
+            <div className="form-inset-foot">
+              <SaveButton type="submit" className="button" state={addState}>Add member</SaveButton>
+              <FormInsetClose inset={memberDialog} what="new member" />
+              <SaveStatus state={addState} />
+            </div>
+          </form>
+        </Dialog>
         {/* The marriage date stays a visible setting, a compact row under the members: its label over
             the box, Save beside it, its two help lines under the row (spec §3.4). settings.css draws
             the row; the DOM keeps the box, the lines, then Save. */}

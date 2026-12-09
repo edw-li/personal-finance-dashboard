@@ -4,6 +4,7 @@ import type { FocusEvent as ReactFocusEvent, ReactNode } from 'react'
 import { createDividend, deleteDividend, updateDividend } from '../../api/portfolio'
 import AmountInput from '../AmountInput'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import StatTile from '../StatTile'
 import TableScroll from '../TableScroll'
@@ -483,6 +484,7 @@ export default function DividendsPanel({
             option={chart}
             empty="No dividends in the trailing two years."
             exportName="dividends"
+            selectionUnit={SELECTION_UNITS.dividendIncome}
             csv={() => monthlyIncomeCsv(dividends, todayIso())}
             height={220}
           />

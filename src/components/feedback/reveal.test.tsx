@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MOTION_MS } from '../../theme/motion'
-import { flashElement, revealEditor, revealRow, useEscapeCancel } from './reveal'
+import { blurActiveInside, flashElement, revealEditor, revealRow, useEscapeCancel } from './reveal'
 
 afterEach(() => {
   cleanup()
@@ -114,6 +114,110 @@ describe('revealEditor', () => {
     const empty = screen.getByTestId('empty')
     empty.scrollIntoView = vi.fn()
     expect(() => revealEditor(empty)).not.toThrow()
+  })
+})
+
+/** A form in a dialog body (dialog.css: the body scrolls, its foot sticks to the bottom). The body
+ *  shows client y 100–400 and holds 300px; the sticky foot covers its last 48px. */
+function DialogForm() {
+  return (
+    <div className="dialog-body" data-testid="body">
+      <form data-testid="form">
+        <label data-testid="name-label">
+          Name <input name="name" defaultValue="Travel card" />
+        </label>
+        <label data-testid="limit-label">
+          Limit <input name="limit" defaultValue="5000" />
+        </label>
+        <div className="form-inset-foot" data-testid="foot">
+          <button type="submit">Save card</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function layDialogOut(scrollTop: number) {
+  const body = screen.getByTestId('body')
+  setBox(body, { clientHeight: 300, scrollTop })
+  body.getBoundingClientRect = () => rect(100, 300)
+  screen.getByTestId('foot').getBoundingClientRect = () => rect(352, 48)
+  // Every scrollIntoView in reach is watched: a dialog's reveal must never ask the page to move.
+  const scroll = vi.fn()
+  for (const element of [body, ...body.querySelectorAll<HTMLElement>('*')]) element.scrollIntoView = scroll
+  return { body, scroll }
+}
+
+describe('revealEditor inside a dialog (spec §3.3)', () => {
+  it('focuses and selects the field, then scrolls only the dialog body to show it clear of the sticky foot', () => {
+    render(<DialogForm />)
+    const { body, scroll } = layDialogOut(0)
+    screen.getByTestId('limit-label').getBoundingClientRect = () => rect(420, 40)
+    const limit = document.querySelector<HTMLInputElement>('input[name="limit"]')!
+    const select = vi.spyOn(limit, 'select')
+    revealEditor(screen.getByTestId('form'), 'input[name="limit"]')
+    expect(document.activeElement).toBe(limit)
+    expect(select).toHaveBeenCalledTimes(1)
+    // The band ends 12px above the foot (400 − 48 − 12 = 340): the label's bottom, 460, rises 120px.
+    expect(body.scrollTop).toBe(120)
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
+  it('scrolls the body back up to a field above its view, 12px clear of the top', () => {
+    render(<DialogForm />)
+    const { body, scroll } = layDialogOut(200)
+    screen.getByTestId('name-label').getBoundingClientRect = () => rect(60, 40)
+    revealEditor(screen.getByTestId('form'))
+    expect(document.activeElement).toBe(document.querySelector('input[name="name"]'))
+    // 112 − 60 = 52px up.
+    expect(body.scrollTop).toBe(148)
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
+  it('leaves the body where it is when the field already shows, and lends the form no scroll margin', () => {
+    render(<DialogForm />)
+    const { body } = layDialogOut(40)
+    screen.getByTestId('name-label').getBoundingClientRect = () => rect(150, 40)
+    const form = screen.getByTestId('form')
+    revealEditor(form)
+    expect(body.scrollTop).toBe(40)
+    expect(form.style.scrollMarginTop).toBe('')
+  })
+})
+
+describe('blurActiveInside (D16)', () => {
+  function Fields({ onBlur }: { onBlur: () => void }) {
+    return (
+      <>
+        <form data-testid="form">
+          <input aria-label="Amount" onBlur={onBlur} />
+        </form>
+        <button type="button">Elsewhere</button>
+      </>
+    )
+  }
+
+  it('blurs the field holding the caret inside the root, and its blur handler runs at once', () => {
+    const onBlur = vi.fn()
+    render(<Fields onBlur={onBlur} />)
+    const amount = screen.getByLabelText('Amount')
+    amount.focus()
+    blurActiveInside(screen.getByTestId('form'))
+    expect(onBlur).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('takes a ref, and leaves a caret outside the root — or a missing root — alone', () => {
+    const onBlur = vi.fn()
+    render(<Fields onBlur={onBlur} />)
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' })
+    elsewhere.focus()
+    blurActiveInside({ current: screen.getByTestId('form') })
+    blurActiveInside({ current: null })
+    expect(document.activeElement).toBe(elsewhere)
+    screen.getByLabelText('Amount').focus()
+    blurActiveInside({ current: screen.getByTestId('form') })
+    expect(onBlur).toHaveBeenCalledTimes(1)
   })
 })
 

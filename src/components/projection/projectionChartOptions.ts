@@ -390,6 +390,10 @@ export function netWorthProjectionOption(
 ): EChartsOption | null {
   if (history.months.length < 2) return null
   const months = projectionMonths(history, startMonth, years)
+  // A provisional snapshot's month says why its dot is hollow, beside the month — T1's sentence,
+  // the one utils/asOf.ts provisionalNote every net-worth chart shares (folded in at merge).
+  const headNote = (index: number) =>
+    history.provisional?.[index] === true ? provisionalNote(history.months[index], history.recorded_on?.[index]) : null
   // The dot series wears a circle swatch so the two entries stay tellable apart.
   const legendData = [
     { name: NET_WORTH_PROJECTION_SERIES[0], icon: 'circle' },
@@ -399,13 +403,7 @@ export function netWorthProjectionOption(
     dataZoom: timeZoom(months, 'all'),
     grid: grid('fan'),
     legend: { ...legendFor(legendData.length, selected), data: legendData },
-    // A provisional snapshot's month says why its dot is hollow, beside the month — T1's sentence,
-    // the one utils/asOf.ts provisionalNote every net-worth chart shares (folded in at merge).
-    tooltip: axisTooltip({
-      unit: 'money',
-      headNote: (index) =>
-        history.provisional?.[index] === true ? provisionalNote(history.months[index], history.recorded_on?.[index]) : null,
-    }),
+    tooltip: axisTooltip({ unit: 'money', headNote }),
     xAxis: monthAxis(months.map(formatMonth)),
     // Log scale (user-requested departure from the zero-anchored rule — a log axis HAS no
     // zero): equal steps are equal multiples, so decades of growth can't squash the early
@@ -419,11 +417,14 @@ export function netWorthProjectionOption(
         color: PALETTE[0],
         // Above the curve, so the dots stay visible where it passes through them.
         z: 3,
-        data: history.net_worth.map((value, i) =>
-          history.provisional?.[i] === true
-            ? { value: positive(Number(value)), itemStyle: { ...HOLLOW_DOT } }
-            : positive(Number(value)),
-        ),
+        // The hollow dot's datum carries its head's words, which the explain dialog's generic adapter
+        // reads as a note (2026-12-09 dialog surfaces, review minor 3).
+        data: history.net_worth.map((value, i) => {
+          const note = headNote(i)
+          return note === null
+            ? positive(Number(value))
+            : { value: positive(Number(value)), itemStyle: { ...HOLLOW_DOT }, explainNote: note }
+        }),
       },
       ...(fit === null
         ? []

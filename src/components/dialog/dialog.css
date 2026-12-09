@@ -1,0 +1,236 @@
+/* The dialog frame (2026-12-09 dialog surfaces spec §2): a centered, modal surface for a form to fill in or an
+   element to understand. DetailPanelProvider portals it to <body> — .page is a stacking context and a containing
+   block (panels.css's .page note), so nothing inside the page could stand over the dock or take the fixed
+   position this needs. Layers: dock 16, dialogs 17, reward popover 19, palette 20, confirms 25, toasts 30 — a
+   confirm asked from a dialog and an Undo toast both stand over it. Motion lives in the no-preference block at
+   the foot of this file. */
+.dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 17;
+}
+
+/* The one modal scrim: --scrim is defined in both themes (index.css), so the fallback is only a guard. */
+.dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim, #0007);
+}
+
+/* Centered across and anchored near the top (D3): a dialog whose content grows — a validation error, a disclosure
+   opening — grows downward and never jumps. Its width is its size's (D4: s 30rem, m 42rem, l 60rem: two, three
+   and four of the form grammar's 11rem columns), never more than the window less a 1rem gutter each side. The
+   header stays; only the body scrolls. Positioned, so it paints over the backdrop, which is positioned too. */
+.dialog {
+  --dialog-w: 42rem;
+  --dialog-pad-x: 1.25rem;
+  /* The pinned foot's measures (below): its padding, and its whole height: the hairline, that padding twice and
+     one row of .button (panels.css: 0.5rem of padding above and below, a 1px border, one line of its 0.85rem
+     type, 36px). The foot's own rule and the band kept clear of it read these, so the two cannot drift. */
+  --dialog-foot-pad-y: 0.75rem;
+  --dialog-foot-h: calc(1px + 2 * var(--dialog-foot-pad-y) + 2.25rem);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--dialog-w), calc(100vw - 2rem));
+  max-height: calc(100vh - 2 * max(1rem, 6vh));
+  max-height: calc(100dvh - 2 * max(1rem, 6vh));
+  margin: max(1rem, 6vh) auto 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgb(var(--shadow));
+}
+
+/* It holds the caret itself on open (tabIndex -1) and draws no ring for it: the ring belongs to its controls. */
+.dialog:focus {
+  outline: none;
+}
+
+.dialog-s {
+  --dialog-w: 30rem;
+}
+
+.dialog-m {
+  --dialog-w: 42rem;
+}
+
+.dialog-l {
+  --dialog-w: 60rem;
+}
+
+/* One row: Back (when a dialog is stacked under this one), the title over its subtitle, the request's own
+   controls, and Close. */
+.dialog-header {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.8rem var(--dialog-pad-x) 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.dialog-heading {
+  flex: 1;
+  min-width: 0;
+  padding-top: 0.15rem;
+}
+
+/* The card-title type (panels.css .form-card-title). */
+.dialog-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+/* The mode words or the chart's name, in secondary ink. Wrapped, never cut: it is how a reader tells "New card"
+   from the card being edited. */
+.dialog-subtitle {
+  margin: 0.1rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Back and Close: the detail panel's icon-button scale, not a .button pill. Quiet while the entry is busy the
+   house way (BusyButton: aria-disabled, feedback.css's dimmed look), never natively disabled. */
+.dialog-icon-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.dialog-icon-button:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.dialog-icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The one part that scrolls. A body that ends in a foot gives its bottom padding to the foot, which sits flush
+   with the bottom edge while it is pinned there. */
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1rem var(--dialog-pad-x) 1.1rem;
+  line-height: 1.5;
+}
+
+.dialog-body:has(.form-inset-foot, .dialog-foot) {
+  padding-bottom: 0;
+}
+
+/* What a <Dialog> renders keeps the page's line-height (D21): a page's form reads in its dialog as it did inline,
+   where it inherited `normal` (index.css sets none, and its `button { font: inherit }` passes it on to buttons). The
+   body's 1.5 is for the provider's own content: explain, the inspector. Set on the host and inherited, so a lane's
+   own rule on anything inside still wins. */
+.dialog-host {
+  line-height: normal;
+}
+
+/* The foot: a form's Save and its status, or any .dialog-foot, always on screen however long the form — pinned to
+   the bottom of the body on the dialog's own surface, under a hairline, from edge to edge. */
+.dialog-body :is(.form-inset-foot, .dialog-foot) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-inline: calc(-1 * var(--dialog-pad-x));
+  padding: var(--dialog-foot-pad-y) var(--dialog-pad-x);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+/* What the browser brings into view on its own (a Tab, an anchor, a scrollIntoView) stops clear of the pinned foot.
+   In a body that ends in one, everything keeps a scroll margin of the foot's height below it, plus 4px for a focus
+   ring (tableScroll.css's allowance). Never a scroll-padding on the body, which is tableScroll.css's lesson,
+   measured in Edge: it would count the foot's own buttons, pinned inside that very band, as out of view. Focusing
+   one while the foot is pinned (Shift+Tab from the top wraps to the last) would then scroll the form about half its
+   height. :where() leaves this a default, so a lane's own scroll margin wins, and so does a nested table-scroll's.
+   revealEditor clears the foot by its own arithmetic. The page's `html { scroll-padding-top }` (panels.css) is the
+   root scroller's own and never reaches the body: scroll-padding is not inherited. */
+:where(.dialog-body:has(.form-inset-foot, .dialog-foot)) * {
+  scroll-margin-bottom: calc(var(--dialog-foot-h) + 4px);
+}
+
+/* The foot's own controls are never under it. */
+.dialog-body :is(.form-inset-foot, .dialog-foot),
+.dialog-body :is(.form-inset-foot, .dialog-foot) * {
+  scroll-margin-bottom: 0;
+}
+
+/* A form inset inside a dialog loses its own frame: the dialog is the frame. Two classes, so it outranks
+   .form-inset (one class) in any load order. */
+.dialog-body .form-inset {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* Nor does it show its head: the dialog header carries the same title and mode words (spec §2.1, M9).
+   A page may keep its inset head in the JSX; only the frame decides the head is redundant. */
+.dialog-body .form-inset-head {
+  display: none;
+}
+
+/* Narrow windows (D5): a sheet over the whole window. Inset inside the fixed layer rather than 100vw by 100dvh,
+   so it never runs under the scrollbar gutter html reserves (index.css, scrollbar-gutter: stable). */
+@media (max-width: 640px) {
+  .dialog {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+/* ── Motion (spec §2.1) ────────────────────────────────────────────────────
+   Tokens only (motion.test.ts). The backdrop fades in; the dialog fades in while rising 8px. The entrance carries
+   NO fill mode: once it ends nothing of it applies, so no transform outlives it — a transformed ancestor would
+   become the containing block of the fixed-position bubbles inside (InfoHint, chart tooltips). The exit is the
+   provider's ghost (.is-leaving, a still copy of the closing dialog): it fades out while sinking 8px, and holds its
+   last frame until the provider removes it. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-backdrop { animation: dialog-backdrop-in var(--t-fast) ease; }
+  .dialog { animation: dialog-in var(--t-fast) var(--ease-out); }
+  .dialog-layer.is-leaving .dialog-backdrop { animation: dialog-backdrop-out var(--t-fast) ease both; }
+  .dialog.is-leaving { animation: dialog-out var(--t-fast) var(--ease-out) both; }
+  @keyframes dialog-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes dialog-out { to { opacity: 0; transform: translateY(8px); } }
+  @keyframes dialog-backdrop-in { from { opacity: 0; } }
+  @keyframes dialog-backdrop-out { to { opacity: 0; } }
+}
+
+/* Nothing in a ghost is reachable — by pointer, by Tab (inert) or by assistive tech (aria-hidden). */
+.dialog-layer.is-leaving, .dialog-layer.is-leaving * {
+  pointer-events: none;
+}

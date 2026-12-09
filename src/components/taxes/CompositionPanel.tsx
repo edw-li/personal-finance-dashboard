@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { fetchAllTaxSummaries } from '../../api/taxes'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS, SHARE_OF } from '../../charts/selectionUnits'
 import type { ChartSelection } from '../../types/metrics'
 import SelectionDetail from '../details/SelectionDetail'
 import type { TaxSummaryOut } from '../../types/api'
@@ -12,6 +13,7 @@ import {
   isEstimateYear,
   taxTrendCsv,
   trendOption,
+  trendYearNotes,
   yearPieCsv,
   yearPieOption,
 } from './taxChartOptions'
@@ -147,12 +149,14 @@ export default function CompositionPanel({
     values: [{ label: 'Total tax', value: summary.totals.total_tax, unit: 'USD' }, { label: 'Gross income', value: summary.totals.gross_income, unit: 'USD' }, { label: 'Effective rate', value: summary.totals.effective_rate, unit: 'ratio' }],
     source: { href: `/taxes?section=summary&year=${summary.year}`, label: `Open ${summary.year} return` },
     context: { year: summary.year },
+    // The trend's tooltip head calls a year still running an estimate; its explain dialog says so too.
+    ...trendYearNotes(summary.year, today),
   })
 
   return (
     <ChartCard
       title="Tax composition by year"
-      hint={`Tax composition per year stacked by jurisdiction, with the year's effective rate on each cap. Select a year to inspect its breakdown beside this history.${hasEstimate ? ' The current year is still in progress, so its bar is an estimate, marked (est.).' : ''}`}
+      hint={`Tax composition per year stacked by jurisdiction, with the year's effective rate on each cap. Select a year to open its breakdown.${hasEstimate ? ' The current year is still in progress, so its bar is an estimate, marked (est.).' : ''}`}
       ariaLabel="Stacked bar chart of tax by jurisdiction per year, with the effective rate on each cap"
       option={trend}
       empty={flaggedYears.length > 0 ? 'No comparable years yet — every year with stored inputs is missing bracket tables for its filing status.' : 'No years with stored inputs to compare yet.'}
@@ -181,6 +185,7 @@ export default function CompositionPanel({
           option={detailPie}
           empty={`No tax computed for ${detailSummary.year}.`}
           exportName={`tax-breakdown-${detailSummary.year}`}
+          selectionUnit={SELECTION_UNITS.taxYearPie} shareOf={SHARE_OF.taxYearPie}
           csv={() => yearPieCsv(detailSummary)}
           height={260}
         />}

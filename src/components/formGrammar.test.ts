@@ -133,9 +133,10 @@ describe('the form grammar (panels.css)', () => {
     expect(PANELS).toContain('.form-inset[hidden] { display: none !important; }')
   })
 
-  it('raises an inset placed straight in a card, after the plain inset so its padding and fill win', () => {
-    expect(PANELS).toContain('.form-inset-raised { padding: 0.85rem 1rem 0.9rem; background: var(--surface-2); }')
-    expect(PANELS.indexOf('.form-inset-raised {')).toBeGreaterThan(PANELS.indexOf('.form-inset {'))
+  // Every inset form opens in a dialog now (2026-12-09 dialog surfaces, D26): the dialog is its frame,
+  // so the raised fill an inset placed straight in a card wore is gone with its last caller.
+  it('keeps no raised inset: every inset form opens in a dialog, which is its frame (D26)', () => {
+    expect(PANELS).not.toContain('.form-inset-raised')
   })
 
   it('heads an inset with its title and its mode in muted words', () => {
@@ -179,9 +180,8 @@ describe('the form grammar (panels.css)', () => {
       '.form-inset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.9rem; }',
     )
     expect(PANELS).toContain('.form-add-row { margin-top: 0.6rem; }')
-    // The inset takes the slot's place, so the slot row's gap: one rule for every manage card (Comp's
-    // two insets once had none, flush on their tables' last rows).
-    expect(PANELS).toContain('.form-add-row + .form-inset { margin-top: 0.6rem; }')
+    // The form no longer stands in its slot's place under the list: it opens in a dialog (D26).
+    expect(PANELS).not.toContain('.form-add-row + .form-inset')
   })
 
   // A refusal's banner keeps a 0.75rem margin everywhere else: inline in the foot's row, its margin

@@ -2,9 +2,31 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChartSelection, MetricEvidence } from '../../types/metrics'
 import DetailPanelProvider from './DetailPanelProvider'
+import type { DetailPanelRequest } from './DetailPanelProvider'
 import MetricInspector, { formatEvidenceValue, MetricInfoButton } from './MetricInspector'
 import SelectionDetail from './SelectionDetail'
 import { explainSelection, onExplainSelection } from './explainSelection'
+
+// Every request handed to the real provider, to read what it asked for (the dialog's size).
+const requests = vi.hoisted(() => [] as DetailPanelRequest[])
+vi.mock('./DetailPanelProvider', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./DetailPanelProvider')>()
+  const wrapped = new WeakMap<object, (request: DetailPanelRequest) => void>()
+  return {
+    ...actual,
+    useDetailPanel: () => {
+      const api = actual.useDetailPanel()
+      if (api === null) return null
+      let open = wrapped.get(api.open)
+      if (open === undefined) {
+        const real = api.open
+        open = (request: DetailPanelRequest) => { requests.push(request); real(request) }
+        wrapped.set(api.open, open)
+      }
+      return { ...api, open }
+    },
+  }
+})
 
 const evidence: MetricEvidence = {
   id: 'living_spending_previous_12', definition_version: 'spending-v1', label: 'Previous 12 months', definition: 'Eligible living spending before the selected month.', value: '123.45', unit: 'USD', scope: 'household', completeness: 'mixed',
@@ -38,6 +60,35 @@ describe('metric receipts and captured questions', () => {
     expect(screen.getByText('$140.50')).toBeTruthy()
     expect(screen.queryByText('$123.45')).toBeNull()
   })
+  // 2026-12-09 dialog surfaces spec §5.3: the receipt takes the explain layout — the figure block first,
+  // then the definition as About, then the rows — and nothing is added or removed.
+  it('lays the receipt out as an explain dialog: the figure, the definition as About, then the rows', () => {
+    const { container } = render(<MetricInspector evidence={evidence} />)
+    const article = container.querySelector('article.metric-inspector') as HTMLElement
+    expect(article.classList.contains('explain')).toBe(true)
+    const [figure, about, rows] = Array.from(article.children)
+    expect(figure.className).toBe('explain-figure')
+    expect(figure.querySelector('.metric-inspector-value.explain-figure-value')?.textContent).toBe('$123.45')
+    expect(figure.querySelector('.explain-figure-label')).toBeNull() // the dialog's title already names it
+    expect(about.matches('p.metric-inspector-definition.explain-about')).toBe(true)
+    expect(about.textContent).toBe('Eligible living spending before the selected month.')
+    expect(about.getAttribute('title')).toBe('Metric living_spending_previous_12, definition spending-v1')
+    expect(Array.from(rows.querySelectorAll(':scope > div > dt')).map((term) => term.textContent))
+      .toEqual(['Scope', 'Data status', 'Period', 'Months included', 'As of'])
+    // Every other part it showed still shows, in its place.
+    expect(Array.from(article.querySelectorAll('h3')).map((heading) => heading.textContent))
+      .toEqual(['Components', 'Included months', 'Excluded months', 'Data notes'])
+    expect(screen.getByRole('link', { name: 'Open August' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Explain this number' })).toBeTruthy()
+  })
+  it('opens its dialog at size m', () => {
+    requests.length = 0
+    render(<DetailPanelProvider><MetricInfoButton evidence={evidence} /></DetailPanelProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'About this number: Previous 12 months' }))
+    expect(screen.getByRole('dialog', { name: 'Previous 12 months' })).toBeTruthy()
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ id: 'metric:living_spending_previous_12', title: 'Previous 12 months', size: 'm' })
+  })
   it('copies scope, period and scenario before a later navigation or edit', () => {
     const receive = vi.fn()
     const stop = onExplainSelection(receive)
@@ -69,7 +120,11 @@ describe('metric receipts and captured questions', () => {
     expect(container.querySelector('article > p')).toBeNull()
     const rows = Array.from(container.querySelectorAll('.metric-receipt-list > div'))
       .map((row) => `${row.querySelector('dt')?.textContent}: ${row.querySelector('dd')?.textContent}`)
-    expect(rows).toEqual(['Scope: Household', 'Net worth: $200.00'])
+    // The explain layout (2026-12-09 dialog surfaces spec §3.4): the value leads as the figure, its
+    // label under it; the receipt list keeps Scope and whatever else the selection carries.
+    expect(container.querySelector('.explain-figure-value')?.textContent).toBe('$200.00')
+    expect(container.querySelector('.explain-figure-label')?.textContent).toBe('Net worth')
+    expect(rows).toEqual(['Scope: Household'])
   })
   // The calculation hangs off the shared Disclosure (2026-09-13 polish §2.6) — same closed-
   // until-asked behaviour, one grammar with the table twin and the assistant's blocks.

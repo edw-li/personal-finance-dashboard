@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { undoBatch } from '../api/lifecycle'
 import ToastProvider from '../components/ToastProvider'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '../api/client'
@@ -14,7 +16,8 @@ import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import PaycheckPage from './PaycheckPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { readAssistantView } from '../components/assistant/viewState'
-import { framePartSelector } from '../components/shell/pageFrameParts'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { installRealisticFocus } from '../testing/realisticFocus'
 
 // Every request is stubbed.
 vi.mock('../api/paycheck', () => ({
@@ -280,14 +283,23 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>
 }
 
-/** The page under a real router entry — the scope row reads the owner off the URL. */
-function renderPage(entry = '/paycheck') {
-  return render(
+/**
+ * The page as the app mounts it (App.tsx), under a real router entry — the scope row reads the owner
+ * off the URL. The detail panel provider sits around the page: it holds the dialog layer the profile
+ * form opens in (2026-12-09 dialog surfaces spec §4 row #10). The toasts option puts the app's toast region
+ * above the router, for the tests that read a delete's toast or press its Undo; the others leave it
+ * out, since its always-present live region would answer their "no alert on the page" checks.
+ */
+function renderPage(entry = '/paycheck', { toasts = false }: { toasts?: boolean } = {}) {
+  const page = (
     <MemoryRouter initialEntries={[entry]}>
-      <PaycheckPage />
-      <LocationProbe />
-    </MemoryRouter>,
+      <DetailPanelProvider>
+        <PaycheckPage />
+        <LocationProbe />
+      </DetailPanelProvider>
+    </MemoryRouter>
   )
+  return render(toasts ? <ToastProvider>{page}</ToastProvider> : page)
 }
 
 function deferred<T>() {
@@ -304,17 +316,70 @@ const field = (label: string) => screen.getByLabelText(label) as HTMLInputElemen
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } })
 
-// The profile form opens on demand under the history (2026-12-08 manage tabs redesign spec §3.1).
-// Closed is the `hidden` attribute: role queries skip it, but label queries still find its boxes —
-// so a test that types into the form opens it first and proves it is open.
+// The profile form opens on demand in a dialog (2026-12-09 dialog surfaces spec §4 row #10), from the
+// "+ New profile" slot under the history, a row's Edit, or an Apply. Closed, it is never unmounted: it
+// waits in the provider's hidden holder, its own `hidden` set. Role queries skip it there, but label
+// queries still find its boxes — so a test that types into the form opens it first and proves it is open.
 const profileForm = () => document.querySelector<HTMLFormElement>('form.paycheck-form')!
 const newProfileSlot = () => screen.getByRole('button', { name: /^\+ New profile/ })
+/** The dialog on screen, or null. Its accessible name is its title: "New profile" / "Edit profile". */
+const profileDialog = () => screen.queryByRole('dialog')
 async function openNewProfile() {
   fireEvent.click(newProfileSlot())
   expect(profileForm().hidden).toBe(false)
-  // The slot's reveal is a microtask (useRecordFeedback.reveal): let it land the caret on the date.
+  expect(screen.getByRole('dialog', { name: 'New profile' }).contains(profileForm())).toBe(true)
+  // Whatever the opening sets off in a microtask (a reveal) lands before the test goes on.
   await act(async () => {})
 }
+
+/**
+ * Element.prototype.scrollIntoView as a spy for one test, the real one (jsdom has none) put back as the
+ * test finishes, so no later test inherits the stub. It is how "nothing scrolled the page behind the
+ * dialog" is sayable (PortfolioPage.test.tsx carries the same note).
+ */
+function stubScrollIntoView() {
+  const intoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  const scrollIntoView = vi.fn()
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoView })
+  onTestFinished(() => {
+    if (intoView) Object.defineProperty(Element.prototype, 'scrollIntoView', intoView)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+  return scrollIntoView
+}
+
+/**
+ * Whether the Profiles tab was showing each time the date took the caret: the dialog a press elsewhere
+ * asks for (an Apply, the Summary's "Add a profile") must open over the tab it belongs to. The tab's
+ * panel is looked up as the date focuses, not before, since a tab never visited renders no panel at all.
+ * Call `restore` in the test, in a `finally`: afterEach restores the realistic focus this spy wraps, and
+ * a spy restored after it would put the wrapped one back for every later test.
+ */
+function watchProfilesTabAsTheDateFocuses() {
+  const panelId = screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-controls')!
+  const realFocus = HTMLElement.prototype.focus
+  const showing: (boolean | 'no panel')[] = []
+  const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+    if (this.id === 'paycheck-effective-date') {
+      const panel = document.getElementById(panelId)
+      showing.push(panel === null ? 'no panel' : !panel.hidden)
+    }
+    realFocus.call(this, options)
+  })
+  return { showing, restore: () => spy.mockRestore() }
+}
+
+// The scrim, as a browser keeps it (spec §2.2): while a dialog is open the page behind it is inert, and
+// no press or keystroke reaches it; a closed form waits in the hidden holder, where nothing can be typed.
+// jsdom still delivers both, so a test that pressed a row's control under an open dialog, or typed into
+// the parked form, would pass on a page no reader can drive. Each such event is noted and fails the test.
+const throughTheScrim: string[] = []
+function noteThroughTheScrim(event: Event) {
+  const target = event.target
+  if (!(target instanceof Element) || target.closest('[inert], .dialog-holder') === null) return
+  throughTheScrim.push(`${event.type} on ${target.getAttribute('aria-label') ?? target.getAttribute('name') ?? (target.id || target.tagName)}`)
+}
+const SCRIM_EVENTS = ['click', 'keydown', 'input', 'change'] as const
 
 /**
  * The value beside a waterfall label. The same words also head a table column and label a
@@ -345,6 +410,9 @@ it('focuses a newly created profile after its list reloads', async () => {
   const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
   await waitFor(() => expect(document.activeElement).toBe(edit))
   expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
+  // The add's save closed the dialog (spec D15): the saved row, revealed and flashed, is the answer.
+  expect(profileDialog()).toBeNull()
+  expect(profileForm().hidden).toBe(true)
 })
 
 it('reveals the profile effective date and returns Escape to its row', async () => {
@@ -353,13 +421,16 @@ it('reveals the profile effective date and returns Escape to its row', async () 
   fireEvent.click(edit)
   await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
   expect(edit.closest('tr')?.getAttribute('aria-current')).toBe('true')
+  // The dialog's Escape (the provider's, the only one) cancels the edit through onCancelEdit.
   fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+  expect(profileDialog()).toBeNull()
+  expect(edit.closest('tr')?.hasAttribute('aria-current')).toBe(false)
   expect(document.activeElement).toBe(edit)
 })
 
 it('restores the original profile id and focuses it after its reload', async () => {
   vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce(PROFILES)
-  render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+  renderPage('/paycheck?section=profiles', { toasts: true })
   const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2025' })
   remove.focus()
   fireEvent.click(remove)
@@ -384,6 +455,8 @@ it('keeps profile validation beside Save and focuses its named field', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
   const error = await screen.findByText(/pay_periods_per_year must be between/)
   expect(error.closest('.paycheck-form-actions')).not.toBeNull()
+  // A refusal keeps the dialog open, its sentence in the foot under the submit.
+  expect(screen.getByRole('dialog', { name: 'New profile' }).contains(error)).toBe(true)
   await waitFor(() => expect(document.activeElement).toBe(field('Pay periods per year')))
   type('Pay periods per year', '24')
   expect(screen.queryByText(/pay_periods_per_year must be between/)).toBeNull()
@@ -396,7 +469,15 @@ it('does not show the Summary breakdown ghost on a Profiles deep link', async ()
   expect(screen.queryByLabelText('Loading the breakdown…')).toBeNull()
 })
 
+// A browser's focus rules (2026-12-09 dialog surfaces I7): focus() does nothing on an element that is
+// detached, inert or inside a hidden holder, so a caret handed to the parked form or to the page
+// behind an open dialog fails here as it does on screen.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
+  throughTheScrim.length = 0
+  for (const type of SCRIM_EVENTS) document.addEventListener(type, noteThroughTheScrim, true)
   clearSnapshots()
   // The scope remembers the owner across pages (useScope's localStorage mirror); a chip
   // pressed in one test would otherwise decide which person the next one opens on.
@@ -411,8 +492,12 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const type of SCRIM_EVENTS) document.removeEventListener(type, noteThroughTheScrim, true)
   cleanup()
+  restoreFocus()
   vi.clearAllMocks()
+  // Read last, so the cleanup above runs whatever it says.
+  expect(throughTheScrim.splice(0), 'a press or keystroke behind the dialog, or in the parked form').toEqual([])
 })
 
 describe('Paycheck source-link arrivals', () => {
@@ -470,7 +555,7 @@ describe('PaycheckPage — the waterfall', () => {
     // only (spec §8), and a settling number is not a string this test can pin. The
     // revalidation below still goes out — and lands the identical payload.
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
 
     await netPayLanded()
     expect(line('Gross')).toBe('$7,872.08')
@@ -500,7 +585,7 @@ describe('PaycheckPage — the waterfall', () => {
   // waterfall adds up — where a line under the waterfall said it before.
   it('names the employer match in its own tile, outside the pay it adds up', async () => {
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdownOf(profile2026, { employer_match: '479.17' }))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const match = (await screen.findByText('Employer match per check')).closest('.stat-tile') as HTMLElement
     await waitFor(() => expect(match.querySelector('.stat-value')?.textContent).toBe('$479.17'))
     expect(match.querySelector('.stat-delta')?.textContent).toBe('not part of your pay')
@@ -513,14 +598,14 @@ describe('PaycheckPage — the waterfall', () => {
     clearSnapshots()
     // No policy: the tile says so rather than printing a deduction-shaped "+$0.00".
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdownOf(profile2026, { employer_match: '0.00' }))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const none = (await screen.findByText('Employer match per check')).closest('.stat-tile') as HTMLElement
     await waitFor(() => expect(none.querySelector('.stat-value')?.textContent).toBe('$0.00'))
     expect(none.querySelector('.stat-delta')?.textContent).toBe('no employer match')
   })
 
   it('marks the net-pay line as the one that counts', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     const net = screen.getAllByText('Net pay').find((el) => el.tagName === 'DT')
@@ -534,7 +619,7 @@ describe('PaycheckPage — the waterfall', () => {
         warnings: ['contribution percentages exceed 100%', 'net pay is negative'],
       }),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
 
     expect(await screen.findByText('contribution percentages exceed 100%')).toBeTruthy()
     expect(screen.getByText('net pay is negative')).toBeTruthy()
@@ -547,7 +632,7 @@ describe('PaycheckPage — the waterfall', () => {
     vi.mocked(fetchBreakdown)
       .mockResolvedValueOnce(breakdownOf(profile2026))
       .mockResolvedValueOnce(breakdown2025)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -578,7 +663,7 @@ describe('PaycheckPage — the waterfall', () => {
     // profile at all, which is exactly the case a `pinnedId` highlight would get wrong
     // (it would light nothing up, or light up the wrong row after a delete).
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdown2025)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayShows('$2,984.91')
 
     expect(vi.mocked(fetchBreakdown).mock.calls[0][0]).toBeUndefined()
@@ -592,7 +677,7 @@ describe('PaycheckPage — the waterfall', () => {
   it('points at the form when there are no profiles at all', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue([])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     expect(
       await screen.findByText('no paycheck profiles — add a profile to see the breakdown.'),
@@ -600,8 +685,10 @@ describe('PaycheckPage — the waterfall', () => {
     // An empty state, not a failure: no banner and no half-drawn waterfall.
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText('Gross')).toBeNull()
-    // The form is still there, with nothing to copy from.
-    expect(profileForm().hidden).toBe(false)
+    // The form is one press away, under the empty history (spec D10: it no longer opens by itself),
+    // with nothing to copy from.
+    expect(profileDialog()).toBeNull()
+    await openNewProfile()
     expect(field('Annual salary').value).toBe('')
     expect(field('Pay periods per year').value).toBe('24')
   })
@@ -610,7 +697,7 @@ describe('PaycheckPage — the waterfall', () => {
     // The other 404 on this route: the row was deleted from somewhere else, so the answer
     // is the table, not the form.
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('paycheck profile not found', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     expect(
       await screen.findByText('paycheck profile not found — choose an available row in Profiles.'),
@@ -620,7 +707,7 @@ describe('PaycheckPage — the waterfall', () => {
 
   it('keeps a breakdown failure off the profiles table', async () => {
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('breakdown unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     // A FIRST-load failure: the bare sentence, with no stale cue, because there is no
     // earlier waterfall for one to be about.
@@ -633,7 +720,7 @@ describe('PaycheckPage — the waterfall', () => {
     vi.mocked(fetchBreakdown)
       .mockResolvedValueOnce(breakdownOf(profile2026))
       .mockRejectedValueOnce(new ApiError('breakdown unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
@@ -654,7 +741,7 @@ describe('PaycheckPage — the waterfall', () => {
 
 describe('PaycheckPage — the profile form', () => {
   it('prefills the new-profile form from the latest profile, percents in percent form', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -683,7 +770,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('posts the full profile with every percent shifted, never divided', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -726,7 +813,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('PATCHes the FULL profile shape, never a delta', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(
@@ -766,7 +853,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('treats a blanked optional money box as a real zero', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(
@@ -787,7 +874,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('deletes a profile instantly without a native confirm', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     expect(confirmSpy).not.toHaveBeenCalled()
@@ -799,7 +886,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('falls back to the server default when the profile on screen is deleted', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -816,7 +903,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('requires the three NOT NULL columns before spending a request', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -829,7 +916,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('answers a zero pay-period count in the server’s own sentence', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -845,7 +932,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('bounds a percent in the box’s own vocabulary, not the stored fraction’s', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -867,7 +954,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it("holds the ESPP box to the plan's 1–25%, in the server's words (2026-12-06 spec §7)", async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -894,7 +981,7 @@ describe('PaycheckPage — the profile form', () => {
 
   it("keeps a stored rate outside the plan's range editable while it goes back unchanged", async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
 
@@ -907,7 +994,7 @@ describe('PaycheckPage — the profile form', () => {
 
   it('lets a new profile carry the rate in force on its date, as a raise copies it', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -921,7 +1008,7 @@ describe('PaycheckPage — the profile form', () => {
 
   it('holds a CHANGED rate to the range on an edit and on a new profile', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -933,6 +1020,8 @@ describe('PaycheckPage — the profile form', () => {
     ).toBeTruthy()
     expect(vi.mocked(createProfile)).not.toHaveBeenCalled()
 
+    // The rows sit behind the open dialog: put the new profile away first, then edit.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
     type('ESPP %', '0.75')
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }))
@@ -943,7 +1032,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('says when an ESPP rate can change, under the box and outside its label', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     const box = await screen.findByLabelText('ESPP %')
     await openNewProfile()
     const note = screen.getByText(
@@ -959,7 +1048,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses exponent notation in a percent box, client-side', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -981,7 +1070,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('canonicalizes a grouped salary at the wire boundary, with no blur', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1001,7 +1090,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses an =-expression in a percent box, which the box itself will not evaluate', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1023,7 +1112,7 @@ describe('PaycheckPage — the profile form', () => {
     // the newest thing in the table, so the next new profile must copy the 2025 row —
     // seeding from the echo would carry a salary that is no longer the current one.
     vi.mocked(updateProfile).mockResolvedValue({ ...profile2026, effective_date: '2024-06-01' })
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(
@@ -1045,34 +1134,40 @@ describe('PaycheckPage — the profile form', () => {
     expect(screen.getByRole('button', { name: 'Add profile' })).toBeTruthy()
   })
 
-  it('puts the caret back on the effective date after a save', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('closes the dialog after an add, and opens the next one reseeded with the caret on the date', async () => {
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
     type('Effective date', '2026-07-01')
-    // The slot's reveal left the caret on the date; a real click on Add moves it there first,
-    // so the caret coming BACK to the date below is the save's doing, not the slot's.
+    type('Notes', 'July raise')
+    // A real click on Add moves the caret there first.
     const add = screen.getByRole('button', { name: 'Add profile' })
     add.focus()
     fireEvent.click(add)
 
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
-    // The reseed and the focus are ONE ritual (spec §5.1): the carry-forward form refills
-    // from the newest row, and the caret lands on the one box a new profile never inherits
-    // — so the next comp change is typed, not clicked into. Without it the caret strands on
-    // the Add button, which is where the last entry session ended, not where the next starts.
-    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
+    // An add's save closes the dialog (2026-12-09 dialog surfaces spec D15). The reload here answers
+    // the very list it had, so there is no new row to land on: the caret goes back to the slot that
+    // opened the dialog — never to <body>, never left on the parked form's Add.
+    await waitFor(() => expect(profileDialog()).toBeNull())
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+    // The reseed and the focus are still ONE ritual (spec §5.1): the carry-forward form refilled from
+    // the newest row — clean, so the slot names no draft — and the next "+ New profile" puts the caret
+    // on the one box a new profile never inherits, so the next comp change is typed, not clicked into.
+    expect(newProfileSlot().textContent).toBe('+ New profile')
+    await openNewProfile()
+    expect(document.activeElement).toBe(field('Effective date'))
     expect(field('Effective date').value).toBe('')
-    // After an add the form stays open, as it always has (2026-12-08 manage tabs redesign spec §1.2).
-    expect(profileForm().hidden).toBe(false)
+    expect(field('Notes').value).toBe('')
   })
 
   it('renders a 409 verbatim and keeps the typed row', async () => {
     vi.mocked(createProfile).mockRejectedValue(
       new ApiError('a paycheck profile for 2026-07-01 already exists', 409),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1090,7 +1185,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(createProfile).mockRejectedValue(
       new ApiError('annual_salary must be positive', 422),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1102,7 +1197,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('carries the HSA coverage tier on a save and shows it in the history', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1127,7 +1222,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('carries the match policy forward into the next profile, in the box’s own words', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // The stored fraction is 1.000000000; the box holds a percent, like every other rate.
@@ -1142,14 +1237,14 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue([
       { ...profile2026, match_rate_1: '0.000000000', match_band_1: '0.00', match_rate_2: '0.000000000', match_band_2: '0.00' },
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(await screen.findByText('No employer match entered.')).toBeTruthy()
   })
 
   it('reads a band box the way SUBMIT will, and never prints a $NaN', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // A money box evaluates "=" arithmetic, so the sentence has to parse with the same
@@ -1170,7 +1265,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('posts the match rates as fractions and the bands as money', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1186,7 +1281,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('carries the employer HSA policy forward into the next profile', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(field('Employer HSA per year').value).toBe('$2,000.00')
@@ -1200,7 +1295,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('prints the per-head clause only when it is worth something', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     fireEvent.change(field('HSA coverage'), { target: { value: 'family' } })
@@ -1219,7 +1314,7 @@ describe('PaycheckPage — the profile form', () => {
     // 2026-09-09 audit item 29: the sentence promised "$500.00 for each of 2 additional
     // individuals" while `limit_check.employer_hsa` pays the per-head term under FAMILY
     // coverage and nowhere else — the stored count is ignored the moment the tier drops.
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(field('HSA coverage').value).toBe('self')
@@ -1244,14 +1339,14 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue([
       { ...profile2026, hsa_employer_annual: '0.00', hsa_employer_per_dependent: '0.00' },
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(await screen.findByText('No employer HSA contribution entered.')).toBeTruthy()
   })
 
   it('posts the employer HSA deposit as money and the covered count as a whole number', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1274,7 +1369,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('leaves an unentered withholding split blank and posts it as null, never a zero rate', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     expect(field('Federal withholding %').value).toBe('')
@@ -1299,7 +1394,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue([
       { ...profile2026, fed_withholding_pct: '0.220000000', state_withholding_pct: '0.080000000' },
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // Percent form in the box, fraction on the wire — the five pcts' own rule.
@@ -1319,7 +1414,7 @@ describe('PaycheckPage — the profile form', () => {
       { ...profile2026, fed_withholding_pct: '0.220000000', state_withholding_pct: '0.080000000' },
       profile2025,
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     const rows = screen.getAllByRole('row')
     const split = rows.find((row) => row.textContent?.includes('22.0%'))
@@ -1331,7 +1426,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses a withholding split outside 0–100', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1343,7 +1438,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('refuses a covered count that is not a whole number in range', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1364,7 +1459,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('bounds a match rate at a full doubling, in the box’s vocabulary', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     type('Effective date', '2026-07-01')
@@ -1382,7 +1477,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('folds the optional withholding split behind a disclosure, after the employer policies', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
@@ -1408,7 +1503,7 @@ describe('PaycheckPage — the profile form', () => {
       { ...profile2026, fed_withholding_pct: '0.180000000', state_withholding_pct: '0.060000000' },
       profile2025,
     ])
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
     // The carry-forward form copies the latest row's split, so the disclosure opens with it.
@@ -1418,7 +1513,7 @@ describe('PaycheckPage — the profile form', () => {
   })
 
   it('pins the identity column and the row actions of the history scroller (spec §7)', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     const table = document.querySelector('.paycheck-scroll .data-table') as HTMLTableElement
     expect(table.querySelector('thead th.col-identity')?.textContent).toBe('Effective')
@@ -1428,11 +1523,18 @@ describe('PaycheckPage — the profile form', () => {
   })
 })
 
-// The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.1): the history,
-// then "+ New profile", then the form drawn as an inset that the slot, an Edit, an empty history or
-// an Apply shows. Closed is the `hidden` attribute on the form; the slot's row hides while it shows.
-describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesign spec §3.1)', () => {
+// The list first, the form on demand — in a dialog now (2026-12-09 dialog surfaces spec §4 row #10, as
+// amended by §10): the history, then "+ New profile", which opens the form in a large dialog; an Edit and
+// an Apply open the same form there. Closed, the form waits in the provider's hidden holder, never
+// unmounted (keepMounted): its own `hidden` set, its draft, ids and listeners where the page keeps them.
+describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfaces spec §4 row #10)', () => {
   const slotRow = () => screen.getByRole('button', { name: /^\+ New profile/, hidden: true }).parentElement!
+  /** The open dialog's own × — the provider names it "Close"; the form's foot Close is "Close the new profile form". */
+  const dialogX = () => within(profileDialog()!).getByRole('button', { name: 'Close' })
+  /** The dialog header's muted line under its title: the inset head's mode words, moved. */
+  const subtitleOf = (dialog: HTMLElement) => dialog.querySelector('.dialog-subtitle')?.textContent ?? null
+  /** Closed, the form is parked in the provider's hidden holder — out of the card, still in the document. */
+  const parked = () => profileForm().closest('.dialog-holder') !== null
 
   // One-off answers outlive a test that never used them: the file's afterEach (vi.clearAllMocks)
   // keeps the Once queues, so a test that fails early hands them to the next test's calls. These
@@ -1443,124 +1545,209 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     vi.mocked(createProfile).mockReset().mockResolvedValue(profile2026)
   })
 
-  it('lists the history first, then "+ New profile", with the form closed under it', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('lists the history first, then "+ New profile", with the form closed in the dialog holder', async () => {
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    expect(profileDialog()).toBeNull()
     expect(profileForm().hidden).toBe(true)
+    expect(parked()).toBe(true)
+    expect(profileForm().closest('section.card')).toBeNull()
     expect(slotRow().hidden).toBe(false)
     expect(newProfileSlot().textContent).toBe('+ New profile')
+    // A dialog's trigger says so (spec §3.3).
+    expect(newProfileSlot().getAttribute('aria-haspopup')).toBe('dialog')
     // Closed, the form's own buttons are out of the accessibility tree.
     expect(screen.queryByRole('button', { name: 'Add profile' })).toBeNull()
-    expectInDocumentOrder(
-      screen.getByText(/One row per comp change, newest first\./),
-      document.querySelector('.paycheck-scroll')!,
-      newProfileSlot(),
-      profileForm(),
-    )
+    const rules = screen.getByText(/One row per comp change, newest first\./)
+    expectInDocumentOrder(rules, document.querySelector('.paycheck-scroll')!, newProfileSlot())
+    // The rules line is the card's, over the history, and stays on the page.
+    expect(rules.closest('section.card')).toBe(newProfileSlot().closest('section.card'))
   })
 
   // The count PaycheckPage.css's scroll rule and the scroller's note give, read off the table itself.
   it('draws the history in fifteen columns, eleven of them numeric', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     const table = document.querySelector('.paycheck-scroll table')!
     expect(table.querySelectorAll('thead th')).toHaveLength(15)
     expect(table.querySelectorAll('thead th.num')).toHaveLength(11)
   })
 
-  it('opens from "+ New profile" with the caret on the effective date, the box an Edit focuses', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('opens "New profile" in a large dialog from the slot, the caret on the effective date', async () => {
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    const form = profileForm()
     fireEvent.click(newProfileSlot())
-    expect(profileForm().hidden).toBe(false)
-    expect(slotRow().hidden).toBe(true)
+    const dialog = screen.getByRole('dialog', { name: 'New profile' })
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    // The inset head's mode words are the dialog's subtitle; the head itself is not drawn (spec §10).
+    expect(subtitleOf(dialog)).toBe('starts as a copy of the latest profile')
+    expect(form.querySelector('.form-inset-head')).toBeNull()
+    // The very form the page held closed, shown in the dialog body: moved, never remounted.
+    expect(profileForm()).toBe(form)
+    expect(dialog.querySelector('.dialog-body')?.contains(form)).toBe(true)
+    expect(form.hidden).toBe(false)
+    // The slot stays where it was, behind the scrim: the caret comes back to it.
+    expect(slotRow().hidden).toBe(false)
+    expect(newProfileSlot().closest('[inert]')).not.toBeNull()
     await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
     expect(screen.getByRole('button', { name: 'Add profile' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
   })
 
   it('closes on Close with the draft kept, the caret on the slot that now says so', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     type('Notes', 'Half-typed raise')
     fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
+    expect(profileDialog()).toBeNull()
     expect(profileForm().hidden).toBe(true)
+    expect(parked()).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '+ New profile · draft kept' }))
     await openNewProfile()
     expect(field('Notes').value).toBe('Half-typed raise')
   })
 
-  it('closes on Escape in add mode, the way Close does', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('closes on Escape and on × in add mode, the way Close does', async () => {
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+    await openNewProfile()
+    fireEvent.click(dialogX())
+    expect(profileDialog()).toBeNull()
     expect(profileForm().hidden).toBe(true)
     expect(document.activeElement).toBe(newProfileSlot())
   })
 
-  it('holds Close and Escape while the new profile saves, so its status is never put away unseen', async () => {
+  // A form dialog ignores a press outside it (spec D6): a half-typed profile is never lost to a stray click.
+  it('stays open, the draft in it, when the backdrop is pressed', async () => {
+    renderPage('/paycheck?section=profiles')
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    type('Notes', 'Half-typed raise')
+    const backdrop = document.querySelector('.dialog-backdrop')!
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
+    expect(field('Notes').value).toBe('Half-typed raise')
+  })
+
+  it('holds Close, × and Escape while the new profile saves, then lets go once it has saved', async () => {
     // A create held open: the save is in flight until the test lets it land. The echo is a copy of
     // profile2026 under a new id and the typed date (use the file's own create mock and types).
     let land: (echo: typeof profile2026) => void = () => {}
     vi.mocked(createProfile).mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     type('Effective date', '2026-07-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    // Quiet the house way (aria-disabled, the press swallowed), so the save's status is never put
+    // away unseen: the foot's Close, the header's ×, and Escape.
     const close = () => screen.getByRole('button', { name: 'Close the new profile form' })
     expect(close().getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(close())
-    expect(profileForm().hidden).toBe(false)
+    expect(dialogX().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(dialogX())
     fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
     expect(profileForm().hidden).toBe(false)
+    // Saved, the add closes the dialog by itself (spec D15).
     await act(async () => { land({ ...profile2026, id: 99, effective_date: '2026-07-01' }) })
-    await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
-    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    await waitFor(() => expect(profileDialog()).toBeNull())
     expect(profileForm().hidden).toBe(true)
   })
 
-  it('shows the form for an Edit, with no Close, and hides it again when the edit is cancelled', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('opens "Edit profile" for an Edit, the row’s date under its title and no Close; Cancel closes it', async () => {
+    renderPage('/paycheck?section=profiles')
     const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
+    expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(edit)
+    const dialog = screen.getByRole('dialog', { name: 'Edit profile' })
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    expect(subtitleOf(dialog)).toBe('effective Jan 1, 2025')
     expect(profileForm().hidden).toBe(false)
     await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
     expect(screen.queryByRole('button', { name: 'Close the new profile form' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the profile edit' }))
+    expect(profileDialog()).toBeNull()
     expect(profileForm().hidden).toBe(true)
     expect(slotRow().hidden).toBe(false)
     expect(document.activeElement).toBe(edit)
   })
 
-  it('goes back to add mode, still open, when an Edit began with the form open for adding', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('cancels an edit on ×, the caret back on its row and the typing dropped', async () => {
+    renderPage('/paycheck?section=profiles')
+    const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
+    fireEvent.click(edit)
+    type('Notes', 'Not kept')
+    fireEvent.click(dialogX())
+    expect(profileDialog()).toBeNull()
+    expect(edit.closest('tr')?.hasAttribute('aria-current')).toBe(false)
+    expect(document.activeElement).toBe(edit)
+    expect(updateProfile).not.toHaveBeenCalled()
+  })
+
+  // Batch 2 let an Edit begin with the add form open under the history. Under the add dialog the rows
+  // sit behind its scrim, so an Edit begins with the form put away — and an edit's end closes the dialog
+  // (useFormDialog) rather than going back to add mode. What stays: the one form doubles as both
+  // (EsppPage's idiom), and once an edit ends the next "+ New profile" is a fresh copy of the newest row.
+  it('ends an edit with the dialog closed, a fresh copy of the newest row behind "+ New profile"', async () => {
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
+    type('Notes', 'Half-typed raise')
     const edit = screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
+    expect(edit.closest('[inert]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
     fireEvent.click(edit)
     await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
-    // The edit's own Escape-cancel, not the inset's Close: the caret goes back to the row.
+    // The edit's own Escape-cancel: the caret goes back to the row, and the dialog closes with the edit.
     fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
     expect(document.activeElement).toBe(edit)
-    expect(profileForm().hidden).toBe(false)
+    expect(profileDialog()).toBeNull()
+    await openNewProfile()
+    expect(subtitleOf(screen.getByRole('dialog', { name: 'New profile' }))).toBe('starts as a copy of the latest profile')
+    expect(field('Notes').value).toBe('')
+    expect(field('Annual salary').value).toBe('$188,930.00')
     expect(screen.getByRole('button', { name: 'Add profile' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
   })
 
-  // Focus never falls with the inset (spec §1.2): a save ends the edit and closes the form, and the
-  // caret is never on <body> — not before the reload lands, not after it.
-  it('never leaves the caret on <body> when an edit is saved: the form closes, the row’s Edit keeps it', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  // AmountInput's own Escape (a spreadsheet cell's): the first one undoes the cell's typing and is
+  // consumed, so it never reaches the dialog; one on an untouched cell belongs to the dialog.
+  it('lets a box’s own Escape undo its typing first; the next Escape cancels the edit', async () => {
+    renderPage('/paycheck?section=profiles')
+    const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    fireEvent.click(edit)
+    const salary = field('Annual salary')
+    salary.focus()
+    type('Annual salary', '190000')
+    fireEvent.keyDown(salary, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: 'Edit profile' })).toBeTruthy()
+    expect(salary.value).toBe('188930.00')
+    fireEvent.keyDown(salary, { key: 'Escape' })
+    expect(profileDialog()).toBeNull()
+    expect(document.activeElement).toBe(edit)
+  })
+
+  // Focus never falls with the dialog (spec §1.2, §10.1): a save ends the edit and closes the dialog,
+  // and the caret is never on <body> — not before the reload lands, not after it.
+  it('never leaves the caret on <body> when an edit is saved: the dialog closes, the row’s Edit keeps it', async () => {
+    renderPage('/paycheck?section=profiles')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
     type('Notes', 'A note edited in place')
     const save = screen.getByRole('button', { name: 'Save profile' })
     save.focus()
     fireEvent.click(save)
-    await waitFor(() => expect(profileForm().hidden).toBe(true))
+    await waitFor(() => expect(profileDialog()).toBeNull())
+    expect(profileForm().hidden).toBe(true)
     expect(document.activeElement).not.toBe(document.body)
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })),
@@ -1568,62 +1755,209 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     expect(profileForm().hidden).toBe(true)
   })
 
+  // Review decision I6 / D16: a save hands the caret on from the box that holds it. The save blurs that
+  // box itself, at once, whatever takes the caret next, so an AmountInput commits its typed text on blur
+  // into the form it was typed in, before the reseed.
+  it('blurs the box holding the caret as an add saves, so the next form is the clean reseed (D16)', async () => {
+    renderPage('/paycheck?section=profiles')
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    type('Effective date', '2026-07-01')
+    const salary = field('Annual salary')
+    salary.focus()
+    type('Annual salary', '$190,000')
+    const takenBy: (EventTarget | null)[] = []
+    salary.addEventListener('blur', (event) => takenBy.push((event as FocusEvent).relatedTarget))
+    // Enter's implicit submit: the caret is still in the box when the save answers.
+    fireEvent.submit(profileForm())
+    await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(createProfile).mock.calls[0][0].annual_salary).toBe('190000')
+    await waitFor(() => expect(profileDialog()).toBeNull())
+    // Blurred by the save itself — no element took the caret from it — and once. This is the check that
+    // pins the save's own blur (blurActiveInside): without it the add's focus on the date would still take
+    // the caret from the box before the reseed, and every other check here passes either way.
+    expect(takenBy).toEqual([null])
+    // The typed text went into the old form, not the reseed: the next form is a clean copy of the
+    // newest row (and the add could close: a stale box would have read dirty, and its status never saved).
+    expect(newProfileSlot().textContent).toBe('+ New profile')
+    await openNewProfile()
+    expect(field('Annual salary').value).toBe('$188,930.00')
+  })
+
+  // The outcome D16 is for, on an edit. Under the dialog the row's focusRow blurs the box as well, so it is
+  // the add test's `takenBy` check above that pins the save's own blur.
+  it('commits a box’s typed text into the edit it belongs to, never into the form that follows (D16)', async () => {
+    renderPage('/paycheck?section=profiles')
+    const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    fireEvent.click(edit)
+    const salary = field('Annual salary')
+    salary.focus()
+    type('Annual salary', '$190,000')
+    fireEvent.submit(profileForm())
+    await waitFor(() => expect(vi.mocked(updateProfile)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(updateProfile).mock.calls[0][1].annual_salary).toBe('190000')
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(profileDialog()).toBeNull()
+    expect(newProfileSlot().textContent).toBe('+ New profile')
+    await openNewProfile()
+    expect(field('Annual salary').value).toBe('$188,930.00')
+  })
+
   it('hands the caret to the slot on Cancel when the row being edited has left the list', async () => {
-    // The reload after deleting the 2025 row answers without the 2026 row too (gone elsewhere), so
-    // Cancel's own fallback is the form's Add profile — which the closing inset hides. The slot takes
-    // the caret instead (useFormInset), never <body>.
+    // Batch 2 deleted a row while the edit was open; under the dialog the rows are out of reach, so the
+    // edited row leaves through the one reload that still runs there: the Undo of an earlier delete,
+    // pressed in its toast (toasts stand over the dialog). That reload answers without the 2026 row
+    // (gone elsewhere), so Cancel's own fallback is the form's submit — parked as the dialog closes.
+    // The dialog hands the caret to the slot instead, never <body>.
     const other = { ...profile2025, id: 9, effective_date: '2024-01-01', notes: null }
-    vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([other])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
+    vi.mocked(fetchProfiles)
+      .mockResolvedValueOnce(PROFILES) // the mount
+      .mockResolvedValueOnce([profile2026]) // the delete's reload
+      .mockResolvedValueOnce([other]) // the Undo's reload
+    renderPage('/paycheck?section=profiles', { toasts: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
     await screen.findByText('Deleted the profile effective Jan 1, 2025')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
+    expect(screen.getByRole('dialog', { name: 'Edit profile' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await screen.findByText('Restored the profile effective Jan 1, 2025')
     expect(screen.queryByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })).toBeNull()
-    const cancel = screen.getByRole('button', { name: 'Cancel the profile edit' })
-    // Cancel is quiet while the delete is in flight (BusyButton swallows the click).
-    await waitFor(() => expect(cancel.getAttribute('aria-disabled')).toBeNull())
-    fireEvent.click(cancel)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the profile edit' }))
+    expect(profileDialog()).toBeNull()
     expect(profileForm().hidden).toBe(true)
     expect(document.activeElement).toBe(newProfileSlot())
   })
 
-  it('shows the form as an empty history’s empty state, with no slot and no Close, and keeps it open after the first add', async () => {
+  // Spec D10: a person with no profile no longer gets the form opened by itself.
+  it('leaves the form closed for a person with no profile, the slot under the empty history; the first add lands', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce([]).mockResolvedValueOnce([profile2026])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
-    await screen.findByLabelText('Effective date')
-    expect(profileForm().hidden).toBe(false)
-    expect(screen.queryByRole('button', { name: /^\+ New profile/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Close the new profile form' })).toBeNull()
+    renderPage('/paycheck?section=profiles')
+    const slot = await screen.findByRole('button', { name: '+ New profile' })
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(document.querySelector('.paycheck-scroll table')).toBeNull()
+    expectInDocumentOrder(screen.getByText(/One row per comp change, newest first\./), slot)
+    fireEvent.click(slot)
+    const dialog = screen.getByRole('dialog', { name: 'New profile' })
+    // Nothing to copy from, so no source is named; with no history to go back to, Close is still offered.
+    expect(subtitleOf(dialog)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
     type('Effective date', '2026-01-01')
     type('Annual salary', '150000')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
-    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
-    // The first row ends the empty state but not the form under the caret: it stays open, and
-    // now offers Close.
-    expect(profileForm().hidden).toBe(false)
-    expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+    // The first row ends the empty state: the add closes the dialog and lands on the new row.
+    const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
+    expect(profileDialog()).toBeNull()
   })
 
-  it('mounts open on an Apply from Try changes, the date focused and Close offered', async () => {
+  // Spec D24: the Summary's "Add a profile" is an explicit request to add one, so D10's "nothing opens
+  // by itself" is not about it. It ends as it did inline — the form in front of the reader — the way an
+  // Apply does: the Profiles tab, the New profile dialog open over it, with the plain new-profile form.
+  it('opens "New profile" over Profiles from the Summary’s "Add a profile", the caret in its first box (D24)', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue([])
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
+    renderPage('/paycheck')
+    const add = await screen.findByRole('button', { name: 'Add a profile' })
+    expect(add.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(profileDialog()).toBeNull()
+    const watch = watchProfilesTabAsTheDateFocuses()
+    let dialog: HTMLElement
+    try {
+      fireEvent.click(add)
+      dialog = await screen.findByRole('dialog', { name: 'New profile' })
+    } finally {
+      watch.restore()
+    }
+    expect(watch.showing).toEqual([true])
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    expect(screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-selected')).toBe('true')
+    expect(dialog.contains(profileForm())).toBe(true)
+    expect(profileForm().hidden).toBe(false)
+    // The plain new-profile form: nothing to copy and nothing applied, so no source is named.
+    expect(subtitleOf(dialog)).toBeNull()
+    expect(field('Annual salary').value).toBe('')
+    expect(field('Pay periods per year').value).toBe('24')
+    // The caret where "+ New profile" puts it: the date, the form's first box.
+    expect(profileForm().querySelector('input, select, textarea')).toBe(field('Effective date'))
+    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
+    // The Summary's button is off screen behind the dialog now: Escape (as Close and × do) hands the
+    // caret to the slot under the empty history, D10's landing.
+    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+  })
+
+  it('opens it over a Profiles tab visited before, the tab showing as the date takes the caret (D24)', async () => {
+    // A look at the empty Profiles tab first, so its panel is mounted, hidden, when the Summary's button
+    // asks for the dialog. The request joins the tab switch's transition, as an Apply's seed does: set
+    // at once, the remount opened the dialog over the Summary a beat before the tab behind it switched.
+    vi.mocked(fetchProfiles).mockResolvedValue([])
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
+    renderPage('/paycheck')
+    await screen.findByRole('button', { name: 'Add a profile' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+    await screen.findByRole('button', { name: '+ New profile' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    const add = await screen.findByRole('button', { name: 'Add a profile' })
+    const watch = watchProfilesTabAsTheDateFocuses()
+    try {
+      fireEvent.click(add)
+      await screen.findByRole('dialog', { name: 'New profile' })
+    } finally {
+      watch.restore()
+    }
+    expect(watch.showing).toEqual([true])
+    expect(document.activeElement).toBe(field('Effective date'))
+  })
+
+  it('keeps "Choose a profile" a plain tab switch, with no dialog behind it (D24)', async () => {
+    // The other 404: the pinned row has gone, rows remain, and the answer is the table.
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('paycheck profile not found', 404))
+    renderPage('/paycheck')
+    const choose = await screen.findByRole('button', { name: 'Choose a profile' })
+    expect(choose.hasAttribute('aria-haspopup')).toBe(false)
+    fireEvent.click(choose)
+    expect(screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-selected')).toBe('true')
+    await act(async () => {})
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })).toBeTruthy()
+  })
+
+  it('opens the dialog on an Apply from Try changes, over the Profiles tab, the date focused and Close offered', async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
     await screen.findByText('Payroll savings')
-    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-    await screen.findAllByLabelText('Traditional 401(k) %')
+    const apply = screen.getByRole('button', { name: /^Save as profile effective / })
+    expect(apply.getAttribute('aria-haspopup')).toBe('dialog')
+    fireEvent.click(apply)
+    const dialog = await screen.findByRole('dialog', { name: 'New profile' })
+    expect(dialog.classList.contains('dialog-l')).toBe(true)
+    expect(subtitleOf(dialog)).toBe('starts from the changes you tried')
+    expect(screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-selected')).toBe('true')
     expect(profileForm().hidden).toBe(false)
-    expect(slotRow().hidden).toBe(true)
+    expect(slotRow().hidden).toBe(false)
     expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
     expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+    // Escape puts the applied draft away like any add's, the caret on the slot it is kept behind — the
+    // dialog the remount opened at once hands it back there too, never to <body>.
+    fireEvent.keyDown(document.getElementById('paycheck-effective-date')!, { key: 'Escape' })
+    expect(profileDialog()).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '+ New profile · draft kept' }))
   })
 
-  // Focus never falls to <body> (spec §1.2): a delete's last fallback is the form's submit, which a
-  // closed inset hides — so while the history still has rows, the slot takes the caret instead.
+  // Focus never falls to <body> (spec §1.2): a delete's last fallback is the form's submit, which the
+  // parked form hides — so the slot takes the caret instead.
   it('hands the caret to the slot when a delete’s fallback would land in the closed form', async () => {
     // A one-row history that reloads with a row added elsewhere: the delete has no neighbour to
     // hand the caret to, so its fallback is the form's submit — hidden here.
     vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([profile2025])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
     remove.focus()
     fireEvent.click(remove)
@@ -1636,7 +1970,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   // neighbour's Delete (useRecordFeedback.focusAfterDelete), though the form is closed.
   it('lands a delete on the neighbour row’s Delete with the form closed, not on the slot', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([profile2025])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
     expect(profileForm().hidden).toBe(true)
     remove.focus()
@@ -1646,24 +1980,26 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
   })
 
-  it('opens the form, the caret on Add profile, when the last row is deleted', async () => {
+  // Spec D10 again: the emptied history no longer opens the form. The delete's fallback, the parked
+  // form's submit, is handed to the slot under the emptied history.
+  it('leaves the form closed when the last row is deleted, the caret on the slot', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([])
-    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    renderPage('/paycheck?section=profiles', { toasts: true })
     const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
     expect(profileForm().hidden).toBe(true)
     remove.focus()
     fireEvent.click(remove)
     await screen.findByText('Deleted the profile effective Jan 1, 2026')
-    // The empty history is the form's empty state: shown before the caret moves, so it lands.
-    expect(profileForm().hidden).toBe(false)
-    expect(slotRow().hidden).toBe(true)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add profile' }))
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(slotRow().hidden).toBe(false)
+    expect(document.activeElement).toBe(newProfileSlot())
   })
 
-  // The inset's insides (spec §1.1, §1.3, §3.1): a title row, the fields in titled groups that
-  // follow their own order, the split, Notes, then the foot.
+  // The form's insides (2026-12-08 manage tabs redesign spec §1.1, §1.3, §3.1): the fields in titled
+  // groups that follow their own order, the split, Notes, then the foot.
   it('keeps every box in today’s DOM order', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     const order = [...profileForm().querySelectorAll('input, select')].map((box) => box.id || box.getAttribute('name'))
@@ -1677,17 +2013,21 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     ])
   })
 
-  it('draws a title row, five titled groups, the split, Notes and the foot, in that order', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+  it('draws five titled groups, the split, Notes and the foot, in that order, under the dialog’s title', async () => {
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     const form = profileForm()
-    for (const name of ['paycheck-form', 'form-inset', 'form-inset-raised']) {
+    for (const name of ['paycheck-form', 'form-inset']) {
       expect(form.classList.contains(name), name).toBe(true)
     }
-    const head = form.querySelector('.form-inset-head')!
-    expect(head.querySelector('h3.form-inset-title')?.textContent).toBe('New profile')
-    expect(head.querySelector('.form-inset-mode')?.textContent).toBe('starts as a copy of the latest profile')
+    // The raised inset frame is the dialog's to draw now (dialog.css neutralises the inset's frame).
+    expect(form.classList.contains('form-inset-raised')).toBe(false)
+    // The title row is the dialog's header: what the form does, then the muted mode words.
+    const dialog = screen.getByRole('dialog', { name: 'New profile' })
+    expect(dialog.querySelector('.dialog-title')?.textContent).toBe('New profile')
+    expect(subtitleOf(dialog)).toBe('starts as a copy of the latest profile')
+    expect(form.querySelector('.form-inset-head')).toBeNull()
     const legends = [...form.querySelectorAll('fieldset.form-group > legend.form-group-title')].map((legend) => legend.textContent)
     expect(legends).toEqual(['Pay', 'Contributions', 'Withholding & benefits', 'Employer 401(k) match', 'Employer HSA contribution'])
     const groupOf = (label: string) => field(label).closest('fieldset.form-group')?.querySelector('legend')?.textContent
@@ -1714,7 +2054,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     for (const name of ['paycheck-form-actions', 'form-inset-foot']) {
       expect(foot.classList.contains(name), name).toBe(true)
     }
-    expectInDocumentOrder(head, screen.getByText('Employer HSA contribution'), details, notes, foot)
+    expectInDocumentOrder(form.querySelector('legend')!, screen.getByText('Employer HSA contribution'), details, notes, foot)
     expect(foot.contains(screen.getByRole('button', { name: 'Add profile' }))).toBe(true)
     expect(foot.contains(screen.getByRole('button', { name: 'Close the new profile form' }))).toBe(true)
     // The card's rules line: the two sentences it already had.
@@ -1725,7 +2065,7 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('lines up the foot: the submit, then Cancel or Close, then the status words', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
     type('Notes', 'A note not saved yet')
@@ -1736,6 +2076,8 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
       screen.getByText('Unsaved changes'),
     )
     expect(foot.contains(screen.getByText('Unsaved changes'))).toBe(true)
+    // The rows sit behind the dialog: put the draft away, then edit.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
     type('Notes', 'An edited note')
     expectInDocumentOrder(
@@ -1746,13 +2088,30 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 
   it('titles an Edit with the row it changes', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
-    // Shown, not merely mounted: a hidden form's title row reads the very same words.
     expect(profileForm().hidden).toBe(false)
-    const head = profileForm().querySelector('.form-inset-head')!
-    expect(head.querySelector('.form-inset-title')?.textContent).toBe('Edit profile')
-    expect(head.querySelector('.form-inset-mode')?.textContent).toBe('effective Jan 1, 2025')
+    const dialog = screen.getByRole('dialog', { name: 'Edit profile' })
+    expect(dialog.querySelector('.dialog-title')?.textContent).toBe('Edit profile')
+    expect(subtitleOf(dialog)).toBe('effective Jan 1, 2025')
+  })
+
+  // Keyed on the row being edited (PaycheckPage.tsx: `key={editingId ?? 'new'}`): a row that stores a
+  // split opens the disclosure, and a new profile copied from a row without one starts it shut again.
+  it('opens the withholding split for an edited row that stores one, and shuts it for the next new profile', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValue([
+      profile2026,
+      { ...profile2025, fed_withholding_pct: '0.200000000', state_withholding_pct: '0.050000000' },
+    ])
+    renderPage('/paycheck?section=profiles')
+    const details = () => screen.getByText('Withholding split (optional)').closest('details') as HTMLDetailsElement
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
+    expect(details().open).toBe(true)
+    expect(field('Federal withholding %').value).toBe('20%')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the profile edit' }))
+    await openNewProfile()
+    expect(details().open).toBe(false)
+    expect(field('Federal withholding %').value).toBe('')
   })
 
   it('says an Apply’s form starts from the changes tried, until a save refills it from a row', async () => {
@@ -1760,14 +2119,14 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
     await screen.findByText('Payroll savings')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-    await screen.findAllByLabelText('Traditional 401(k) %')
-    const mode = () => profileForm().querySelector('.form-inset-mode')?.textContent
-    expect(mode()).toBe('starts from the changes you tried')
+    expect(subtitleOf(await screen.findByRole('dialog', { name: 'New profile' }))).toBe('starts from the changes you tried')
     type('Effective date', '2026-07-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
-    // The save's reseed refills the form from the newest row: a copy again, and the words say so.
-    await waitFor(() => expect(mode()).toBe('starts as a copy of the latest profile'))
+    await waitFor(() => expect(profileDialog()).toBeNull())
+    // The save's reseed refilled the form from the newest row: a copy again, and the words say so.
+    await openNewProfile()
+    expect(subtitleOf(screen.getByRole('dialog', { name: 'New profile' }))).toBe('starts as a copy of the latest profile')
   })
 
   it('says a copy again once an Edit begun after an Apply ends', async () => {
@@ -1775,29 +2134,28 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
     await screen.findByText('Payroll savings')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-    await screen.findAllByLabelText('Traditional 401(k) %')
-    const mode = () => profileForm().querySelector('.form-inset-mode')?.textContent
-    expect(profileForm().hidden).toBe(false)
-    expect(mode()).toBe('starts from the changes you tried')
+    expect(subtitleOf(await screen.findByRole('dialog', { name: 'New profile' }))).toBe('starts from the changes you tried')
+    // The rows sit behind the dialog: the applied draft is put away (kept) before an Edit.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
     // An Edit refills the form from its row: the changes tried are no longer in it.
     fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
-    expect(mode()).toBe('effective Jan 1, 2025')
-    // Cancel reseeds a copy of the newest row. The Apply opened the form, so it stays open in add
-    // mode, as it does when an Edit began from an open add form.
+    expect(subtitleOf(screen.getByRole('dialog', { name: 'Edit profile' }))).toBe('effective Jan 1, 2025')
+    // Cancel reseeds a copy of the newest row, and the edit's end closes the dialog.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the profile edit' }))
-    expect(profileForm().hidden).toBe(false)
-    expect(mode()).toBe('starts as a copy of the latest profile')
+    expect(profileDialog()).toBeNull()
+    await openNewProfile()
+    expect(subtitleOf(screen.getByRole('dialog', { name: 'New profile' }))).toBe('starts as a copy of the latest profile')
   })
 
   it('names no source for a new profile when there is none to copy', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue([])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
-    await screen.findByLabelText('Effective date')
-    // Shown, not merely mounted: the label query above finds a hidden form's boxes too.
-    expect(profileForm().hidden).toBe(false)
-    expect(profileForm().querySelector('.form-inset-title')?.textContent).toBe('New profile')
-    expect(profileForm().querySelector('.form-inset-mode')).toBeNull()
+    renderPage('/paycheck?section=profiles')
+    await screen.findByRole('button', { name: '+ New profile' })
+    await openNewProfile()
+    const dialog = screen.getByRole('dialog', { name: 'New profile' })
+    expect(dialog.querySelector('.dialog-title')?.textContent).toBe('New profile')
+    expect(dialog.querySelector('.dialog-subtitle')).toBeNull()
   })
 })
 
@@ -1817,117 +2175,82 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
     await screen.findByText('Payroll savings')
   }
 
-  // jsdom lays nothing out, so the page's scroll is modelled: the date box sits 1400px down the page,
-  // under a stuck row 110px tall (PageFrame's scope part: the tabs and the scope row); a
-  // scrollIntoView centres the date, a scrollTo goes where it is told. Every call is logged in
-  // `scrolls`; `y` is the page's depth. All of it is put back when the test ends.
-  const DATE_TOP = 1400
-  function modelScroll() {
-    const page = { y: 0, scrolls: [] as string[] }
-    const depth = vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => page.y)
-    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((...args: unknown[]) => {
-      const { top = 0 } = args[0] as ScrollToOptions
-      page.scrolls.push(`scrollTo ${top}`)
-      page.y = top
-    })
-    const measure = Element.prototype.getBoundingClientRect
-    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.id === 'paycheck-effective-date') return new DOMRect(0, DATE_TOP - page.y, 240, 32)
-      return this.matches(framePartSelector('scope')) ? new DOMRect(0, 0, 1000, 110) : measure.call(this)
-    })
-    const intoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      writable: true,
-      value(this: Element, options?: ScrollIntoViewOptions) {
-        page.scrolls.push(`scrollIntoView #${this.id} ${options?.block}`)
-        if (this.id === 'paycheck-effective-date') page.y = DATE_TOP + 16 - window.innerHeight / 2
-      },
-    })
-    onTestFinished(() => {
-      depth.mockRestore()
-      scrollTo.mockRestore()
-      box.mockRestore()
-      if (intoView) Object.defineProperty(Element.prototype, 'scrollIntoView', intoView)
-      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
-    })
-    return page
-  }
-
-  it('brings the date back into view after the tab’s scroll restore, the caret already in it', async () => {
-    const page = modelScroll()
+  it('opens the dialog over a Profiles tab visited before, the tab showing as the date takes the caret', async () => {
+    // The Apply's seed joins the tab switch's transition, so the keyed remount — and the dialog it
+    // opens — commits with the Profiles tab showing: set at once, it opened over Try changes, and its
+    // Close would hand the caret back to a slot in a hidden tab.
     await backFromProfiles()
-    page.scrolls.length = 0
-    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-    for (let i = 0; i < 3; i += 1) await frame()
-    const date = document.getElementById('paycheck-effective-date')!
-    // The remount centred the date, then the restore took the page back to the top, where the tab
-    // was left, and the date with it. The last word is the date's, centred again; the caret,
-    // placed by the remount, never left it.
-    const restore = page.scrolls.lastIndexOf('scrollTo 0')
-    expect(restore).toBeGreaterThan(-1)
-    expect(page.scrolls.slice(restore + 1).at(-1)).toBe('scrollIntoView #paycheck-effective-date center')
-    expect(document.activeElement).toBe(date)
-
-    // Spent once it has run: the reader goes back to the top and away, and on the way back nothing
-    // brings the date up, though it sits below the fold and showing, as it did after the restore.
-    page.scrolls.length = 0
-    page.y = 0
-    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
-    await frame()
-    fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
-    for (let i = 0; i < 3; i += 1) await frame()
-    expect(page.scrolls).not.toContain('scrollIntoView #paycheck-effective-date center')
-    expect(date.closest('[hidden]')).toBeNull()
-    expect(date.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight)
-  })
-
-  it('brings the date out from under the stuck row when Profiles was left scrolled into the open form', async () => {
-    // The loop a reader runs: Apply, read the form, back to Try changes to tweak, Apply again. The
-    // remount lays the form out as before, so the restore puts the date back where it was left: 50px
-    // down the view, inside it but under the 110px row, covered.
-    const page = modelScroll()
-    await backFromProfiles()
-    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-    for (let i = 0; i < 3; i += 1) await frame()
-    page.y = DATE_TOP - 50
-    fireEvent.click(screen.getByRole('tab', { name: 'Try changes' }))
-    await frame()
-    page.scrolls.length = 0
-    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-    for (let i = 0; i < 3; i += 1) await frame()
-    const restore = page.scrolls.lastIndexOf(`scrollTo ${DATE_TOP - 50}`)
-    expect(restore).toBeGreaterThan(-1)
-    expect(page.scrolls.slice(restore + 1).at(-1)).toBe('scrollIntoView #paycheck-effective-date center')
-    expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
-  })
-
-  it('lands the caret on the date in a Profiles tab visited before, the tab showing as it lands', async () => {
-    // jsdom focuses inside a [hidden] ancestor, where a browser does not and the caret is lost, so
-    // the check is where the date sat at the moment it was focused. The Apply's seed joins the tab
-    // switch's transition: set at once, it remounted the panel while the tab was still hidden.
-    await backFromProfiles()
-    const realFocus = HTMLElement.prototype.focus
-    const hiddenWhenFocused: boolean[] = []
-    const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
-      if (this.id === 'paycheck-effective-date') hiddenWhenFocused.push(this.closest('[hidden]') !== null)
-      realFocus.call(this, options)
-    })
+    const watch = watchProfilesTabAsTheDateFocuses()
     try {
       fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
-      await screen.findAllByLabelText('Traditional 401(k) %')
-      expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
-      expect(hiddenWhenFocused).toEqual([false])
+      await screen.findByRole('dialog', { name: 'New profile' })
     } finally {
-      focus.mockRestore()
+      watch.restore()
     }
+    expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
+    expect(watch.showing).toEqual([true])
+  })
+
+  // The batch-2 choreography (re-centring the date a frame after the tab's scroll restore) is gone with
+  // the inset: the date is in the dialog, whose opening focus is the whole landing, and a scrollIntoView
+  // would only scroll the page behind the scrim.
+  it('scrolls nothing on an Apply: the dialog’s opening focus is the whole landing', async () => {
+    const scrollIntoView = stubScrollIntoView()
+    await backFromProfiles()
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    await screen.findByRole('dialog', { name: 'New profile' })
+    for (let i = 0; i < 3; i += 1) await frame()
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
+  })
+})
+
+// Page-scoped CSS does not reach a dialog: it is portaled to <body>, out of .paycheck-page, the card and
+// the tab panel (2026-12-09 dialog surfaces spec §10.3). The form's rules are anchored on its own classes
+// (paycheckCss.test.ts); here every selector of PaycheckPage.css meets the open form itself. Inline is
+// <Dialog keepMounted> outside a provider, which draws the form in place, in the card — where the inset was.
+describe('PaycheckPage.css reaches the profile form in the dialog as it did inline (spec §10.3)', () => {
+  const css = readFileSync(path.resolve(__dirname, 'PaycheckPage.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  // Every selector as written; a pseudo-element or a pointer/focus state is matched on its element.
+  const SELECTORS = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)]
+    .flatMap(([, list]) => list.split(','))
+    .map((selector) => selector.trim().replace(/\s+/g, ' '))
+  const matchable = (selector: string) => selector.replace(/::[\w-]+/g, '').replace(/:(hover|focus-visible|focus-within|focus|active)\b/g, '')
+  /** For the open form and each element in it, in document order, the PaycheckPage.css selectors it matches. */
+  const matchesOf = (form: HTMLFormElement) =>
+    [form, ...form.querySelectorAll('*')].map((element) => SELECTORS.filter((selector) => element.matches(matchable(selector))))
+
+  it('styles every element of the open form with the same PaycheckPage.css rules in the dialog as inline', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    fireEvent.click(newProfileSlot())
+    expect(profileForm().hidden).toBe(false)
+    expect(profileForm().closest('.paycheck-page .card')).not.toBeNull()
+    const inline = matchesOf(profileForm())
+    cleanup()
+
+    renderPage('/paycheck?section=profiles')
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    expect(profileForm().closest('.paycheck-page')).toBeNull()
+    const inDialog = matchesOf(profileForm())
+    expect(inDialog).toEqual(inline)
+    // Not an empty agreement: each of the form's own rules lands on it...
+    const landed = new Set(inDialog.flat())
+    const own = SELECTORS.filter((selector) => selector.startsWith('.paycheck-form'))
+    expect(own.length).toBeGreaterThan(0)
+    for (const selector of own) expect(landed.has(selector), selector).toBe(true)
+    // ...and no page-scoped rule touches it, here or inline: they style what stays on the page.
+    expect([...landed].filter((selector) => selector.startsWith('.paycheck-page'))).toEqual([])
+    // The card's rules line is the card's, on the page under the dialog.
+    expect(screen.getByText(/One row per comp change, newest first\./).closest('.paycheck-page .card')).not.toBeNull()
   })
 })
 
 describe('PaycheckPage — loading', () => {
   it('offers a retry when the profiles load fails, with no stale cue behind it', async () => {
     vi.mocked(fetchProfiles).mockRejectedValueOnce(new ApiError('profiles unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
 
     expect(await screen.findByText("Couldn't load the profiles — the server had a problem (HTTP 503)")).toBeTruthy()
     // One banner for the page needs no disambiguating label (motion spec §9).
@@ -1940,11 +2263,13 @@ describe('PaycheckPage — loading', () => {
     vi.mocked(fetchProfiles)
       .mockResolvedValueOnce(PROFILES)
       .mockRejectedValueOnce(new ApiError('profiles unavailable', 503))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await openNewProfile()
 
     type('Notes', 'half-typed profile')
+    // The rows sit behind the open dialog: put the draft away (kept), then delete.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }),
     )
@@ -1956,23 +2281,26 @@ describe('PaycheckPage — loading', () => {
       ),
     ).toBeTruthy()
     expect(screen.getByText('$188,930.00')).toBeTruthy()
+    // The draft rode out the failed reload in the parked form, and the slot still says so.
     expect(field('Notes').value).toBe('half-typed profile')
+    expect(newProfileSlot().textContent).toBe('+ New profile · draft kept')
   })
 
-  it('keeps a row chosen DURING a save when the save lands', async () => {
-    const save = deferred<PaycheckProfileOut>()
-    vi.mocked(createProfile).mockReturnValueOnce(save.promise)
+  it('keeps a row chosen DURING a write when the write lands', async () => {
+    // Review M1. A profile's own save now runs under its dialog, the rows inert behind it, so no row
+    // can be pressed while a save is in flight (2026-12-09 dialog surfaces); a delete runs on the open
+    // page, and its refetch takes the same path (onProfilesChanged's reselectWith).
+    const write = deferred<{ batchId: string | null }>()
+    vi.mocked(deleteProfile).mockReturnValueOnce(write.promise)
     vi.mocked(fetchBreakdown)
       .mockResolvedValueOnce(breakdownOf(profile2026)) // the mount
-      .mockResolvedValueOnce(breakdown2025) // the row pressed mid-save
+      .mockResolvedValueOnce(breakdown2025) // the row pressed mid-delete
       .mockResolvedValueOnce(breakdown2025) // the write's own refetch
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
-    await openNewProfile()
 
-    type('Effective date', '2026-07-01')
-    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
-    await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2026' }))
+    await waitFor(() => expect(vi.mocked(deleteProfile)).toHaveBeenCalledTimes(1))
 
     // The user does not wait for the write: this row is pressed while it is still in flight.
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -1980,7 +2308,7 @@ describe('PaycheckPage — loading', () => {
     expect(vi.mocked(fetchBreakdown).mock.calls[1][0]).toBe(2)
 
     await act(async () => {
-      save.resolve(profile2026)
+      write.resolve({ batchId: 'profile-batch' })
     })
 
     await waitFor(() => expect(vi.mocked(fetchBreakdown)).toHaveBeenCalledTimes(3))
@@ -1997,7 +2325,7 @@ describe('PaycheckPage — loading', () => {
       .mockResolvedValueOnce(breakdownOf(profile2026)) // the mount
       .mockReturnValueOnce(slow.promise) // the 2025 row
       .mockReturnValueOnce(fast.promise) // back to the current one
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
 
     fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
@@ -2021,7 +2349,7 @@ describe('PaycheckPage — loading', () => {
 
 describe('PaycheckPage — the flow card', () => {
   it('draws the flow beside the waterfall from the same payload, zero branches omitted', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     expect(screen.getByText('Where each check goes')).toBeTruthy()
@@ -2045,7 +2373,7 @@ describe('PaycheckPage — the flow card', () => {
     vi.mocked(fetchBreakdown).mockResolvedValue(
       breakdownOf(profile2026, { net_pay: '-120.00' }),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayShows('-$120.00')
 
     // The table (which handles negatives fine) stays; the sankey steps aside (spec §4).
@@ -2059,7 +2387,7 @@ describe('PaycheckPage — the flow card', () => {
   })
 
   it("names the sankey for assistive tech and offers the card's export row", async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Where each check goes')
     expect(screen.getByLabelText('Sankey flow of one paycheck from gross to net')).toBeTruthy()
     // Mounted through ChartCard: PNG/Copy/CSV/Table (F12).
@@ -2084,7 +2412,7 @@ describe('PaycheckPage — the flow card', () => {
         ],
       }),
     )
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
 
     // 2026-09-13 polish spec §12 (audit W1: the waterfall used 41% of a full-width card).
@@ -2116,7 +2444,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
     // Never-resolving fetch: whatever is on screen came from the seed alone.
     vi.mocked(fetchBreakdown).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     expect(line('Gross')).toBe('$7,872.08')
     expect(screen.queryByText('Loading the breakdown…')).toBeNull()
     // The flow card rides the same payload and renders still on a cached paint.
@@ -2128,7 +2456,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
     setSnapshot('paycheck:profiles', PROFILES)
     vi.mocked(fetchProfiles).mockReturnValue(new Promise(() => {}))
     vi.mocked(fetchBreakdown).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     // Both effective dates are on screen before either request answers.
     expect(screen.getByText('Jan 1, 2026')).toBeTruthy()
     expect(screen.getByText('Jan 1, 2025')).toBeTruthy()
@@ -2137,7 +2465,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
   it('a changed revalidation payload updates the waterfall and re-arms the flow', async () => {
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
     vi.mocked(fetchBreakdown).mockResolvedValue(breakdown2025)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     expect(line('Gross')).toBe('$7,872.08')
     await waitFor(() => expect(line('Gross')).toBe('$6,750.00'))
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('true')
@@ -2145,7 +2473,7 @@ describe('PaycheckPage — snapshot cache (2026-08-27 spec §1)', () => {
 
   it('leaves the flow still when the revalidation payload is identical', async () => {
     setSnapshot('paycheck:breakdown:current', breakdownOf(profile2026))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await waitFor(() => expect(fetchBreakdown).toHaveBeenCalledTimes(1))
     await act(async () => {})
     expect(screen.getByTestId('echart').getAttribute('data-animate')).toBe('false')
@@ -2203,29 +2531,27 @@ describe('PaycheckPage — shell scope', () => {
   })
 
   it('never hands one person’s applied scenario to another person’s form', async () => {
-    // jsdom implements no scrollIntoView (PortfolioPage.test.tsx carries the same note); the
-    // seeded mount calls it, so the stub is how "and it did not scroll again" is sayable.
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: scrollIntoView,
-      configurable: true,
-      writable: true,
-    })
+    const scrollIntoView = stubScrollIntoView()
     twoEarners()
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
     await screen.findByText('Payroll savings')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     expect(((await screen.findAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement).value).toBe('20%')
-    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
+    // The dialog's opening focus lands the caret; nothing scrolls the page under the scrim.
+    expect(scrollIntoView).not.toHaveBeenCalled()
 
+    // The chips sit behind the dialog: put the applied draft away first, then switch person.
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
     await waitFor(() => expect(((screen.getAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement).value).toBe('6%'))
     // Sam's own latest row seeds Sam's carry-forward form — 6%, never the 20% modelled for
-    // the primary — and the seeded-mount scroll/focus does not run again.
+    // the primary — and no dialog opens by itself for a form nobody just asked for.
     const trad = (await screen.findAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement
     expect(trad.value).toBe('6%')
-    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(profileDialog()).toBeNull()
+    expect(scrollIntoView).not.toHaveBeenCalled()
     expect(document.activeElement).not.toBe(document.getElementById('paycheck-effective-date'))
   })
 
@@ -2235,12 +2561,7 @@ describe('PaycheckPage — shell scope', () => {
     // belongs to the UNSCOPED panel. When `switchable` flips, the panel remounts and
     // re-seeds from the primary's own latest row — the seed does not follow it across, and
     // nothing scrolls or steals focus a second time for a form nobody just asked for.
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: scrollIntoView,
-      configurable: true,
-      writable: true,
-    })
+    const scrollIntoView = stubScrollIntoView()
     const gate = deferred<HouseholdOut>()
     vi.mocked(fetchHousehold).mockReturnValue(gate.promise)
     vi.mocked(fetchProfiles).mockResolvedValue(TWO_PERSON_PROFILES)
@@ -2252,16 +2573,19 @@ describe('PaycheckPage — shell scope', () => {
     expect(screen.queryByRole('button', { name: 'Sam' })).toBeNull() // household still in flight
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     expect(((await screen.findAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement).value).toBe('20%')
-    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
+    expect(scrollIntoView).not.toHaveBeenCalled()
 
     gate.resolve(household({ people: [ME, SAM] }))
     await screen.findByRole('button', { name: 'Sam' })
 
-    // The carry-forward seed is back: my own latest row, not the 20% modelled a moment ago.
+    // The carry-forward seed is back: my own latest row, not the 20% modelled a moment ago — and the
+    // remounted panel opens no dialog of its own (the applied one went with the panel it belonged to).
     await waitFor(() =>
       expect(((screen.getAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement).value).toBe('13%'),
     )
-    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(profileDialog()).toBeNull()
+    expect(scrollIntoView).not.toHaveBeenCalled()
     expect(document.activeElement).not.toBe(document.getElementById('paycheck-effective-date'))
   })
 })
@@ -2275,7 +2599,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     vi.mocked(fetchHousehold).mockReturnValue(gate.promise)
     vi.mocked(fetchProfiles).mockResolvedValue(TWO_PERSON_PROFILES)
     routeBreakdowns()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     // The profiles are on screen and the household is still in flight.
     expect(screen.queryByRole('button', { name: 'Sam' })).toBeNull()
@@ -2291,7 +2615,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
   })
 
   it('shows no switcher at all for a one-person household', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
     // Nothing to switch between: a one-option control is not an affordance, it is noise.
@@ -2300,7 +2624,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('renders one chip per person, primary first, with the primary lit', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const chips = await screen.findByRole('group', { name: 'Whose' })
     // Primary first, then everyone else by id — the same order NetWorthPage's owner chips
     // use, so a person sits in the same place on both pages.
@@ -2314,7 +2638,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('switches the waterfall to the chip’s person and drops the pinned row', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByRole('group', { name: 'Whose' })
 
     // Pin a row of MY history first: the switch has to abandon it, or the next request
@@ -2337,7 +2661,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('filters the history to the chip’s person and reseeds the form from THEIR latest row', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('group', { name: 'Whose' })
 
     // My two rows, and no sign of Sam's — one list on the wire, grouped here.
@@ -2358,7 +2682,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('carries the picked person on a create, and nothing at all on the primary’s', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByRole('group', { name: 'Whose' })
     await openNewProfile()
 
@@ -2369,6 +2693,8 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     // server-side, which is what keeps the single-earner request byte-identical (§4.1).
     expect(Object.keys(vi.mocked(createProfile).mock.calls[0][0])).not.toContain('person_id')
 
+    // The chips sit behind the dialog until the add's save closes it (spec D15).
+    await waitFor(() => expect(profileDialog()).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
     await waitFor(() => expect(field('Annual salary').value).toBe('$120,000.00'))
     await openNewProfile()
@@ -2381,7 +2707,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
   it('keeps the whole page when the household endpoint fails', async () => {
     vi.mocked(fetchHousehold).mockRejectedValue(new ApiError('household down', 503))
     vi.mocked(fetchProfiles).mockResolvedValue(TWO_PERSON_PROFILES)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
 
@@ -2398,7 +2724,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('adds the two in-force nets into a household take-home tile', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
 
     expect(await screen.findByText('Household take-home')).toBeTruthy()
     // 6768.33 + 5231.34. Each leg is the AUTHORITATIVE monthly figure of one person's
@@ -2418,7 +2744,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('leaves the tile out when the partner has no profile in force', async () => {
     twoEarners(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByRole('group', { name: 'Whose' })
     await waitFor(() =>
       expect(vi.mocked(fetchBreakdown).mock.calls).toContainEqual([undefined, SAM.id]),
@@ -2433,7 +2759,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
   })
 
   it('leaves the tile out for a one-person household', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
     expect(screen.queryByText('Household take-home')).toBeNull()
@@ -2444,7 +2770,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('refreshes the household tile after a profile write', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=profiles')
     await screen.findByLabelText('Effective date')
     await waitFor(() => expect(fetchBreakdown).toHaveBeenCalledTimes(3))
     vi.mocked(fetchBreakdown).mockClear()
@@ -2463,7 +2789,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     // The default arrangement IS the one-person one, which is the point of this file: every
     // test above is the pre-batch page, unedited. This one states the invariant outright so
     // a future change to the chips cannot leak into the single-earner page unnoticed.
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalled())
 
@@ -2489,7 +2815,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
   it('prints each person’s take-home in the household tile’s delta, with no orphan caption', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     // The legs are the profiles in force: mine at $6,768.33 a month, Sam's at $5,231.34.
     const tile = (await screen.findByText('Household take-home')).closest('.stat-tile') as HTMLElement
     expect(tile.textContent).toContain('$11,999.67')
@@ -2517,7 +2843,7 @@ it('renders the pace strip under the waterfall', async () => {
       ],
     }),
   )
-  render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+  renderPage('/paycheck?section=summary')
 
   expect(await screen.findByRole('region', { name: 'Contribution pace' })).toBeTruthy()
   expect(screen.getByRole('meter')).toBeTruthy()
@@ -2554,7 +2880,7 @@ describe('person switching keeps the rendered check truthful', () => {
 
   it('recovers the waterfall after visiting a person with no profile', async () => {
     twoEarners(new ApiError('no paycheck profiles', 404))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Per-check breakdown — effective Jan 1, 2026')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
@@ -2576,7 +2902,7 @@ describe('person switching keeps the rendered check truthful', () => {
     // Sam has been seen before, and the revalidation answers with exactly what the cache
     // holds — the peeked paint IS the live payload.
     setSnapshot('paycheck:breakdown:current:person:2', samBreakdown)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Per-check breakdown — effective Jan 1, 2026')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
@@ -2593,7 +2919,7 @@ describe('person switching keeps the rendered check truthful', () => {
     // Sam’s key is already warm (an earlier visit), and the revalidation will answer with
     // a payload identical to it.
     setSnapshot('paycheck:breakdown:current:person:2', samBreakdown)
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Per-check breakdown — effective Jan 1, 2026')
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
@@ -2606,7 +2932,7 @@ describe('person switching keeps the rendered check truthful', () => {
 describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)', () => {
   it('lays one row: household take-home, monthly net, net pay and match per check — no tile in the card', async () => {
     twoEarners()
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await screen.findByText('Household take-home')
     const row = document.querySelector('.kpi-row.paycheck-tiles') as HTMLElement
     await waitFor(() =>
@@ -2624,7 +2950,7 @@ describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)',
   })
 
   it('makes the monthly net the hero for one person, and names nobody', async () => {
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     await netPayLanded()
     const row = document.querySelector('.kpi-row.paycheck-tiles') as HTMLElement
     expect(row.querySelectorAll('.stat-tile')).toHaveLength(3)
@@ -2634,7 +2960,7 @@ describe('PaycheckPage — the Summary tile row (2026-09-25 polish spec §4.5)',
 
   it('stands the row as ghosts while the check loads, so nothing below moves when it lands (TPC-04)', () => {
     vi.mocked(fetchBreakdown).mockReturnValue(new Promise(() => {}))
-    render(<MemoryRouter initialEntries={['/paycheck?section=summary']}><PaycheckPage /></MemoryRouter>)
+    renderPage('/paycheck?section=summary')
     const row = document.querySelector('.kpi-row.paycheck-tiles') as HTMLElement
     const ghosts = row.querySelectorAll('.stat-tile.skeleton-tile')
     expect(ghosts).toHaveLength(3)

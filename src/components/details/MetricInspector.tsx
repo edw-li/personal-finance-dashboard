@@ -8,9 +8,10 @@ import { formatCompleteness, formatComponentLabel, formatEvidenceValue, formatMe
 import { useDetailPanel } from './DetailPanelProvider'
 import { explainSelection } from './explainSelection'
 import './details.css'
+import './explain.css'
 
 // Moved to utils/metricReceipt.ts (the explain prompt formats the same figure); re-exported so
-// SelectionDetail, AssistantEvidence and the tests keep their import path.
+// AssistantEvidence and MetricInspector.test.tsx keep their import path.
 export { formatEvidenceValue }
 
 export function ApplicationSourceLink({ href, children, onClick }: { href: string; children: ReactNode; onClick?: () => void }) {
@@ -21,15 +22,20 @@ export function ApplicationSourceLink({ href, children, onClick }: { href: strin
     : <a className="metric-source-link" href={href} onClick={onClick}>{children}</a>
 }
 
+// The receipt in the explain layout (2026-12-09 dialog surfaces spec §5.3): the figure block first, then
+// the definition as About, then the rows — every part it showed before, nothing added. The dialog's
+// title names the metric, so the figure carries no label of its own.
 export default function MetricInspector({ evidence }: { evidence: MetricEvidence }) {
   const panel = useDetailPanel()
   const period = evidence.window
   return (
-    <article className="metric-inspector" aria-label={`${evidence.label} calculation`}>
-      <div className="metric-inspector-value">{formatEvidenceValue(evidence.value, evidence.unit, evidence.display_precision)}</div>
+    <article className="metric-inspector explain" aria-label={`${evidence.label} calculation`}>
+      <div className="explain-figure">
+        <div className="metric-inspector-value explain-figure-value">{formatEvidenceValue(evidence.value, evidence.unit, evidence.display_precision)}</div>
+      </div>
       {/* The definition/version identifier stays in the evidence record (design §3.4) and on hover
           for support; it is no longer printed as a footer (2026-09-13 spec §5). */}
-      <p className="metric-inspector-definition" title={`Metric ${evidence.id}, definition ${evidence.definition_version}`}>{evidence.definition || evidence.description}</p>
+      <p className="metric-inspector-definition explain-about" title={`Metric ${evidence.id}, definition ${evidence.definition_version}`}>{evidence.definition || evidence.description}</p>
       <dl className="metric-receipt-list">
         <div><dt>Scope</dt><dd>{formatMetricScope(evidence.scope)}</dd></div>
         <div><dt>Data status</dt><dd>{formatCompleteness(evidence.completeness)}</dd></div>
@@ -88,7 +94,7 @@ export function MetricInfoButton({ evidence }: { evidence: MetricEvidence }) {
   useEffect(() => () => close?.(id), [id, close])
   return <>
     <button type="button" className="metric-info-button" aria-label={`About this number: ${evidence.label}`} aria-expanded={panel ? panel.activeId === id : inline} onClick={() => {
-      if (panel) panel.open({ id, title: evidence.label, content: <MetricInspector evidence={evidence} /> })
+      if (panel) panel.open({ id, title: evidence.label, content: <MetricInspector evidence={evidence} />, size: 'm' })
       else setInline((value) => !value)
     }}><Info size={15} aria-hidden="true" /></button>
     {!panel && inline && <div className="metric-inline-inspector"><MetricInspector evidence={evidence} /></div>}

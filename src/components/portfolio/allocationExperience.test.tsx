@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactElement } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { allocationLabel, displayLabel, saveAllocationTargets } from '../../api/allocation'
 import type { AllocationData } from '../../api/allocation'
 import AllocationTargetEditor from './AllocationTargetEditor'
+import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
 import ToastProvider from '../ToastProvider'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 import { undoBatch } from '../../api/lifecycle'
 import { exposureCsv, exposureOption } from './allocationChartOptions'
 
@@ -26,30 +30,49 @@ const data: AllocationData = {
   }, target_set: null, draft_target_set: null, drift: [],
 }
 
-beforeEach(() => vi.clearAllMocks())
-afterEach(cleanup)
+// Browser focus rules (dialog surfaces spec §10.1, I7): the page under a dialog is inert and refuses the
+// caret, so every focus assertion below is one a browser would make too.
+let restoreFocus: () => void = () => {}
+beforeEach(() => {
+  vi.clearAllMocks()
+  restoreFocus = installRealisticFocus()
+})
+afterEach(() => {
+  cleanup()
+  restoreFocus()
+})
+
+/** The editor as the app renders it: under the toast and detail panel providers, whose dialog layer holds
+ *  the targets form (2026-12-09 dialog surfaces spec #14). */
+const inTheApp = (ui: ReactElement) => <ToastProvider><DetailPanelProvider>{ui}</DetailPanelProvider></ToastProvider>
+const targetsDialog = () => screen.getByRole('dialog', { name: 'Allocation targets — Asset class' })
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+const box = (label: string) => within(targetsDialog()).getByLabelText(label) as HTMLInputElement
 
 describe('allocation targets', () => {
   it('focuses the first editable target and returns Escape to the trigger', async () => {
-    render(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />)
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
     const trigger = screen.getByRole('button', { name: 'Set targets' })
     fireEvent.click(trigger)
-    const target = screen.getByLabelText('Equity target percent')
+    const target = box('Equity target percent')
     await waitFor(() => expect(document.activeElement).toBe(target))
     fireEvent.keyDown(target, { key: 'Escape' })
-    expect(screen.queryByLabelText('Equity target percent')).toBeNull()
+    // Closed, the editor waits in the dialog layer's hidden holder (keepMounted) rather than unmounting.
+    noDialog()
+    expect(target.closest('.dialog-holder')).not.toBeNull()
     expect(document.activeElement).toBe(trigger)
   })
 
   it('focuses the targets trigger when logged Undo fails after the editor closes', async () => {
     vi.mocked(saveAllocationTargets).mockResolvedValue({ data: {} as never, headers: new Headers({ 'X-Change-Batch': 'target-batch' }) })
     vi.mocked(undoBatch).mockRejectedValueOnce(new Error('A later change prevents this Undo'))
-    render(<ToastProvider><AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} /></ToastProvider>)
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
     const trigger = screen.getByRole('button', { name: 'Set targets' })
     fireEvent.click(trigger)
-    fireEvent.change(screen.getByLabelText('Equity target percent'), { target: { value: '100' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Save draft' }))
     const undo = await screen.findByRole('button', { name: 'Undo' })
+    noDialog()
     undo.focus()
     fireEvent.click(undo)
     await screen.findByText('A later change prevents this Undo')
@@ -59,12 +82,12 @@ describe('allocation targets', () => {
 
   it('shows progress only on the allocation action that was pressed', () => {
     vi.mocked(saveAllocationTargets).mockReturnValueOnce(new Promise(() => {}))
-    render(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />)
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
     fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
-    fireEvent.change(screen.getByLabelText('Equity target percent'), { target: { value: '100' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
-    expect(screen.getByRole('button', { name: 'Save draft' }).getAttribute('aria-busy')).toBe('true')
-    const activate = screen.getByRole('button', { name: 'Activate targets' })
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Save draft' }))
+    expect(within(targetsDialog()).getByRole('button', { name: 'Save draft' }).getAttribute('aria-busy')).toBe('true')
+    const activate = within(targetsDialog()).getByRole('button', { name: 'Activate targets' })
     expect(activate.getAttribute('aria-busy')).toBeNull()
     expect(activate.getAttribute('aria-disabled')).toBe('true')
   })
@@ -72,23 +95,24 @@ describe('allocation targets', () => {
     vi.mocked(saveAllocationTargets).mockResolvedValue({ data: {} as never, headers: new Headers() })
     const onChanged = vi.fn()
     const onClassify = vi.fn()
-    render(<AllocationTargetEditor data={data} owner={7} onChanged={onChanged} onClassify={onClassify} unclassifiedCount={1} />)
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={onChanged} onClassify={onClassify} unclassifiedCount={1} />))
     fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    const dialog = targetsDialog()
     // No __unknown__ row (spec §13): a gap to close, not a category to hold a weight.
-    expect(screen.queryByLabelText('Unknown target percent')).toBeNull()
-    expect(screen.queryByLabelText('Unclassified target percent')).toBeNull()
-    const add = screen.getByRole('combobox') as HTMLSelectElement
+    expect(within(dialog).queryByLabelText('Unknown target percent')).toBeNull()
+    expect(within(dialog).queryByLabelText('Unclassified target percent')).toBeNull()
+    const add = within(dialog).getByRole('combobox') as HTMLSelectElement
     expect([...add.options].map((option) => option.textContent)).toEqual([
       'Choose a category', 'Bonds', 'Cash / cash equivalents', 'Real assets', 'Mixed', 'Other',
     ])
     // 300 of the 500 priced book has no classification — the form says so and hands over the verb.
-    expect(screen.getByText(/Unclassified holdings are 60\.0% of the priced book — classify them first\./)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Classify these 1 holding' }))
+    expect(within(dialog).getByText(/Unclassified holdings are 60\.0% of the priced book — classify them first\./)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Classify these 1 holding' }))
     expect(onClassify).toHaveBeenCalledOnce()
     // Activation still needs exactly 100% — and stays available, drift stays honest.
-    fireEvent.change(screen.getByLabelText('Equity target percent'), { target: { value: '60' } })
-    expect(screen.getByRole('button', { name: 'Activate targets' }).getAttribute('aria-disabled')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '60' } })
+    expect(within(dialog).getByRole('button', { name: 'Activate targets' }).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
     expect(saveAllocationTargets).toHaveBeenCalledWith('asset_class', 7, 'draft', [
       { key: 'equity', target_pct: '60', tolerance_pp: '0' },
@@ -97,13 +121,15 @@ describe('allocation targets', () => {
 
   it('keeps input after a failed activation and sends percentage-point tolerance explicitly', async () => {
     vi.mocked(saveAllocationTargets).mockRejectedValue(new Error('Connection interrupted'))
-    render(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />)
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
     fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
-    fireEvent.change(screen.getByLabelText('Equity target percent'), { target: { value: '100' } })
-    fireEvent.change(screen.getByLabelText('Equity tolerance percentage points'), { target: { value: '5' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Activate targets' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.change(box('Equity tolerance percentage points'), { target: { value: '5' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Activate targets' }))
     await screen.findByText('Connection interrupted')
-    expect((screen.getByLabelText('Equity target percent') as HTMLInputElement).value).toBe('100')
+    // The refusal is said inside the still-open dialog, the typing kept.
+    expect(within(targetsDialog()).getByText('Connection interrupted')).toBeTruthy()
+    expect(box('Equity target percent').value).toBe('100')
     expect(saveAllocationTargets).toHaveBeenCalledWith('asset_class', 7, 'active', [
       { key: 'equity', target_pct: '100', tolerance_pp: '5' },
     ])
@@ -122,6 +148,147 @@ describe('allocation targets', () => {
     render(<AllocationTargetEditor data={drifted} owner={7} onChanged={vi.fn()} />)
     expect(screen.getByRole('rowheader', { name: 'Unclassified' })).toBeTruthy()
     expect(screen.queryByRole('rowheader', { name: 'Unknown' })).toBeNull()
+  })
+})
+
+// --- The targets editor in its dialog (2026-12-09 dialog surfaces spec #14) --------------------------------
+
+/** What AllocationPanel's classify does (AllocationPanel:82-89): close the dialog layer first, then send the
+ *  caret to the Security classifications card in the effect of the commit that renders its list. */
+function ClassifyLikeThePanel() {
+  const panel = useDetailPanel()
+  const [tick, setTick] = useState(0)
+  const select = useRef<HTMLSelectElement>(null)
+  useEffect(() => {
+    if (tick > 0) select.current?.focus()
+  }, [tick])
+  return <>
+    <AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} unclassifiedCount={1}
+      onClassify={() => { panel?.close(); setTick((value) => value + 1) }} />
+    <select ref={select} aria-label="GAP asset class"><option>Unclassified</option></select>
+  </>
+}
+
+const withDraft = (updatedAt: string, targetPct: string): AllocationData => ({
+  ...data,
+  draft_target_set: { id: 2, scope_key: 'person:7', dimension: 'asset_class', state: 'draft', updated_at: updatedAt,
+    targets: [{ key: 'equity', target_pct: targetPct, tolerance_pp: '5' }] },
+})
+
+describe('the targets editor in its dialog (dialog surfaces spec #14)', () => {
+  it('opens as a dialog named for its dimension; the trigger keeps its label (D18)', () => {
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
+    const trigger = screen.getByRole('button', { name: 'Set targets' })
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
+    noDialog()
+    fireEvent.click(trigger)
+    const dialog = targetsDialog()
+    expect(dialog.classList.contains('dialog-m')).toBe(true)
+    // The trigger never turns into "Close editor": that name is the dialog's foot button now.
+    expect(trigger.textContent).toBe('Set targets')
+    const close = within(dialog).getByRole('button', { name: 'Close editor' })
+    const foot = close.parentElement as HTMLElement
+    expect(foot.className).toBe('form-actions dialog-foot')
+    expect([...foot.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Save draft', 'Activate targets', 'Close editor'])
+    // On open the first target cell takes the caret (AllocationTargetEditor:65-68 on main).
+    expect(document.activeElement).toBe(box('Equity target percent'))
+  })
+
+  it('closes from Close editor, × and Escape, back on the trigger, the typing gone as main’s unmount took it', () => {
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
+    const trigger = screen.getByRole('button', { name: 'Set targets' })
+    const ways: Array<[string, () => void]> = [
+      ['Close editor', () => fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Close editor' }))],
+      ['×', () => fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Close' }))],
+      ['Escape', () => fireEvent.keyDown(box('Equity target percent'), { key: 'Escape' })],
+    ]
+    for (const [way, close] of ways) {
+      fireEvent.click(trigger)
+      expect(box('Equity target percent').value, way).toBe('0')
+      fireEvent.change(box('Equity target percent'), { target: { value: '55' } })
+      close()
+      noDialog()
+      expect(document.activeElement, way).toBe(trigger)
+    }
+    fireEvent.click(trigger)
+    expect(box('Equity target percent').value).toBe('0')
+  })
+
+  it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
+    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+    expect(targetsDialog()).toBeTruthy()
+  })
+
+  it('keeps the typed targets when Classify puts the dialog away, the caret where Classify sends it (I10)', () => {
+    render(inTheApp(<ClassifyLikeThePanel />))
+    const trigger = screen.getByRole('button', { name: 'Set targets' })
+    fireEvent.click(trigger)
+    fireEvent.change(box('Equity target percent'), { target: { value: '55' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Classify these 1 holding' }))
+    noDialog()
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'GAP asset class' }))
+    fireEvent.click(trigger)
+    expect(box('Equity target percent').value).toBe('55')
+    expect(document.activeElement).toBe(box('Equity target percent'))
+  })
+
+  it('closes after a save, the caret on the trigger, the Undo offered, the next press a fresh form', async () => {
+    vi.mocked(saveAllocationTargets).mockResolvedValue({ data: {} as never, headers: new Headers({ 'X-Change-Batch': 'target-batch' }) })
+    const onChanged = vi.fn()
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={onChanged} />))
+    const trigger = screen.getByRole('button', { name: 'Set targets' })
+    fireEvent.click(trigger)
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    noDialog()
+    expect(document.activeElement).toBe(trigger)
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeTruthy()
+    fireEvent.click(trigger)
+    expect(box('Equity target percent').value).toBe('0')
+  })
+
+  it('starts the form over when the saved set changes under it (keyed by dimension, scope and updated_at)', () => {
+    const editor = (draft: AllocationData) => inTheApp(<AllocationTargetEditor data={draft} owner={7} onChanged={vi.fn()} />)
+    const { rerender } = render(editor(withDraft('2026-09-01T00:00:00Z', '40')))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit targets' }))
+    expect(box('Equity target percent').value).toBe('40')
+    fireEvent.change(box('Equity target percent'), { target: { value: '55' } })
+    // A reload that changed nothing keeps the typing…
+    rerender(editor(withDraft('2026-09-01T00:00:00Z', '40')))
+    expect(box('Equity target percent').value).toBe('55')
+    // …a set saved since starts the form over from it, its first cell revealed as every mount did inline.
+    rerender(editor(withDraft('2026-09-02T00:00:00Z', '45')))
+    expect(box('Equity target percent').value).toBe('45')
+    expect(document.activeElement).toBe(box('Equity target percent'))
+  })
+
+  it('holds ×, Escape and Close editor while a save is on the wire', async () => {
+    let finish!: () => void
+    vi.mocked(saveAllocationTargets).mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ data: {} as never, headers: new Headers() })
+    }))
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
+    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    const dialog = targetsDialog()
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save draft' }))
+    const x = within(dialog).getByRole('button', { name: 'Close' })
+    const close = within(dialog).getByRole('button', { name: 'Close editor' })
+    await waitFor(() => expect(x.getAttribute('aria-disabled')).toBe('true'))
+    expect(close.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(x)
+    fireEvent.click(close)
+    fireEvent.keyDown(box('Equity target percent'), { key: 'Escape' })
+    expect(targetsDialog()).toBe(dialog)
+    await act(async () => {
+      finish()
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })
 

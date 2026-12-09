@@ -1,6 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import InfoHint, { hintLabel } from './InfoHint'
+import Dialog from './dialog/Dialog'
+import DetailPanelProvider from './details/DetailPanelProvider'
+import { installRealisticFocus } from '../testing/realisticFocus'
 
 afterEach(() => {
   cleanup()
@@ -229,5 +233,98 @@ describe('InfoHint', () => {
     render(<InfoHint text={long} />)
     fireEvent.click(longButton())
     expect(screen.getByRole('tooltip').className).not.toContain('is-below')
+  })
+})
+
+describe('InfoHint inside a dialog (review decisions I11, M4)', () => {
+  /** The dialog body clips the bubble (overflow: auto), and the page's stuck scope row lies under the
+   *  scrim: the row here sits low enough (bottom 400) that measuring it would send every hint below. */
+  function layDialog(hint: { left: number; top: number }, body: { left: number; right: number; top: number; bottom: number }) {
+    document.body.innerHTML = '<div class="page-frame-scope is-stuck"></div>'
+    const box = (left: number, right: number, top: number, bottom: number) => ({
+      left, right, top, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}),
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('dialog-body')) return box(body.left, body.right, body.top, body.bottom)
+      if (this.classList.contains('page-frame-scope')) return box(0, 1024, 0, 400)
+      return box(hint.left, hint.left + 16, hint.top, hint.top + 16)
+    })
+  }
+  const bubbleClass = () => screen.getByRole('tooltip').className
+
+  it("flips against the dialog body's right edge, not the window's", () => {
+    layDialog({ left: 380, top: 300 }, { left: 300, right: 900, top: 100, bottom: 600 })
+    const first = render(<div className="dialog-body"><InfoHint text={TEXT} /></div>)
+    fireEvent.click(hintButton())
+    expect(bubbleClass()).not.toContain('is-flipped')
+    first.unmount()
+    // 500 + 280 = 780 runs past the body's 700, though well inside jsdom's 1024px window.
+    layDialog({ left: 500, top: 300 }, { left: 300, right: 700, top: 100, bottom: 600 })
+    render(<div className="dialog-body"><InfoHint text={TEXT} /></div>)
+    fireEvent.click(hintButton())
+    expect(bubbleClass()).toContain('is-flipped')
+  })
+
+  it("opens below against the body's top edge, never the scope row under the scrim", () => {
+    // 300 clears 96 (bubble) + 100 (body top) + 8 (air): upward, though the row's 400 would say below.
+    layDialog({ left: 320, top: 300 }, { left: 300, right: 900, top: 100, bottom: 600 })
+    const first = render(<div className="dialog-body"><InfoHint text={TEXT} /></div>)
+    fireEvent.click(hintButton())
+    expect(bubbleClass()).not.toContain('is-below')
+    first.unmount()
+    layDialog({ left: 320, top: 150 }, { left: 300, right: 900, top: 100, bottom: 600 })
+    render(<div className="dialog-body"><InfoHint text={TEXT} /></div>)
+    fireEvent.click(hintButton())
+    expect(bubbleClass()).toContain('is-below')
+  })
+
+  it('Escape closes the bubble and claims the key: the dialog stays for the next Escape', () => {
+    function Figure() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Dialog id="figure" open={open} title="Your figure" onClose={() => setOpen(false)}>
+          <InfoHint text={TEXT} />
+        </Dialog>
+      )
+    }
+    render(<DetailPanelProvider><Figure /></DetailPanelProvider>)
+    fireEvent.click(hintButton())
+    // dispatchEvent answers false once a listener called preventDefault.
+    expect(fireEvent.keyDown(hintButton(), { key: 'Escape' })).toBe(false)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Your figure' })).toBeTruthy()
+    fireEvent.keyDown(hintButton(), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('lets Escape through when a dialog opened over its pinned bubble: the bubble goes quietly, the dialog closes (M-1)', () => {
+    const restoreFocus = installRealisticFocus()
+    try {
+      function Page() {
+        const [open, setOpen] = useState(false)
+        return <>
+          <InfoHint text={TEXT} />
+          <button type="button" onClick={() => setOpen(true)}>Open figure</button>
+          <Dialog id="figure" open={open} title="Your figure" onClose={() => setOpen(false)}><p>Figure</p></Dialog>
+        </>
+      }
+      render(<DetailPanelProvider><Page /></DetailPanelProvider>)
+      // Pinned from the keyboard: focus opens it, Enter (a click) pins it, and no mousedown ever comes.
+      hintButton().focus()
+      fireEvent.click(hintButton())
+      // Tab on to the next control (the pinned bubble stays) and Enter it.
+      const opener = screen.getByRole('button', { name: 'Open figure' })
+      opener.focus()
+      fireEvent.click(opener)
+      expect(screen.getByRole('dialog', { name: 'Your figure' })).toBeTruthy()
+      // Still open, under the scrim: the page it sits in is inert now.
+      expect(screen.getByRole('tooltip').closest('[inert]')).not.toBeNull()
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      restoreFocus()
+    }
   })
 })

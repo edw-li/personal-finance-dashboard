@@ -18,6 +18,7 @@ import type {
   TransactionOut,
 } from '../types/api'
 import PortfolioPage from './PortfolioPage'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { expectInDocumentOrder } from '../testing/domOrder'
 
 // importOriginal spread: the panels below import mutation helpers from the same module,
@@ -315,6 +316,42 @@ it('opens the holding named by ?ticker= straight into its detail', async () => {
   // Uppercased on the way in: tickers are stored that way, and a deep link typed by hand
   // must not miss on case alone.
   expect(await screen.findByRole('heading', { name: /Holdings — VOO/ })).toBeTruthy()
+})
+
+// A holding's details are the one provider-owned surface on this page: a large dialog (2026-12-09 dialog
+// surfaces spec, holding details at `l`), with the provider's own × and a backdrop that puts it away.
+function renderWithDialogs(entry: string) {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <DetailPanelProvider>
+        <PortfolioPage />
+      </DetailPanelProvider>
+    </MemoryRouter>,
+  )
+}
+
+it('opens a holding’s details as a large dialog; Escape puts it away and the heading reads Holdings again', async () => {
+  renderWithDialogs('/portfolio?ticker=voo')
+  const dialog = await screen.findByRole('dialog', { name: 'VOO' })
+  expect(dialog.classList.contains('dialog-l')).toBe(true)
+  expect(within(dialog).getByText('Holding details')).toBeTruthy()
+  expect(within(dialog).getByRole('button', { name: 'Close details' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: /Holdings — VOO/ })).toBeTruthy()
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  // The dialog's onClose clears the picked holding, so the drill's heading lets go of it too.
+  expect(screen.getByRole('heading', { name: 'Holdings' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: /Holdings — VOO/ })).toBeNull()
+})
+
+it('puts a holding’s details away on a click on the backdrop', async () => {
+  renderWithDialogs('/portfolio?ticker=voo')
+  await screen.findByRole('dialog', { name: 'VOO' })
+  const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByRole('heading', { name: 'Holdings' })).toBeTruthy()
 })
 
 it('leaves the table up for a ?ticker= nobody holds', async () => {

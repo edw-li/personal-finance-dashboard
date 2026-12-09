@@ -2,7 +2,7 @@
    Motion lives in the no-preference block at the foot of this file. */
 .detail-layout-content { min-width: 0; }
 .detail-panel-layer { position: fixed; inset: 0; z-index: 16; pointer-events: none; }
-/* --scrim is F2's light-theme token (spec §6); the fallback is today's dark value. */
+/* The one modal scrim: --scrim is defined in both themes (index.css), so the fallback is only a guard. */
 .detail-panel-backdrop { position: absolute; inset: 0; background: var(--scrim, #0007); pointer-events: auto; }
 
 /* ONE box model for all three modes (spec §2.2): inset / width / right / border-radius are the same

@@ -14,6 +14,7 @@ import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { categoryFold } from '../charts/entities'
 import { partialFootnote, partlyEnteredMonths } from '../charts/partlyEntered'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import { chipAmount, eventKey } from '../components/calendar/calendarView'
 import { attentionItems, reviewAttentionItems } from '../components/overview/attention'
@@ -34,11 +35,13 @@ import {
 import { windowWords, ytdStats } from '../components/overview/ytd'
 import {
   netWorthTrendCsv,
+  netWorthTrendNotes,
   netWorthTrendOption,
   notEnteredMonths,
   pickTaxSummary,
   RECENT_SPEND_MONTHS,
   recentSpendCsv,
+  recentSpendNotes,
   recentSpendOption,
   spendStats,
 } from '../components/overview/overviewChartOptions'
@@ -712,6 +715,7 @@ export default function OverviewPage() {
                 option={perf}
                 empty="No performance history yet."
                 exportName="portfolio-performance"
+                selectionUnit={SELECTION_UNITS.portfolioHistory}
                 onWidth={onPerfWidth}
                 csv={data.history ? () => portfolioHistoryCsv(data.history!, { startingBalance: 'omit' }) : undefined}
                 height={280}
@@ -746,6 +750,7 @@ export default function OverviewPage() {
                 option={bars}
                 empty="No spending months yet."
                 exportName="recent-spending"
+                selectionUnit={SELECTION_UNITS.overviewRecentSpend}
                 csv={data.matrix ? () => recentSpendCsv(data.matrix!, RECENT_SPEND_MONTHS, { todayIso: spendToday, flowsDue: data.coverage?.time?.flows_due }) : undefined}
                 height={240}
                 busy={spending.busy} error={spending.error}
@@ -753,7 +758,8 @@ export default function OverviewPage() {
                   if (!data.matrix || typeof params.dataIndex !== 'number') return null
                   const index = Math.max(0, data.matrix.months.length - RECENT_SPEND_MONTHS) + params.dataIndex
                   const month = data.matrix.months[index]
-                  return month ? { kind: 'period', id: `living:${month}`, period: month, label: formatMonth(month), scope: 'Household', values: [{ label: 'Living spending', value: data.matrix.living_total?.[index] ?? null, unit: 'USD' }], source: { href: `/spending?month=${month}`, label: 'Open spending' } } : null
+                  return month ? { kind: 'period', id: `living:${month}`, period: month, label: formatMonth(month), scope: 'Household', values: [{ label: 'Living spending', value: data.matrix.living_total?.[index] ?? null, unit: 'USD' }], source: { href: `/spending?month=${month}`, label: 'Open spending' },
+                    ...recentSpendNotes(month, notEntered, { todayIso: spendToday, flowsDue: data.coverage?.time?.flows_due }) } : null
                 }}
                 footer={
                   spendFootnote !== null ? (
@@ -829,6 +835,7 @@ export default function OverviewPage() {
                 option={emptyScopeNote !== null ? null : nwTrend}
                 empty={emptyScopeNote ?? 'No snapshots yet.'}
                 exportName="net-worth-trend"
+                selectionUnit={SELECTION_UNITS.overviewNetWorthTrend}
                 csv={data.ts ? () => netWorthTrendCsv(data.ts!) : undefined}
                 height={220}
                 // The wealth column's elastic card (2026-09-25 polish spec §3.2): the plot grows with
@@ -838,7 +845,8 @@ export default function OverviewPage() {
                   const index = params.dataIndex
                   if (!data.ts || typeof index !== 'number' || !data.ts.months[index]) return null
                   const month = data.ts.months[index]
-                  return { kind: 'period', id: `net-worth:${owner}:${month}`, period: month, label: formatMonth(month), scope: owner ?? 'Household', values: [{ label: 'Net worth', value: data.ts.net_worth[index], unit: 'USD' }], source: { href: `/net-worth?month=${month}${owner === null ? '' : `&owner=${owner}`}`, label: 'Open net worth records' } }
+                  return { kind: 'period', id: `net-worth:${owner}:${month}`, period: month, label: formatMonth(month), scope: owner ?? 'Household', values: [{ label: 'Net worth', value: data.ts.net_worth[index], unit: 'USD' }], source: { href: `/net-worth?month=${month}${owner === null ? '' : `&owner=${owner}`}`, label: 'Open net worth records' },
+                    ...netWorthTrendNotes(data.ts, index) }
                 }}
                 busy={wealth.busy} error={wealth.error} selectionScopeKey={String(owner)}
                 footer={

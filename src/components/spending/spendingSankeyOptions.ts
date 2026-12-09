@@ -10,9 +10,26 @@ import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY, foldColor } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL, fanCents } from '../../charts/grammar'
-import { SANKEY_MARKS, claimNodeName, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
-import type { SankeyLink, SankeyNode } from '../../charts/sankey'
-import { monthWords, spendingLeftOut, takeHomeLeftOut } from '../../charts/windowWords'
+import {
+  SANKEY_MARKS,
+  claimNodeName,
+  describeLinks,
+  makeSankeyTooltipFormatter,
+  sankeyCsv,
+  shareOf,
+  wholeName,
+} from '../../charts/sankey'
+import type { DescribedSankeyNode, SankeyLink, SankeyNode } from '../../charts/sankey'
+import {
+  MATCHED_DRAWDOWN_DESCRIPTION,
+  MATCHED_MONTHS,
+  REFUNDS_DESCRIPTION,
+  matchedCategoryDescription,
+  matchedOtherDescription,
+  monthWords,
+  spendingLeftOut,
+  takeHomeLeftOut,
+} from '../../charts/windowWords'
 import type { SpendingMatrix, SpendingYearly, YearRollup } from '../../types/api'
 import { toCents } from '../../utils/cents'
 import type { ExportTable } from '../../utils/download'
@@ -94,7 +111,7 @@ function yearWindowPeriod(matrix: SpendingMatrix, rollup: YearRollup, fold: Cate
       refunds -= total
     }
   }
-  if (other > 0) slices.push({ name: 'Other', value: other / 100, color: ENTITY.other })
+  if (other > 0) slices.push({ name: 'Other', value: other / 100, color: ENTITY.other, remainder: true })
 
   const netPay = sum(matched, matrix.net_pay)
   const ownSaved = netPay + refunds - positive
@@ -156,6 +173,51 @@ const SAVED = 'Saved'
 const DRAWDOWN = 'Drawdown'
 const REFUNDS = 'Refunds & credits'
 
+/** Each node's `kind`: the three sources, a category or the fold's remainder, and Saved. A closed
+ *  set, so a misspelt kind does not compile. */
+export type SpendingSankeyKind = 'net_pay' | 'refunds' | 'drawdown' | 'category' | 'other_spend' | 'saved'
+/** A slice as the fan draws it: its fold colour, and its kind and words. */
+type FanSlice = MonthSlice & { kind: 'category' | 'other_spend'; description: string }
+
+// What each node is, in plain words (2026-12-09 dialog surfaces spec §5.1): written once, here,
+// beside the code that computes the node, and read by the explain dialog. A MONTH is its own
+// column; a YEAR is its window's matched months (FlowWindow). No figure in a sentence — the
+// dialog prints the figures beside it. Plain text: a category's name goes in as the user typed
+// it, and whoever renders the sentence escapes it. A year's window is the Overview money flow's
+// too, so the words both charts say of it are written once, in charts/windowWords.
+interface PeriodWords {
+  netPay: string
+  drawdown: string
+  category: (name: string) => string
+  other: string
+  saved: string
+  savedNotes?: string[]
+}
+const MONTH_WORDS: PeriodWords = {
+  netPay: "The take-home entered for the month on Monthly update → Spending, fanned out across the month's categories.",
+  drawdown:
+    "Covers the overspend: what went to the month's categories beyond its net pay. Each category draws on it in proportion to its size.",
+  category: (name) => `What went to ${name} in the month, as entered on Monthly update → Spending.`,
+  // buildMonthSlices keeps positive cells only, so a net refund is not in the month's Other.
+  other:
+    'Every category the stacked chart folds into Other, added together for the month — except one whose refunds ' +
+    'outweighed its spending, which is left out.',
+  saved: "What is left of the month's net pay after every category drawn here.",
+  // The month's slices are buildMonthSlices': every kind, positive amounts only.
+  savedNotes: [
+    "Transfers count as spending here, and a category whose refunds outweighed its spending is left out, so this can differ from the month's cash saved.",
+  ],
+}
+const YEAR_WORDS: PeriodWords = {
+  netPay: `The take-home entered on Monthly update → Spending for ${MATCHED_MONTHS}, fanned out across their categories.`,
+  drawdown: MATCHED_DRAWDOWN_DESCRIPTION,
+  category: matchedCategoryDescription,
+  // yearWindowPeriod sends a net-negative total to Refunds & credits, not to Other.
+  other: matchedOtherDescription('Every living or tax category the stacked chart folds into Other'),
+  // The page hint's own words (SpendingPage), the glossary's cash saved between them.
+  saved: `Cash saved over ${MATCHED_MONTHS} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
+}
+
 // Cent arithmetic on display floats: Saved/Drawdown are DERIVED figures, and float dust
 // (6000 − 2580.0000000000005) must neither invent a node nor leak into a tooltip.
 const A_CENT = 0.005
@@ -185,9 +247,15 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
   // modes: the fold's own 'Other' entry claims through the same set in emission order, so a
   // real category named 'Other' keeps its name and the fold wears the suffix.
   const taken = new Set([NET_PAY, SAVED, DRAWDOWN, REFUNDS])
-  const slices = period.slices.map((slice) => ({
+  const words = period.window === undefined ? MONTH_WORDS : YEAR_WORDS
+  const slices = period.slices.map((slice): FanSlice => ({
     ...slice,
     name: claimNodeName(slice.name, taken),
+    // The fold's remainder says so (MonthSlice.remainder); every other slice is a category. Words
+    // name the category as the user did, not by its claimed node name.
+    ...(slice.remainder === true
+      ? { kind: 'other_spend', description: words.other }
+      : { kind: 'category', description: words.category(slice.name) }),
   }))
   const spent = cents(slices.reduce((acc, slice) => acc + slice.value, 0))
   const refunds = period.window?.refunds ?? 0
@@ -197,17 +265,37 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
 
   // Node order is render order (SANKEY_MARKS.layoutIterations 0): sources first, then
   // categories biggest-first (the slices' own order), Saved at the bottom.
-  const nodes: SankeyNode[] = []
+  const nodes: DescribedSankeyNode<SpendingSankeyKind>[] = []
   // MUTED-family neutral: the node restates income, it is not a destination (spec §3).
   if (netPay >= A_CENT) {
-    nodes.push({ name: NET_PAY, value: netPay, itemStyle: { color: ENTITY.structural } })
+    nodes.push({
+      name: NET_PAY,
+      value: netPay,
+      itemStyle: { color: ENTITY.structural },
+      kind: 'net_pay',
+      description: words.netPay,
+    })
   }
   // Money that came back (a year's net-refund category) is not income either: the same neutral.
-  if (drawsRefunds) nodes.push({ name: REFUNDS, value: refunds, itemStyle: { color: ENTITY.structural } })
+  if (drawsRefunds) {
+    nodes.push({
+      name: REFUNDS,
+      value: refunds,
+      itemStyle: { color: ENTITY.structural },
+      kind: 'refunds',
+      description: REFUNDS_DESCRIPTION,
+    })
+  }
   if (deficit) {
     // Hatched as well as red: the deficit red reads as the tax hue a category may wear
     // (grammar DEFICIT_DECAL, 2026-09-23 review).
-    nodes.push({ name: DRAWDOWN, value: cents(-saved), itemStyle: { color: ENTITY.deficit, decal: DEFICIT_DECAL } })
+    nodes.push({
+      name: DRAWDOWN,
+      value: cents(-saved),
+      itemStyle: { color: ENTITY.deficit, decal: DEFICIT_DECAL },
+      kind: 'drawdown',
+      description: words.drawdown,
+    })
   }
   for (const slice of slices) {
     nodes.push({
@@ -216,6 +304,8 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
       // The stacked chart's exact colour, carried on the slice (the fold's hue, or the
       // gray Other for the folded remainder).
       itemStyle: { color: slice.color },
+      kind: slice.kind,
+      description: slice.description,
     })
   }
 
@@ -240,14 +330,36 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
   // rule, one node per chart: "the kept money is green" is the cross-chart convention
   // (§3/§4). An exactly-zero Saved is OMITTED, not drawn at zero width.
   if (!deficit && saved >= A_CENT) {
-    nodes.push({ name: SAVED, value: saved, itemStyle: { color: ENTITY.saved } })
+    nodes.push({
+      name: SAVED,
+      value: saved,
+      itemStyle: { color: ENTITY.saved },
+      kind: 'saved',
+      description: words.saved,
+      ...(words.savedNotes === undefined ? {} : { notes: [...words.savedNotes] }),
+    })
     links.push({ source: NET_PAY, target: SAVED, value: saved })
   }
   if (links.length === 0) return null
 
+  // Each node's share of what funds the period (spec review C5): the sum of its sources as drawn —
+  // Net pay, and Refunds & credits and Drawdown when drawn — named by them. Every node equals the
+  // sum of its links, so the sources share all of it and so do the nodes they fund. A lone source
+  // is the whole itself and carries none.
+  const sources = nodes.filter((node) => node.kind === 'net_pay' || node.kind === 'refunds' || node.kind === 'drawdown')
+  const whole = sources.reduce((acc, node) => acc + node.value, 0)
+  const of = wholeName(sources.map((node) => node.name))
+  for (const node of nodes) {
+    if (sources.length === 1 && node === sources[0]) continue
+    const share = shareOf(node.value, whole, of)
+    if (share !== undefined) node.share = share
+  }
+
+  // Every link says whose money it is and where it goes: the lead, then its target's words.
+  const described = describeLinks(nodes, links)
   return {
-    tooltip: { trigger: 'item', formatter: makeSankeyTooltipFormatter(nodes, links) },
-    series: [{ ...SANKEY_MARKS, data: nodes, links }],
+    tooltip: { trigger: 'item', formatter: makeSankeyTooltipFormatter(nodes, described) },
+    series: [{ ...SANKEY_MARKS, data: nodes, links: described }],
   }
 }
 

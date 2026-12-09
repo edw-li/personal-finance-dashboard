@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
+import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { flashElement, revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { blurActiveInside, flashElement, revealEditor, useEscapeCancel } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialog } from './useAfterDialog'
 import { useRecordFeedback } from './useRecordFeedback'
 import { createSecurity, deleteSecurity, updateSecurity } from '../../api/portfolio'
 import { putManualPrice } from '../../api/prices'
@@ -50,6 +52,11 @@ export default function SecuritiesPanel({
   const [editingId, setEditingId] = useState<number | null>(null)
   // Which row's manual-price mini-form is open (only manual-priced rows offer one).
   const [pricingId, setPricingId] = useState<number | null>(null)
+  // The security the price dialog shows (2026-12-09 dialog surfaces spec #15): set as it opens and
+  // kept once it closes, so the closing dialog still shows its form rather than an empty body.
+  const [priceFor, setPriceFor] = useState<number | null>(null)
+  const priceForm = useRef<HTMLFormElement>(null)
+  const afterDialog = useAfterDialog()
   const [price, setPrice] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -67,7 +74,11 @@ export default function SecuritiesPanel({
     setError(null)
   }
   const closePrice = () => {
-    feedback.row(pricingId)?.querySelector<HTMLButtonElement>('[data-price]')?.focus()
+    // The dialog's onClose and its Cancel run while the page under it is inert (spec §10.1): the
+    // Price box's blur happens now, as the focus used to make it (D16), and the caret lands on the
+    // row's Set price once the dialog layer has closed.
+    blurActiveInside(priceForm)
+    afterDialog(() => feedback.row(pricingId)?.querySelector<HTMLButtonElement>('[data-price]')?.focus())
     setPricingId(null)
     setPriceError(null)
   }
@@ -172,7 +183,7 @@ export default function SecuritiesPanel({
     if (busy) return
     if (!price.trim()) {
       setPriceError('Price is required')
-      queueMicrotask(() => revealEditor(feedback.row(security.id)?.querySelector('form') ?? null))
+      queueMicrotask(() => revealEditor(priceForm.current))
       return
     }
     setBusy(true)
@@ -193,6 +204,10 @@ export default function SecuritiesPanel({
       })
       .finally(() => { setBusy(false); setPricing(false) })
   }
+
+  // The security the price dialog was opened for, kept once it closes: its ticker names the dialog, and its
+  // form fills it.
+  const priceSecurity = securities.find((s) => s.id === priceFor)
 
   return (
     <section className="card">
@@ -326,52 +341,66 @@ export default function SecuritiesPanel({
                 <td className="row-actions">
                   <BusyButton className="button" data-edit type="button" inert={busy} onClick={() => startEdit(s)}>Edit</BusyButton>
                   {s.is_manual_priced && (
-                    <BusyButton className="button" data-price type="button" inert={busy}
+                    <BusyButton className="button" data-price type="button" inert={busy} aria-haspopup="dialog"
                       onClick={() => {
                         setPricingId(s.id)
+                        setPriceFor(s.id)
                         setPrice('')
                         setPriceError(null)
-                        queueMicrotask(() => revealEditor(feedback.row(s.id)?.querySelector('form') ?? null))
+                        queueMicrotask(() => revealEditor(priceForm.current))
                       }}>
                       Set price
                     </BusyButton>
                   )}
                   <BusyButton className="button" data-delete type="button" inert={busy} onClick={() => remove(s)}>Delete</BusyButton>
-                  {pricingId === s.id && (
-                    <form
-                      onChangeCapture={() => setPriceError(null)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape' && !event.defaultPrevented && !busy) { event.preventDefault(); closePrice() }
-                      }}
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        savePrice(s)
-                      }}
-                    >
-                      <label>
-                        Price
-                        {/* kind="plain" for the 4dp reason above. price-mini bounds the
-                            width: this is the one AmountInput NOT inside a column-flex
-                            label, so .field-input's width:100% would stretch it across
-                            this nowrap actions cell and push the buttons past the panel. */}
-                        <AmountInput
-                          kind="plain"
-                          className="price-mini"
-                          value={price}
-                          onValueChange={setPrice}
-                        />
-                      </label>
-                      <BusyButton className="button" type="submit" busy={pricing} inert={busy && !pricing}>Save price</BusyButton>
-                      <BusyButton className="button" type="button" inert={busy} onClick={closePrice}>Cancel</BusyButton>
-                      <FeedBanner error={priceError} />
-                    </form>
-                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table></TableScroll>
       )}
+      {/* The manual-price form, in a small dialog (2026-12-09 dialog surfaces spec #15; it used to open in
+          the row's actions cell). The provider's Escape, the × and Cancel all close it through
+          closePrice; busy is the price's own save, so they hold while it is on the wire. */}
+      <Dialog
+        id="portfolio:set-price"
+        open={pricingId !== null}
+        title={`Set price — ${priceSecurity?.ticker ?? ''}`}
+        size="s"
+        closeOnBackdrop={false}
+        busy={pricing}
+        onClose={closePrice}
+      >
+        {priceSecurity !== undefined && (
+          <form
+            key={priceSecurity.id}
+            ref={priceForm}
+            className="price-form"
+            onChangeCapture={() => setPriceError(null)}
+            onSubmit={(e) => {
+              e.preventDefault()
+              savePrice(priceSecurity)
+            }}
+          >
+            <label>
+              Price
+              {/* kind="plain" for the 4dp reason above. price-mini bounds the width: this is
+                  the one AmountInput NOT inside a column-flex label, so .field-input's
+                  width:100% would stretch it across the form's line and push the buttons
+                  onto the next. */}
+              <AmountInput
+                kind="plain"
+                className="price-mini"
+                value={price}
+                onValueChange={setPrice}
+              />
+            </label>
+            <BusyButton className="button" type="submit" busy={pricing} inert={busy && !pricing}>Save price</BusyButton>
+            <BusyButton className="button" type="button" inert={busy} onClick={closePrice}>Cancel</BusyButton>
+            <FeedBanner error={priceError} />
+          </form>
+        )}
+      </Dialog>
     </section>
   )
 }

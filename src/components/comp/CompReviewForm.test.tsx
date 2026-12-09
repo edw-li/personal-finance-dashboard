@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { useState } from 'react'
+import { createRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import { compReview, rsuGrant } from '../../testing/compFixtures'
@@ -490,9 +490,24 @@ describe('CompReviewForm (create) — saving', () => {
     expect(document.activeElement).toBe(box('comp-review-effective'))
   })
 
-  it('gives Escape to Cancel', () => {
+  it('leaves Escape to the dialog around it, its own Cancel still the way out', () => {
+    // The form opens in a dialog (2026-12-09 dialog surfaces spec §4 #3), whose Escape is the
+    // provider's only one: it reaches this same Cancel through the panel (CompReviewsPanel's tests).
     renderForm()
     fireEvent.keyDown(box('comp-review-label'), { key: 'Escape' })
+    expect(onCancel).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' }))
     expect(onCancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands its form to a ref the panel passes, and ends in the actions a dialog pins as its foot', () => {
+    // The panel blurs the box inside the form before it moves the caret out (spec D16): the form is
+    // the panel's to reach. The actions are the form's last child, the dialog's sticky foot.
+    const formRef = createRef<HTMLFormElement>()
+    render(
+      <CompReviewForm mode="create" formRef={formRef} draft={EMPTY_CREATE} onDraftChange={() => {}} onCreated={onCreated} onCancel={onCancel} />,
+    )
+    expect(formRef.current).toBe(box('comp-review-label').closest('form'))
+    expect(formRef.current?.lastElementChild?.className).toBe('comp-form-actions dialog-foot')
   })
 })

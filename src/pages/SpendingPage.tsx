@@ -5,6 +5,7 @@ import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS, SHARE_OF } from '../charts/selectionUnits'
 import BreakdownLegend from '../components/spending/BreakdownLegend'
 import type { EChartEventParams, EChartsInstance } from '../components/EChart'
 import InfoHint from '../components/InfoHint'
@@ -37,6 +38,7 @@ import {
   savingsRateCsv,
   savingsRateOption,
   smallMultiplesHeight,
+  spendingBarsNotes,
   spendingBarsOption,
   spendingCsv,
 } from '../components/spending/spendingChartOptions'
@@ -394,7 +396,13 @@ export default function SpendingPage() {
       context: { month: selectedMonth, definition: 'All-category chart; living, tax and transfers are identified separately.' },
     }
   }, [matrix])
-  const selectedPeriod = useMemo(() => activeDetail ? periodSelection(detailIndex) : null, [activeDetail, detailIndex, periodSelection])
+  // The bars' tooltip head names a month under way or partly entered; their explain dialog notes it in the
+  // same words (review round 3). Only theirs: the savings rate's tooltip draws every month whole.
+  const barsSelection = useCallback((index: number) => {
+    const selection = periodSelection(index)
+    return selection?.kind === 'period' ? { ...selection, ...spendingBarsNotes(selection.period, { todayIso: today, flowsDue }) } : selection
+  }, [periodSelection, today, flowsDue])
+  const selectedPeriod = useMemo(() => activeDetail ? barsSelection(detailIndex) : null, [activeDetail, detailIndex, barsSelection])
 
   // The heatmap's rows: the page's all-time order minus dormant categories unless asked
   // for. `visible` is what both the option and the hover -> bar mapping index by.
@@ -643,8 +651,8 @@ export default function SpendingPage() {
             height={340}
             zoomable
             group="spending"
-            selectionAdapter={params => typeof params.dataIndex === 'number' ? periodSelection(params.dataIndex) : null}
-            rowSelection={(_, index) => periodSelection(index)}
+            selectionAdapter={params => typeof params.dataIndex === 'number' ? barsSelection(params.dataIndex) : null}
+            rowSelection={(_, index) => barsSelection(index)}
             selection={selectedPeriod}
             onSelectionChange={selected => { if (selected?.kind === 'period') setDetailMonth(selected.period); else if (selected === null) setDetailMonth(null) }}
             renderSelection={selected => {
@@ -652,7 +660,7 @@ export default function SpendingPage() {
               return <><SelectionDetail selection={selected} chartTitle="Monthly category entries" />{matrix && index >= 0 && <ChartCard
                 title={`${selected.label} breakdown`} hint="Positive categories make up this donut. Refunds are included in the totals above."
                 ariaLabel={`Donut chart of ${selected.label} categories`} option={monthPieOption(matrix, fold, index, { compact: true })}
-                empty="No positive category amounts to draw." exportName={`spending-breakdown-${matrix.months[index]}`}
+                empty="No positive category amounts to draw." exportName={`spending-breakdown-${matrix.months[index]}`} selectionUnit={SELECTION_UNITS.spendingMonthPie} shareOf={SHARE_OF.spendingMonthPie}
                 csv={() => monthPieCsv(matrix, fold, index)} height={240}
                 // W7: names beside the chart instead of leader labels that truncate in the dock.
                 aside={<BreakdownLegend rows={monthPieLegend(matrix, fold, index)} label={`${selected.label} breakdown legend`} />} />}</>
@@ -684,7 +692,7 @@ export default function SpendingPage() {
                     · Selected month. Choose another bar to compare.
                   </p>
                 ) : (
-                  <p className="drill-hint">Select a month to pin its totals and breakdown beside the chart.</p>
+                  <p className="drill-hint">Select a month to open its totals and breakdown.</p>
                 )}
               </>
             }
@@ -743,6 +751,7 @@ export default function SpendingPage() {
                   : `No flow to draw for ${flowPeriod.label}.`)
               }
               exportName={`spending-flow-${flowPeriod.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+              selectionUnit={SELECTION_UNITS.spendingSankey}
               csv={() => spendingSankeyCsv(flowPeriod)}
               height={320}
               controls={
@@ -843,6 +852,7 @@ export default function SpendingPage() {
               trendView === 'all' ? 'No months entered yet.' : `Pick up to ${MAX_TREND} categories.`
             }
             exportName="category-trends"
+            selectionUnit={SELECTION_UNITS.spendingTrends}
             csv={
               matrix === null
                 ? undefined
@@ -919,6 +929,7 @@ export default function SpendingPage() {
             option={heatmapOpt}
             empty="No months entered yet."
             exportName="spending-heatmap"
+            selectionUnit={SELECTION_UNITS.spendingHeatmap}
             csv={matrix === null ? undefined : () => heatmapCsv(matrix, heatmapOrder, nameById, { todayIso: today, flowsDue })}
             height={Math.max(332, heatRows.visible.length * 24 + 142)}
             selectionAdapter={params => {

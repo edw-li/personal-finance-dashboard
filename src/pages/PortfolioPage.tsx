@@ -21,6 +21,7 @@ import { fetchRefreshStatus, fetchSparklines } from '../api/prices'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import AllocationPanel from '../components/portfolio/AllocationPanel'
 import DividendsPanel from '../components/portfolio/DividendsPanel'
@@ -596,7 +597,8 @@ export default function PortfolioPage() {
 
   useEffect(() => {
     if (detailHolding === null || views.section !== 'holdings') { closeDetailPanel?.('portfolio-holding'); return }
-    openDetailPanel?.({ id: 'portfolio-holding', title: detailHolding.ticker, subtitle: 'Holding details', content: <HoldingDetailPanel key={detailHolding.security_id} holding={detailHolding} transactions={transactions} dividends={dividends} />, onClose: () => setDetailTicker(null) })
+    // A large dialog (2026-12-09 dialog surfaces spec): the facts, the price chart and two ledgers side by side.
+    openDetailPanel?.({ id: 'portfolio-holding', title: detailHolding.ticker, subtitle: 'Holding details', size: 'l', content: <HoldingDetailPanel key={detailHolding.security_id} holding={detailHolding} transactions={transactions} dividends={dividends} />, onClose: () => setDetailTicker(null) })
   }, [detailHolding, transactions, dividends, views.section, openDetailPanel, closeDetailPanel])
   useEffect(() => () => closeDetailPanel?.('portfolio-holding'), [closeDetailPanel, scope.owner])
 
@@ -789,6 +791,7 @@ export default function PortfolioPage() {
                 lede={performanceLedeLine === null ? undefined : <PerformanceLede line={performanceLedeLine} />}
                 empty="No performance history yet — import your workbook in Settings to load it."
                 exportName="portfolio-performance"
+                selectionUnit={SELECTION_UNITS.portfolioHistory}
                 csv={history === null ? undefined : () => portfolioHistoryCsv(history)}
                 height={300}
                 zoomable

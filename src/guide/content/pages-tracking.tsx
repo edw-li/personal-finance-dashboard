@@ -71,9 +71,9 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Jump from a chart into its page',
         where: 'Overview → Net worth trend · Recent spending',
         steps: [
-          'Click a point on **Net worth trend** — a panel opens with that month\u2019s figure.',
+          'Click a point on **Net worth trend** — a dialog opens with that month\u2019s figure.',
           'Press **Open net worth records** for that month\u2019s accounts.',
-          'A **Recent spending** bar opens the same panel with **Open spending**.',
+          'A **Recent spending** bar opens the same dialog with **Open spending**.',
         ],
         to: '/',
         keywords: ['drill', 'chart click'],
@@ -327,9 +327,9 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Inspect one holding',
         where: 'Portfolio → Holdings',
         steps: [
-          'Click a row — the heading keeps the section name and adds the ticker.',
-          'The panel carries that holding’s price history, transactions and income.',
-          'Press **Clear selection** to close it.',
+          'Click a holding’s row in the table.',
+          'A large dialog opens with that holding’s price history, transactions and income.',
+          'Press Escape or the dialog’s × to close it.',
         ],
         to: '/portfolio?section=holdings',
         keywords: ['holding detail', 'position'],
@@ -455,8 +455,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Focus one month',
         where: 'Spending → Overview',
         steps: [
-          'Click a bar in the monthly chart, or a chip in the ribbon.',
-          'The tiles, the donut, **What changed**, the flow and the budget meters all follow that month.',
+          'Click a bar in the monthly chart, or a chip in the ribbon — a dialog opens with that month’s totals and breakdown donut.',
+          'Close it: the tiles, **What changed**, the flow and the budget meters all follow that month.',
           'Press **All months** to release it.',
         ],
         to: '/spending',
@@ -493,7 +493,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         steps: [
           'Pick **Absolute**, **Row** or **vs average** for the colour scale.',
           'Categories with nothing recorded are folded away until you show the dormant rows.',
-          'Click a cell — the panel that opens carries **Open monthly entries** for that month.',
+          'Click a cell — the dialog that opens carries **Open monthly entries** for that month.',
         ],
         to: '/spending?section=history',
         keywords: ['heatmap', 'history'],
@@ -591,7 +591,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add a card',
         where: 'Credit cards → Manage → Card roster',
         steps: [
-          'Press **+ Add card** in the title row — Manage opens with the name box focused. Or, on Manage, press **+ New card** under the roster.',
+          'Press **+ Add card** in the title row — Manage opens with the card form in a dialog, name box focused. Or, on Manage, press **+ New card** under the roster.',
           'Fill **Card name**, **Annual fee**, **Rewards currency** and **Point value (¢)** — cents per point, 1 for cash back.',
           'Pick the **Owner**, list any **Authorized users**, set **Opened** and the **Linked liability account**.',
           'Press **Add card**; the roster lists it and the matrix grows a column.',
@@ -630,7 +630,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add a reward category',
         where: 'Credit cards → Manage → Categories & weights',
         steps: [
-          'Press **+ New category** under the list — with none yet, the form is already open — then type the **Category name**.',
+          'Press **+ New category** under the list — the form opens in a dialog — then type the **Category name**.',
           'Map it to a **Spending category (for auto weight)**, or type an **Annual spend override**.',
           'Use **Pin to card** to force the answer for that row, then press **Add category**.',
         ],

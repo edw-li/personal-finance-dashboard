@@ -147,9 +147,10 @@ function ConfirmPopover({
   usePopoverDismiss(true, cancel, anchorRef, surfaceRef)
 
   // Escape is this popover's before anyone else's. A window capture listener runs ahead of every
-  // document one — an outer menu's usePopoverDismiss included (TaxYearMenu, FilingStatusMenu, the
-  // wizard's kebab), which would otherwise close first and take the anchor with it; that one sees the
-  // key claimed and yields, as does the detail panel's. An Escape ending an IME composition is not ours.
+  // document one — an outer menu's usePopoverDismiss included (the wizard's kebab), which would
+  // otherwise close first and take the anchor with it; that one sees the key claimed and yields, as
+  // does the dialog layer's when the question is asked from inside a dialog (the year dialog's
+  // Delete). An Escape ending an IME composition is not ours.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return

@@ -3,6 +3,7 @@
 // fetching (the *ChartOptions law) — the option builders under src/components/ spread
 // SANKEY_MARKS into their series and hand their OWN nodes/links to the tooltip factory.
 import type { SankeySeriesOption } from 'echarts/charts'
+import type { SelectionExplain } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import { escapeHtml, formatCurrency } from '../utils/format'
 import { MOTION } from './motion'
@@ -11,8 +12,10 @@ import { brandTooltip } from './tooltip'
 
 // The node/link vocabulary the builders emit. `value` on a node is the PAGE's own
 // displayed figure for that entity (the table line / matrix cell), never a link sum —
-// echarts sizes nodes from links regardless, but the tooltip must echo the page.
-export interface SankeyNode {
+// echarts sizes nodes from links regardless, but the tooltip must echo the page. `K` is the
+// builder's own closed set of kinds (DescribedSankeyNode below); a reader that takes any
+// builder's nodes leaves it at string.
+export interface SankeyNode<K extends string = string> {
   name: string
   value: number
   /** Explicit column; omit to follow links. Pin every terminal to the column right
@@ -36,12 +39,43 @@ export interface SankeyNode {
     /** echarts' decal: the keys the grammar's hatches set (a token colour for the lines). */
     decal?: { symbol: 'rect'; symbolSize: number; dashArrayX: number[]; dashArrayY: number[]; rotation: number; color: string }
   }
+  // The explain copy (2026-12-09 dialog surfaces spec §3.5, §5.1). echarts ignores these keys — the
+  // chart draws exactly what it drew without them — and the explain dialog copies them into
+  // `selection.explain`. Each builder writes them ONCE, where it builds the node; a tooltip that
+  // explains a node reads these same fields, so the two can never say different things. All three
+  // are PLAIN text: the dialog renders them as text, and a tooltip escapes them.
+  /** The node's class, stable across renders: the payload field it draws where there is one
+   *  (`trad_401k`, `take_home_pending`), else `category` / `other_spend` for the spending fan. One
+   *  of the builder's own kinds, so a misspelt one does not compile. */
+  kind?: K
+  /** One or two plain sentences: what the node is and where its money comes from or goes, and the
+   *  page it is entered on. No figure (spec D13): the dialog shows the figures. */
+  description?: string
+  /** Short lines the dialog lists under the description. A figure here is the chart's own and the
+   *  same string the tooltip prints (spec §3.4: no dialog figure may differ from the tooltip's).
+   *  Read-only: a reader copies them, never writes into them. */
+  notes?: readonly string[]
+  /** The node's part of a whole the same chart draws, in the same time window (`shareOf`). Set only
+   *  where an honest whole exists; the dialog prints it as given and never works one out. */
+  share?: SankeyShare
 }
+
+/** A node as its builder emits it: its kind one of the builder's own, and its words always there —
+ *  so neither a misspelt kind nor a node without a description compiles. */
+export type DescribedSankeyNode<K extends string> = SankeyNode<K> & { kind: K; description: string }
+
+/** A node's share (spec §3.5, C5): `value` in 0..1, worked from the figures the chart draws, and
+ *  `of` naming the whole as drawn — one node's name, or several joined by `wholeName`. The explain
+ *  dialog's own type, not a copy of it: a node's share goes into a selection as it stands. */
+export type SankeyShare = NonNullable<SelectionExplain['share']>
 
 export interface SankeyLink {
   source: string
   target: string
   value: number
+  /** The explain dialog's sentence for the link (`describeLinks`): what part of its source it is,
+   *  then what its target is. Plain text, like a node's. */
+  description?: string
 }
 
 /**
@@ -65,6 +99,40 @@ export function claimNodeName(name: string, taken: Set<string>): string {
   while (taken.has(candidate)) candidate = `${name} (spending ${n++})`
   taken.add(candidate)
   return candidate
+}
+
+/** A link's explain sentence (2026-12-09 dialog surfaces spec §5.1): "Part of {source} that goes
+ *  to {target}.", then the target's own description — the target's words are not written twice. */
+export function linkDescription(source: string, target: string, targetDescription: string | undefined): string {
+  const lead = `Part of ${source} that goes to ${target}.`
+  return targetDescription === undefined || targetDescription === '' ? lead : `${lead} ${targetDescription}`
+}
+
+/** Every link with its explain sentence, read off the node it reaches. A builder calls this once,
+ *  after its last link and with its nodes described, and hands the result to both the series and
+ *  the tooltip factory — so no link goes without one. The builder's own links are left untouched:
+ *  each comes back as a new object with every field it had. */
+export function describeLinks(nodes: readonly SankeyNode[], links: readonly SankeyLink[]): SankeyLink[] {
+  const described = new Map(nodes.map((node) => [node.name, node.description]))
+  return links.map((link) => ({
+    ...link,
+    description: linkDescription(link.source, link.target, described.get(link.target)),
+  }))
+}
+
+/** A node's share of a whole, worked in whole cents: a part equal to its whole is exactly 1, and
+ *  parts that sum to their whole sum to 1. None where there is no honest share — an empty whole,
+ *  or a part outside it. */
+export function shareOf(value: number, whole: number, of: string): SankeyShare | undefined {
+  const part = Math.round(value * 100)
+  const total = Math.round(whole * 100)
+  if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0 || part < 0 || part > total) return undefined
+  return { value: part / total, of }
+}
+
+/** The name of a whole made of several drawn nodes: their names, in drawn order, joined by ' + '. */
+export function wholeName(names: readonly string[]): string {
+  return names.join(' + ')
 }
 
 export const SANKEY_MARKS: SankeySeriesOption = {

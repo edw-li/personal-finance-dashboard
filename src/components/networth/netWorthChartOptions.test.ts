@@ -333,6 +333,8 @@ import { OTHER_SERIES_COLOR } from '../../charts/theme'
 
 
 import { moversHeight, netWorthMovers, netWorthMoversOption } from './netWorthChartOptions'
+import { selectionFromOption } from '../../charts/selection'
+import { formatSelectionValue } from '../../utils/metricReceipt'
 
 // Jul → Aug, four groups moving unequally: taxable +100, liability −40 (more debt is a LOSS bar), cash +30, pre-tax +10 → net +100.
 const MOVED = ts({
@@ -360,6 +362,17 @@ describe('netWorthMoversOption — Groups', () => {
     expect(bars.data[1].itemStyle.borderColor).toBe(GROUP_COLORS.liability)
     expect(bars.data.map((d) => d.label.position)).toEqual(['right', 'right', 'right', 'right'])
     expect([0, 1].map((i) => bars.label.formatter({ dataIndex: i }))).toEqual(['+$100', '-$40'])
+  })
+  // 2026-12-09 dialog surfaces spec §3.5 (review C4): the bar is a magnitude, the figure is signed —
+  // the explain dialog prints the tooltip's own lead, and a loss never reads as a gain.
+  it("carries each mover's signed change as its explainValue: the dialog prints the tooltip's lead", () => {
+    const option = netWorthMoversOption(MOVED, 2, 'group')
+    expect(movers(option).series[0].data.map((d) => [d.value, (d as { explainValue?: number }).explainValue])).toEqual([[100, 100], [40, -40], [30, 30], [10, 10]])
+    const selection = selectionFromOption(option!, { seriesIndex: 0, dataIndex: 1, name: 'Liabilities' }, 'net-worth-movers', { unit: { unit: 'USD' } })
+    expect(selection).toMatchObject({ label: 'Liabilities', values: [{ label: 'Change', value: -40, unit: 'USD' }] })
+    const lead = tooltipRows(movers(option).tooltip.formatter({ dataIndex: 1 })).lead
+    expect(formatSelectionValue(selection!.values[0])).toBe(lead)
+    expect(lead).toBe('-$40.00')
   })
   it('tells each bar its share of the move, and refuses the months it cannot compare', () => {
     const option = movers(netWorthMoversOption(MOVED, 2, 'group'))
@@ -519,7 +532,11 @@ describe('the Net worth charts and a provisional snapshot (2026-09-23 spec §T7)
       }),
     )
     const [checking, k401] = option.series
-    expect(checking.data).toEqual([100, 110, 120])
+    // The provisional balance draws where it did; its datum also carries the head's words for the
+    // explain dialog (review minor 3, 2026-12-09 dialog surfaces) — a final month stays a number.
+    const note = 'Aug 1 balances recorded early, on Jul 24 — provisional'
+    expect(checking.data).toEqual([100, 110, { value: 120, explainNote: note }])
+    expect(k401.data).toEqual([200, null, { value: 220, explainNote: note }])
     expect(checking.markPoint).toEqual({
       silent: true,
       symbol: 'circle',
@@ -535,6 +552,7 @@ describe('the Net worth charts and a provisional snapshot (2026-09-23 spec §T7)
   it('marks nothing on final snapshots, nor on an account with no balance that month', () => {
     const plain = read(netWorthDrillOption({ ts: DRILL_TS, drill: [{ accountId: 10, slot: 0 }], range: { preset: 'all' }, selected: {} }))
     expect(plain.series[0].markPoint).toBeUndefined()
+    expect(plain.series[0].data).toEqual([100, 110, 120])
     const gap = read(
       netWorthDrillOption({
         ts: { ...DRILL_TS, as_of: ['2026-06-01', '2026-06-28', '2026-08-01'], provisional: [false, true, false] },
@@ -544,6 +562,7 @@ describe('the Net worth charts and a provisional snapshot (2026-09-23 spec §T7)
       }),
     )
     expect(gap.series[0].markPoint).toBeUndefined() // the 401(k) has no Jul balance to mark
+    expect(gap.series[0].data).toEqual([200, null, 220]) // … nor a note on the gap
   })
 
   it('cuts the range chips on as-of dates: early Jan 1 balances typed in December stay in the old year', () => {

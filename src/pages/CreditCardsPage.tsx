@@ -13,6 +13,7 @@ import { fetchAccounts } from '../api/netWorth'
 import { fetchCategories, fetchMatrix } from '../api/spending'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import StatTile from '../components/StatTile'
 import CardDetail from '../components/creditcards/CardDetail'
 import CardsPanel from '../components/creditcards/CardsPanel'
@@ -72,23 +73,27 @@ const PAGE_SECTIONS = [{"id":"rewards","label":"Rewards"},{"id":"lines","label":
 
 export default function CreditCardsPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'rewards', { resolveLegacy: ({ searchParams, hash }) => searchParams.get('add') === '1' || hash.includes('card-name') || hash.includes('categories') ? 'manage' : hash.includes('credit-line') ? 'lines' : null })
-  // The header's "+ Add card" (2026-12-08 manage tabs redesign spec §1.6): the press switches to
-  // Manage; the roster's inset opens, caret in Card name, once that switch has landed. LocalSections
-  // restores Manage's own scroll depth in a frame its effect requests on the commit that switches.
-  // This effect is declared after that hook's, so on the same commit it runs second and its frame
-  // comes second: the caret lands after the restore, not before it (a frame requested in the click
-  // ran first, and the restore then scrolled the form away). A press on Manage itself is still a
-  // navigation (it drops ?card=), so the same commit carries it.
+  // The header's "+ Add card" (2026-12-08 manage tabs redesign spec §1.6; 2026-12-09 dialog surfaces
+  // spec §4 #4, §10.3): the press switches to Manage; the roster's form opens in its dialog, caret in
+  // Card name, once that switch has landed — the roster's handle is attached by then, even when the
+  // switch is what mounts it. The dialog stands over the page, so it waits for no scroll: the frame
+  // in which LocalSections restores Manage's own depth runs under it. A microtask, not the effect
+  // itself: openAdd opens with flushSync, which React refuses inside an effect. A press on Manage
+  // itself is still a navigation (it drops ?card=), so the same commit carries it.
   const location = useLocation()
   const cardsPanel = useRef<CardsPanelHandle>(null)
   const addPending = useRef(false)
   useEffect(() => {
     if (!addPending.current || views.section !== 'manage') return
-    const frame = requestAnimationFrame(() => {
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
       addPending.current = false
       cardsPanel.current?.openAdd()
     })
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelled = true
+    }
   }, [location.key, views.section])
   const cached = getSnapshot<CreditCardsSnapshot>(SNAPSHOT_KEY)
   const [cards, setCards] = useState<CreditCardOut[] | null>(cached?.cards ?? null)
@@ -375,6 +380,7 @@ export default function CreditCardsPage() {
         actions={
           <button
             className="button button-primary"
+            aria-haspopup="dialog"
             onClick={() => {
               addPending.current = true
               views.setSection('manage', { removeParams: ['card'] })
@@ -517,6 +523,7 @@ export default function CreditCardsPage() {
                     : 'No spend weights yet, so the optimizer values every card at $0 and nothing on this page is a verdict. Open Manage → Categories & weights to edit each reward category and either pick its spending category — its trailing 12-month spend becomes the weight, split evenly when several rows share one — or type an annual spend override. Rows with neither stay out of the $ math.'
                 }
                 exportName="card-value"
+                selectionUnit={SELECTION_UNITS.cardValue}
                 csv={() => cardValueCsv(valueRows)}
                 height={Math.max(140, valueRows.length * 34 + 70)}
                 footer={
@@ -534,6 +541,7 @@ export default function CreditCardsPage() {
                 option={lineOption}
                 empty="No limit history yet — open a card's details and add its opening credit line."
                 exportName="credit-lines"
+                selectionUnit={SELECTION_UNITS.creditLine}
                 csv={() => creditLineCsv(lineCards, lineMonths)}
                 height={300}
                 onLegendChange={(selected) =>

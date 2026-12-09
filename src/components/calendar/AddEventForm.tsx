@@ -1,8 +1,8 @@
-import { useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import type { SaveState } from '../feedback/useSaveState'
-import { useEscapeCancel } from '../feedback/reveal'
+import { revealEditor, useEscapeCancel } from '../feedback/reveal'
 import type { CalendarDirection, CalendarRecurrence, PersonOut } from '../../types/api'
 import AmountInput from '../AmountInput'
 import { FeedBanner } from '../shell/Feed'
@@ -30,15 +30,16 @@ export interface AddEventFormProps {
   saveState: SaveState
   onSave: () => void
   onCancel: () => void
-  /** The date box, so the page can land the caret in it when the form opens. */
-  dateRef: RefObject<HTMLInputElement | null>
-  titleRef: RefObject<HTMLInputElement | null>
-  /** Where the form stands: the shell's detail panel (fluid two-up columns) or the page's card. */
-  hosted: 'panel' | 'card'
+  /** Bumped by the page each time it opens the form: the caret lands in it again, even in a form
+   *  that was already standing. */
+  focusTick: number
+  /** Where the form stands: the event dialog (fluid columns, its verbs the dialog's sticky foot) or
+   *  the page's card (tests and embeds, where the shell provides no dialog layer). */
+  hosted: 'dialog' | 'card'
 }
 
 // The add/edit form (2026-09-03 calendar spec §8), lifted out of the page so the SAME element can
-// stand in the shared detail panel or in the fallback card (2026-09-13 polish spec §12). It owns no
+// stand in the event dialog (2026-12-09 dialog surfaces §4 #11) or in the fallback card. It owns no
 // state: the fields, the error and every verb are the page's; this is the boxes and two buttons.
 export default function AddEventForm({
   mode,
@@ -49,19 +50,25 @@ export default function AddEventForm({
   saveState,
   onSave,
   onCancel,
-  dateRef,
-  titleRef,
+  focusTick,
   hosted,
 }: AddEventFormProps) {
   const formRef = useRef<HTMLFormElement>(null)
-  useEscapeCancel(formRef, onCancel)
+  // In the card, Escape inside the form cancels it. In the dialog the provider's Escape is the only
+  // one: it asks the page to cancel, and holds while the save is in flight.
+  useEscapeCancel(formRef, onCancel, hosted === 'card')
+  // The caret lands in the form each time the page opens it: the date box to add, the title to edit
+  // (selected, ready to retype). On mount — in the dialog the form mounts only once its host stands in
+  // the dialog body, so the caret lands there — and on every reopen while it stands. A DOM call, no state.
+  useLayoutEffect(() => {
+    revealEditor(formRef.current, mode === 'edit' ? '#cal-event-title' : '#cal-event-date')
+  }, [mode, focusTick])
   return (
-      <form ref={formRef} className={`cal-form${hosted === 'panel' ? ' cal-form-panel' : ''}`} onSubmit={(event) => { event.preventDefault(); onSave() }}>
+      <form ref={formRef} className={`cal-form${hosted === 'dialog' ? ' cal-form-dialog' : ''}`} onSubmit={(event) => { event.preventDefault(); onSave() }}>
         <label className="cal-form-field">
           Date
           <input
             type="date"
-            ref={dateRef}
             id="cal-event-date"
             className="field-input cal-form-input"
             value={fields.date}
@@ -72,7 +79,6 @@ export default function AddEventForm({
           Title
           <input
             className="field-input cal-form-input"
-            ref={titleRef}
             id="cal-event-title"
             value={fields.label}
             maxLength={120}
@@ -154,7 +160,8 @@ export default function AddEventForm({
             />
           </label>
         )}
-        <div className="cal-form-actions">
+        {/* In the dialog, its sticky foot: Save and its status always on screen. */}
+        <div className={`cal-form-actions${hosted === 'dialog' ? ' dialog-foot' : ''}`}>
         <FeedBanner error={error} />
         <SaveButton type="submit" className="button button-primary" state={saveState}
           aria-disabled={fields.label.trim() === '' || fields.date === '' || undefined}>
