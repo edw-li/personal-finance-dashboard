@@ -1,9 +1,12 @@
 /* Page-scoped rules ONLY (EsppPage.css / TaxesPage.css structure). The app-wide
    vocabulary (.page, .card, .eyebrow, .chip, .data-table, .field-input, .button,
    .kpi-row, .stat-tile, .error-banner, .empty-note, .drill-hint, .loading-dim) lives in
-   panels.css and is not redefined here. The form/row-action rules below are deliberate
-   near-twins of espp.css's and portfolio.css's: those stylesheets travel with their own
-   pages, and this one must not depend on either happening to be in the bundle. */
+   panels.css and is not redefined here. The profile form's layout lives there too, as the
+   form grammar (.form-inset and its parts; 2026-12-08 manage tabs redesign spec §1). The
+   row-action rules and the form foot's two rules below are deliberate near-twins of
+   EsppPage.css's (the foot's error line is portfolio.css's too): those stylesheets travel
+   with their own pages, and this one must not depend on either happening to be in the
+   bundle. */
 
 .paycheck-page .card {
   margin-bottom: 1rem;
