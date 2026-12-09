@@ -10,7 +10,15 @@ import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY, foldColor } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL, fanCents } from '../../charts/grammar'
-import { SANKEY_MARKS, claimNodeName, describeLinks, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
+import {
+  SANKEY_MARKS,
+  claimNodeName,
+  describeLinks,
+  makeSankeyTooltipFormatter,
+  sankeyCsv,
+  shareOf,
+  wholeName,
+} from '../../charts/sankey'
 import type { SankeyLink, SankeyNode } from '../../charts/sankey'
 import { monthWords, spendingLeftOut, takeHomeLeftOut } from '../../charts/windowWords'
 import type { SpendingMatrix, SpendingYearly, YearRollup } from '../../types/api'
@@ -321,6 +329,19 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
     links.push({ source: NET_PAY, target: SAVED, value: saved })
   }
   if (links.length === 0) return null
+
+  // Each node's share of what funds the period (spec review C5): the sum of its sources as drawn —
+  // Net pay, and Refunds & credits and Drawdown when drawn — named by them. Every node equals the
+  // sum of its links, so the sources share all of it and so do the nodes they fund. A lone source
+  // is the whole itself and carries none.
+  const sources = nodes.filter((node) => node.kind === 'net_pay' || node.kind === 'refunds' || node.kind === 'drawdown')
+  const whole = sources.reduce((acc, node) => acc + node.value, 0)
+  const of = wholeName(sources.map((node) => node.name))
+  for (const node of nodes) {
+    if (sources.length === 1 && node === sources[0]) continue
+    const share = shareOf(node.value, whole, of)
+    if (share !== undefined) node.share = share
+  }
 
   // Every link says whose money it is and where it goes: the lead, then its target's words.
   const described = describeLinks(nodes, links)

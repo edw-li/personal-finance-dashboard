@@ -525,6 +525,7 @@ interface CopyNode {
   kind?: string
   description?: string
   notes?: string[]
+  share?: { value: number; of: string }
 }
 interface CopyLink {
   source: string
@@ -686,6 +687,48 @@ describe('spendingSankeyOption — the explain copy', () => {
       for (const link of links) {
         expect(link.description, label).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
       }
+    }
+  })
+
+  // Spec review C5: a node's share of what funds the period — the sum of its sources as drawn (Net
+  // pay, and Refunds & credits and Drawdown when drawn), named by them. A lone source is the whole.
+  it('gives every node its share of what funds the period, named by the sources as drawn', () => {
+    const shares = (period: SpendingFlowPeriod) =>
+      new Map(rawOf(spendingSankeyOption(period)!).data.map((node) => [node.name, node.share]))
+    const month = shares(july())
+    expect(month.get('Net pay')).toBeUndefined()
+    expect(month.get('Rent')).toEqual({ value: 200000 / 600000, of: 'Net pay' })
+    expect(month.get('Saved')).toEqual({ value: 342000 / 600000, of: 'Net pay' })
+    const year = shares(yearWindow())
+    expect(year.get('Net pay')).toEqual({ value: 1200000 / 1202500, of: 'Net pay + Refunds & credits' })
+    expect(year.get('Refunds & credits')).toEqual({ value: 2500 / 1202500, of: 'Net pay + Refunds & credits' })
+    expect(year.get('Saved')).toEqual({ value: 669500 / 1202500, of: 'Net pay + Refunds & credits' })
+    expect(shares(yearDeficit()).get('Drawdown')).toEqual({ value: 130500 / 533000, of: 'Net pay + Refunds & credits + Drawdown' })
+    // No net pay: the Drawdown alone funds the month, so it is the whole.
+    const unpaid = shares(spendingFlowPeriod(matrix({ net_pay: ['6000.00', '0.00'] }), YEARLY, TOP, 1, 'month')!)
+    expect(unpaid.get('Drawdown')).toBeUndefined()
+    expect(unpaid.get('Rent')).toEqual({ value: 200000 / 258000, of: 'Drawdown' })
+  })
+
+  it('shares partition what funds the period: the sources share all of it, and so do the nodes they fund', () => {
+    for (const [label, period] of everyPeriod()) {
+      const { data, links } = rawOf(spendingSankeyOption(period)!)
+      const sources = data.filter((node) => !links.some((link) => link.target === node.name))
+      const funded = data.filter((node) => links.some((link) => link.target === node.name))
+      const of = sources.map((node) => node.name).join(' + ')
+      const lone = sources.length === 1 ? sources[0] : undefined
+      for (const node of data) {
+        if (node === lone) {
+          expect(node.share, `${label}: ${node.name}`).toBeUndefined()
+          continue
+        }
+        expect(node.share?.of, `${label}: ${node.name}`).toBe(of)
+        expect(node.share!.value, `${label}: ${node.name}`).toBeGreaterThanOrEqual(0)
+        expect(node.share!.value, `${label}: ${node.name}`).toBeLessThanOrEqual(1)
+      }
+      const total = (nodes: CopyNode[]) => nodes.reduce((acc, node) => acc + (node === lone ? 1 : node.share!.value), 0)
+      expect(Math.abs(total(funded) - 1), label).toBeLessThan(0.001)
+      expect(Math.abs(total(sources) - 1), label).toBeLessThan(0.001)
     }
   })
 
