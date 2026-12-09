@@ -4,12 +4,22 @@ import { ApiError } from '../../api/client'
 import type { AccountOut, ActivityBatch, PersonOut, PortfolioAccountOut } from '../../types/api'
 import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
+import DetailPanelProvider from '../details/DetailPanelProvider'
 import NetWorthAccountsCard from './AccountsCard'
 import PortfolioAccountsCard from './PortfolioAccountsCard'
 import { expectInDocumentOrder } from '../../testing/domOrder'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 
+/** The two cards as the Settings page renders them, inside the detail panel provider (App.tsx), whose
+ *  dialog layer holds the roster's form (2026-12-09 dialog surfaces spec #6). Toasts stand outside it,
+ *  as in the app. */
 function AccountsCard({ people }: { people: PersonOut[] }) {
-  return <><NetWorthAccountsCard people={people} /><PortfolioAccountsCard people={people} /></>
+  return (
+    <DetailPanelProvider>
+      <NetWorthAccountsCard people={people} />
+      <PortfolioAccountsCard people={people} />
+    </DetailPanelProvider>
+  )
 }
 
 vi.mock('../../api/netWorth', async (importOriginal) => ({
@@ -203,7 +213,12 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+// Browser focus rules (dialog surfaces spec §10.1, I7): the page under a dialog and a parked form refuse
+// the caret, so every focus assertion below is one a browser would make too.
+let restoreFocus: () => void = () => {}
+
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA])
   vi.mocked(createAccount).mockResolvedValue(CHECKING)
   vi.mocked(updateAccount).mockResolvedValue(HSA)
@@ -223,6 +238,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   // Reset, not clear: a test that fails before consuming its mockReturnValueOnce answers would
   // leave them queued for the next test. beforeEach re-seeds every mock in this file.
   vi.resetAllMocks()
@@ -251,35 +267,45 @@ const headings = () =>
   )
 /** The card's reorder live region (the toast layer's alert region is a <div>). */
 const live = () => document.querySelector('span[aria-live="assertive"]')?.textContent ?? ''
-/** The add/edit form, found through its first box: a label query reaches a hidden form too. */
+/** The add/edit form, found through its first box: a label query reaches a parked form too. */
 const nameBox = () => screen.getByLabelText('Account name') as HTMLInputElement
 const accountForm = () => nameBox().closest('form') as HTMLFormElement
-/** The "+ New account" slot. "· draft kept" may trail its name, and its row hides while the inset shows. */
-const slot = () => screen.getByRole('button', { name: /^\+ New account/, hidden: true })
-/** Opens the inset the way a reader does, and proves it opened (2026-12-08 manage tabs spec §4). */
+/** The "+ New account" slot. "· draft kept" may trail its name; it never hides (dialog surfaces spec §3.3). */
+const slot = () => screen.getByRole('button', { name: /^\+ New account/ })
+const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+/** Closed, the form waits in the dialog layer's hidden holder — in the document, never unmounted. */
+const parked = (element: Element) => element.closest('.dialog-holder') !== null
+const subtitleOf = (dialog: HTMLElement) => dialog.querySelector('.dialog-subtitle')?.textContent
+/** Opens the add dialog the way a reader does, and proves it opened: a label query would find the box
+ *  in a parked form too. */
 function openForm() {
   fireEvent.click(slot())
+  expect(dialogOf('New account').contains(accountForm())).toBe(true)
   expect(accountForm().hidden).toBe(false)
 }
 
-it('reveals the account editor, saves back to the row and cancels with Escape', async () => {
+it('opens the account editor in its dialog, cancels with Escape and saves back to the row — flashed, its Edit focused once the dialog has closed (dialog surfaces spec #6)', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
   const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
+  expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
   fireEvent.click(edit)
   const name = screen.getByLabelText('Account name') as HTMLInputElement
+  expect(dialogOf('Edit account').contains(name)).toBe(true)
   expect(document.activeElement).toBe(name)
   expect(name.selectionEnd).toBe(name.value.length)
+  // The row under edit stays marked in the roster under the dialog.
   expect(edit.closest('tr')?.getAttribute('aria-current')).toBe('true')
-  edit.focus()
-  fireEvent.click(edit)
-  expect(document.activeElement).toBe(name)
   fireEvent.keyDown(name, { key: 'Escape' })
+  noDialog()
   expect(document.activeElement).toBe(edit)
   fireEvent.click(edit)
   fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Fidelity HSA (renamed)' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save account' }))
+  fireEvent.click(within(dialogOf('Edit account')).getByRole('button', { name: 'Save account' }))
   await waitFor(() => expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true))
+  noDialog()
+  // Under browser focus rules only a landing made once the page is live again can take the caret.
   expect(document.activeElement).toBe(edit)
 })
 
@@ -445,7 +471,8 @@ it('renders a rejected save verbatim in the card error slot', async () => {
   fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Joint Checking' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
 
-  expect(await screen.findByText("account 'joint-checking' already exists")).toBeTruthy()
+  // In the dialog it answers, which a refusal keeps open (dialog surfaces spec §3.3).
+  expect(await within(dialogOf('New account')).findByText("account 'joint-checking' already exists")).toBeTruthy()
 })
 
 const portfolioTable = () =>
@@ -595,8 +622,9 @@ it('refuses a component with no parent, in the server\'s own sentence', async ()
     ),
   ).toBeTruthy()
   // Refused BEFORE the round trip, and lane B's 422 says the same words — the reader never
-  // meets two spellings of one rule.
+  // meets two spellings of one rule. The reveal lands on the parent select in the dialog, still open.
   expect(document.activeElement).toBe(screen.getByLabelText('Parent account'))
+  expect(dialogOf('New account').contains(document.activeElement)).toBe(true)
   expect(vi.mocked(createAccount)).not.toHaveBeenCalled()
 })
 
@@ -616,7 +644,9 @@ it('refuses a parent link with no component flag, in the server\'s own sentence'
       'parent_account_id needs is_component — a linked account must be a component',
     ),
   ).toBeTruthy()
+  // The reveal lands on the one checkbox in the dialog, still open.
   expect(document.activeElement).toBe(screen.getByLabelText('Component of the parent'))
+  expect(dialogOf('New account').contains(document.activeElement)).toBe(true)
   expect(vi.mocked(createAccount)).not.toHaveBeenCalled()
 })
 
@@ -654,6 +684,8 @@ it('renders a validation error inline with no Retry beside it (motion spec §9)'
 
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toBe('Account name is required.')
+  // In the dialog it answers, which stays open, its box given the caret.
+  expect(dialogOf('New account').contains(alert)).toBe(true)
   expect(document.activeElement).toBe(screen.getByLabelText('Account name'))
   // Retry re-runs the FETCH: here it would invite a re-send of a form the client refused.
   expect(within(alert).queryByRole('button')).toBeNull()
@@ -1189,28 +1221,41 @@ it('says what the order is for above the roster, and how to change it in the car
   )
 })
 
-// --- the list first, the form on demand (2026-12-08 manage tabs spec §1.2, §3.4) ---
+// --- the list first, the form on demand in a dialog (2026-12-08 manage tabs spec §1.2, §3.4; 2026-12-09
+// dialog surfaces spec #6, §3.3, §10.1) ---
 
-it('opens the add form from the "+ New account" slot under the roster, and Close hands the caret back (manage tabs spec §1.2)', async () => {
+it('opens the add form from the "+ New account" slot in a dialog, and Close hands the caret back, the draft kept (dialog surfaces spec #6)', async () => {
   render(<AccountsCard people={[ME]} />)
   const table = await screen.findByRole('table', { name: 'Net-worth accounts' })
   const form = accountForm()
+  // Never unmounted: closed, the form waits in the dialog layer's hidden holder, its own `hidden` kept.
   expect(form.hidden).toBe(true)
+  expect(parked(form)).toBe(true)
   expect(form.className).toBe('form-inset form-inset-raised')
-  // The list first, then the slot, the inset standing in its place.
-  expectInDocumentOrder(table, slot(), form)
+  noDialog()
+  // The roster first, then the slot: a dialog trigger.
+  expectInDocumentOrder(table, slot())
+  expect(slot().getAttribute('aria-haspopup')).toBe('dialog')
 
   fireEvent.click(slot())
+  const dialog = dialogOf('New account')
+  expect(dialog.classList.contains('dialog-m')).toBe(true)
+  // The inset head's words, now the dialog's (the head itself is hidden in a dialog).
+  expect(subtitleOf(dialog)).toBe('lands at the end of its group')
+  expect(dialog.contains(form)).toBe(true)
   expect(form.hidden).toBe(false)
-  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
+  // The slot stays where it stood (spec §3.3, "The slot").
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
   // The field an Edit focuses too: the form's first input.
   expect(document.activeElement).toBe(nameBox())
-  expect(within(form).getByRole('heading', { name: 'New account' })).toBeTruthy()
-  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('lands at the end of its group')
+  // The rules line stays above the roster, in the page.
+  expect(form.querySelector('.form-rules')).toBeNull()
 
   fireEvent.change(screen.getByLabelText('Owner'), { target: { value: '1' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Close the new account form' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close the new account form' }))
+  noDialog()
   expect(form.hidden).toBe(true)
+  expect(parked(form)).toBe(true)
   expect(document.activeElement).toBe(slot())
   // The draft stays as typed, and the slot says so.
   expect(slot().textContent).toBe('+ New account · draft kept')
@@ -1248,61 +1293,107 @@ it('keeps the five fields in their order in one grid, the component flag on a li
   ).toBe(true)
 })
 
-it('Escape folds the add form away like Close, keeping the draft (manage tabs spec §1.2)', async () => {
+it('Escape and the dialog’s × put the add form away like Close, keeping the draft (dialog surfaces spec #6)', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
   openForm()
   fireEvent.change(nameBox(), { target: { value: 'Partner 401(k)' } })
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
   expect(accountForm().hidden).toBe(true)
+  expect(document.activeElement).toBe(slot())
+  expect(nameBox().value).toBe('Partner 401(k)')
+
+  openForm()
+  expect(nameBox().value).toBe('Partner 401(k)')
+  fireEvent.click(within(dialogOf('New account')).getByRole('button', { name: 'Close' }))
+  noDialog()
   expect(document.activeElement).toBe(slot())
   expect(nameBox().value).toBe('Partner 401(k)')
 })
 
-it('an Edit opens the inset as "Edit account", naming the row, and its Escape folds it back to the row (manage tabs spec §1.2)', async () => {
+it('an Edit opens the dialog as "Edit account", naming the row; it has Cancel, not Close, and Escape, × and Cancel each fold it back to the row’s Edit (dialog surfaces spec #6)', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
   const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
   fireEvent.click(edit)
   const form = accountForm()
-  expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
-  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('Fidelity HSA')
+  const dialog = dialogOf('Edit account')
+  expect(dialog.classList.contains('dialog-m')).toBe(true)
+  expect(subtitleOf(dialog)).toBe('Fidelity HSA')
+  expect(dialog.contains(form)).toBe(true)
   // An edit has Cancel; Close is add mode's.
   expect(screen.queryByRole('button', { name: 'Close the new account form', hidden: true })).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeTruthy()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
   expect(document.activeElement).toBe(edit)
   expect(form.hidden).toBe(true)
+
+  fireEvent.click(edit)
+  fireEvent.click(within(dialogOf('Edit account')).getByRole('button', { name: 'Close' }))
+  noDialog()
+  expect(document.activeElement).toBe(edit)
+
+  fireEvent.click(edit)
+  fireEvent.change(nameBox(), { target: { value: 'Fidelity HSA (renamed)' } })
+  fireEvent.click(within(dialogOf('Edit account')).getByRole('button', { name: 'Cancel' }))
+  noDialog()
+  expect(document.activeElement).toBe(edit)
+  // Nothing was sent, and the edit's values went with it: no add draft is left behind.
+  expect(vi.mocked(updateAccount)).not.toHaveBeenCalled()
+  expect(slot().textContent).toBe('+ New account')
 })
 
-it('an Edit begun with the add form open leaves it open in add mode when the edit ends (manage tabs spec §1.2)', async () => {
+it('while its dialog is open the roster under it is inert — no row’s Edit or Delete can be reached, so an edit and an add never share the form (dialog surfaces spec #6, §2.2)', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const edit = screen.getByRole('button', { name: 'Edit Joint Checking' })
+  const remove = screen.getByRole('button', { name: 'Delete Joint Checking' })
+
   openForm()
-  const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
-  fireEvent.click(edit)
-  expect(within(accountForm()).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  expect(edit.closest('[inert]')).not.toBeNull()
+  expect(remove.closest('[inert]')).not.toBeNull()
+  // The portfolio labels under it wait too: the whole page is behind the scrim.
+  expect(screen.getByLabelText('Owner for Fidelity Brokerage').closest('[inert]')).not.toBeNull()
+  // Under the scrim a row's Edit takes no caret.
+  edit.focus()
+  expect(document.activeElement).toBe(nameBox())
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
+  expect(edit.closest('[inert]')).toBeNull()
+
+  // Nor can the row under edit be deleted from under its own dialog.
+  fireEvent.click(edit)
+  expect(dialogOf('Edit account')).toBeTruthy()
+  expect(remove.closest('[inert]')).not.toBeNull()
+  remove.focus()
+  expect(document.activeElement).toBe(nameBox())
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
+  expect(remove.closest('[inert]')).toBeNull()
   expect(document.activeElement).toBe(edit)
-  expect(accountForm().hidden).toBe(false)
-  expect(within(accountForm()).getByRole('heading', { name: 'New account' })).toBeTruthy()
-  expect(within(accountForm()).getByRole('button', { name: 'Close the new account form' })).toBeTruthy()
 })
 
-it('shows the inset as the empty roster’s state — no Close, under the note that says so (manage tabs spec §1.2)', async () => {
+it('shows an empty roster the slot under its note, never the form by itself (dialog surfaces spec D10)', async () => {
   vi.mocked(fetchAccounts).mockResolvedValue([])
   render(<AccountsCard people={[ME]} />)
   const note = await screen.findByText('No accounts yet — add the first one below.')
+  noDialog()
   const form = accountForm()
-  expect(form.hidden).toBe(false)
-  expect(screen.queryByRole('button', { name: 'Close the new account form', hidden: true })).toBeNull()
-  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
-  expectInDocumentOrder(note, form)
+  expect(form.hidden).toBe(true)
+  expect(parked(form)).toBe(true)
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
+  expectInDocumentOrder(note, slot())
   // As today, the rules speak only about a roster that is there.
   expect(document.querySelector('#accounts .form-rules')).toBeNull()
+  // The reader presses it.
+  fireEvent.click(slot())
+  expect(dialogOf('New account').contains(form)).toBe(true)
+  expect(document.activeElement).toBe(nameBox())
 })
 
-it('stays open after an add, the boxes reset for the next account, the caret on the new row (manage tabs spec §1.2)', async () => {
+it('closes after an add — the new row revealed, flashed and its Edit given the caret once the dialog has let the page go (dialog surfaces spec D15, §10.1)', async () => {
   const SAVINGS: AccountOut = { ...CHECKING, id: 12, name: 'Savings', slug: 'savings', sort_order: 3 }
   vi.mocked(createAccount).mockResolvedValue(SAVINGS)
   render(<AccountsCard people={[ME]} />)
@@ -1310,20 +1401,24 @@ it('stays open after an add, the boxes reset for the next account, the caret on 
   openForm()
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, SAVINGS, HSA])
   fireEvent.change(nameBox(), { target: { value: 'Savings' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+  fireEvent.click(within(dialogOf('New account')).getByRole('button', { name: 'Add account' }))
 
+  // Under browser focus rules only a landing made once the page is live again can take the caret.
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Savings' })))
-  expect(accountForm().hidden).toBe(false)
+  noDialog()
+  expect(row(12)?.hasAttribute('data-flash')).toBe(true)
+  expect(parked(accountForm())).toBe(true)
   expect(nameBox().value).toBe('')
+  expect(slot().textContent).toBe('+ New account')
 })
 
-it('a delete whose neighbour went too hands the caret to the slot while the inset is closed (manage tabs spec §1.2)', async () => {
+it('a delete whose neighbour went too hands the caret to the slot while no dialog is open (manage tabs spec §1.2)', async () => {
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA, TRAD])
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
   expect(accountForm().hidden).toBe(true)
   // The HSA went in another tab meanwhile: the reload after the delete brings the checking account
-  // alone, so the row beside the 401(k) is gone too, and the form's box is hidden.
+  // alone, so the row beside the 401(k) is gone too, and the form's box is parked.
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING])
   const remove = screen.getByRole('button', { name: 'Delete Fidelity Traditional 401(k)' })
   remove.focus()
@@ -1331,9 +1426,10 @@ it('a delete whose neighbour went too hands the caret to the slot while the inse
   await waitFor(() => expect(row(20)).toBeNull())
   await waitFor(() => expect(document.activeElement).toBe(slot()))
   expect(accountForm().hidden).toBe(true)
+  noDialog()
 })
 
-it('deleting the last account opens the inset as the empty roster’s state and hands its first box the caret (manage tabs spec §1.2)', async () => {
+it('deleting the last account hands the caret to the slot under the empty note; no dialog opens by itself (dialog surfaces spec D10)', async () => {
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING])
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
@@ -1343,43 +1439,12 @@ it('deleting the last account opens the inset as the empty roster’s state and 
   remove.focus()
   fireEvent.click(remove)
   await screen.findByText('No accounts yet — add the first one below.')
-  await waitFor(() => expect(document.activeElement).toBe(nameBox()))
-  expect(accountForm().hidden).toBe(false)
+  await waitFor(() => expect(document.activeElement).toBe(slot()))
+  noDialog()
+  expect(accountForm().hidden).toBe(true)
 })
 
-it('deleting the row under edit ends the edit, keeps the inset closed, and hands the caret to the neighbour’s Delete — never <body> (manage tabs spec §1.2)', async () => {
-  const reload = deferred<AccountOut[]>()
-  vi.mocked(fetchAccounts).mockResolvedValueOnce([CHECKING, HSA]).mockReturnValueOnce(reload.promise)
-  render(<AccountsCard people={[ME]} />)
-  await screen.findByRole('table', { name: 'Net-worth accounts' })
-  const form = accountForm()
-  expect(form.hidden).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Joint Checking' }))
-  expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
-
-  const remove = screen.getByRole('button', { name: 'Delete Joint Checking' })
-  remove.focus()
-  fireEvent.click(remove)
-  // The delete has answered, and the page's own onDeleted has ended the edit; its reload is still on
-  // the wire. cancelEdit put the caret on the row's Edit — outside the form — so the inset folds away
-  // and the hook leaves the caret where the page put it.
-  await waitFor(() => expect(form.hidden).toBe(true))
-  expect(vi.mocked(deleteAccount)).toHaveBeenCalledWith(10)
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Joint Checking' }))
-
-  await act(async () => {
-    reload.resolve([HSA])
-  })
-  // The row goes with the caret on it; the delete's own hand-back finds it lost and lands it on the
-  // neighbour's Delete — today's fallback, never <body>. The inset stays closed: the roster is not empty.
-  await waitFor(() => expect(row(10)).toBeNull())
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Fidelity HSA' })))
-  expect(form.hidden).toBe(true)
-  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
-})
-
-it('after an edit’s save, focus waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (manage tabs spec §1.2)', async () => {
+it('after an edit’s save the dialog closes and the caret waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (dialog surfaces spec #6, §10.1)', async () => {
   const reload = deferred<AccountOut[]>()
   vi.mocked(fetchAccounts).mockResolvedValueOnce([CHECKING, HSA]).mockReturnValueOnce(reload.promise)
   vi.mocked(updateAccount).mockResolvedValue({ ...HSA, name: 'Fidelity HSA (renamed)' })
@@ -1388,64 +1453,65 @@ it('after an edit’s save, focus waits on the slot while the reload is on the w
   fireEvent.click(screen.getByRole('button', { name: 'Edit Fidelity HSA' }))
   const form = accountForm()
   fireEvent.change(nameBox(), { target: { value: 'Fidelity HSA (renamed)' } })
-  const save = screen.getByRole('button', { name: 'Save account' })
+  const save = within(dialogOf('Edit account')).getByRole('button', { name: 'Save account' })
   save.focus()
   fireEvent.click(save)
-  // The save has answered and ended the edit; its reload is still on the wire. The inset hides with
-  // focus on its Save (jsdom would leave it there), and the hook hands focus to the slot standing in
-  // the inset's place.
-  await waitFor(() => expect(form.hidden).toBe(true))
+  // The save has answered and ended the edit; its reload is still on the wire. The dialog has closed
+  // and parked its form with the caret on its Save, and handed the caret to the slot.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(form.hidden).toBe(true)
   expect(vi.mocked(fetchAccounts)).toHaveBeenCalledTimes(2)
   expect(document.activeElement).toBe(slot())
-  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
 
   await act(async () => {
     reload.resolve([CHECKING, { ...HSA, name: 'Fidelity HSA (renamed)' }])
   })
-  // The page's own move still lands: the saved row's Edit.
+  // The page's own move still lands: the saved row's Edit, the row flashed.
   await waitFor(() =>
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' })),
   )
+  expect(row(11)?.hasAttribute('data-flash')).toBe(true)
   expect(form.hidden).toBe(true)
 })
 
-it('holds Close and Escape while an add is on the wire, so its status is never put away unseen (manage tabs spec §1.2)', async () => {
+it('holds Close, × and Escape while an add is on the wire, so its status is never put away unseen; once saved the dialog has closed and the new row holds the caret (dialog surfaces spec #6, D15)', async () => {
   const SAVINGS: AccountOut = { ...CHECKING, id: 12, name: 'Savings', slug: 'savings', sort_order: 3 }
   const create = deferred<AccountOut>()
   vi.mocked(createAccount).mockReturnValue(create.promise)
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
   openForm()
-  const form = accountForm()
-  const close = () => within(form).getByRole('button', { name: 'Close the new account form' }) as HTMLButtonElement
+  const dialog = dialogOf('New account')
+  const close = () => within(dialog).getByRole('button', { name: 'Close the new account form' }) as HTMLButtonElement
   fireEvent.change(nameBox(), { target: { value: 'Savings' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add account' }))
 
-  // The add is on the wire (the submit ran, not swallowed): Close shows but goes quiet the house way
-  // — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and Escape in
-  // the box does nothing — the caret stays where it was.
+  // The add is on the wire (the submit ran, not swallowed): Close and the dialog's × show but go quiet
+  // the house way — BusyButton's aria-disabled, never natively disabled — so a press is swallowed; and
+  // Escape in the box does nothing — the caret stays where it was.
   expect(vi.mocked(createAccount)).toHaveBeenCalledTimes(1)
   expect(close().getAttribute('aria-disabled')).toBe('true')
   expect(close().disabled).toBe(false)
   fireEvent.click(close())
-  expect(form.hidden).toBe(false)
+  const x = within(dialog).getByRole('button', { name: 'Close' })
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(x)
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(false)
+  expect(dialogOf('New account')).toBe(dialog)
+  expect(accountForm().hidden).toBe(false)
   expect(document.activeElement).toBe(nameBox())
 
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, SAVINGS, HSA])
   await act(async () => {
     create.resolve(SAVINGS)
   })
-  // Saved and reloaded, its status read in the still-open inset: Close is offered again, and Escape
-  // puts the form away.
-  await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
-  expect(form.hidden).toBe(false)
-  fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(true)
+  // Saved and reloaded: the dialog let go (D15), and the new row's Edit holds the caret.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Savings' })))
+  expect(accountForm().hidden).toBe(true)
 })
 
-it('holds an edit’s Cancel and Escape while its save is on the wire, so its refusal never lands in a closed form (manage tabs spec §1.2)', async () => {
+it('holds an edit’s Cancel, × and Escape while its save is on the wire, so its refusal never lands in a closed form (dialog surfaces spec #6)', async () => {
   const RENAMED: AccountOut = { ...HSA, name: 'Fidelity HSA (renamed)' }
   const update = deferred<AccountOut>()
   vi.mocked(updateAccount).mockReturnValue(update.promise)
@@ -1453,29 +1519,31 @@ it('holds an edit’s Cancel and Escape while its save is on the wire, so its re
   await screen.findByRole('table', { name: 'Net-worth accounts' })
   fireEvent.click(screen.getByRole('button', { name: 'Edit Fidelity HSA' }))
   const form = accountForm()
+  const dialog = dialogOf('Edit account')
   const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
   fireEvent.change(nameBox(), { target: { value: 'Fidelity HSA (renamed)' } })
-  const save = screen.getByRole('button', { name: 'Save account' })
+  const save = within(dialog).getByRole('button', { name: 'Save account' })
   save.focus()
   fireEvent.click(save)
 
-  // The save is on the wire (the submit ran, not swallowed): Escape in the box does nothing, and
-  // Cancel goes quiet the house way — BusyButton's aria-disabled, never natively disabled — its press
-  // swallowed. The form stays shown, still editing the row, the draft as typed.
+  // The save is on the wire (the submit ran, not swallowed): Escape in the box does nothing, and Cancel
+  // and the dialog's × go quiet the house way — BusyButton's aria-disabled, never natively disabled —
+  // their presses swallowed. The dialog stays open, still editing the row, the draft as typed.
   expect(vi.mocked(updateAccount)).toHaveBeenCalledWith(11, expect.objectContaining({ name: 'Fidelity HSA (renamed)' }))
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  expect(dialogOf('Edit account')).toBe(dialog)
   expect(nameBox().value).toBe('Fidelity HSA (renamed)')
+  const x = within(dialog).getByRole('button', { name: 'Close' })
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(x)
   expect(cancel().getAttribute('aria-disabled')).toBe('true')
   expect(cancel().disabled).toBe(false)
   fireEvent.click(cancel())
+  expect(dialogOf('Edit account')).toBe(dialog)
   expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
   expect(document.activeElement).toBe(save)
 
-  // The save lands: the edit ends as today — the inset folds away and the saved row's Edit takes the
-  // caret.
+  // The save lands: the edit ends as today — the dialog closes and the saved row's Edit takes the caret.
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, RENAMED])
   await act(async () => {
     update.resolve(RENAMED)
@@ -1483,6 +1551,7 @@ it('holds an edit’s Cancel and Escape while its save is on the wire, so its re
   await waitFor(() =>
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' })),
   )
+  noDialog()
   expect(form.hidden).toBe(true)
 
   // A fresh edit's Cancel and Escape answer again.
@@ -1490,14 +1559,17 @@ it('holds an edit’s Cancel and Escape while its save is on the wire, so its re
   fireEvent.click(editChecking)
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
-  expect(form.hidden).toBe(true)
+  noDialog()
   expect(document.activeElement).toBe(editChecking)
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' }))
+  const editRenamed = screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' })
+  fireEvent.click(editRenamed)
   fireEvent.click(cancel())
+  noDialog()
   expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(editRenamed)
 })
 
-it('a refused edit stays in its form with the server’s sentence in the foot, and Cancel and Escape answer again (manage tabs spec §1.2)', async () => {
+it('a refused edit stays in its dialog with the server’s sentence in the foot, and Cancel and Escape answer again (dialog surfaces spec #6)', async () => {
   const update = deferred<AccountOut>()
   vi.mocked(updateAccount).mockReturnValue(update.promise)
   render(<AccountsCard people={[ME]} />)
@@ -1505,9 +1577,10 @@ it('a refused edit stays in its form with the server’s sentence in the foot, a
   const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
   fireEvent.click(edit)
   const form = accountForm()
+  const dialog = dialogOf('Edit account')
   const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
   fireEvent.change(nameBox(), { target: { value: 'Joint Checking' } })
-  const save = screen.getByRole('button', { name: 'Save account' })
+  const save = within(dialog).getByRole('button', { name: 'Save account' })
   save.focus()
   fireEvent.click(save)
   expect(cancel().getAttribute('aria-disabled')).toBe('true')
@@ -1516,41 +1589,77 @@ it('a refused edit stays in its form with the server’s sentence in the foot, a
     update.reject(new ApiError("account 'joint-checking' already exists", 409))
   })
   // Refused: the edit is still open on its row, the draft as typed, and the server's own sentence
-  // stands in the inset's foot — the form it answers, still on screen.
-  const refusal = await within(form).findByRole('alert')
+  // stands in the form's foot — in the dialog it answers, still open.
+  const refusal = await within(dialog).findByRole('alert')
   expect(refusal.textContent).toBe("account 'joint-checking' already exists")
   expect(form.querySelector('.form-inset-foot')?.contains(refusal)).toBe(true)
+  expect(dialogOf('Edit account')).toBe(dialog)
   expect(form.hidden).toBe(false)
-  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
   expect(nameBox().value).toBe('Joint Checking')
   // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row.
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
   expect(form.hidden).toBe(true)
   expect(document.activeElement).toBe(edit)
 })
 
-it('a delete on the wire leaves the add form’s Close alone — the hold is the form’s own save, not the card’s requests (manage tabs spec §1.2)', async () => {
+it('a delete on the wire leaves the add dialog’s Close and × alone — the hold is the form’s own save, not the card’s requests (dialog surfaces spec #6)', async () => {
   const removal = deferred<{ batchId: string | null }>()
   vi.mocked(deleteAccount).mockReturnValue(removal.promise)
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
-  openForm()
-  const form = accountForm()
-  const close = () => within(form).getByRole('button', { name: 'Close the new account form' }) as HTMLButtonElement
+  // The roster is live until a dialog opens: the delete first, then the slot.
   fireEvent.click(screen.getByRole('button', { name: 'Delete Fidelity HSA' }))
 
   // The delete is on the wire and the card is busy — the rows' controls wait for it…
   expect(vi.mocked(deleteAccount)).toHaveBeenCalledWith(11)
   expect(screen.getByRole('button', { name: 'Delete Joint Checking' }).getAttribute('aria-disabled')).toBe('true')
-  // …but it writes nothing to the inset, so Close is not held, and puts the form away.
-  expect(close().getAttribute('aria-disabled')).toBeNull()
-  fireEvent.click(close())
-  expect(form.hidden).toBe(true)
+  // …but it writes nothing to the form, so the add dialog's Close and × are not held, and Close puts
+  // it away.
+  openForm()
+  const dialog = dialogOf('New account')
+  const close = within(dialog).getByRole('button', { name: 'Close the new account form' })
+  expect(close.getAttribute('aria-disabled')).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBeNull()
+  fireEvent.click(close)
+  noDialog()
+  expect(accountForm().hidden).toBe(true)
 
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING])
   await act(async () => {
     removal.resolve({ batchId: null })
   })
   await waitFor(() => expect(row(11)).toBeNull())
+})
+
+it('an Undo pressed on a toast while the add dialog is open lands on its row only once the dialog has let the page go (dialog surfaces spec §10.1)', async () => {
+  vi.mocked(updateAccountLogged).mockResolvedValue({ data: { ...HSA, is_active: false }, batchId: 'retire-batch' })
+  render(<ToastProvider><AccountsCard people={[ME]} /></ToastProvider>)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, { ...HSA, is_active: false }])
+  fireEvent.click(screen.getByRole('button', { name: 'Retire Fidelity HSA' }))
+  const undo = await screen.findByRole('button', { name: 'Undo' })
+  await screen.findByRole('button', { name: 'Restore Fidelity HSA' })
+
+  // The reader opens the add dialog, then presses the toast's Undo — the toasts stand over the dialog.
+  openForm()
+  fireEvent.change(nameBox(), { target: { value: 'Savings' } })
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA])
+  fireEvent.click(undo)
+  await waitFor(() => expect(vi.mocked(undoBatch)).toHaveBeenCalledWith('retire-batch'))
+  await screen.findByText('Restored Fidelity HSA')
+  await screen.findByRole('button', { name: 'Retire Fidelity HSA' })
+  // Restored under the dialog: the page is inert, so the landing waits — no flash behind the scrim, and
+  // the caret stays in the dialog with the draft.
+  expect(dialogOf('New account')).toBeTruthy()
+  expect(row(11)?.hasAttribute('data-flash')).toBe(false)
+  expect(document.activeElement).toBe(nameBox())
+
+  // The dialog lets go: the restored row is revealed, flashed and its Edit takes the caret.
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  noDialog()
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Fidelity HSA' })))
+  expect(row(11)?.hasAttribute('data-flash')).toBe(true)
+  expect(nameBox().value).toBe('Savings')
 })
