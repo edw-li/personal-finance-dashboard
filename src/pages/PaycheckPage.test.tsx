@@ -1433,6 +1433,15 @@ describe('PaycheckPage — the profile form', () => {
 describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesign spec §3.1)', () => {
   const slotRow = () => screen.getByRole('button', { name: /^\+ New profile/, hidden: true }).parentElement!
 
+  // One-off answers outlive a test that never used them: the file's afterEach (vi.clearAllMocks)
+  // keeps the Once queues, so a test that fails early hands them to the next test's calls. These
+  // tests queue them on fetchProfiles and createProfile. Drop both queues, and give each mock back
+  // the default the file's beforeEach installs, so a call still in flight gets a promise.
+  afterEach(() => {
+    vi.mocked(fetchProfiles).mockReset().mockResolvedValue(PROFILES)
+    vi.mocked(createProfile).mockReset().mockResolvedValue(profile2026)
+  })
+
   it('lists the history first, then "+ New profile", with the form closed under it', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
