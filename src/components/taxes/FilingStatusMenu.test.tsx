@@ -593,9 +593,10 @@ describe('FilingStatusMenu — statuses the year cannot use (2026-12-07 spec §5
     fireEvent.click(radio(/^Single/))
     answer(marriedOptions('married_joint'))
     await settled()
-    // Disabled now, so the caret would be stranded on it: it moves to the year's own status.
+    // Disabled now, so the caret would be stranded on it: it moves to the year's own status. The move
+    // is the passive effect of the answer's commit, which settled() can see before that effect runs.
     expect(radio(/^Single/).disabled).toBe(true)
-    expect(document.activeElement).toBe(radio(/^Married filing jointly/))
+    await waitFor(() => expect(document.activeElement).toBe(radio(/^Married filing jointly/)))
   })
 
   it('leaves the caret where it is when it was not on the choice the rules disable', async () => {
