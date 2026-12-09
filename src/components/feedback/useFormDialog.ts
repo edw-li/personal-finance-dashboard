@@ -37,7 +37,8 @@ export interface FormDialogOptions {
   subtitle?: string
   size?: 's' | 'm' | 'l'
   /** × and Escape during an edit: the page's own Cancel, which ends the edit (and with it the dialog).
-   *  A page that declines keeps the dialog open (the entry is controlled, review decision I5). */
+   *  A page that declines keeps the dialog open (the entry is controlled, review decision I5). Without
+   *  one, × goes quiet and Escape holds during an edit (review M-2): only the page's Save or Cancel ends it. */
   onCancelEdit?: () => void
   /** The field that takes the caret on open, '#card-name'; default the form's first field. */
   focusOnOpen?: string
@@ -112,6 +113,9 @@ export function useFormDialog({
     if (now.editing) now.onCancelEdit?.()
     else setOpened(false)
   }, [latest])
+  // An edit its page gives no cancel to (review M-2): × could only be ignored, so it goes quiet the house
+  // way — aria-disabled, the press swallowed, Escape held — as it does while the save is in flight.
+  const held = busy || (editing && onCancelEdit === undefined)
   return {
     shown,
     closable,
@@ -127,7 +131,7 @@ export function useFormDialog({
       subtitle,
       size,
       keepMounted: true,
-      busy,
+      busy: held,
       closeOnBackdrop: false,
       returnTo: slotRef,
       onClose,

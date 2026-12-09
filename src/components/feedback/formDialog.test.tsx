@@ -34,6 +34,8 @@ interface CardProps {
   /** The page's Cancel puts the caret back on the row's Edit — at once, in the handler, or from an
    *  effect of the commit that ends the edit (review I-3). */
   cancelLands?: 'now' | 'effect'
+  /** The page passes no onCancelEdit: its edit ends only by its own Save or Cancel. */
+  noCancel?: boolean
 }
 
 /** A manage card in miniature, wired the way Phase 2 wires one: the list, its "+ New card" slot, and
@@ -50,6 +52,7 @@ function Card({
   landOnSaved = false,
   slotAfter = false,
   cancelLands,
+  noCancel = false,
 }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -75,7 +78,7 @@ function Card({
     title: editing === null ? 'New card' : 'Edit card',
     subtitle: editing === null ? 'Lands at the end of the list' : undefined,
     size: 'l',
-    onCancelEdit: () => {
+    onCancelEdit: noCancel ? undefined : () => {
       if (vetoCancel) return
       setEditing(null)
       if (cancelLands === 'now') document.querySelector<HTMLElement>(`[data-edit="${editing}"]`)?.focus()
@@ -258,6 +261,26 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     escape()
     noDialog()
     expect(document.activeElement).toBe(slot())
+  })
+
+  it('quiets × in an edit its page gives no cancel to, the house way, and holds Escape (M-2)', () => {
+    renderCard({ noCancel: true })
+    // Adding needs no page cancel: × speaks.
+    fireEvent.click(slot())
+    expect(within(dialogOf('New card')).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBeNull()
+    escape()
+    noDialog()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    const dialog = dialogOf('Edit card')
+    const close = within(dialog).getByRole('button', { name: 'Close' })
+    expect(close.getAttribute('aria-disabled')).toBe('true')
+    expect((close as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(close)
+    escape()
+    expect(dialogOf('Edit card')).toBe(dialog)
+    // The page's own Save still ends it.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save card' }))
+    noDialog()
   })
 
   it("closes an edit's dialog once the page ends the edit (its save)", () => {
