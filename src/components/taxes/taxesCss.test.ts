@@ -107,6 +107,21 @@ describe('the recommended filing status (taxes.css)', () => {
   })
 })
 
+// New tax year… opens a dialog (2026-12-09 dialog surfaces spec §4 #16). Its content is portaled to
+// <body>, out of the title row, so a rule that reached it through the menu's wrapper in the page is
+// anchored on the dialog's own content instead; the popover's anchoring and placement go.
+describe('New tax year… as a dialog (taxes.css)', () => {
+  it('anchors the create banner’s gap on the dialog’s content, not on the menu in the title row', () => {
+    expect(CSS).toContain('.tax-year-dialog .error-banner { margin-top: 0.6rem; }')
+    expect(CSS).not.toContain('.tax-year-menu .error-banner')
+  })
+
+  it('drops the popover’s anchor and placement', () => {
+    expect(CSS).not.toContain('.tax-year-menu .popover-surface')
+    expect(CSS).not.toMatch(/\.tax-year-menu \{/)
+  })
+})
+
 // Taxes → Inputs as cards (2026-12-08 input pages redesign spec §2.3): one track template per card
 // — the label, then a 120px box track (two on a married year) — so the boxes line up down a stack;
 // the chip on a line of its own; the total at the foot under a divider, in the text's own ink.

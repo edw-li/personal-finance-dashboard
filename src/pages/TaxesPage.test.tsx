@@ -19,6 +19,7 @@ import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import TaxesPage from './TaxesPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate } from '../testing/filingFixtures'
 import { ConfirmProvider } from '../components/feedback/confirm'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
@@ -1387,8 +1388,8 @@ describe('TaxesPage', () => {
     renderPage('/taxes?section=summary')
     await screen.findByText(/no tax years yet/i)
 
-    // The exact label, pinned once: every other test here finds it by pattern. It lives inside
-    // the year menu's popover now, so the helper opens that first.
+    // The exact label, pinned once: every other test here finds it by pattern. It lives in the
+    // year menu's dialog now, so the helper opens that first.
     expect(deleteYearButton().getAttribute('aria-disabled') === 'true').toBe(true)
     expect(screen.getByRole('button', { name: 'Delete year…' })).toBeTruthy()
     // A shut door asks nothing and sends nothing.
@@ -2717,7 +2718,7 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     await waitFor(() => expect(vi.mocked(patchTaxYear)).toHaveBeenCalledWith(2023, { filing_status: 'married_joint' }))
   })
 
-  it('creates a year from the New tax year popover and closes it; Escape dismisses it', async () => {
+  it('creates a year from the New tax year dialog and closes it; Escape dismisses it', async () => {
     vi.mocked(fetchTaxYears)
       .mockResolvedValueOnce([year2023, year2024])
       .mockResolvedValueOnce([year2023, year2024, year2025])
@@ -2730,8 +2731,11 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     expect(trigger.getAttribute('aria-haspopup')).toBe('dialog')
     expect(trigger.closest('.page-frame-actions')).toBeTruthy()
     fireEvent.click(trigger)
+    // A small dialog over the page now, where the anchored popover was (2026-12-09 dialog
+    // surfaces spec §4 #16); the trigger stays in the title row.
     const dialog = screen.getByRole('dialog', { name: 'New tax year' })
-    expect(dialog.classList.contains('popover-surface')).toBe(true)
+    expect(dialog.classList.contains('dialog-s')).toBe(true)
+    expect(dialog.closest('.page-frame-actions')).toBeNull()
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect((within(dialog).getByLabelText('New year') as HTMLInputElement).value).toBe('2025')
     // The create hint names what is copied: the newest year's Single tables and their deductions
@@ -2744,15 +2748,43 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create year' }))
     await waitFor(() => expect(vi.mocked(cloneBrackets)).toHaveBeenCalledWith(2025, 2024))
-    // Created: the popover closes and the page is on the new year.
+    // Created: the dialog closes and the page is on the new year.
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
     expect(await screen.findByRole('button', { name: '2025' })).toBeTruthy()
 
-    // Escape dismisses it (the shared usePopoverDismiss).
+    // Escape dismisses it (the dialog layer's own Escape).
     fireEvent.click(screen.getByRole('button', { name: 'New tax year…' }))
     const reopened = screen.getByRole('dialog', { name: 'New tax year' })
     fireEvent.keyDown(within(reopened).getByLabelText('New year'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
+  })
+
+  it('lands the caret on New tax year… once Create has closed its dialog, with the new year loading behind it', async () => {
+    // Browser focus rules (dialog surfaces, review decision I7): the inert page takes no caret
+    // while the dialog is up, so the trigger can only take it once the dialog has gone.
+    const restoreFocus = installRealisticFocus()
+    try {
+      vi.mocked(fetchTaxYears)
+        .mockResolvedValueOnce([year2023, year2024])
+        .mockResolvedValueOnce([year2023, year2024, year2025])
+      renderPage('/taxes?section=summary', { withDialogs: true })
+      await readyInputs()
+      const trigger = screen.getByRole('button', { name: 'New tax year…' })
+      fireEvent.click(trigger)
+      expect(trigger.closest('[inert]')).not.toBeNull()
+      expect(document.activeElement).toBe(screen.getByLabelText('New year'))
+
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'New tax year' })).getByRole('button', { name: 'Create year' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
+      expect(trigger.closest('[inert]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      // …and it stays there while the page moves onto the year it made.
+      expect(await screen.findByRole('button', { name: '2025' })).toBeTruthy()
+      await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2025))
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      restoreFocus()
+    }
   })
 
   it('a delete accepted while create is in flight or after a year switch cannot run', async () => {
@@ -2793,10 +2825,11 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
   })
 })
 
-/** The year menu's popover — opened when a helper needs what is inside it (the year box, Create,
- *  the delete door). Idempotent: a popover already open is left alone. */
+/** The year menu's dialog — opened when a helper needs what is inside it (the year box, Create,
+ *  the delete door). Idempotent: a dialog already open is left alone. Mounted on open, so the year
+ *  box is there exactly while it is open — in the dialog layer, or inline without one. */
 function openYearManagement() {
-  if (document.querySelector('.tax-year-menu .popover-surface') === null) {
+  if (document.getElementById('new-tax-year') === null) {
     fireEvent.click(screen.getByRole('button', { name: 'New tax year…' }))
   }
 }

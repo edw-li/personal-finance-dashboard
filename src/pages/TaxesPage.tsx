@@ -1003,7 +1003,7 @@ export default function TaxesPage() {
 
   /**
    * Create the year in the box. Resolves TRUE when the year now exists (TaxYearMenu closes its
-   * popover on it), FALSE when nothing was created — a refused year, a declined discard, a 409.
+   * dialog on it), FALSE when nothing was created — a refused year, a declined discard, a 409.
    * Everything after the request resolves is bookkeeping around a year that EXISTS, so none of it
    * may ever be reported as a create failure.
    */
@@ -1071,11 +1071,12 @@ export default function TaxesPage() {
   }
 
   // The FOURTH reload door (chips, Retry, create, delete). The question — "Delete tax year 2024?
-  // All of its inputs, brackets and deductions & credits will be deleted." — is asked INSIDE the
-  // year menu's popover (TaxYearMenu's arm-and-confirm, 2026-09-13 polish spec §11), so by the time
-  // this runs it has been answered. No confirmDiscard() either: deleting the year throws away the
-  // SAVED inputs, brackets and deductions & credits as well as the typed ones, so "discard unsaved
-  // changes?" is a weaker question with nothing left to add. One question, never two.
+  // All of its inputs, brackets and deductions & credits will be deleted." — is asked by the
+  // delete door in the year menu's dialog (TaxYearMenu's anchored confirm, 2026-09-13 polish spec
+  // §11; a dialog since 2026-12-09), so by the time this runs it has been answered. No
+  // confirmDiscard() either: deleting the year throws away the SAVED inputs, brackets and
+  // deductions & credits as well as the typed ones, so "discard unsaved changes?" is a weaker
+  // question with nothing left to add. One question, never two.
   const deleteYear = () => {
     if (selectedYear === null) return
     const year = selectedYear
