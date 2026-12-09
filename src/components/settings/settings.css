@@ -126,15 +126,7 @@
   max-width: 320px;
 }
 
-.accounts-form {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.6rem 0.8rem;
-  margin-bottom: 0.9rem;
-}
-
-.settings-card-form label,
-.accounts-form label {
+.settings-card-form label {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -145,14 +137,13 @@
   color: var(--muted);
 }
 
-/* The checkbox is the one control whose label reads left-to-right, in sentence case. */
-.accounts-form label.accounts-check {
+/* The checkbox is the one field whose label reads left to right — the box, then its words — on a
+   line of its own in the Accounts inset (.form-field-wide, 2026-12-08 manage tabs spec §3.4). The
+   grammar's .form-field is already sentence case at 0.78rem; only the direction is this field's. */
+.form-field.accounts-check {
   flex-direction: row;
   align-items: center;
   gap: 0.4rem;
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 0.78rem;
 }
 
 .settings-card-actions {
@@ -224,12 +215,6 @@
 .accounts-table tr.is-editing td,
 .category-table tr.is-editing td {
   background: var(--surface-2);
-}
-
-@media (max-width: 900px) {
-  .accounts-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* Contribution limits (2026-08-27 spec §5): the year chips sit above a single-column

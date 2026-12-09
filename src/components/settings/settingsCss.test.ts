@@ -9,12 +9,15 @@ function stripComments(css: string): string {
 }
 
 /** Every declaration of `selector`, concatenated — a rule split across two blocks (or
- *  repeated under a media query) still answers as one. */
+ *  repeated under a media query) still answers as one. The `}`, `{` or `,` before a selector is
+ *  looked behind at, not consumed: consumed, the `}` closing one block could not also open the
+ *  next, so a block straight after another of the same selector went unread (the shared card
+ *  form's two label blocks, adjacent since the Accounts form left the stack — 2026-12-08). */
 function declarationsFor(css: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const blocks = [...stripComments(css).matchAll(new RegExp(`(^|[,{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g'))]
+  const blocks = [...stripComments(css).matchAll(new RegExp(`(?<=^|[,{}])\\s*${escaped}\\s*\\{([^}]*)\\}`, 'g'))]
   if (blocks.length === 0) throw new Error(`no ${selector} block`)
-  return blocks.map((m) => m[2]).join(' ')
+  return blocks.map((m) => m[1]).join(' ')
 }
 
 const settings = readFileSync(path.resolve(__dirname, 'settings.css'), 'utf8')
@@ -138,6 +141,22 @@ describe('settings.css', () => {
   it('drops the Spending categories form grid — the inset wears the grammar', () => {
     expect(() => declarationsFor(settings, '.category-form')).toThrow()
     expect(stripComments(settings)).not.toMatch(/\.category-form\b/)
+  })
+
+  // Accounts (2026-12-08 manage tabs spec §3.4): the roster's form is a grammar inset too — its
+  // three-column grid, its 900px two-column step and its selector in the upper-case label stack go;
+  // the checkbox keeps reading left to right; the shared management form (Assistant, Calendar feed,
+  // Limits, Plan assumptions, Price refresh) keeps its label stack.
+  it('drops the Accounts form grid and its narrow step, keeps the checkbox a row, and leaves the shared card form alone', () => {
+    expect(() => declarationsFor(settings, '.accounts-form')).toThrow()
+    expect(stripComments(settings)).not.toMatch(/\.accounts-form\b/)
+    const check = declarationsFor(settings, '.form-field.accounts-check')
+    expect(check).toContain('flex-direction: row;')
+    expect(check).toContain('align-items: center;')
+    expect(check).toContain('gap: 0.4rem;')
+    const shared = declarationsFor(settings, '.settings-card-form label')
+    expect(shared).toContain('max-width: 320px;')
+    expect(shared).toContain('text-transform: uppercase;')
   })
 })
 

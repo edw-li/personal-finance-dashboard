@@ -6,6 +6,7 @@ import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
 import NetWorthAccountsCard from './AccountsCard'
 import PortfolioAccountsCard from './PortfolioAccountsCard'
+import { expectInDocumentOrder } from '../../testing/domOrder'
 
 function AccountsCard({ people }: { people: PersonOut[] }) {
   return <><NetWorthAccountsCard people={people} /><PortfolioAccountsCard people={people} /></>
@@ -250,6 +251,16 @@ const headings = () =>
   )
 /** The card's reorder live region (the toast layer's alert region is a <div>). */
 const live = () => document.querySelector('span[aria-live="assertive"]')?.textContent ?? ''
+/** The add/edit form, found through its first box: a label query reaches a hidden form too. */
+const nameBox = () => screen.getByLabelText('Account name') as HTMLInputElement
+const accountForm = () => nameBox().closest('form') as HTMLFormElement
+/** The "+ New account" slot. "· draft kept" may trail its name, and its row hides while the inset shows. */
+const slot = () => screen.getByRole('button', { name: /^\+ New account/, hidden: true })
+/** Opens the inset the way a reader does, and proves it opened (2026-12-08 manage tabs spec §4). */
+function openForm() {
+  fireEvent.click(slot())
+  expect(accountForm().hidden).toBe(false)
+}
 
 it('reveals the account editor, saves back to the row and cancels with Escape', async () => {
   render(<AccountsCard people={[ME]} />)
@@ -306,6 +317,7 @@ it('renders the roster with owner names, joint spelled out', async () => {
 it('creates an account with owner, parent and the component flag', async () => {
   render(<AccountsCard people={[ME, PARTNER]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
 
   fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Partner 401(k)' } })
   fireEvent.change(screen.getByLabelText('Group'), { target: { value: 'pre_tax' } })
@@ -428,6 +440,7 @@ it('renders a rejected save verbatim in the card error slot', async () => {
   )
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
 
   fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Joint Checking' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
@@ -568,6 +581,7 @@ it('still names a parent the component flag forgot', async () => {
 it('refuses a component with no parent, in the server\'s own sentence', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
 
   fireEvent.change(screen.getByLabelText('Account name'), {
     target: { value: 'Traditional slice' },
@@ -589,6 +603,7 @@ it('refuses a component with no parent, in the server\'s own sentence', async ()
 it('refuses a parent link with no component flag, in the server\'s own sentence', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
 
   fireEvent.change(screen.getByLabelText('Account name'), {
     target: { value: 'Traditional slice' },
@@ -608,6 +623,7 @@ it('refuses a parent link with no component flag, in the server\'s own sentence'
 it('clears the refusal as soon as the pair is fixed', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
 
   fireEvent.change(screen.getByLabelText('Account name'), {
     target: { value: 'Traditional slice' },
@@ -633,6 +649,7 @@ it('clears the refusal as soon as the pair is fixed', async () => {
 it('renders a validation error inline with no Retry beside it (motion spec §9)', async () => {
   render(<AccountsCard people={[ME]} />)
   await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
   fireEvent.submit(screen.getByRole('button', { name: 'Add account' }).closest('form')!)
 
   const alert = await screen.findByRole('alert')
@@ -1153,19 +1170,209 @@ it('holds every roster button while a row is lifted — the portfolio labels sta
   expect(edit().getAttribute('aria-disabled')).toBeNull()
 })
 
-it('says what the order is for and how to change it (spec §8.1)', async () => {
+it('says what the order is for above the roster, and how to change it in the card’s ⓘ (spec §8.1; manage tabs spec §1.5)', async () => {
   render(<AccountsCard people={[ME]} />)
   const table = await screen.findByRole('table', { name: 'Net-worth accounts' })
 
   const note = screen.getByText(
     'The Monthly update lists accounts in this order within each person and group — a spreadsheet column pasted there fills them in this order too.',
   )
-  // Under the roster, above the Portfolio accounts heading.
-  expect(table.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // The same words, now the roster's rules line…
+  expect(note.className).toBe('drill-hint form-rules')
+  // …above the roster, and still in the Accounts card, above the Portfolio accounts heading.
+  expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const labelsHeading = document.querySelector('.portfolio-accounts-heading') as HTMLElement
   expect(note.compareDocumentPosition(labelsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /^About The net-worth roster/ }))
   expect(screen.getByRole('tooltip').textContent).toContain(
     'Drag a row by its grip to reorder accounts within their group; a parent brings its components with it.',
   )
+})
+
+// --- the list first, the form on demand (2026-12-08 manage tabs spec §1.2, §3.4) ---
+
+it('opens the add form from the "+ New account" slot under the roster, and Close hands the caret back (manage tabs spec §1.2)', async () => {
+  render(<AccountsCard people={[ME]} />)
+  const table = await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const form = accountForm()
+  expect(form.hidden).toBe(true)
+  expect(form.className).toBe('form-inset form-inset-raised')
+  // The list first, then the slot, the inset standing in its place.
+  expectInDocumentOrder(table, slot(), form)
+
+  fireEvent.click(slot())
+  expect(form.hidden).toBe(false)
+  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
+  // The field an Edit focuses too: the form's first input.
+  expect(document.activeElement).toBe(nameBox())
+  expect(within(form).getByRole('heading', { name: 'New account' })).toBeTruthy()
+  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('lands at the end of its group')
+
+  fireEvent.change(screen.getByLabelText('Owner'), { target: { value: '1' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Close the new account form' }))
+  expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(slot())
+  // The draft stays as typed, and the slot says so.
+  expect(slot().textContent).toBe('+ New account · draft kept')
+  expect((screen.getByLabelText('Owner') as HTMLSelectElement).value).toBe('1')
+})
+
+it('keeps the five fields in their order in one grid, the component flag on a line of its own, and the validation’s selectors holding (manage tabs spec §3.4)', async () => {
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
+  const form = accountForm()
+
+  const expected = ['Account name', 'Group', 'Owner', 'Parent account', 'Component of the parent'].map(
+    (label) => screen.getByLabelText(label),
+  )
+  const controls = [...form.querySelectorAll('input, select')]
+  expect(controls.length).toBe(expected.length)
+  controls.forEach((control, index) => expect(control).toBe(expected[index]))
+  // submit()'s three reveals: the first input, the parent's name, the one checkbox.
+  expect(form.querySelector('input')).toBe(screen.getByLabelText('Account name'))
+  expect(form.querySelector('select[name="parent_account_id"]')).toBe(screen.getByLabelText('Parent account'))
+  expect(form.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+  // One group: every field a grid cell, the checkbox spanning the grid.
+  const grid = form.querySelector('.form-fields') as HTMLElement
+  expect([...grid.children].map((field) => field.className)).toEqual([
+    'form-field',
+    'form-field',
+    'form-field',
+    'form-field',
+    'form-field form-field-wide accounts-check',
+  ])
+  // Today's buttons and status, in the foot.
+  expect(
+    form.querySelector('.form-inset-foot')?.contains(screen.getByRole('button', { name: 'Add account' })),
+  ).toBe(true)
+})
+
+it('Escape folds the add form away like Close, keeping the draft (manage tabs spec §1.2)', async () => {
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
+  fireEvent.change(nameBox(), { target: { value: 'Partner 401(k)' } })
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(accountForm().hidden).toBe(true)
+  expect(document.activeElement).toBe(slot())
+  expect(nameBox().value).toBe('Partner 401(k)')
+})
+
+it('an Edit opens the inset as "Edit account", naming the row, and its Escape folds it back to the row (manage tabs spec §1.2)', async () => {
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
+  fireEvent.click(edit)
+  const form = accountForm()
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  expect(form.querySelector('.form-inset-mode')?.textContent).toBe('Fidelity HSA')
+  // An edit has Cancel; Close is add mode's.
+  expect(screen.queryByRole('button', { name: 'Close the new account form', hidden: true })).toBeNull()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(document.activeElement).toBe(edit)
+  expect(form.hidden).toBe(true)
+})
+
+it('an Edit begun with the add form open leaves it open in add mode when the edit ends (manage tabs spec §1.2)', async () => {
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
+  const edit = screen.getByRole('button', { name: 'Edit Fidelity HSA' })
+  fireEvent.click(edit)
+  expect(within(accountForm()).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(document.activeElement).toBe(edit)
+  expect(accountForm().hidden).toBe(false)
+  expect(within(accountForm()).getByRole('heading', { name: 'New account' })).toBeTruthy()
+  expect(within(accountForm()).getByRole('button', { name: 'Close the new account form' })).toBeTruthy()
+})
+
+it('shows the inset as the empty roster’s state — no Close, under the note that says so (manage tabs spec §1.2)', async () => {
+  vi.mocked(fetchAccounts).mockResolvedValue([])
+  render(<AccountsCard people={[ME]} />)
+  const note = await screen.findByText('No accounts yet — add the first one below.')
+  const form = accountForm()
+  expect(form.hidden).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Close the new account form', hidden: true })).toBeNull()
+  expect((slot().parentElement as HTMLElement).hidden).toBe(true)
+  expectInDocumentOrder(note, form)
+  // As today, the rules speak only about a roster that is there.
+  expect(document.querySelector('#accounts .form-rules')).toBeNull()
+})
+
+it('stays open after an add, the boxes reset for the next account, the caret on the new row (manage tabs spec §1.2)', async () => {
+  const SAVINGS: AccountOut = { ...CHECKING, id: 12, name: 'Savings', slug: 'savings', sort_order: 3 }
+  vi.mocked(createAccount).mockResolvedValue(SAVINGS)
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, SAVINGS, HSA])
+  fireEvent.change(nameBox(), { target: { value: 'Savings' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Savings' })))
+  expect(accountForm().hidden).toBe(false)
+  expect(nameBox().value).toBe('')
+})
+
+it('a delete whose neighbour went too hands the caret to the slot while the inset is closed (manage tabs spec §1.2)', async () => {
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA, TRAD])
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  expect(accountForm().hidden).toBe(true)
+  // The HSA went in another tab meanwhile: the reload after the delete brings the checking account
+  // alone, so the row beside the 401(k) is gone too, and the form's box is hidden.
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING])
+  const remove = screen.getByRole('button', { name: 'Delete Fidelity Traditional 401(k)' })
+  remove.focus()
+  fireEvent.click(remove)
+  await waitFor(() => expect(row(20)).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(slot()))
+  expect(accountForm().hidden).toBe(true)
+})
+
+it('deleting the last account opens the inset as the empty roster’s state and hands its first box the caret (manage tabs spec §1.2)', async () => {
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING])
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  expect(accountForm().hidden).toBe(true)
+  vi.mocked(fetchAccounts).mockResolvedValue([])
+  const remove = screen.getByRole('button', { name: 'Delete Joint Checking' })
+  remove.focus()
+  fireEvent.click(remove)
+  await screen.findByText('No accounts yet — add the first one below.')
+  await waitFor(() => expect(document.activeElement).toBe(nameBox()))
+  expect(accountForm().hidden).toBe(false)
+})
+
+it('after an edit’s save, focus waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (manage tabs spec §1.2)', async () => {
+  const reload = deferred<AccountOut[]>()
+  vi.mocked(fetchAccounts).mockResolvedValueOnce([CHECKING, HSA]).mockReturnValueOnce(reload.promise)
+  vi.mocked(updateAccount).mockResolvedValue({ ...HSA, name: 'Fidelity HSA (renamed)' })
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Fidelity HSA' }))
+  const form = accountForm()
+  fireEvent.change(nameBox(), { target: { value: 'Fidelity HSA (renamed)' } })
+  const save = screen.getByRole('button', { name: 'Save account' })
+  save.focus()
+  fireEvent.click(save)
+  // The save has answered and ended the edit; its reload is still on the wire. The inset hides with
+  // focus on its Save (jsdom would leave it there), and the hook hands focus to the slot standing in
+  // the inset's place.
+  await waitFor(() => expect(form.hidden).toBe(true))
+  expect(vi.mocked(fetchAccounts)).toHaveBeenCalledTimes(2)
+  expect(document.activeElement).toBe(slot())
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
+
+  await act(async () => {
+    reload.resolve([CHECKING, { ...HSA, name: 'Fidelity HSA (renamed)' }])
+  })
+  // The page's own move still lands: the saved row's Edit.
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' })),
+  )
+  expect(form.hidden).toBe(true)
 })

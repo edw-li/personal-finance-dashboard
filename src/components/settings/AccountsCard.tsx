@@ -22,6 +22,8 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../feedback/reveal'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { useFormInset } from '../feedback/useFormInset'
 import { useLatest } from '../reorder/useLatest'
 import DragHandle from '../reorder/DragHandle'
 import {
@@ -139,6 +141,14 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     setLastAccounts(accounts)
     setPendingOrder(null)
   }
+  // The form is an inset under the roster now, opened on demand (2026-12-08 manage tabs spec §3.4,
+  // §1.2). An edit's save clears editingId before its reload lands: the inset hides with focus still
+  // on its Save, the hook hands focus to the "+ New account" slot, and the landing effect above puts
+  // it on the saved row's Edit once the reload is in.
+  const inset = useFormInset({ formRef, editing: editingId !== null, empty: loaded && accounts.length === 0 })
+  // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
+  // and renamed: `shown` is already the rows the roster draws.
+  const { shown: insetShown, slotRef } = inset
 
   // Returns its promise: every write RETURNS the reload it starts, so the card stays busy — grips
   // parked — until the roster it changed is back on screen. Released any earlier, a drop could
@@ -279,9 +289,15 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
         if (latest.current.editingId === account.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      focusAfter: () => neighbour?.isConnected
-        ? neighbour.querySelector<HTMLButtonElement>('[data-delete]')
-        : formRef.current?.querySelector<HTMLInputElement>('input') ?? null,
+      // Today's fallbacks, then the inset's (2026-12-08 manage tabs spec §1.2): the neighbour's
+      // Delete; else the form's first field while the inset shows (an emptied roster shows it, and the
+      // reload has committed by now); else the "+ New account" slot — never a hidden box.
+      focusAfter: () => {
+        if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
+        const editor = formRef.current
+        if (editor === null) return null
+        return editor.hidden ? slotRef.current : editor.querySelector<HTMLInputElement>('input')
+      },
       onRestored: () => latest.current.load(),
       restoredRow: () => findRow(account.id),
     }))
@@ -513,99 +529,17 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
       {!loaded && loadError === null && <SettingsGhost height={1114} />}
       {loaded && (
         <>
-          <form
-            ref={formRef}
-            className="accounts-form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit()
-            }}
-          >
-            <label>
-              Account name
-              <input
-                className="field-input"
-                value={form.name}
-                onChange={(e) => setText('name')(e.target.value)}
-              />
-            </label>
-            <label>
-              Group
-              <select
-                className="field-input"
-                value={form.group}
-                onChange={(e) => {
-                  setForm((f) => ({ ...f, group: e.target.value as AccountGroup }))
-                  setFormError(null)
-                  saveState.clearError()
-                }}
-              >
-                {GROUP_ORDER.map((group) => (
-                  <option key={group} value={group}>
-                    {GROUP_LABELS[group]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Owner
-              <select
-                className="field-input"
-                value={form.person_id}
-                onChange={(e) => setText('person_id')(e.target.value)}
-              >
-                <option value="">Joint</option>
-                {people.map((person) => (
-                  <option key={person.id} value={String(person.id)}>
-                    {person.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Parent account
-              <select
-                className="field-input"
-                value={form.parent_account_id}
-                name="parent_account_id"
-                onChange={(e) => setText('parent_account_id')(e.target.value)}
-              >
-                <option value="">— none —</option>
-                {parentOptions.map((account) => (
-                  <option key={account.id} value={String(account.id)}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="accounts-check">
-              <input
-                type="checkbox"
-                checked={form.is_component}
-                onChange={(e) => {
-                  setForm((f) => ({ ...f, is_component: e.target.checked }))
-                  setFormError(null)
-                  saveState.clearError()
-                }}
-              />
-              Component of the parent
-            </label>
-            <div className="settings-card-actions">
-              <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy}>
-                {editingId !== null ? 'Save account' : 'Add account'}
-              </SaveButton>
-              {editingId !== null && (
-                <button type="button" className="button" onClick={cancelEdit}>
-                  Cancel
-                </button>
-              )}
-              {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
-            </div>
-          </form>
           {accounts.length === 0 ? (
-            <p className="empty-note">No accounts yet — add the first one above.</p>
+            <p className="empty-note">No accounts yet — add the first one below.</p>
           ) : (
             <>
+              {/* The rules line (2026-12-08 manage tabs spec §1.5): what the order is FOR (2026-09-23
+                  reorder spec §8.1) — the wizard walks it inside each person's section, and a
+                  positional paste fills it — said above the rows it governs. */}
+              <p className="drill-hint form-rules">
+                The Monthly update lists accounts in this order within each person and group — a
+                spreadsheet column pasted there fills them in this order too.
+              </p>
               <div className="settings-scroll">
                 {/* Named because the card now carries TWO tables (screen readers and the
                     role queries both need to tell them apart). Grouped (reorder spec §4.2):
@@ -649,18 +583,117 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                   grips' aria-describedby target and the lift/move/drop announcements. */}
               <ReorderInstructions id={reorder.instructionsId} />
               <ReorderLiveRegion text={reorder.announcement} />
-              {/* What the order is FOR (2026-09-23 reorder spec §8.1): the wizard walks it inside
-                  each person's section, and a positional paste fills it — so moving a row here
-                  moves where a pasted value lands. */}
-              <p className="settings-note">
-                The Monthly update lists accounts in this order within each person and group — a
-                spreadsheet column pasted there fills them in this order too.
-              </p>
             </>
           )}
+          <FormAddSlot
+            inset={inset}
+            label="+ New account"
+            draftKept={editingId === null && JSON.stringify(form) !== JSON.stringify(EMPTY_ACCOUNT)}
+          />
+          {/* One group, in the fields' own order — name, group, owner, parent, then the component flag
+              on a line of its own — so submit()'s reveals still find the first input,
+              select[name="parent_account_id"] and the one checkbox. */}
+          <form
+            ref={formRef}
+            className="form-inset form-inset-raised"
+            hidden={!insetShown}
+            onSubmit={(e) => {
+              e.preventDefault()
+              submit()
+            }}
+          >
+            <div className="form-inset-head">
+              <h3 className="form-inset-title">{editingId !== null ? 'Edit account' : 'New account'}</h3>
+              <span className="form-inset-mode">
+                {editingId !== null ? (storedAccount?.name ?? '') : 'lands at the end of its group'}
+              </span>
+            </div>
+            <div className="form-fields">
+              <label className="form-field">
+                Account name
+                <input
+                  className="field-input"
+                  value={form.name}
+                  onChange={(e) => setText('name')(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                Group
+                <select
+                  className="field-input"
+                  value={form.group}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, group: e.target.value as AccountGroup }))
+                    setFormError(null)
+                    saveState.clearError()
+                  }}
+                >
+                  {GROUP_ORDER.map((group) => (
+                    <option key={group} value={group}>
+                      {GROUP_LABELS[group]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-field">
+                Owner
+                <select
+                  className="field-input"
+                  value={form.person_id}
+                  onChange={(e) => setText('person_id')(e.target.value)}
+                >
+                  <option value="">Joint</option>
+                  {people.map((person) => (
+                    <option key={person.id} value={String(person.id)}>
+                      {person.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-field">
+                Parent account
+                <select
+                  className="field-input"
+                  value={form.parent_account_id}
+                  name="parent_account_id"
+                  onChange={(e) => setText('parent_account_id')(e.target.value)}
+                >
+                  <option value="">— none —</option>
+                  {parentOptions.map((account) => (
+                    <option key={account.id} value={String(account.id)}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="form-field form-field-wide accounts-check">
+                <input
+                  type="checkbox"
+                  checked={form.is_component}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, is_component: e.target.checked }))
+                    setFormError(null)
+                    saveState.clearError()
+                  }}
+                />
+                Component of the parent
+              </label>
+            </div>
+            <div className="form-inset-foot">
+              <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy}>
+                {editingId !== null ? 'Save account' : 'Add account'}
+              </SaveButton>
+              {editingId !== null && (
+                <button type="button" className="button" onClick={cancelEdit}>
+                  Cancel
+                </button>
+              )}
+              <FormInsetClose inset={inset} what="new account" />
+              {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
+            </div>
+          </form>
         </>
       )}
-
     </section>
   )
 }
