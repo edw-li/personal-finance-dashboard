@@ -246,3 +246,21 @@ Implementation: `size: 'l'` in the request.
   error; Save closes and flashes the row; the caret returns to the row's Set price.
 - Holding details open at `l`.
 - No sync focus while the page is inert; every landing proved under `installRealisticFocus()`.
+
+## As built (where it differs from the tasks above, and the controller's round-2 facts)
+
+- **D16 in every close.** BudgetPanel's `closeEditor`, SecuritiesPanel's `closePrice` and the targets editor's
+  close and save paths call `blurActiveInside(<the editor's root>)` before their landing, as the common brief asks
+  of every handler that ended an edit by focusing the page. Budgets came first without it and got its own fix
+  commit with a test (a typed "=400+25" closed with × reaches the draft as 425.00).
+- **#14 keeps a guarded mount reveal.** The open reveals the first target cell after `flushSync` (decision 4's
+  form still sits in the hidden holder when its own effect runs at that mount). The mount effect stays for a
+  form re-seeded while the dialog is open (a new `updated_at`), skipped when the form is inside `[hidden]`.
+- **#14's trigger is also `returnTo`** (rendered first, so the ref is read at open): the fallback if a landing
+  finds nothing, e.g. Classify from a page without a classifications card. The trigger landing itself is
+  `useAfterDialog`, and Classify (its flag) lands nowhere, leaving the caret where the page sends it.
+- **Round-2 facts.** This lane uses `<Dialog>` only, so M-2 (`onCancelEdit` for `useFormDialog`) has nothing to
+  reach here. Nothing works around the foundation's three open items: the opening caret comes from
+  `revealEditor`, main's own call, retargeted to the dialog; the closing dialogs keep their content through
+  `dialogFor` / `priceFor` / the generation key, never by gating on `open`; the dialogs' taller line-height (D21)
+  is left to the foundation.
