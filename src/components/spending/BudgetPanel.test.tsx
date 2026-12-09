@@ -876,6 +876,29 @@ describe('the budget editor in its dialog (dialog surfaces spec #13)', () => {
     expect(dialog.contains(document.activeElement)).toBe(true)
   })
 
+  // M14: a dialog that stays open after its save does not move the page behind the scrim. The save flashes its
+  // row — a flash moves nothing — and scrolls nothing, from the click to the frame after the reload.
+  it('never scrolls the page under the dialog during a save that keeps it open (spec §10.3 M14)', async () => {
+    renderPanel(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const dialog = dialogOf('Budget — Food')
+    fireEvent.change(within(dialog).getByLabelText('Food budget amount'), { target: { value: '425.00' } })
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true })
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    try {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save Food budget' }))
+      // The frame after the reload has run: it is the one that flashes the row.
+      await waitFor(() => expect(foodRow().hasAttribute('data-flash')).toBe(true))
+      expect(dialogOf('Budget — Food')).toBe(dialog)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      expect(scrollTo).not.toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+      scrollTo.mockRestore()
+    }
+  })
+
   it('stays open, the caret with it, when a first budget moves its row into the meters; Escape finds the row where it went (spec §10.3 I9)', async () => {
     // Rent has no budget in `matrix`; the page's reload brings it back budgeted, in the meter list.
     const rentBudgeted: SpendingMatrix = {
