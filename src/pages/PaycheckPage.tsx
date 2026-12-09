@@ -1613,6 +1613,8 @@ export default function PaycheckPage() {
         : profiles.filter((p) => p.person_id === activePersonId),
     [profiles, switchable, activePersonId],
   )
+  // The person on screen has no profile yet: the Summary's empty state offers "Add a profile".
+  const noProfiles = shownProfiles.length === 0
 
   const arriveOnProfile = useCallback((raw: string) => {
     const showCurrentFallback = (note: string) => {
@@ -1650,6 +1652,19 @@ export default function PaycheckPage() {
   // ever handed to the panel it was made FROM.
   const profilesKey = `${selection.personId ?? 'primary'}:${switchable ? 'scoped' : 'unscoped'}`
   const requestForPanel = formRequest?.forKey === profilesKey ? formRequest : null
+
+  // Ask for the New profile dialog — an Apply, with its seed, or the Summary's "Add a profile", with
+  // none (spec D24) — right after the press switches to the Profiles tab. The tab switch is a router
+  // navigation, which BrowserRouter commits as a transition. The request joins it, so the keyed
+  // remount — which opens the New profile dialog, the caret on its date — commits with the Profiles
+  // tab showing, and the dialog opens over the tab it belongs to. Set at once, the remount committed
+  // first, and the dialog opened over the tab the press came from a beat before the tab behind it
+  // switched.
+  const requestProfileForm = (seed?: ApplySeed) => {
+    startTransition(() => {
+      setFormRequest((current) => ({ seed, nonce: (current?.nonce ?? 0) + 1, forKey: profilesKey }))
+    })
+  }
 
   // The check the Summary shows — the Feed's data and busy, read once for the tile row as well.
   const summaryCheck = breakdownMissing || profileArrival !== null ? null : breakdown
@@ -1746,20 +1761,15 @@ export default function PaycheckPage() {
                   className="button"
                   // "Add a profile" opens the New profile dialog over Profiles (2026-12-09 dialog
                   // surfaces spec D24); "Choose a profile" is the tab alone, the table its answer.
-                  aria-haspopup={shownProfiles.length ? undefined : 'dialog'}
+                  aria-haspopup={noProfiles ? 'dialog' : undefined}
                   onClick={() => {
                     views.setSection('profiles')
                     // An explicit add, so it ends with the form in front of the reader, as it did
-                    // inline: the same request as an Apply's, with no seed, joining the tab switch's
-                    // transition for the same reason (see onApply below).
-                    if (shownProfiles.length === 0) {
-                      startTransition(() => {
-                        setFormRequest((current) => ({ nonce: (current?.nonce ?? 0) + 1, forKey: profilesKey }))
-                      })
-                    }
+                    // inline: the same request as an Apply's, with no seed.
+                    if (noProfiles) requestProfileForm()
                   }}
                 >
-                  {shownProfiles.length ? 'Choose a profile' : 'Add a profile'}
+                  {noProfiles ? 'Add a profile' : 'Choose a profile'}
                 </button>
               </section>
             ) : undefined
@@ -1785,19 +1795,7 @@ export default function PaycheckPage() {
                   defaultOpen
                   onApply={(seed) => {
                     views.setSection('profiles')
-                    // The tab switch is a router navigation, which BrowserRouter commits as a
-                    // transition. The seed joins it, so the keyed remount — which opens the New
-                    // profile dialog, the caret on its date — commits with the Profiles tab showing,
-                    // and the dialog opens over the tab it belongs to. Set at once, the remount
-                    // committed first, and the dialog opened over Try changes a beat before the tab
-                    // behind it switched.
-                    startTransition(() => {
-                      setFormRequest((current) => ({
-                        seed,
-                        nonce: (current?.nonce ?? 0) + 1,
-                        forKey: profilesKey,
-                      }))
-                    })
+                    requestProfileForm(seed)
                   }}
                 />
               </LocalSectionPanel>
