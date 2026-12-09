@@ -35,8 +35,9 @@ describe('roster.css — the card form is the form grammar’s, in its dialog (s
 describe('CreditCardsPage.css — the word-box rule, the page’s and its two Manage dialogs’ (2026-12-09 dialog surfaces spec §4 #4–#5)', () => {
   // The card detail's Credit label and Limit note boxes and the rewards matrix's Condition note read
   // as words through the page's own scope. The two Manage forms open in dialogs, outside the page's
-  // tree, so their own classes carry the same rule there: their name, owner, currency, account and
-  // notes boxes stay words, and the AmountInputs and the Opened date stay figures.
+  // tree, so their own classes carry the same rule there, as it reached them on the page. (The form
+  // grammar's `.form-inset` rule, which both forms keep, says the same for their words, pickers and
+  // the Opened date; the AmountInputs keep .field-input's right-aligned figures either way.)
   it('left-aligns the page’s word boxes and pickers in the UI font, and the roster’s and the categories’ forms’ too', () => {
     expect(flat(PAGE)).toContain(
       '.credit-cards-page input.field-input:not([inputmode]):not([type]), .credit-cards-page select.field-input, .roster-form input.field-input:not([inputmode]):not([type]), .roster-form select.field-input, .categories-form input.field-input:not([inputmode]):not([type]), .categories-form select.field-input { text-align: left; font-family: inherit; }',
