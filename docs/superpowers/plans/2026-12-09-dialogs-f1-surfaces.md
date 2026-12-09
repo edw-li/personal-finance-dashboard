@@ -256,6 +256,11 @@ Compiler rules.
 - What a `<Dialog>` renders keeps the page's line-height, `normal` (D21, `.dialog-host`): a form reads as it did
   inline. The body's 1.5 is for the provider's own content (explain, the inspector). A lane's own line-height rule
   on anything inside still wins.
+- In a body that ends in a foot, what the browser scrolls into view (Tab, an anchor) stops clear of the pinned
+  foot: a scroll margin of the foot's height (`--dialog-foot-h`) on the content, never a scroll padding on the body
+  (round 3). It is a `:where()` default, so a lane's own scroll margin inside wins.
+- A press on the backdrop never moves the caret (round 3), and a dialog's subtitle is its accessible description:
+  pass a subtitle that reads well as one (the calendar day's "{n} events").
 - Pass `onCancelEdit` for every edit a reader may abandon: without it the dialog's × goes quiet (aria-disabled) and
   Escape holds during an edit (review M-2), so only the page's own Save or Cancel ends it.
 - A ref `returnTo` (useFormDialog's slot included) is read as the dialog closes (review I-2): the slot may render
