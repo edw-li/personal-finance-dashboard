@@ -54,6 +54,9 @@ export interface DetailPanelRequest {
   /** The dialog's × name and tooltip. Default "Close details", the name the panel's Close has always
    *  had (review decision M1); <Dialog> passes "Close". */
   closeLabel?: string
+  /** 2026-12-09 dialog polish spec §8.1: a plain CSS colour — the one the chart drew the element in —
+   *  shown as a dot before the title. Presentation only: never computed with. */
+  accent?: string
 }
 
 /** Holds the request's anchor if it names one NOW — measured before the commit that moves it. */
