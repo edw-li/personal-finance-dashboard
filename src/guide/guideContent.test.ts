@@ -324,6 +324,18 @@ describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
   })
 })
 
+// Comp → Manage, the list first (2026-12-08 manage tabs redesign spec §3.2, §5): the grant and
+// exception forms open from their "+ New …" slots under their lists, and a seed chip opens the grant
+// form itself — no step may still send the reader to a form that is always open.
+describe('guide content — Comp → Manage, the list first (2026-12-08 manage tabs spec §3.2)', () => {
+  it('opens the grant and exception forms from their slots', () => {
+    expect(taskText('comp-grant-add')).toContain('Press **+ New grant**')
+    expect(taskText('comp-grant-seed')).toContain('the grant form opens filled in')
+    expect(taskText('comp-vest-exception')).toContain('press **+ New exception**')
+    expect(taskText('review-broker-check')).toContain('**+ New exception**')
+  })
+})
+
 // The input pages redesign (2026-12-08 spec §5): Taxes → Inputs is drawn as cards with the totals at
 // the bottom and no "derived" badge; the Balances step has a Jump to bar; the Spending step a Budget
 // column. No line may still describe a badge or a budget "underneath".
