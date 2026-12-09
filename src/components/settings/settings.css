@@ -171,10 +171,11 @@
   gap: 0.5rem;
 }
 
-/* The people list: one row per member, the rename editor swapping in place. */
+/* The people list: one row per member, the rename editor swapping in place. The "+ New member" slot
+   row and the inset under it bring their own space (2026-12-08 manage tabs spec §3.4). */
 .household-people {
   list-style: none;
-  margin: 0 0 0.9rem;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -617,12 +618,47 @@
 .household-rename { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
 .activity-report { flex-basis: 100%; min-width: 0; }
 
-/* This last form carries the Household card's bottom action alongside the ownership list. */
+/* The marriage date: a compact row under the members (2026-12-08 manage tabs spec §3.4). Its label
+   over the date box, "Save marriage date" beside it, and the form's two help lines under the row — no
+   longer grown to the card's foot. Flex order draws Save beside the box; the DOM, the tab order and a
+   screen reader keep the form's own order (the box, the two lines, then Save). The actions box steps
+   aside (display: contents, .system-fact's idiom), so the status takes a line of its own rather than
+   pushing Save under the box the moment it appears. */
 .household-date {
   display: flex;
-  flex-direction: column;
-  flex: 1;
-  gap: 1rem;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.35rem 0.75rem;
+  margin-top: 0.9rem;
+}
+
+.household-date > .form-field {
+  flex: 0 1 10rem;
+}
+
+.household-date > .settings-card-actions {
+  display: contents;
+}
+
+.household-date > .settings-card-actions > .button {
+  order: 1;
+}
+
+.household-date > .settings-card-actions > .save-status {
+  order: 2;
+  flex-basis: 100%;
+}
+
+.household-date > .settings-note {
+  order: 3;
+  flex-basis: 100%;
+}
+
+/* A date reads in the UI font, from the start — the insets' rule for their dates (panels.css), here
+   for the one date box that is not in an inset. */
+.household-date .field-input {
+  text-align: start;
+  font-family: inherit;
 }
 
 /* --- manage cards: the list first, the form on demand (2026-12-08 manage tabs spec §1, §3.4) --- */
@@ -631,4 +667,15 @@
    stands 0.6rem off the list it governs. */
 .settings-page .form-rules {
   margin-bottom: 0.6rem;
+}
+
+/* An inset stands where its slot stood: the slot row's 0.6rem under the list (.form-add-row). */
+.settings-page .form-inset {
+  margin-top: 0.6rem;
+}
+
+/* The member inset's one field, in a span-4 card that can be ~190px wide inside: one column that
+   fits it, where the grammar's 11rem track would overflow the card. */
+.household-add .form-fields {
+  grid-template-columns: minmax(0, 1fr);
 }

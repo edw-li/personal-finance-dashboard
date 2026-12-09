@@ -102,6 +102,36 @@ describe('settings.css', () => {
   it('spaces a rules line off the list under it', () => {
     expect(declarationsFor(settings, '.settings-page .form-rules')).toContain('margin-bottom: 0.6rem;')
   })
+
+  // Household (2026-12-08 manage tabs spec §3.4): the marriage date is a compact row under the
+  // members — its box, Save beside it, its two help lines under the row — and no longer grows to fill
+  // the card's foot. Flex order draws Save beside the box; the DOM keeps the box, the lines, then Save.
+  it('draws the marriage date as a compact row, never stretched to the card’s foot', () => {
+    const row = declarationsFor(settings, '.household-date')
+    expect(row).toContain('display: flex;')
+    expect(row).toContain('flex-wrap: wrap;')
+    expect(row).toContain('align-items: flex-end;')
+    expect(row).not.toContain('flex: 1;')
+    expect(row).not.toContain('flex-direction: column;')
+    expect(declarationsFor(settings, '.household-date > .form-field')).toContain('flex: 0 1 10rem;')
+    expect(declarationsFor(settings, '.household-date > .settings-card-actions')).toContain('display: contents;')
+    expect(declarationsFor(settings, '.household-date > .settings-card-actions > .button')).toContain('order: 1;')
+    const status = declarationsFor(settings, '.household-date > .settings-card-actions > .save-status')
+    expect(status).toContain('order: 2;')
+    expect(status).toContain('flex-basis: 100%;')
+    const lines = declarationsFor(settings, '.household-date > .settings-note')
+    expect(lines).toContain('order: 3;')
+    expect(lines).toContain('flex-basis: 100%;')
+    expect(declarationsFor(settings, '.household-date .field-input')).toContain('font-family: inherit;')
+  })
+
+  it('lets the slot row and the inset bring their own space under the members, the member inset one column wide', () => {
+    expect(declarationsFor(settings, '.household-people')).toContain('margin: 0;')
+    expect(declarationsFor(settings, '.settings-page .form-inset')).toContain('margin-top: 0.6rem;')
+    expect(declarationsFor(settings, '.household-add .form-fields')).toContain(
+      'grid-template-columns: minmax(0, 1fr);',
+    )
+  })
 })
 
 /** CSS in a formatting-proof form: comments gone, one quote style, whitespace collapsed, and no
