@@ -211,13 +211,23 @@ describe('useFormInset and FormAddSlot', () => {
   it('holds Close and Escape while a save runs, so its status or error is never put away unseen', () => {
     const { rerender } = render(<Card rows={['Visa']} />)
     fireEvent.click(slot())
+    closeButton().focus()
     rerender(<Card rows={['Visa']} busy />)
-    expect((closeButton() as HTMLButtonElement).disabled).toBe(true)
+    // Quiet the house way, never natively disabled (BusyButton's contract): a disabled button drops
+    // the focus it holds, so a caret left on Close stays there, and the press is swallowed instead.
+    expect((closeButton() as HTMLButtonElement).disabled).toBe(false)
+    expect(closeButton().getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(closeButton())
+    fireEvent.click(closeButton())
+    expect(form().hidden).toBe(false)
     fireEvent.keyDown(nameBox(), { key: 'Escape' })
     expect(form().hidden).toBe(false)
     rerender(<Card rows={['Visa']} />)
-    expect((closeButton() as HTMLButtonElement).disabled).toBe(false)
+    expect(closeButton().getAttribute('aria-disabled')).toBeNull()
     fireEvent.keyDown(nameBox(), { key: 'Escape' })
+    expect(form().hidden).toBe(true)
+    fireEvent.click(slot())
+    fireEvent.click(closeButton())
     expect(form().hidden).toBe(true)
   })
 

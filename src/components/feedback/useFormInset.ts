@@ -20,8 +20,9 @@ export interface FormInsetOptions {
   empty: boolean
   /** Mount open (Paycheck's Apply mount). */
   initiallyOpen?: boolean
-  /** A save is in flight: Close and Escape hold, so its status line — or a failed save's error — is
-   *  never put away inside a closed form before it is read. */
+  /** The form's OWN save is in flight (`saveState.status === 'saving'`, never a card-wide request
+   *  count that deletes and reorders also raise): Close and Escape hold, so its status line — or a
+   *  failed save's error — is never put away inside a closed form before it is read. */
   busy?: boolean
 }
 
@@ -31,7 +32,8 @@ export interface FormInset {
   shown: boolean
   /** Add mode with a list to go back to: the foot offers Close, and Escape closes. */
   closable: boolean
-  /** A save is in flight: Close shows but is disabled, and Escape does nothing. */
+  /** A save is in flight: Close goes quiet (BusyButton's aria-disabled, the press swallowed, the
+   *  caret kept) and Escape does nothing. */
   busy: boolean
   /** Open for adding, committed before it returns, so a reveal or a focus right after it finds the
    *  form on screen. */

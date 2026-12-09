@@ -1,3 +1,4 @@
+import BusyButton from './BusyButton'
 import { revealEditor } from './reveal'
 import type { FormInset } from './useFormInset'
 
@@ -45,19 +46,15 @@ interface FormInsetCloseProps {
 }
 
 /** The inset's Close, in its foot (spec §1.2): only in add mode with a list to go back to. It hides
- *  the inset, keeps the draft, and puts focus on the slot. Held (disabled) while a save runs. */
+ *  the inset, keeps the draft, and puts focus on the slot. While a save runs it goes quiet the house
+ *  way — BusyButton's `aria-disabled`, the press swallowed — never natively disabled, which would
+ *  drop a caret left on it to <body>. */
 export function FormInsetClose({ inset, what }: FormInsetCloseProps) {
   const { closable, busy, close } = inset
   if (!closable) return null
   return (
-    <button
-      type="button"
-      className="button"
-      aria-label={`Close the ${what} form`}
-      disabled={busy}
-      onClick={close}
-    >
+    <BusyButton type="button" className="button" aria-label={`Close the ${what} form`} inert={busy} onClick={close}>
       Close
-    </button>
+    </BusyButton>
   )
 }
