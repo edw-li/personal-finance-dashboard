@@ -33,11 +33,12 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   const [editing, setEditing] = useState(false)
   // The editor opens in a dialog (2026-12-09 dialog surfaces spec #14), kept mounted so that Classify —
   // which puts the dialog layer away (AllocationPanel's classify) — keeps what was typed (I10). The form
-  // mounts on the first Set/Edit targets; `formId` is its generation. A press after Close editor, ×,
-  // Escape or a save starts a fresh form, seeded from the data as main's unmount-and-mount did; a press
-  // after Classify finds the typed targets waiting. The generation moves as the dialog OPENS, never as it
-  // closes, so the closing dialog still shows the form the reader closed.
-  const [formId, setFormId] = useState(0)
+  // mounts on the first Set/Edit targets; `formGeneration` numbers the fresh forms (0: none yet) and is part
+  // of the form's key. A press after Close editor, ×, Escape or a save starts a fresh form, seeded from the
+  // data as main's unmount-and-mount did; a press after Classify finds the typed targets waiting. The
+  // generation moves as the dialog OPENS, never as it closes, so the closing dialog still shows the form the
+  // reader closed.
+  const [formGeneration, setFormGeneration] = useState(0)
   const freshNext = useRef(true)
   // Raised while the page's onClassify runs: its close of the dialog layer reaches onClose, which then
   // keeps the typed targets and leaves the caret to Classify.
@@ -45,14 +46,15 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   // The form's own save, held here so the dialog can hold ×, Escape and Close editor while it is on the wire.
   const [saving, setSaving] = useState<Saving>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const form = useRef<HTMLDivElement>(null)
+  // The form's root element (a <div>, not a <form>): what its blur and its opening reveal look inside.
+  const formRoot = useRef<HTMLDivElement>(null)
   const afterDialog = useAfterDialog()
   const focusTrigger = () => trigger.current?.focus()
   // Ending the edit: the next press starts a fresh form, and the caret goes back to the trigger once the
   // dialog has let go of the page (the dialog's handlers run while the page under it is inert) — the
   // field that held it blurred first, as the trigger's focus used to blur it (D16).
   const landOnTrigger = () => {
-    blurActiveInside(form)
+    blurActiveInside(formRoot)
     freshNext.current = true
     afterDialog(focusTrigger)
   }
@@ -61,12 +63,12 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     flushSync(() => {
       if (freshNext.current) {
         freshNext.current = false
-        setFormId((id) => id + 1)
+        setFormGeneration((generation) => generation + 1)
       }
       setEditing(true)
     })
     // Reveal the first target's cell even when the complete target table is taller than the dialog.
-    revealEditor(form.current?.querySelector('tbody input')?.closest('td') ?? form.current)
+    revealEditor(formRoot.current?.querySelector('tbody input')?.closest('td') ?? formRoot.current)
   }
   const classify = onClassify && (() => {
     classifying.current = true
@@ -92,7 +94,7 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     <Dialog id="portfolio:allocation-targets" open={editing} title={`Allocation targets — ${dimension}`} size="m" keepMounted
       closeOnBackdrop={false} busy={saving !== null} returnTo={trigger}
       onClose={() => { if (classifying.current) setEditing(false); else cancel() }}>
-      {formId > 0 && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}:${formId}`} formRef={form}
+      {formGeneration > 0 && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}:${formGeneration}`} formRoot={formRoot}
         data={data} owner={owner} saving={saving} setSaving={setSaving}
         onSaved={() => { landOnTrigger(); onChanged(); setEditing(false) }} onCancel={cancel} onUndoFailed={focusTrigger}
         onClassify={classify} unclassifiedCount={unclassifiedCount} />}
@@ -112,8 +114,8 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   </section>
 }
 
-function TargetForm({ formRef, data, owner, saving, setSaving, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
-  formRef: RefObject<HTMLDivElement | null>
+function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
+  formRoot: RefObject<HTMLDivElement | null>
   data: AllocationData; owner: OwnerScope
   saving: Saving; setSaving: (saving: Saving) => void
   onSaved: () => void; onCancel: () => void; onUndoFailed: () => void
@@ -124,10 +126,10 @@ function TargetForm({ formRef, data, owner, saving, setSaving, onSaved, onCancel
     // In the dialog, a form seeded afresh while it is open (a set saved since: the key) does so here, as
     // every mount did inline; a form mounted as the dialog opens still waits in the hidden holder at
     // this point, and the open reveals it (openEditor).
-    const root = formRef.current
+    const root = formRoot.current
     if (root === null || root.closest('[hidden]') !== null) return
     revealEditor(root.querySelector('tbody input')?.closest('td') ?? root)
-  }, [formRef])
+  }, [formRoot])
   const saved = data.draft_target_set ?? data.target_set
   const [rows, setRows] = useState<AllocationTarget[]>(() => {
     const initial = [...(saved?.targets ?? [])]
@@ -173,7 +175,7 @@ function TargetForm({ formRef, data, owner, saving, setSaving, onSaved, onCancel
       onSaved()
     } catch (err) { setError(errorDetail(err)) } finally { setSaving(null) }
   }
-  return <div ref={formRef} className="allocation-target-form" onChangeCapture={() => setError(null)}>
+  return <div ref={formRoot} className="allocation-target-form" onChangeCapture={() => setError(null)}>
     <p className="hint">Save an unfinished draft at any total. Activate at exactly 100%. Tolerance is in percentage points: a 40% target with 5 pp tolerance allows 35–45%.</p>
     {unknownShare !== null && <p className="hint allocation-classify-hint">
       <span>Unclassified holdings are {formatPct(unknownShare, { signed: false })} of the priced book — classify them first.</span>

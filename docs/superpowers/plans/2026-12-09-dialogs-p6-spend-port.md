@@ -46,14 +46,14 @@ From the common brief and the controller's note to every page lane:
    save never revealed the row; its one page move was focusing the moved editor's box, which now never leaves the
    dialog. The pinned test ("flashes its meter") stays as it is.
 4. **#14 keepMounted, the form mounted lazily and kept.** The TargetForm mounts on the first Set/Edit targets and
-   then stays mounted, parked in the provider's hidden holder while closed. A **generation key** (`formId`)
+   then stays mounted, parked in the provider's hidden holder while closed. A **generation key** (`formGeneration`)
    restores main's unmount semantics where main had them: Close editor, ×, Escape and a save mark the next
    Set/Edit targets as fresh, and that press bumps the key in the same commit that opens the dialog, so the reader
    sees a form seeded from the current data (main mounted a fresh form on every open, seeding every slice from
    that moment's data). **Classify** — which closes the dialog layer (`detailPanel.close()`, AllocationPanel
    82-89) — marks nothing: the typed targets wait in the parked form for the next press (§10.3 I10). Bumping at
    OPEN and never at close keeps the exit copy whole (rule 4). The key stays
-   `${by}:${scope_key}:${updated_at}` plus `:${formId}` (spec #14 "Keyed by dimension, scope and updated_at").
+   `${by}:${scope_key}:${updated_at}` plus `:${formGeneration}` (spec #14 "Keyed by dimension, scope and updated_at").
 5. **#14's saving flag moves up** from TargetForm to AllocationTargetEditor, which renders the `<Dialog>` and must
    pass it as `busy`. TargetForm still sets it around its own save; nothing else reads it.
 6. **#14's Classify is told apart in the dialog's `onClose`.** The form's Classify button calls a wrapper that
