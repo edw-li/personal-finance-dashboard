@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { undoBatch } from '../api/lifecycle'
 import ToastProvider from '../components/ToastProvider'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -2096,6 +2098,48 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
     for (let i = 0; i < 3; i += 1) await frame()
     expect(scrollIntoView).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
+  })
+})
+
+// Page-scoped CSS does not reach a dialog: it is portaled to <body>, out of .paycheck-page, the card and
+// the tab panel (2026-12-09 dialog surfaces spec §10.3). The form's rules are anchored on its own classes
+// (paycheckCss.test.ts); here every selector of PaycheckPage.css meets the open form itself. Inline is
+// <Dialog keepMounted> outside a provider, which draws the form in place, in the card — where the inset was.
+describe('PaycheckPage.css reaches the profile form in the dialog as it did inline (spec §10.3)', () => {
+  const css = readFileSync(path.resolve(__dirname, 'PaycheckPage.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  // Every selector as written; a pseudo-element or a pointer/focus state is matched on its element.
+  const SELECTORS = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)]
+    .flatMap(([, list]) => list.split(','))
+    .map((selector) => selector.trim().replace(/\s+/g, ' '))
+  const matchable = (selector: string) => selector.replace(/::[\w-]+/g, '').replace(/:(hover|focus-visible|focus-within|focus|active)\b/g, '')
+  /** For the open form and each element in it, in document order, the PaycheckPage.css selectors it matches. */
+  const matchesOf = (form: HTMLFormElement) =>
+    [form, ...form.querySelectorAll('*')].map((element) => SELECTORS.filter((selector) => element.matches(matchable(selector))))
+
+  it('styles every element of the open form with the same PaycheckPage.css rules in the dialog as inline', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    fireEvent.click(newProfileSlot())
+    expect(profileForm().hidden).toBe(false)
+    expect(profileForm().closest('.paycheck-page .card')).not.toBeNull()
+    const inline = matchesOf(profileForm())
+    cleanup()
+
+    renderPage('/paycheck?section=profiles')
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    expect(profileForm().closest('.paycheck-page')).toBeNull()
+    const inDialog = matchesOf(profileForm())
+    expect(inDialog).toEqual(inline)
+    // Not an empty agreement: each of the form's own rules lands on it...
+    const landed = new Set(inDialog.flat())
+    const own = SELECTORS.filter((selector) => selector.startsWith('.paycheck-form'))
+    expect(own.length).toBeGreaterThan(0)
+    for (const selector of own) expect(landed.has(selector), selector).toBe(true)
+    // ...and no page-scoped rule touches it, here or inline: they style what stays on the page.
+    expect([...landed].filter((selector) => selector.startsWith('.paycheck-page'))).toEqual([])
+    // The card's rules line is the card's, on the page under the dialog.
+    expect(screen.getByText(/One row per comp change, newest first\./).closest('.paycheck-page .card')).not.toBeNull()
   })
 })
 

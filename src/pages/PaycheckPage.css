@@ -179,11 +179,15 @@
   margin-top: 0.6rem;
 }
 
-/* The profile form is a .form-inset under the history (2026-12-08 manage tabs redesign spec §3.1):
-   the grammar lays out its title row, its groups and their grids, the labels over their boxes, the
-   notes under them, one box height and the foot — and where it sits, the slot's gap above it
-   (.form-add-row + .form-inset). What stays here, from this rule on, is the spacing of the three
-   things in it that are not groups. */
+/* The profile form is a .form-inset, drawn in a dialog (2026-12-09 dialog surfaces spec §4 row #10):
+   the grammar lays out its groups and their grids, the labels over their boxes, the notes under them,
+   one box height and the foot (2026-12-08 manage tabs redesign spec §3.1), and dialog.css frames it —
+   the body's padding, the inset's own frame set aside, the foot sticky. The dialog is portaled out of
+   the page, so a rule that reached the form through .paycheck-page, a card or the tab panel would not
+   reach it there: every rule below is anchored on the form's own classes (spec §10.3; pinned in
+   paycheckCss.test.ts, and in PaycheckPage.test.tsx against the open form). The .paycheck-page rules
+   above style what stays on the page: the card, its hints and rules line, the history's rows. What
+   stays here, from this rule on, is the spacing of the three things in the form that are not groups. */
 
 /* Each policy's sentence reads its boxes back under their grid (the match, the employer's HSA
    deposit, the split's paystub hint): a .form-field-note set a step clear of the boxes. */
@@ -202,7 +206,7 @@
   text-transform: none;
 }
 
-/* Notes, the inset's full width under the split. */
+/* Notes, the form's full width under the split. */
 .paycheck-form .paycheck-notes {
   margin-top: 0.85rem;
 }

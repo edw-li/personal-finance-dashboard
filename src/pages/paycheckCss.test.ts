@@ -26,8 +26,8 @@ function declarationsFor(selector: string): string {
 
 describe('PaycheckPage.css — the profile form as an inset (2026-12-08 manage tabs redesign spec §1.3, §3.1)', () => {
   it('leaves the form’s layout to the grammar: no grid, no bottom alignment, no capitals', () => {
-    // The form sits under the history, where the slot stood: that gap is the grammar's too
-    // (.form-add-row + .form-inset), so the form keeps no rule of its own.
+    // The form sits in a dialog, framed by dialog.css (the body's padding; 2026-12-09 dialog surfaces
+    // spec §10), so it keeps no rule of its own.
     expect(() => declarationsFor('.paycheck-form')).toThrow()
     for (const block of blocks.filter((b) => b.selectors.some((s) => s.includes('.paycheck-form')))) {
       const name = block.selectors.join(', ')
@@ -53,7 +53,7 @@ describe('PaycheckPage.css — the profile form as an inset (2026-12-08 manage t
     expect(() => declarationsFor('.paycheck-form-actions .error-banner')).toThrow()
   })
 
-  it('spaces the split, the policy sentences and Notes inside the inset', () => {
+  it('spaces the split, the policy sentences and Notes inside the form', () => {
     expect(declarationsFor('.paycheck-form .paycheck-split')).toContain('margin-top: 0.85rem;')
     expect(declarationsFor('.paycheck-form .paycheck-notes')).toContain('margin-top: 0.85rem;')
     expect(declarationsFor('.paycheck-form .paycheck-match-words')).toContain('margin-top: 0.45rem;')
@@ -67,6 +67,52 @@ describe('PaycheckPage.css — the profile form as an inset (2026-12-08 manage t
     expect(() => declarationsFor('.paycheck-page .drill-hint')).toThrow()
     expect(declarationsFor('.paycheck-page .drill-hint:not(.form-rules)')).toContain('max-width: 78ch;')
     expect(declarationsFor('.paycheck-page .form-rules')).toContain('margin-bottom: 0.5rem;')
+  })
+})
+
+describe('PaycheckPage.css — the profile form in a dialog (2026-12-09 dialog surfaces spec §4 row #10, §10.3)', () => {
+  // The dialog portals the form out of the page, to <body>: a rule that reached it through .paycheck-page,
+  // a card or the tab panel would not reach it there. PaycheckPage.test.tsx checks the same rules against
+  // the open form itself, inline and in the dialog.
+  const selectors = blocks.flatMap((block) => block.selectors)
+  // Every class the form draws with (PaycheckPage.tsx's form and the grammar's parts in it).
+  const FORM_CLASSES = [
+    'paycheck-form', 'paycheck-form-actions', 'paycheck-split', 'paycheck-notes', 'paycheck-match-words',
+    'form-inset', 'form-inset-foot', 'form-group', 'form-group-title', 'form-fields', 'form-field',
+    'form-field-note', 'disclosure', 'field-input', 'error-banner',
+  ]
+  const namesFormClass = (selector: string) => FORM_CLASSES.some((name) => new RegExp(`\\.${name}(?![\\w-])`).test(selector))
+
+  it('anchors every rule that styles the profile form on the form’s own classes, with no page ancestor', () => {
+    const formRules = selectors.filter(namesFormClass)
+    expect(formRules).toEqual([
+      '.paycheck-form .paycheck-match-words',
+      '.paycheck-form .paycheck-split',
+      '.paycheck-form .paycheck-split > summary',
+      '.paycheck-form .paycheck-notes',
+      '.paycheck-form-actions .button',
+    ])
+    for (const selector of formRules) {
+      expect(selector, selector).toMatch(/^\.paycheck-form(-actions)? /)
+      expect(selector, selector).not.toMatch(/\.paycheck-page|\.card\b|\.local-section-panel|\.dialog/)
+    }
+  })
+
+  it('keeps the page-scoped rules on what stays on the page: the card, its hints and rules line, the rows', () => {
+    // Re-read, not re-anchored: none of them reaches into the form, inline or in the dialog.
+    expect(declarationsFor('.paycheck-page .card')).toContain('margin-bottom: 1rem;')
+    expect(declarationsFor('.paycheck-page .drill-hint:not(.form-rules)')).toContain('max-width: 78ch;')
+    expect(declarationsFor('.paycheck-page .form-rules')).toContain('margin-bottom: 0.5rem;')
+    const pageRules = selectors.filter((selector) => selector.startsWith('.paycheck-page'))
+    expect(pageRules).toEqual([
+      '.paycheck-page .card',
+      '.paycheck-page .drill-hint:not(.form-rules)',
+      '.paycheck-page .form-rules',
+      '.paycheck-page .row-actions',
+      '.paycheck-page .row-actions .button',
+      '.paycheck-page tr.is-editing td',
+    ])
+    for (const selector of pageRules) expect(namesFormClass(selector), selector).toBe(false)
   })
 })
 
