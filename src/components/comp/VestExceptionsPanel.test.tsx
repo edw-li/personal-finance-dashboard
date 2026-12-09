@@ -76,6 +76,20 @@ describe('VestExceptionsPanel', () => {
     expect(screen.getByRole('heading', { name: /Vest-date exceptions/ })).toBeTruthy()
   })
 
+  it('holds each row’s Delete in a flex row inside a plain cell, as the other Comp tables do', async () => {
+    renderPanel()
+    await screen.findByText('moved for a holiday')
+
+    const rows = table().querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      const cell = row.querySelector(':scope > td.row-actions') as HTMLElement
+      // A td set to flex is boxed into an anonymous cell only as tall as its buttons (CompPage.css).
+      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
+      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Delete'])
+    }
+  })
+
   it('says every vest follows the company grid when there are none', async () => {
     vi.mocked(fetchVestExceptions).mockResolvedValue([])
     renderPanel()

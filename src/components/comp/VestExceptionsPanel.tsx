@@ -196,16 +196,20 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
                     {exception.note ?? '—'}
                   </td>
                   <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete the exception for ${formatDate(exception.scheduled_date)}`}
-                      disabled={busy}
-                      data-delete
-                      onClick={() => remove(exception)}
-                    >
-                      Delete
-                    </BusyButton>
+                    {/* The buttons' flex row, as in the page's other tables: the cell stays a table
+                        cell as tall as its row (CompPage.css). */}
+                    <div className="comp-row-actions">
+                      <BusyButton
+                        type="button"
+                        className="button"
+                        aria-label={`Delete the exception for ${formatDate(exception.scheduled_date)}`}
+                        disabled={busy}
+                        data-delete
+                        onClick={() => remove(exception)}
+                      >
+                        Delete
+                      </BusyButton>
+                    </div>
                   </td>
                 </tr>
               ))}

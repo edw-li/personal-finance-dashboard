@@ -37,12 +37,34 @@
   white-space: nowrap;
 }
 
+/* The pinned actions column (panels.css pins td.row-actions to the right edge). The cell stays a
+   table cell, its buttons in their own flex row (.comp-row-actions below), so it is as tall as its
+   row: a td set to flex is boxed into an anonymous cell only as tall as its buttons, and a taller
+   row — a grant's warning line — left its border and edge short, the scrolled columns showing
+   under it (Cards' .roster-actions precedent). Its edge is drawn INSIDE the cell: Edge paints no
+   outer box-shadow on a sticky cell in a collapsed table, so panels.css's -1px hairline would go
+   missing. (0,3,1) outranks panels.css's (0,2,1). */
+.comp-page .data-table td.row-actions {
+  box-shadow: inset 1px 0 0 var(--border);
+}
+
 /* The cue that columns run on under the pinned actions (2026-12-08 manage tabs redesign spec §3.2).
    panels.css leaves a scroller with a pinned column unmasked on that side — a mask would fade the
    buttons too — so while useScrollEdges says more lies to the right, the pinned column casts a
-   shadow over the columns still to come. Its hairline stays first. (0,4,1) and (0,5,2) outrank
-   panels.css's sticky rules. */
-.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions,
+   shadow over the columns still to come: a gradient just outside its left edge, the full height
+   of the row (the sticky cell is the pseudo-element's containing block). */
+.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  width: 8px;
+  background: linear-gradient(to left, rgb(var(--shadow)), transparent);
+  pointer-events: none;
+}
+
+/* The header's last cell, pinned with the column. (0,5,2) outranks panels.css's sticky rule. */
 .comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child {
   box-shadow: -1px 0 0 var(--border), -8px 0 10px -6px rgb(var(--shadow));
 }
@@ -55,7 +77,8 @@
   gap: 0.5rem;
 }
 
-.comp-page .row-actions {
+/* A row's buttons, in their own flex row inside the actions cell — never the cell itself (above). */
+.comp-page .comp-row-actions {
   display: flex;
   gap: 0.4rem;
 }

@@ -501,26 +501,30 @@ export default function CompReviewsPanel({
                         </td>
                       ))}
                       <td className="row-actions">
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={`Edit the ${review.label} review`}
-                          data-edit
-                          inert={locked}
-                          onClick={() => startEdit(review)}
-                        >
-                          Edit
-                        </BusyButton>
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={`Delete the ${review.label} review`}
-                          disabled={locked}
-                          data-delete
-                          onClick={() => remove(review)}
-                        >
-                          Delete
-                        </BusyButton>
+                        {/* The buttons' own flex row, so the cell stays a table cell as tall as
+                            its row (CompPage.css). */}
+                        <div className="comp-row-actions">
+                          <BusyButton
+                            type="button"
+                            className="button"
+                            aria-label={`Edit the ${review.label} review`}
+                            data-edit
+                            inert={locked}
+                            onClick={() => startEdit(review)}
+                          >
+                            Edit
+                          </BusyButton>
+                          <BusyButton
+                            type="button"
+                            className="button"
+                            aria-label={`Delete the ${review.label} review`}
+                            disabled={locked}
+                            data-delete
+                            onClick={() => remove(review)}
+                          >
+                            Delete
+                          </BusyButton>
+                        </div>
                       </td>
                     </tr>
                     {expanded && (

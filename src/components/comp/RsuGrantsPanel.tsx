@@ -489,27 +489,31 @@ export default function RsuGrantsPanel({
                     {grant.notes ?? '—'}
                   </td>
                   <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Edit the ${grantName(grant.label)}`}
-                      // Same reason as the seed chips above and the Delete beside it: this
-                      // fills the form from the row, and a save landing a moment later would
-                      // reset it out from under the click.
-                      disabled={busy}
-                      data-edit inert={busy} onClick={() => startEdit(grant)}
-                    >
-                      Edit
-                    </BusyButton>
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete the ${grantName(grant.label)}`}
-                      disabled={busy}
-                      data-delete onClick={() => remove(grant)}
-                    >
-                      Delete
-                    </BusyButton>
+                    {/* The buttons' own flex row, so the cell stays a table cell as tall as its
+                        row — a grant's warning line makes a tall one (CompPage.css). */}
+                    <div className="comp-row-actions">
+                      <BusyButton
+                        type="button"
+                        className="button"
+                        aria-label={`Edit the ${grantName(grant.label)}`}
+                        // Same reason as the seed chips above and the Delete beside it: this
+                        // fills the form from the row, and a save landing a moment later would
+                        // reset it out from under the click.
+                        disabled={busy}
+                        data-edit inert={busy} onClick={() => startEdit(grant)}
+                      >
+                        Edit
+                      </BusyButton>
+                      <BusyButton
+                        type="button"
+                        className="button"
+                        aria-label={`Delete the ${grantName(grant.label)}`}
+                        disabled={busy}
+                        data-delete onClick={() => remove(grant)}
+                      >
+                        Delete
+                      </BusyButton>
+                    </div>
                   </td>
                 </tr>
               ))}

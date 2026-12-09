@@ -48,15 +48,43 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     expect(banner).toContain('margin: 0;')
   })
 
-  it('casts the pinned actions’ shadow over the columns still to come', () => {
-    for (const selector of [
-      '.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions',
-      '.comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child',
+  it('keeps the actions cell a table cell, its buttons in an inner flex row', () => {
+    // A td set to flex is boxed into an anonymous cell only as tall as its buttons: a taller row
+    // left the cell's border, background and edge short of it.
+    expect(() => declarationsFor('.comp-page .row-actions')).toThrow()
+    const buttons = declarationsFor('.comp-page .comp-row-actions')
+    expect(buttons).toContain('display: flex;')
+    expect(buttons).toContain('gap: 0.4rem;')
+    // The buttons' own size still reaches them through the inner row.
+    expect(declarationsFor('.comp-page .row-actions .button')).toContain('padding: 0.3rem 0.6rem;')
+  })
+
+  it('draws the pinned actions’ hairline and cue inside the cell, where Edge paints them', () => {
+    // Edge paints no OUTER box-shadow on a sticky cell in a collapsed table.
+    expect(declarationsFor('.comp-page .data-table td.row-actions')).toContain(
+      'box-shadow: inset 1px 0 0 var(--border);',
+    )
+    expect(() => declarationsFor('.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions')).toThrow()
+    // The cue that columns run on under the pinned actions: a shadow cast over the columns still to come.
+    const cue = declarationsFor('.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions::before')
+    for (const declaration of [
+      "content: '';",
+      'position: absolute;',
+      'top: 0;',
+      'bottom: 0;',
+      'left: -8px;',
+      'width: 8px;',
+      'background: linear-gradient(to left, rgb(var(--shadow)), transparent);',
+      'pointer-events: none;',
     ]) {
-      expect(declarationsFor(selector), selector).toContain(
-        'box-shadow: -1px 0 0 var(--border), -8px 0 10px -6px rgb(var(--shadow));',
-      )
+      expect(cue, declaration).toContain(declaration)
     }
+  })
+
+  it('casts the pinned actions’ shadow from the header’s last cell too', () => {
+    expect(
+      declarationsFor('.comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child'),
+    ).toContain('box-shadow: -1px 0 0 var(--border), -8px 0 10px -6px rgb(var(--shadow));')
   })
 
   it('drops the grid form the grant and exception insets replaced, keeping the review form’s rules', () => {

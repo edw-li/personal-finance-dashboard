@@ -1576,6 +1576,21 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     })
   })
 
+  it('holds each grant’s actions in a flex row inside a plain cell, so the cell spans a tall row', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    const rows = grantsTable().querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    for (const row of rows) {
+      const cell = row.querySelector(':scope > td.row-actions') as HTMLElement
+      // A td set to flex is boxed into an anonymous cell only as tall as its buttons: a grant's
+      // warning line outgrew it, and the cell's edge and border stopped short (CompPage.css).
+      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
+      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Edit', 'Delete'])
+    }
+  })
+
   it('holds Close and Escape while a save is in flight, so its status is never put away unseen', async () => {
     // The create is held, so the save's own moment can be read (spec §1.2: a save in flight holds
     // the inset — the form's own saving flag, not the panel's busy, which a delete sets too).

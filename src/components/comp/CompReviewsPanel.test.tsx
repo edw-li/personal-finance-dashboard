@@ -253,6 +253,16 @@ describe('CompReviewsPanel — the table', () => {
     expect(row(1).querySelector('td.row-actions')).toBeTruthy()
   })
 
+  it('holds each review’s actions in a flex row inside a plain cell, so the cell spans its row', () => {
+    renderPanel()
+    for (const id of [1, 2]) {
+      const cell = row(id).querySelector(':scope > td.row-actions') as HTMLElement
+      // A td set to flex is boxed into an anonymous cell only as tall as its buttons (CompPage.css).
+      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
+      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Edit', 'Delete'])
+    }
+  })
+
   it('keeps a long note in its own cell, the whole of it in the hover title', () => {
     // The cell ellipsises a long note on its one line (CompPage.css): the title is where it reads in full.
     const note = 'Promotion letter; the recruiter corrected the base in a second letter a week later.'
