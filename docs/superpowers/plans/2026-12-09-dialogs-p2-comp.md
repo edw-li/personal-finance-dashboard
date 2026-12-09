@@ -198,3 +198,19 @@ Each change is pinned in `compPageCss.test.ts`'s idiom (`declarationsFor(selecto
 | #3 | The trigger keeps `aria-expanded` (true while open), gains `aria-haspopup="dialog"` | CompReviewsPanel 619 |
 | all | D6: the backdrop never closes a form dialog | new tests in each file |
 | all | D16: a focused money box commits before the dialog's handler ends the edit | CompPage (new), CompReviewsPanel 692 + new |
+
+## Amendments during implementation
+
+- **Decision 9 withdrawn.** The coordinator's F1 round-2 note: dialog content's taller line height is D21, the
+  foundation's to fix (page-owned dialog content gets `line-height: normal`). No page copy in CompPage.css.
+- **Decision 7 covers both review forms.** The edit form's actions are its last child too, and the form is as long:
+  both carry `comp-form-actions dialog-foot`.
+- **Task 1 committed after Tasks 2 and 3.** The batch-2 empty-list tests of the grants and exceptions needed the old
+  `insetFocusAfter` until both panels had moved to dialogs.
+- **Grants D16 test dropped.** The PATCH body is canonicalized at submit (the wire belt), and jsdom fires no blur when
+  a focused box is parked, so no page-level test can tell a missing blur. The grants' D16 path is the foundation's
+  `focusRow` (it blurs inside the form under a dialog), pinned by `useRecordFeedback`'s own tests.
+- **Reviews' D16 test uses ×, not Escape.** AmountInput consumes the first Escape on a changed box (it reverts the
+  box), so Escape never closes a dialog from a box with an uncommitted figure. A press on × that leaves the caret in
+  the box (Safari does not focus a pressed button) is the path the blur guards.
+- **Reviews: an edit whose row is gone** ends on the trigger through the edit dialog's `returnTo` (new test).
