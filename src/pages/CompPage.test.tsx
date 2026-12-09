@@ -1270,14 +1270,18 @@ describe('CompPage — RSU grant writes', () => {
 })
 
 describe('CompPage — the grants card, the list first (2026-12-08 manage tabs redesign spec §3.2)', () => {
-  // Every test here starts and ends with no queued schedule answer. The file's afterEach only CLEARS
-  // mocks, which keeps a mockResolvedValueOnce queue: a test that stops before its last load would
-  // hand its queued answers to the next test, and a failing run would fail somewhere else too.
+  // Every test here starts and ends with no queued one-off answer. The file's afterEach only CLEARS
+  // mocks, which keeps a mock…Once queue: a test that stops before its last load, or before its held
+  // create or delete is called, would hand its queued answers — a never-resolving promise among them
+  // — to the next test, and a failing run would fail somewhere else too. The file's beforeEach puts
+  // the create's and the delete's defaults back.
   beforeEach(() => {
     vi.mocked(fetchVestingSchedule).mockReset().mockResolvedValue(SCHEDULE)
   })
   afterEach(() => {
     vi.mocked(fetchVestingSchedule).mockReset()
+    vi.mocked(createRsuGrant).mockReset()
+    vi.mocked(deleteRsuGrant).mockReset()
   })
 
   it('says what a grant is in one line, the schedule on Vesting, and keeps the rest in the title’s hint', async () => {
