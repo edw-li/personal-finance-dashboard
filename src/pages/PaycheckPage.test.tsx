@@ -1855,17 +1855,17 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
       expect(scrolls.slice(restore + 1).at(-1)).toBe('scrollIntoView #paycheck-effective-date center')
       expect(document.activeElement).toBe(date)
 
-      // Spent once it has run: the reader goes back to the top and away, and on the way back the
-      // date sits below the fold, showing, with nothing bringing it up.
+      // Spent once it has run: the reader goes back to the top and away, and on the way back nothing
+      // brings the date up, though it sits below the fold and showing, as it did after the restore.
       scrolls.length = 0
       y = 0
       fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
       await frame()
       fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
       for (let i = 0; i < 3; i += 1) await frame()
+      expect(scrolls).not.toContain('scrollIntoView #paycheck-effective-date center')
       expect(date.closest('[hidden]')).toBeNull()
       expect(date.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight)
-      expect(scrolls).not.toContain('scrollIntoView #paycheck-effective-date center')
     } finally {
       depth.mockRestore()
       scrollTo.mockRestore()
