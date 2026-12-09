@@ -23,7 +23,6 @@ import { expectInDocumentOrder } from '../testing/domOrder'
 import { installRealisticFocus } from '../testing/realisticFocus'
 import { jointWins, missingFigures, noDateSingle, separateWins, unmarriedByDate } from '../testing/filingFixtures'
 import { ConfirmProvider } from '../components/feedback/confirm'
-import DetailPanelProvider from '../components/details/DetailPanelProvider'
 
 // Page tests choose answers to discard questions; the year delete's question (the house confirm,
 // asked over the year dialog) stays real so its focus behavior is exercised here as well as in
