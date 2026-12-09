@@ -21,12 +21,12 @@ describe('insetFocusAfter (2026-12-08 manage tabs redesign spec §1.2; 2026-12-0
     expect(insetFocusAfter(() => byId('submit'), formRef, slotRef)()).toBe(byId('slot'))
   })
 
-  // Batch 2 kept the submit here: a delete that emptied the list showed the form as its empty state.
-  // Since the dialogs (D10) an empty list never opens its form, and a delete cannot run under an open
-  // dialog (the page is inert), so a destination inside the form is never one to land on.
-  it('hands the slot the caret even when the form shows — a delete never lands in its form', () => {
+  // A form that shows is inside its open dialog (2026-12-09 dialog surfaces spec §10.1, C7): the page
+  // under it is inert, slot included, so the dialog's submit is the one place the caret can go — after
+  // a refused Undo pressed on a toast over the dialog, or a reload that lands with the caret lost.
+  it('keeps the submit of a form that shows — inside its open dialog, the one place the caret can go', () => {
     const { formRef, slotRef, byId } = setup(false)
-    expect(insetFocusAfter(() => byId('submit'), formRef, slotRef)()).toBe(byId('slot'))
+    expect(insetFocusAfter(() => byId('submit'), formRef, slotRef)()).toBe(byId('submit'))
   })
 
   it('keeps a destination outside the form, and a null', () => {

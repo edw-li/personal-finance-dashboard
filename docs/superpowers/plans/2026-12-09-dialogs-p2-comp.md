@@ -73,12 +73,14 @@ Each change is pinned in `compPageCss.test.ts`'s idiom (`declarationsFor(selecto
 
 ### Task 1 — `insetFocusAfter`: a delete's fallback inside the form goes to the slot (D10)
 
-- `src/components/comp/insetFocus.ts`: hand the slot the caret for ANY target inside the form, open or closed:
-  an empty list no longer opens the form (D10), and a delete cannot run under an open dialog (the page is inert).
-  Rewrite the doc comment (lines 7-8 described the old empty-list inset).
-- `insetFocus.test.ts`: the second test ("keeps the submit of an open inset — the empty list a delete leaves shows
-  it") becomes "hands the slot the caret even when the form is open — a delete never lands in a form"; the first
-  and third stay.
+- `src/components/comp/insetFocus.ts`: the form's own `hidden` is still read, per C7 (spec §10.1). A closed form is
+  hidden, so the caret goes to the slot (an empty list no longer opens the form, D10); a form that shows is inside its
+  open dialog, where its submit is the one place the caret can go (a refused Undo pressed on a toast over the dialog,
+  a reload that lands with the caret lost), so it stays. Rewrite the doc comment (lines 7-8 described the old
+  empty-list inset).
+- `insetFocus.test.ts`: the second test keeps the base's assertion (the submit of a form that shows), its reason the
+  dialog's; the first and third stay. (First shipped as "any target inside the form → the slot"; the review's P1-1
+  restored the check — without it the caret went to the inert slot, then to `<body>`.)
 
 ### Task 2 — Grants (#1): `useFormDialog`, size `l`
 
@@ -207,6 +209,9 @@ Each change is pinned in `compPageCss.test.ts`'s idiom (`declarationsFor(selecto
   both carry `comp-form-actions dialog-foot`.
 - **Task 1 committed after Tasks 2 and 3.** The batch-2 empty-list tests of the grants and exceptions needed the old
   `insetFocusAfter` until both panels had moved to dialogs.
+- **Task 1 keeps the form's `hidden` (review P1-1, C7).** 6aa0c157 dropped the check; the review fix restores it: a
+  form that shows is inside its open dialog, and its submit is the one place the caret can go. Only the docstring and
+  the second test's reason change from the base.
 - **Grants D16 test dropped.** The PATCH body is canonicalized at submit (the wire belt), and jsdom fires no blur when
   a focused box is parked, so no page-level test can tell a missing blur. The grants' D16 path is the foundation's
   `focusRow` (it blurs inside the form under a dialog), pinned by `useRecordFeedback`'s own tests.
