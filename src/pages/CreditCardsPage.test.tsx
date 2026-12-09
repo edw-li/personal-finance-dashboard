@@ -3355,6 +3355,29 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expect(panel.querySelector('[role="alert"]')).toBeNull()
   })
 
+  it('keeps a refused add’s sentence with its draft when Close puts it away over an empty list: nothing stands under the note (review M1)', async () => {
+    serveCategories([])
+    renderManage()
+    const seed = await screen.findByRole('button', { name: "Start with the spreadsheet's categories" })
+    const panel = seed.closest('section') as HTMLElement
+    const form = openDialog('category')
+    fireEvent.change(within(form).getByLabelText('Annual spend override'), { target: { value: '1200' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Add category' }))
+    // The draft has no name: the submit refuses it, in the dialog's foot.
+    expect(within(form).getByRole('alert').textContent).toBe('Category name is required')
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new category form' }))
+    noDialog()
+    // No form is in sight, so no sentence about one stands under the note, to be announced again there.
+    expect(panel.querySelector('[role="alert"]')).toBeNull()
+    // The draft waits as typed, and its sentence with it: the slot brings both back (the spend box
+    // echoes its figure formatted while the caret is elsewhere).
+    fireEvent.click(slot('+ New category · draft kept'))
+    expect(dialogOf('New category')).toBeTruthy()
+    expect((within(categoriesForm()).getByLabelText('Annual spend override') as HTMLInputElement).value).toBe('$1,200.00')
+    expect(within(categoriesForm()).getByRole('alert').textContent).toBe('Category name is required')
+    expect(createRewardCategory).not.toHaveBeenCalled()
+  })
+
   it('blurs the field holding the caret before an edit’s reset, so a figure typed there commits into the draft that is ending (D16)', async () => {
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))

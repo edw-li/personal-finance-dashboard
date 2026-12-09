@@ -516,8 +516,10 @@ export default function CategoriesPanel({
       )}
       {/* A failed seed says so under its note (D10): the empty list no longer shows the form, so the
           form's own error — the seed's sentence — stands here while the dialog is put away, and in
-          the form's foot while the dialog shows it. */}
-      {ordered.length === 0 && !shown && <FeedBanner error={error} />}
+          the form's foot while the dialog shows it. Never a validation sentence (review M1): one comes
+          only with a changed draft — submit refuses a clean one, and typing clears it — and Close
+          puts it away with that draft, out of sight, where the note must not announce it again. */}
+      {ordered.length === 0 && !shown && !dirty && <FeedBanner error={error} />}
       {ordered.length > 0 && (
         <>
           {/* Once per list and outside the table — a <span> is not a valid child of one (lane
