@@ -260,9 +260,10 @@ export default function CompReviewsPanel({
   const [editingId, setEditingId] = useState<number | null>(null)
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
-  // The statement form's draft lives HERE, not in the form: closing the form (its toggle, Cancel,
-  // Escape, or an Edit taking the slot) keeps what was typed — the focal-history form never threw
-  // a half-typed row away either. Only a save or Discard draft spends it.
+  // The statement form's draft lives HERE, not in the form: closing its dialog (Cancel, Escape or the
+  // dialog's ×) keeps what was typed — the focal-history form never threw a half-typed row away
+  // either. Only a save or Discard draft spends it. The trigger and a row's Edit, which once closed
+  // the form too, are inert under the dialog.
   const [createDraft, setCreateDraft] = useState<CreateDraft>(EMPTY_CREATE)
   const draftKept = !creating && !isUntouched(createDraft)
   const addRef = useRef<HTMLButtonElement>(null)
@@ -410,9 +411,10 @@ export default function CompReviewsPanel({
           Comp reviews
           <InfoHint text={REVIEWS_HINT} />
         </h2>
-        {/* Quiet, never natively disabled, while a save or delete is in flight: opening the
-            statement form closes an edit, and an edit must not vanish under its own request. It
-            opens a dialog, and says whether that dialog is up. */}
+        {/* Quiet, never natively disabled, while a delete is in flight: one request at a time across
+            the panel (its busy flag), as for every row's Edit and Delete. During an edit, or while a
+            form saves, that form's dialog has made this button inert already, with the rest of the
+            page under it. It opens a dialog, and says whether that dialog is up. */}
         <BusyButton
           ref={addRef}
           id="comp-review-add"
