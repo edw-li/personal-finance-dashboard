@@ -302,7 +302,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Assign single or joint ownership',
         where: 'Settings → Household → Accounts',
         steps: [
-          'Press **Edit** on the account (or **+ New account**), then pick a person in **Owner** to make it theirs, or **Joint** to leave it shared.',
+          'Press **Edit** on the account (or **+ New account**), pick a person in **Owner** to make it theirs or **Joint** to leave it shared, and press **Save account**.',
           'The **Whose** chip shows that person’s accounts together with the joint ones.',
           'Portfolio accounts have their own **Owner** column, in the **Portfolio accounts** card.',
         ],
