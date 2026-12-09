@@ -325,6 +325,29 @@ function renderRosterInDialogs(owner: OwnerScope = null): (next: OwnerScope) => 
   return (next) => view.rerender(panel(next))
 }
 
+/** CategoriesPanel on its own under the dialog provider, as the page mounts it, for a test that changes
+ *  the rows the page hands down while a dialog is open: a reload a toast's Undo makes (the rows' own
+ *  buttons sit under the dialog's scrim). Returns the rerender for new rows. */
+function renderCategoriesInDialogs(categories: RewardCategoryOut[] = CATEGORIES): (next: RewardCategoryOut[]) => void {
+  const cards = [vx(), SAVOR, RH]
+  const panel = (rows: RewardCategoryOut[]) => (
+    <ToastProvider>
+      <DetailPanelProvider>
+        <CategoriesPanel
+          categories={rows}
+          cards={cards}
+          spendingCategories={[]}
+          suggested={new Map()}
+          enteredMonths={new Map()}
+          onChanged={() => {}}
+        />
+      </DetailPanelProvider>
+    </ToastProvider>
+  )
+  const view = render(panel(categories))
+  return (next) => view.rerender(panel(next))
+}
+
 /** A table's row ids, top to bottom, as rendered. */
 const rowIds = (table: '.roster-table' | '.categories-table') =>
   [...document.querySelectorAll(`${table} tbody tr`)].map((row) => row.getAttribute('data-reorder-id'))
@@ -1765,8 +1788,9 @@ describe('CreditCardsPage — Categories & weights: the rows and the form around
     })
     renderManage()
     await screen.findByText('Categories & weights')
-    // The add form opens on demand under the list (2026-12-08 manage tabs redesign spec §3.3).
+    // The add form opens on demand, in its dialog (2026-12-09 dialog surfaces spec §4 #5).
     expect(openDialog('category').hidden).toBe(false)
+    expect(dialogOf('New category')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
     await waitFor(() => expect(createRewardCategory).toHaveBeenCalledTimes(1))
@@ -2321,11 +2345,13 @@ describe('Polish L7 — roster feedback', () => {
     ['RH Gold', 'Annual fee', 'Save card', '-1'],
     ['Rent', 'Annual spend override', 'Save category', '-1'],
   ])('focuses the named invalid field in the %s editor', async (name, label, save, invalid) => {
+    onTestFinished(installRealisticFocus())
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: `Edit ${name}` }))
     const field = screen.getByLabelText(label)
-    // An Edit shows its inset (2026-12-08 manage tabs redesign spec §1.2).
+    // An Edit opens its form in a dialog (2026-12-09 dialog surfaces spec §4 #4–#5).
     expect(field.closest('form')?.hidden).toBe(false)
+    expect(field.closest('[role="dialog"]')).not.toBeNull()
     fireEvent.change(field, { target: { value: invalid } })
     const button = screen.getByRole('button', { name: save })
     button.focus()
@@ -2337,18 +2363,22 @@ describe('Polish L7 — roster feedback', () => {
     ['RH Gold', 'Card name', 'Save card'],
     ['Rent', 'Category name', 'Save category'],
   ])('reveals the %s editor and returns focus on Escape', async (name, label, save) => {
+    onTestFinished(installRealisticFocus())
     renderManage()
     const edit = await screen.findByRole('button', { name: `Edit ${name}` })
     fireEvent.click(edit)
     const input = screen.getByLabelText(label)
-    // An Edit shows its inset (2026-12-08 manage tabs redesign spec §1.2).
+    // An Edit opens its form in a dialog (2026-12-09 dialog surfaces spec §4 #4–#5).
     expect(input.closest('form')?.hidden).toBe(false)
+    expect(input.closest('[role="dialog"]')).not.toBeNull()
     expect(document.activeElement).toBe(input)
     expect(edit.closest('tr')?.getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: save }).getAttribute('aria-disabled')).toBe('true')
+    // The provider's Escape is the edit's Cancel: the dialog closes with the edit, and the caret lands
+    // on the row's Edit once the page under it is live again.
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(document.activeElement).toBe(edit)
-    // The inset was closed before the Edit, so it closes again (spec §1.2).
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(input.closest('form')?.hidden).toBe(true)
     expect(screen.queryByRole('button', { name: save })).toBeNull()
   })
@@ -2990,30 +3020,45 @@ describe('CreditCardsPage — the header’s "+ Add card" opens the roster’s d
   })
 })
 
-describe('CreditCardsPage — Categories & weights: the list first, the form on demand (2026-12-08 manage tabs redesign spec §3.3)', () => {
-  it('puts the categories first and a "+ New category" slot under them, with the form closed', async () => {
+describe('CreditCardsPage — Categories & weights: the list first, the form in a dialog (2026-12-09 dialog surfaces spec §4 #5, §3.3, §10)', () => {
+  withRealisticFocus()
+
+  /** A category the add tests save: the server answers it, and the reload after the save lists it last. */
+  const GAS: RewardCategoryOut = { ...CATEGORIES[2], id: 13, name: 'Gas', slug: 'gas', sort_order: 3 }
+
+  it('puts the categories first and a "+ New category" slot under them; the form waits closed in the dialog holder', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
+    noDialog()
     const form = categoriesForm()
+    // Mounted from the start and never in the page (keepMounted): parked in the provider's holder with
+    // its own `hidden` kept (review decision C7). The dialog is its frame, so the raised inset's is gone.
     expect(form.hidden).toBe(true)
-    expect(form.className).toBe('categories-form form-inset form-inset-raised')
+    expect(parked(form)).toBe(true)
+    expect(form.className).toBe('categories-form form-inset')
     const add = slot('+ New category')
     expect([...add.classList]).toEqual(['button', 'form-add'])
     expect(add.parentElement?.hidden).toBe(false)
-    expectInDocumentOrder(document.querySelector('.categories-scroll')!, add, form)
+    expect(add.getAttribute('aria-haspopup')).toBe('dialog')
+    expectInDocumentOrder(document.querySelector('.categories-scroll')!, add)
   })
 
-  it('opens from the slot as "New category": one group of the four fields in today’s order, the caret in Category name, the foot in its order', async () => {
+  it('opens from the slot as the medium "New category" dialog: one group of the four fields in today’s order, the caret in Category name, the foot in its order', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
     const form = openDialog('category')
+    const dialog = dialogOf('New category')
+    expect(dialog.className).toBe('dialog dialog-m')
+    // Add mode names no row: the inset head showed its title alone, so the dialog has no subtitle.
+    expect(dialog.querySelector('.dialog-subtitle')).toBeNull()
     expect(form.hidden).toBe(false)
-    expect(slot('+ New category').parentElement?.hidden).toBe(true)
+    expect(form.closest('.dialog-body')?.closest('[role="dialog"]')).toBe(dialog)
+    // The slot stays under the list, in the inert page: the caret comes back to it (spec §3.3).
+    expect(slot('+ New category').parentElement?.hidden).toBe(false)
+    expect(slot('+ New category').closest('[inert]')).not.toBeNull()
     expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
-    expect(form.querySelector(':scope > .form-inset-head > h3.form-inset-title')?.textContent).toBe('New category')
-    expect(form.querySelector('.form-inset-mode')).toBeNull()
     // One group, so no fieldset and no legend (spec §1.3): the boxes sit straight in the grid, in the
-    // order they are typed in, and the inset's title names them.
+    // order they are typed in, and the dialog's title names them.
     expect(form.querySelector('fieldset, legend, .form-group')).toBeNull()
     expect([...form.querySelectorAll(':scope > .form-fields > label.form-field')].map(labelWords)).toEqual([
       'Category name',
@@ -3028,81 +3073,159 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
     const close = within(foot).getByRole('button', { name: 'Close the new category form' })
     // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
     expect([close.className, close.textContent]).toEqual(['button busy-button', 'Close'])
-    // The order in every inset (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then
-    // the status text — "Unsaved changes", or a failure's sentence in its place.
+    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then the
+    // status text — "Unsaved changes", or a failure's sentence in its place.
     expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form'])
     fireEvent.change(screen.getByLabelText('Pin to card'), { target: { value: String(SAVOR.id) } })
     expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Unsaved changes'])
     fireEvent.click(within(foot).getByRole('button', { name: 'Add category' }))
     expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Category name is required'])
+    // A row's Edit sits under the open add, in the inert page: the add is put away first.
+    fireEvent.click(close)
     fireEvent.click(screen.getByRole('button', { name: 'Edit Dining' }))
     expect(footOrder(foot)).toEqual(['Save category', 'Cancel the category edit'])
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
     expect(footOrder(foot)).toEqual(['Save category', 'Cancel the category edit', 'Unsaved changes'])
   })
 
-  it('closes on Close with the draft kept, the caret back on the slot that now says so', async () => {
+  it('closes on Close with the draft kept, the caret back on the slot that now says so — the same form, parked', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
-    expect(openDialog('category').hidden).toBe(false)
+    const form = openDialog('category')
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
-    fireEvent.click(within(categoriesForm()).getByRole('button', { name: 'Close the new category form' }))
-    expect(categoriesForm().hidden).toBe(true)
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new category form' }))
+    noDialog()
+    // Never unmounted (keepMounted): the same form waits in the holder with its draft as typed.
+    expect(categoriesForm()).toBe(form)
+    expect(form.hidden).toBe(true)
+    expect(parked(form)).toBe(true)
     expect(document.activeElement).toBe(slot('+ New category · draft kept'))
     fireEvent.click(slot('+ New category · draft kept'))
+    expect(dialogOf('New category')).toBeTruthy()
     expect((screen.getByLabelText('Category name') as HTMLInputElement).value).toBe('Gas')
   })
 
-  it('closes on Escape while adding, the way Close does', async () => {
+  it.each([
+    ['Escape', () => escape()],
+    ['the dialog’s ×', () => fireEvent.click(dialogX('New category'))],
+  ])('closes on %s while adding, the way Close does', async (_how, press) => {
     renderManage()
     await screen.findByText('Categories & weights')
-    expect(openDialog('category').hidden).toBe(false)
-    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    openDialog('category')
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
+    press()
+    noDialog()
     expect(categoriesForm().hidden).toBe(true)
-    expect(document.activeElement).toBe(slot('+ New category'))
+    expect(document.activeElement).toBe(slot('+ New category · draft kept'))
   })
 
-  it('holds Close and Escape while the add is out, so its status or error is never put away unseen', async () => {
-    // The POST is held, so the save is still out while Close and Escape are tried (spec §1.2).
+  it('ignores a click outside the dialog: a form never closes from its backdrop (D6)', async () => {
+    renderManage()
+    await screen.findByText('Categories & weights')
+    openDialog('category')
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
+    pressBackdrop()
+    expect(dialogOf('New category')).toBeTruthy()
+    expect(categoriesForm().hidden).toBe(false)
+    expect((screen.getByLabelText('Category name') as HTMLInputElement).value).toBe('Gas')
+  })
+
+  it('holds Close, × and Escape while the add is out; once it lands the dialog closes and the saved row takes the caret, flashed (D15)', async () => {
+    // The POST is held, so the save is still out while Close, × and Escape are tried (spec §3.3).
     let answer: (row: RewardCategoryOut) => void = () => {}
     vi.mocked(createRewardCategory).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     await screen.findByText('Categories & weights')
     const form = openDialog('category')
-    expect(form.hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     const close = within(foot).getByRole('button', { name: 'Close the new category form' })
     fireEvent.click(within(foot).getByRole('button', { name: 'Add category' }))
     fireEvent.click(close)
-    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
-    expect(categoriesForm().hidden).toBe(false)
+    fireEvent.click(dialogX('New category'))
+    escape()
+    expect(dialogOf('New category')).toBeTruthy()
+    expect(form.hidden).toBe(false)
+    expect(close.getAttribute('aria-disabled')).toBe('true')
+    expect(dialogX('New category').getAttribute('aria-disabled')).toBe('true')
     expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Saving…'])
-    await act(async () => answer({ ...CATEGORIES[0], id: 13, name: 'Gas', slug: 'gas', sort_order: 3 }))
-    await waitFor(() => expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Saved ✓']))
-    fireEvent.click(close)
-    expect(categoriesForm().hidden).toBe(true)
+    // The save's reload lists the new row. Once the save is done the dialog closes by itself (D15),
+    // and the saved row — revealed, flashed, its Edit holding the caret — is the confirmation.
+    vi.mocked(fetchRewardCategories).mockResolvedValue([...CATEGORIES, GAS])
+    await act(async () => answer(GAS))
+    await waitFor(() => noDialog())
+    expect(form.hidden).toBe(true)
+    const edit = screen.getByRole('button', { name: 'Edit Gas' })
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
+    // The form reset with the save: no draft waits behind the slot.
+    expect(slot('+ New category')).toBeTruthy()
   })
 
-  it('holds the edit’s own Cancel and Escape while its save is out, and ends the edit once the save lands', async () => {
-    // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
+  it('keeps a refused add open with the refusal in its foot (D15)', async () => {
+    vi.mocked(createRewardCategory).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    renderManage()
+    await screen.findByText('Categories & weights')
+    const form = openDialog('category')
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    await waitFor(() =>
+      expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'the server had a problem (HTTP 500)']),
+    )
+    expect(dialogOf('New category')).toBeTruthy()
+    expect(form.hidden).toBe(false)
+    expect((screen.getByLabelText('Category name') as HTMLInputElement).value).toBe('Gas')
+    // The hold ends with the save: Close puts the add away again, its draft kept.
+    fireEvent.click(within(foot).getByRole('button', { name: 'Close the new category form' }))
+    noDialog()
+    expect(document.activeElement).toBe(slot('+ New category · draft kept'))
+  })
+
+  it('lands an add on its saved row even when the save’s frame comes before the dialog has closed', async () => {
+    vi.mocked(createRewardCategory).mockResolvedValueOnce(GAS)
+    renderManage()
+    await screen.findByText('Categories & weights')
+    openDialog('category')
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
+    vi.mocked(fetchRewardCategories).mockResolvedValue([...CATEGORIES, GAS])
+    // Every frame runs at once, so the save's landing frame runs inside the save, before its status
+    // reaches 'saved': the dialog is still up and the page under it inert. The landing waits for the
+    // dialog layer to close, then lands (spec §10.1).
+    const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+      frame(performance.now())
+      return 0
+    })
+    onTestFinished(() => frames.mockRestore())
+    fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+    await waitFor(() => noDialog())
+    const edit = screen.getByRole('button', { name: 'Edit Gas' })
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
+  })
+
+  it('holds the edit’s own Cancel, × and Escape while its save is out, and ends the edit once the save lands', async () => {
+    // The PUT is held, so the edit's save is still out while Cancel, × and Escape are tried.
     let answer: (row: RewardCategoryOut) => void = () => {}
     vi.mocked(updateRewardCategory).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
-    expect(categoriesForm().hidden).toBe(false)
+    expect(dialogOf('Edit category')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save category' }))
     const cancel = screen.getByRole('button', { name: 'Cancel the category edit' })
     fireEvent.click(cancel)
-    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    fireEvent.click(dialogX('Edit category'))
+    escape()
+    expect(dialogOf('Edit category')).toBeTruthy()
     expect(categoriesForm().hidden).toBe(false)
-    expect(categoriesForm().querySelector('.form-inset-title')?.textContent).toBe('Edit category')
     expect(cancel.getAttribute('aria-disabled')).toBe('true')
-    // Once the save answers, the edit ends as it always has: the inset closes with it, and the
-    // saved row's Edit takes the caret.
+    expect(dialogX('Edit category').getAttribute('aria-disabled')).toBe('true')
+    // Once the save answers, the edit ends as it always has: the dialog closes with it, and the saved
+    // row's Edit takes the caret.
     await act(async () => answer({ ...CATEGORIES[1], name: 'Dining out' }))
-    await waitFor(() => expect(categoriesForm().hidden).toBe(true))
+    await waitFor(() => noDialog())
+    expect(categoriesForm().hidden).toBe(true)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' })))
     expect(updateRewardCategory).toHaveBeenCalledTimes(1)
   })
@@ -3111,7 +3234,6 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
     vi.mocked(updateRewardCategory).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
-    expect(categoriesForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save category' }))
     const form = categoriesForm()
@@ -3121,55 +3243,77 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
       expect(footOrder(foot)).toEqual(['Save category', 'Cancel the category edit', 'the server had a problem (HTTP 500)']),
     )
     expect(within(foot).getByRole('alert').textContent).toBe('the server had a problem (HTTP 500)')
+    expect(dialogOf('Edit category')).toBeTruthy()
     expect(form.hidden).toBe(false)
-    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit category')
     // The hold ends with the save: Cancel is a button again, and it ends the edit on the row's Edit.
     const cancel = within(foot).getByRole('button', { name: 'Cancel the category edit' })
     expect(cancel.hasAttribute('aria-disabled')).toBe(false)
     fireEvent.click(cancel)
+    noDialog()
     expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' }))
     expect(updateRewardCategory).toHaveBeenCalledTimes(1)
   })
 
-  it('binds a refused edit’s Escape again: it ends the edit on that row', async () => {
+  it('lets a refused edit’s Escape end it on that row', async () => {
     vi.mocked(updateRewardCategory).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
-    expect(categoriesForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save category' }))
     await within(categoriesForm()).findByRole('alert')
-    expect(categoriesForm().hidden).toBe(false)
-    // useEscapeCancel binds its keydown in a passive effect, which the refusal's own commit can leave
-    // pending when the alert first shows, so Escape is pressed again until the form has heard it.
-    await waitFor(() => {
-      fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
-      expect(categoriesForm().hidden).toBe(true)
-    })
+    expect(dialogOf('Edit category')).toBeTruthy()
+    // The provider's Escape is bound for its whole life and reads the dialog's live busy flag: once the
+    // refusal has landed, one press ends the edit.
+    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    noDialog()
+    expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' }))
   })
 
-  it('shows the form for an Edit as "Edit category" naming the row, with no Close, and closes it when the edit ends', async () => {
+  it('opens an Edit as the "Edit category" dialog naming the row, with no Close; its Cancel and its × end the edit on that row', async () => {
     renderManage()
     const edit = await screen.findByRole('button', { name: 'Edit Dining' })
+    expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(edit)
+    const dialog = dialogOf('Edit category')
+    expect(dialog.className).toBe('dialog dialog-m')
+    // The inset head's mode words are the dialog's subtitle now.
+    expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('Dining')
     const form = categoriesForm()
     expect(form.hidden).toBe(false)
     expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
-    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit category')
-    expect(form.querySelector('.form-inset-mode')?.textContent).toBe('Dining')
     expect(within(form).queryByRole('button', { name: 'Close the new category form' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the category edit' }))
+    noDialog()
     expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(edit)
+    // The dialog's × is the edit's own Cancel (spec §3.3): the edit ends on the same row.
+    fireEvent.click(edit)
+    fireEvent.click(dialogX('Edit category'))
+    noDialog()
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(edit)
+  })
+
+  it('covers the rows while it is open: their Edit, Hide and Delete sit in the inert page, so no edit starts under an add and no row is deleted mid-edit (spec §10.3)', async () => {
+    renderManage()
+    await screen.findByText('Categories & weights')
+    const rowButtons = () => ['Edit Dining', 'Hide Dining', 'Delete Dining'].map((name) => screen.getByRole('button', { name }))
+    const form = openDialog('category')
+    expect(rowButtons().every((button) => button.closest('[inert]') !== null)).toBe(true)
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new category form' }))
+    expect(rowButtons().every((button) => button.closest('[inert]') === null)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Dining' }))
+    expect(dialogOf('Edit category')).toBeTruthy()
+    expect(rowButtons().every((button) => button.closest('[inert]') !== null)).toBe(true)
   })
 
   it('never leaves the caret on <body> when an edit is saved: the slot holds it until the saved row’s Edit takes it', async () => {
     vi.mocked(updateRewardCategory).mockResolvedValueOnce(CATEGORIES[1])
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
-    expect(categoriesForm().hidden).toBe(false)
+    expect(dialogOf('Edit category')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
     // The save's reload is held, so the moment between the edit's end and the saved row's focus stays put.
     let land: (rows: RewardCategoryOut[]) => void = () => {}
@@ -3177,65 +3321,89 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
     const save = screen.getByRole('button', { name: 'Save category' })
     save.focus()
     fireEvent.click(save)
-    await waitFor(() => expect(categoriesForm().hidden).toBe(true))
+    await waitFor(() => noDialog())
+    expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New category'))
     await act(async () => land(CATEGORIES))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' })))
   })
 
-  it('shows the form under the seed note as the empty list’s state — no slot, no Close — and a failed seed says so in its foot', async () => {
+  it('offers the slot under the seed note — the form waits for it (D10) — and a failed seed says so under the note', async () => {
     serveCategories([])
     vi.mocked(createRewardCategory).mockRejectedValueOnce(new Error('offline'))
     renderManage()
     const seed = await screen.findByRole('button', { name: "Start with the spreadsheet's categories" })
-    expect(categoriesForm().hidden).toBe(false)
-    expectInDocumentOrder(seed, categoriesForm())
-    expect(slot('+ New category').parentElement?.hidden).toBe(true)
-    expect(within(categoriesForm()).queryByRole('button', { name: 'Close the new category form' })).toBeNull()
+    // An empty list no longer opens its form by itself (D10): the slot stands under the note.
+    noDialog()
+    expect(categoriesForm().hidden).toBe(true)
+    const add = slot('+ New category')
+    expect(add.parentElement?.hidden).toBe(false)
+    expectInDocumentOrder(seed, add)
     fireEvent.click(seed)
-    const failed = await screen.findByText('Seeding failed')
-    expect(categoriesForm().contains(failed)).toBe(true)
+    // The seed's sentence is the form's own error; with the form put away, it stands under the note.
+    const panel = seed.closest('section') as HTMLElement
+    const failed = await within(panel).findByRole('alert')
+    expect(failed.textContent).toBe('Seeding failed')
+    expectInDocumentOrder(seed, failed, add)
+    // An add can always be put away now — its Close is there even over an empty list — and while
+    // the dialog shows the form, the sentence is in its foot, once.
+    fireEvent.click(add)
+    expect(dialogOf('New category')).toBeTruthy()
+    const form = categoriesForm()
+    expect(within(form).getByRole('button', { name: 'Close the new category form' })).toBeTruthy()
+    expect(within(form).getByRole('alert').textContent).toBe('Seeding failed')
+    expect(panel.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('blurs the field holding the caret before an edit’s reset, so a figure typed there commits into the draft that is ending (D16)', async () => {
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))
+    const spend = screen.getByLabelText('Annual spend override') as HTMLInputElement
+    spend.focus()
+    fireEvent.change(spend, { target: { value: '$1,200' } })
+    const blur = vi.spyOn(HTMLElement.prototype, 'blur')
+    onTestFinished(() => blur.mockRestore())
+    // A click moves no caret in jsdom: Cancel is pressed with the caret still in the spend box. The
+    // reset blurs it first, at once (blurActiveInside), so its commit lands in the edit that is ending
+    // — never left to a focus move, which the inert page under a dialog would refuse (review decision I6).
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the category edit' }))
+    expect(blur.mock.contexts).toContain(spend)
+    noDialog()
+    // The reset that follows wins: a new category starts from an empty form.
+    fireEvent.click(slot('+ New category'))
+    expect((screen.getByLabelText('Annual spend override') as HTMLInputElement).value).toBe('')
   })
 })
 
-describe('CreditCardsPage — Categories & weights: focus never lands in the hidden form (2026-12-08 manage tabs redesign spec §1.2)', () => {
-  it('puts the caret in Category name when the last category goes: the empty list opens the inset', async () => {
+describe('CreditCardsPage — Categories & weights: the caret never lands in the parked form (2026-12-08 manage tabs redesign spec §1.2; 2026-12-09 dialog surfaces spec D10)', () => {
+  withRealisticFocus()
+
+  it('hands the caret to the slot when the last category goes: an empty list waits for + New category (D10)', async () => {
     vi.mocked(deleteRewardCategory).mockResolvedValueOnce({ batchId: 'category-delete' })
     serveCategories([CATEGORIES[0]])
     renderManage()
     const button = await screen.findByRole('button', { name: 'Delete Groceries' })
-    expect(categoriesForm().hidden).toBe(true)
     vi.mocked(fetchRewardCategories).mockResolvedValue([])
     button.focus()
     fireEvent.click(button)
     await screen.findByRole('button', { name: 'Undo' })
-    expect(categoriesForm().hidden).toBe(false)
-    expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
-  })
-
-  it('keeps the inset open in add mode when the category in edit is deleted — the caret stays in Category name, as today', async () => {
-    vi.mocked(deleteRewardCategory).mockResolvedValueOnce({ batchId: 'category-delete' })
-    renderManage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
-    expect(categoriesForm().hidden).toBe(false)
-    vi.mocked(fetchRewardCategories).mockResolvedValue([CATEGORIES[0], CATEGORIES[2]])
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Dining' }))
-    await screen.findByRole('button', { name: 'Undo' })
-    expect(categoriesForm().hidden).toBe(false)
-    expect(categoriesForm().querySelector('.form-inset-title')?.textContent).toBe('New category')
-    expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
+    await waitFor(() => expect(document.activeElement).toBe(slot('+ New category')))
+    // The empty list opens nothing by itself.
+    noDialog()
+    expect(categoriesForm().hidden).toBe(true)
   })
 
   it('hands the caret to the slot when an edit ends on a row that is gone', async () => {
-    renderManage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))
-    expect(categoriesForm().hidden).toBe(false)
-    // Another tab deleted Rent: the next reload — the one a Hide makes — no longer carries it.
-    vi.mocked(updateRewardCategory).mockResolvedValueOnce({ ...CATEGORIES[1], is_active: false })
-    vi.mocked(fetchRewardCategories).mockResolvedValue([CATEGORIES[0], { ...CATEGORIES[1], is_active: false }])
-    fireEvent.click(screen.getByRole('button', { name: 'Hide Dining' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Rent' })).toBeNull())
+    // Another tab deleted Rent. The rows' own buttons sit under the dialog's scrim, but a reload still
+    // lands while it is open — a toast's Undo, standing over the dialog, makes one — and the panel
+    // renders again without Rent, its edit still open.
+    const rerenderWith = renderCategoriesInDialogs()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Rent' }))
+    expect(dialogOf('Edit category')).toBeTruthy()
+    rerenderWith([CATEGORIES[0], CATEGORIES[1]])
+    expect(screen.queryByRole('button', { name: 'Edit Rent' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the category edit' }))
+    noDialog()
     expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New category'))
   })
