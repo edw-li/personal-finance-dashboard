@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import InfoHint, { hintLabel } from './InfoHint'
 import Dialog from './dialog/Dialog'
 import DetailPanelProvider from './details/DetailPanelProvider'
+import { installRealisticFocus } from '../testing/realisticFocus'
 
 afterEach(() => {
   cleanup()
@@ -294,5 +295,36 @@ describe('InfoHint inside a dialog (review decisions I11, M4)', () => {
     expect(screen.getByRole('dialog', { name: 'Your figure' })).toBeTruthy()
     fireEvent.keyDown(hintButton(), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('lets Escape through when a dialog opened over its pinned bubble: the bubble goes quietly, the dialog closes (M-1)', () => {
+    const restoreFocus = installRealisticFocus()
+    try {
+      function Page() {
+        const [open, setOpen] = useState(false)
+        return <>
+          <InfoHint text={TEXT} />
+          <button type="button" onClick={() => setOpen(true)}>Open figure</button>
+          <Dialog id="figure" open={open} title="Your figure" onClose={() => setOpen(false)}><p>Figure</p></Dialog>
+        </>
+      }
+      render(<DetailPanelProvider><Page /></DetailPanelProvider>)
+      // Pinned from the keyboard: focus opens it, Enter (a click) pins it, and no mousedown ever comes.
+      hintButton().focus()
+      fireEvent.click(hintButton())
+      // Tab on to the next control (the pinned bubble stays) and Enter it.
+      const opener = screen.getByRole('button', { name: 'Open figure' })
+      opener.focus()
+      fireEvent.click(opener)
+      expect(screen.getByRole('dialog', { name: 'Your figure' })).toBeTruthy()
+      // Still open, under the scrim: the page it sits in is inert now.
+      expect(screen.getByRole('tooltip').closest('[inert]')).not.toBeNull()
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      expect(screen.queryByRole('tooltip')).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      restoreFocus()
+    }
   })
 })

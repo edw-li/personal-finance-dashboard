@@ -103,12 +103,13 @@ export default function InfoHint({ text }: { text: string }) {
     // Claimed, in the capture phase (review decision M4): Escape closes the bubble and nothing else —
     // the dialog or dock it sits in yields to a claimed key, and would otherwise close with it. The
     // capture phase because their listener is on the document, which a window bubble listener follows.
+    // A bubble pinned before a dialog opened over it sits in the inert page (review M-1): it goes
+    // quietly, and the key goes on to the dialog, or to a confirm question over it.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        e.preventDefault()
-        setPinned(false)
-        setOpen(false)
-      }
+      if (e.key !== 'Escape' || e.isComposing) return
+      if (el === null || el.closest('[inert]') === null) e.preventDefault()
+      setPinned(false)
+      setOpen(false)
     }
     // mousedown, not click: the bubble goes away as the next gesture BEGINS, so a click
     // aimed at something behind it never lands on a stale overlay.
