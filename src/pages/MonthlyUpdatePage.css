@@ -80,6 +80,10 @@
 .entry-take-home > .drill-hint { grid-column: 1 / -1; margin: 0; }
 .entry-take-home .drill-hint .button { margin-inline-start: 0.5rem; }
 @container page (max-width: 640px) { .entry-take-home { grid-template-columns: minmax(0, 1fr); } }
+/* Take-home as the Spending step's sub-card (spec §3.2): panels.css .form-subcard frames it, so its
+   own outer margins go. */
+.entry-take-home-card .entry-take-home,
+.entry-take-home-card > .meta-row { margin: 0; }
 .entry-table { width: 100%; }
 .entry-table td, .entry-table th { padding: 0.3rem 0.6rem; }
 .entry-table .entry-cell-col { width: 160px; }
@@ -275,20 +279,18 @@
   font-size: 0.85rem;
 }
 
-/* The budget subtext under the amount cell (2026-08-24 spec §4.1): advice, never a gate —
-   muted within budget, negative-toned (with the ▲ glyph, never colour alone) when the
-   typed amount exceeds it. The Δ-vs-typical column keeps its own independent signal. */
-.entry-budget {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.7rem;
-  text-align: right;
-  color: var(--muted);
-}
-
-.entry-budget.delta-negative {
-  color: var(--negative);
-}
+/* The Budget column (2026-12-08 input pages redesign spec §3.2 — the 2026-08-24 spec §4.1 subtext,
+   moved): advice, never a gate — muted within budget, negative-toned (with the ▲ glyph and hidden
+   words, never colour alone) when the typed amount exceeds it. A column of its own, so every row is
+   one box tall and the amounts line up; it stays at every width, as the subtext did. The
+   Δ-vs-typical column keeps its own independent signal. */
+.entry-table .entry-budget-col { width: 120px; color: var(--muted); }
+/* Below 720px Typical and Δ hide (the media rule above) and the budget stays, giving up its fixed
+   width: at 390 a 120px track beside the 160px box would crush the category names. HERE, after the
+   rule it overrides — a media query adds no specificity, so earlier in the sheet it would lose. */
+@media (max-width: 720px) { .entry-table .entry-budget-col { width: auto; } }
+.entry-budget { font-variant-numeric: tabular-nums; }
+.entry-budget.delta-negative { color: var(--negative); }
 
 /* Spec §4: the deliberate-empty-month checkbox. A form row under the grid, deliberately
    toneless — choosing it is an answer, not a warning, so it borrows neither --warn (the

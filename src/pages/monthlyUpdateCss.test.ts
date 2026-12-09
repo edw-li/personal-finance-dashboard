@@ -32,3 +32,24 @@ describe('MonthlyUpdatePage.css — the Review footer (batch 2 final verificatio
     expect(declarationsFor('.wizard-footer-actions')).toContain('margin-left: auto;')
   })
 })
+
+describe('MonthlyUpdatePage.css — the Spending step (2026-12-08 input pages redesign spec §3.2)', () => {
+  it('gives the budget a muted column of its own, kept at every width', () => {
+    const column = declarationsFor('.entry-table .entry-budget-col')
+    expect(column).toContain('width: 120px;')
+    expect(column).toContain('color: var(--muted);')
+    expect(declarationsFor('.entry-budget')).not.toContain('display: block')
+    expect(declarationsFor('.entry-budget.delta-negative')).toContain('color: var(--negative);')
+    // The narrow-viewport rule hides Typical and Δ, never the budget the old subtext showed everywhere.
+    expect(css).not.toMatch(/entry-budget[^{}]*\{[^{}]*display: none/)
+    // Below 720px it gives up its fixed width — AFTER the 120px rule, or the cascade would undo it.
+    const narrow = '@media (max-width: 720px) { .entry-table .entry-budget-col { width: auto; } }'
+    expect(css).toContain(narrow)
+    expect(css.indexOf(narrow)).toBeGreaterThan(css.indexOf('.entry-table .entry-budget-col { width: 120px;'))
+  })
+
+  it('lets the sub-card frame the take-home', () => {
+    expect(declarationsFor('.entry-take-home-card .entry-take-home')).toContain('margin: 0;')
+    expect(declarationsFor('.entry-take-home-card > .meta-row')).toContain('margin: 0;')
+  })
+})

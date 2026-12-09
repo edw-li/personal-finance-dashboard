@@ -2163,28 +2163,41 @@ function MonthlyUpdateWizard() {
                 {partialBanner(month)}
               </p>
             )}
-            {people.length > 1 || (people.length > 0 && netPayByPerson !== undefined) ? (
-              <TakeHomeInputs
-                people={people} amounts={netPayByPerson} total={netPay} disabled={notBegun}
-                onChange={next => {
-                  setNetPayByPerson(next)
-                  setNetPay(takeHomeStatus(next, people.map(person => person.id)).total)
-                }}
-                onClearLegacy={() => setNetPay('')}
-              />
-            ) : <div className="meta-row">
-              <label>
-                Household take-home
-                <AmountInput
-                  className={netPay.trim() === '' || isAmount(netPay) ? undefined : 'invalid'}
-                  autoFocus
-                  disabled={notBegun}
-                  value={netPay}
-                  onValueChange={next => { setNetPay(next); setNetPayByPerson(undefined) }}
-                  placeholder="leave blank to skip"
+            {/* Take-home is the step's sub-card (2026-12-08 input pages redesign spec §3.2): the form
+                grammar's accent-tinted card, titled, the month in its pill. Its insides are unchanged. */}
+            <div className="form-subcard entry-take-home-card">
+              <div className="form-subcard-head">
+                <h3 className="form-subcard-title">Take-home pay</h3>
+                <span className="form-pill">{monthNameOf(month)}</span>
+              </div>
+              {people.length > 1 || (people.length > 0 && netPayByPerson !== undefined) ? (
+                <TakeHomeInputs
+                  people={people} amounts={netPayByPerson} total={netPay} disabled={notBegun}
+                  onChange={next => {
+                    setNetPayByPerson(next)
+                    setNetPay(takeHomeStatus(next, people.map(person => person.id)).total)
+                  }}
+                  onClearLegacy={() => setNetPay('')}
                 />
-              </label>
-            </div>}
+              ) : <div className="meta-row">
+                <label>
+                  Household take-home
+                  <AmountInput
+                    className={netPay.trim() === '' || isAmount(netPay) ? undefined : 'invalid'}
+                    autoFocus
+                    disabled={notBegun}
+                    value={netPay}
+                    onValueChange={next => { setNetPay(next); setNetPayByPerson(undefined) }}
+                    placeholder="leave blank to skip"
+                  />
+                </label>
+              </div>}
+            </div>
+            {/* The entry rules, above the table they govern (spec §3.2). */}
+            <p className="drill-hint form-rules">
+              Type each category’s spend for {monthNameOf(month)}. A column pasted from a spreadsheet
+              fills down from the box it lands in, in this order. A budget is a guide, never a limit.
+            </p>
             {/* Same single visual column as the balances step — DOM order is the categories'
                 render order, so the Phase 1 Enter/arrow protocol walks straight down. */}
             <table className="data-table entry-table">
@@ -2192,6 +2205,7 @@ function MonthlyUpdateWizard() {
                 <tr>
                   <th>Category</th>
                   <th className="num entry-ref">Typical (3-mo median)</th>
+                  <th className="num entry-budget-col">Budget</th>
                   <th className="num">{monthNameOf(month)}</th>
                   <th className="num entry-delta">Δ vs typical</th>
                 </tr>
@@ -2220,6 +2234,19 @@ function MonthlyUpdateWizard() {
                       <td className="num entry-ref">
                         {typical === null ? '—' : formatCurrency(typical)}
                       </td>
+                      {/* The budget in its own column (spec §3.2; the 2026-08-24 budget spec §4.1's
+                          subtext, moved): advice, never a gate. Over it, the figure turns negative
+                          with the ▲ glyph and a hidden " — over budget" — glyph and words, never
+                          colour alone (StatTile's grammar): the amount went UP past the budget. */}
+                      <td className="num entry-budget-col">
+                        {budget === undefined ? '—' : (
+                          <span className={`entry-budget${overBudget ? ' delta-negative' : ''}`}>
+                            {overBudget && <span aria-hidden="true">▲ </span>}
+                            {formatCurrency(budget)}
+                            {overBudget && <span className="visually-hidden"> — over budget</span>}
+                          </span>
+                        )}
+                      </td>
                       <td className="num entry-cell-col">
                         <AmountInput
                           id={`amt-${category.id}`}
@@ -2234,14 +2261,6 @@ function MonthlyUpdateWizard() {
                             setAmounts((cur) => ({ ...cur, [category.id]: typed }))
                           }
                         />
-                        {budget !== undefined && (
-                          <span className={`entry-budget${overBudget ? ' delta-negative' : ''}`}>
-                            {/* Glyph + colour, never colour alone (StatTile's grammar):
-                                the amount went UP past the budget — the bad direction. */}
-                            {overBudget && <span aria-hidden="true">▲ </span>}
-                            {`of ${formatCurrency(budget)}`}
-                          </span>
-                        )}
                       </td>
                       {/* TONE INVERSION vs the balances Δ, deliberately: a POSITIVE delta
                           here is overspending against the typical month — the BAD direction

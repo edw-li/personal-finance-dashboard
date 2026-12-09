@@ -53,6 +53,7 @@ import { formatMonth } from '../utils/format'
 import { addMonths, currentMonthIso } from '../utils/months'
 import { setServerToday } from '../utils/productToday'
 import { SEP_1, TIME_OCT_3, TIME_SEP_23, septemberFlows } from '../testing/timeStatusFixtures'
+import { expectInDocumentOrder } from '../testing/domOrder'
 
 const account = {
   id: 1, name: 'Checking', slug: 'checking', group: 'cash' as const,
@@ -318,6 +319,16 @@ describe('household member take-home', () => {
     await waitFor(() => expect(spendingApi.putSpendingMonth).toHaveBeenCalledWith('2026-08-01', {
       amounts: [], net_pay: null, net_pay_by_person: null,
     }))
+  })
+
+  it('frames the people’s take-home as the step’s sub-card (2026-12-08 input pages redesign spec §3.2)', async () => {
+    renderPage('/update?month=2026-08-01&step=spending')
+    const region = await screen.findByRole('region', { name: 'Household take-home' })
+    const card = region.closest('.form-subcard') as HTMLElement
+    expect(card).not.toBeNull()
+    expect(within(card).getByRole('heading', { level: 3, name: 'Take-home pay' })).toBeTruthy()
+    expect(card.querySelector('.form-pill')?.textContent).toBe('August')
+    expect(within(card).getByLabelText('Household take-home total')).toBeTruthy()
   })
 })
 
@@ -908,9 +919,9 @@ it('leaves an exactly-typical month untoned instead of painting float residue', 
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
   fireEvent.change(food, { target: { value: '0.15' } })
-  const cells = within(food.closest('tr') as HTMLElement).getAllByRole('cell')
-  expect(cells[3].textContent).toBe('$0.00') // never "-$0.00"
-  expect(cells[3].className).not.toMatch(/delta-(positive|negative)/)
+  const delta = (food.closest('tr') as HTMLElement).querySelector('td.entry-delta') as HTMLElement
+  expect(delta.textContent).toBe('$0.00') // never "-$0.00"
+  expect(delta.className).not.toMatch(/delta-(positive|negative)/)
 })
 
 // --- range paste (spec §4.1) ---
@@ -1046,7 +1057,7 @@ it('pastes into the spending step and drops the note on the way out', async () =
   expect(screen.queryByText(/pasted 1 of 1 values/i)).toBeNull()
 })
 
-it('shows the budget subtext, tones it when over, and never blocks the save', async () => {
+it('shows the budget in a column of its own, tones it when over, and never blocks the save (2026-12-08 input pages redesign spec §3.2)', async () => {
   vi.mocked(spendingApi.fetchSpendingMonth).mockResolvedValue({
     month: '2026-08-01',
     exists: false,
@@ -1057,12 +1068,19 @@ it('shows the budget subtext, tones it when over, and never blocks the save', as
   renderWizard()
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
-  const row = food.closest('tr') as HTMLElement
-  // Within budget (seeded 0.00): muted subtext, no tone.
-  expect(within(row).getByText('of $200.00').className).toBe('entry-budget')
-  // Typing past the budget tones the subtext — and only the subtext.
+  const cell = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col') as HTMLElement
+  // Within budget (seeded 0.00): the figure alone, muted by its column, untoned.
+  expect(cell.textContent).toBe('$200.00')
+  expect((cell.querySelector('.entry-budget') as HTMLElement).className).toBe('entry-budget')
+  // Nothing under the box any more: every row is one box tall, and the amounts line up.
+  expect((food.closest('td') as HTMLElement).querySelector('.entry-budget')).toBeNull()
+  // Typing past the budget tones it — with the glyph and the words, never colour alone.
   fireEvent.change(food, { target: { value: '250.00' } })
-  expect(within(row).getByText('of $200.00').className).toBe('entry-budget delta-negative')
+  const budget = cell.querySelector('.entry-budget') as HTMLElement
+  expect(budget.className).toBe('entry-budget delta-negative')
+  expect(budget.textContent).toBe('▲ $200.00 — over budget')
+  expect(budget.querySelector('[aria-hidden="true"]')?.textContent).toBe('▲ ')
+  expect(budget.querySelector('.visually-hidden')?.textContent).toBe(' — over budget')
   // Advice, not validation (spec §4.1): the step advances and the PUT carries the amount.
   const next = screen.getByRole('button', { name: /next: review/i }) as HTMLButtonElement
   expect(next.disabled).toBe(false)
@@ -1076,11 +1094,39 @@ it('shows the budget subtext, tones it when over, and never blocks the save', as
   })
 })
 
-it('leaves unbudgeted rows without the subtext', async () => {
+it('reads a dash in the Budget column of an unbudgeted row', async () => {
   renderWizard() // the default fetchSpendingMonth mock ships budgets: []
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
-  expect(within(food.closest('tr') as HTMLElement).queryByText(/^of \$/)).toBeNull()
+  const cell = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col') as HTMLElement
+  expect(cell.textContent).toBe('—')
+  expect(cell.querySelector('.entry-budget')).toBeNull()
+})
+
+it('heads the Budget column between Typical and the month', async () => {
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  const table = (await screen.findByLabelText('Food')).closest('table') as HTMLElement
+  expect(Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual([
+    'Category', 'Typical (3-mo median)', 'Budget', 'August', 'Δ vs typical',
+  ])
+})
+
+it('frames the take-home as the step’s sub-card, with the rules line between it and the table', async () => {
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  const box = await screen.findByLabelText('Household take-home')
+  const card = box.closest('.form-subcard') as HTMLElement
+  expect(card.classList.contains('entry-take-home-card')).toBe(true)
+  const title = within(card).getByRole('heading', { level: 3, name: 'Take-home pay' })
+  expect(title.className).toBe('form-subcard-title')
+  expect(title.parentElement?.className).toBe('form-subcard-head')
+  expect(title.parentElement?.querySelector('.form-pill')?.textContent).toBe('August')
+  const rules = screen.getByText(
+    'Type each category’s spend for August. A column pasted from a spreadsheet fills down from the box it lands in, in this order. A budget is a guide, never a limit.',
+  )
+  expect(rules.className).toBe('drill-hint form-rules')
+  expectInDocumentOrder(card, rules, screen.getByLabelText('Food').closest('table') as HTMLElement)
 })
 
 // --- owner grouping (2026-08-26 household spec §6) ---------------------------------------
