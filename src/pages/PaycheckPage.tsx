@@ -1006,7 +1006,7 @@ function ProfilesPanel({
           </table>
         )}
       </div>
-      {/* A SIBLING of the scroller, not a child of it: twelve columns overflow the strip,
+      {/* A SIBLING of the scroller, not a child of it: fifteen columns overflow the strip,
           and a control parked at the end of a horizontally scrolled one is a control the
           user has to go looking for sideways. It belongs to the table as a whole. */}
       {profiles.length > 0 && pinnedId !== null && (

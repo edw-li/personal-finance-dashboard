@@ -116,13 +116,35 @@
 
 /* ── Profiles ──────────────────────────────────────────────────────── */
 
-/* Twelve columns, nine of them numeric: scroll the table, never the page. */
+/* Fifteen columns, eleven of them numeric: scroll the table, never the page. */
 .paycheck-scroll {
   overflow-x: auto;
 }
 
 .paycheck-scroll .data-table {
   white-space: nowrap;
+}
+
+/* The cue that the columns run on under the pinned actions (2026-12-08 manage tabs redesign spec
+   §3.1). panels.css masks a scroller's hidden edge, but not a side a pinned column holds — the
+   pinned cells would cover the fade — so here the pinned cells draw it: a strip fading into their
+   own surface over the columns sliding under them, while useScrollEdges says more lie to the right.
+   It stops clear of the column's 1px hairline (panels.css's box-shadow), which stays drawn. */
+.paycheck-scroll[data-scroll-more~="right"] td.row-actions::before,
+.paycheck-scroll[data-scroll-more~="right"] th:last-child::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(100% + 1px);
+  width: 1.75rem;
+  background: linear-gradient(to right, transparent, var(--surface));
+  pointer-events: none;
+}
+
+/* The row in edit paints --surface-2, its pinned cell too (below). */
+.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before {
+  background: linear-gradient(to right, transparent, var(--surface-2));
 }
 
 /* The card's rules line (.form-rules zeroes .drill-hint's margin): the history follows it at the

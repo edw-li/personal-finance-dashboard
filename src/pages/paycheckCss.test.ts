@@ -70,3 +70,32 @@ describe('PaycheckPage.css — the profile form as an inset (2026-12-08 manage t
     expect(declarationsFor('.paycheck-page .form-rules')).toContain('margin-bottom: 0.5rem;')
   })
 })
+
+describe('PaycheckPage.css — the history’s right edge (2026-12-08 manage tabs redesign spec §3.1)', () => {
+  // panels.css masks a scroller's hidden edge, but not the side a pinned column holds: the history's
+  // actions are pinned right, so nothing said the columns under them run on. useScrollEdges already
+  // flags the scroller (data-scroll-more); the pinned cells now fade the columns that pass under them.
+  it('fades the columns that run on under the pinned actions while more lie to the right', () => {
+    const fade = declarationsFor('.paycheck-scroll[data-scroll-more~="right"] td.row-actions::before')
+    expect(declarationsFor('.paycheck-scroll[data-scroll-more~="right"] th:last-child::before')).toBe(fade)
+    expect(fade).toContain("content: '';")
+    expect(fade).toContain('position: absolute;')
+    expect(fade).toContain('top: 0;')
+    expect(fade).toContain('bottom: 0;')
+    // Clear of the pinned column's 1px hairline (panels.css's box-shadow), which stays drawn.
+    expect(fade).toContain('right: calc(100% + 1px);')
+    expect(fade).toContain('width: 1.75rem;')
+    expect(fade).toContain('background: linear-gradient(to right, transparent, var(--surface));')
+    expect(fade).toContain('pointer-events: none;')
+    // The row in edit paints --surface-2, its pinned cell too, so its fade ends there.
+    expect(declarationsFor('.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before')).toContain(
+      'background: linear-gradient(to right, transparent, var(--surface-2));',
+    )
+  })
+
+  it('counts the history’s columns as they are', () => {
+    expect(raw).toContain('Fifteen columns, eleven of them numeric')
+    expect(raw).not.toContain('Twelve columns')
+    expect(readFileSync(path.resolve(__dirname, 'PaycheckPage.tsx'), 'utf8')).not.toMatch(/twelve columns/i)
+  })
+})
