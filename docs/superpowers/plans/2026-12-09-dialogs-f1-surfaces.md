@@ -64,6 +64,38 @@ Compiler rules.
     (≤ 640px) is `inset: 0` inside the fixed layer rather than `100vw × 100dvh`, so it never runs under the
     reserved scrollbar gutter (`html { scrollbar-gutter: stable }`).
 
+## Binding decisions from the independent review (2026-12-09; spec §10.1 — these win over the list above)
+
+- **Decision 2 is replaced by I3:** `close()` with no id closes the dialog layer only, top first, each `onClose`
+  running; the dock stays. Re-opening an existing id runs `onClose` for every entry it removes above it.
+- **Decision 3 is refined by I1:** per entry — when a dialog entry leaves (close, Back, Escape, backdrop, a dock
+  opening), the caret goes to that entry's `returnTo` after the commit that removes it, unless it already rests on
+  a connected element outside the dialog layer that is not `<body>` and not inside `[inert]` / `[hidden]`. Works
+  with the dock open beneath.
+- **Decision 4 is binding (early release):** the provider's close removes `inert` from the page and the dock
+  synchronously; every re-assertion reads the live stack (`stackRef`), never rendered state.
+- **Decision 7 is replaced by I5:** page-owned entries (`controlled: true`, every `<Dialog>`) are only asked —
+  ×, Escape, the backdrop, Back and a dock opening call `onClose` and leave the entry; it goes when the page sets
+  `open` false, so a declined cancel never flickers. Provider-owned entries are removed, then `onClose` runs.
+- **C1 / D15:** `FormDialogOptions` gains `status: SaveStatusKind` and `stayOpenAfterAdd?`; an add going
+  'saving' → 'saved' closes the dialog (unless `stayOpenAfterAdd`), an edit ending closes it, 'error' keeps it.
+- **C2:** `<Dialog initialFocus>` (selector or ref); the provider focuses the section only if the caret is not
+  already in the layer; a mount-on-open `<Dialog>` renders its children once the host is in the body.
+- **C6:** `<Dialog>` and the provider wrap their content in `InDialogContext.Provider value={true}`.
+- **C7:** inside `<Dialog keepMounted>` the form KEEPS `hidden={!shown}` (six focus fallbacks read it).
+- **C10:** the scroll lock is `overflow: hidden` on the root only, no padding (the gutter is already stable).
+- **I4:** the exit plays on a static inert clone; a covered page-owned host stays in the document throughout.
+- **I6 / D16:** `blurActiveInside(root)` in `src/components/feedback/reveal.ts`.
+- **I7:** an opt-in realistic-focus test helper, `src/testing/realisticFocus.ts`, never global.
+- **I8:** AssistantDrawer reads `dockId === 'assistant'`; GuideCompanion reads `dockId !== null` and its Return
+  closes the dock by id.
+- **I11 / M4:** InfoHint measures its flip against `.dialog-body` inside a dialog; its Escape is claimed.
+- **M1:** `closeLabel?` on the request; the provider's × stays "Close details", `<Dialog>`'s defaults to "Close".
+- **M8:** the Tab loop uses the real tabbable order (`tabbablesIn`). **M9:** `.dialog-body .form-inset-head` is
+  hidden by CSS. **M13:** the backdrop closes only when both the pointerdown and the click land on it.
+- **Decision 3 of the review:** `useRecordFeedback` holds a pending reveal, flash or focus while a dialog is open
+  and runs it once the dialog layer has closed.
+
 ## Task 1 — the lane plan (this file)
 
 - File: `docs/superpowers/plans/2026-12-09-dialogs-f1-surfaces.md`.
@@ -164,7 +196,9 @@ Compiler rules.
      closes when `editing` turns false.
   6. `busy` holds Close (aria-disabled, focus kept), × and Escape; released after.
   7. The backdrop never closes a form.
-  8. `initiallyOpen` mounts open and puts the caret in `focusOnOpen` a frame later.
+  8. `initiallyOpen` mounts open and puts the caret in `focusOnOpen` (the dialog's `initialFocus`, C2).
+  11. D15: an add's 'saving' → 'saved' closes the dialog (not 'dirty' → 'saved', not 'error'); `stayOpenAfterAdd`
+      keeps it; a page's landing in a layout effect of that commit finds the page live and keeps the caret.
   9. The form never unmounts: one node, `closest('[hidden]')` while closed.
   10. `FormAddSlot` / `FormInsetClose` with a `FormInset` behave exactly as before (formInset.test.tsx green).
 - Commit: `feat(dialogs): useFormDialog — the inset contract as a dialog; FormAddSlot and FormInsetClose take either`.
@@ -200,10 +234,11 @@ Compiler rules.
 
 ## Notes for Phase 2 (carried into the final report)
 
-- Spread `dialogProps` onto `<Dialog keepMounted {...dialog.dialogProps}>`; drop `hidden={!inset.shown}` on the
-  form (harmless if kept) and the `.form-inset-head` (the dialog header carries the title and mode words).
+- Spread `dialogProps` onto `<Dialog {...dialog.dialogProps}>` (it already carries `keepMounted`). KEEP the form's
+  `hidden={!dialog.shown}` exactly as batch 2 renders it (review decision C7). The `.form-inset-head` may stay in
+  the JSX: CSS hides it inside a dialog (M9), and the dialog header carries the title and mode words.
 - The page is inert while a dialog is open: to move focus into the page after closing, close first (`close()`
   commits with flushSync), then focus. A provider close (×, Escape) releases the page before `onClose` runs.
 - Page-scoped selectors (`.comp-page …`) do not reach a dialog: its content is portaled to `<body>`.
-- Edits: the page's Edit handler still commits `editing` (flushSync) and reveals its field (`revealEditor` is
-  dialog-aware); the hook focuses only for `open()` and `initiallyOpen`.
+- Edits: the page's Edit handler still commits `editing` and may reveal its field (`revealEditor` is
+  dialog-aware); the dialog's own opening focus (`focusOnOpen`, default the first field) lands the caret anyway.
