@@ -510,7 +510,8 @@ export default function BudgetPanel({
 
   const newCount = counts === null ? 0 : counts.writes - counts.rewrites
 
-  // The row the dialog was opened for, kept once it closes: its category names the dialog.
+  // The row the dialog was opened for, kept once it closes: its category names the dialog, and its editor
+  // fills it.
   const dialogRow = rows.find((row) => row.category.id === dialogFor)
 
   const viewMonth = (target: string) => {
@@ -692,11 +693,9 @@ export default function BudgetPanel({
         busy={saveState.status === 'saving'}
         onClose={closeEditor}
       >
-        {/* That row's editor, built in the rows' map as each row built its own, and keyed by its category:
-            each category's editor keeps elements of its own, as it had under its row. */}
-        {rows.filter((row) => row.category.id === dialogFor).map(({ category, budget }) => (
-          <Fragment key={category.id}>{editorBlock(category, budget)}</Fragment>
-        ))}
+        {/* That row's editor, keyed by its category: each category's editor keeps elements of its own, as it
+            had under its row, and a row moving lists keeps its editor and the caret in it. */}
+        {dialogRow !== undefined && <Fragment key={dialogRow.category.id}>{editorBlock(dialogRow.category, dialogRow.budget)}</Fragment>}
       </Dialog>
     </section>
   )

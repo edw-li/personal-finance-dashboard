@@ -205,6 +205,10 @@ export default function SecuritiesPanel({
       .finally(() => { setBusy(false); setPricing(false) })
   }
 
+  // The security the price dialog was opened for, kept once it closes: its ticker names the dialog, and its
+  // form fills it.
+  const priceSecurity = securities.find((s) => s.id === priceFor)
+
   return (
     <section className="card">
       <h2 className="eyebrow">
@@ -361,21 +365,21 @@ export default function SecuritiesPanel({
       <Dialog
         id="portfolio:set-price"
         open={pricingId !== null}
-        title={`Set price — ${securities.find((s) => s.id === priceFor)?.ticker ?? ''}`}
+        title={`Set price — ${priceSecurity?.ticker ?? ''}`}
         size="s"
         closeOnBackdrop={false}
         busy={pricing}
         onClose={closePrice}
       >
-        {securities.filter((s) => s.id === priceFor).map((s) => (
+        {priceSecurity !== undefined && (
           <form
-            key={s.id}
+            key={priceSecurity.id}
             ref={priceForm}
             className="price-form"
             onChangeCapture={() => setPriceError(null)}
             onSubmit={(e) => {
               e.preventDefault()
-              savePrice(s)
+              savePrice(priceSecurity)
             }}
           >
             <label>
@@ -395,7 +399,7 @@ export default function SecuritiesPanel({
             <BusyButton className="button" type="button" inert={busy} onClick={closePrice}>Cancel</BusyButton>
             <FeedBanner error={priceError} />
           </form>
-        ))}
+        )}
       </Dialog>
     </section>
   )

@@ -895,9 +895,10 @@ describe('the budget editor in its dialog (dialog surfaces spec #13)', () => {
     fireEvent.click(save)
     const moved = await screen.findByRole('button', { name: 'Edit Rent budget' })
     expect(screen.queryByRole('button', { name: 'Set Rent budget' })).toBeNull()
-    // One dialog for the panel, not one per row: the move never closed it.
+    // One dialog for the panel, not one per row: the move never closed it. And the editor keyed by its
+    // category is the same editor: the very Save button that was pressed still holds the caret.
     expect(dialogOf('Budget — Rent')).toBe(dialog)
-    expect(dialog.contains(document.activeElement)).toBe(true)
+    expect(document.activeElement).toBe(save)
     fireEvent.keyDown(within(dialog).getByLabelText('Rent budget effective from'), { key: 'Escape' })
     noDialog()
     expect(document.activeElement).toBe(moved)
