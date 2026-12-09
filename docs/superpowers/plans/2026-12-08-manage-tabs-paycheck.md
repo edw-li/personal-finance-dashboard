@@ -45,7 +45,7 @@
 ## How the pieces behave (read once)
 
 - **`useFormInset({ formRef, editing, empty, initiallyOpen, busy })`** returns `{ shown, closable, busy, open, close, slotRef, formRef }`.
-  - Since `ba97141f`, the optional `busy` holds the inset while a save runs: `FormInsetClose` renders `disabled`, and the hook's add-mode Escape does nothing. This lane passes the form's own `saveState.status === 'saving'` (Controller decisions, below).
+  - Since `ba97141f`, the optional `busy` holds the inset while a save runs: `FormInsetClose` goes quiet (since `63fc02fc` a BusyButton with `inert={busy}`: `aria-disabled`, the press swallowed, never native `disabled`), and the hook's add-mode Escape does nothing. This lane passes the form's own `saveState.status === 'saving'` (Controller decisions, below).
   - Its state starts as `useState(initiallyOpen || empty)`. An empty list latches it open.
   - `shown = opened || editing || empty`, and `closable = shown && !editing && !empty`.
   - `open()` and `close()` commit through `flushSync`. `close()` then focuses the slot.
@@ -354,12 +354,16 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     type('Effective date', '2026-07-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
-    const close = () => screen.getByRole('button', { name: 'Close the new profile form' }) as HTMLButtonElement
-    expect(close().disabled).toBe(true)
+    // Quiet the house way while the save runs (63fc02fc: BusyButton's aria-disabled, never native
+    // `disabled`): a press is swallowed and Escape does nothing.
+    const close = () => screen.getByRole('button', { name: 'Close the new profile form' })
+    expect(close().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(close())
+    expect(profileForm().hidden).toBe(false)
     fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
     expect(profileForm().hidden).toBe(false)
     await act(async () => { land({ ...profile2026, id: 99, effective_date: '2026-07-01' }) })
-    await waitFor(() => expect(close().disabled).toBe(false))
+    await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
     fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
     expect(profileForm().hidden).toBe(true)
   })

@@ -307,13 +307,19 @@ the decisions.
     - "Card & rewards": Card name, Annual fee, Rewards currency, Point value;
     - "Holders & account": Owner, Authorized users, Opened, Linked liability account;
     - then Card notes (wide).
-  - The header "+ Add card" opens the inset (§1.6).
-  - The roster's empty note "add your first card above" becomes "+ New card below". It is an empty
-    list, so the inset shows open anyway (§1.2).
+  - The header "+ Add card" opens the inset (§1.6), through the same reveal as the slot and an Edit
+    (`revealEditor`): the caret lands in Card name, and a kept draft's name is selected.
+  - The roster's empty note "add your first card above" becomes "add your first card below". An
+    empty roster shows the inset open in the slot's place (§1.2), so the note points at the form, not
+    at a slot that is hidden. The scoped note ("no cards for this owner") says "add one below", where
+    the slot does stand.
+  - Deleting the card that is in edit keeps today's landing, the name box: the inset opens for
+    adding before the form resets, where §1.2's fallback would close it.
 - **Categories & weights:**
   - The order: table → "+ New category" → an inset with one group: Category name, Annual spend
     override, Spending category, Pin to card.
   - The seed button stays in the empty note.
+  - Deleting the category that is in edit keeps today's landing the same way as the roster.
   - The page-level left-align rule (`CreditCardsPage.css:4-8`) is now covered by the grammar's
     inset rule. Remove it only where nothing outside the insets depends on it.
 - **Fixes:**
