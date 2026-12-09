@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { FOCUSABLE, focusablesIn, tabbablesIn } from './focusable'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FOCUSABLE, focusEditorField, focusablesIn, tabbablesIn } from './focusable'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -62,5 +62,31 @@ describe('tabbablesIn', () => {
       '<details><summary id="closed">More</summary><button id="folded">Folded</button></details>' +
       '<details open><summary id="opened">Less</summary><button id="shown">Shown</button></details></div>'
     expect(ids('root')).toEqual(['closed', 'opened', 'shown'])
+  })
+})
+
+describe('focusEditorField (D5; review round 2, B)', () => {
+  it('focuses the field and selects its whole text, input or textarea, so the first keystroke replaces it', () => {
+    document.body.innerHTML = '<input id="name" value="Visa"><textarea id="notes">Paid in March</textarea>'
+    const name = document.getElementById('name') as HTMLInputElement
+    focusEditorField(name)
+    expect(document.activeElement).toBe(name)
+    expect([name.selectionStart, name.selectionEnd]).toEqual([0, 'Visa'.length])
+    const notes = document.getElementById('notes') as HTMLTextAreaElement
+    focusEditorField(notes)
+    expect(document.activeElement).toBe(notes)
+    expect([notes.selectionStart, notes.selectionEnd]).toEqual([0, 'Paid in March'.length])
+  })
+
+  it('focuses a select or a checkbox, with nothing to select, and passes the focus options on', () => {
+    document.body.innerHTML = '<select id="kind"><option>Card</option></select><input id="on" type="checkbox">'
+    const kind = document.getElementById('kind') as HTMLSelectElement
+    const focus = vi.spyOn(kind, 'focus')
+    focusEditorField(kind, { preventScroll: true })
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(document.activeElement).toBe(kind)
+    const on = document.getElementById('on') as HTMLInputElement
+    focusEditorField(on)
+    expect(document.activeElement).toBe(on)
   })
 })

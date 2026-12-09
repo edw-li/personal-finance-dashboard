@@ -48,3 +48,12 @@ export function caretLost(): boolean {
   const active = document.activeElement
   return active === null || active === document.body || !active.isConnected
 }
+
+/** Give an editor's field the caret as the editor opens (spec D5): focus it, and select a text field's
+ *  whole text, so the first keystroke replaces what it holds — a kept draft, the name an Edit loaded.
+ *  revealEditor's rule; a dialog's opening focus (initialFocus) follows it too, so a form opens alike
+ *  inline and in a dialog (review round 2, B). select() does nothing where there is no text to select. */
+export function focusEditorField(field: HTMLElement, options?: FocusOptions): void {
+  field.focus(options)
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select()
+}

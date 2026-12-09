@@ -5,6 +5,7 @@ import { ensureVisible, scrollParentOf, stickyHeaderOf, unitExtent } from '../re
 import { useLatest } from '../reorder/useLatest'
 import { revealInBox } from '../tableScrollDom'
 import { prefersReducedMotion } from '../useReducedMotion'
+import { focusEditorField } from './focusable'
 import './feedback.css'
 
 // Edits come to the user (2026-09-25 polish spec §5.1, D5; contract C3): the helpers that put the
@@ -65,8 +66,7 @@ export function revealEditor(form: HTMLElement | null, focusSelector?: string): 
   if (field !== null) {
     // Edge's native date focus can cancel an already requested smooth scroll, even with
     // preventScroll. Request the reveal last so the field clears the sticky scope row.
-    field.focus({ preventScroll: true })
-    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select()
+    focusEditorField(field, { preventScroll: true })
   }
   const body = form.closest<HTMLElement>('.dialog-body')
   if (body !== null) {

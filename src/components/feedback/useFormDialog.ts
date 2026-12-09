@@ -40,7 +40,8 @@ export interface FormDialogOptions {
    *  A page that declines keeps the dialog open (the entry is controlled, review decision I5). Without
    *  one, × goes quiet and Escape holds during an edit (review M-2): only the page's Save or Cancel ends it. */
   onCancelEdit?: () => void
-  /** The field that takes the caret on open, '#card-name'; default the form's first field. */
+  /** The field that takes the caret on open, '#card-name'; default the form's first field. Its text is
+   *  selected, as revealEditor did inline (round 2, B): an Edit's loaded name, a kept draft. */
   focusOnOpen?: string
 }
 

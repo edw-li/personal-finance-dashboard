@@ -256,6 +256,19 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
       expect(document.activeElement).toBe(dialogOf('Rename'))
     })
 
+    it('selects the text of the field it lands on, as revealEditor does inline: a ref to a textarea too (round 2, B)', () => {
+      function Notes() {
+        const ref = useRef<HTMLTextAreaElement>(null)
+        return <Dialog id="notes" open title="Notes" initialFocus={ref}>
+          <textarea ref={ref} aria-label="Notes" defaultValue="Paid in March" />
+        </Dialog>
+      }
+      render(<DetailPanelProvider><Notes /></DetailPanelProvider>)
+      const notes = screen.getByRole('textbox', { name: 'Notes' }) as HTMLTextAreaElement
+      expect(document.activeElement).toBe(notes)
+      expect([notes.selectionStart, notes.selectionEnd]).toEqual([0, 'Paid in March'.length])
+    })
+
     it('leaves a field a child focused on mount alone', () => {
       function SelfFocus() {
         const ref = useRef<HTMLInputElement>(null)

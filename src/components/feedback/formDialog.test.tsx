@@ -231,6 +231,25 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     expect(nameBox().value).toBe('Travel card')
   })
 
+  // Review round 2, B: the opening focus selects a text field's text, as revealEditor did when the form
+  // was inline — the first keystroke replaces a kept draft or the name an Edit loaded.
+  it("selects the text of the field it opens on: a kept draft, when the add opens again", () => {
+    renderCard()
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new card form' }))
+    fireEvent.click(slot())
+    expect(document.activeElement).toBe(nameBox())
+    expect([nameBox().selectionStart, nameBox().selectionEnd]).toEqual([0, 'Travel card'.length])
+  })
+
+  it("selects the text of the field it opens on: the row's name an Edit loaded", () => {
+    renderCard({ loadsRow: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    expect(document.activeElement).toBe(nameBox())
+    expect([nameBox().selectionStart, nameBox().selectionEnd]).toEqual([0, 'Visa'.length])
+  })
+
   it('Escape and × in add mode put it away the same way', () => {
     renderCard()
     fireEvent.click(slot())

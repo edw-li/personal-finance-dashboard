@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import { InDialogContext } from '../details/inDialog'
+import { focusEditorField } from '../feedback/focusable'
 import { useLatest } from '../reorder/useLatest'
 import { useDialogExit, useDialogHolder } from './dialogHolder'
 
@@ -32,8 +33,9 @@ export interface DialogProps {
   /** Extra header controls, before ×. */
   actions?: ReactNode
   /** The caret's place once the dialog is open: a selector inside the content, or a ref (review
-   *  decision C2). Skipped when a child already focused a field of its own on mount; without it the
-   *  dialog itself holds the caret. */
+   *  decision C2). A text field's text is selected, as revealEditor does inline (round 2, B). Skipped
+   *  when a child already focused a field of its own on mount; without it the dialog itself holds the
+   *  caret. */
   initialFocus?: string | RefObject<HTMLElement | null>
   /** The ×'s name and tooltip; default "Close" (review decision M1). */
   closeLabel?: string
@@ -199,7 +201,8 @@ export default function Dialog({
     const active = document.activeElement
     if (body !== null && active !== null && body.contains(active)) return
     const target = typeof initialFocus === 'string' ? host.querySelector<HTMLElement>(initialFocus) : initialFocus?.current ?? null
-    target?.focus()
+    // As revealEditor gives an inline form the caret: a text field's text selected (round 2, B).
+    if (target !== null) focusEditorField(target)
   }, [live, session, keepMounted, initialFocus, host])
 
   if (panel === null) {
