@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SelectionExplain } from '../types/metrics'
 import { MOTION } from './motion'
 import {
   SANKEY_MARKS,
@@ -10,7 +11,7 @@ import {
   shareOf,
   wholeName,
 } from './sankey'
-import type { SankeyLink, SankeyNode } from './sankey'
+import type { DescribedSankeyNode, SankeyLink, SankeyNode } from './sankey'
 import { INK } from './theme'
 import { isGrammarTooltip } from './tooltip'
 
@@ -142,6 +143,37 @@ describe('shareOf / wholeName', () => {
   it('names a whole of several drawn nodes by their names, joined in drawn order', () => {
     expect(wholeName(['Net pay'])).toBe('Net pay')
     expect(wholeName(['Net pay', 'Refunds & credits', 'Drawdown'])).toBe('Net pay + Refunds & credits + Drawdown')
+  })
+})
+
+// The explain copy's types. The @ts-expect-error lines ARE the assertions (EChart.test.tsx's
+// posture): should a builder's kinds widen back to any string, a builder's node lose its words, or
+// the notes turn writable, tsc fails on the now-unused directive.
+describe('the explain copy types', () => {
+  it("types a node's kind by its builder's own set, its words as always there, its notes as read-only", () => {
+    type Kind = 'net_pay' | 'category'
+    const rent: DescribedSankeyNode<Kind> = {
+      name: 'Rent',
+      value: 2000,
+      itemStyle: { color: '#3987e5' },
+      kind: 'category',
+      description: 'What went to Rent.',
+      notes: ['A note.'],
+    }
+    // @ts-expect-error a kind outside the builder's own set does not compile
+    const misspelt: DescribedSankeyNode<Kind> = { ...rent, kind: 'categroy' }
+    // @ts-expect-error a builder's node always says what it is
+    const wordless: DescribedSankeyNode<Kind> = { name: 'Rent', value: 2000, itemStyle: { color: '#3987e5' }, kind: 'category' }
+    // @ts-expect-error the notes are the chart's own lines: a reader copies them, never writes into them
+    const writable: string[] = rent.notes ?? []
+    // A node's share is the explain dialog's own type, so it goes into a selection as it stands.
+    const share: SelectionExplain['share'] = shareOf(rent.value, 5000, 'Net pay')
+    expect([misspelt.kind, wordless.description, writable, share]).toEqual([
+      'categroy',
+      undefined,
+      ['A note.'],
+      { value: 0.4, of: 'Net pay' },
+    ])
   })
 })
 

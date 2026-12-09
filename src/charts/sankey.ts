@@ -3,6 +3,7 @@
 // fetching (the *ChartOptions law) — the option builders under src/components/ spread
 // SANKEY_MARKS into their series and hand their OWN nodes/links to the tooltip factory.
 import type { SankeySeriesOption } from 'echarts/charts'
+import type { SelectionExplain } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import { escapeHtml, formatCurrency } from '../utils/format'
 import { MOTION } from './motion'
@@ -11,8 +12,10 @@ import { brandTooltip } from './tooltip'
 
 // The node/link vocabulary the builders emit. `value` on a node is the PAGE's own
 // displayed figure for that entity (the table line / matrix cell), never a link sum —
-// echarts sizes nodes from links regardless, but the tooltip must echo the page.
-export interface SankeyNode {
+// echarts sizes nodes from links regardless, but the tooltip must echo the page. `K` is the
+// builder's own closed set of kinds (DescribedSankeyNode below); a reader that takes any
+// builder's nodes leaves it at string.
+export interface SankeyNode<K extends string = string> {
   name: string
   value: number
   /** Explicit column; omit to follow links. Pin every terminal to the column right
@@ -42,25 +45,29 @@ export interface SankeyNode {
   // explains a node reads these same fields, so the two can never say different things. All three
   // are PLAIN text: the dialog renders them as text, and a tooltip escapes them.
   /** The node's class, stable across renders: the payload field it draws where there is one
-   *  (`trad_401k`, `take_home_pending`), else `category` / `other_spend` for the spending fan. */
-  kind?: string
+   *  (`trad_401k`, `take_home_pending`), else `category` / `other_spend` for the spending fan. One
+   *  of the builder's own kinds, so a misspelt one does not compile. */
+  kind?: K
   /** One or two plain sentences: what the node is and where its money comes from or goes, and the
    *  page it is entered on. No figure (spec D13): the dialog shows the figures. */
   description?: string
   /** Short lines the dialog lists under the description. A figure here is the chart's own and the
-   *  same string the tooltip prints (spec §3.4: no dialog figure may differ from the tooltip's). */
-  notes?: string[]
+   *  same string the tooltip prints (spec §3.4: no dialog figure may differ from the tooltip's).
+   *  Read-only: a reader copies them, never writes into them. */
+  notes?: readonly string[]
   /** The node's part of a whole the same chart draws, in the same time window (`shareOf`). Set only
    *  where an honest whole exists; the dialog prints it as given and never works one out. */
   share?: SankeyShare
 }
 
+/** A node as its builder emits it: its kind one of the builder's own, and its words always there —
+ *  so neither a misspelt kind nor a node without a description compiles. */
+export type DescribedSankeyNode<K extends string> = SankeyNode<K> & { kind: K; description: string }
+
 /** A node's share (spec §3.5, C5): `value` in 0..1, worked from the figures the chart draws, and
- *  `of` naming the whole as drawn — one node's name, or several joined by `wholeName`. */
-export interface SankeyShare {
-  value: number
-  of: string
-}
+ *  `of` naming the whole as drawn — one node's name, or several joined by `wholeName`. The explain
+ *  dialog's own type, not a copy of it: a node's share goes into a selection as it stands. */
+export type SankeyShare = NonNullable<SelectionExplain['share']>
 
 export interface SankeyLink {
   source: string
