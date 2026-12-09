@@ -701,6 +701,9 @@ detached, hidden or inert element "succeeds" in vitest; several findings were in
   that person is not kept through this path (the panel remounts, as Apply's does).
 - **D25.** A dialog's opening focus selects a text field's text, as `revealEditor` did for every inline form on
   main. The New tax year box, which main only focused, now opens with its suggested year selected.
+- **D26.** Forms that now open in a dialog drop `form-inset-raised`: `.dialog-body .form-inset` already overrides both
+  of its properties, so the class did nothing there. Every main usage was such a form, so the `.form-inset-raised`
+  rule, `useFormInset` and the `.form-add-row + .form-inset` gap are deleted with their last callers.
 
 ### 10.6 As built (Phase 1 round 2, Phase 2)
 
@@ -719,3 +722,51 @@ detached, hidden or inert element "succeeds" in vitest; several findings were in
   outside the grid (the figure dialog's amount box).
 - **D3 holds:** dialogs are centered across and anchored near the top, so a growing dialog never jumps.
 
+### 10.7 As built (Phase 1 round 3, Phase 2 review rounds)
+
+- **The backdrop press.** A press on the backdrop cancels its `mousedown`, so the caret stays where it was. A form
+  that ignores the backdrop (D6) keeps its field focused, and the next Escape starts inside the dialog. Cancelling
+  `pointerdown` instead would suppress the `mousedown`, which is the one event every browser lets cancel the focus
+  change. The press tracking and the click are unchanged.
+- **The subtitle describes the dialog.** `aria-describedby` points at the subtitle when there is one. The exit copy
+  strips every id and id reference. The day dialog's title is the date, and its subtitle the event count.
+- **The pinned foot's band.** In a body that ends in a foot, Tab stops scroll clear of the foot: everything carries
+  `scroll-margin-bottom: calc(var(--dialog-foot-h) + 4px)`, wrapped in `:where()` so a lane's own margin wins.
+  This is not `scroll-padding-bottom`, for the reason tableScroll.css records from Edge: scroll padding counts the
+  box's own pinned controls as out of view, so focusing the foot's Save would scroll the form by half its height.
+  The band covers one button row; a foot that wraps or shows a banner is taller.
+- **Explain dialogs (D23 as built).** The page-set selection effect is keyed by scope plus selection id. A new id
+  opens the dialog. The same id again, from a refetch or a re-render, leaves a closed dialog closed and updates an
+  open one. A reader's act (a click, Show details, a Table row, ‹ ›) always opens it. One consequence: Allocation's
+  side list re-picking the same slice after a close needs Show details to reopen it.
+- **A page's own Clear selection closes its explain dialog.** Main's dock stayed open and empty, but a modal would
+  block the page. The close is asked for before the commit changes the DOM, so the fade-out shows the content.
+- **Qualifiers reach the dialog as notes, in the tooltip's own words:**
+  - Net worth trend's provisional snapshot;
+  - Recent spending's and Spending's bars "Month to date (in progress)", "Spending partly entered (due by …)" and
+    "Not entered";
+  - the tax trend's "Estimate (in progress)".
+- **Keyboard containers.** A container that handles keys and has a portaled dialog in its React tree ignores keys
+  whose target is outside its own DOM (CalendarGrid). D17's page-level document listeners decide where an event came
+  from by `composedPath()`, not by the target's ancestors as they stand when the listener runs.
+- **Landings held under the scrim.** A page landing made while a dialog is open waits until the dialog layer closes:
+  `useRecordFeedback`'s `focusRow`, Cards' and Categories' row landings, and Portfolio's `useAfterDialog` for
+  Budgets, Set price and Targets. One known limit: a landing queued by a toast's Undo pressed over a different dialog
+  can take that dialog's return focus (follow-up).
+- **Escape in an edited figure box** reverts the box first; the next Escape ends the edit (§2.2). This also fixes a
+  latent main bug on Paycheck: the page's native Escape listener ran before AmountInput's revert, so a reverted box
+  wrote the row's value into the next new-profile form.
+- **Line height.** Calendar's day dialog reads at 1.5 (`.cal-day-dialog`). Its forms stay at the foundation's
+  `normal` (D21).
+
+### 10.8 Open after this batch
+
+- Always-visible record forms are the next batch (D12). GuideCompanion stays dimmed under dialogs (D19).
+- One owner for page landings across dialogs:
+  - held landings that a toast Undo queues over another dialog;
+  - `useDeleteWithUndo`'s refused Undo focus;
+  - Taxes' year-chip landing.
+- After a page-initiated section switch (Paycheck's Apply and "Add a profile", Cards' header "+ Add card"),
+  browser Back leaves the dialog open over the previous tab.
+- Return focus can land on an off-screen trigger (`preventScroll`).
+- An add's reseed can show inside its dialog for one reload round trip (Paycheck).
