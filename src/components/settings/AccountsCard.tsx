@@ -111,7 +111,10 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     parent_account_id: storedAccount.parent_account_id === null ? '' : String(storedAccount.parent_account_id),
     is_component: storedAccount.is_component,
   }
-  const saveState = useSaveState({ dirty: JSON.stringify(form) !== JSON.stringify(savedForm) })
+  // The form against what it opened from — the row under edit, or the blank add form (savedForm is
+  // EMPTY_ACCOUNT whenever no row is in edit) — read twice: the save state, and the slot's draft-kept.
+  const formDirty = JSON.stringify(form) !== JSON.stringify(savedForm)
+  const saveState = useSaveState({ dirty: formDirty })
   const toast = useToast()
   const formRef = useRef<HTMLFormElement>(null)
   const revealRequested = useRef(false)
@@ -598,7 +601,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
           <FormAddSlot
             inset={inset}
             label="+ New account"
-            draftKept={editingId === null && JSON.stringify(form) !== JSON.stringify(EMPTY_ACCOUNT)}
+            draftKept={editingId === null && formDirty}
           />
           {/* One group, in the fields' own order — name, group, owner, parent, then the component flag
               on a line of its own — so submit()'s reveals still find the first input,
