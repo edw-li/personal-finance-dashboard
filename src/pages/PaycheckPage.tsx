@@ -561,7 +561,7 @@ function ProfilesPanel({
     busy: saveState.status === 'saving',
   })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown } = inset
+  const { shown, slotRef } = inset
 
   const fail = (field: keyof ProfileFormState, text: string) => {
     setError(text)
@@ -821,6 +821,8 @@ function ProfilesPanel({
   const remove = (profile: PaycheckProfileOut) => {
     if (busy) return
     setBusy(true)
+    // The neighbour is read NOW, before the row goes (useRecordFeedback.focusAfterDelete).
+    const fallback = feedback.focusAfterDelete(profile.id)
     void deleteWithUndo({
       name: `the profile effective ${formatDate(profile.effective_date)}`,
       row: feedback.row(profile.id),
@@ -833,7 +835,14 @@ function ProfilesPanel({
       },
       onRestored: () => current.current.onChanged(),
       restoredRow: () => feedback.row(profile.id),
-      focusAfter: feedback.focusAfterDelete(profile.id),
+      // The last fallback is the form's submit. A closed inset hides it, so while the history still
+      // has rows the slot takes the caret instead (spec §1.2). An emptied history shows the form —
+      // committed before this runs — so the submit is on screen and keeps it.
+      focusAfter: () => {
+        const target = fallback()
+        const form = editorRef.current
+        return form !== null && form.hidden && target !== null && form.contains(target) ? slotRef.current : target
+      },
     }).finally(() => setBusy(false))
   }
 

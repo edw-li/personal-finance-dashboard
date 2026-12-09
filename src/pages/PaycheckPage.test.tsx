@@ -1593,6 +1593,21 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
   })
 
+  // Focus never falls to <body> (spec §1.2): a delete's last fallback is the form's submit, which a
+  // closed inset hides — so while the history still has rows, the slot takes the caret instead.
+  it('hands the caret to the slot when a delete’s fallback would land in the closed form', async () => {
+    // A one-row history that reloads with a row added elsewhere: the delete has no neighbour to
+    // hand the caret to, so its fallback is the form's submit — hidden here.
+    vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([profile2025])
+    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
+    remove.focus()
+    fireEvent.click(remove)
+    await screen.findByText('Deleted the profile effective Jan 1, 2026')
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+  })
+
   it('opens the form, the caret on Add profile, when the last row is deleted', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([])
     render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
