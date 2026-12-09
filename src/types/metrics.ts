@@ -29,6 +29,9 @@ export type SelectionValue = {
   label: string
   value: string | number | null
   unit?: string
+  /** The fixed decimals the chart's tooltip prints this value with (2026-12-09 dialog surfaces spec
+   *  §3.5): with it, `formatSelectionValue` prints the tooltip's exact string. */
+  precision?: number
 }
 
 export type SelectionContextValue = string | number | boolean | null | SelectionContextValue[] | { [key: string]: SelectionContextValue }
