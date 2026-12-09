@@ -927,7 +927,6 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
       size: 'm',
       closeOnBackdrop: false,
       busy: false,
-      controlled: true,
     })
     // No card above the grid: the grid stays where it was (audit C-4 measured +206px).
     expect(document.querySelector('.card .cal-form')).toBeNull()
