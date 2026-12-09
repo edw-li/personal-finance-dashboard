@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY } from '../../charts/entities'
+import { SANKEY_MARKS } from '../../charts/sankey'
 import { MUTED, POSITIVE } from '../../charts/theme'
 import { NORMAL_VISION_FLOOR, separation } from '../../testing/perceptual'
+import { geometry } from '../../testing/sankeyCopy'
 import type { PaycheckBreakdownOut, PaycheckProfileOut } from '../../types/api'
 import { paycheckSankeyCsv, paycheckSankeyOption } from './paycheckSankeyOptions'
 
@@ -75,8 +77,10 @@ interface SankeyLike {
   data?: NodeLike[]
   links?: LinkLike[]
 }
+/** The series as DRAWN: the explain copy on each node and link (testing/sankeyCopy) stripped, so
+ *  every geometry pin below is a deep-equal of what echarts renders. */
 function sankeyOf(option: EChartsOption): SankeyLike {
-  return (option as unknown as { series: SankeyLike[] }).series[0]
+  return geometry((option as unknown as { series: SankeyLike[] }).series[0])
 }
 function tooltipOf(option: EChartsOption): (params: unknown) => string {
   return (option as unknown as { tooltip: { formatter: (params: unknown) => string } })
@@ -119,6 +123,41 @@ describe('paycheckSankeyOption', () => {
       { source: 'Post-tax', target: 'ESPP', value: 865.93 },
       { source: 'Post-tax', target: 'Net pay', value: 3384.16 },
     ])
+  })
+
+  // Pinned BEFORE the explain copy landed (2026-12-09 dialog surfaces spec §5.1, §7): the whole
+  // drawing — the marks, every node's figure, column and colour, every link — so the copy fields
+  // that ride beside them can never move a pixel.
+  it('draws exactly this series: the marks, every node and every link', () => {
+    const series = sankeyOf(paycheckSankeyOption(breakdown({ roth_401k: '150.00' }))!)
+    expect(series).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Gross', value: 7872.08, depth: 0, itemStyle: { color: MUTED } },
+        { name: 'Taxable', value: 6736.21, depth: 1, itemStyle: { color: MUTED } },
+        { name: 'Post-tax', value: 4486.26, depth: 2, itemStyle: { color: MUTED } },
+        { name: 'Traditional 401(k)', value: 1023.37, depth: 1, itemStyle: { color: ENTITY.preTaxSavings } },
+        { name: 'Dental & vision', value: 12.5, depth: 1, itemStyle: { color: ENTITY.dentalVision } },
+        { name: 'HSA', value: 100, depth: 1, itemStyle: { color: ENTITY.hsa } },
+        { name: 'Withholding', value: 2249.96, depth: 2, itemStyle: { color: ENTITY.tax } },
+        { name: 'Roth 401(k)', value: 150, depth: 3, itemStyle: { color: ENTITY.roth401k } },
+        { name: 'After-tax 401(k)', value: 236.16, depth: 3, itemStyle: { color: ENTITY.afterTax401k } },
+        { name: 'ESPP', value: 865.93, depth: 3, itemStyle: { color: ENTITY.espp } },
+        { name: 'Net pay', value: 3384.16, depth: 3, itemStyle: { color: ENTITY.structural } },
+      ],
+      links: [
+        { source: 'Gross', target: 'Traditional 401(k)', value: 1023.37 },
+        { source: 'Gross', target: 'Dental & vision', value: 12.5 },
+        { source: 'Gross', target: 'HSA', value: 100 },
+        { source: 'Gross', target: 'Taxable', value: 6736.21 },
+        { source: 'Taxable', target: 'Withholding', value: 2249.96 },
+        { source: 'Taxable', target: 'Post-tax', value: 4486.26 },
+        { source: 'Post-tax', target: 'Roth 401(k)', value: 150 },
+        { source: 'Post-tax', target: 'After-tax 401(k)', value: 236.16 },
+        { source: 'Post-tax', target: 'ESPP', value: 865.93 },
+        { source: 'Post-tax', target: 'Net pay', value: 3384.16 },
+      ],
+    })
   })
 
   it('keeps intermediates and take-home gray, terminals on their FIXED registry colours', () => {

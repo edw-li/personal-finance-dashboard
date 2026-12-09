@@ -3,7 +3,9 @@ import type { EChartsOption } from '../../charts/echarts'
 import { CATEGORY_HUES, ENTITY } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
+import { SANKEY_MARKS } from '../../charts/sankey'
 import { distinguishable } from '../../testing/perceptual'
+import { geometry } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, POSITIVE } from '../../charts/theme'
 import type { SpendingMatrix, SpendingYearly } from '../../types/api'
 import {
@@ -188,8 +190,10 @@ interface SankeyLike {
   data?: NodeLike[]
   links?: LinkLike[]
 }
+/** The series as DRAWN: the explain copy on each node and link (testing/sankeyCopy) stripped, so
+ *  every geometry pin below is a deep-equal of what echarts renders. */
 function sankeyOf(option: EChartsOption): SankeyLike {
-  return (option as unknown as { series: SankeyLike[] }).series[0]
+  return geometry((option as unknown as { series: SankeyLike[] }).series[0])
 }
 function tooltipOf(option: EChartsOption): (params: unknown) => string {
   return (option as unknown as { tooltip: { formatter: (params: unknown) => string } })
@@ -438,6 +442,77 @@ describe('spendingSankeyOption — deficit and degenerate periods', () => {
       source: 'Net pay',
       target: 'Net pay (spending)',
       value: 2000,
+    })
+  })
+})
+
+// Pinned BEFORE the explain copy landed (2026-12-09 dialog surfaces spec §5.1, §7): the whole
+// drawing of a month, a year window and a deficit year — the marks, every node's figure and colour,
+// every link — so the copy fields that ride beside them can never move a pixel.
+describe('spendingSankeyOption — the whole drawing', () => {
+  it('a month', () => {
+    expect(sankeyOf(spendingSankeyOption(july())!)).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Net pay', value: 6000, itemStyle: { color: MUTED } },
+        { name: 'Rent', value: 2000, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Groceries <b>& more</b>', value: 580, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Saved', value: 3420, itemStyle: { color: POSITIVE } },
+      ],
+      links: [
+        { source: 'Net pay', target: 'Rent', value: 2000 },
+        { source: 'Net pay', target: 'Groceries <b>& more</b>', value: 580 },
+        { source: 'Net pay', target: 'Saved', value: 3420 },
+      ],
+    })
+  })
+
+  it('a year window with refunds', () => {
+    expect(sankeyOf(spendingSankeyOption(spendingFlowPeriod(windowMatrix(), windowYearly(), TOP, 0, 'year')!)!)).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Net pay', value: 12000, itemStyle: { color: MUTED } },
+        { name: 'Refunds & credits', value: 25, itemStyle: { color: MUTED } },
+        { name: 'Rent', value: 4000, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Groceries <b>& more</b>', value: 1180, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Other', value: 150, itemStyle: { color: OTHER_SERIES_COLOR } },
+        { name: 'Saved', value: 6695, itemStyle: { color: POSITIVE } },
+      ],
+      links: [
+        { source: 'Net pay', target: 'Rent', value: 3981.24 },
+        { source: 'Refunds & credits', target: 'Rent', value: 18.76 },
+        { source: 'Net pay', target: 'Groceries <b>& more</b>', value: 1174.46 },
+        { source: 'Refunds & credits', target: 'Groceries <b>& more</b>', value: 5.54 },
+        { source: 'Net pay', target: 'Other', value: 149.3 },
+        { source: 'Refunds & credits', target: 'Other', value: 0.7 },
+        { source: 'Net pay', target: 'Saved', value: 6695 },
+      ],
+    })
+  })
+
+  it('a deficit year', () => {
+    const period = spendingFlowPeriod(windowMatrix(['2000.00', '2000.00', null, '6100.00']), windowYearly('-1305.00'), TOP, 0, 'year')!
+    expect(sankeyOf(spendingSankeyOption(period)!)).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Net pay', value: 4000, itemStyle: { color: MUTED } },
+        { name: 'Refunds & credits', value: 25, itemStyle: { color: MUTED } },
+        { name: 'Drawdown', value: 1305, itemStyle: { color: NEGATIVE, decal: DEFICIT_DECAL } },
+        { name: 'Rent', value: 4000, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Groceries <b>& more</b>', value: 1180, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Other', value: 150, itemStyle: { color: OTHER_SERIES_COLOR } },
+      ],
+      links: [
+        { source: 'Net pay', target: 'Rent', value: 3001.88 },
+        { source: 'Refunds & credits', target: 'Rent', value: 18.76 },
+        { source: 'Drawdown', target: 'Rent', value: 979.36 },
+        { source: 'Net pay', target: 'Groceries <b>& more</b>', value: 885.55 },
+        { source: 'Refunds & credits', target: 'Groceries <b>& more</b>', value: 5.54 },
+        { source: 'Drawdown', target: 'Groceries <b>& more</b>', value: 288.91 },
+        { source: 'Net pay', target: 'Other', value: 112.57 },
+        { source: 'Refunds & credits', target: 'Other', value: 0.7 },
+        { source: 'Drawdown', target: 'Other', value: 36.73 },
+      ],
     })
   })
 })

@@ -3,7 +3,9 @@ import type { EChartsOption } from '../../charts/echarts'
 import { CATEGORY_HUES, ENTITY, SALARY_TINTS } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
+import { SANKEY_MARKS } from '../../charts/sankey'
 import { NORMAL_VISION_FLOOR, deltaEBothThemes, distinguishable } from '../../testing/perceptual'
+import { geometry } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, PALETTE, POSITIVE, SEQUENTIAL_BLUE } from '../../charts/theme'
 import type { MoneyFlowCategoryTotal, MoneyFlowOut } from '../../types/api'
 import {
@@ -105,8 +107,10 @@ interface SankeyLike {
   data?: NodeLike[]
   links?: LinkLike[]
 }
+/** The series as DRAWN: the explain copy on each node and link (testing/sankeyCopy) stripped, so
+ *  every geometry pin below is a deep-equal of what echarts renders. */
 function sankeyOf(option: EChartsOption): SankeyLike {
-  return (option as unknown as { series: SankeyLike[] }).series[0]
+  return geometry((option as unknown as { series: SankeyLike[] }).series[0])
 }
 function tooltipOf(option: EChartsOption): (params: unknown) => string {
   return (option as unknown as { tooltip: { formatter: (params: unknown) => string } })
@@ -267,6 +271,35 @@ describe('moneyFlowOption — the four pinned columns', () => {
     ])
     // Everything outside the fold lands in Other, at its server figures.
     expect(series.data?.find((n) => n.name === 'Other')?.value).toBe(14000)
+  })
+
+  // Pinned BEFORE the explain copy landed (2026-12-09 dialog surfaces spec §5.1, §7): the whole
+  // drawing — the marks and every node's figure, column and colour (the links are pinned whole just
+  // below) — so the copy fields that ride beside them can never move a pixel.
+  it('draws exactly this series: the marks and every node', () => {
+    const series = draw(flowOut())
+    expect({ ...series, links: undefined }).toEqual({
+      ...SANKEY_MARKS,
+      data: [
+        { name: 'Salary & bonus', value: 220000, depth: 0, itemStyle: { color: ENTITY.salary } },
+        { name: 'RSU vests', value: 80000, depth: 0, itemStyle: { color: ENTITY.rsu } },
+        { name: 'ESPP', value: 4000, depth: 0, itemStyle: { color: ENTITY.espp } },
+        { name: 'Investment income', value: 2500, depth: 0, itemStyle: { color: ENTITY.investmentIncome } },
+        { name: 'Other income', value: 1000, depth: 0, itemStyle: { color: ENTITY.otherIncome } },
+        { name: 'Gross income', value: 307500, depth: 1, itemStyle: { color: ENTITY.structural } },
+        { name: 'Taxes', value: 67016.05, depth: 2, itemStyle: { color: ENTITY.tax } },
+        { name: 'Pre-tax savings', value: 27300, depth: 2, itemStyle: { color: ENTITY.preTaxSavings } },
+        { name: 'Retained equity & other', value: 93183.95, depth: 2, itemStyle: { color: ENTITY.structural } },
+        { name: 'Take-home cash', value: 120000, depth: 2, itemStyle: { color: ENTITY.structural } },
+        { name: 'Rent', value: 24000, depth: 3, itemStyle: { color: CATEGORY_HUES[0] } },
+        { name: 'Food', value: 6000, depth: 3, itemStyle: { color: CATEGORY_HUES[1] } },
+        { name: 'Travel', value: 4200, depth: 3, itemStyle: { color: CATEGORY_HUES[2] } },
+        { name: 'Utilities', value: 3000, depth: 3, itemStyle: { color: CATEGORY_HUES[3] } },
+        { name: 'Insurance', value: 2400, depth: 3, itemStyle: { color: CATEGORY_HUES[4] } },
+        { name: 'Other', value: 4400, depth: 3, itemStyle: { color: ENTITY.other } },
+        { name: 'Saved', value: 76000, depth: 3, itemStyle: { color: ENTITY.saved } },
+      ],
+    })
   })
 
   it('carries every link at its server figure and conserves the take-home fan', () => {
@@ -721,6 +754,151 @@ describe('moneyFlowOption — one window on the right', () => {
       ['Other', 14000, ENTITY.other],
       ['Saved', 76000, POSITIVE],
     ])
+  })
+})
+
+// The tooltip's output for every node it explains, captured from the builder BEFORE its words moved
+// onto the nodes (2026-12-09 dialog surfaces spec §3.5, §5.1): the tooltip and the explain dialog now
+// read one copy, and these strings prove the tooltip still says exactly what it said, byte for byte.
+describe('moneyFlowOption — the tooltip text it always printed', () => {
+  const at = (flow: MoneyFlowOut, todayIso: string | null = '2026-09-23') => {
+    const format = tooltipOf(moneyFlowOption(flow, { fold: null, todayIso })!)
+    return (name: string) => format({ dataType: 'node', name })
+  }
+  // Jan–Aug entered and matched; Sep–Dec estimated (September in progress on 2026-09-23).
+  const partialYear = () =>
+    flowOut({
+      take_home_cash: '52000.00',
+      take_home_matched: '52000.00',
+      take_home_pending: '26000.00',
+      take_home_months_entered: 8,
+      retained_equity: '135183.95',
+      matched_months: YEAR.slice(0, 8),
+      take_home_pending_months: YEAR.slice(8),
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '16000.00' }],
+      total_spend: '16000.00',
+      saved: '36000.00',
+    })
+
+  it('Taxes: the total, then one line per jurisdiction — NIIT only when the payload carries it', () => {
+    expect(at(flowOut())('Taxes')).toBe(
+      '<strong>$67,016.05</strong><br/>Taxes<br/>Federal $26,520.00<br/>State $14,225.00<br/>Medicare $4,345.65<br/>' +
+        'Social Security $18,581.40<br/>Disability $3,344.00<br/>Capital gains $0.00<br/>NIIT $123.45',
+    )
+    const sixKeys = flowOut({
+      taxes: {
+        total: '66892.60',
+        federal: '26520.00',
+        state: '14225.00',
+        medicare: '4345.65',
+        social_security: '18581.40',
+        disability: '3344.00',
+        capital_gains: '0.00',
+      },
+    })
+    expect(at(sixKeys)('Taxes')).toBe(
+      '<strong>$66,892.60</strong><br/>Taxes<br/>Federal $26,520.00<br/>State $14,225.00<br/>Medicare $4,345.65<br/>' +
+        'Social Security $18,581.40<br/>Disability $3,344.00<br/>Capital gains $0.00',
+    )
+  })
+
+  it('the estimate: how it was computed, why the months are missing, and what replaces it', () => {
+    expect(at(partialYear())('Est. take-home, Sep–Dec')).toBe(
+      '<strong>$26,000.00</strong><br/>Est. take-home, Sep–Dec<br/>Estimated: the average take-home of the 8 entered ' +
+        'months × 4. Sep is still in progress; Oct–Dec are not earned yet. Entering them replaces the estimate.',
+    )
+    // No clock: nothing is called unearned.
+    expect(at(partialYear(), null)('Est. take-home, Sep–Dec')).toBe(
+      '<strong>$26,000.00</strong><br/>Est. take-home, Sep–Dec<br/>Estimated: the average take-home of the 8 entered ' +
+        'months × 4. Sep–Dec have no take-home entered. Entering them replaces the estimate.',
+    )
+    // Months before the book began (a reason that carries a year).
+    const before = flowOut({
+      year: 2025,
+      take_home_cash: '50000.00',
+      take_home_matched: '50000.00',
+      take_home_pending: '10000.00',
+      take_home_months_entered: 10,
+      retained_equity: '153183.95',
+      matched_months: Array.from({ length: 10 }, (_, i) => `2025-${String(i + 3).padStart(2, '0')}-01`),
+      take_home_pending_months: ['2025-01-01', '2025-02-01'],
+      tracking_start: '2025-03-01',
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '20000.00' }],
+      total_spend: '20000.00',
+      saved: '30000.00',
+    })
+    expect(at(before)('Est. take-home, Jan–Feb (before tracking)')).toBe(
+      '<strong>$10,000.00</strong><br/>Est. take-home, Jan–Feb (before tracking)<br/>Estimated: the average take-home ' +
+        'of the 10 entered months × 2. Jan–Feb predate tracking (it began Mar 2025). Entering them replaces the estimate.',
+    )
+    // A payload from before the month names: the count-named node, and no reasons.
+    const legacy = { ...partialYear(), take_home_pending_months: undefined }
+    expect(at(legacy)('Est. take-home (4 months)')).toBe(
+      '<strong>$26,000.00</strong><br/>Est. take-home (4 months)<br/>Estimated: the average take-home of the 8 entered ' +
+        'months × 4. Entering them replaces the estimate.',
+    )
+    // One month entered: the singular.
+    const one = flowOut({
+      take_home_cash: '6500.00',
+      take_home_matched: '6500.00',
+      take_home_pending: '71500.00',
+      take_home_months_entered: 1,
+      retained_equity: '135183.95',
+      matched_months: ['2026-01-01'],
+      take_home_pending_months: YEAR.slice(1),
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '2000.00' }],
+      total_spend: '2000.00',
+      saved: '4500.00',
+    })
+    expect(at(one)('Est. take-home, Feb–Dec')).toBe(
+      '<strong>$71,500.00</strong><br/>Est. take-home, Feb–Dec<br/>Estimated: the average take-home of the 1 entered ' +
+        'month × 11. Feb–Aug have no take-home entered; Sep is still in progress; Oct–Dec are not earned yet. Entering ' +
+        'them replaces the estimate.',
+    )
+  })
+
+  it('the pay-without-spending terminal and the refunds say what they are', () => {
+    const unmatched = flowOut({
+      take_home_cash: '15100.00',
+      take_home_matched: '5000.00',
+      take_home_unmatched: '10100.00',
+      take_home_unmatched_months: ['2026-02-01', '2026-03-01'],
+      matched_months: ['2026-01-01'],
+      retained_equity: '198083.95',
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '2000.00' }],
+      total_spend: '2000.00',
+      saved: '3000.00',
+    })
+    expect(at(unmatched)('Take-home, spending not entered (Feb–Mar)')).toBe(
+      '<strong>$10,100.00</strong><br/>Take-home, spending not entered (Feb–Mar)<br/>Take-home entered for months with ' +
+        'no spending entered — it joins the spending fan once their spending is entered.',
+    )
+    const refunds = flowOut({
+      take_home_cash: '52000.00',
+      take_home_matched: '52000.00',
+      refunds: '300.00',
+      retained_equity: '161183.95',
+      category_totals: [
+        { category_id: 1, name: 'Rent', kind: 'living', amount: '16000.00' },
+        { category_id: 9, name: 'Returns', kind: 'living', amount: '-300.00' },
+      ],
+      total_spend: '16000.00',
+      saved: '36300.00',
+    })
+    // The node's name has always printed raw here (no entity for the ampersand) — byte for byte.
+    expect(at(refunds)('Refunds & credits')).toBe(
+      '<strong>$300.00</strong><br/>Refunds & credits<br/>Categories whose refunds outweighed their spending over ' +
+        'these months — money that came back, so it helps fund the rest.',
+    )
+  })
+
+  it('every other node and every edge: the figure and the name, nothing more', () => {
+    const format = tooltipOf(moneyFlowOption(flowOut(), { fold: FOLD, todayIso: '2026-09-23' })!)
+    expect(format({ dataType: 'node', name: 'Rent' })).toBe('<strong>$24,000.00</strong><br/>Rent')
+    expect(format({ dataType: 'node', name: 'Gross income' })).toBe('<strong>$307,500.00</strong><br/>Gross income')
+    expect(format({ dataType: 'edge', data: { source: 'Take-home cash', target: 'Saved' } })).toBe(
+      '<strong>$76,000.00</strong><br/>Take-home cash → Saved',
+    )
   })
 })
 
