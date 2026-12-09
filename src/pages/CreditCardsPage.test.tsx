@@ -226,9 +226,9 @@ const STALE_CATEGORIES =
 const STALE_CARDS = 'The cards changed since this list was loaded — nothing was moved.'
 
 /** The page inside a ToastProvider, on Manage — the reorder toasts and their Undo live there. */
-function renderManage() {
+function renderManage(entry = '/credit-cards?section=manage') {
   return render(
-    <MemoryRouter initialEntries={['/credit-cards?section=manage']}>
+    <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
         <CreditCardsPage />
       </ToastProvider>
@@ -2542,5 +2542,78 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     const note = await screen.findByText('No cards for this owner yet — add one below or select All.')
     expect(rosterForm().hidden).toBe(true)
     expectInDocumentOrder(note, slot('+ New card'), rosterForm())
+  })
+})
+
+describe('CreditCardsPage — the card roster: focus never lands in the hidden form (2026-12-08 manage tabs redesign spec §1.2)', () => {
+  beforeEach(() => {
+    vi.mocked(deleteCreditCard).mockResolvedValue({ batchId: 'card-delete' })
+  })
+
+  it('puts the caret in Card name when the last card goes: the empty roster opens the inset', async () => {
+    serveCards([vx()])
+    renderManage()
+    const button = await screen.findByRole('button', { name: 'Delete Venture X' })
+    expect(rosterForm().hidden).toBe(true)
+    vi.mocked(fetchCreditCards).mockResolvedValue([])
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(rosterForm().hidden).toBe(false)
+    expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
+    expect(within(rosterForm()).queryByRole('button', { name: 'Close the new card form' })).toBeNull()
+  })
+
+  it('hands the caret to the slot when a deleted card leaves no row in scope to take it', async () => {
+    renderManage('/credit-cards?section=manage&owner=2')
+    const button = await screen.findByRole('button', { name: 'Delete RH Gold' })
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR])
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: 'Undo' })
+    // RH Gold's neighbour, SavorOne, is Ed's — outside Sam's scope, so no row of it is there to take
+    // the caret. The inset is closed: the slot takes it, never a box in the hidden form.
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card'))
+  })
+
+  it('hands the caret to the slot when an edit ends on a row the scope has hidden', async () => {
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit RH Gold' }))
+    expect(rosterForm().hidden).toBe(false)
+    // Joint hides Sam's card while its edit stays open.
+    fireEvent.click(screen.getByRole('button', { name: 'Joint' }))
+    expect(screen.queryByRole('button', { name: 'Edit RH Gold' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card'))
+  })
+
+  it('hands the caret to the slot when a saved edit moves its card out of the scope', async () => {
+    vi.mocked(updateCreditCard).mockResolvedValue({ ...RH, person_id: 1 })
+    renderManage('/credit-cards?section=manage&owner=2')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit RH Gold' }))
+    expect(rosterForm().hidden).toBe(false)
+    // Sam's card goes to Ed: once it is saved, Sam's scope holds no row for the caret to go back to.
+    fireEvent.change(screen.getByLabelText('Owner', { selector: 'select' }), { target: { value: '1' } })
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, { ...RH, person_id: 1 }])
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
+    await screen.findByText('No cards for this owner yet — add one below or select All.')
+    // The save's own frame (its focusRow, after the reload) has run once a frame asked for now has.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card'))
+  })
+
+  it('keeps the inset open in add mode when the card in edit is deleted — the caret stays in Card name, as today', async () => {
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    expect(rosterForm().hidden).toBe(false)
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), RH])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete SavorOne' }))
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(rosterForm().hidden).toBe(false)
+    expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('New card')
+    expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
   })
 })

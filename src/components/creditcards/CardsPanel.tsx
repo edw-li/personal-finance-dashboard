@@ -107,14 +107,21 @@ export default function CardsPanel({
   // hold, so the save's status or error is never put away unseen.
   const inset = useFormInset({ formRef, editing: editingId !== null, empty: cards.length === 0, busy: saveState.status === 'saving' })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
-  const { shown } = inset
+  const { shown, open, slotRef } = inset
+  /** Where the caret goes when the row meant for it is not on screen: the form's first box while
+   *  the inset shows, else the slot standing in its place — never a box in a hidden form, which
+   *  would leave it on <body> (spec §1.2). */
+  const formFallback = () => {
+    const formEl = formRef.current
+    return formEl !== null && !formEl.hidden ? formEl.querySelector<HTMLElement>('input') : slotRef.current
+  }
   const deleteWithUndo = useDeleteWithUndo()
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
   const rowFor = (id: number) => document.getElementById(`card-row-${id}`)
   const focusRow = (id: number, flash = false) => {
     const row = rowFor(id)
-    if (!row) { formRef.current?.querySelector<HTMLInputElement>('input')?.focus(); return }
+    if (!row) { formFallback()?.focus(); return }
     revealRow(row)
     if (flash) flashElement(row)
     row.querySelector<HTMLElement>('[data-row-edit]')?.focus({ preventScroll: true })
@@ -350,11 +357,16 @@ export default function CardsPanel({
       row: rowFor(card.id),
       request: () => deleteCreditCard(card.id),
       onDeleted: async () => {
-        if (editingRef.current === card.id) resetForm()
+        if (editingRef.current === card.id) {
+          // The reset leaves the caret in Card name, as it always has. The inset stays open in add
+          // mode, so that box is still on screen once the edit is gone (spec §1.2).
+          open()
+          resetForm()
+        }
         await reload()
       },
       focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-edit]') : null)
-        ?? formRef.current?.querySelector<HTMLElement>('input') ?? null,
+        ?? formFallback(),
       onRestored: () => track(async () => { await reload() }),
       restoredRow: () => rowFor(card.id),
     }))
