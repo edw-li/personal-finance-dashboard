@@ -135,7 +135,9 @@ describe('the Taxes → Inputs cards (taxes.css)', () => {
   })
 
   it('retires the flat grid’s reserved chip track and its person header row', () => {
-    expect(CSS).not.toContain('170px')
+    // The track itself — the last column of every row's template (`minmax(0, 1fr) 120px 170px`, a
+    // married year's `minmax(0, 40ch) 120px 120px 170px`) — not any 170px the sheet may use elsewhere.
+    expect(CSS).not.toMatch(/grid-template-columns: [^;]*120px 170px/)
     expect(CSS).not.toContain('.tax-input-head')
     expect(CSS).not.toContain('.tax-input-grid.is-split')
   })

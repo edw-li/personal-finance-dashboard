@@ -1,9 +1,11 @@
 /**
  * Taxes → Inputs as cards (2026-12-08 input pages redesign spec §2.2): which card each tax key
  * belongs to, the label a line SHOWS, and each card's estimated height for the two-stack split.
- * Presentation only — the form model (InputsForm's modelOf) is untouched. The cards are built by
- * walking a section's rows in the SERVER's order, so the boxes on screen always read in the model's
- * order: the Enter walk and a positional paste agree with what the eye sees.
+ * Presentation only — the form model's CELLS and their order (InputsForm's modelOf) are untouched: a
+ * line only gained the per-person flag a card's head reads, and a section lost the person-header flag
+ * the cards replaced. The cards are built by walking a section's rows in the SERVER's order, so the
+ * boxes on screen always read in the model's order: the Enter walk and a positional paste agree with
+ * what the eye sees.
  */
 
 /** What a card needs of a line: the form's Row satisfies it. */
@@ -99,7 +101,7 @@ const DEF_OF = new Map<string, CardDef>(CARD_DEFS.flatMap((def) => def.keys.map(
  * - `titled`: the map's title and note;
  * - `single`: one entry line that heads the card itself (title null — the line's label is the title);
  * - `other`: "Other lines" — keys the map does not know, or a known run with neither its title nor
- *   its total (only a server reorder makes one).
+ *   its computed total (only a server reorder, or a total's key arriving editable, makes one).
  */
 export interface Card<R extends CardRow> {
   /** Unique within the section: the def's id, then `${id}-2`, `${id}-3`… for later runs of it. */
@@ -134,7 +136,11 @@ export function cardsOf<R extends CardRow>(rows: readonly R[]): Card<R>[] {
     seen.set(id, n)
     const key = n === 1 ? id : `${id}-${n}`
     const totalKey = def?.total
-    const total = totalKey === undefined ? undefined : run.find((row) => row.key === totalKey)
+    // A total is the SERVER's figure, so only a computed line closes a card. A line under a total's
+    // key that arrived editable stays a line where the server put it: drawn at the foot as "Total",
+    // its box would lead the Enter walk (DOM order) one way and a positional paste (model order,
+    // which keeps it first) the other.
+    const total = totalKey === undefined ? undefined : run.find((row) => row.key === totalKey && row.computed)
     if (total !== undefined) {
       return { key, id, kind: 'totalled', title: total.label, note: total.formula, rows: run.filter((row) => row !== total), total }
     }
@@ -178,6 +184,15 @@ export function shortLabel(key: string, label: string): { text: string; note: st
     text: capitalized(parts === null ? stripped : parts[1]),
     note: NOTE_OVERRIDES[key] ?? (parts === null ? null : capitalized(parts[2])),
   }
+}
+
+/**
+ * The note written to CORRECT a line's card (NOTE_OVERRIDES), or null. An aside lifted from the
+ * server label is already in its box's accessible name — the full label — but this one is said
+ * nowhere else, so InputsForm hands it to a screen reader as the box's description.
+ */
+export function overrideNote(key: string): string | null {
+  return NOTE_OVERRIDES[key] ?? null
 }
 
 // A card's parts, in pixels at the comfortable density at 1440 — INITIAL estimates. The controller

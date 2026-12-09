@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within }
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
-import type { DerivedPreviewOut, TaxInputsOut } from '../../types/api'
+import type { DerivedPreviewOut, TaxInputItemOut, TaxInputsOut } from '../../types/api'
 import InputsForm from './InputsForm'
 
 // Only the two writes are stubbed — JURISDICTIONS and the readers stay real so a rename in
@@ -17,7 +17,7 @@ vi.mock('../../api/taxes', async (importOriginal) => ({
 }))
 import { previewTaxInputs, putTaxInputs } from '../../api/taxes'
 import { expectInDocumentOrder } from '../../testing/domOrder'
-import { fullYearInputs } from '../../testing/taxInputsFixtures'
+import { cardRowsOf, fullYearInputs } from '../../testing/taxInputsFixtures'
 import { balancedSplit } from './bracketColumns'
 import { CARD_DEFS, CARD_GAP, cardWeight, cardsOf } from './inputGroups'
 
@@ -635,7 +635,8 @@ describe('InputsForm', () => {
     expect(figure?.tagName).toBe('OUTPUT')
     expect(figure?.textContent).toBe('$8,333.33')
     expect(computed('Gross Paycheck')).toBe(figure)
-    // The formula is the row's whole explanation, so it rides both the line under its name and the tooltip - the cell says where its number came from and where to go to change it.
+    // The formula is the row's whole explanation, so it rides both the line under its name and the
+    // tooltip - the cell says where its number came from and where to go to change it.
     expect(screen.getByText('Annual Salary ÷ 24')).toBeTruthy()
     expect(figure?.getAttribute('title')).toBe('Annual Salary ÷ 24 — edit the components')
     // No chip (nothing to apply) and no box by that name (nothing to type).
@@ -1313,7 +1314,7 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
       'Ordinary income', 'Deductions', 'Capital gains',
     ])
     // The rules line sits above the cards it governs, in the grammar's dress.
-    expect(screen.getByText(/^Stored values feed the engine/).className).toBe('drill-hint form-rules')
+    expect(screen.getByText(/^Stored values feed the engine/).classList.contains('form-rules')).toBe(true)
   })
 
   it('keeps the boxes in the server’s order, so Enter and a pasted column walk what the eye reads', () => {
@@ -1326,13 +1327,41 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
     expect(boxes).toEqual(entries)
   })
 
+  // The whole page, cell by cell, on both kinds of year: the boxes in the MODEL's order (what Enter
+  // walks and a positional paste counts), and every id, element and accessible name the server's.
+  it.each<[string, () => TaxInputsOut]>([
+    ['a single', () => fullYearInputs()],
+    ['a married', married],
+  ])('draws every cell %s year sends: boxes in model order, each id, kind and name the server’s', (_, make) => {
+    const inputs = make()
+    render(<InputsForm inputs={inputs} onSaved={vi.fn()} />)
+    const split = inputs.people.length >= 2
+    const people = new Map(inputs.people.map((person) => [person.id, person.name]))
+    const items = inputs.sections.flatMap((section) => section.items)
+    const owner = (item: TaxInputItemOut) => (split ? item.person_id : null)
+    const idOf = (item: TaxInputItemOut) => `tax-input-${owner(item) === null ? item.key : `${item.key}:${owner(item)}`}`
+    expect(Array.from(document.querySelectorAll<HTMLInputElement>('input[data-entry-cell]')).map((box) => box.id)).toEqual(
+      items.filter((item) => !item.is_derived).map(idOf),
+    )
+    expect(document.querySelectorAll('[id^="tax-input-"]')).toHaveLength(items.length)
+    for (const item of items) {
+      const who = owner(item)
+      const name = who === null ? item.label : `${item.label} — ${people.get(who) ?? ''}`
+      const element = document.getElementById(idOf(item))
+      expect(element?.tagName, idOf(item)).toBe(item.is_derived ? 'OUTPUT' : 'INPUT')
+      expect(element?.getAttribute('aria-label'), idOf(item)).toBe(item.is_derived ? `${name} (computed)` : name)
+    }
+  })
+
   it('heads a totalled card with its formula and closes it with the total', () => {
     render(<InputsForm inputs={fullYearInputs()} onSaved={vi.fn()} />)
     const otherW2 = card('other_w2')
     const formula = 'RSUs sold + Bonuses + Salary checkpoint + ESPP sale component + Employer HSA + Other'
-    expect(within(otherW2).getByText(formula).className).toBe('form-card-note')
+    expect(within(otherW2).getByText(formula).classList.contains('form-card-note')).toBe(true)
     const total = otherW2.lastElementChild as HTMLElement
-    expect(total.className).toBe('tax-input-row tax-total-row')
+    expect(total.classList.contains('tax-total-row')).toBe(true)
+    // Still a .tax-input-row: the #tax-input-… deep link's flash finds the figure's line by it.
+    expect(total.classList.contains('tax-input-row')).toBe(true)
     expect(within(total).getByText('Total')).toBeTruthy()
     // The same <output> as before — same id, name and title — moved from the top of the block to the foot.
     const figure = within(total).getByLabelText('Other W2 Income (computed)')
@@ -1354,9 +1383,11 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
       'Semi-monthly periods in the whole year — 24 for a full year, including those still to come',
     )
     expect(salary.querySelector('.tax-total-row')).toBeNull()
-    expect(within(salary).getByText('Base pay for the whole year — the paycheck lines below it are computed from it.').className).toBe(
-      'form-card-note',
-    )
+    expect(
+      within(salary)
+        .getByText('Base pay for the whole year — the paycheck lines below it are computed from it.')
+        .classList.contains('form-card-note'),
+    ).toBe(true)
     expect(screen.queryByText('derived')).toBeNull()
   })
 
@@ -1369,7 +1400,7 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
     const label = head.querySelector('h4.form-card-title > label') as HTMLLabelElement
     expect(label.textContent).toBe('Other Income')
     expect(label.htmlFor).toBe('tax-input-other_income_1099')
-    expect(within(head).getByText('E.g. 1099 MISC').className).toBe('form-card-note')
+    expect(within(head).getByText('E.g. 1099 MISC').classList.contains('form-card-note')).toBe(true)
     expect(field('Other Income (e.g. 1099 MISC)').closest('.tax-card-head')).toBe(head)
     expect(other.querySelectorAll('.tax-input-row')).toHaveLength(1)
   })
@@ -1387,6 +1418,23 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
     )
   })
 
+  it('reads the QBI line’s correcting note to a screen reader, and leaves a label’s own aside to its name', () => {
+    render(<InputsForm inputs={fullYearInputs()} onSaved={vi.fn()} />)
+    const name = 'Sec 199A QBI deduction (20% of qualified REIT/PTP dividends)'
+    const description =
+      '20% of qualified REIT/PTP dividends — added to the federal deduction on its own, not part of the itemized total'
+    // The one note written to correct its card (inputGroups' NOTE_OVERRIDES) is said nowhere in the
+    // box's name, so it is the box's description — the name stays the full server label.
+    const qbi = screen.getByRole('textbox', { name, description })
+    expect(qbi).toBe(field(name))
+    // Pointed at by an id outside the tax-input- space, which names the cells alone.
+    expect(qbi.getAttribute('aria-describedby')).toBe('tax-note-itemized_sec199a_div')
+    // An aside lifted from the server label is already in its box's name: describing the box with it
+    // too would read it twice.
+    expect(field('W-2: bonus withholding (actual, optional)').hasAttribute('aria-describedby')).toBe(false)
+    expect(document.querySelectorAll('[aria-describedby^="tax-note-"]')).toHaveLength(1)
+  })
+
   it('heads a married year’s cards with the people, or with Household', () => {
     render(<InputsForm inputs={married()} onSaved={vi.fn()} />)
     const otherW2 = card('other_w2')
@@ -1402,7 +1450,7 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
     expect(household.textContent).toBe('Household')
     expect(household.getAttribute('aria-hidden')).toBe('true')
     // A household total on a married year spans both person tracks.
-    expect(within(interest).getByLabelText('Interest (computed)').className).toBe('tax-computed tax-input-wide')
+    expect(within(interest).getByLabelText('Interest (computed)').classList.contains('tax-input-wide')).toBe(true)
   })
 
   it('keeps the people over a per-person line that heads a card alone on a married year', () => {
@@ -1426,7 +1474,7 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
     render(<InputsForm inputs={inputs} onSaved={vi.fn()} />)
     const row = field('Annual Salary').closest('.tax-input-row') as HTMLElement
     const chip = row.lastElementChild as HTMLElement
-    expect(chip.className).toBe('tax-suggestion')
+    expect(chip.classList.contains('tax-suggestion')).toBe(true)
     expect(within(chip).getByRole('button', { name: 'Apply suggestion for Annual Salary' })).toBeTruthy()
     expect(document.querySelectorAll('.tax-suggestion')).toHaveLength(1)
   })
@@ -1437,13 +1485,7 @@ describe('InputsForm — cards (2026-12-08 input pages redesign spec §2)', () =
     const sections = Array.from(document.querySelectorAll('.form-section'))
     expect(sections).toHaveLength(3)
     sections.forEach((section, index) => {
-      const seen = new Set<string>()
-      const rows = inputs.sections[index].items.flatMap((item) => {
-        if (seen.has(item.key)) return []
-        seen.add(item.key)
-        return [{ key: item.key, label: item.label, computed: item.is_derived, formula: item.formula }]
-      })
-      const cards = cardsOf(rows)
+      const cards = cardsOf(cardRowsOf(inputs, inputs.sections[index].section))
       const at = balancedSplit(cards.map(cardWeight), CARD_GAP)
       const stacks = Array.from(section.querySelectorAll(':scope > .form-columns > .form-column')).map((column) =>
         Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-tax-card]')).map((element) => element.dataset.taxCard),

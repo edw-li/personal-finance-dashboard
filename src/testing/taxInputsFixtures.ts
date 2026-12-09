@@ -1,3 +1,4 @@
+import type { CardRow } from '../components/taxes/inputGroups'
 import type { TaxInputItemOut, TaxInputsOut, TaxPersonOut } from '../types/api'
 
 /** One server definition (backend/app/tax_keys.py): what the payload stamps on every item. */
@@ -134,4 +135,20 @@ export function fullYearInputs(people: TaxPersonOut[] = [{ id: 1, name: 'Alex' }
     })),
     married_at_year_end: split,
   }
+}
+
+/**
+ * The lines one section of a payload hands the card model (inputGroups' cardsOf): one per key, in the
+ * server's order — a per-person key's items grouped into one line, exactly as InputsForm's rowsOf
+ * groups them before the cards are built. One copy, shared by the card model's tests and the form's,
+ * so the two can never rebuild the rows differently. A section the payload does not have has none.
+ */
+export function cardRowsOf(inputs: TaxInputsOut, section: string): CardRow[] {
+  const items = inputs.sections.find((candidate) => candidate.section === section)?.items ?? []
+  const seen = new Set<string>()
+  return items.flatMap((item) => {
+    if (seen.has(item.key)) return []
+    seen.add(item.key)
+    return [{ key: item.key, label: item.label, computed: item.is_derived, formula: item.formula }]
+  })
 }

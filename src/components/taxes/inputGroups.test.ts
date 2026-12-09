@@ -1,18 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { fullYearInputs } from '../../testing/taxInputsFixtures'
+import { cardRowsOf, fullYearInputs } from '../../testing/taxInputsFixtures'
 import { CARD_DEFS, cardShape, cardWeight, cardsOf, shortLabel, type Card, type CardRow } from './inputGroups'
 
-// The rows a section hands cardsOf: one per key, in the server's order. InputsForm groups a
-// per-person key's items into one row before the cards are built, exactly as this does.
-function rowsOf(section: string, inputs = fullYearInputs()): CardRow[] {
-  const items = inputs.sections.find((candidate) => candidate.section === section)?.items ?? []
-  const seen = new Set<string>()
-  return items.flatMap((item) => {
-    if (seen.has(item.key)) return []
-    seen.add(item.key)
-    return [{ key: item.key, label: item.label, computed: item.is_derived, formula: item.formula }]
-  })
-}
+// The rows a section of the full year hands cardsOf: one per key, in the server's order — the
+// shared fixture helper, which groups a per-person key's items into one row as InputsForm does.
+const rowsOf = (section: string): CardRow[] => cardRowsOf(fullYearInputs(), section)
 
 const entry = (key: string, label = key): CardRow => ({ key, label, computed: false, formula: null })
 
@@ -123,6 +115,35 @@ describe('cardsOf — the cards, in the server’s order (spec §2.2)', () => {
     const cards = cardsOf(rowsOf('ordinary_income').filter((row) => row.key !== 'interest_total'))
     expect(cards.find((card) => card.id === 'interest')).toMatchObject({ kind: 'other', title: 'Other lines', total: null })
     expect(cardsOf([entry('w2_bonuses', 'W2: Bonuses')])[0]).toMatchObject({ key: 'other_w2', kind: 'single', title: null, note: null })
+  })
+
+  it('takes a total only when the server computes it — an editable line under a total’s key stays in place', () => {
+    const rows = rowsOf('ordinary_income').map((row) =>
+      row.key === 'other_w2_income' ? { ...row, computed: false, formula: null } : row,
+    )
+    const cards = cardsOf(rows)
+    expect(cards.find((card) => card.id === 'other_w2')).toMatchObject({ kind: 'other', title: 'Other lines', total: null })
+    // Card by card, each total at its foot as InputsForm draws it: the entry lines in the server's order.
+    const drawn = cards.flatMap((card) => [...card.rows, ...(card.total === null ? [] : [card.total])])
+    const entries = (list: readonly CardRow[]) => list.filter((row) => !row.computed).map((row) => row.key)
+    expect(entries(drawn)).toEqual(entries(rows))
+  })
+})
+
+// The map stays honest (backend/tests/test_tax_keys.py pins it against the server's definitions).
+describe('CARD_DEFS — the map itself (spec §2.2)', () => {
+  // DEF_OF keys the map by key: a key in two cards would silently join whichever came last.
+  it('maps every key to one card only', () => {
+    const keys = CARD_DEFS.flatMap((definition) => definition.keys)
+    expect(keys.filter((key, index) => keys.indexOf(key) !== index)).toEqual([])
+  })
+
+  // cardsOf looks a card's total up among the card's own run: a total named outside its keys could
+  // never close the card.
+  it('closes each totalled card on one of its own keys', () => {
+    const totalled = CARD_DEFS.filter((definition) => definition.total !== undefined)
+    expect(totalled.length).toBeGreaterThan(0)
+    for (const definition of totalled) expect(definition.keys, definition.id).toContain(definition.total)
   })
 })
 

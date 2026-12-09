@@ -18,7 +18,7 @@ import { classifyPaste, matchLabel } from '../../utils/paste'
 import { UNIT_KINDS, figureText, isEntry, isWholeCount, toBox, toWire } from './inputUnits'
 import SuggestionChip from './SuggestionChip'
 import { balancedSplit } from './bracketColumns'
-import { CARD_GAP, cardWeight, cardsOf, shortLabel, type Card } from './inputGroups'
+import { CARD_GAP, cardWeight, cardsOf, overrideNote, shortLabel, type Card } from './inputGroups'
 import {
   clearTaxDraft,
   inputsDraftKey,
@@ -98,7 +98,7 @@ interface Cell {
   suggested: string | null
 }
 
-/** One line of the grid: a key, and the one-or-two cells it is shown through. */
+/** One line of a card: a key, and the one-or-two cells it is shown through. */
 interface Row {
   key: string
   label: string
@@ -663,6 +663,13 @@ export default function InputsForm({
   // Presentation only: every helper below draws cells the model already has, with the ids, names,
   // classes and handlers the flat grid gave them.
 
+  // The id of a line's note when a screen reader needs it read: only a note written to CORRECT its
+  // card (inputGroups' overrideNote — the QBI line's "not part of the itemized total"). An aside lifted
+  // from the server label is already in its box's name, and describing the box with it would read it
+  // twice. `tax-note-…`, outside the `tax-input-` id space, which names the cells alone.
+  const noteIdOf = (row: Row) =>
+    !row.computed && overrideNote(row.key) !== null ? `tax-note-${row.key}` : undefined
+
   // One cell: the server's figure on a computed line, a box on an entry line. A household line on
   // a married year takes both person tracks rather than leaving a hole under one name.
   const cellNode = (row: Row, cell: Cell) => {
@@ -698,8 +705,10 @@ export default function InputsForm({
         id={`tax-input-${cell.id}`}
         // Every box names itself with the FULL server label (with its person on a married year), so
         // the shortened visible label never becomes its accessible name (spec §2.4) — and the
-        // visible text stays contained in it (WCAG 2.5.3).
+        // visible text stays contained in it (WCAG 2.5.3). A note written to correct its card is
+        // its description: extra to the name, never part of it.
         aria-label={cellLabel(cell)}
+        aria-describedby={noteIdOf(row)}
         className={classes === '' ? undefined : classes}
         kind={UNIT_KINDS[cell.unit]}
         value={value}
@@ -765,7 +774,11 @@ export default function InputsForm({
     return (
       <div key={row.key} className="tax-input-row">
         <span className="tax-input-label">{nameNode(row)}</span>
-        {note !== null && <span className="tax-input-note">{note}</span>}
+        {note !== null && (
+          <span className="tax-input-note" id={noteIdOf(row)}>
+            {note}
+          </span>
+        )}
         {row.cells.map((cell) => cellNode(row, cell))}
         {chipNode(row)}
       </div>
@@ -806,7 +819,12 @@ export default function InputsForm({
                   Household
                 </span>
               ))}
-          {note !== null && <p className="form-card-note">{note}</p>}
+          {note !== null && (
+            // A single-entry card's note is its line's: the id its box is described by, if any.
+            <p className="form-card-note" id={lead === null ? undefined : noteIdOf(lead)}>
+              {note}
+            </p>
+          )}
           {lead !== null && chipNode(lead)}
         </div>
         {lead === null && card.rows.map(rowNode)}

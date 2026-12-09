@@ -30,6 +30,7 @@
 4. **`CardShape` gains `boxHead`**, the single-entry card's box-tall head, so the T6 calibration can weigh it separately.
 5. **The guide's `season-inputs` routine** also loses its "badged derived" sentence (T5), because that badge goes away.
 6. **The Budget column gives up its fixed width below 720px.** The spec keeps the column at narrow widths. Beside the 160px amount column, at 390 a fixed 120px track would leave the category names about 45px. Its width goes `auto`, so it is only as wide as its figures. T6 checks the result at 390.
+7. **A card takes its total only when the server computes it** (T2 review). A line under a total's key that arrives editable keeps its place among the card's lines, in an "Other lines" card in the server's order, so the Enter walk (DOM order) and a positional paste (model order) can never disagree.
 
 ---
 

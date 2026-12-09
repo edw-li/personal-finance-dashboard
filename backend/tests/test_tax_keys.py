@@ -8,6 +8,7 @@ here, so there is exactly one place a tenth total would be added.
 """
 
 import importlib.util
+import re
 from pathlib import Path
 
 from app.tax_keys import (
@@ -26,6 +27,12 @@ from app.tax_keys import (
 )
 
 _DEFINED = {key for key, *_ in TAX_INPUT_DEFINITIONS}
+
+# The Taxes → Inputs card map (2026-12-08 input pages redesign spec §2.2), read as TEXT the way
+# test_prefs_registry.py reads navItems.ts: the frontend file is the map's one copy.
+INPUT_GROUPS_TS = (
+    Path(__file__).resolve().parents[2] / "src" / "components" / "taxes" / "inputGroups.ts"
+)
 
 
 def test_derived_keys_are_the_nine_flagged_definitions_in_form_order():
@@ -167,3 +174,30 @@ def test_the_data_migration_deletes_exactly_the_nine_this_file_names():
     # file's tuple is in FORM order, which a re-ordered form must stay free to change.
     assert set(migration._DERIVED_KEYS) == set(DERIVED_KEYS)
     assert len(migration._DERIVED_KEYS) == len(DERIVED_KEYS)
+
+
+def test_the_inputs_card_map_covers_exactly_the_input_definitions():
+    """The Taxes → Inputs form groups its lines into cards by a map in the FRONTEND
+    (src/components/taxes/inputGroups.ts CARD_DEFS, 2026-12-08 input pages redesign spec §2.2).
+    A key the map does not know still renders — in an "Other lines" card, where the server put
+    it — so a stale map loses no data, only the key's card. Pinned here, where a definition
+    added or retired fails until the map follows.
+
+    And a card closes on its `total` only when the server COMPUTES it (the form's rule, so an
+    editable line can never be drawn as a total), so every total the map names has to be one of
+    the derived keys, or its card would never close.
+    """
+    source = INPUT_GROUPS_TS.read_text(encoding="utf-8")
+    card_defs = source[source.index("export const CARD_DEFS") :]
+    card_defs = card_defs[: card_defs.index("\n]\n")]
+    mapped = {
+        key
+        for keys in re.findall(r"keys: \[([^\]]*)\]", card_defs)
+        for key in re.findall(r"'(\w+)'", keys)
+    }
+    totals = re.findall(r"total: '(\w+)'", card_defs)
+
+    assert mapped == _DEFINED, (sorted(_DEFINED - mapped), sorted(mapped - _DEFINED))
+    # Never vacuous: a pattern that stopped matching would otherwise pass the subset check below.
+    assert totals, "no `total: '…'` read — the pattern no longer matches CARD_DEFS"
+    assert set(totals) <= set(DERIVED_KEYS), sorted(set(totals) - set(DERIVED_KEYS))
