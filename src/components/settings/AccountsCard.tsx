@@ -539,7 +539,9 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
         <InfoHint text="The net-worth roster. Owner blank = joint. Retire keeps an account out of the wizard and the charts without losing its history; delete only works while an account has no balances. The slug never changes — it is the workbook importer's key. Drag a row by its grip to reorder accounts within their group; a parent brings its components with it." />
       </h2>
       <FeedBanner error={loadError} retry={() => load()} retryLabel="Retry loading the accounts" />
-      {!loaded && loadError === null && <SettingsGhost height={1114} />}
+      {/* The loaded card at 1440 in Edge on production data (2026-12-09): 568.6 tall — the rules
+          line, the capped roster and its slot. A ghosted card stands 3.2 over its constant, so 565. */}
+      {!loaded && loadError === null && <SettingsGhost height={565} />}
       {loaded && (
         <>
           {accounts.length === 0 ? (

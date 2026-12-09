@@ -804,7 +804,7 @@ it('says what the order is for above the table, and how to change it in the card
 it('reserves its loaded height while the list is on the wire (2026-09-13 spec §9)', () => {
   vi.mocked(fetchCategories).mockReturnValue(new Promise<CategoryOut[]>(() => {}))
   render(<CategoriesCard />)
-  expect((document.querySelector('.settings-ghost') as HTMLElement).dataset.ghostHeight).toBe('695')
+  expect((document.querySelector('.settings-ghost') as HTMLElement).dataset.ghostHeight).toBe('565')
 })
 
 // --- the list first, the form on demand (2026-12-08 manage tabs spec §1.2, §3.4) ---

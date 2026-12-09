@@ -384,12 +384,20 @@ describe('SettingsPage — lifecycle', () => {
     renderPage('planning')
 
     // The frame owns the title row and the lifecycle now: what used to be a lone "Loading…"
-    // paragraph is the skeleton's visually-hidden status line over three ghost cards.
+    // paragraph is the skeleton's visually-hidden status line over four ghost cards.
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
     expect(screen.getByText('Loading…')).toBeTruthy()
-    // Three ghosts, the Household section's shape at the heights its cards' own ghosts stand at:
-    // Household 4 · Categories 8 · Accounts 12 (2026-09-13 spec §9 skeleton parity).
-    expect(document.querySelectorAll('.page-skeleton .card')).toHaveLength(3)
+    // Four ghosts, the Household section's shape at the heights its loaded cards stand at
+    // (2026-09-13 spec §9 skeleton parity; re-measured for the 2026-12-08 manage tabs redesign):
+    // Household 4 beside Portfolio accounts 8, then Spending categories 12 and Accounts 12.
+    const ghosts = [...document.querySelectorAll<HTMLElement>('.page-skeleton .card')]
+    expect(ghosts.map((card) => card.className)).toEqual(['card span-4', 'card span-8', 'card span-12', 'card span-12'])
+    expect(ghosts.map((card) => card.querySelector<HTMLElement>('.skeleton-body')?.style.height)).toEqual([
+      '278px',
+      '464px',
+      '508px',
+      '508px',
+    ])
     expect(screen.queryByRole('region', { name: 'Plan assumptions' })).toBeNull()
 
     gate.resolve(SETTINGS)

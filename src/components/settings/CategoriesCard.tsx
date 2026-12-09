@@ -372,7 +372,9 @@ export default function CategoriesCard() {
         <InfoHint text={CATEGORIES_HINT} />
       </h2>
       <FeedBanner error={loadError} retry={() => load()} retryLabel="Retry loading the categories" />
-      {!loaded && loadError === null && <SettingsGhost height={695} />}
+      {/* The loaded card at 1440 in Edge on production data (2026-12-09): 568.6 tall — the rules
+          line, the capped table and its slot. A ghosted card stands 3.2 over its constant, so 565. */}
+      {!loaded && loadError === null && <SettingsGhost height={565} />}
       {loaded && (
         <>
           {categories.length === 0 ? (

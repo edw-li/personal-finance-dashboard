@@ -64,7 +64,9 @@ export default function PortfolioAccountsCard({ people }: { people: PersonOut[] 
           retry={() => loadPortfolio()}
           retryLabel="Retry loading the portfolio accounts"
         />
-        {!portfolioLoaded && portfolioError === null && <SettingsGhost height={420} />}
+        {/* The loaded card at 1440 in Edge on production data (2026-12-09): 524.4 tall, the
+            Household row's height. A ghosted card stands 3.2 over its constant, so this is 521. */}
+        {!portfolioLoaded && portfolioError === null && <SettingsGhost height={521} />}
         {portfolioLoaded &&
           (portfolioAccounts.length === 0 ? (
             <p className="empty-note">

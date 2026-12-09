@@ -112,7 +112,10 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
     <section className="card span-4" id="household">
       <h2 className="eyebrow">Household<InfoHint text="Who this dashboard tracks. Accounts point at these people; an account with no owner is joint. The primary member can be renamed but never changed or removed." /></h2>
       <FeedBanner error={loadError} retry={() => load()} retryLabel="Retry loading the household" />
-      {!loaded && loadError === null && <SettingsGhost height={420} />}
+      {/* The loaded card at 1440 in Edge on production data (2026-12-09): 338.5 tall, beside a
+          taller Portfolio accounts. A ghosted card stands 3.2 over its constant (its chrome is
+          71.2, not SettingsGhost's 68), so this is 335. */}
+      {!loaded && loadError === null && <SettingsGhost height={335} />}
       {loaded && <>
         <ul className="household-people">
           {people.map((person) => <li key={person.id} className="household-person" data-person={person.id}>

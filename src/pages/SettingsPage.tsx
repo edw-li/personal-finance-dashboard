@@ -305,15 +305,19 @@ export default function SettingsPage() {
           busy: loading && loadedOnce,
           retry: retryLoad,
         }}
-        // The page's own shape: the Household section's three cards at the heights their ghosts
-        // will stand at (SettingsGhost heights minus the chrome PageSkeleton's card already draws),
-        // so the gate GET resolving swaps like for like instead of jumping.
+        // The page's own shape: the Household section's four cards at their loaded heights, measured
+        // at 1440 in Edge on production data (2026-12-09, manage tabs redesign): Household 338.5
+        // beside Portfolio accounts 524.4 (the row stands at the taller), then Spending categories
+        // and Accounts, 568.6 each (both tables capped) — each less the 60.2 a PageSkeleton card
+        // draws around its body. The cards' own ghosts stand at the same heights, so the gate GET
+        // resolving swaps like for like instead of jumping.
         skeleton={{
           tiles: 0,
           cards: [
-            { span: 4, height: 362 },
-            { span: 8, height: 637 },
-            { span: 12, height: 1056 },
+            { span: 4, height: 278 },
+            { span: 8, height: 464 },
+            { span: 12, height: 508 },
+            { span: 12, height: 508 },
           ],
         }}
       >
