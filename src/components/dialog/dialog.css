@@ -162,6 +162,12 @@
   box-shadow: none;
 }
 
+/* Nor does it show its head: the dialog header carries the same title and mode words (spec §2.1, M9).
+   The page's JSX stays exactly as it renders on main; only the frame decides the head is redundant. */
+.dialog-body .form-inset-head {
+  display: none;
+}
+
 /* Narrow windows (D5): a sheet over the whole window. Inset inside the fixed layer rather than 100vw by 100dvh,
    so it never runs under the scrollbar gutter html reserves (index.css, scrollbar-gutter: stable). */
 @media (max-width: 640px) {

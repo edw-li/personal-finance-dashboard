@@ -104,6 +104,11 @@ describe('dialog.css — a form inside the frame (spec §2.1)', () => {
     expect(inset).toContain('border-radius: 0;')
     expect(inset).toContain('box-shadow: none;')
   })
+
+  it('hides the inset head inside a dialog: the dialog header carries the title and mode words (M9)', () => {
+    // The page JSX stays exactly as main renders it; only the frame decides the head is redundant.
+    expect(rule('.dialog-body .form-inset-head')).toContain('display: none;')
+  })
 })
 
 describe('dialog.css — narrow windows (D5)', () => {
