@@ -155,12 +155,6 @@
   margin-bottom: 0.5rem;
 }
 
-/* The profile form is a .form-inset under the history (2026-12-08 manage tabs redesign spec §3.1):
-   the grammar lays out its title row, its groups and their grids, the labels over their boxes, the
-   notes under them, one box height and the foot — and where it sits, the slot's gap above it
-   (.form-add-row + .form-inset). What stays here is the spacing of the three things in it that are
-   not groups. */
-
 .paycheck-page .row-actions {
   display: flex;
   gap: 0.4rem;
@@ -184,6 +178,12 @@
 .paycheck-current {
   margin-top: 0.6rem;
 }
+
+/* The profile form is a .form-inset under the history (2026-12-08 manage tabs redesign spec §3.1):
+   the grammar lays out its title row, its groups and their grids, the labels over their boxes, the
+   notes under them, one box height and the foot — and where it sits, the slot's gap above it
+   (.form-add-row + .form-inset). What stays here, from this rule on, is the spacing of the three
+   things in it that are not groups. */
 
 /* Each policy's sentence reads its boxes back under their grid (the match, the employer's HSA
    deposit, the split's paystub hint): a .form-field-note set a step clear of the boxes. */
