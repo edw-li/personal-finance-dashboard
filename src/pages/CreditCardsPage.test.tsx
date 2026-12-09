@@ -2701,6 +2701,19 @@ describe('CreditCardsPage — the header’s "+ Add card" lands in the roster’
     expect(rosterForm().hidden).toBe(false)
   })
 
+  it('opens the inset from a card detail, dropping ?card=', async () => {
+    renderPage('/credit-cards?card=venture-x')
+    await screen.findByText('Worth keeping? (est.)')
+    // The detail stands in place of the views, so no roster is mounted under it: the press mounts a
+    // fresh one, whose handle is attached by the time the page's frame asks it to open.
+    expect(document.querySelector('form.roster-form')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    const name = await screen.findByLabelText('Card name')
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(rosterForm().hidden).toBe(false)
+    expect(screen.getByTestId('location').textContent).not.toContain('card=')
+  })
+
   it('spends the press once it has opened the inset: a later navigation on Manage leaves a closed inset closed', async () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
