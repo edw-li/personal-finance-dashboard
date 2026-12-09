@@ -1032,3 +1032,35 @@ it('holds an edit’s Cancel and Escape while its save is on the wire, so its re
   fireEvent.click(cancel())
   expect(form.hidden).toBe(true)
 })
+
+it('deleting the row under edit ends the edit, keeps the inset closed, and hands the caret to the neighbour’s Delete — never <body> (manage tabs spec §1.2)', async () => {
+  const reload = deferred<CategoryOut[]>()
+  vi.mocked(fetchCategories).mockResolvedValueOnce([GROCERIES, PETS, TAXES]).mockReturnValueOnce(reload.promise)
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  const form = categoryForm()
+  expect(form.hidden).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Groceries' }))
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+
+  const remove = screen.getByRole('button', { name: 'Delete Groceries' })
+  remove.focus()
+  fireEvent.click(remove)
+  // The delete has answered, and the page's own onDeleted has ended the edit; its reload is still on
+  // the wire. cancelEdit put the caret on the row's Edit — outside the form — so the inset folds away
+  // and the hook leaves the caret where the page put it.
+  await waitFor(() => expect(form.hidden).toBe(true))
+  expect(vi.mocked(deleteCategory)).toHaveBeenCalledWith(5)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Groceries' }))
+
+  await act(async () => {
+    reload.resolve([PETS, TAXES])
+  })
+  // The row goes with the caret on it; the delete's own hand-back finds it lost and lands it on the
+  // neighbour's Delete — today's fallback, never <body>. The inset stays closed: the list is not empty.
+  await waitFor(() => expect(row(5)).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Pets' })))
+  expect(form.hidden).toBe(true)
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
+})
