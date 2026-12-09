@@ -2815,7 +2815,7 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     expectInDocumentOrder(note, slot('+ New card'))
   })
 
-  it('blurs the field holding the caret before an edit’s reset, so a figure typed there commits into the draft that is ending (D16)', async () => {
+  it('calls blur on the field holding the caret before an edit’s reset, and the reset still wins (D16)', async () => {
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
     const fee = screen.getByLabelText('Annual fee') as HTMLInputElement
@@ -2824,8 +2824,9 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     const blur = vi.spyOn(HTMLElement.prototype, 'blur')
     onTestFinished(() => blur.mockRestore())
     // A click moves no caret in jsdom: Cancel is pressed with the caret still in Annual fee. The reset
-    // blurs it first, at once (blurActiveInside), so its commit lands in the edit that is ending — never
-    // left to a focus move, which the inert page under a dialog would refuse (review decision I6).
+    // calls blur on it first (blurActiveInside), so its figure commits into the edit that is ending. The
+    // reset's focus then takes the caret to Card name, inside the live dialog — not the inert page — and
+    // a jsdom focus move calls no blur(), so the call on Annual fee is the reset's own.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
     expect(blur.mock.contexts).toContain(fee)
     noDialog()
@@ -3397,7 +3398,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expectInDocumentOrder(seed, failed, slot('+ New category · draft kept'))
   })
 
-  it('blurs the field holding the caret before an edit’s reset, so a figure typed there commits into the draft that is ending (D16)', async () => {
+  it('calls blur on the field holding the caret before an edit’s reset, and the reset still wins (D16)', async () => {
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))
     const spend = screen.getByLabelText('Annual spend override') as HTMLInputElement
@@ -3405,9 +3406,10 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     fireEvent.change(spend, { target: { value: '$1,200' } })
     const blur = vi.spyOn(HTMLElement.prototype, 'blur')
     onTestFinished(() => blur.mockRestore())
-    // A click moves no caret in jsdom: Cancel is pressed with the caret still in the spend box. The
-    // reset blurs it first, at once (blurActiveInside), so its commit lands in the edit that is ending
-    // — never left to a focus move, which the inert page under a dialog would refuse (review decision I6).
+    // A click moves no caret in jsdom: Cancel is pressed with the caret still in the spend box. The reset
+    // calls blur on it first (blurActiveInside), so its figure commits into the edit that is ending. The
+    // reset's focus then takes the caret to Category name, inside the live dialog — not the inert page —
+    // and a jsdom focus move calls no blur(), so the call on the spend box is the reset's own.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the category edit' }))
     expect(blur.mock.contexts).toContain(spend)
     noDialog()

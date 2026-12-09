@@ -197,8 +197,9 @@ inset code: all 147 tests pass unchanged — a harness-only commit, so later dif
   - "lands an add on its saved row even when the save's frame comes before the dialog has closed" (a synchronous
     `requestAnimationFrame` stub: the frame runs inside the save, while the page is still inert; the landing waits
     and lands after the close — the D15 proof under realistic focus).
-  - "blurs the field holding the caret before an edit's reset, so a figure typed there commits into the draft that
-    is ending (D16)" (a `blur` spy: the Annual fee box is blurred by `blurActiveInside`, not by a focus move).
+  - "calls blur on the field holding the caret before an edit's reset, and the reset still wins (D16)" (a `blur`
+    spy: the Annual fee box is blurred by resetForm's `blurActiveInside`; the reset's focus then moves the caret
+    to Card name, inside the live dialog, and a jsdom focus move calls no `blur()`).
 
 **Acceptance:** A1, A4, A5, A6, A7 and §3.3/§7 above, each pinned by a test named in the report.
 
