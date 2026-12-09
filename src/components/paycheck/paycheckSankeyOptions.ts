@@ -6,7 +6,7 @@
 // link-width scale; the tooltip reads the table figure (charts/sankey.ts factory).
 import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY } from '../../charts/entities'
-import { SANKEY_MARKS, describeLinks, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
+import { SANKEY_MARKS, describeLinks, makeSankeyTooltipFormatter, sankeyCsv, shareOf } from '../../charts/sankey'
 import type { SankeyLink, SankeyNode } from '../../charts/sankey'
 import { MUTED } from '../../charts/theme'
 import type { PaycheckBreakdownOut } from '../../types/api'
@@ -201,6 +201,16 @@ export function paycheckSankeyOption(data: PaycheckBreakdownOut): EChartsOption 
     description: node.description,
     ...(node.notes === undefined ? {} : { notes: [...node.notes] }),
   }))
+  // Each line's share of the check (spec review C5): the whole is Gross as drawn, each line its
+  // own drawn figure — so Gross's split, and the lines nothing flows on from, share all of it.
+  const gross = nodes.find((node) => node.kind === 'gross')
+  if (gross !== undefined) {
+    for (const node of nodes) {
+      if (node === gross) continue
+      const share = shareOf(node.value, gross.value, gross.name)
+      if (share !== undefined) node.share = share
+    }
+  }
   // Every link's sentence, read off the line it reaches (charts/sankey.ts describeLinks).
   const described = describeLinks(nodes, links)
   return {

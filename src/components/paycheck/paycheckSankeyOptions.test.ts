@@ -259,9 +259,11 @@ describe('paycheckSankeyOption', () => {
 // --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
 interface CopyNode {
   name: string
+  value: number
   kind?: string
   description?: string
   notes?: string[]
+  share?: { value: number; of: string }
 }
 interface CopyLink {
   source: string
@@ -385,6 +387,28 @@ describe('paycheckSankeyOption — the explain copy', () => {
         expect(link.description).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
       }
     }
+  })
+
+  // Spec review C5: a line's share of the check, from the figures the chart draws — the whole is
+  // Gross as drawn, and Gross itself carries none.
+  it('gives every line its share of Gross, and the lines that split Gross share all of it', () => {
+    const { data, links } = rawOf(paycheckSankeyOption(breakdown())!)
+    const node = (name: string) => data.find((candidate) => candidate.name === name)!
+    expect(node('Gross').share).toBeUndefined()
+    expect(node('Net pay').share).toEqual({ value: 338416 / 787208, of: 'Gross' })
+    expect(node('Taxable').share).toEqual({ value: 673621 / 787208, of: 'Gross' })
+    for (const line of data.filter((candidate) => candidate.name !== 'Gross')) {
+      expect(line.share?.of, line.name).toBe('Gross')
+      expect(line.share?.value, line.name).toBeGreaterThanOrEqual(0)
+      expect(line.share?.value, line.name).toBeLessThanOrEqual(1)
+    }
+    // Gross's own split, and the lines nothing flows on from, each partition the check: their
+    // shares sum to one (a display-rounded cent apart at most).
+    const total = (names: string[]) => names.reduce((acc, name) => acc + node(name).share!.value, 0)
+    expect(Math.abs(total(links.filter((link) => link.source === 'Gross').map((link) => link.target)) - 1)).toBeLessThan(0.001)
+    const ends = data.filter((line) => !links.some((link) => link.source === line.name)).map((line) => line.name)
+    expect(ends).toEqual(['Traditional 401(k)', 'Dental & vision', 'HSA', 'Withholding', 'After-tax 401(k)', 'ESPP', 'Net pay'])
+    expect(Math.abs(total(ends) - 1)).toBeLessThan(0.001)
   })
 
   it('puts no figure in a sentence — the dialog shows the figures', () => {
