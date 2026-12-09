@@ -867,6 +867,20 @@ it('an Edit opens the inset as "Edit category", naming the row, and its Escape f
   expect(form.hidden).toBe(true)
 })
 
+it('an Edit begun with the add form open leaves it open in add mode when the edit ends (manage tabs spec §1.2)', async () => {
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  openForm()
+  const edit = screen.getByRole('button', { name: 'Edit Groceries' })
+  fireEvent.click(edit)
+  expect(within(categoryForm()).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(document.activeElement).toBe(edit)
+  expect(categoryForm().hidden).toBe(false)
+  expect(within(categoryForm()).getByRole('heading', { name: 'New category' })).toBeTruthy()
+  expect(within(categoryForm()).getByRole('button', { name: 'Close the new category form' })).toBeTruthy()
+})
+
 it('shows the inset as the empty list’s state — no Close, under the note that says so (manage tabs spec §1.2)', async () => {
   vi.mocked(fetchCategories).mockResolvedValue([])
   render(<CategoriesCard />)

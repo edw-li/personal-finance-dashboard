@@ -1347,6 +1347,38 @@ it('deleting the last account opens the inset as the empty roster’s state and 
   expect(accountForm().hidden).toBe(false)
 })
 
+it('deleting the row under edit ends the edit, keeps the inset closed, and hands the caret to the neighbour’s Delete — never <body> (manage tabs spec §1.2)', async () => {
+  const reload = deferred<AccountOut[]>()
+  vi.mocked(fetchAccounts).mockResolvedValueOnce([CHECKING, HSA]).mockReturnValueOnce(reload.promise)
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const form = accountForm()
+  expect(form.hidden).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Joint Checking' }))
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+
+  const remove = screen.getByRole('button', { name: 'Delete Joint Checking' })
+  remove.focus()
+  fireEvent.click(remove)
+  // The delete has answered, and the page's own onDeleted has ended the edit; its reload is still on
+  // the wire. cancelEdit put the caret on the row's Edit — outside the form — so the inset folds away
+  // and the hook leaves the caret where the page put it.
+  await waitFor(() => expect(form.hidden).toBe(true))
+  expect(vi.mocked(deleteAccount)).toHaveBeenCalledWith(10)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Joint Checking' }))
+
+  await act(async () => {
+    reload.resolve([HSA])
+  })
+  // The row goes with the caret on it; the delete's own hand-back finds it lost and lands it on the
+  // neighbour's Delete — today's fallback, never <body>. The inset stays closed: the roster is not empty.
+  await waitFor(() => expect(row(10)).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Fidelity HSA' })))
+  expect(form.hidden).toBe(true)
+  expect((slot().parentElement as HTMLElement).hidden).toBe(false)
+})
+
 it('after an edit’s save, focus waits on the slot while the reload is on the wire, then lands on the saved row — never on <body> (manage tabs spec §1.2)', async () => {
   const reload = deferred<AccountOut[]>()
   vi.mocked(fetchAccounts).mockResolvedValueOnce([CHECKING, HSA]).mockReturnValueOnce(reload.promise)
