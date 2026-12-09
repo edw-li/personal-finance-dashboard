@@ -569,7 +569,8 @@ it('excludes components from the group subtotal and the live net worth', async (
   }
   vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, brokerage, brokerageCash])
   renderWizard()
-  // The badge lives inside the label, so the component's accessible name carries it too.
+  // The visually hidden " component" word (2026-12-08 redesign §3.1) lives inside the label, so the
+  // component's accessible name carries it too: "Brokerage cash component".
   const component = await screen.findByLabelText(/^Brokerage cash/)
   // Brokerage HAS a component, so it is a DERIVED row now (spec §5): the figure is typed into
   // the component, and the parent shows the sum. The subtotal rule under test is unchanged —
@@ -1256,7 +1257,7 @@ it('keeps the single-person take-home box labelled as the household total', asyn
 
 // --- liability sign cue (2026-08-31 tier-1 A1) --------------------------------------------
 
-it('cues a positive liability inline and Flip sign negates it in place', async () => {
+it('cues a positive liability and Flip sign negates it in place', async () => {
   vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, creditCard])
   renderWizard()
   const visa = (await screen.findByLabelText('Visa')) as HTMLInputElement
@@ -1364,11 +1365,59 @@ it('marks whose balances are on screen in the Jump to bar', async () => {
   expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
 })
 
+it('presses the last person once the page is scrolled to its end', async () => {
+  twoPersonHousehold()
+  renderWizard()
+  await screen.findByLabelText('Checking')
+  const jumps = within(screen.getByRole('navigation', { name: "Jump to a person's balances" })).getAllByRole('button')
+  // Sam's row is the first under the sticky header (the header's bottom is 0 here), so Sam is pressed.
+  // Without this step jsdom's zero-sized rows would press Joint already, and the end could prove nothing.
+  const bottoms: Partial<Record<string, number>> = { Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90 }
+  for (const row of document.querySelectorAll<HTMLElement>('tr[data-entry-group]')) {
+    const name = row.querySelector('label')?.textContent ?? ''
+    row.getBoundingClientRect = () => ({ bottom: bottoms[name] ?? 0 }) as DOMRect
+  }
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+  // The document is this page's scroller. Scrolled to its end: Joint's short section never rises to
+  // the header — a Jump to Joint stops here — so the end is Joint's (the usual scroll-spy rule).
+  const stubs: [object, string, number][] = [
+    [window, 'scrollY', 1200],
+    [window, 'innerHeight', 800],
+    [document.documentElement, 'scrollHeight', 2000],
+  ]
+  const saved = stubs.map(([target, key, value]) => {
+    const own = Object.getOwnPropertyDescriptor(target, key)
+    Object.defineProperty(target, key, { value, configurable: true })
+    return [target, key, own] as const
+  })
+  try {
+    window.dispatchEvent(new Event('scroll'))
+    // The hook reads a scroll in its next animation frame; waiting out one frame of our own flushes it.
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+    // The sticky context label follows the same row.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Joint / Cash')
+  } finally {
+    // Back to jsdom's own figures: a descriptor the window owned is put back; one it only inherited
+    // (the root's scrollHeight getter) is uncovered again.
+    for (const [target, key, own] of saved) {
+      if (own) Object.defineProperty(target, key, own)
+      else Reflect.deleteProperty(target, key)
+    }
+  }
+})
+
 it('keeps the hierarchy words for a reader, out of sight', async () => {
   withComponents()
   renderWizard()
   const parentRow = (await screen.findByText('Fidelity 401(k)')).closest('tr') as HTMLElement
   expect(within(parentRow).getByText('derived').className).toBe('visually-hidden')
+  expect(within(parentRow).getByText('derived').textContent).toBe(' derived')
   // The component's name still says what it is — exactly "401(k) pre-tax component".
   const part = screen.getByLabelText('401(k) pre-tax component') as HTMLInputElement
   expect(part.labels?.[0].querySelector('.visually-hidden')?.textContent).toBe(' component')
@@ -2481,6 +2530,7 @@ it('counts a retired component that still has a row, and never sends it back', a
   // off screen its parent's total would be $400 of nowhere.
   const retired = (await screen.findByText('401(k) legacy')).closest('tr') as HTMLElement
   expect(within(retired).getByText('inactive')).toBeTruthy()
+  expect(within(retired).getByText('inactive').className).toBe('badge')
   expect(within(retired).queryByRole('textbox')).toBeNull()
   expect(within(retired).getAllByRole('cell')[2].textContent).toBe('$400.00')
   const parentRow = screen.getByText('Fidelity 401(k)').closest('tr') as HTMLElement
