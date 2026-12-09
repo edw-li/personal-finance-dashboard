@@ -160,9 +160,10 @@ const inset = useFormInset({
   (`inert={saveState.status === 'saving'}`), and its Escape-cancel binds only while no save runs
   (`editingId !== null && saveState.status !== 'saving'`). Once the save answers, the edit ends on
   success as it always has, or stays with its error, and Cancel works again.
-- **Deleting a row while the inset is closed** must not leave focus on `<body>`. Today's fallbacks
-  run: the next row's Edit, else the previous row's, else the form's first input. Where the last
-  fallback can now meet a hidden form, it lands instead:
+- **Deleting a row while the inset is closed** must not leave focus on `<body>`. Each page's own
+  fallback chain runs as today: a neighbour row's control (its Edit or its Delete, per page), else
+  the form's first input or its submit (per page). Where the last fallback can now meet a hidden
+  form, it lands instead:
   - on the slot (`inset.slotRef.current`) while the list still has rows;
   - on the form's first field once the list is empty, because the empty list shows the inset. Commit
     that state before the focus.
