@@ -300,6 +300,29 @@ function renderCardsPanel(onChanged: () => void): (next: () => void) => void {
 const rowIds = (table: '.roster-table' | '.categories-table') =>
   [...document.querySelectorAll(`${table} tbody tr`)].map((row) => row.getAttribute('data-reorder-id'))
 
+// ── The inset forms (2026-12-08 manage tabs redesign spec §1, §3.3) ─────────────────────────────
+// No jest-dom: shown is the `hidden` property, and focus is document.activeElement.
+
+/** The card roster's add/edit form: the inset under the roster. */
+const rosterForm = () => document.querySelector<HTMLFormElement>('form.roster-form')!
+/** Categories & weights' add/edit form: the inset under its table. */
+const categoriesForm = () => document.querySelector<HTMLFormElement>('form.categories-form')!
+/** A "+ New …" slot by its whole name ("+ New card", "+ New card · draft kept"), shown or not: its
+ *  row hides while the inset stands in its place. */
+const slot = (name: string) => screen.getByRole('button', { name, hidden: true })
+/** Press a view's "+ New …" slot and answer the form it opens, for the caller to check that it
+ *  shows: a label query finds a box in a hidden form too (spec §4). */
+function openInset(thing: 'card' | 'category'): HTMLFormElement {
+  fireEvent.click(screen.getByRole('button', { name: `+ New ${thing}` }))
+  return thing === 'card' ? rosterForm() : categoriesForm()
+}
+/** A label's own words: its first text node, without the option text a select inside it adds. */
+const labelWords = (label: Element) => label.firstChild?.textContent?.trim()
+/** A foot's children in DOM order, each by the words it is known by: a button by its accessible
+ *  name, the status text by its own words. */
+const footOrder = (foot: Element) =>
+  [...foot.children].map((child) => child.getAttribute('aria-label') ?? child.textContent)
+
 /** A tiny server for the reward categories: the GET answers the stored order; the reorder PUT
  *  stores the order it is sent — renumbered 0…n−1, as lane R1's route does — and answers with it.
  *  Every GET answers fresh rows, as a parsed response does: the page's state (and a panel's
@@ -671,6 +694,8 @@ describe('CreditCardsPage', () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
     fireEvent.click(screen.getByRole('button', { name: 'Edit Venture X' }))
+    // An Edit shows the inset (2026-12-08 manage tabs redesign spec §1.2).
+    expect(rosterForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Venture X Prime' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
     await waitFor(() => expect(updateCreditCard).toHaveBeenCalledTimes(1))
@@ -684,6 +709,8 @@ describe('CreditCardsPage', () => {
     vi.mocked(createCreditCard).mockResolvedValue(vx())
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
+    // The add form opens on demand under the roster (2026-12-08 manage tabs redesign spec §3.3).
+    expect(openInset('card').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'BILT' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
     await waitFor(() => expect(createCreditCard).toHaveBeenCalledTimes(1))
@@ -962,7 +989,9 @@ describe('CreditCardsPage — card ownership', () => {
     expect(owners).toEqual(['Ed', 'Ed', 'Sam'])
     // The fresh form follows the roster once /household lands — Joint must be a CHOICE.
     // `selector` keeps this on the form's own select — the shared scope row's chips are
-    // labelled "Whose", but the selector is the durable way to name this box.
+    // labelled "Whose", but the selector is the durable way to name this box. The add form opens
+    // on demand (2026-12-08 manage tabs redesign spec §3.3), so it is opened first.
+    expect(openInset('card').hidden).toBe(false)
     const select = screen.getByLabelText('Owner', { selector: 'select' }) as HTMLSelectElement
     expect(select.value).toBe('1')
   })
@@ -971,6 +1000,7 @@ describe('CreditCardsPage — card ownership', () => {
     vi.mocked(createCreditCard).mockResolvedValue(vx())
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
+    expect(openInset('card').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Blue Cash' } })
     fireEvent.change(screen.getByLabelText('Owner', { selector: 'select' }), {
       target: { value: '2' },
@@ -1030,6 +1060,8 @@ describe('CreditCardsPage — owner chips and the household advantage', () => {
       fireEvent.click(screen.getByRole('button', { name: owner }))
       expect(rowNames()).toEqual([expected])
     }
+    // The add form opens on demand (2026-12-08 manage tabs redesign spec §3.3).
+    expect(openInset('card').hidden).toBe(false)
     expect((screen.getByLabelText('Owner', { selector: 'select' }) as HTMLSelectElement).value).toBe('')
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(rowNames()).toHaveLength(3)
@@ -1059,6 +1091,7 @@ describe('CreditCardsPage — owner chips and the household advantage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
     expect(screen.queryByRole('button', { name: 'Edit SavorOne' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Edit RH Gold' })).toBeTruthy()
+    expect(openInset('card').hidden).toBe(false)
     expect((screen.getByLabelText('Owner', { selector: 'select' }) as HTMLSelectElement).value).toBe('2')
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(screen.getByRole('button', { name: 'Edit SavorOne' })).toBeTruthy()
@@ -1969,6 +2002,8 @@ describe('CreditCardsPage — the card roster: the rows and the form around a dr
     await screen.findByText('Moved Venture X')
     await waitFor(() => expect(grip('RH Gold').getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Edit Venture X' }))
+    // An Edit shows the inset (2026-12-08 manage tabs redesign spec §1.2).
+    expect(rosterForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Updated after reorder' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
     await waitFor(() => expect(updateCreditCard).toHaveBeenCalledTimes(1))
@@ -2205,6 +2240,8 @@ describe('Polish L7 — roster feedback', () => {
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: `Edit ${name}` }))
     const field = screen.getByLabelText(label)
+    // An Edit shows its inset (2026-12-08 manage tabs redesign spec §1.2).
+    expect(field.closest('form')?.hidden).toBe(false)
     fireEvent.change(field, { target: { value: invalid } })
     const button = screen.getByRole('button', { name: save })
     button.focus()
@@ -2220,6 +2257,8 @@ describe('Polish L7 — roster feedback', () => {
     const edit = await screen.findByRole('button', { name: `Edit ${name}` })
     fireEvent.click(edit)
     const input = screen.getByLabelText(label)
+    // An Edit shows its inset (2026-12-08 manage tabs redesign spec §1.2).
+    expect(input.closest('form')?.hidden).toBe(false)
     expect(document.activeElement).toBe(input)
     expect(edit.closest('tr')?.getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: save }).getAttribute('aria-disabled')).toBe('true')
@@ -2282,5 +2321,226 @@ describe('Polish L7 — card details', () => {
     expect(undoBatch).toHaveBeenCalledWith(batch)
     expect(createCardCredit).not.toHaveBeenCalled()
     expect(document.activeElement).not.toBe(document.body)
+  })
+})
+
+describe('CreditCardsPage — the card roster: the list first, the form on demand (2026-12-08 manage tabs redesign spec §3.3)', () => {
+  it('puts the roster first and a "+ New card" slot under it, with the form closed', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    const form = rosterForm()
+    expect(form.hidden).toBe(true)
+    expect(form.className).toBe('roster-form form-inset form-inset-raised')
+    const add = slot('+ New card')
+    expect([...add.classList]).toEqual(['button', 'form-add'])
+    expect(add.parentElement?.hidden).toBe(false)
+    // The nudge belongs to the list it counts, so it stays under the table, above the slot.
+    expectInDocumentOrder(
+      document.querySelector('.roster-table')!,
+      screen.getByText(/2 active cards have no opened date/),
+      add,
+      form,
+    )
+  })
+
+  it('waits for the roster to load: nothing opens while the cards are still on their way', () => {
+    vi.mocked(fetchCreditCards).mockReturnValue(new Promise<never>(() => {}))
+    renderManage()
+    expect(document.querySelector('form.roster-form')).toBeNull()
+    expect(screen.queryByRole('button', { name: '+ New card', hidden: true })).toBeNull()
+  })
+
+  it('opens from the slot as "New card" with the caret in Card name', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    const form = openInset('card')
+    expect(form.hidden).toBe(false)
+    expect(slot('+ New card').parentElement?.hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
+    expect(form.querySelector(':scope > .form-inset-head > h3.form-inset-title')?.textContent).toBe('New card')
+    expect(form.querySelector('.form-inset-mode')).toBeNull()
+  })
+
+  it('groups the nine fields in the order they are typed: Card & rewards, Holders & account, then the notes across', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    const form = openInset('card')
+    const groups = [...form.querySelectorAll(':scope > .form-group')]
+    expect(groups.map((group) => group.tagName)).toEqual(['FIELDSET', 'FIELDSET', 'DIV'])
+    expect(groups.map((group) => group.querySelector(':scope > legend.form-group-title')?.textContent ?? null)).toEqual([
+      'Card & rewards',
+      'Holders & account',
+      null,
+    ])
+    const fields = (group: Element) => [...group.querySelectorAll(':scope > .form-fields > label.form-field')].map(labelWords)
+    expect(fields(groups[0])).toEqual(['Card name', 'Annual fee', 'Rewards currency', 'Point value (¢)'])
+    expect(fields(groups[1])).toEqual(['Owner', 'Authorized users', 'Opened', 'Linked liability account'])
+    expect(fields(groups[2])).toEqual(['Card notes'])
+    expect(groups[2].querySelector('label')?.className).toBe('form-field form-field-wide')
+    // Grouping adds boundaries only: the boxes run in today's order, the name box first.
+    expect([...form.querySelectorAll('label')].map(labelWords)).toEqual([
+      'Card name', 'Annual fee', 'Rewards currency', 'Point value (¢)',
+      'Owner', 'Authorized users', 'Opened', 'Linked liability account', 'Card notes',
+    ])
+    expect(form.querySelector('input')?.id).toBe('card-name')
+  })
+
+  it('keeps the submit, Cancel and the status in the foot — the buttons first — and offers Close only while adding', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    const form = openInset('card')
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    expect(form.lastElementChild).toBe(foot)
+    expect(within(foot).getByRole('button', { name: 'Add card' }).getAttribute('type')).toBe('submit')
+    const close = within(foot).getByRole('button', { name: 'Close the new card form' })
+    // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
+    expect(close.className).toBe('button busy-button')
+    expect(close.getAttribute('type')).toBe('button')
+    // The order in every inset (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then
+    // the status text — "Unsaved changes", or a failure's sentence in its place.
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form'])
+    fireEvent.change(screen.getByLabelText('Authorized users'), { target: { value: 'Pat' } })
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Unsaved changes'])
+    fireEvent.click(within(foot).getByRole('button', { name: 'Add card' }))
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Card name is required'])
+    fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
+    expect(footOrder(foot)).toEqual(['Save card', 'Cancel the card edit'])
+    fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
+    expect(footOrder(foot)).toEqual(['Save card', 'Cancel the card edit', 'Unsaved changes'])
+  })
+
+  it('closes on Close with the draft kept, the caret back on the slot that now says so', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    expect(openInset('card').hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Draft card' } })
+    fireEvent.click(within(rosterForm()).getByRole('button', { name: 'Close the new card form' }))
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card · draft kept'))
+    fireEvent.click(slot('+ New card · draft kept'))
+    expect(rosterForm().hidden).toBe(false)
+    expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Draft card')
+  })
+
+  it('closes on Escape while adding, the way Close does', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    expect(openInset('card').hidden).toBe(false)
+    fireEvent.keyDown(screen.getByLabelText('Card name'), { key: 'Escape' })
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card'))
+  })
+
+  it('holds Close and Escape while the add is out, so its status or error is never put away unseen', async () => {
+    // The POST is held, so the save is still out while Close and Escape are tried (spec §1.2).
+    let answer: (card: CreditCardOut) => void = () => {}
+    vi.mocked(createCreditCard).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    renderManage()
+    await screen.findByText('Card roster')
+    const form = openInset('card')
+    expect(form.hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Blue Cash' } })
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    const close = within(foot).getByRole('button', { name: 'Close the new card form' })
+    fireEvent.click(within(foot).getByRole('button', { name: 'Add card' }))
+    fireEvent.click(close)
+    fireEvent.keyDown(screen.getByLabelText('Card name'), { key: 'Escape' })
+    expect(rosterForm().hidden).toBe(false)
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Saving…'])
+    await act(async () => answer(vx({ id: 4, name: 'Blue Cash', slug: 'blue-cash' })))
+    await waitFor(() => expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Saved ✓']))
+    fireEvent.click(close)
+    expect(rosterForm().hidden).toBe(true)
+  })
+
+  it('holds the edit’s own Cancel and Escape while its save is out, so a failed save’s error never lands in a closed form', async () => {
+    // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
+    let answer: (card: CreditCardOut) => void = () => {}
+    vi.mocked(updateCreditCard).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    expect(rosterForm().hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
+    const cancel = screen.getByRole('button', { name: 'Cancel the card edit' })
+    fireEvent.click(cancel)
+    fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
+    expect(rosterForm().hidden).toBe(false)
+    expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('Edit card')
+    expect(cancel.getAttribute('aria-disabled')).toBe('true')
+    // Once the save answers, the edit ends as it always has: the inset closes with it, and the
+    // saved row's Edit takes the caret.
+    await act(async () => answer({ ...SAVOR, notes: 'Dining card' }))
+    await waitFor(() => expect(rosterForm().hidden).toBe(true))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' })))
+    expect(updateCreditCard).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the form for an Edit as "Edit card" naming the card, and closes it again when the edit ends', async () => {
+    renderManage()
+    const edit = await screen.findByRole('button', { name: 'Edit SavorOne' })
+    fireEvent.click(edit)
+    const form = rosterForm()
+    expect(form.hidden).toBe(false)
+    expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
+    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit card')
+    expect(form.querySelector('.form-inset-mode')?.textContent).toBe('SavorOne')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(edit)
+    expect(slot('+ New card').parentElement?.hidden).toBe(false)
+  })
+
+  it('stays open in add mode when the edit began with the inset open for adding', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    expect(openInset('card').hidden).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
+    expect(rosterForm().hidden).toBe(false)
+    expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('New card')
+  })
+
+  it('never leaves the caret on <body> when an edit is saved: the slot holds it until the saved row’s Edit takes it', async () => {
+    vi.mocked(updateCreditCard).mockResolvedValue(SAVOR)
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    expect(rosterForm().hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Groceries and dining' } })
+    // The save's reload is held, so the moment between the edit's end and the saved row's focus stays put.
+    let land: (cards: CreditCardOut[]) => void = () => {}
+    vi.mocked(fetchCreditCards).mockReturnValue(new Promise((resolve) => { land = resolve }))
+    const save = screen.getByRole('button', { name: 'Save card' })
+    save.focus()
+    fireEvent.click(save)
+    await waitFor(() => expect(rosterForm().hidden).toBe(true))
+    expect(document.activeElement).toBe(slot('+ New card'))
+    await act(async () => land([vx(), SAVOR, RH]))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' })))
+  })
+
+  it('shows the form as an empty roster’s state — no slot, no Close — and keeps it open once the first card lands', async () => {
+    serveCards([])
+    vi.mocked(createCreditCard).mockResolvedValue(vx())
+    renderManage()
+    const note = await screen.findByText('No cards yet — add your first card below.')
+    expect(rosterForm().hidden).toBe(false)
+    expectInDocumentOrder(note, rosterForm())
+    expect(slot('+ New card').parentElement?.hidden).toBe(true)
+    expect(within(rosterForm()).queryByRole('button', { name: 'Close the new card form' })).toBeNull()
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx()])
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Venture X' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
+    await screen.findByRole('button', { name: 'Edit Venture X' })
+    expect(rosterForm().hidden).toBe(false)
+    expect(within(rosterForm()).getByRole('button', { name: 'Close the new card form' })).toBeTruthy()
+  })
+
+  it('points a scope that holds no cards at the slot below', async () => {
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR])
+    renderPage('/credit-cards?section=manage&owner=2')
+    const note = await screen.findByText('No cards for this owner yet — add one below or select All.')
+    expect(rosterForm().hidden).toBe(true)
+    expectInDocumentOrder(note, slot('+ New card'), rosterForm())
   })
 })
