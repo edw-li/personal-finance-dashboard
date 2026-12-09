@@ -36,6 +36,9 @@ Standing rules:
 - **The user defers to my recommendations** and will not review this document. Every decision is therefore
   recorded here as **D1…Dn**, so the final report can list them.
 
+> **Amended.** An independent review (2026-12-09) found gaps that §10 settles. **Where §10 differs from an
+> earlier section, §10 wins.** Every lane reads §10 before its own rows.
+
 **Sources.** Two read-only inventories of main at 066b4c1d (2026-12-09):
 - every hidden or on-demand form;
 - every informational surface (side panel, drawers, popovers, tooltips).
@@ -527,3 +530,154 @@ it is cherry-picked onto `feat/dialogs` (`+` commits only, no `-x`). A final who
 - **D12.** The exclusions are listed in §4.
 - **D13.** Sankey copy lives in the builders, written once, shared with tooltips.
 - **D14.** Guide wording says "opens in a dialog".
+
+## 10. Amendments after the independent review (2026-12-09)
+
+An opus reviewer read this spec against the code before Phase 2. Its findings are settled here; the tags
+(C = critical, I = important, M = minor) are the review's. jsdom has no `inert` and no layout, so `focus()` on a
+detached, hidden or inert element "succeeds" in vitest; several findings were invisible to TDD until 10.1's shim.
+
+### 10.1 Foundation (lane F1)
+
+- **Saving closes an add (C1, D15).** `FormDialogOptions` gains `status: SaveStatusKind` (the form's own
+  `saveState.status`) and `stayOpenAfterAdd?: boolean`. The hook closes the dialog in a layout effect when
+  `status` goes `'saving'` → `'saved'` in add mode (unless `stayOpenAfterAdd`), or when `editing` goes true →
+  false. `'error'` keeps it open with its banner. **D15:** an add's successful save closes its dialog. Batch 2
+  kept the inset open (manage-tabs spec, "After an add"); in a modal, closing plus the saved row's reveal, flash
+  and focus is the confirmation. Vest exceptions (#2) passes `stayOpenAfterAdd`.
+- **Early release.** The provider's close removes `inert` from the page and the dock synchronously, before React
+  re-renders; any re-assertion of `inert` reads the live stack, never stale rendered state.
+- **Landings wait for the dialog.** `useRecordFeedback` holds a pending reveal, flash or focus while a dialog is
+  open and runs it once the dialog layer has closed. A page's own post-save landing (AccountsCard:131-140, the
+  Cards/Categories `requestAnimationFrame`s) runs after the hook's close: as a passive effect or frame, or
+  declared after the `useFormDialog` call.
+- **Opening focus (C2).** `<Dialog>` gains `initialFocus?: string | RefObject<HTMLElement | null>`. The provider
+  focuses the dialog section on open only if focus is not already in the dialog layer. `<Dialog>` applies
+  `initialFocus` once its host is attached in `.dialog-body`, unless focus is already on a field there. A
+  mount-on-open `<Dialog>` renders its children only once its host is attached, so a child's own mount-time
+  focus lands (#3, #9, #14, #16, #17). `useFormDialog` passes `focusOnOpen` through (default: the first field),
+  which also covers `initiallyOpen` (#10's `#paycheck-effective-date`).
+- **`useInDialog` follows the React tree (C6).** `<Dialog>` wraps its portaled children, the provider wraps
+  provider-owned content, and ChartCard wraps the selection it portals (F2), each in
+  `<InDialogContext.Provider value={true}>`.
+- **Forms keep their own `hidden` (C7).** Inside `<Dialog keepMounted>` the form keeps `hidden={!shown}` exactly
+  as batch 2 renders it: six focus fallbacks read the form's own `hidden` (insetFocus.ts:19, CardsPanel:129,
+  CategoriesPanel:126, AccountsCard:312, CategoriesCard:289, PaycheckPage:851).
+- **Scroll lock (C10, D7 restated).** `overflow: hidden` on the root only. `html { scrollbar-gutter: stable }`
+  (index.css:147) keeps the gutter reserved, so no padding is added; padding would double the gutter.
+- **Return focus per entry (I1).** When a dialog entry leaves the stack (close, Back, Escape, backdrop, a dock
+  opening), focus goes to that entry's `returnTo` after the commit that removes it, unless focus is already on a
+  connected element outside the dialog layer that is not `<body>` and not inside `[inert]` or `[hidden]`. This
+  holds with the dock open beneath (assistant evidence returns to its link).
+- **`close()` and re-open (I3).** `close()` with no id closes the dialog layer only, top first, each `onClose`
+  running; the dock stays. Re-opening an existing id runs `onClose` for every entry it removes above it.
+- **Ghost and covered dialogs (I4).** The exit plays on a static inert clone of the leaving dialog's DOM. A
+  covered dialog's page-owned host stays in the document throughout and is back in `.dialog-body` in the commit
+  that uncovers it.
+- **Controlled `<Dialog>` (I5).** For page-owned entries, ×, Escape, the backdrop, Back and a dock opening call
+  `onClose` and do not remove the entry; it leaves when the page sets `open` false, so a vetoed cancel keeps it
+  open without a flicker. Every §4 `<Dialog>` row passes its page's saving flag as `busy`.
+- **Ending an edit by focusing out (I6, D16).** AmountInput commits on blur. Handlers that focus a page element
+  to end an edit (CompReviewsPanel:314-364, Paycheck's submit, VestExceptions' submit, CardsPanel:148-156) stop
+  working while the page is inert. A helper `blurActiveInside(root)` in `src/components/feedback/` blurs the
+  focused element inside the form; those handlers call it first. **D16.**
+- **A realistic-focus test helper (I7).** Opt-in, in `src/testing/`: `focus()` leaves focus unchanged for an
+  element that is disconnected, inside `[inert]` or inside `[hidden]`. Provider, `Dialog`, `useFormDialog`,
+  `useRecordFeedback` and every Phase 2 focus test use it. Not global: unrelated suites keep jsdom's behaviour.
+- **`activeId` readers (I8).** AssistantDrawer:215/959 read `dockId === 'assistant'`; GuideCompanion:31 reads
+  `dockId !== null` and its Return closes the dock by id; CalendarPage:396 is P5's.
+- **InfoHint (I11, M4).** Inside a dialog it measures its flip against `.dialog-body`; its Escape calls
+  `preventDefault` when it unpins, so the dialog does not close with it. (§2.1's "fixed-position bubbles" was
+  wrong: bubbles and popovers are absolute. The no-lasting-transform rule stays.)
+- **Names (M1).** `DetailPanelRequest` gains `closeLabel?: string`. The provider's × keeps its existing name
+  "Close details" (§7); `<Dialog>` defaults to "Close"; the day dialog passes "Close the day".
+- **The trap (I2, M8).** It acts only when focus is in the dialog layer, on `<body>` or in the inert page; a
+  confirm or toast holding the caret is left alone. It uses a real tabbable order (`summary` included; radios:
+  the checked one, else the first of its group).
+- **`.form-inset-head`** is hidden by CSS inside `.dialog-body` (M9), so page JSX stays as on main.
+- **Backdrop (M13).** Both the pointerdown and the click must land on the backdrop.
+- **Escape and native pickers (M5).** A browser does not send Escape to the page while a native picker is open;
+  `defaultPrevented` covers controls that handle Escape themselves (confirm, InfoHint).
+
+### 10.2 Explain (lanes F2, F3)
+
+- **Units reproduce the tooltip (C3).** `selectionUnit?: SelectionUnit | Record<string, SelectionUnit>`, with
+  `SelectionUnit = { unit: 'USD' | 'ratio' | 'percent' | 'count'; precision?: number }` describing the series
+  data. Tooltip 'percent' over a 0–1 fraction → `{ unit: 'ratio', precision: 1 }`; 0–100 data shown as
+  `formatPct(v / 100)` → `{ unit: 'percent', precision: 1 }`; 'shares' → `{ unit: 'count' }`; money →
+  `{ unit: 'USD' }`. Each of the 22 cards has a test that the dialog string equals its tooltip's string.
+- **The figure is the clicked series (C4).** Never `values[0]`. Where a builder draws a transformed value, the
+  datum also carries the tooltip's figure as `explainValue` (signed, same unit) and the adapter prefers it: the
+  movers chart (drawn as magnitudes), the tax waterfall (drawn as magnitudes) and the bracket ladder (drawn as
+  spans; its diamonds are tuples). A loss never reads as a gain.
+- **Sankey shares come from the builders (C5).** Node data carries `share?: { value; of }` (F3) and the adapter
+  copies it; it never computes a depth-0 total. Paycheck: of "Gross". Spending: of the sum of its source nodes,
+  `of` naming them. Money flow: the left side and middle of "Gross income"; the spending fan and Saved of their
+  own funding (they cover matched months only, moneyFlowOptions:7-10); the estimate and unmatched terminals carry
+  none. A link's share is its value over its source node's drawn value; a flow row's share is the link over the
+  node's own drawn value.
+- **Pies (I12).** `share.value` is ECharts' own `percent / 100`; `of` comes from a ChartCard `shareOf` prop worded
+  as the tooltip words it ("of tax", "of the month").
+- **Inside a dialog (I17, I11).** A ChartCard has no Expand (a native top-layer dialog fights the trap) and no
+  Export (its absolute popover would be clipped).
+- **Stepping (M10).** No ‹ › on inline selections; clamped to the dataZoom window; the figure block is a polite
+  live region.
+- **Return focus for a click (M16).** An explain dialog opened by a mouse click returns focus to ChartCard's
+  "Show details" control (ChartCard:323), not `<body>`.
+- **Notes with figures (I13).** Money flow's existing tooltip text with figures (per-jurisdiction taxes, the
+  estimate's "× N") moves verbatim into `notes`. D13's "no figure" rule applies to new `description` copy only.
+- **Ownership (I15).** F1: the provider, `details.css`, `src/components/dialog/**`, `src/components/feedback/**`,
+  InfoHint, `useRecordFeedback`. F2: ChartCard, SelectionDetail, `selection.ts`, MetricInspector, `explain.css`,
+  `metricReceipt.ts`, the generic builders' `explainValue`, and the ChartCard usages in page files. F3: the three
+  sankey builders and `sankey.ts`.
+
+### 10.3 Forms (Phase 2)
+
+- **#4, #5 (M3, I16, M15).** Drop "deleting the card/category being edited": the row's Delete is unreachable
+  under the scrim. After a delete empties the list, focus goes to the slot (D10); CardsPanel's `onDeleted`
+  (379-384) no longer calls `open()`. The header **+ Add card** keeps the effect's wait for the switch to Manage
+  and drops only the scroll wait (CreditCardsPage:74-92). Close returns focus to the slot (D9).
+- **#11 (C8).** From the day dialog, **Add event on {date}** and **Edit** *replace* the day dialog, as today's
+  handlers do (CalendarPage:388, 477): the event dialog opens alone, with no Back. Save lands as today (514-528);
+  Cancel returns as today (530-538). No stacking.
+- **#12 (C9, D17).** From the chip popover, the popover stays mounted under the "Your figure" dialog: its
+  outside-mousedown and Escape handlers ignore events whose target is inside `.dialog-layer`. Close focuses the
+  trigger in the popover. From the day dialog the figure dialog stacks (Back to the day). **D17.**
+- **#13 (I9).** BudgetPanel's editor lookups (134, 323, 329, 334, 346-350, 368, 483) resolve against the
+  dialog's content root; the toggle lookup (140) stays in the row; `closeEditor` becomes the dialog's `onClose`,
+  replacing `useEscapeCancel(panelRef…)` (142).
+- **#14 (I10, M2).** `keepMounted`, so Classify (which closes the dialog layer, AllocationPanel:82-89) keeps the
+  typed targets. The trigger keeps "Set targets" / "Edit targets"; the dialog's foot button carries the existing
+  name **Close editor** (§7). **D18.**
+- **Stay-open saves (M14).** A stay-open dialog (#2, #13) does not move the page behind the scrim: the saved
+  row's reveal waits for the close (10.1, landings).
+- **CSS that reached the form through a page ancestor.** A dialog's content is portaled to `<body>`, so rules
+  scoped by a page or card ancestor (`.settings-page .field-input`, `.credit-cards-page input.field-input…`,
+  `.comp-page .form-inset-foot .button`, `.X-page .form-rules`, `.card …`) no longer reach it. Each lane
+  re-anchors them so the form looks as it did inline, pinned in the CSS-test idiom; the controller compares
+  computed styles, main inline against branch dialog.
+- **The guide (I14, D14).** One guide lane (G) rewrites every placement sentence after the page lanes, so no two
+  lanes edit the guide files. Its list is §6 plus pages-planning:238-239 (the drawer and its Escape),
+  pages-tracking:74, 76, 331, 496 ("a panel opens"), reference:104 ("Escape closes … a day drawer"),
+  pages-income:671 ("confirm inside the popover") and routines:438.
+- **GuideCompanion under a dialog (I18, D19).** It sits in the page subtree, so it is dimmed and inert under a
+  dialog. Accepted for this batch; named as a follow-up.
+
+### 10.4 Lanes and verification (§8 amended)
+
+- **Phase 2 starts from F1 merged**, not from all of Phase 1: page lanes do not touch F2/F3 files.
+- **Page lanes do not edit** `src/components/dialog/**`, `src/components/feedback/**`, the provider,
+  `src/charts/**`, ChartCard, `panels.css` or `src/guide/**`. The dead inset rules (`.form-inset-raised`,
+  `.form-add-row + .form-inset`) and `useFormInset` are deleted at integration once no caller remains.
+- **Verification adds:** the computed styles of every control (font, colour, box height, padding, border,
+  background), main inline against branch dialog; shares sum to 100% ± 0.1 per flows table (M12); the 390px
+  sheet with the on-screen keyboard's sticky foot (M7).
+
+### 10.5 Decisions added
+
+- **D15.** An add's successful save closes its dialog; Vest exceptions stays open for the next entry.
+- **D16.** Handlers that end an edit by focusing the page first blur the field inside the dialog.
+- **D17.** "Your figure" from the chip popover opens over the still-open popover, which ignores the dialog's
+  events.
+- **D18.** Allocation targets: the trigger keeps its label; "Close editor" moves to the dialog's foot.
+- **D19.** GuideCompanion is dimmed under dialogs for now (follow-up).
