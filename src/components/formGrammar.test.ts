@@ -126,6 +126,61 @@ describe('the form grammar (panels.css)', () => {
     expect(PANELS).toContain('.button.form-add:hover { border-color: var(--muted); color: var(--text); }')
   })
 
+  // The inset form (2026-12-08 manage tabs redesign spec §2): a manage card's add/edit form under
+  // its list, opened on demand. Closed is the `hidden` attribute, which must beat the `display` a page
+  // gives its form whatever that rule's specificity or place — hence the one !important.
+  it('hides a closed inset whatever display its page gives the form', () => {
+    expect(PANELS).toContain('.form-inset[hidden] { display: none !important; }')
+  })
+
+  it('raises an inset placed straight in a card, after the plain inset so its padding and fill win', () => {
+    expect(PANELS).toContain('.form-inset-raised { padding: 0.85rem 1rem 0.9rem; background: var(--surface-2); }')
+    expect(PANELS.indexOf('.form-inset-raised {')).toBeGreaterThan(PANELS.indexOf('.form-inset {'))
+  })
+
+  it('heads an inset with its title and its mode in muted words', () => {
+    expect(PANELS).toContain(
+      '.form-inset-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.2rem 0.6rem; margin-bottom: 0.75rem; }',
+    )
+    expect(PANELS).toContain('.form-inset-mode { font-size: 0.76rem; color: var(--muted); }')
+  })
+
+  it('groups the fields under small captions, in a grid of 11rem columns aligned at their tops', () => {
+    expect(PANELS).toContain('.form-group { margin: 0; padding: 0; border: 0; min-width: 0; }')
+    expect(PANELS).toContain('.form-group + .form-group { margin-top: 0.85rem; }')
+    expect(PANELS).toContain(
+      '.form-group-title { margin: 0 0 0.35rem; padding: 0; font-size: 0.72rem; font-weight: 600; color: var(--muted); }',
+    )
+    expect(PANELS).toContain(
+      '.form-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.6rem 0.9rem; align-items: start; }',
+    )
+  })
+
+  it('stacks a sentence-case label over its box, with a note under it and a full-width variant', () => {
+    expect(PANELS).toContain(
+      '.form-field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; font-size: 0.78rem; color: var(--muted); }',
+    )
+    expect(PANELS).toContain('.form-field-wide { grid-column: 1 / -1; }')
+    expect(PANELS).toContain('.form-field-note { margin: 0; font-size: 0.74rem; line-height: 1.35; color: var(--muted); }')
+  })
+
+  // One height for every box but a textarea — the tallest a box draws on its own, a date or a picker
+  // in the UI font (34.8px in Edge). Figures keep .field-input's right-aligned monospace: each carries
+  // an inputmode (AmountInput's decimal, a count's numeric), so only dates, words and pickers move.
+  it('gives every box in an inset one height, and its dates, words and pickers the UI font', () => {
+    expect(PANELS).toContain('.form-inset .field-input:not(textarea) { height: 2.2rem; }')
+    expect(PANELS).toContain(
+      '.form-inset input.field-input:not([inputmode]), .form-inset select.field-input, .form-inset textarea.field-input { text-align: start; font-family: inherit; }',
+    )
+  })
+
+  it('lays the inset’s foot in one wrapping row, and sets the slot’s row under its list', () => {
+    expect(PANELS).toContain(
+      '.form-inset-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.9rem; }',
+    )
+    expect(PANELS).toContain('.form-add-row { margin-top: 0.6rem; }')
+  })
+
   // The grammar follows the scrims' `@supports (animation-timeline: scroll())` block, the last in the
   // sheet, and must not fall inside it: a browser with no scroll timeline would drop the whole grammar
   // there, while every pin above still passed. Its one nested block is the stacks' container query.
