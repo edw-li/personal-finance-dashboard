@@ -1449,6 +1449,15 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     )
   })
 
+  // The count PaycheckPage.css's scroll rule and the scroller's note give, read off the table itself.
+  it('draws the history in fifteen columns, eleven of them numeric', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    const table = document.querySelector('.paycheck-scroll table')!
+    expect(table.querySelectorAll('thead th')).toHaveLength(15)
+    expect(table.querySelectorAll('thead th.num')).toHaveLength(11)
+  })
+
   it('opens from "+ New profile" with the caret on the effective date, the box an Edit focuses', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })

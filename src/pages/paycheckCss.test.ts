@@ -100,10 +100,4 @@ describe('PaycheckPage.css — the history’s right edge (2026-12-08 manage tab
     // paints a strip of its own.
     expect(() => declarationsFor('.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before')).toThrow()
   })
-
-  it('counts the history’s columns as they are', () => {
-    expect(raw).toContain('Fifteen columns, eleven of them numeric')
-    expect(raw).not.toContain('Twelve columns')
-    expect(readFileSync(path.resolve(__dirname, 'PaycheckPage.tsx'), 'utf8')).not.toMatch(/twelve columns/i)
-  })
 })
