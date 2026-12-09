@@ -348,6 +348,27 @@ function stubScrollIntoView() {
   return scrollIntoView
 }
 
+/**
+ * Whether the Profiles tab was showing each time the date took the caret: the dialog a press elsewhere
+ * asks for (an Apply, the Summary's "Add a profile") must open over the tab it belongs to. The tab's
+ * panel is looked up as the date focuses, not before, since a tab never visited renders no panel at all.
+ * Call `restore` in the test, in a `finally`: afterEach restores the realistic focus this spy wraps, and
+ * a spy restored after it would put the wrapped one back for every later test.
+ */
+function watchProfilesTabAsTheDateFocuses() {
+  const panelId = screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-controls')!
+  const realFocus = HTMLElement.prototype.focus
+  const showing: (boolean | 'no panel')[] = []
+  const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+    if (this.id === 'paycheck-effective-date') {
+      const panel = document.getElementById(panelId)
+      showing.push(panel === null ? 'no panel' : !panel.hidden)
+    }
+    realFocus.call(this, options)
+  })
+  return { showing, restore: () => spy.mockRestore() }
+}
+
 // The scrim, as a browser keeps it (spec §2.2): while a dialog is open the page behind it is inert, and
 // no press or keystroke reaches it; a closed form waits in the hidden holder, where nothing can be typed.
 // jsdom still delivers both, so a test that pressed a row's control under an open dialog, or typed into
@@ -1833,23 +1854,6 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(profileDialog()).toBeNull()
   })
 
-  // Whether the Profiles tab was showing each time the date took the caret. The tab's panel is looked up
-  // then, not before: a tab never visited renders no panel at all. `restore` runs in the test, before
-  // afterEach restores the realistic focus this wraps.
-  function watchProfilesTabAsTheDateFocuses() {
-    const panelId = screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-controls')!
-    const realFocus = HTMLElement.prototype.focus
-    const showing: (boolean | 'no panel')[] = []
-    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
-      if (this.id === 'paycheck-effective-date') {
-        const panel = document.getElementById(panelId)
-        showing.push(panel === null ? 'no panel' : !panel.hidden)
-      }
-      realFocus.call(this, options)
-    })
-    return { showing, restore: () => spy.mockRestore() }
-  }
-
   // Spec D24: the Summary's "Add a profile" is an explicit request to add one, so D10's "nothing opens
   // by itself" is not about it. It ends as it did inline — the form in front of the reader — the way an
   // Apply does: the Profiles tab, the New profile dialog open over it, with the plain new-profile form.
@@ -2176,21 +2180,15 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
     // opens — commits with the Profiles tab showing: set at once, it opened over Try changes, and its
     // Close would hand the caret back to a slot in a hidden tab.
     await backFromProfiles()
-    const profiles = document.getElementById(screen.getByRole('tab', { name: 'Profiles' }).getAttribute('aria-controls')!)!
-    const realFocus = HTMLElement.prototype.focus
-    const tabHiddenWhenFocused: boolean[] = []
-    const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
-      if (this.id === 'paycheck-effective-date') tabHiddenWhenFocused.push(profiles.hidden)
-      realFocus.call(this, options)
-    })
+    const watch = watchProfilesTabAsTheDateFocuses()
     try {
       fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
       await screen.findByRole('dialog', { name: 'New profile' })
-      expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
-      expect(tabHiddenWhenFocused).toEqual([false])
     } finally {
-      focus.mockRestore()
+      watch.restore()
     }
+    expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
+    expect(watch.showing).toEqual([true])
   })
 
   // The batch-2 choreography (re-centring the date a frame after the tab's scroll restore) is gone with
