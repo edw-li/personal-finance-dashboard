@@ -1,54 +1,158 @@
 import type { EChartsOption } from './echarts'
 import type { EChartEventParams } from '../components/EChart'
-import type { ChartSelection, SelectionValue } from '../types/metrics'
+import type { ChartSelection, SelectionExplain, SelectionValue } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import type { ZoomWindow } from './timeZoom'
 
-type Datum = string | number | null | { name?: string; value?: unknown; children?: Datum[] } | unknown[]
-type Series = { name?: string; type?: string; data?: Datum[]; links?: { source: string; target: string; value?: number }[] }
+type DatumRecord = { name?: string; value?: unknown; figure?: unknown; events?: unknown; children?: Datum[] }
+type Datum = string | number | null | DatumRecord | unknown[]
+type Series = {
+  name?: string
+  type?: string
+  data?: Datum[]
+  links?: { source: string; target: string; value?: number }[]
+  silent?: boolean
+  tooltip?: { show?: boolean }
+  xAxisIndex?: number
+  percentPrecision?: number
+}
+type Axis = { type?: string; data?: unknown[] }
+
+/** The unit a card's generic selections carry (2026-12-09 dialog surfaces spec §3.5): one unit for every
+ *  series, or a per-series map whose `default` covers the series it does not name. */
+export type SelectionUnit = string | Readonly<Record<string, string>>
+export interface SelectionOptions {
+  unit?: SelectionUnit
+}
+
 function list<T>(value: T | T[] | undefined): T[] { return value === undefined ? [] : Array.isArray(value) ? value : [value] }
+function isRecord(datum: unknown): datum is DatumRecord { return datum !== null && typeof datum === 'object' && !Array.isArray(datum) }
+/** A datum's figure: its `figure` where the builder draws geometry rather than the number its tooltip
+ *  reports (a loss drawn as a positive bar), else its value. A pair reads its number: `[category, y]`
+ *  its y, a horizontal `[x, category]` its x — never the category beside it. */
 function scalar(datum: unknown): string | number | null {
   if (datum === null || datum === undefined) return null
   if (typeof datum === 'string' || typeof datum === 'number') return datum
-  if (Array.isArray(datum)) return scalar(datum.at(-1))
-  if (typeof datum === 'object' && 'value' in datum) return scalar(datum.value)
+  if (Array.isArray(datum)) {
+    const last: unknown = datum.at(-1)
+    if (typeof last === 'string' && !Number.isFinite(Number(last))) {
+      for (let i = datum.length - 2; i >= 0; i -= 1) if (typeof datum[i] === 'number') return datum[i] as number
+    }
+    return scalar(last)
+  }
+  if (isRecord(datum)) {
+    if (typeof datum.figure === 'number' && Number.isFinite(datum.figure)) return datum.figure
+    if ('value' in datum) return scalar(datum.value)
+  }
   return null
 }
 function named(data: Datum[], name: string): Datum | undefined {
   for (const datum of data) {
-    if (!datum || typeof datum !== 'object' || Array.isArray(datum)) continue
+    if (!isRecord(datum)) continue
     if (datum.name === name) return datum
     const child = named(datum.children ?? [], name)
     if (child !== undefined) return child
   }
   return undefined
 }
+function unitFor(unit: SelectionUnit | undefined, series: string | undefined): string | undefined {
+  if (unit === undefined || typeof unit === 'string') return unit
+  // Own keys only: a series name is user text, and an account called "toString" must not read
+  // Object.prototype's member.
+  return series !== undefined && Object.hasOwn(unit, series) ? unit[series] : unit.default
+}
+function row(label: string, value: string | number | null, unit: string | undefined): SelectionValue {
+  return unit === undefined ? { label, value } : { label, value, unit }
+}
+/** A series drawn for another's sake — the waterfall's silent placeholder, a stacked wash, a cap
+ *  label's carrier — is no figure: the tooltip never shows it, so the dialog never lists it. */
+function isHelper(item: Series): boolean { return item.silent === true || item.tooltip?.show === false }
+function pairOf(datum: Datum | undefined): unknown[] | undefined {
+  if (Array.isArray(datum)) return datum
+  return isRecord(datum) && Array.isArray(datum.value) ? datum.value : undefined
+}
+/** echarts' own pie percent (its getPercentSeats: largest remainder at the series' percentPrecision,
+ *  2 by default) as a fraction, so the share line reads what the slice's tooltip prints from
+ *  `percent` — a plain value / sum can land a tenth away on a rounding edge. */
+function pieShare(item: Series, index: number): number | null {
+  const values = (item.data ?? []).map((datum) => {
+    const value = Number(scalar(datum))
+    return Number.isNaN(value) ? 0 : value
+  })
+  const sum = values.reduce((total, value) => total + value, 0)
+  if (sum === 0 || index >= values.length) return null
+  const digits = 10 ** (item.percentPrecision ?? 2)
+  const quotas = values.map((value) => (value / sum) * digits * 100)
+  const seats = quotas.map((quota) => Math.floor(quota))
+  const remainders = quotas.map((quota, i) => quota - seats[i])
+  let seated = seats.reduce((total, seat) => total + seat, 0)
+  while (seated < digits * 100) {
+    let largest = Number.NEGATIVE_INFINITY
+    let at = -1
+    for (let i = 0; i < remainders.length; i += 1) if (remainders[i] > largest) { largest = remainders[i]; at = i }
+    if (at < 0) break
+    seats[at] += 1
+    remainders[at] = 0
+    seated += 1
+  }
+  return seats[index] / digits / 100
+}
 
 /** Conservative adapter for old, read-only charts. It reads actual series records and
- * creates no source URL; domain pages supply adapters when identifiers have meaning. */
-export function selectionFromOption(option: EChartsOption, event: EChartEventParams, chartId: string): ChartSelection | null {
+ * creates no source URL; domain pages supply adapters when identifiers have meaning.
+ *
+ * For the explain dialog (2026-12-09 dialog surfaces spec §3.4–3.5) every value carries the card's
+ * unit; the clicked series comes first (the dialog's figure), then the other series on the same x
+ * axis; helper series never list; a marker riding a category reads that category; a pie slice
+ * carries its share of its ring. Every figure is the option's own. */
+export function selectionFromOption(option: EChartsOption, event: EChartEventParams, chartId: string, { unit }: SelectionOptions = {}): ChartSelection | null {
   const series = list((option as { series?: Series | Series[] }).series)
   const selected = event.seriesIndex === undefined ? series.find((item) => item.name === event.seriesName) ?? series[0] : series[event.seriesIndex]
   const index = event.dataIndex
-  if (!selected || index === undefined || index < 0) return null
+  if (!selected || index === undefined || index < 0 || isHelper(selected)) return null
   if (selected.type === 'sankey' && event.dataType === 'edge') {
     const link = selected.links?.[index]
     return link ? { kind: 'flow', id: `${chartId}:flow:${link.source}:${link.target}`, label: `${link.source} → ${link.target}`, sourceId: link.source, targetId: link.target, values: [{ label: 'Flow', value: link.value ?? null }] } : null
   }
   const raw = event.name ? named(selected.data ?? [], event.name) ?? selected.data?.[index] : selected.data?.[index]
   if (raw === undefined) return null
-  const axes = list((option as { xAxis?: { type?: string; data?: unknown[] } | { type?: string; data?: unknown[] }[] }).xAxis)
-  const axis = axes.find((candidate) => candidate.type === 'category' || candidate.data !== undefined)
-  const axisDatum = axis?.data?.[index]
+  // The clicked series' own x axis: a small multiple's grid lists its own series, not every grid's.
+  const ownAxis = list((option as { xAxis?: Axis | Axis[] }).xAxis)[selected.xAxisIndex ?? 0]
+  const axis = ownAxis !== undefined && (ownAxis.type === 'category' || ownAxis.data !== undefined) ? ownAxis : undefined
+  // A `[category, y]` marker sits at its category, not at its own index in its series.
+  const pair = pairOf(raw)
+  const at = axis === undefined ? index
+    : typeof pair?.[0] === 'string' ? axis.data?.indexOf(pair[0]) ?? -1
+      : typeof pair?.[0] === 'number' && Number.isInteger(pair[0]) ? pair[0]
+        : index
+  const axisDatum = at >= 0 ? axis?.data?.[at] : undefined
   const date = typeof axisDatum === 'string' ? axisDatum : undefined
-  const label = (typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw.name : undefined) ?? date ?? event.name ?? `${selected.name ?? 'Point'} ${index + 1}`
-  const values: SelectionValue[] = axis && ['line', 'bar', 'scatter', 'effectScatter'].includes(selected.type ?? '')
-    ? series.filter((item) => ['line', 'bar'].includes(item.type ?? '') && item.data?.length === axis.data?.length)
-      .map((item) => ({ label: item.name ?? 'Value', value: scalar(item.data?.[index]) }))
+  const label = (isRecord(raw) ? raw.name : undefined) || date || event.name || `${selected.name || 'Point'} ${index + 1}`
+  const lines = ['line', 'bar']
+  // A marker carrying `events` annotates its category: its y is where it rides the line, no figure of its own.
+  const events = isRecord(raw) && Array.isArray(raw.events) ? raw.events : undefined
+  const values: SelectionValue[] = events === undefined
+    ? [row(selected.name || (lines.includes(selected.type ?? '') ? 'Value' : label), scalar(raw), unitFor(unit, selected.name))]
     : []
-  if (values.length === 0) values.push({ label: selected.name ?? 'Value', value: scalar(raw) })
+  if (axis !== undefined && at >= 0 && ['line', 'bar', 'scatter', 'effectScatter'].includes(selected.type ?? '')) {
+    for (const item of series) {
+      if (item === selected || isHelper(item) || !lines.includes(item.type ?? '') || (item.xAxisIndex ?? 0) !== (selected.xAxisIndex ?? 0)) continue
+      if (item.data?.length !== axis.data?.length) continue
+      values.push(row(item.name || 'Value', scalar(item.data?.[at]), unitFor(unit, item.name)))
+    }
+  }
   if (values.every((value) => value.value === null)) return null
-  return { kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index, date, values }
+  const explain: SelectionExplain = {}
+  if (selected.type === 'pie') {
+    const share = pieShare(selected, index)
+    if (share !== null) explain.share = { value: share, of: 'the total' }
+  }
+  const notes = (events ?? []).flatMap((line) => (isRecord(line) && typeof (line as { text?: unknown }).text === 'string' ? [(line as { text: string }).text] : []))
+  if (notes.length > 0) explain.notes = notes
+  return {
+    kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index: at >= 0 ? at : index, date, values,
+    ...(Object.keys(explain).length > 0 ? { explain } : {}),
+  }
 }
 
 /** The exact export row is also a keyboard-accessible pinned readout. */
