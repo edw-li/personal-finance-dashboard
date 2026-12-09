@@ -56,6 +56,14 @@ function pressBackdrop() {
   fireEvent.pointerDown(backdrop())
   fireEvent.click(backdrop())
 }
+/** A whole press as a browser runs it — pointerdown, mousedown, mouseup, click — with the one default jsdom
+ *  lacks: a mousedown on something that cannot take the caret puts it on <body>, unless it is cancelled. */
+function pressLikeABrowser(target: HTMLElement) {
+  fireEvent.pointerDown(target)
+  if (fireEvent.mouseDown(target)) (document.activeElement as HTMLElement | null)?.blur()
+  fireEvent.mouseUp(target)
+  fireEvent.click(target)
+}
 
 /** Page-owned content in miniature: one element that outlives the dialog's renders, as a <Dialog>'s
  *  host does — appended again each time the entry renders on top. */
@@ -609,6 +617,37 @@ describe('the dialog layer', () => {
       act(() => panel().open(request('saving', 'Saving', { busy: true })))
       pressBackdrop()
       expect(dialogOf('Saving')).toBeTruthy()
+    })
+
+    // Round 3 (the Calendar review): a press on the scrim moves no caret. A browser's mousedown on what cannot
+    // take the caret puts it on <body>: out of a form's field, and out of the dialog layer, so the next
+    // Escape reached a calendar popover under the dialog as well, and both closed.
+    it("keeps the caret where it was through a press on the backdrop: in a form's field, the form open (D6)", () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'Your figure', { closeOnBackdrop: false, content: <input aria-label="Figure" /> })))
+      const field = screen.getByRole('textbox', { name: 'Figure' })
+      field.focus()
+      pressLikeABrowser(backdrop())
+      expect(document.activeElement).toBe(field)
+      expect(dialogOf('Your figure')).toBeTruthy()
+      // So the next Escape starts in the dialog layer, where a popover under the dialog sees it is not its own.
+      const fromLayer: boolean[] = []
+      const popover = (event: KeyboardEvent) => {
+        fromLayer.push(event.composedPath().some((node) => node instanceof Element && node.classList.contains('dialog-layer')))
+      }
+      document.addEventListener('keydown', popover, true)
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+      document.removeEventListener('keydown', popover, true)
+      expect(fromLayer).toEqual([true])
+    })
+
+    it('still closes a dialog that takes the backdrop, on the click, and hands the caret to returnTo', () => {
+      render(<DetailPanelProvider><Capture /><button type="button">Net worth row</button></DetailPanelProvider>)
+      const row = screen.getByRole('button', { name: 'Net worth row' })
+      act(() => panel().open(request('receipt', 'Net worth', { returnTo: row })))
+      pressLikeABrowser(backdrop())
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(row)
     })
 
     it('Close (×) puts every dialog away, top first, and leaves the dock', () => {

@@ -799,7 +799,12 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             onPointerDown={(event) => { backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') }}
             onClick={() => { backdropPress.current = false }}
           >
-            <div className="dialog-backdrop" aria-hidden="true" onClick={closeFromBackdrop} />
+            {/* A press on the scrim never moves the caret (round 3): a browser's mousedown on what cannot take
+                it puts it on <body> — out of the field of a form that ignores the backdrop (D6), and out of
+                the dialog layer, so the next Escape reached whatever lies under the dialog too. Only the
+                mousedown: cancelling the pointerdown would suppress that very mousedown, the one event every
+                browser lets cancel the focus change. The click still comes (M13) and closes where it may. */}
+            <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} />
             <section
               key={dialog.id}
               ref={dialogRef}
