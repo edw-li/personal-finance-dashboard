@@ -286,8 +286,10 @@ describe('guide content — the Projection card claims no direction it cannot kn
 
 // Paycheck → Profiles lists the history first and opens its form from "+ New profile" (2026-12-08
 // manage tabs redesign spec §3.1, §5): the steps that typed straight into an always-open form start
-// at the slot now, and Apply opens the New profile form filled in.
-describe('guide content — Paycheck → Profiles opens its form from + New profile (2026-12-08 spec §3.1)', () => {
+// at the slot now, and Apply opens the New profile form filled in. Since the dialog surfaces
+// (2026-12-09 spec §4 #10, §6) that form opens in a dialog — from the slot and from Apply alike —
+// so no step may still place it under the history.
+describe('guide content — Paycheck → Profiles opens its form from + New profile, in a dialog (2026-12-08 spec §3.1; 2026-12-09 spec §6)', () => {
   afterEach(cleanup)
 
   it('the add, carry-forward and split steps start at the slot', () => {
@@ -295,21 +297,22 @@ describe('guide content — Paycheck → Profiles opens its form from + New prof
     // The two policies are groups in the form, not things to open.
     expect(taskText('paycheck-profile-add')).toContain('Fill **Employer 401(k) match** and **Employer HSA contribution**')
     expect(taskText('paycheck-profile-add')).not.toContain('Open **Employer 401(k) match**')
-    expect(taskText('paycheck-profile-carry-forward')).toContain('Press **+ New profile** — the form opens under the history')
+    expect(taskText('paycheck-profile-carry-forward')).toContain('Press **+ New profile** — the form opens in a dialog, pre-filled from the newest profile')
+    expect(taskText('paycheck-profile-carry-forward')).not.toContain('under the history')
     expect(taskText('paycheck-profile-carry-forward')).not.toContain('The form opens pre-filled')
     expect(taskText('paycheck-withholding-split')).toContain('Press **+ New profile** (or a row’s **Edit**), open the disclosure')
   })
 
-  it('Apply opens the New profile form, filled in, with the date focused', () => {
-    expect(taskText('paycheck-apply-scenario')).toContain('Profiles opens its **New profile** form, filled in, with the date focused')
+  it('Apply opens the New profile form in a dialog, filled in, with the date focused', () => {
+    expect(taskText('paycheck-apply-scenario')).toContain('Profiles opens its **New profile** form in a dialog, filled in, with the date focused')
     expect(taskText('paycheck-apply-scenario')).not.toContain('with the form filled and focused')
   })
 
-  it('the sandboxes card says which form Apply opens', () => {
+  it('the sandboxes card says which form Apply opens, and where', () => {
     const card = allCards.find(({ card }) => card.id === 'ref-sandboxes')?.card
     expect(card).toBeDefined()
     const text = render(createElement(MemoryRouter, null, card?.body)).container.textContent ?? ''
-    expect(text).toContain('Paycheck opens its New profile form already filled in, and you press its own Add profile')
+    expect(text).toContain('Paycheck opens its New profile form in a dialog, already filled in, and you press its own Add profile')
   })
 })
 

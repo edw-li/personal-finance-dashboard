@@ -33,7 +33,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Record a raise or an election change',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'Press **+ New profile** — the form opens under the history, pre-filled from the newest profile, with an empty date and no note.',
+          'Press **+ New profile** — the form opens in a dialog, pre-filled from the newest profile, with an empty date and no note.',
           'Change only what moved, type the new **Effective date**, and press **Add profile**.',
           'The old row stays as history — nothing is overwritten.',
         ],
@@ -82,7 +82,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Turn a scenario into a profile',
         where: 'Paycheck → Try changes',
         steps: [
-          'Press **Save as profile effective <date>…** — Profiles opens its **New profile** form, filled in, with the date focused.',
+          'Press **Save as profile effective <date>…** — Profiles opens its **New profile** form in a dialog, filled in, with the date focused.',
           'Check every box, then press the form’s own **Add profile**; that is the only write.',
         ],
         to: '/paycheck?section=changes',
