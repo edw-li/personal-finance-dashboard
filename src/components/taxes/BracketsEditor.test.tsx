@@ -1993,8 +1993,8 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
   it('paints the pressed tab itself: the status bar slides no indicator under it', () => {
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
     const group = screen.getByRole('group', { name: 'Tables for status' })
-    // The pressed tab's ink is the accent's own (taxes.css): on the bare bar, while an indicator slid
-    // under it, it would blink out. taxesCss.test.ts pins the paint.
+    // The pressed tab's ink is the accent's own (panels.css .form-tabs): on the bare bar, while an
+    // indicator slid under it, it would blink out. formGrammar.test.ts pins the paint.
     expect(group.querySelector('.segmented-indicator')).toBeNull()
     expect(group.classList.contains('segmented-sliding')).toBe(false)
   })
@@ -2073,6 +2073,17 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
     expect(within(imported).getByText(/so this table is\s+read-only here/)).toBeTruthy()
     expect(within(imported).queryAllByRole('textbox')).toHaveLength(0)
     expect(within(imported).queryAllByRole('button')).toHaveLength(0)
+    // Its card is the form grammar's as well (2026-12-08 input pages redesign spec §1): every piece
+    // carries the grammar's class beside its own, as the editable cards' do.
+    for (const [own, shared] of [
+      ['bracket-group', 'form-card'],
+      ['bracket-card-title', 'form-card-title'],
+      ['bracket-card-note', 'form-card-note'],
+    ]) {
+      const found = Array.from(imported.querySelectorAll(`.${own}`))
+      expect(found.length, own).toBeGreaterThan(0)
+      for (const element of found) expect(element.classList.contains(shared), `${own} has ${shared}`).toBe(true)
+    }
     expect(stacks()).toEqual([[1, 2], [1, 2], [1]])
   })
 
@@ -2144,5 +2155,45 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
     const offer = screen.getByRole('button', { name: 'Add a table for Alex — Disability' })
     expect(offer.classList.contains('bracket-person-add')).toBe(true)
     expect(offer.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  // The shared form grammar (2026-12-08 input pages redesign spec §1): every piece carries the
+  // grammar's class beside its own, so panels.css draws it and the page's own selectors still hold.
+  it('draws with the shared form grammar, beside its own classes', () => {
+    render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
+    const both = (element: Element | null | undefined, shared: string, own: string) => {
+      expect(element, own).toBeTruthy()
+      expect(element?.classList.contains(shared), `${own} has ${shared}`).toBe(true)
+      expect(element?.classList.contains(own), own).toBe(true)
+    }
+    const section = document.querySelector('.bracket-section')
+    both(section, 'form-section', 'bracket-section')
+    both(section?.querySelector(':scope > h3'), 'form-section-title', 'bracket-section-title')
+    both(section?.querySelector(':scope > .bracket-columns'), 'form-columns', 'bracket-columns')
+    const every = (own: string, shared: string) => {
+      const found = Array.from(document.querySelectorAll(`.${own}`))
+      expect(found.length, own).toBeGreaterThan(0)
+      for (const element of found) expect(element.classList.contains(shared), `${own} has ${shared}`).toBe(true)
+    }
+    every('bracket-column', 'form-column')
+    every('bracket-group', 'form-card')
+    every('bracket-card-title', 'form-card-title')
+    every('bracket-card-note', 'form-card-note')
+    both(document.querySelector('.bracket-status-row'), 'form-bar', 'bracket-status-row')
+    both(document.querySelector('.bracket-status-head'), 'form-bar-head', 'bracket-status-head')
+    both(document.querySelector('.bracket-status-label'), 'form-bar-label', 'bracket-status-label')
+    both(screen.getByRole('group', { name: 'Tables for status' }), 'form-tabs', 'bracket-status-tabs')
+    const rules = document.querySelector('p.bracket-rules')
+    both(rules, 'form-rules', 'bracket-rules')
+    expect(rules?.classList.contains('drill-hint')).toBe(true)
+    const offer = screen.getByRole('button', { name: 'Add a table for Alex — Disability' })
+    both(offer, 'form-add', 'bracket-person-add')
+    // The slot the offer sits in is a cell of the person grid, not an inset panel: only a table is.
+    expect(offer.closest('.bracket-person')?.classList.contains('form-inset'), 'the offer slot').toBe(false)
+    // A person's own table, once started, is the grammar's inset panel with its own small title.
+    fireEvent.click(offer)
+    const head = screen.getByRole('heading', { level: 5, name: 'Disability — Alex' })
+    both(head, 'form-inset-title', 'bracket-person-head')
+    both(head.closest('form'), 'form-inset', 'bracket-person')
   })
 })

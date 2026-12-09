@@ -53,6 +53,7 @@ import { formatMonth } from '../utils/format'
 import { addMonths, currentMonthIso } from '../utils/months'
 import { setServerToday } from '../utils/productToday'
 import { SEP_1, TIME_OCT_3, TIME_SEP_23, septemberFlows } from '../testing/timeStatusFixtures'
+import { expectInDocumentOrder } from '../testing/domOrder'
 
 const account = {
   id: 1, name: 'Checking', slug: 'checking', group: 'cash' as const,
@@ -319,6 +320,16 @@ describe('household member take-home', () => {
       amounts: [], net_pay: null, net_pay_by_person: null,
     }))
   })
+
+  it('frames the people’s take-home as the step’s sub-card (2026-12-08 input pages redesign spec §3.2)', async () => {
+    renderPage('/update?month=2026-08-01&step=spending')
+    const region = await screen.findByRole('region', { name: 'Household take-home' })
+    const card = region.closest('.form-subcard') as HTMLElement
+    expect(card).not.toBeNull()
+    expect(within(card).getByRole('heading', { level: 3, name: 'Take-home pay' })).toBeTruthy()
+    expect(card.querySelector('.form-pill')?.textContent).toBe('August')
+    expect(within(card).getByLabelText('Household take-home total')).toBeTruthy()
+  })
 })
 
 it('walks balances -> spending -> review and submits both PUTs', async () => {
@@ -558,7 +569,8 @@ it('excludes components from the group subtotal and the live net worth', async (
   }
   vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, brokerage, brokerageCash])
   renderWizard()
-  // The badge lives inside the label, so the component's accessible name carries it too.
+  // The visually hidden " component" word (2026-12-08 redesign §3.1) lives inside the label, so the
+  // component's accessible name carries it too: "Brokerage cash component".
   const component = await screen.findByLabelText(/^Brokerage cash/)
   // Brokerage HAS a component, so it is a DERIVED row now (spec §5): the figure is typed into
   // the component, and the parent shows the sum. The subtotal rule under test is unchanged —
@@ -908,9 +920,9 @@ it('leaves an exactly-typical month untoned instead of painting float residue', 
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
   fireEvent.change(food, { target: { value: '0.15' } })
-  const cells = within(food.closest('tr') as HTMLElement).getAllByRole('cell')
-  expect(cells[3].textContent).toBe('$0.00') // never "-$0.00"
-  expect(cells[3].className).not.toMatch(/delta-(positive|negative)/)
+  const delta = (food.closest('tr') as HTMLElement).querySelector('td.entry-delta') as HTMLElement
+  expect(delta.textContent).toBe('$0.00') // never "-$0.00"
+  expect(delta.className).not.toMatch(/delta-(positive|negative)/)
 })
 
 // --- range paste (spec §4.1) ---
@@ -1046,7 +1058,7 @@ it('pastes into the spending step and drops the note on the way out', async () =
   expect(screen.queryByText(/pasted 1 of 1 values/i)).toBeNull()
 })
 
-it('shows the budget subtext, tones it when over, and never blocks the save', async () => {
+it('shows the budget in a column of its own, tones it when over, and never blocks the save (2026-12-08 input pages redesign spec §3.2)', async () => {
   vi.mocked(spendingApi.fetchSpendingMonth).mockResolvedValue({
     month: '2026-08-01',
     exists: false,
@@ -1057,12 +1069,22 @@ it('shows the budget subtext, tones it when over, and never blocks the save', as
   renderWizard()
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
-  const row = food.closest('tr') as HTMLElement
-  // Within budget (seeded 0.00): muted subtext, no tone.
-  expect(within(row).getByText('of $200.00').className).toBe('entry-budget')
-  // Typing past the budget tones the subtext — and only the subtext.
+  const cell = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col') as HTMLElement
+  // Within budget (seeded 0.00): the figure alone, muted by its column, untoned, no hover words.
+  expect(cell.textContent).toBe('$200.00')
+  expect((cell.querySelector('.entry-budget') as HTMLElement).className).toBe('entry-budget')
+  expect((cell.querySelector('.entry-budget') as HTMLElement).hasAttribute('title')).toBe(false)
+  // Nothing under the box any more: every row is one box tall, and the amounts line up.
+  expect((food.closest('td') as HTMLElement).querySelector('.entry-budget')).toBeNull()
+  // Typing past the budget tones it — with the glyph and the words, never colour alone.
   fireEvent.change(food, { target: { value: '250.00' } })
-  expect(within(row).getByText('of $200.00').className).toBe('entry-budget delta-negative')
+  const budget = cell.querySelector('.entry-budget') as HTMLElement
+  expect(budget.className).toBe('entry-budget delta-negative')
+  expect(budget.textContent).toBe('▲ $200.00 — over budget')
+  expect(budget.querySelector('[aria-hidden="true"]')?.textContent).toBe('▲ ')
+  expect(budget.querySelector('.visually-hidden')?.textContent).toBe(' — over budget')
+  // A mouse gets the words too: "▲ $200.00" alone under a Budget head could read as a raised budget.
+  expect(budget.getAttribute('title')).toBe('Over budget')
   // Advice, not validation (spec §4.1): the step advances and the PUT carries the amount.
   const next = screen.getByRole('button', { name: /next: review/i }) as HTMLButtonElement
   expect(next.disabled).toBe(false)
@@ -1076,11 +1098,76 @@ it('shows the budget subtext, tones it when over, and never blocks the save', as
   })
 })
 
-it('leaves unbudgeted rows without the subtext', async () => {
+it('leaves a category spent exactly at its budget untoned: over means past it, not at it', async () => {
+  vi.mocked(spendingApi.fetchSpendingMonth).mockResolvedValue({
+    month: '2026-08-01',
+    exists: false,
+    net_pay: null,
+    amounts: [],
+    budgets: [{ category_id: 7, amount: '200.00' }],
+  })
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  const food = await screen.findByLabelText('Food')
+  fireEvent.change(food, { target: { value: '200.00' } })
+  // The Budget column is the row's only over-budget signal now, so its boundary is pinned: the
+  // budget spent to the cent is within it — no tone, no ▲, no hidden words, no hover title.
+  const budget = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col .entry-budget') as HTMLElement
+  expect(budget.className).toBe('entry-budget')
+  expect(budget.textContent).toBe('$200.00')
+  expect(budget.querySelector('[aria-hidden="true"]')).toBeNull()
+  expect(budget.querySelector('.visually-hidden')).toBeNull()
+  expect(budget.hasAttribute('title')).toBe(false)
+})
+
+it('reads a dash in the Budget column of an unbudgeted row', async () => {
   renderWizard() // the default fetchSpendingMonth mock ships budgets: []
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
-  expect(within(food.closest('tr') as HTMLElement).queryByText(/^of \$/)).toBeNull()
+  const cell = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col') as HTMLElement
+  expect(cell.textContent).toBe('—')
+  expect(cell.querySelector('.entry-budget')).toBeNull()
+})
+
+it('heads the Budget column between Typical and the month, each row’s Budget cell under it', async () => {
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  const food = await screen.findByLabelText('Food')
+  const table = food.closest('table') as HTMLElement
+  expect(Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual([
+    'Category', 'Typical (3-mo median)', 'Budget', 'August', 'Δ vs typical',
+  ])
+  // The other tests find the body cells by class, which holds wherever the cell sits: this pins
+  // the Budget cell to the third column, under its head, not after the amount box under "August".
+  const cells = (food.closest('tr') as HTMLTableRowElement).cells
+  expect(cells[2].classList.contains('entry-budget-col')).toBe(true)
+})
+
+it('frames the take-home as the step’s sub-card, with the rules line between it and the table', async () => {
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  const box = await screen.findByLabelText('Household take-home')
+  const card = box.closest('.form-subcard') as HTMLElement
+  expect(card.classList.contains('entry-take-home-card')).toBe(true)
+  const title = within(card).getByRole('heading', { level: 3, name: 'Take-home pay' })
+  expect(title.className).toBe('form-subcard-title')
+  expect(title.parentElement?.className).toBe('form-subcard-head')
+  expect(title.parentElement?.querySelector('.form-pill')?.textContent).toBe('August')
+  const rules = screen.getByText(
+    'Type each category’s spend for August. A column pasted from a spreadsheet fills down from the box it lands in, in this order. A budget is a guide, never a limit.',
+  )
+  expect(rules.className).toBe('drill-hint form-rules')
+  expect(rules.hidden).toBe(false)
+  expectInDocumentOrder(card, rules, screen.getByLabelText('Food').closest('table') as HTMLElement)
+})
+
+it('hides the rules line over a step with no categories to enter', async () => {
+  vi.mocked(spendingApi.fetchCategories).mockResolvedValue([])
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  // The take-home still stands; only the line about typing each category's spend has nothing to govern.
+  await screen.findByLabelText('Household take-home')
+  expect(screen.getByText(/^Type each category’s spend for August\./).hidden).toBe(true)
 })
 
 // --- owner grouping (2026-08-26 household spec §6) ---------------------------------------
@@ -1170,7 +1257,7 @@ it('keeps the single-person take-home box labelled as the household total', asyn
 
 // --- liability sign cue (2026-08-31 tier-1 A1) --------------------------------------------
 
-it('cues a positive liability inline and Flip sign negates it in place', async () => {
+it('cues a positive liability and Flip sign negates it in place', async () => {
   vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, creditCard])
   renderWizard()
   const visa = (await screen.findByLabelText('Visa')) as HTMLInputElement
@@ -1232,6 +1319,187 @@ it('renders the cue for a server-seeded positive liability and Flip marks the dr
   // Flip is an edit like any other: the draft machinery files it immediately.
   expect(sessionStorage.getItem('finance-update-draft:balances:2026-08-01')).not.toBeNull()
   expect((screen.getByLabelText('Visa') as HTMLInputElement).value).toBe('-$500.00')
+})
+
+// --- the Balances step in the form grammar (2026-12-08 input pages redesign spec §3.1) ------------
+
+it('states the sign rule above the table and keeps Notes under it', async () => {
+  renderWizard()
+  const table = (await screen.findByLabelText('Checking')).closest('table') as HTMLElement
+  const rules = screen.getByText('Liabilities are stored signed — enter card balances as negative numbers.')
+  expect(rules.className).toBe('drill-hint form-rules')
+  expect(rules.hidden).toBe(false)
+  const notes = screen.getByLabelText('Notes')
+  expect(notes.closest('.meta-row')?.classList.contains('entry-notes')).toBe(true)
+  expectInDocumentOrder(rules, table, notes, screen.getByRole('status', { name: /live totals/i }))
+})
+
+it('hides the sign rule with the table when the book has no accounts', async () => {
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([])
+  renderWizard()
+  await screen.findByText(/No accounts yet/)
+  expect(screen.getByText('Liabilities are stored signed — enter card balances as negative numbers.').hidden).toBe(true)
+})
+
+it('marks whose balances are on screen in the Jump to bar', async () => {
+  twoPersonHousehold()
+  renderWizard()
+  await screen.findByLabelText('Checking')
+  const nav = screen.getByRole('navigation', { name: "Jump to a person's balances" })
+  expect(within(nav).getByText('Jump to').className).toBe('form-bar-label')
+  const jumps = within(nav).getAllByRole('button')
+  expect(jumps.map((jump) => jump.dataset.entryOwner)).toEqual(['Me', 'Sam', 'Joint'])
+  expect(jumps[0].parentElement?.classList.contains('form-tabs')).toBe(true)
+  // jsdom lays nothing out: every row's box is zero-sized, so the hook falls back to the LAST row —
+  // Joint's — as the first one visible.
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+  // Scrolled until Sam's row is the first under the sticky header (the header's bottom is 0 here).
+  const bottoms: Partial<Record<string, number>> = { Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90 }
+  for (const row of document.querySelectorAll<HTMLElement>('tr[data-entry-group]')) {
+    const name = row.querySelector('label')?.textContent ?? ''
+    row.getBoundingClientRect = () => ({ bottom: bottoms[name] ?? 0 }) as DOMRect
+  }
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+})
+
+// The scroll-spy's inputs (useEntryHeaders), stated by hand: jsdom lays nothing out and never scrolls.
+
+/** Where each balance row's bottom edge sits in the viewport, by the account's name. The sticky
+ *  header's bottom is 0 here, so a row is on screen when its bottom is greater than 0 — below the
+ *  header's edge. */
+function rowBottoms(bottoms: Partial<Record<string, number>>): void {
+  for (const row of document.querySelectorAll<HTMLElement>('tr[data-entry-group]')) {
+    const name = row.querySelector('label')?.textContent ?? ''
+    row.getBoundingClientRect = () => ({ bottom: bottoms[name] ?? 0 }) as DOMRect
+  }
+}
+
+/** Scrolls the page to its end — the document is its scroller, so scrollY + innerHeight reaches the
+ *  root's scrollHeight — lets the hook's frame read it, and runs `check` while the end holds. Each
+ *  override goes on inside the try, so a throw part-way can never leak one into later tests. */
+async function atPageEnd(check: () => void): Promise<void> {
+  const end: [object, string, number][] = [
+    [window, 'scrollY', 1200],
+    [window, 'innerHeight', 800],
+    [document.documentElement, 'scrollHeight', 2000],
+  ]
+  const saved: [object, string, PropertyDescriptor | undefined][] = []
+  try {
+    for (const [target, key, value] of end) {
+      saved.push([target, key, Object.getOwnPropertyDescriptor(target, key)])
+      Object.defineProperty(target, key, { value, configurable: true })
+    }
+    window.dispatchEvent(new Event('scroll'))
+    // The hook reads a scroll in its next animation frame; waiting out one frame of our own flushes it.
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    })
+    check()
+  } finally {
+    // Back to jsdom's own figures: a descriptor the target owned is put back; one it only inherited
+    // (the root's scrollHeight getter) is uncovered again.
+    for (const [target, key, own] of saved) {
+      if (own) Object.defineProperty(target, key, own)
+      else Reflect.deleteProperty(target, key)
+    }
+  }
+}
+
+it('presses the last person once the page is scrolled to its end', async () => {
+  twoPersonHousehold()
+  renderWizard()
+  await screen.findByLabelText('Checking')
+  const jumps = within(screen.getByRole('navigation', { name: "Jump to a person's balances" })).getAllByRole('button')
+  // Sam's row is the first under the sticky header, so Sam is pressed. Without this step jsdom's
+  // zero-sized rows would press Joint already, and the end could prove nothing.
+  rowBottoms({ Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90 })
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+  // Scrolled to its end: Joint's short section never rises to the header — a Jump to Joint stops
+  // here — so the end is Joint's (the usual scroll-spy rule).
+  await atPageEnd(() => {
+    expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+    // The sticky context label still names the rows right under the header: Sam's.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
+  })
+})
+
+it('keeps the label on the first row on screen at the page’s end in a one-person book', async () => {
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, creditCard])
+  renderWizard()
+  await screen.findByLabelText('Visa')
+  // Checking is the first row under the sticky header, the card's row below it.
+  rowBottoms({ Checking: 40, Visa: 90 })
+  await atPageEnd(() => {
+    // The label names the first row in view — not the table's last row, whose group (Liabilities)
+    // comes last of all.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Cash')
+  })
+})
+
+it('names the rows under the header at the page’s end, not the last person’s nor the table’s last row', async () => {
+  twoPersonHousehold()
+  // A Joint card, for this test only: Joint's section now runs Cash, then Liabilities.
+  const jointVisa = { ...creditCard, id: 6, name: 'Joint Visa', slug: 'joint-visa', sort_order: 6, person_id: null }
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, samBrokerage, jointSavings, jointVisa])
+  renderWizard()
+  await screen.findByLabelText('Joint Visa')
+  const jumps = within(screen.getByRole('navigation', { name: "Jump to a person's balances" })).getAllByRole('button')
+  rowBottoms({ Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90, 'Joint Visa': 140 })
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  // The start this test moves from: Sam's row is the first under the header.
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+  expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
+  await atPageEnd(() => {
+    // The bar gives the end to Joint; the label still names Sam's row under the header — not Joint's
+    // Cash, nor Joint's card, the table's last row, which would say Liabilities.
+    expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
+  })
+})
+
+it('keeps the hierarchy words for a reader, out of sight', async () => {
+  withComponents()
+  renderWizard()
+  const parentRow = (await screen.findByText('Fidelity 401(k)')).closest('tr') as HTMLElement
+  expect(within(parentRow).getByText('derived').className).toBe('visually-hidden')
+  expect(within(parentRow).getByText('derived').textContent).toBe(' derived')
+  // The component's name still says what it is — exactly "401(k) pre-tax component".
+  const part = screen.getByLabelText('401(k) pre-tax component') as HTMLInputElement
+  expect(part.labels?.[0].querySelector('.visually-hidden')?.textContent).toBe(' component')
+  expect(document.querySelector('.entry-balances .badge')).toBeNull()
+})
+
+it('gives a positive liability’s cue a row of its own, under its account', async () => {
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, creditCard])
+  renderWizard()
+  const visa = (await screen.findByLabelText('Visa')) as HTMLInputElement
+  expect(document.querySelector('tr.entry-cue-row')).toBeNull()
+  fireEvent.change(visa, { target: { value: '500' } })
+  const cue = screen.getByText(/liabilities are entered negative/i)
+  expect(cue.getAttribute('role')).toBe('status')
+  const cueRow = cue.closest('tr') as HTMLElement
+  expect(cueRow.className).toBe('entry-cue-row')
+  expect(cueRow.previousElementSibling).toBe(visa.closest('tr'))
+  // No data-entry-group: the sticky context label skips it.
+  expect(cueRow.hasAttribute('data-entry-group')).toBe(false)
+  // One cell across the name, reference and amount columns; the Δ column's cell left empty.
+  const cells = Array.from(cueRow.children) as HTMLTableCellElement[]
+  expect(cells.map((cell) => cell.colSpan)).toEqual([3, 1])
+  expect(cells[1].className).toBe('entry-delta')
+  expect(cells[1].textContent).toBe('')
+  // The amount cell holds only its box.
+  expect((visa.closest('td') as HTMLElement).querySelector('.entry-liability-cue')).toBeNull()
+  fireEvent.click(within(cueRow).getByRole('button', { name: 'Flip sign on Visa' }))
+  expect(visa.value).toBe('-$500.00')
+  expect(document.querySelector('tr.entry-cue-row')).toBeNull()
 })
 
 // --- split-save truth (2026-08-31 tier-1 A8) -----------------------------------------------
@@ -2315,6 +2583,7 @@ it('counts a retired component that still has a row, and never sends it back', a
   // off screen its parent's total would be $400 of nowhere.
   const retired = (await screen.findByText('401(k) legacy')).closest('tr') as HTMLElement
   expect(within(retired).getByText('inactive')).toBeTruthy()
+  expect(within(retired).getByText('inactive').className).toBe('badge')
   expect(within(retired).queryByRole('textbox')).toBeNull()
   expect(within(retired).getAllByRole('cell')[2].textContent).toBe('$400.00')
   const parentRow = screen.getByText('Fidelity 401(k)').closest('tr') as HTMLElement

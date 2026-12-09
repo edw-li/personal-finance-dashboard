@@ -17,6 +17,8 @@ import { isAmount } from '../../utils/amount'
 import { classifyPaste, matchLabel } from '../../utils/paste'
 import { UNIT_KINDS, figureText, isEntry, isWholeCount, toBox, toWire } from './inputUnits'
 import SuggestionChip from './SuggestionChip'
+import { balancedSplit } from './bracketColumns'
+import { CARD_GAP, cardWeight, cardsOf, overrideNote, shortLabel, type Card } from './inputGroups'
 import {
   clearTaxDraft,
   inputsDraftKey,
@@ -96,7 +98,7 @@ interface Cell {
   suggested: string | null
 }
 
-/** One line of the grid: a key, and the one-or-two cells it is shown through. */
+/** One line of a card: a key, and the one-or-two cells it is shown through. */
 interface Row {
   key: string
   label: string
@@ -104,13 +106,14 @@ interface Row {
   /** The server's caption for a computed line ("Annual Salary ÷ 24"), null on an editable
    *  one. The row's, not the cell's: both columns of a per-person total share one formula. */
   formula: string | null
+  /** The definition is stored per PERSON (the payload's `is_per_person`): a card holding such a line is
+   *  headed by the people's names on a married year (2026-12-08 input pages redesign spec §2.3). */
+  perPerson: boolean
   cells: Cell[]
 }
 
 interface Section {
   name: string
-  /** A person header is drawn only where it has per-person lines to head. */
-  headed: boolean
   rows: Row[]
 }
 
@@ -191,6 +194,7 @@ function rowsOf(section: TaxInputSectionOut, names: Map<number, string>, split: 
         label: item.label,
         computed: item.is_derived,
         formula: item.formula,
+        perPerson: item.is_per_person,
         cells: [],
       }
       byKey.set(item.key, row)
@@ -214,7 +218,6 @@ function modelOf(inputs: TaxInputsOut): FormModel {
   const names = new Map(columns.map((column) => [column.id, column.name]))
   const sections = inputs.sections.map((section) => ({
     name: section.section,
-    headed: split && section.items.some((item) => item.is_per_person),
     rows: rowsOf(section, names, split),
   }))
   const allCells = sections.flatMap((section) => section.rows.flatMap((row) => row.cells))
@@ -656,8 +659,192 @@ export default function InputsForm({
     setPasteNote(parts.join(' · '))
   }
 
+  // ── The cards (2026-12-08 input pages redesign spec §2) ──────────────────────────────────────
+  // Presentation only: every helper below draws cells the model already has, with the ids, names,
+  // classes and handlers the flat grid gave them.
+
+  // The id of a line's note when a screen reader needs it read: only a note written to CORRECT its
+  // card (inputGroups' overrideNote — the QBI line's "not part of the itemized total"). An aside lifted
+  // from the server label is already in its box's name, and describing the box with it would read it
+  // twice. `tax-note-…`, outside the `tax-input-` id space, which names the cells alone.
+  const noteIdOf = (row: Row) =>
+    !row.computed && overrideNote(row.key) !== null ? `tax-note-${row.key}` : undefined
+
+  // One cell: the server's figure on a computed line, a box on an entry line. A household line on
+  // a married year takes both person tracks rather than leaving a hole under one name.
+  const cellNode = (row: Row, cell: Cell) => {
+    const wide = split && row.cells.length === 1 ? 'tax-input-wide' : ''
+    if (cell.computed) {
+      // The server's figure and nothing else: the payload's, then whatever the last preview or
+      // save echo replaced it with. An <output> in the box's own track and metrics; its title says
+      // where the number comes from AND where to change it, because it cannot answer an edit.
+      const figure = figures[cell.id] ?? null
+      return (
+        <output
+          key={cell.id}
+          id={`tax-input-${cell.id}`}
+          className={`tax-computed${wide === '' ? '' : ` ${wide}`}`}
+          aria-label={`${cellLabel(cell)} (computed)`}
+          title={row.formula === null ? undefined : `${row.formula} — edit the components`}
+        >
+          {figure === null ? NO_FIGURE : figureText(cell.unit, figure)}
+        </output>
+      )
+    }
+    const value = values[cell.id] ?? ''
+    const classes = [
+      value.trim() !== '' && !isEntry(cell.unit, value) ? 'invalid' : '',
+      flashIds.has(cell.id) ? 'pasted-flash' : '',
+      wide,
+    ]
+      .filter((name) => name !== '')
+      .join(' ')
+    return (
+      <AmountInput
+        key={cell.id}
+        id={`tax-input-${cell.id}`}
+        // Every box names itself with the FULL server label (with its person on a married year), so
+        // the shortened visible label never becomes its accessible name (spec §2.4) — and the
+        // visible text stays contained in it (WCAG 2.5.3). A note written to correct its card is
+        // its description: extra to the name, never part of it.
+        aria-label={cellLabel(cell)}
+        aria-describedby={noteIdOf(row)}
+        className={classes === '' ? undefined : classes}
+        kind={UNIT_KINDS[cell.unit]}
+        value={value}
+        onValueChange={(next) => edit((current) => ({ ...current, [cell.id]: next }))}
+      />
+    )
+  }
+
+  // The line's offer, or nothing. The chip belongs to ONE cell: derived suggestions are the
+  // primary person's (design §5.3), and the columns are ordered primary-first. A computed line has
+  // no chip — the server sends it no suggestion, because there is nothing an Apply could write.
+  const chipNode = (row: Row) => {
+    if (row.computed) return null
+    const suggestionCell = row.cells[0]
+    const shown = values[suggestionCell.id] ?? ''
+    // What Apply would write: the suggestion in BOX units, so a percent row whose stored 0.9753 is
+    // showing as 97.53 is not offered its own value back.
+    const applies =
+      suggestionCell.suggested === null ? null : toBox(suggestionCell.unit, suggestionCell.suggested)
+    // The salary chip is the paycheck profile's offer, offered only when the STORED salary differs
+    // from it (2026-09-23 spec §W4) — numeric, because the two arrive at different quanta.
+    const storedMatches =
+      row.key === SALARY_KEY &&
+      suggestionCell.suggested !== null &&
+      suggestionCell.value !== null &&
+      Number(suggestionCell.value) === Number(suggestionCell.suggested)
+    if (suggestionCell.suggested === null || applies === shown || storedMatches) return null
+    // On a line of its own under the row (spec §2.3): a chip appearing mid-keystroke may push the
+    // rows BELOW down, but never moves the box being typed into.
+    return (
+      <span className="tax-suggestion">
+        <SuggestionChip
+          word="suggested"
+          figure={figureText(suggestionCell.unit, suggestionCell.suggested)}
+          label={row.label}
+          onApply={() => edit((current) => ({ ...current, [suggestionCell.id]: applies ?? '' }))}
+        />
+      </span>
+    )
+  }
+
+  // The line's name: its short label (spec §2.4), the full server label on hover. One box: a real
+  // <label> pointing at it. Two boxes, or a computed figure (whose own name says "(computed)"):
+  // plain text — each box names itself, and a <label> on an output would hand a query looking for a
+  // box the bare label back.
+  const nameNode = (row: Row) => {
+    const { text } = shortLabel(row.key, row.label)
+    return row.cells.length === 1 && !row.computed ? (
+      <label htmlFor={`tax-input-${row.cells[0].id}`} title={row.label}>
+        {text}
+      </label>
+    ) : (
+      <span className="tax-input-name" title={row.label}>
+        {text}
+      </span>
+    )
+  }
+
+  // One line: its name, the note under it — a computed line's formula, or the server label's own
+  // aside — its box(es) or figure(s), and its chip.
+  const rowNode = (row: Row) => {
+    const note = row.computed ? row.formula : shortLabel(row.key, row.label).note
+    return (
+      <div key={row.key} className="tax-input-row">
+        <span className="tax-input-label">{nameNode(row)}</span>
+        {note !== null && (
+          <span className="tax-input-note" id={noteIdOf(row)}>
+            {note}
+          </span>
+        )}
+        {row.cells.map((cell) => cellNode(row, cell))}
+        {chipNode(row)}
+      </div>
+    )
+  }
+
+  // One card (spec §2.3): the head (the title, and in the value tracks the line's own box, the
+  // people, or "Household"), the note, the lines, and a totalled card's Total at the foot.
+  const cardNode = (card: Card<Row>) => {
+    // A single-entry card is headed by its line — when the line is ONE box. A per-person line on a
+    // married year has two, which need the names over them, so that card (only a server reorder
+    // makes one) is drawn like any other, its line under its head.
+    const lead = card.kind === 'single' && card.rows[0].cells.length === 1 ? card.rows[0] : null
+    const note = card.kind === 'single' && lead === null ? null : card.note
+    const total = card.total
+    const perPerson = card.rows.some((row) => row.perPerson) || total?.perPerson === true
+    return (
+      <div key={card.key} className={`form-card tax-card${split ? ' is-split' : ''}`} data-tax-card={card.key}>
+        {/* The head of a single-entry card is its line, so it is a .tax-input-row too: revealEditor
+            and the #tax-input-… deep link's flash find a box's line by that class. */}
+        <div className={lead === null ? 'tax-card-head' : 'tax-card-head tax-input-row'}>
+          <h4 className="form-card-title">
+            {lead !== null ? nameNode(lead) : (card.title ?? shortLabel(card.rows[0].key, card.rows[0].label).text)}
+          </h4>
+          {lead !== null
+            ? lead.cells.map((cell) => cellNode(lead, cell))
+            : split &&
+              // aria-hidden: every box already carries its person (or none) in its own accessible
+              // name, and announcing the head again would double every line.
+              (perPerson ? (
+                columns.map((column) => (
+                  <span key={column.id} className="tax-input-person" aria-hidden="true">
+                    {column.name}
+                  </span>
+                ))
+              ) : (
+                <span className="tax-input-person tax-input-household" aria-hidden="true">
+                  Household
+                </span>
+              ))}
+          {note !== null && (
+            // A single-entry card's note is its line's: the id its box is described by, if any.
+            <p className="form-card-note" id={lead === null ? undefined : noteIdOf(lead)}>
+              {note}
+            </p>
+          )}
+          {lead !== null && chipNode(lead)}
+        </div>
+        {lead === null && card.rows.map(rowNode)}
+        {total !== null && (
+          // The card's result: the derived key's own <output>s (same ids, names and titles), moved
+          // from the top of the block to its foot. Its MODEL slot does not move — a positional paste
+          // still counts it where the sheet's grey cell is.
+          <div className="tax-input-row tax-total-row">
+            <span className="tax-input-label">
+              <span className="tax-input-name">Total</span>
+            </span>
+            {total.cells.map((cell) => cellNode(total, cell))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <section className="card">
+    <section className="card tax-inputs">
       <h2 className="eyebrow">
         Tax inputs — {inputs.year}
         {/* The sheet's white/grey split is no longer the distinction that matters: a grey
@@ -665,7 +852,8 @@ export default function InputsForm({
             of row the form actually has (2026-09-11 spec §1.7). */}
         <InfoHint text="The year&apos;s income and deduction line items. Computed lines total their components as you type; grey chips are offers you apply." />
       </h2>
-      <p className="drill-hint">
+      {/* The entry rules, above the cards they govern (2026-12-08 input pages redesign spec §2.1). */}
+      <p className="drill-hint form-rules">
         Stored values feed the engine; computed lines follow their components. Clearing a
         field unsets that input. Enter the whole year’s figures, including paychecks and vests
         still to come.
@@ -711,168 +899,33 @@ export default function InputsForm({
           submit()
         }}
       >
-        {sections.map((section) => (
-          <div key={section.name} className="tax-section">
-            <h3 className="eyebrow">{sectionLabel(section.name)}</h3>
-            {section.name === 'deductions' && (
-              // The three published deduction rows left this form (2026-12-07 spec §9): they
-              // depend on filing status, so each status' tab in Tax tables holds its own.
-              <p className="drill-hint">
-                Standard deductions and exemption credits depend on filing status. Set them in{' '}
-                <Link to={{ pathname: '/taxes', search: `?${tablesDoor.toString()}` }} preventScrollReset>
-                  Tax tables
-                </Link>
-                .
-              </p>
-            )}
-            <div className={`tax-input-grid${split ? ' is-split' : ''}`}>
-              {section.headed && (
-                // aria-hidden: every box already carries the person in its own aria-label,
-                // and announcing the names again would double every row.
-                <div className="tax-input-row tax-input-head" aria-hidden="true">
-                  <span />
-                  {columns.map((column) => (
-                    <span key={column.id} className="tax-input-person">
-                      {column.name}
-                    </span>
-                  ))}
-                  <span />
-                </div>
+        {sections.map((section) => {
+          // The section's cards (spec §2.2) in two contiguous stacks, balanced on the cards'
+          // estimated heights (§2.6). The split depends only on the model, which is fixed for the
+          // year, so it never moves while typing.
+          const cards = cardsOf(section.rows)
+          const at = balancedSplit(cards.map(cardWeight), CARD_GAP)
+          return (
+            <div key={section.name} className="form-section">
+              <h3 className="form-section-title">{sectionLabel(section.name)}</h3>
+              {section.name === 'deductions' && (
+                // The three published deduction rows left this form (2026-12-07 spec §9): they
+                // depend on filing status, so each status' tab in Tax tables holds its own.
+                <p className="drill-hint">
+                  Standard deductions and exemption credits depend on filing status. Set them in{' '}
+                  <Link to={{ pathname: '/taxes', search: `?${tablesDoor.toString()}` }} preventScrollReset>
+                    Tax tables
+                  </Link>
+                  .
+                </p>
               )}
-              {section.rows.map((row) => {
-                // The chip belongs to ONE cell: derived suggestions are the primary
-                // person's (design §5.3), and the columns are ordered primary-first. A
-                // computed row has no chip at all — the server sends it no suggestion,
-                // because there is nothing an Apply could write.
-                const suggestionCell = row.cells[0]
-                const shown = values[suggestionCell.id] ?? ''
-                // What Apply would write: the suggestion in BOX units, so a percent row
-                // whose stored 0.9753 is showing as 97.53 is not offered its own value
-                // back. The formatted form is computed once because the chip, its title and
-                // the button's title all show it.
-                const applies =
-                  suggestionCell.suggested === null
-                    ? null
-                    : toBox(suggestionCell.unit, suggestionCell.suggested)
-                // The salary chip is the paycheck profile's offer, and it is offered only when
-                // the STORED salary differs from it (2026-09-23 spec §W4): a stored figure that
-                // already matches the records has nothing to be corrected to, whatever is being
-                // typed over it. Numeric, because the two arrive at different quanta.
-                const storedMatches =
-                  row.key === SALARY_KEY &&
-                  suggestionCell.suggested !== null &&
-                  suggestionCell.value !== null &&
-                  Number(suggestionCell.value) === Number(suggestionCell.suggested)
-                const suggestion =
-                  suggestionCell.suggested === null || applies === shown || storedMatches
-                    ? null
-                    : figureText(suggestionCell.unit, suggestionCell.suggested)
-                return (
-                  <div key={row.key} className="tax-input-row">
-                    <span className="tax-input-label">
-                      {/* The grid gives the label a wide track, but a long key can still
-                          ellipsize — the title recovers the full text on hover. With two
-                          boxes there is no single control for a <label> to point at, so the
-                          name becomes plain text and each box names itself. A computed row
-                          takes the same plain-text branch: its figure names itself
-                          "… (computed)", and a <label> pointing at it would hand the bare
-                          label back to a query looking for a box that no longer exists. */}
-                      {row.cells.length === 1 && !row.computed ? (
-                        <label htmlFor={`tax-input-${row.cells[0].id}`} title={row.label}>
-                          {row.label}
-                        </label>
-                      ) : (
-                        <span className="tax-input-name" title={row.label}>
-                          {row.label}
-                        </span>
-                      )}
-                      {row.computed && <span className="badge">derived</span>}
-                    </span>
-                    {row.cells.map((cell) => {
-                      // A household line inside a split grid takes both person tracks
-                      // rather than leaving a hole under one name.
-                      const wide = split && row.cells.length === 1 ? 'tax-input-wide' : ''
-                      if (cell.computed) {
-                        // The server's figure and nothing else: the payload's, then whatever
-                        // the last preview or save echo replaced it with.
-                        const figure = figures[cell.id] ?? null
-                        // <output>, in the input's own track and with its metrics: the row
-                        // reads as one line of the same grid whether its figure is typed or
-                        // derived. The title says where the number comes from AND where to
-                        // change it, because this cell is the one place in the form that
-                        // cannot answer an edit.
-                        return (
-                          <output
-                            key={cell.id}
-                            id={`tax-input-${cell.id}`}
-                            className={`tax-computed${wide === '' ? '' : ` ${wide}`}`}
-                            aria-label={`${cellLabel(cell)} (computed)`}
-                            title={
-                              row.formula === null
-                                ? undefined
-                                : `${row.formula} — edit the components`
-                            }
-                          >
-                            {figure === null ? NO_FIGURE : figureText(cell.unit, figure)}
-                          </output>
-                        )
-                      }
-                      const value = values[cell.id] ?? ''
-                      const classes = [
-                        value.trim() !== '' && !isEntry(cell.unit, value) ? 'invalid' : '',
-                        flashIds.has(cell.id) ? 'pasted-flash' : '',
-                        wide,
-                      ]
-                        .filter((name) => name !== '')
-                        .join(' ')
-                      return (
-                        <AmountInput
-                          key={cell.id}
-                          id={`tax-input-${cell.id}`}
-                          aria-label={row.cells.length === 1 ? undefined : cellLabel(cell)}
-                          className={classes === '' ? undefined : classes}
-                          kind={UNIT_KINDS[cell.unit]}
-                          value={value}
-                          onValueChange={(next) =>
-                            edit((current) => ({ ...current, [cell.id]: next }))
-                          }
-                        />
-                      )
-                    })}
-                    {/* The track is reserved whether or not a suggestion is showing, so a
-                        chip appearing mid-keystroke never shifts the input under the
-                        cursor. On a computed row it holds the formula instead: the caption
-                        is what a chip would have been — the row's explanation of its own
-                        number — minus the button, because there is nothing to apply. */}
-                    <span className="tax-suggestion">
-                      {row.computed && row.formula !== null && (
-                        <span className="tax-suggestion-value" title={row.formula}>
-                          {row.formula}
-                        </span>
-                      )}
-                      {!row.computed && suggestion !== null && (
-                        // A sheet formula's figure or the paycheck profile's offer. Last year's
-                        // deductions left this form for Tax tables (2026-12-07 spec §9), and with
-                        // them the only chip that ever said anything but "suggested".
-                        <SuggestionChip
-                          word="suggested"
-                          figure={suggestion}
-                          label={row.label}
-                          onApply={() =>
-                            edit((current) => ({
-                              ...current,
-                              [suggestionCell.id]: applies ?? '',
-                            }))
-                          }
-                        />
-                      )}
-                    </span>
-                  </div>
-                )
-              })}
+              <div className="form-columns">
+                <div className="form-column">{cards.slice(0, at).map(cardNode)}</div>
+                {at < cards.length && <div className="form-column">{cards.slice(at).map(cardNode)}</div>}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
         {pasteNote && (
           <p className="drill-hint" role="status" aria-live="polite">
             {pasteNote}

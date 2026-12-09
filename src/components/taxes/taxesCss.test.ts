@@ -8,17 +8,39 @@ const CSS = readFileSync(path.join(__dirname, 'taxes.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\s+/g, ' ')
 
-describe('Tax tables in two independent columns (taxes.css)', () => {
-  // Per section since the 2026-12-08 redesign (spec §2.7), and 1rem across as well as down: the
-  // tables are cards now, and a card wants the same air on every side.
-  it('packs the tables in two stacks that end independently', () => {
-    expect(CSS).toContain('.bracket-columns { display: flex; align-items: flex-start; gap: 1rem; }')
-    expect(CSS).toContain('.bracket-column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }')
-  })
-
-  // Two columns down to 900px of PAGE — 1280 (≈990px) keeps two, the dock gets one.
-  it('falls to one column below 900px of page, asked for by name', () => {
-    expect(CSS).toContain('@container page (max-width: 899px) { .bracket-columns { flex-direction: column; align-items: stretch; } }')
+describe('Tax tables: the shared form grammar draws the frame (taxes.css)', () => {
+  // The sections, stacks, cards, rules line, status bar, sub-card, inset panel and add slot moved to
+  // panels.css (2026-12-08 input pages redesign spec §1; formGrammar.test.ts pins them there). The
+  // markup carries both classes, and this sheet keeps only the page's own declarations.
+  it('no longer draws what the form grammar draws', () => {
+    for (const moved of [
+      '.bracket-section {',
+      '.bracket-section-title',
+      '.bracket-columns',
+      '.bracket-column {',
+      '.bracket-group {',
+      '.bracket-card-title',
+      '.bracket-card-note',
+      '.bracket-person-head',
+      '.bracket-person-add',
+      '.bracket-rules',
+      '.bracket-status-row',
+      '.bracket-status-head',
+      '.bracket-status-label',
+      '.segmented.bracket-status-tabs {',
+      '.segmented.bracket-status-tabs button {',
+      '.segmented.bracket-status-tabs button:not(.active):hover',
+      '.segmented.bracket-status-tabs button.active',
+      '.status-figures {',
+      '.status-figures-head',
+      '.status-figures-title',
+      '.status-figures-for',
+    ]) {
+      expect(CSS, moved).not.toContain(moved)
+    }
+    // What stays the page's own: the person slot's grid, and a person's table stretching across it.
+    expect(CSS).toContain('.bracket-person { display: grid; justify-items: start; gap: 0.35rem; }')
+    expect(CSS).toContain('form.bracket-person { justify-items: stretch; }')
   })
 
   it('retires the row grid', () => {
@@ -42,7 +64,7 @@ describe('the Filing status tables (taxes.css)', () => {
 })
 
 // The Tax tables redesign (2026-12-08 spec §2): what jsdom cannot compute — a focus-only reveal, the
-// pressed tab's paint and the boxes' widths — is pinned here.
+// boxes' widths and a tab's mark — is pinned here.
 describe('the Tax tables cards (taxes.css)', () => {
   it('shows a threshold’s money echo only while its box has focus, floated over the row below', () => {
     expect(CSS).toMatch(/\.bracket-table \.bracket-echo \{ display: none; position: absolute; z-index: 2; top: calc\(100% - 0\.35rem\);/)
@@ -57,21 +79,13 @@ describe('the Tax tables cards (taxes.css)', () => {
     expect(CSS).toContain('.bracket-rate-cell .field-input { width: 6rem; }')
   })
 
-  // The button paints itself — the group draws no sliding indicator (BracketsEditor.test.tsx) — at the
-  // tabs' own weight, so a press never shifts the others; `.segmented` in each selector outranks
-  // shell.css's and panels.css's `.segmented button` rules whatever order the sheets load in.
-  it('paints the pressed status tab in the accent, in the accent’s own ink', () => {
-    expect(CSS).toContain('.segmented.bracket-status-tabs button.active { background: var(--accent); color: var(--on-accent); }')
+  // The pressed tab's paint and its focus ring are the form grammar's now (formGrammar.test.ts). The
+  // group still draws no sliding indicator, nothing here addresses the tabs without `.segmented`, and
+  // a tab's mark keeps its own ink off the accent fill.
+  it('keeps the tab’s mark its own, and the tabs addressed only through .segmented', () => {
     expect(CSS).not.toContain('.segmented-indicator')
     expect(CSS).not.toMatch(/(^|[^.\w-])\.bracket-status-tabs/)
-  })
-
-  // jsdom computes no :focus-visible (focusCss.test.ts's note). shell.css rings a segmented button in the
-  // accent, inside its edge — invisible on the pressed tab's accent fill — so that one is rung in its ink.
-  it('rings the pressed tab’s keyboard focus in the ink, not the accent it sits on', () => {
-    expect(CSS).toContain(
-      '.segmented.bracket-status-tabs button.active:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }',
-    )
+    expect(CSS).toContain('.segmented.bracket-status-tabs button:not(.active) .bracket-tab-mark { color: var(--accent); }')
   })
 })
 
@@ -90,5 +104,41 @@ describe('the recommended filing status (taxes.css)', () => {
     expect(CSS).toMatch(/\.badge\.badge-recommended \{[^}]*border-color: var\(--positive\); background: var\(--positive\); color: var\(--on-accent\);/)
     expect(CSS).toContain('.filing-table .is-recommended { background: color-mix(in srgb, var(--positive) 7%, transparent); }')
     expect(CSS).toContain('.filing-table .filing-total-row td.is-recommended { color: var(--positive); }')
+  })
+})
+
+// Taxes → Inputs as cards (2026-12-08 input pages redesign spec §2.3): one track template per card
+// — the label, then a 120px box track (two on a married year) — so the boxes line up down a stack;
+// the chip on a line of its own; the total at the foot under a divider, in the text's own ink.
+describe('the Taxes → Inputs cards (taxes.css)', () => {
+  it('lays every row on the label track and one box track, washing it in --fill on hover', () => {
+    expect(CSS).toContain('.tax-input-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 0.1rem 0.5rem; }')
+    expect(CSS).toContain('.tax-input-row:hover { background: var(--fill); border-radius: 4px; }')
+    expect(CSS).toContain(
+      '.tax-input-note { grid-column: 1; grid-row: 2; min-width: 0; color: var(--muted); font-size: 0.72rem; line-height: 1.35; }',
+    )
+  })
+
+  it('gives a married year’s cards two box tracks, a household line spanning both', () => {
+    expect(CSS).toContain(
+      '.tax-card.is-split .tax-card-head, .tax-card.is-split .tax-input-row { grid-template-columns: minmax(0, 1fr) 120px 120px; }',
+    )
+    expect(CSS).toContain(
+      '.tax-card.is-split .field-input.tax-input-wide, .tax-card.is-split .tax-computed.tax-input-wide, .tax-card.is-split .tax-input-household { grid-column: span 2; }',
+    )
+  })
+
+  it('puts a chip on its own line, and the total at the foot under a divider', () => {
+    expect(CSS).toContain('.tax-card .tax-suggestion { grid-column: 1 / -1; justify-self: start; }')
+    expect(CSS).toContain('.tax-card .tax-total-row { margin-top: 0.1rem; padding-top: 0.45rem; border-top: 1px solid var(--border); }')
+    expect(CSS).toContain('.tax-total-row .tax-input-name, .tax-total-row .tax-computed { color: var(--text); font-weight: 600; }')
+  })
+
+  it('retires the flat grid’s reserved chip track and its person header row', () => {
+    // The track itself — the last column of every row's template (`minmax(0, 1fr) 120px 170px`, a
+    // married year's `minmax(0, 40ch) 120px 120px 170px`) — not any 170px the sheet may use elsewhere.
+    expect(CSS).not.toMatch(/grid-template-columns: [^;]*120px 170px/)
+    expect(CSS).not.toContain('.tax-input-head')
+    expect(CSS).not.toContain('.tax-input-grid.is-split')
   })
 })

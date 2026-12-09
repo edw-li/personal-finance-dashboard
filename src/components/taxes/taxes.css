@@ -61,28 +61,28 @@
   color: var(--text);
 }
 
-/* 520px cards, so the two columns a 1240px window fits leave the label track ~250px: at
-   340px the field and the suggestion ate it and every label ellipsized. */
+/* The status figures' grid (StatusFiguresCard): its tracks and gaps are its own
+   (.status-figures-grid below). The Inputs form's rows sit in cards now (.tax-card). */
 .tax-input-grid {
   display: grid;
-  /* min(520px, 100%) so a narrow viewport shrinks the card instead of overflowing it. */
-  grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr));
-  gap: 0.4rem 1.5rem;
 }
 
-/* The third track is FIXED, not minmax(0, …): the suggestion appears and disappears as the
-   field is typed into, and a collapsing track would move the input under the cursor. */
+/* A line (2026-12-08 input pages redesign spec §2.3): the label track and ONE 120px box track —
+   two on a married year (.tax-card.is-split below) — the same in every row of a card, so the boxes
+   line up down a stack. The old reserved 170px chip track is gone: a chip takes a line of its own
+   under its row, which may push the rows BELOW down but never moves the box being typed into. */
 .tax-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 170px;
+  grid-template-columns: minmax(0, 1fr) 120px;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.1rem 0.5rem;
 }
 
 /* A wash under the row the pointer is on (.row-click's spirit): in a form where a wrong cell is a
-   wrong tax figure, the eye needs to be sure which box belongs to which label. */
+   wrong tax figure, the eye needs to be sure which box belongs to which label. --fill, because the
+   cards the rows sit on are --surface-2 already. */
 .tax-input-row:hover {
-  background: var(--surface-2);
+  background: var(--fill);
   border-radius: 4px;
 }
 
@@ -110,26 +110,16 @@
   white-space: nowrap;
 }
 
-/* Two-column years only: married at year-end, MFJ or MFS (2026-12-07 spec §9). The auto-fill
-   masonry collapses to ONE grid column so a section's person header sits directly over the boxes
-   it names — at two grid columns the header would line up with the left one and lie about the
-   right. A one-column year never gets this class, so its two-up layout is untouched. */
-.tax-input-grid.is-split {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-/* Two-column rows: the label track is CAPPED and the row left-justified (2026-09-13 polish
-   spec §12; audit W4: a minmax(0, 1fr) track stretched to 675px and put 604px of nothing between
-   the label and its box on 46 rows). 40ch holds the longest label — "Sec 199A QBI deduction (20%
-   of qualified REIT/PTP dividends)" already ellipsises with a title fallback. */
-.tax-input-grid.is-split .tax-input-row {
-  grid-template-columns: minmax(0, 40ch) 120px 120px 170px;
-  justify-content: start;
-}
-
-.tax-input-grid.is-split .field-input.tax-input-wide,
-.tax-input-grid.is-split .tax-computed.tax-input-wide {
-  grid-column: span 2;
+/* A line's note, under its name: a computed line's formula, or the server label's own aside
+   ("Actual, optional"). Placed in the label track's second row, so the box stays level with the
+   name. */
+.tax-input-note {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.35;
 }
 
 /* A computed total (2026-09-11 spec §1.7) sits in the input's track and must fill exactly
@@ -152,11 +142,8 @@
   white-space: nowrap;
 }
 
-/* Names, not data: the row is aria-hidden and must not read like a line item. */
-.tax-input-head {
-  padding-bottom: 0.1rem;
-}
-
+/* Names, not data: a card head's people (or "Household") are aria-hidden and must not read like a
+   line item. */
 .tax-input-person {
   color: var(--muted);
   font-size: 0.72rem;
@@ -166,6 +153,66 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ── The cards (2026-12-08 input pages redesign spec §2.3) ── panels.css .form-card is the frame;
+   these are its insides. A head row (the title in the label track; the line's own box, the people or
+   "Household" in the value tracks), the note under it, the lines, and a totalled card's Total at the
+   foot. */
+.tax-inputs .form-rules {
+  margin-bottom: 0.5rem;
+}
+
+.tax-card {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.tax-card-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+.tax-card-head > .form-card-note {
+  grid-column: 1 / -1;
+  margin-bottom: 0.2rem;
+}
+
+.tax-card.is-split .tax-card-head,
+.tax-card.is-split .tax-input-row {
+  grid-template-columns: minmax(0, 1fr) 120px 120px;
+}
+
+/* A household line on a married year takes both person tracks rather than leaving a hole under one
+   name, and so does its card's "Household". */
+.tax-card.is-split .field-input.tax-input-wide,
+.tax-card.is-split .tax-computed.tax-input-wide,
+.tax-card.is-split .tax-input-household {
+  grid-column: span 2;
+}
+
+.tax-card .tax-suggestion {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.tax-card .tax-total-row {
+  margin-top: 0.1rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.tax-card .tax-total-row:hover {
+  background: none;
+}
+
+/* The card's result, at the text's own ink and weight rather than a computed line's muted one. */
+.tax-total-row .tax-input-name,
+.tax-total-row .tax-computed {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* Same declaration as MonthlyUpdatePage.css's: the two stylesheets are scoped to
@@ -204,8 +251,7 @@
   min-width: 0;
 }
 
-/* Wraps to a second line rather than clipping — a truncated amount is worse than none,
-   and the row's reserved track means the wrap moves nothing else. */
+/* Wraps to a second line rather than clipping — a truncated amount is worse than none. */
 .tax-suggestion-value {
   color: var(--muted);
   font-size: 0.72rem;
@@ -266,80 +312,13 @@
    every control the editor drew before is still drawn, under the name it had; what is new is the
    sections' titles, each table's line saying what it applies to, and a tab's "not set up". */
 
-/* The two sections, each a titled run of table cards. The title carries a rule to the card's
-   edge, so the eye reads the break between the kinds of tax before it reads a single card. */
-.bracket-section {
-  margin-top: 1.5rem;
-}
-
-.bracket-section-title {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0 0 0.75rem;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.bracket-section-title::after {
-  content: '';
-  flex: 1;
-  border-top: 1px solid var(--border);
-}
-
-/* The jurisdictions in two independent columns per section (2026-09-25 polish spec §3.5, TPC-12d):
-   a stack each, the split chosen by BracketsEditor from the cards' estimated heights, so a short
-   card never leaves a ragged gap beside a tall one. Each card is a form plus its optional
-   per-person strip, so a strip stays under the table it qualifies. Two columns down to 900px of
-   PAGE — the named container, so 1280 (≈990px) keeps two and the dock gets one — then the stacks
-   stack, still in section order. */
-.bracket-columns {
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-}
-
-.bracket-column {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-@container page (max-width: 899px) {
-  .bracket-columns {
-    flex-direction: column;
-    align-items: stretch;
-  }
-}
-
-/* One jurisdiction's card: raised off the editor's own surface, so each kind of bracket is an
-   object of its own rather than a run of rows that flows into the next. */
-.bracket-group {
-  padding: 0.85rem 1rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-2);
-  min-width: 0;
-}
-
-.bracket-card-title {
-  margin: 0;
-  font-size: 0.92rem;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text);
-}
-
-/* What the engine applies the table to (spec §2.8), one muted line under the title. */
-.bracket-card-note {
-  margin: 0.15rem 0 0.55rem;
-  font-size: 0.76rem;
-  line-height: 1.4;
-  color: var(--muted);
-}
+/* The two sections, their titles, the two independent stacks and the cards themselves are the
+   shared form grammar since 2026-12-08 (panels.css .form-section, .form-columns, .form-card — input
+   pages redesign spec §1): the markup carries both classes, and this sheet keeps what is the Tax
+   tables page's own. The split between the stacks is BracketsEditor's (bracketColumns.ts), a stack
+   each per section (2026-09-25 polish spec §3.5, TPC-12d), so a short card never leaves a ragged gap
+   beside a tall one. Each card is a form plus its optional per-person strip, so a strip stays under
+   the table it qualifies. */
 
 /* Compact rows (spec §2.8): one box tall, the echo floated out of the flow below. */
 .bracket-table td {
@@ -451,45 +430,15 @@
   gap: 0.35rem;
 }
 
-/* A person's own table (stored, or a draft): an inset panel, the table across it. */
+/* A person's own table (stored, or a draft): the form grammar's inset panel (panels.css .form-inset),
+   the table across it. */
 form.bracket-person {
   justify-items: stretch;
-  padding: 0.6rem 0.75rem 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.bracket-person-head {
-  margin: 0;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-/* The offer to start a person's table: a dashed "add" shape, so it reads as a slot to fill. */
-.bracket-person .bracket-person-add {
-  padding: 0.35rem 0.75rem;
-  border-style: dashed;
-  background: transparent;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.bracket-person .bracket-person-add:hover {
-  border-color: var(--muted);
-  color: var(--text);
 }
 
 .bracket-person-strip > .drill-hint {
   margin: 0;
   max-width: 62ch;
-}
-
-/* The entry rules, just above the tables they govern (spec §2.6). */
-.bracket-rules {
-  max-width: 110ch;
-  margin: 0;
 }
 
 /* --- what-if panel --- */
@@ -775,65 +724,9 @@ form.bracket-person {
   margin-left: 0.5rem;
 }
 
-/* The status bar (2026-12-08 redesign spec §2.2): first under the card's title, on a raised band
-   of its own — the label naming what the control is FOR with its hint beside it, then the
-   .segmented (shell.css's) at a larger size with the pressed status in the accent. Each rule names
-   .segmented as well, so it outranks shell.css's and panels.css's whatever order they load in. */
-.bracket-status-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.6rem 0.9rem;
-  margin: 0.35rem 0 1rem;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-2);
-}
-
-.bracket-status-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.bracket-status-label {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.segmented.bracket-status-tabs {
-  flex-wrap: wrap;
-  margin-bottom: 0;
-  background: var(--surface);
-}
-
-.segmented.bracket-status-tabs button {
-  padding: 0.45rem 0.95rem;
-  font-size: 0.88rem;
-}
-
-.segmented.bracket-status-tabs button:not(.active):hover {
-  color: var(--text);
-}
-
-/* The pressed tab in the accent, its ink --on-accent (the primary button's pair: 6.0:1 dark,
-   5.1:1 light), painted by the button itself — the group draws no sliding indicator — and at the
-   tabs' own weight, so pressing one never shifts the others along. */
-.segmented.bracket-status-tabs button.active {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-/* Its focus ring: shell.css draws the accent 2px inside the button, which on the accent fill vanishes
-   (1:1) — so the pressed tab's ring is drawn in the fill's own ink, inset so a band of accent frames it
-   (6.0:1 dark, 5.1:1 light). Enter on a tab keeps focus there as it becomes pressed, and the figures
-   card's Undo hands focus to it once the card that offered the Undo has gone. */
-.segmented.bracket-status-tabs button.active:focus-visible {
-  outline-color: var(--on-accent);
-  outline-offset: -4px;
-}
+/* The status bar (2026-12-08 redesign spec §2.2) is the form grammar's band since the input pages
+   redesign (panels.css .form-bar, .form-bar-head, .form-bar-label, .segmented.form-tabs — the pressed
+   status in the accent, its focus rung in its own ink). What is the page's own: a tab's mark. */
 
 /* A tab's mark: "this year's status", or a dashed "not set up". Outlined in its own ink, so it
    reads on the accent fill as well as off it; the parentheses a reader hears are visually hidden. */
@@ -885,39 +778,8 @@ form.bracket-person {
   color: var(--text);
 }
 
-/* The status' deductions & credits (spec §2.5): a sub-card over the tables, the accent in its
-   border so it reads as the status' own figures rather than one more table. */
-.status-figures {
-  margin: 0 0 1rem;
-  padding: 0.85rem 1rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 4%, var(--surface-2));
-}
-
-.status-figures-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem 0.6rem;
-  margin-bottom: 0.7rem;
-}
-
-.status-figures-title {
-  margin: 0;
-  font-size: 0.92rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.status-figures-for {
-  padding: 0.05rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  font-size: 0.75rem;
-  color: var(--muted);
-}
+/* The status' deductions & credits (spec §2.5): the form grammar's sub-card (panels.css
+   .form-subcard, .form-subcard-head, .form-subcard-title, .form-pill), over the tables. */
 
 /* The three side by side: a label over each box, its "last year's" offer under it on a line that is
    held whether or not the offer shows, so clearing a box never moves the card's Save. */
