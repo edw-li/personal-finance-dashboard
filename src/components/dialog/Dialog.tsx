@@ -1,0 +1,167 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { useDetailPanel } from '../details/DetailPanelProvider'
+import { InDialogContext } from '../details/inDialog'
+import { useLatest } from '../reorder/useLatest'
+import { useDialogHolder } from './dialogHolder'
+
+export interface DialogProps {
+  /** The provider entry's id. */
+  id: string
+  open: boolean
+  title: string
+  subtitle?: string
+  /** s 30rem, m 42rem (the default), l 60rem (spec §2.1). */
+  size?: 's' | 'm' | 'l'
+  /** The children stay rendered while closed, parked in the provider's hidden holder: a form never
+   *  unmounts, its ids resolve, and its draft survives (the batch-2 contract). */
+  keepMounted?: boolean
+  /** The dialog's own work is in flight: ×, Escape and the backdrop hold. */
+  busy?: boolean
+  /** Form dialogs pass false (spec D6). */
+  closeOnBackdrop?: boolean
+  /** Where the caret goes when the dialog closes; default the element focused when it opened. */
+  returnTo?: HTMLElement | null | RefObject<HTMLElement | null>
+  /** The PROVIDER asked to close it — ×, Escape, the backdrop, Back, a dock opening (review decision
+   *  I5). The dialog stays until the page sets `open` false; a page that declines keeps it open.
+   *  Never called when the page closes it itself. */
+  onClose?: () => void
+  /** Extra header controls, before ×. */
+  actions?: ReactNode
+  /** The caret's place once the dialog is open: a selector inside the content, or a ref (review
+   *  decision C2). Skipped when a child already focused a field of its own on mount; without it the
+   *  dialog itself holds the caret. */
+  initialFocus?: string | RefObject<HTMLElement | null>
+  /** The ×'s name and tooltip; default "Close" (review decision M1). */
+  closeLabel?: string
+  children?: ReactNode
+}
+
+function resolve(target: HTMLElement | null | RefObject<HTMLElement | null> | undefined): HTMLElement | null | undefined {
+  if (target === undefined || target === null) return target
+  return target instanceof HTMLElement ? target : target.current
+}
+
+/**
+ * Page-owned content in the dialog layer (2026-12-09 dialog surfaces spec §3.2) — the Calendar's
+ * portal idiom as one component. The page renders its own content, which stays in the page's React
+ * tree with its state, refs and context; its DOM shows in the dialog body.
+ *
+ * The children are portaled into a stable host <div>. While the dialog is on top, the provider entry's
+ * content mounts that host in `.dialog-body`. While it is covered by another dialog, or closed with
+ * `keepMounted`, the host waits in the provider's hidden holder — in the document, never detached.
+ * Without `keepMounted`, the children mount only once the host is in the body (so a child's own focus
+ * on mount lands) and unmount once the entry is gone (after the exit copy has been taken).
+ *
+ * The entry is `controlled`: the provider never removes it at the reader's word, it asks through
+ * `onClose`; it leaves when `open` turns false. Outside a provider (tests, embeds) the children render
+ * inline while open.
+ */
+export default function Dialog({
+  id, open, title, subtitle, size, keepMounted = false, busy = false, closeOnBackdrop, returnTo, onClose, actions,
+  initialFocus, closeLabel = 'Close', children,
+}: DialogProps) {
+  const panel = useDetailPanel()
+  const openPanel = panel?.open
+  const updatePanel = panel?.update
+  const closePanel = panel?.close
+  const holder = useDialogHolder()
+  const [host] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'dialog-host'
+    return element
+  })
+  // The host sits in a live dialog body: this entry is the dialog on top.
+  const [live, setLive] = useState(false)
+  // Without keepMounted: the children are mounted — from the host's first arrival in the body after
+  // `open` turned true, until the entry is gone (covered still counts as open).
+  const [session, setSession] = useState(false)
+  if (open && live && !session) setSession(true)
+  if (!open && !live && session) setSession(false)
+  const openNow = useLatest(open)
+  const keepNow = useLatest(keepMounted)
+  const props = useLatest({ title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel, onClose, returnTo })
+  // The Dialog is mounted: a host leaving the body parks in the holder rather than dropping out.
+  const alive = useRef(false)
+  // initialFocus waits for the open it belongs to.
+  const pendingFocus = useRef(false)
+
+  /** The entry's content: a mount the provider renders in `.dialog-body`. Its ref callback is stable,
+   *  so a provider re-render never moves the host — moving it would blur a focused field. */
+  const mount = useCallback((node: HTMLDivElement | null) => {
+    if (node === null) return
+    node.appendChild(host)
+    setLive(true)
+    return () => {
+      setLive(false)
+      // Covered by another dialog, or closed with keepMounted: wait in the holder, in the document.
+      if (alive.current && holder !== null && (openNow.current || keepNow.current)) holder.appendChild(host)
+      else host.remove()
+    }
+  }, [host, holder, openNow, keepNow])
+  const content = useMemo(() => <div className="dialog-mount" ref={mount} />, [mount])
+
+  // open → an entry; closed or unmounted → the entry goes (provider.close by id runs no onClose).
+  useLayoutEffect(() => {
+    if (!open || openPanel === undefined || closePanel === undefined) return
+    pendingFocus.current = true
+    const current = props.current
+    openPanel({
+      id,
+      title: current.title,
+      subtitle: current.subtitle,
+      size: current.size,
+      busy: current.busy,
+      closeOnBackdrop: current.closeOnBackdrop,
+      actions: current.actions,
+      closeLabel: current.closeLabel,
+      returnTo: resolve(current.returnTo),
+      content,
+      controlled: true,
+      onClose: () => props.current.onClose?.(),
+    })
+    return () => closePanel(id)
+  }, [open, id, content, openPanel, closePanel, props])
+
+  // Prop changes while open reach the header.
+  useLayoutEffect(() => {
+    if (!open || updatePanel === undefined) return
+    updatePanel(id, { title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel })
+  }, [open, id, updatePanel, title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel])
+
+  // keepMounted: closed, the host waits in the holder from the start (ids resolve, `closest('[hidden]')`).
+  useLayoutEffect(() => {
+    if (keepMounted && holder !== null && host.parentElement === null) holder.appendChild(host)
+  }, [keepMounted, holder, host])
+
+  // After the entry's own effects, so an unmount closes the entry (and copies it for the exit) first.
+  useLayoutEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      host.remove()
+    }
+  }, [host])
+
+  // initialFocus, once per open: when the host is in the body and the children are rendered — after
+  // the provider focused the dialog itself, and after any child's own focus on mount, which wins.
+  useLayoutEffect(() => {
+    if (!live || (!keepMounted && !session) || !pendingFocus.current) return
+    pendingFocus.current = false
+    const body = host.closest('.dialog-body')
+    const active = document.activeElement
+    if (body !== null && active !== null && body.contains(active)) return
+    const target = typeof initialFocus === 'string' ? host.querySelector<HTMLElement>(initialFocus) : initialFocus?.current ?? null
+    target?.focus()
+  }, [live, session, keepMounted, initialFocus, host])
+
+  if (panel === null) {
+    if (keepMounted) return <div className="dialog-inline" hidden={!open}>{children}</div>
+    return open ? <>{children}</> : null
+  }
+  if (!keepMounted && !session) return null
+  // React context follows the React tree (review decision C6): the page's context reaches the
+  // children, and so must the dialog's own.
+  return createPortal(<InDialogContext.Provider value={true}>{children}</InDialogContext.Provider>, host)
+}
