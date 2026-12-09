@@ -1267,7 +1267,7 @@ export default function PaycheckPage() {
     const frame = requestAnimationFrame(() => {
       applyPending.current = false
       const date = document.getElementById('paycheck-effective-date')
-      if (!date?.isConnected || date.closest('[hidden]') !== null) return
+      if (date === null || date.closest('[hidden]') !== null) return
       const box = date.getBoundingClientRect()
       if (box.top < 0 || box.bottom > window.innerHeight) date.scrollIntoView?.({ block: 'center' })
     })
