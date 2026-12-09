@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { initialZoomWindow, selectionFromOption, selectionFromRow } from './selection'
+import { anchorFromEvent, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption } from './selection'
 import { isApplicationSource } from '../types/metrics'
 import type { EChartsOption } from './echarts'
 
@@ -279,5 +279,72 @@ describe('sankey nodes and links in the explain dialog', () => {
     expect(selectionFromOption(indexed, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, 'cashflow'))
       .toMatchObject({ kind: 'flow', label: 'Pay → Cash', sourceId: 'Pay', targetId: 'Cash' })
     expect(selectionFromOption(indexed, node('Cash', 1), 'cashflow')?.explain?.flows?.incoming).toEqual([{ label: 'Pay', value: 90, share: 1 }])
+  })
+})
+
+// 2026-12-09 dialog surfaces spec §3.4: ‹ › step through the chart's elements — a sankey's nodes in
+// data order or its links in link order, a generic chart's points in the clicked series (dataIndex
+// ± 1, skipping gaps) — each neighbour selected exactly the way a click on it would select it.
+describe('stepping through a chart', () => {
+  const wealth = chart({ xAxis: { type: 'category', data: ['Jun', 'Jul', 'Aug', 'Sep'] }, series: [
+    { name: 'Value', type: 'line', data: [90, null, 130, 160] },
+    { name: 'Cost', type: 'line', data: [80, 90, 95, 99] },
+  ] })
+
+  it('anchors a click on its series and element, by index or by series name', () => {
+    expect(anchorFromEvent(wealth, { seriesIndex: 1, dataIndex: 2 })).toEqual({ seriesIndex: 1, dataIndex: 2 })
+    expect(anchorFromEvent(wealth, { seriesName: 'Cost', dataIndex: 0 })).toEqual({ seriesIndex: 1, dataIndex: 0 })
+    expect(anchorFromEvent(wealth, { seriesIndex: 0 })).toBeNull()
+    expect(anchorFromEvent(chart({ series: [{ type: 'sankey', data: [], links: [] }] }), { seriesIndex: 0, dataIndex: 3, dataType: 'edge' }))
+      .toEqual({ seriesIndex: 0, dataIndex: 3, dataType: 'edge' })
+  })
+
+  it("steps the clicked series' points, skipping its gaps, and stops at either end", () => {
+    const next = stepFromOption(wealth, { seriesIndex: 0, dataIndex: 2 }, 1, 'wealth', { unit: 'USD' })
+    expect(next?.anchor).toEqual({ seriesIndex: 0, dataIndex: 3 })
+    expect(next?.selection).toEqual(selectionFromOption(wealth, { seriesIndex: 0, dataIndex: 3, name: 'Sep' }, 'wealth', { unit: 'USD' }))
+    // Jul is a gap in Value: the step lands on Jun.
+    expect(stepFromOption(wealth, { seriesIndex: 0, dataIndex: 2 }, -1, 'wealth')).toMatchObject({ anchor: { dataIndex: 0 }, selection: { label: 'Jun' } })
+    expect(stepFromOption(wealth, { seriesIndex: 0, dataIndex: 3 }, 1, 'wealth')).toBeNull()
+    expect(stepFromOption(wealth, { seriesIndex: 0, dataIndex: 0 }, -1, 'wealth')).toBeNull()
+    // Cost has no gap.
+    expect(stepFromOption(wealth, { seriesIndex: 1, dataIndex: 2 }, -1, 'wealth')?.selection.label).toBe('Jul')
+  })
+
+  it('names a neighbour the way a click would: its own name, its category, or the y category of a horizontal chart', () => {
+    const movers = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Taxable', 'Cash', 'Liabilities'] }, series: [
+      { name: 'Change', type: 'bar', data: [{ value: 100, figure: 100 }, { value: 30, figure: 30 }, { value: 40, figure: -40 }] },
+    ] })
+    expect(stepFromOption(movers, { seriesIndex: 0, dataIndex: 1 }, 1, 'movers')?.selection).toMatchObject({ label: 'Liabilities', values: [{ value: -40 }] })
+    const ladder = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Federal', 'State'] }, series: [
+      { name: 'Taxable income', type: 'scatter', data: [[50000, 'Federal'], [60000, 'State']] },
+    ] })
+    expect(stepFromOption(ladder, { seriesIndex: 0, dataIndex: 0 }, 1, 'ladder')?.selection).toMatchObject({ label: 'State', values: [{ value: 60000 }] })
+    const markers = chart({ xAxis: { type: 'category', data: ['Jan 5', 'Jan 12', 'Jan 19'] }, series: [
+      { name: 'Market value', type: 'line', data: [100, 110, 120] },
+      { name: 'Buys', type: 'scatter', data: [{ value: ['Jan 5', 100], events: [{ text: 'Bought 1 VOO' }] }, { value: ['Jan 19', 120], events: [{ text: 'Bought 2 VOO' }] }] },
+    ] })
+    expect(stepFromOption(markers, { seriesIndex: 1, dataIndex: 0 }, 1, 'performance')?.selection)
+      .toMatchObject({ label: 'Jan 19', values: [{ label: 'Market value', value: 120 }], explain: { notes: ['Bought 2 VOO'] } })
+    const pie = chart({ series: [{ type: 'pie', data: [{ name: 'Rent', value: 300 }, { name: 'Food', value: 100 }] }] })
+    expect(stepFromOption(pie, { seriesIndex: 0, dataIndex: 0 }, 1, 'pie')?.selection).toMatchObject({ label: 'Food', explain: { share: { value: 0.25 } } })
+    expect(stepFromOption(pie, { seriesIndex: 0, dataIndex: 1 }, 1, 'pie')).toBeNull()
+  })
+
+  it('steps a sankey through its nodes in data order, and its links in link order', () => {
+    const flow = chart({ series: [{ type: 'sankey', data: [{ name: 'Gross', value: 100 }, { name: 'Tax', value: 30 }, { name: 'Net', value: 70 }], links: [
+      { source: 'Gross', target: 'Tax', value: 30 }, { source: 'Gross', target: 'Net', value: 70 },
+    ] }] })
+    expect(stepFromOption(flow, { seriesIndex: 0, dataIndex: 0, dataType: 'node' }, 1, 'flow'))
+      .toMatchObject({ anchor: { seriesIndex: 0, dataIndex: 1, dataType: 'node' }, selection: { label: 'Tax' } })
+    expect(stepFromOption(flow, { seriesIndex: 0, dataIndex: 2, dataType: 'node' }, 1, 'flow')).toBeNull()
+    expect(stepFromOption(flow, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, 1, 'flow'))
+      .toMatchObject({ anchor: { dataIndex: 1, dataType: 'edge' }, selection: { kind: 'flow', label: 'Gross → Net' } })
+    expect(stepFromOption(flow, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, -1, 'flow')).toBeNull()
+  })
+
+  it('offers no step where the data is not a sequence (a treemap is a tree)', () => {
+    const tree = chart({ series: [{ type: 'treemap', data: [{ name: 'Stocks', children: [{ name: 'ABC', value: 42 }] }, { name: 'Bonds', value: 8 }] }] })
+    expect(stepFromOption(tree, { seriesIndex: 0, dataIndex: 0 }, 1, 'allocation')).toBeNull()
   })
 })

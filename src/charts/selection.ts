@@ -16,6 +16,7 @@ type Series = {
   silent?: boolean
   tooltip?: { show?: boolean }
   xAxisIndex?: number
+  yAxisIndex?: number
   percentPrecision?: number
 }
 type Axis = { type?: string; data?: unknown[] }
@@ -236,6 +237,68 @@ export function selectionFromOption(option: EChartsOption, event: EChartEventPar
     kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index: at >= 0 ? at : index, date, values,
     ...(Object.keys(explain).length > 0 ? { explain } : {}),
   }
+}
+
+/** Where a generic selection sits in its chart: the series and element a click named, so ‹ › can
+ *  step to the neighbour (2026-12-09 dialog surfaces spec §3.4). */
+export interface SelectionAnchor {
+  seriesIndex: number
+  dataIndex: number
+  dataType?: 'node' | 'edge'
+}
+
+function seriesOf(option: EChartsOption): Series[] { return list((option as { series?: Series | Series[] }).series) }
+
+export function anchorFromEvent(option: EChartsOption, event: EChartEventParams): SelectionAnchor | null {
+  const series = seriesOf(option)
+  // The series selectionFromOption reads: by index, else by name, else the first.
+  const seriesIndex = event.seriesIndex ?? Math.max(0, series.findIndex((item) => item.name === event.seriesName))
+  if (series[seriesIndex] === undefined || event.dataIndex === undefined || event.dataIndex < 0) return null
+  return event.dataType === 'node' || event.dataType === 'edge'
+    ? { seriesIndex, dataIndex: event.dataIndex, dataType: event.dataType }
+    : { seriesIndex, dataIndex: event.dataIndex }
+}
+
+/** The series whose data is a sequence: a treemap's is a tree, so it offers no step. */
+const STEPPED = ['line', 'bar', 'scatter', 'effectScatter', 'pie', 'sankey']
+
+/** The click echarts would send for element `i`: the name it would carry is the datum's own, else
+ *  its pair's category, else the x category at `i`, else a horizontal chart's y category. */
+function clickAt(option: EChartsOption, selected: Series, seriesIndex: number, i: number, edge: boolean): EChartEventParams {
+  if (selected.type === 'sankey') {
+    if (edge) return { seriesIndex, dataIndex: i, dataType: 'edge' }
+    const node = selected.data?.[i]
+    return { seriesIndex, dataIndex: i, dataType: 'node', name: isRecord(node) ? node.name : undefined }
+  }
+  const datum = selected.data?.[i]
+  const category = (axes: Axis[], at: number | undefined) => {
+    const axis = axes[at ?? 0]
+    const value = axis !== undefined && (axis.type === 'category' || axis.data !== undefined) ? axis.data?.[i] : undefined
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined
+  }
+  const name = (isRecord(datum) ? datum.name : undefined)
+    || pairOf(datum)?.find((part): part is string => typeof part === 'string')
+    || category(list((option as { xAxis?: Axis | Axis[] }).xAxis), selected.xAxisIndex)
+    || category(list((option as { yAxis?: Axis | Axis[] }).yAxis), selected.yAxisIndex)
+  return name ? { seriesIndex, dataIndex: i, name } : { seriesIndex, dataIndex: i }
+}
+
+/** The neighbour of an anchored selection, `direction` steps along its series — selected exactly as
+ *  a click on it would be — or null at either end. A generic series skips its gaps; a sankey steps
+ *  its nodes in data order, or its links in link order. */
+export function stepFromOption(option: EChartsOption, anchor: SelectionAnchor, direction: -1 | 1, chartId: string, options: SelectionOptions = {}): { selection: ChartSelection; anchor: SelectionAnchor } | null {
+  const selected = seriesOf(option)[anchor.seriesIndex]
+  if (selected === undefined || !STEPPED.includes(selected.type ?? '')) return null
+  const sankey = selected.type === 'sankey'
+  const edge = sankey && anchor.dataType === 'edge'
+  const count = edge ? selected.links?.length ?? 0 : selected.data?.length ?? 0
+  for (let i = anchor.dataIndex + direction; i >= 0 && i < count; i += direction) {
+    if (!sankey && scalar(selected.data?.[i]) === null) continue
+    const click = clickAt(option, selected, anchor.seriesIndex, i, edge)
+    const selection = selectionFromOption(option, click, chartId, options)
+    if (selection !== null) return { selection, anchor: anchorFromEvent(option, click) ?? { seriesIndex: anchor.seriesIndex, dataIndex: i } }
+  }
+  return null
 }
 
 /** The exact export row is also a keyboard-accessible pinned readout. */
