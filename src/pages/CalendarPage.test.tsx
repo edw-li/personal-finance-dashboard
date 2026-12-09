@@ -1175,6 +1175,27 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
     expect(document.querySelector('.cal-form')).toBeNull()
   })
 
+  // The dialog fades out from a copy of the form as it closed (its content is never gated on `open`): an
+  // edit leaves with its own verb, not the add form's — the form's mode outlives the form (review P2-M4).
+  // jsdom has no Element.animate, and without it there is no copy: the foundation's own test stubs it.
+  it("an edit's dialog fades out with its own words: Save changes, not Save event", async () => {
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      renderInShell()
+      await screen.findByRole('grid')
+      fireEvent.click(chipIn(DAY_15, 'Car insurance'))
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Car insurance' })).getByRole('button', { name: 'Edit' }))
+      const form = await screen.findByRole('dialog', { name: 'Edit event' })
+      fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      const copy = document.querySelector('.dialog.is-leaving') as HTMLElement
+      expect(copy.textContent).toContain('Save changes')
+      expect(copy.textContent).not.toContain('Save event')
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
+  })
+
   it('falls back to the inline card when the shell provides no panel', async () => {
     renderPage()
     await screen.findByRole('grid')
