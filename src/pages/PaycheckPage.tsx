@@ -852,8 +852,11 @@ function ProfilesPanel({
     }).finally(() => setBusy(false))
   }
 
-  // One render for the five percent boxes, which now sit in two groups (Contributions, then
-  // Withholding & benefits): PCT_FIELDS' order stays the boxes' DOM order either way.
+  // One render for the five percent boxes, split over two groups: Contributions renders PCT_FIELDS
+  // without withholding_pct, then Withholding & benefits opens with withholding_pct. The boxes keep
+  // PCT_FIELDS' order only because withholding_pct is its LAST entry: reorder PCT_FIELDS, or add a
+  // box after it, and the DOM no longer follows the array. The DOM order itself is pinned box by box
+  // (all 21) by the "keeps every box in today’s DOM order" test in PaycheckPage.test.tsx.
   const pctBox = ({ field, label }: { field: PctField; label: string }) =>
     field === 'espp_pct' ? (
       // The advisory sits OUTSIDE the label, under its box (the HSA count field's shape): a label's
