@@ -46,12 +46,10 @@ describe('PaycheckPage.css — the profile form as an inset (2026-12-08 manage t
     ]) {
       expect(() => declarationsFor(gone), gone).toThrow()
     }
-    // The foot is the grammar's .form-inset-foot; the page keeps its buttons on one line and its
-    // error banner on a line of its own.
+    // The foot is the grammar's .form-inset-foot, and so is a refusal's line of its own under its
+    // buttons (formGrammar.test.ts): the page keeps only its buttons on one line.
     expect(declarationsFor('.paycheck-form-actions .button')).toContain('white-space: nowrap;')
-    const banner = declarationsFor('.paycheck-form-actions .error-banner')
-    expect(banner).toContain('flex-basis: 100%;')
-    expect(banner).toContain('margin: 0;')
+    expect(() => declarationsFor('.paycheck-form-actions .error-banner')).toThrow()
   })
 
   it('spaces the split, the policy sentences and Notes inside the inset', () => {

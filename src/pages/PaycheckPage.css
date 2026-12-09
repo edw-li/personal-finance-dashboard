@@ -2,10 +2,10 @@
    vocabulary (.page, .card, .eyebrow, .chip, .data-table, .field-input, .button,
    .kpi-row, .stat-tile, .error-banner, .empty-note, .drill-hint, .loading-dim) lives in
    panels.css and is not redefined here. The profile form's layout lives there too, as the
-   form grammar (.form-inset and its parts; 2026-12-08 manage tabs redesign spec §1). The
-   row-action rules and the form foot's two rules below are deliberate near-twins of
-   EsppPage.css's (the foot's error line is portfolio.css's too): those stylesheets travel
-   with their own pages, and this one must not depend on either happening to be in the
+   form grammar (.form-inset and its parts; 2026-12-08 manage tabs redesign spec §1), a
+   refused save's own line under the foot's buttons included. The row-action rules and the
+   form foot's button rule below are deliberate near-twins of EsppPage.css's: that stylesheet
+   travels with its own page, and this one must not depend on it happening to be in the
    bundle. */
 
 .paycheck-page .card {
@@ -209,7 +209,6 @@
   margin-top: 0.85rem;
 }
 
-/* Save feedback belongs to the form's foot (.form-inset-foot): the buttons keep one line each, and
-   a validation error takes a line of its own. */
+/* Save feedback belongs to the form's foot (.form-inset-foot): the buttons keep one line each. A
+   validation error's line of its own is the grammar's (.form-inset-foot .error-banner). */
 .paycheck-form-actions .button { white-space: nowrap; }
-.paycheck-form-actions .error-banner { flex-basis: 100%; margin: 0; }

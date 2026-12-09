@@ -71,6 +71,13 @@ export const FEED_SKELETON = {
   // (349). The tile row stands outside the feed now (§4.5), and the flow beside the list fills to its height
   // (PaycheckPage's FlowPanel), so this is the pair's box too. It was 3 × 18 + 12 × 33 — 54px tall.
   paycheckBreakdown: 7 + 32 + 8 + 349,
+  // The Profile history card on Profiles, measured at 1440 in Edge on production data (2026-12-09,
+  // five profiles, the manage tabs redesign): 392.7 tall — the head row, the two-sentence rules
+  // line, the table (header + five rows) and the "+ New profile" slot, the form an inset that opens
+  // on demand — less the 60.2 a SkeletonCard draws around its body (checked with the profiles GET
+  // held open). It was a hand-written 240, whose ghost stood 300.2: 92.5 short here, and 689.7 short
+  // of the card on main, where the form always stood open under the history.
+  paycheckProfiles: 333,
   // VestingTiles is a bare .kpi-row, not a card: the ghost card's own margin is the 1rem the row leaves
   // under its tiles, so the box is the tile alone (counting the 1rem as well stood the ghost 16px tall).
   compVesting: ghostCardBody(STAT_TILE),

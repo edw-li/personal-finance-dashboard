@@ -501,8 +501,8 @@ function LotsPanel({
             onValueChange={set('purchase_fmv')}
           />
         </label>
-        {/* A box with its own note (PaycheckPage's .paycheck-count-field shape): the note lives
-            OUTSIDE the label, because a label's text is the box's accessible name. */}
+        {/* A box with its own note (the form grammar's div.form-field + .form-field-note shape):
+            the note lives OUTSIDE the label, because a label's text is the box's accessible name. */}
         <div className="espp-field">
           <label>
             Purchase price

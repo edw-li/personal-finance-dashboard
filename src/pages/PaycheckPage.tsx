@@ -1229,7 +1229,7 @@ function ProfilesPanel({
           <FormInsetClose inset={inset} what="new profile" />
           {/* Every inset's foot reads the same way (spec §1.4): its buttons first — the submit, then
               Cancel or Close — then the status words, then a failed save's message on a line of its
-              own (.error-banner, PaycheckPage.css). */}
+              own (the grammar's .form-inset-foot .error-banner, panels.css). */}
           <SaveStatus state={saveState} />
           <FeedBanner error={error} />
         </div>
@@ -1793,7 +1793,7 @@ export default function PaycheckPage() {
             data={profiles}
             busy={profilesBusy}
             staleNoun="the table"
-            skeleton={{ height: 240, label: 'Loading profiles…' }}
+            skeleton={{ height: FEED_SKELETON.paycheckProfiles, label: 'Loading profiles…' }}
           >
             {/* The render prop's argument is only proof that `profiles` is non-null: the table
               draws `shownProfiles`, the memo that scopes the one ordered list to the chip. */}
