@@ -486,3 +486,68 @@ describe('FilingStatusPanel (2026-12-07 filing-status spec §12)', () => {
     expect(screen.getByRole('heading', { name: /^Filing status — 2024/ })).toBeTruthy()
   })
 })
+
+// The recommended option in green (2026-12-08 tax-tables redesign spec §1): its tile sits in a slot the
+// green rule paints, its badge is the green pill, and its column — in the breakdown and in each return —
+// is marked for the wash. Every mark follows isRecommendedColumn, so a year with no recommendation, or an
+// unmarried year, wears none.
+describe('the recommended option in green (2026-12-08 redesign §1)', () => {
+  const columnCells = (table: Element, index: number) =>
+    Array.from(table.querySelectorAll('tr')).map((tr) => tr.children[index] as HTMLElement)
+
+  it('marks the joint tile, badge and column when joint is recommended', () => {
+    renderPanel(jointWins(2024))
+
+    const joint = tile('Married filing jointly')
+    expect(joint.parentElement?.className).toBe('stat-tile-slot filing-recommended')
+    expect(joint.querySelector('.stat-badge .filing-recommended-badge')?.textContent).toBe('Recommended')
+    expect(joint.querySelector('.filing-recommended-badge svg')?.getAttribute('aria-hidden')).toBe('true')
+    // The other option is a plain tile in the row; the reference keeps its own slot.
+    expect(tile('Married filing separately').parentElement?.className).toBe('kpi-row')
+    expect(tile('If unmarried').parentElement?.className).toBe('stat-tile-slot filing-reference')
+
+    const table = mainTable(2024)
+    const header = table.querySelector('thead th.is-recommended')
+    expect(header?.textContent).toBe('Married filing jointly Recommended')
+    expect(header?.querySelector('.badge')?.className).toBe('badge badge-recommended')
+    // Column 1 (after the row labels) is the joint column: every cell of it, header to Deduction.
+    expect(columnCells(table, 1).every((cell) => cell.classList.contains('is-recommended'))).toBe(true)
+    expect(columnCells(table, 2).some((cell) => cell.classList.contains('is-recommended'))).toBe(false)
+    expect(columnCells(table, 3).some((cell) => cell.classList.contains('is-recommended'))).toBe(false)
+    expect(table.querySelectorAll('.is-recommended')).toHaveLength(11)
+  })
+
+  it('marks the separate column, and its two returns in "Show each return"', () => {
+    renderPanel(separateWins(2024))
+
+    expect(tile('Married filing separately').parentElement?.className).toBe('stat-tile-slot filing-recommended')
+    expect(tile('Married filing jointly').parentElement?.className).toBe('kpi-row')
+    expect(mainTable(2024).querySelector('thead th.is-recommended')?.textContent).toBe(
+      'Married filing separately Recommended',
+    )
+
+    const each = returnsTable()
+    // Row 1 of the head names each status over its returns; row 2 names the returns.
+    const [statusRow, returnRow] = Array.from(each.querySelectorAll('thead tr'))
+    expect(Array.from(statusRow.querySelectorAll('th.is-recommended')).map((th) => th.textContent)).toEqual([
+      'Married filing separately',
+    ])
+    const marked = Array.from(returnRow.querySelectorAll('th.is-recommended')).map((th) => th.textContent)
+    expect(marked).toHaveLength(2)
+    // Every body row marks exactly the separate column's two returns.
+    for (const tr of Array.from(each.querySelectorAll('tbody tr'))) {
+      expect(tr.querySelectorAll('td.is-recommended')).toHaveLength(2)
+    }
+  })
+
+  it('marks nothing when no column is recommended, or on an unmarried year', () => {
+    renderPanel(missingFigures(2024))
+    expect(document.querySelector('.filing-recommended')).toBeNull()
+    expect(document.querySelector('.is-recommended')).toBeNull()
+    cleanup()
+
+    renderPanel(unmarriedByDate(2024))
+    expect(document.querySelector('.filing-recommended')).toBeNull()
+    expect(document.querySelector('.is-recommended')).toBeNull()
+  })
+})

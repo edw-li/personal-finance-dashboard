@@ -507,14 +507,18 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Enter tax tables',
         where: 'Taxes → Tax tables',
         steps: [
-          'Pick the status tab, then the jurisdiction: **Federal**, **State**, **Medicare**, **Social Security**, **Disability** or **Capital gains**.',
+          'Pick the status tab, then a table under **Income tax** or **Payroll taxes**.',
+          '**Income tax** holds **Federal**, **Capital gains** and **State**; **Payroll taxes** holds **Social Security**, **Medicare** and **Disability**.',
           'Press **Add bracket** per row, then type the rate as a percent and the income it starts at.',
           'Press **Save** — each table saves on its own, and twelve rows is the most one holds.',
           'Saving a table with no rows deletes it, after a confirm.',
-          'Each status tab also holds that status’ deductions & credits — the standard deductions and the state exemption credits.',
+          'Each status tab opens with that status’ deductions & credits — the standard deductions and the state exemption credits.',
         ],
         to: '/taxes?section=tables',
-        keywords: ['brackets', 'bracket tables', 'rates', 'thresholds', 'ftb', 'standard deduction', 'exemption credits'],
+        watch: [
+          'A tab marked **not set up** has no tables and no deductions & credits yet.',
+        ],
+        keywords: ['brackets', 'bracket tables', 'rates', 'thresholds', 'ftb', 'standard deduction', 'exemption credits', 'income tax', 'payroll taxes'],
       },
       {
         id: 'taxes-inputs',

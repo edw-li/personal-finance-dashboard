@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Check } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { FILING_STATUS_LABELS } from '../../api/taxes'
 import Disclosure from '../Disclosure'
@@ -85,11 +86,27 @@ function TablesDoor({
   )
 }
 
-// One cell per return, across the columns that have returns.
-function cells(scenarios: ComparisonScenario[], read: (r: ComparisonReturn) => string) {
+// The green pill's words, after a check mark the text already says (2026-12-08 tax-tables redesign spec
+// §1): colour is never the only sign of the recommendation. A tile's words are its model's badge.
+function RecommendedMark({ text = 'Recommended' }: { text?: string }) {
+  return (
+    <>
+      <Check size={12} strokeWidth={3} aria-hidden="true" />
+      {text}
+    </>
+  )
+}
+
+// One cell per return, across the columns that have returns. `cellClass` is the column's: the
+// recommended status' returns wear its wash.
+function cells(
+  scenarios: ComparisonScenario[],
+  read: (r: ComparisonReturn) => string,
+  cellClass: (s: ComparisonScenario) => string,
+) {
   return scenarios.flatMap((s) =>
     s.returns.map((r, i) => (
-      <td key={`${s.filing_status}-${i}`} className="num">
+      <td key={`${s.filing_status}-${i}`} className={cellClass(s)}>
         {read(r)}
       </td>
     )),
@@ -114,6 +131,12 @@ function ComparisonCard({
   const warnings = scenarioWarnings(c)
   const payroll = payrollNote(c)
   const recommended = c.recommended
+  // The column the comparison recommends, when it recommends one (isRecommendedColumn: a married
+  // year's cheaper option — the test that badges its tile in scenarioTiles, so the tile below keys on
+  // that badge): its header and every cell of it wear the green (2026-12-08 tax-tables redesign spec
+  // §1). A scenario's status is unique among the columns.
+  const greenColumn = c.scenarios.find((s) => isRecommendedColumn(c, s))?.filing_status ?? null
+  const numClass = (s: ComparisonScenario) => (s.filing_status === greenColumn ? 'num is-recommended' : 'num')
   const withReturns = c.scenarios.filter((s) => s.returns.length > 0)
   // "Show each return" only says something when some column is more than one return.
   const split = c.scenarios.some((s) => s.returns.length > 1)
@@ -176,8 +199,9 @@ function ComparisonCard({
           </p>
         </div>
       )}
-      {/* One tile per column (§12.2). The reference sits in a slot for its muted figure; the
-          tile fence allows a slot with exactly one tile in it, and nothing else. */}
+      {/* One tile per column (§12.2). The reference sits in a slot for its muted figure, and the
+          recommended option in one for its green (2026-12-08 redesign §1); the tile fence allows a
+          slot with exactly one tile in it, and nothing else. */}
       <div className="kpi-row">
         {tiles.map((tile) =>
           tile.reference ? (
@@ -191,6 +215,21 @@ function ComparisonCard({
                 direction="none"
               />
             </div>
+          ) : tile.badge !== undefined ? (
+            <div key={tile.status} className="stat-tile-slot filing-recommended">
+              <StatTile
+                label={tile.label}
+                value={tile.value}
+                delta={tile.delta}
+                tone={tile.tone}
+                direction="none"
+                badge={
+                  <span className="filing-recommended-badge">
+                    <RecommendedMark text={tile.badge} />
+                  </span>
+                }
+              />
+            </div>
           ) : (
             <StatTile
               key={tile.status}
@@ -199,7 +238,6 @@ function ComparisonCard({
               delta={tile.delta}
               tone={tile.tone}
               direction="none"
-              badge={tile.badge}
             />
           ),
         )}
@@ -224,12 +262,14 @@ function ComparisonCard({
             <tr>
               <th scope="col">Tax</th>
               {c.scenarios.map((s) => (
-                <th key={s.filing_status} scope="col" className="num">
+                <th key={s.filing_status} scope="col" className={numClass(s)}>
                   {scenarioTitle(s)}
-                  {isRecommendedColumn(c, s) && (
+                  {s.filing_status === greenColumn && (
                     <>
                       {' '}
-                      <span className="badge">Recommended</span>
+                      <span className="badge badge-recommended">
+                        <RecommendedMark />
+                      </span>
                     </>
                   )}
                 </th>
@@ -241,7 +281,7 @@ function ComparisonCard({
               <tr key={line.key}>
                 <th scope="row">{line.label}</th>
                 {c.scenarios.map((s) => (
-                  <td key={s.filing_status} className="num">
+                  <td key={s.filing_status} className={numClass(s)}>
                     {formatCurrency(s.lines?.[line.key])}
                   </td>
                 ))}
@@ -250,7 +290,7 @@ function ComparisonCard({
             <tr className="filing-total-row">
               <th scope="row">Total</th>
               {c.scenarios.map((s) => (
-                <td key={s.filing_status} className="num">
+                <td key={s.filing_status} className={numClass(s)}>
                   {formatCurrency(s.total_tax)}
                 </td>
               ))}
@@ -258,7 +298,7 @@ function ComparisonCard({
             <tr>
               <th scope="row">Difference</th>
               {c.scenarios.map((s) => (
-                <td key={s.filing_status} className="num">
+                <td key={s.filing_status} className={numClass(s)}>
                   {differenceText(s)}
                 </td>
               ))}
@@ -266,7 +306,7 @@ function ComparisonCard({
             <tr>
               <th scope="row">Deduction</th>
               {c.scenarios.map((s) => (
-                <td key={s.filing_status} className="num">
+                <td key={s.filing_status} className={numClass(s)}>
                   {deductionText(s)}
                 </td>
               ))}
@@ -292,7 +332,7 @@ function ComparisonCard({
                   {withReturns.map((s) => (
                     // scope="col", not "colgroup": the table has no <colgroup> to point at, and a
                     // header spanning columns covers each column it spans (AccountsCard's rule).
-                    <th key={s.filing_status} scope="col" colSpan={s.returns.length} className="num">
+                    <th key={s.filing_status} scope="col" colSpan={s.returns.length} className={numClass(s)}>
                       {scenarioTitle(s)}
                     </th>
                   ))}
@@ -300,7 +340,7 @@ function ComparisonCard({
                 <tr>
                   {withReturns.flatMap((s) =>
                     s.returns.map((r, i) => (
-                      <th key={`${s.filing_status}-${i}`} scope="col" className="num">
+                      <th key={`${s.filing_status}-${i}`} scope="col" className={numClass(s)}>
                         {returnTitle(s, r)}
                       </th>
                     )),
@@ -311,20 +351,20 @@ function ComparisonCard({
                 {LINE_ROWS.map((line) => (
                   <tr key={line.key}>
                     <th scope="row">{line.label}</th>
-                    {cells(withReturns, (r) => formatCurrency(r.lines[line.key]))}
+                    {cells(withReturns, (r) => formatCurrency(r.lines[line.key]), numClass)}
                   </tr>
                 ))}
                 <tr className="filing-total-row">
                   <th scope="row">Total</th>
-                  {cells(withReturns, (r) => formatCurrency(r.total_tax))}
+                  {cells(withReturns, (r) => formatCurrency(r.total_tax), numClass)}
                 </tr>
                 <tr>
                   <th scope="row">AGI</th>
-                  {cells(withReturns, (r) => formatCurrency(r.agi))}
+                  {cells(withReturns, (r) => formatCurrency(r.agi), numClass)}
                 </tr>
                 <tr>
                   <th scope="row">Deduction</th>
-                  {cells(withReturns, returnDeductionText)}
+                  {cells(withReturns, returnDeductionText, numClass)}
                 </tr>
               </tbody>
             </table>

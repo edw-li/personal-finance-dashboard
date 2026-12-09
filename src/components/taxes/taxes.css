@@ -260,25 +260,44 @@
   border-radius: 4px;
 }
 
-.bracket-block {
-  margin-bottom: 1.25rem;
+/* ── The Tax tables editor (2026-12-08 tax-tables redesign spec §2) ──────────────────────────
+   Top to bottom: the status bar, the clone callout, the deductions & credits sub-card, the entry
+   rules, then the tables as cards in two sections — Income tax and Payroll taxes. Every figure and
+   every control the editor drew before is still drawn, under the name it had; what is new is the
+   sections' titles, each table's line saying what it applies to, and a tab's "not set up". */
+
+/* The two sections, each a titled run of table cards. The title carries a rule to the card's
+   edge, so the eye reads the break between the kinds of tax before it reads a single card. */
+.bracket-section {
+  margin-top: 1.5rem;
 }
 
-.bracket-block > .eyebrow {
-  margin-bottom: 0.4rem;
+.bracket-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
   color: var(--text);
 }
 
-/* The jurisdictions in two independent columns (2026-09-25 polish spec §3.5, TPC-12d): a stack each,
-   the split chosen by BracketsEditor from the tables' estimated heights, so a short table never leaves
-   a ragged gap beside a tall one (up to 152px under the old grid's rows, 447px at three columns). Each
-   group is a form plus its optional per-person strip, so a strip stays under the table it qualifies.
-   Two columns down to 900px of PAGE — the named container, so 1280 (≈990px) keeps two and the dock
-   gets one — then the stacks stack, still in JURISDICTIONS order. */
+.bracket-section-title::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+/* The jurisdictions in two independent columns per section (2026-09-25 polish spec §3.5, TPC-12d):
+   a stack each, the split chosen by BracketsEditor from the cards' estimated heights, so a short
+   card never leaves a ragged gap beside a tall one. Each card is a form plus its optional
+   per-person strip, so a strip stays under the table it qualifies. Two columns down to 900px of
+   PAGE — the named container, so 1280 (≈990px) keeps two and the dock gets one — then the stacks
+   stack, still in section order. */
 .bracket-columns {
   display: flex;
   align-items: flex-start;
-  gap: 1rem 2rem;
+  gap: 1rem;
 }
 
 .bracket-column {
@@ -296,96 +315,181 @@
   }
 }
 
-.bracket-columns .bracket-block {
-  margin-bottom: 0;
+/* One jurisdiction's card: raised off the editor's own surface, so each kind of bracket is an
+   object of its own rather than a run of rows that flows into the next. */
+.bracket-group {
+  padding: 0.85rem 1rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  min-width: 0;
 }
 
-.bracket-columns .bracket-block.has-person-strip {
-  margin-bottom: 0.55rem;
+.bracket-card-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
 }
 
-.bracket-columns .bracket-person-strip {
-  margin-bottom: 0;
+/* What the engine applies the table to (spec §2.8), one muted line under the title. */
+.bracket-card-note {
+  margin: 0.15rem 0 0.55rem;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
-.bracket-table {
-  max-width: 560px;
+/* Compact rows (spec §2.8): one box tall, the echo floated out of the flow below. */
+.bracket-table td {
+  padding: 0.25rem 0.5rem;
 }
 
-.bracket-table .field-input {
-  width: 110px;
+.bracket-table th:first-child,
+.bracket-table td:first-child {
+  width: 2rem;
+  color: var(--muted);
 }
 
-.bracket-table .drill-hint {
+/* The rate box fits "37.005%"; the threshold box "$10,000,000.00" — at 110px "$1,536,426.00"
+   was clipped (spec §2.8). */
+.bracket-rate-cell .field-input {
+  width: 6rem;
+}
+
+.bracket-threshold-cell {
+  position: relative;
+}
+
+.bracket-threshold-cell .field-input {
+  width: 9.5rem;
+}
+
+/* The money echo of the threshold being typed: shown only while its box has focus, as a tag that
+   floats over the row beneath — blurred, the box itself reads the money back, so a second copy
+   under every threshold was pure repetition. It stays in the DOM either way. */
+.bracket-table .bracket-echo {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  top: calc(100% - 0.35rem);
+  right: 0.5rem;
+  margin: 0;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgb(var(--shadow));
+  font-size: 0.72rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.bracket-threshold-cell:focus-within > .bracket-echo:not(:empty) {
   display: block;
-  margin: 0.15rem 0 0;
-  font-size: 0.7rem;
 }
 
-.bracket-table .empty-note {
-  padding: 0.5rem 0;
+/* Each row's remove: an × with the row's full name, quiet until it is pointed at. */
+.bracket-row-action {
+  width: 2.25rem;
+  text-align: right;
 }
 
+.bracket-table .bracket-row-remove {
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.bracket-table .bracket-row-remove:hover {
+  border-color: var(--border);
+  background: var(--fill);
+  color: var(--negative);
+}
+
+/* An empty table's line, at the card's left edge rather than centred in a tall band of its own. */
+.bracket-group .empty-note {
+  padding: 0.5rem 0 0.15rem;
+  font-size: 0.8rem;
+  text-align: left;
+}
+
+/* The card's footer: Add bracket, Save, a person's Remove or Discard, and the save status. */
 .bracket-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
-  margin-top: 0.5rem;
+  margin-top: 0.6rem;
 }
 
-.bracket-actions .button,
-.bracket-table .button {
+.bracket-actions .button {
   padding: 0.3rem 0.7rem;
   font-size: 0.8rem;
 }
 
-/* A per-worker block that carries a strip keeps its own group tight: the person cards below
-   belong to IT, not to the next jurisdiction, so the air goes under the strip instead. */
-.bracket-block.has-person-strip {
-  margin-bottom: 0.55rem;
-}
-
-/* The per-person strip: one card per earner under a per-worker default table. Indented,
-   with a rule down the side, because these tables are exceptions TO the table above them —
-   at the same left edge they would read as two more defaults. */
+/* The per-person strip: inside the card under a divider, one inset panel per earner — these tables
+   are exceptions TO the default above them, so they sit inside its card rather than beside it. */
 .bracket-person-strip {
   display: grid;
-  gap: 0.7rem;
-  margin: 0 0 1.25rem 0.2rem;
-  padding-left: 0.9rem;
-  border-left: 2px solid var(--border);
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
 }
 
 .bracket-person {
   display: grid;
-  /* justify-items, not a width: the add/discard card is one button wide and must not
-     stretch across the card the way a table does. */
+  /* justify-items, not a width: the add card is one button wide and must not stretch across the
+     card the way a table does. */
   justify-items: start;
   gap: 0.35rem;
 }
 
+/* A person's own table (stored, or a draft): an inset panel, the table across it. */
+form.bracket-person {
+  justify-items: stretch;
+  padding: 0.6rem 0.75rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
 .bracket-person-head {
   margin: 0;
-  font-size: 0.72rem;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* The offer to start a person's table: a dashed "add" shape, so it reads as a slot to fill. */
+.bracket-person .bracket-person-add {
+  padding: 0.35rem 0.75rem;
+  border-style: dashed;
+  background: transparent;
   color: var(--muted);
-}
-
-/* justify-items: start above sizes every child to its content, which left a 422 sentence as
-   wide as its longest word. The banner is the one child that speaks for the whole card. */
-.bracket-person > .error-banner {
-  justify-self: stretch;
-}
-
-/* The strip's own buttons wear the compact size the bracket tables' do. */
-.bracket-person .button {
-  padding: 0.3rem 0.7rem;
   font-size: 0.8rem;
+}
+
+.bracket-person .bracket-person-add:hover {
+  border-color: var(--muted);
+  color: var(--text);
 }
 
 .bracket-person-strip > .drill-hint {
   margin: 0;
   max-width: 62ch;
+}
+
+/* The entry rules, just above the tables they govern (spec §2.6). */
+.bracket-rules {
+  max-width: 110ch;
+  margin: 0;
 }
 
 /* --- what-if panel --- */
@@ -671,30 +775,174 @@
   margin-left: 0.5rem;
 }
 
-/* The status row sits between the card's hint and the grid: an eyebrow naming what the control
-   is FOR, the .segmented (panels.css's), and the hint. Only its placement is this file's business. */
+/* The status bar (2026-12-08 redesign spec §2.2): first under the card's title, on a raised band
+   of its own — the label naming what the control is FOR with its hint beside it, then the
+   .segmented (shell.css's) at a larger size with the pressed status in the accent. Each rule names
+   .segmented as well, so it outranks shell.css's and panels.css's whatever order they load in. */
 .bracket-status-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-bottom: 1rem;
+  gap: 0.6rem 0.9rem;
+  margin: 0.35rem 0 1rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
 }
 
-.bracket-status-row > .eyebrow {
-  margin: 0;
+.bracket-status-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
 }
 
-.bracket-status-tabs {
+.bracket-status-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.segmented.bracket-status-tabs {
+  flex-wrap: wrap;
   margin-bottom: 0;
+  background: var(--surface);
 }
 
+.segmented.bracket-status-tabs button {
+  padding: 0.45rem 0.95rem;
+  font-size: 0.88rem;
+}
+
+.segmented.bracket-status-tabs button:not(.active):hover {
+  color: var(--text);
+}
+
+/* The pressed tab in the accent, its ink --on-accent (the primary button's pair: 6.0:1 dark,
+   5.1:1 light), painted by the button itself — the group draws no sliding indicator — and at the
+   tabs' own weight, so pressing one never shifts the others along. */
+.segmented.bracket-status-tabs button.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Its focus ring: shell.css draws the accent 2px inside the button, which on the accent fill vanishes
+   (1:1) — so the pressed tab's ring is drawn in the fill's own ink, inset so a band of accent frames it
+   (6.0:1 dark, 5.1:1 light). Enter on a tab keeps focus there as it becomes pressed, and the figures
+   card's Undo hands focus to it once the card that offered the Undo has gone. */
+.segmented.bracket-status-tabs button.active:focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: -4px;
+}
+
+/* A tab's mark: "this year's status", or a dashed "not set up". Outlined in its own ink, so it
+   reads on the accent fill as well as off it; the parentheses a reader hears are visually hidden. */
+.bracket-tab-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.segmented.bracket-status-tabs button:not(.active) .bracket-tab-mark {
+  color: var(--accent);
+}
+
+.bracket-tab-mark.is-quiet {
+  border-style: dashed;
+  font-weight: 500;
+}
+
+.segmented.bracket-status-tabs button:not(.active) .bracket-tab-mark.is-quiet {
+  color: var(--muted);
+}
+
+/* The clone (spec §2.4): a callout with the accent rule, ahead of the figures it also fills. */
 .bracket-clone {
-  margin-bottom: 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
 }
 
 .bracket-clone .drill-hint {
-  max-width: 62ch;
+  flex: 1 1 32rem;
+  max-width: 80ch;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+/* The status' deductions & credits (spec §2.5): a sub-card over the tables, the accent in its
+   border so it reads as the status' own figures rather than one more table. */
+.status-figures {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface-2));
+}
+
+.status-figures-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  margin-bottom: 0.7rem;
+}
+
+.status-figures-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.status-figures-for {
+  padding: 0.05rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* The three side by side: a label over each box, its "last year's" offer under it on a line that is
+   held whether or not the offer shows, so clearing a box never moves the card's Save. */
+.status-figures-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 0.75rem 1.25rem;
+}
+
+.status-figures-grid .tax-input-row {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(1.6rem, auto);
+  align-items: start;
+  gap: 0.3rem;
+}
+
+.status-figures-grid .tax-input-row:hover {
+  background: none;
+}
+
+.status-figures-grid .field-input {
+  max-width: 13rem;
+}
+
+.status-figures .bracket-actions {
+  margin-top: 0.35rem;
 }
 
 /* The one badge that is a TO-DO rather than a label: --warn, matching the MFS caveat's rule
@@ -993,6 +1241,59 @@
 /* The unmarried reference is never an option on a married year: its figure is muted. */
 .filing-reference .stat-value-figure {
   color: var(--muted);
+}
+
+/* The recommended option in green (2026-12-08 tax-tables redesign spec §1), the house's --positive: the
+   tile its slot holds, the pill in that tile and in the column's header, and the column's wash. The wash
+   stays at 7% so green text on it keeps 4.5:1 in the light theme (4.65; 6.25 in dark), and the pill's
+   ink is --on-accent, which inverts with the theme exactly as the green does (7.7:1 dark, 5.1:1 light). */
+.filing-recommended > .stat-tile {
+  border-color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 7%, var(--surface));
+}
+
+/* The tile's pill: StatTile's .stat-badge, filled. It never narrows to the 4.5rem a long status word
+   wraps to in a narrow header (panels.css), because the mark and its word must stay on one line. */
+.filing-recommended .stat-badge {
+  max-width: none;
+  background: var(--positive);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.filing-recommended-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+/* The header's pill: panels.css' .badge, filled the same way. An inline-flex box sits on its mark's
+   bottom edge, so it is centred on the words beside it rather than raising the header's line. */
+.badge.badge-recommended {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  vertical-align: middle;
+  border-color: var(--positive);
+  background: var(--positive);
+  color: var(--on-accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.filing-table .is-recommended {
+  background: color-mix(in srgb, var(--positive) 7%, transparent);
+}
+
+/* The column's cap: a green bar along the top of its first header cell — the status' own heading in
+   both tables (the per-return table's second row names returns, and goes without). */
+.filing-table thead tr:first-child th.is-recommended {
+  box-shadow: inset 0 3px 0 var(--positive);
+}
+
+.filing-table .filing-total-row td.is-recommended {
+  color: var(--positive);
 }
 
 /* A door for a column no headline line names (the reference, an unmarried year's Single). */

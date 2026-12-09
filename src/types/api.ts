@@ -973,16 +973,18 @@ export interface PersonBracketsOut {
 }
 
 // A Record, not a fixed key set: the six known jurisdictions are always present, and an
-// importer-written extra one survives a read. Drive render order from `JURISDICTIONS`
-// (src/api/taxes.ts) and append whatever else came back.
+// importer-written extra one survives a read. `JURISDICTIONS` (src/api/taxes.ts) names the known
+// six; the Tax tables editor draws them in its own sections' order and whatever else came back
+// after them, read-only.
 export interface TaxBracketsOut {
   year: number
   // WHICH status' tables these are. The GET defaults to 'single' rather than the year's own
   // status, so a caller that cares always names one.
   filing_status: FilingStatus
-  // Every status this YEAR has at least one stored bracket row for, sorted — the editor's
-  // tab set, so an MFJ table entered ahead of the wedding stays reachable from a year still
-  // filed single.
+  // Every status this YEAR has at least one stored bracket row or deductions & credits figure
+  // for, sorted — the editor's tab set, so an MFJ table entered ahead of the wedding stays
+  // reachable from a year still filed single. A tab it leaves out wears "not set up", except the
+  // tab on screen, which answers from its own payload.
   statuses_with_rows: FilingStatus[]
   // The DEFAULT tables: what everyone on the return walks unless they have their own.
   jurisdictions: Record<string, TaxBracketOut[]>

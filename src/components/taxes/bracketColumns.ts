@@ -1,16 +1,18 @@
-// A bracket group's parts, in pixels at the comfortable density, calibrated on the production copy in
-// Edge (2026-09-25): a bracket row is 61.5px (its two boxes and the echo line under the threshold), a
-// table's heading, column heads and button row 88.5px. In a per-worker strip the helper sentence is
-// ~31px, an earner's "Add a table" offer ~32px and their own table ~89px plus its rows, with 0.7rem
-// between the strip's items and the group's ~9px margin above the strip. Compact density scales them
-// all alike, so the split they choose holds there too.
-const ROW = 62
-const TABLE = 88
-const STRIP_MARGIN = 9
-const STRIP_GAP = 11
-const HELPER = 31
-const OFFER = 32
-const PERSON_TABLE = 89
+// A bracket card's parts, in pixels at the comfortable density, recalibrated on a local copy of the
+// production data in Edge for the card layout (2026-12-08 tax-tables redesign): a bracket row is 39.8px
+// (one box tall — the threshold's echo floats over the row below while its box has focus), a card's
+// padding, title, description line, column heads and button row 147.3px. Under a per-worker table the
+// strip's divider — its margin, rule and padding — is 28.2px; in it the helper sentence is ~48px (three
+// lines at a two-column card's width), an earner's "Add a table" offer ~30px and their own table ~120px
+// plus its rows, with 0.6rem between the strip's items. Compact density scales them all alike, so the
+// split they choose holds there too.
+const ROW = 40
+const TABLE = 147
+const STRIP_MARGIN = 28
+const STRIP_GAP = 10
+const HELPER = 48
+const OFFER = 30
+const PERSON_TABLE = 120
 
 /**
  * A bracket group's height, estimated from what it holds (2026-09-25 polish spec §3.5): the table's
@@ -33,7 +35,7 @@ export function groupWeight(rows: number, strip?: { helper: boolean; people: rea
  * Where the second column starts (spec §3.5, TPC-12d): the contiguous split of `weights` whose two
  * columns come closest in height — each column charged `gap` between its groups — a tie keeping the
  * longer column first. Contiguous on purpose — the first column reads down, then the second — so the
- * tables stay in JURISDICTIONS order for the eye, the keyboard and a screen reader, in two columns or
+ * tables stay in their section's order for the eye, the keyboard and a screen reader, in two columns or
  * one. Fewer than two groups stay together.
  */
 export function balancedSplit(weights: readonly number[], gap = 0): number {

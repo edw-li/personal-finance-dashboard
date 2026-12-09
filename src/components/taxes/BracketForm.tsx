@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { ReactNode } from 'react'
+import { Plus } from 'lucide-react'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -46,6 +47,7 @@ export default function BracketForm({
       {children}
       <div className="bracket-actions">
         <BusyButton type="button" className="button" aria-label={`Add ${title} bracket`} inert={!canAdd || busy} onClick={onAdd}>
+          <Plus size={14} aria-hidden="true" />
           Add bracket
         </BusyButton>
         <SaveButton ref={saveRef} state={status} type="submit" data-entry-primary="" className="button button-primary" aria-label={`Save ${title} brackets`} aria-disabled={busy || !dirty}>

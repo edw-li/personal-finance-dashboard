@@ -115,6 +115,16 @@ afterEach(() => {
 })
 
 describe('StatusFiguresCard (2026-12-07 spec §10.2)', () => {
+  // A sub-card of its own (2026-12-08 tax-tables redesign spec §2.5): the heading stays "Deductions &
+  // credits", and the status it is for is named beside it rather than in it.
+  it('names its status beside the heading, outside it', () => {
+    mount()
+    const heading = screen.getByRole('heading', { level: 3, name: 'Deductions & credits' })
+    expect(heading.closest('form')?.classList.contains('status-figures')).toBe(true)
+    expect(heading.parentElement?.querySelector('.status-figures-for')?.textContent).toBe('Married filing jointly')
+    expect(heading.closest('form')?.querySelector('.tax-input-grid')?.classList.contains('status-figures-grid')).toBe(true)
+  })
+
   it('shows the stored figures, and offers last year’s only to an empty box', () => {
     mount()
     expect(screen.getByText('Deductions & credits')).toBeTruthy()
