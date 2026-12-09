@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { useEscapeCancel } from './reveal'
@@ -31,7 +31,9 @@ export interface FormInset {
   /** Open for adding, committed before it returns, so a reveal or a focus right after it finds the
    *  form on screen. */
   open: () => void
-  /** Hide the inset — its draft stays as typed — and put focus on the slot. */
+  /** Hide the inset — its draft stays as typed — and put focus on the slot. Any other way the inset
+   *  hides with focus inside it (an edit saved or cancelled before the page moved focus on) also
+   *  hands focus to the slot, so it never drops to <body>; the page's own later move still lands. */
   close: () => void
   /** The slot's button: Close and the delete fallbacks focus it. */
   slotRef: RefObject<HTMLButtonElement | null>
@@ -54,5 +56,18 @@ export function useFormInset({ formRef, editing, empty, initiallyOpen = false }:
     slotRef.current?.focus()
   }, [])
   useEscapeCancel(formRef, close, closable)
+  // An inset that hides with focus inside it drops focus to <body>: an edit's save ends the edit before
+  // its reload lands and the page focuses the saved row, and an edit-only button (Cancel) unmounts with
+  // the edit. The slot, standing where the inset was, takes focus until the page moves it on. Checked
+  // before the browser paints: focus is then still on the hidden control, or already on <body> if that
+  // control was removed. A page that has already moved focus out of the form is left alone.
+  const wasShown = useRef(shown)
+  useLayoutEffect(() => {
+    const form = formRef.current
+    const active = document.activeElement
+    const lost = active === null || active === document.body || (form !== null && form.contains(active))
+    if (wasShown.current && !shown && lost) slotRef.current?.focus({ preventScroll: true })
+    wasShown.current = shown
+  }, [shown, formRef])
   return { shown, closable, open, close, slotRef, formRef }
 }

@@ -62,7 +62,9 @@ file:line citations, beside 1440 px production screenshots. Each lane's plan cit
    says what the list is, and the one rule a user must know before typing. The rest of a long
    paragraph moves verbatim into the title's InfoHint.
 3. **The list**, unchanged in content and order.
-4. **The add slot:** a dashed `FormAddSlot` under the list, reading **"+ New ‹thing›"**:
+4. **The add slot:** a dashed `FormAddSlot` under the list, reading **"+ New ‹thing›"**. The page
+   writes the words out in full (`label="+ New card"`), so the guide's label fence finds them in
+   the source:
    - "+ New profile", "+ New grant", "+ New exception", "+ New card", "+ New category" (both the
      cards' and Settings' categories), "+ New account", "+ New member".
    - The word "New" keeps the slot distinct from every existing button name. Tests query "Add grant"
@@ -74,7 +76,8 @@ file:line citations, beside 1440 px production screenshots. Each lane's plan cit
    - a title row (`.form-inset-head`: the title, then the mode's words);
    - the grouped fields (§1.3);
    - the foot (`.form-inset-foot`): today's buttons and status text ("Saved ✓", "Unsaved changes",
-     errors), plus a **Close** button in add mode.
+     errors), plus `FormInsetClose` in add mode. It shows the word **Close**, and its accessible name
+     says which form it shuts ("Close the new card form"), because a page can hold several insets.
 
 Comp reviews keep their "Record a comp review" button and form as they are. They are the precedent;
 only their rules paragraph becomes a rules line (§3.2).
@@ -95,6 +98,12 @@ const inset = useFormInset({
 // inset.open()    open for adding, committed (flushSync) before it returns
 // inset.close()   hide (the draft stays), focus the slot
 // inset.slotRef   the slot's button
+
+<FormAddSlot inset={inset} label="+ New card" draftKept={addDraftDirty} onOpen={reveal} />
+<form ref={formRef} className="… form-inset form-inset-raised" hidden={!inset.shown}>
+  …
+  <div className="form-inset-foot">… <FormInsetClose inset={inset} what="new card" /></div>
+</form>
 ```
 
 - **The form never unmounts.** Closed means `hidden={!inset.shown}` on the `<form>`. The grammar's
@@ -124,10 +133,14 @@ const inset = useFormInset({
   - The inset falls back to its add-mode state: closed, unless it was open for adding before the Edit
     began. Then it stays open in add mode. This needs no code: `shown` is `opened || editing || empty`.
   - The add draft that an Edit replaces is not restored; that is today's behaviour, kept.
-- **Close** is rendered only while `inset.closable`, as `<button type="button" className="button"
-  onClick={inset.close}>Close</button>` in the foot. It hides the inset, keeps the draft, and returns
-  focus to the slot. Before adding it, check that no other control on the page is named "Close"
-  (a drawer, a dialog). If one is, scope the tests' queries.
+- **Close** is `FormInsetClose`, which renders only while `inset.closable`. It hides the inset, keeps
+  the draft, and returns focus to the slot. Tests find it by its full name ("Close the new card
+  form").
+- **Focus never falls with the inset.** When the inset hides with focus inside it, or with focus
+  already dropped to `<body>` (a focused edit-only button unmounted with the edit), the hook moves
+  focus to the slot without scrolling. This covers an edit's save, which ends the edit before its
+  reload lands and the page focuses the saved row. The page's own later move still lands, and a page
+  that has already moved focus out of the form is left alone. No per-page hold is needed.
 - **Escape in add mode** closes the inset the same way. The hook binds this itself through
   `useEscapeCancel`, and only while `closable`, so the edit's own Escape-cancel never runs alongside
   it. An AmountInput's first Escape still only reverts its cell (it claims the key).
@@ -158,6 +171,8 @@ const inset = useFormInset({
   - Remove the page CSS that upper-cases or small-caps form labels (`.comp-form label` and the
     others), or scope it away from the inset. A page rule that outranks `.form-field` would otherwise
     win.
+- **An inset with one group** has no fieldset and no legend: its fields sit straight in a
+  `.form-fields` grid, and the inset's title names them.
 - **A field's note** (`.form-field-note`) sits under its control.
   - The grid aligns its fields to the start, so a note never lifts a neighbour's box.
   - Labels fit one line at the grid's narrowest column (11rem). A longer label wraps, and only its

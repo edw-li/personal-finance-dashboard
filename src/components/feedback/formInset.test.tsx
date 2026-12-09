@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FormAddSlot } from './FormAddSlot'
+import { FormAddSlot, FormInsetClose } from './FormAddSlot'
 import { revealEditor, useEscapeCancel } from './reveal'
 import { useFormInset } from './useFormInset'
 
@@ -13,8 +13,20 @@ afterEach(() => {
 
 /** A manage card in miniature: a list, its "+ New card" slot, and the add/edit form drawn as an inset.
  *  `rows` null is the list still loading. Edit opens the row the way the pages do — the editing flag
- *  committed in a flushSync, then revealEditor — and the edit's own Escape cancels it. */
-function Card({ rows, initiallyOpen, onOpen }: { rows: string[] | null; initiallyOpen?: boolean; onOpen?: () => void }) {
+ *  committed in a flushSync, then revealEditor — and the edit's own Escape cancels it. Save ends the
+ *  edit the way a page's save does before its reload lands: focus is left where it was, in the form;
+ *  with `landOnRow` the page moves it to the row's Edit first. */
+function Card({
+  rows,
+  initiallyOpen,
+  onOpen,
+  landOnRow = false,
+}: {
+  rows: string[] | null
+  initiallyOpen?: boolean
+  onOpen?: () => void
+  landOnRow?: boolean
+}) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -38,19 +50,26 @@ function Card({ rows, initiallyOpen, onOpen }: { rows: string[] | null; initiall
           </li>
         ))}
       </ul>
-      <FormAddSlot inset={inset} thing="card" draftKept={draft !== '' && editing === null} onOpen={onOpen} />
+      <FormAddSlot inset={inset} label="+ New card" draftKept={draft !== '' && editing === null} onOpen={onOpen} />
       <form ref={formRef} aria-label="Card form" className="form-inset" hidden={!inset.shown}>
         <input aria-label="Card name" value={draft} onChange={(event) => setDraft(event.target.value)} />
         {editing !== null && (
-          <button type="button" onClick={() => setEditing(null)}>
-            Cancel
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                if (landOnRow) screen.getByRole('button', { name: `Edit ${editing}` }).focus()
+                setEditing(null)
+              }}
+            >
+              Save
+            </button>
+            <button type="button" onClick={() => setEditing(null)}>
+              Cancel
+            </button>
+          </>
         )}
-        {inset.closable && (
-          <button type="button" onClick={inset.close}>
-            Close
-          </button>
-        )}
+        <FormInsetClose inset={inset} what="new card" />
       </form>
     </>
   )
@@ -62,6 +81,7 @@ const form = () => document.querySelector<HTMLFormElement>('form[aria-label="Car
 const slot = (name: string | RegExp = '+ New card') => screen.getByRole('button', { name, hidden: true })
 const slotRow = () => slot(/^\+ New card/).parentElement!
 const nameBox = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Card name' })
+const closeButton = () => screen.getByRole('button', { name: 'Close the new card form' })
 
 describe('useFormInset and FormAddSlot', () => {
   it('starts closed over a list with rows: the form hidden, the slot offered', () => {
@@ -79,7 +99,7 @@ describe('useFormInset and FormAddSlot', () => {
     rerender(<Card rows={[]} />)
     expect(form().hidden).toBe(false)
     expect(slotRow().hidden).toBe(true)
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close the new card form' })).toBeNull()
   })
 
   it('keeps the inset open after the first row lands in an empty list', () => {
@@ -87,7 +107,7 @@ describe('useFormInset and FormAddSlot', () => {
     rerender(<Card rows={[]} />)
     rerender(<Card rows={['Visa']} />)
     expect(form().hidden).toBe(false)
-    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+    expect(closeButton()).toBeTruthy()
   })
 
   it('mounts open when asked', () => {
@@ -115,7 +135,7 @@ describe('useFormInset and FormAddSlot', () => {
     render(<Card rows={['Visa']} />)
     fireEvent.click(slot())
     fireEvent.change(nameBox(), { target: { value: 'Discover' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(closeButton())
     expect(form().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New card · draft kept'))
     fireEvent.click(slot('+ New card · draft kept'))
@@ -144,10 +164,46 @@ describe('useFormInset and FormAddSlot', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit Amex' }))
     expect(form().hidden).toBe(false)
     expect(document.activeElement).toBe(nameBox())
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close the new card form' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(form().hidden).toBe(true)
     expect(slotRow().hidden).toBe(false)
+  })
+
+  it('labels Close for the form it closes, and shows the word Close', () => {
+    render(<Card rows={['Visa']} />)
+    fireEvent.click(slot())
+    expect(closeButton().textContent).toBe('Close')
+    expect(closeButton().getAttribute('type')).toBe('button')
+  })
+
+  it('moves focus to the slot when an edit ends with focus still in the hidden form', () => {
+    render(<Card rows={['Visa', 'Amex']} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Amex' }))
+    const save = screen.getByRole('button', { name: 'Save' })
+    save.focus()
+    fireEvent.click(save)
+    expect(form().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot())
+  })
+
+  it('moves focus to the slot when an edit ends on Escape from a box that stays in the hidden form', () => {
+    render(<Card rows={['Visa', 'Amex']} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Amex' }))
+    expect(document.activeElement).toBe(nameBox())
+    fireEvent.keyDown(nameBox(), { key: 'Escape' })
+    expect(form().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot())
+  })
+
+  it('leaves focus where the page put it when the page moved it out of the form first', () => {
+    render(<Card rows={['Visa', 'Amex']} landOnRow />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Amex' }))
+    const save = screen.getByRole('button', { name: 'Save' })
+    save.focus()
+    fireEvent.click(save)
+    expect(form().hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Amex' }))
   })
 
   it('stays open in add mode when an edit ends that began with the form open for adding', () => {
@@ -156,6 +212,6 @@ describe('useFormInset and FormAddSlot', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
     fireEvent.keyDown(nameBox(), { key: 'Escape' })
     expect(form().hidden).toBe(false)
-    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+    expect(closeButton()).toBeTruthy()
   })
 })
