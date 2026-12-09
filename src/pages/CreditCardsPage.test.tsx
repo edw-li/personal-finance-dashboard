@@ -1182,11 +1182,17 @@ describe('CreditCardsPage — task views', () => {
     renderPage()
     await screen.findByRole('heading', { name: /Rewards matrix/ })
     fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    // The press opens the roster's inset and lands the caret in its name box (2026-12-08 manage
+    // tabs redesign spec §1.6).
     const name = await screen.findByLabelText('Card name')
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(rosterForm().hidden).toBe(false)
     fireEvent.change(name, { target: { value: 'Travel card draft' } })
     fireEvent.click(screen.getByRole('tab', { name: 'Rewards' }))
     expect(screen.queryByRole('heading', { name: /Card roster/ })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
+    // Back on Manage the inset is still open, the draft as typed.
+    expect(rosterForm().hidden).toBe(false)
     expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Travel card draft')
     expect(createCreditCard).not.toHaveBeenCalled()
   })
@@ -2615,5 +2621,54 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
     expect(rosterForm().hidden).toBe(false)
     expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('New card')
     expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
+  })
+})
+
+describe('CreditCardsPage — the header’s "+ Add card" lands in the roster’s inset (2026-12-08 manage tabs redesign spec §1.6)', () => {
+  it('switches to Manage, opens the inset and lands the caret in Card name only after the view’s scroll restore', async () => {
+    // A reader deep in Rewards: switching to Manage restores Manage's own depth (LocalSections),
+    // the top on a first visit. Each restore records where the caret stood at that moment.
+    const depth = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(600)
+    const atRestore: (Element | null)[] = []
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {
+      atRestore.push(document.activeElement)
+    })
+    onTestFinished(() => {
+      depth.mockRestore()
+      scrollTo.mockRestore()
+    })
+    renderPage()
+    await screen.findByRole('heading', { name: /Rewards matrix/ })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    const name = screen.getByLabelText('Card name')
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(rosterForm().hidden).toBe(false)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'instant' })
+    // The restore ran first: the caret was not in the name box yet when it scrolled.
+    expect(atRestore).not.toContain(name)
+  })
+
+  it('opens the inset when Manage is already the view', async () => {
+    renderPage('/credit-cards?section=manage')
+    await screen.findByText('Card roster')
+    expect(rosterForm().hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Card name')))
+    expect(rosterForm().hidden).toBe(false)
+  })
+
+  it('only puts the caret back in the edit’s name box while an edit is open', async () => {
+    renderPage('/credit-cards?section=manage')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    const name = screen.getByLabelText('Card name') as HTMLInputElement
+    const header = screen.getByRole('button', { name: '+ Add card' })
+    header.focus()
+    fireEvent.click(header)
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    // Still the edit, never add mode under it: ending it closes the inset it opened.
+    expect(name.value).toBe('SavorOne')
+    expect(screen.getByRole('button', { name: 'Save card' })).toBeTruthy()
+    fireEvent.keyDown(name, { key: 'Escape' })
+    expect(rosterForm().hidden).toBe(true)
   })
 })

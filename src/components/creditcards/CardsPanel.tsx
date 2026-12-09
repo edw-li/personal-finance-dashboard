@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useImperativeHandle, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { ApiError, errorDetail } from '../../api/client'
 import {
@@ -71,6 +72,13 @@ const EMPTY_CARD: CardFormState = {
   point_value_cents: '', authorized_users: '', opened_on: '', account_id: '', notes: '',
 }
 
+/** What the page's header asks of the roster (2026-12-08 manage tabs redesign spec §1.6). */
+export interface CardsPanelHandle {
+  /** "+ Add card": open the inset for adding — unless an edit holds it, which stays as it is — and
+   *  put the caret in the name box. */
+  openAdd: () => void
+}
+
 /**
  * Card roster: add/edit form + table. Archive = full-object PATCH flipping is_active
  * (history kept, optimizer ignores it). Batch Undo restores the card and every dependent row.
@@ -81,6 +89,7 @@ export default function CardsPanel({
   people,
   owner = null,
   onChanged,
+  ref,
 }: {
   cards: CreditCardOut[]
   accounts: AccountOut[]
@@ -88,6 +97,8 @@ export default function CardsPanel({
   people: PersonOut[]
   owner?: OwnerScope
   onChanged: () => void | Promise<void>
+  /** React 19 ref-as-prop: the page's "+ Add card" drives openAdd(). */
+  ref?: Ref<CardsPanelHandle>
 }) {
   const [form, setForm] = useState<CardFormState>(EMPTY_CARD)
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -115,6 +126,13 @@ export default function CardsPanel({
     const formEl = formRef.current
     return formEl !== null && !formEl.hidden ? formEl.querySelector<HTMLElement>('input') : slotRef.current
   }
+  useImperativeHandle(ref, () => ({
+    openAdd: () => {
+      // While an edit is open the header still only puts the caret in the edit's name box (§1.6).
+      if (editingRef.current === null) open()
+      revealEditor(formRef.current, '#card-name')
+    },
+  }), [open, editingRef])
   const deleteWithUndo = useDeleteWithUndo()
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
