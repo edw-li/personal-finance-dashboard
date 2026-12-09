@@ -435,7 +435,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         where: 'Comp → Manage → RSU grants',
         steps: [
           'When the grants appear at your broker, press **Edit** on each, add its **Award ID** and compare the vest dates.',
-          'If a real date differs from the dashboard’s, add it under **Vest-date exceptions** — press **+ New exception** when its form is closed.',
+          'If a real date differs from the dashboard’s, press **+ New exception** under **Vest-date exceptions** — the form opens in a dialog.',
         ],
         to: '/comp?section=manage',
         watch: ['Broker dates more than about two years out are placeholders — often the 15th, sometimes a Saturday. They are not real dates.'],

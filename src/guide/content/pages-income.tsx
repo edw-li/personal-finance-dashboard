@@ -191,7 +191,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Add an RSU grant',
         where: 'Comp → Manage → RSU grants',
         steps: [
-          'Press **+ New grant** under the table — with no grants yet, the form is already open.',
+          'Press **+ New grant** under the table — the form opens in a dialog.',
           'Pick the **Kind** — **New hire**, **Focal** or **Special**. It says what the grant is, and sets nothing.',
           'Fill **Label**, **Shares**, **Price at grant**, **First vest** and **Vest rounding**.',
           'From a review statement, also pick its **Review** and copy the **Grant date** and **Target value**.',
@@ -211,7 +211,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Comp → Manage → RSU grants',
         steps: [
           'A review whose statement lists focal RSUs but has no linked grant offers a chip naming the shares and the **Conversion price**.',
-          'Press it — the grant form opens filled in, linked to the review, and nothing is saved. Check the boxes, then press **Add grant**.',
+          'Press it — the grant form opens in a dialog, filled in, linked to the review, and nothing is saved. Check the boxes, then press **Add grant**.',
         ],
         to: '/comp?section=manage',
         watch: ['The chip truncates a fractional share count, because a grant counts whole shares — read it before saving.'],
@@ -249,8 +249,9 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Move a vest date',
         where: 'Comp → Manage → Vest-date exceptions',
         steps: [
-          'When your broker shows a real vest date that differs from the dashboard’s, press **+ New exception** — with none recorded yet, the form is already open.',
+          'When your broker shows a real vest date that differs from the dashboard’s, press **+ New exception** — the form opens in a dialog.',
           'Fill **Scheduled date** and **Actual date**, add an **Exception note** if it helps, then press **Add exception** — every grant’s vest that day moves.',
+          'The dialog stays open, emptied for the next one; **Close** puts it away.',
           '**Delete** removes one at once, with no confirm — the toast’s **Undo** restores it.',
         ],
         to: '/comp?section=manage',

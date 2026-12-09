@@ -358,13 +358,27 @@ describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
 
 // Comp → Manage, the list first (2026-12-08 manage tabs redesign spec §3.2, §5): the grant and
 // exception forms open from their "+ New …" slots under their lists, and a seed chip opens the grant
-// form itself — no step may still send the reader to a form that is always open.
-describe('guide content — Comp → Manage, the list first (2026-12-08 manage tabs spec §3.2)', () => {
-  it('opens the grant and exception forms from their slots', () => {
-    expect(taskText('comp-grant-add')).toContain('Press **+ New grant**')
-    expect(taskText('comp-grant-seed')).toContain('the grant form opens filled in')
-    expect(taskText('comp-vest-exception')).toContain('press **+ New exception**')
-    expect(taskText('review-broker-check')).toContain('**+ New exception**')
+// form itself — no step may still send the reader to a form that is always open. Since the dialog
+// surfaces (2026-12-09 spec §4 #1–#2, §6) each form opens in a dialog, the slot is always there
+// (D9), an empty list no longer opens its form by itself (D10), and of the two only the exceptions
+// dialog stays open after its save, for the next entry (D15).
+describe('guide content — Comp → Manage, the list first, its forms in dialogs (2026-12-08 spec §3.2; 2026-12-09 spec §6)', () => {
+  it('opens the grant and exception forms from their slots, in a dialog', () => {
+    expect(taskText('comp-grant-add')).toContain('Press **+ New grant** under the table — the form opens in a dialog.')
+    expect(taskText('comp-grant-seed')).toContain('the grant form opens in a dialog, filled in, linked to the review, and nothing is saved')
+    expect(taskText('comp-vest-exception')).toContain('press **+ New exception** — the form opens in a dialog.')
+    expect(taskText('review-broker-check')).toContain('press **+ New exception** under **Vest-date exceptions** — the form opens in a dialog.')
+  })
+
+  it('no step has an empty list open its form, or waits for a form to close (D9, D10)', () => {
+    for (const id of ['comp-grant-add', 'comp-vest-exception', 'review-broker-check']) {
+      expect(taskText(id), id).not.toContain('already open')
+      expect(taskText(id), id).not.toContain('when its form is closed')
+    }
+  })
+
+  it('says the exceptions dialog stays open for the next entry, and how it is put away (D15)', () => {
+    expect(taskText('comp-vest-exception')).toContain('The dialog stays open, emptied for the next one; **Close** puts it away.')
   })
 })
 
