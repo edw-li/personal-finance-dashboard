@@ -76,21 +76,29 @@ describe('PaycheckPage.css — the history’s right edge (2026-12-08 manage tab
   // actions are pinned right, so nothing said the columns under them run on. useScrollEdges already
   // flags the scroller (data-scroll-more); the pinned cells now fade the columns that pass under them.
   it('fades the columns that run on under the pinned actions while more lie to the right', () => {
-    const fade = declarationsFor('.paycheck-scroll[data-scroll-more~="right"] td.row-actions::before')
-    expect(declarationsFor('.paycheck-scroll[data-scroll-more~="right"] th:last-child::before')).toBe(fade)
-    expect(fade).toContain("content: '';")
-    expect(fade).toContain('position: absolute;')
-    expect(fade).toContain('top: 0;')
-    expect(fade).toContain('bottom: 0;')
-    // Clear of the pinned column's 1px hairline (panels.css's box-shadow), which stays drawn.
-    expect(fade).toContain('right: calc(100% + 1px);')
-    expect(fade).toContain('width: 1.75rem;')
-    expect(fade).toContain('background: linear-gradient(to right, transparent, var(--surface));')
-    expect(fade).toContain('pointer-events: none;')
-    // The row in edit paints --surface-2, its pinned cell too, so its fade ends there.
-    expect(declarationsFor('.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before')).toContain(
-      'background: linear-gradient(to right, transparent, var(--surface-2));',
-    )
+    // Every row's pinned cell and the header's last cell, each read on its own.
+    for (const selector of [
+      '.paycheck-scroll[data-scroll-more~="right"] td.row-actions::before',
+      '.paycheck-scroll[data-scroll-more~="right"] th:last-child::before',
+    ]) {
+      const fade = declarationsFor(selector)
+      expect(fade, selector).toContain("content: '';")
+      expect(fade, selector).toContain('position: absolute;')
+      expect(fade, selector).toContain('top: 0;')
+      expect(fade, selector).toContain('bottom: 0;')
+      // Clear of the pinned column's 1px hairline (panels.css's box-shadow), which stays drawn.
+      expect(fade, selector).toContain('right: calc(100% + 1px);')
+      expect(fade, selector).toContain('width: 1.75rem;')
+      // The strip is its own cell's fill, faded in by a mask: never a fixed colour, which draws a
+      // seam wherever the cell paints another (a saved row's flash, the row in edit).
+      expect(fade, selector).toContain('background-color: inherit;')
+      expect(fade, selector).toContain('mask-image: linear-gradient(to right, transparent, #000);')
+      expect(fade, selector).not.toMatch(/\bbackground:|var\(--surface/)
+      expect(fade, selector).toContain('pointer-events: none;')
+    }
+    // The row in edit's --surface-2 reaches its strip through the cell, as a flash does: no row
+    // paints a strip of its own.
+    expect(() => declarationsFor('.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before')).toThrow()
   })
 
   it('counts the history’s columns as they are', () => {

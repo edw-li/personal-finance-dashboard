@@ -131,7 +131,10 @@
 /* The cue that the columns run on under the pinned actions (2026-12-08 manage tabs redesign spec
    §3.1). panels.css masks a scroller's hidden edge, but not a side a pinned column holds — the
    pinned cells would cover the fade — so here the pinned cells draw it: a strip fading into their
-   own surface over the columns sliding under them, while useScrollEdges says more lie to the right.
+   own fill over the columns sliding under them, while useScrollEdges says more lie to the right.
+   The strip IS its cell's fill, inherited and faded in from the left by a mask, so it paints what
+   the cell paints: the header's and a plain row's --surface, the row in edit's --surface-2, and a
+   saved row's flash through every frame (feedback.css) — where a fixed colour would draw a seam.
    It stops clear of the column's 1px hairline (panels.css's box-shadow), which stays drawn. */
 .paycheck-scroll[data-scroll-more~="right"] td.row-actions::before,
 .paycheck-scroll[data-scroll-more~="right"] th:last-child::before {
@@ -141,13 +144,9 @@
   bottom: 0;
   right: calc(100% + 1px);
   width: 1.75rem;
-  background: linear-gradient(to right, transparent, var(--surface));
+  background-color: inherit;
+  mask-image: linear-gradient(to right, transparent, #000);
   pointer-events: none;
-}
-
-/* The row in edit paints --surface-2, its pinned cell too (below). */
-.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before {
-  background: linear-gradient(to right, transparent, var(--surface-2));
 }
 
 /* The card's rules line (.form-rules zeroes .drill-hint's margin): the history follows it at the
