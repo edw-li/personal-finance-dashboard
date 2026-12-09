@@ -1562,14 +1562,18 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
     await screen.findByText('RSU grants')
 
-    const scroller = grantsTable().parentElement as HTMLElement
-    expect(scroller.className).toBe('comp-scroll')
+    expect((grantsTable().parentElement as HTMLElement).className).toBe('comp-scroll')
     // jsdom lays nothing out: the box is faked as own properties, then announced by a scroll
-    // (useScrollEdges.test.ts's box()).
-    Object.defineProperty(scroller, 'scrollWidth', { value: 1400, configurable: true })
-    Object.defineProperty(scroller, 'clientWidth', { value: 1100, configurable: true })
-    scroller.dispatchEvent(new Event('scroll'))
-    expect(scroller.getAttribute('data-scroll-more')).toBe('right')
+    // (useScrollEdges.test.ts's box()). The hook binds its scroll listener in a passive effect, which
+    // can still be pending when the rows first show, so the box is faked and announced again until
+    // the listener has heard it.
+    await waitFor(() => {
+      const scroller = grantsTable().parentElement as HTMLElement
+      Object.defineProperty(scroller, 'scrollWidth', { value: 1400, configurable: true })
+      Object.defineProperty(scroller, 'clientWidth', { value: 1100, configurable: true })
+      scroller.dispatchEvent(new Event('scroll'))
+      expect(scroller.getAttribute('data-scroll-more')).toBe('right')
+    })
   })
 
   it('holds Close and Escape while a save is in flight, so its status is never put away unseen', async () => {
