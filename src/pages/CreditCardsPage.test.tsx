@@ -2911,10 +2911,15 @@ describe('CreditCardsPage — Categories & weights: the table’s own fixes (202
     // jsdom lays nothing out: the box is faked as own properties, then announced with a scroll
     // (useScrollEdges.test.ts's idiom). A box that fits carries no attribute.
     expect(box.hasAttribute('data-scroll-more')).toBe(false)
-    Object.defineProperty(box, 'scrollHeight', { value: 900, configurable: true })
-    Object.defineProperty(box, 'clientHeight', { value: 440, configurable: true })
-    box.dispatchEvent(new Event('scroll'))
-    expect(box.getAttribute('data-scroll-more')).toBe('bottom')
+    // The hook binds its scroll listener in a passive effect, which can still be pending when the
+    // rows first show, so the box is faked and announced again until the listener has heard it
+    // (the grants table's check in CompPage.test.tsx, 635a9a1b).
+    await waitFor(() => {
+      Object.defineProperty(box, 'scrollHeight', { value: 900, configurable: true })
+      Object.defineProperty(box, 'clientHeight', { value: 440, configurable: true })
+      box.dispatchEvent(new Event('scroll'))
+      expect(box.getAttribute('data-scroll-more')).toBe('bottom')
+    })
     box.scrollTop = 460
     box.dispatchEvent(new Event('scroll'))
     expect(box.getAttribute('data-scroll-more')).toBe('top')
