@@ -684,6 +684,16 @@ detached, hidden or inert element "succeeds" in vitest; several findings were in
 - **D20.** "Explain selection" hands the assistant the selection without its `explain` block, so the assistant's
   context and saved findings keep today's shape. Values keep `unit`/`precision`, and the movers, the tax waterfall
   and the bracket ladder send the signed figure their tooltips show; the assistant used to receive a loss as a gain.
+  Amended after the final review: the captured values follow the dialog's list, so they change with it.
+  - The clicked series comes first. On a small-multiples chart, series on the other grids are left out.
+  - The bracket ladder's diamond sends its money figure. Main sent the bracket's name as the value.
+  - A sankey node's row carries the node's own name. Main used the series name, or "Value".
+  - An event marker sends the date and label of its own category. Main used its data index, which pointed at the
+    wrong week.
+
+  The same context is what "Save finding" stores in `AssistantFinding.context`. No backend figure moves:
+  `captured_month` parses ISO months only, and these axes carry display labels ("Aug 2026"), on main as on the
+  branch.
 - **D21.** Whatever a `<Dialog>` renders keeps the page's line-height (`.dialog-host { line-height: normal }`), so a
   form looks in its dialog as it did inline (`button { font: inherit }` had made every dialog button taller). The
   body's 1.5 stays for provider-owned reading content (explain, the metric receipt, calendar details); the old
@@ -758,6 +768,10 @@ detached, hidden or inert element "succeeds" in vitest; several findings were in
   wrote the row's value into the next new-profile form.
 - **Line height.** Calendar's day dialog reads at 1.5 (`.cal-day-dialog`). Its forms stay at the foundation's
   `normal` (D21).
+- **Paycheck's form head.** The one exception to §10.1's "page JSX stays as on main": Paycheck's profile form no
+  longer renders `.form-inset-head`. The other lanes kept theirs. Nothing changes in the app, because the head is
+  hidden inside `.dialog-body`. Only the inline fallback, used when there is no dialog provider, loses the form's
+  title.
 
 ### 10.8 Open after this batch
 
@@ -770,3 +784,11 @@ detached, hidden or inert element "succeeds" in vitest; several findings were in
   browser Back leaves the dialog open over the previous tab.
 - Return focus can land on an off-screen trigger (`preventScroll`).
 - An add's reseed can show inside its dialog for one reload round trip (Paycheck).
+- A grant labelled "Shares" reads as a share count in the explain dialog. Its tooltip shows dollars. Why:
+  `selectionUnits`' vesting entry keys the Table twin's columns and the series names in one map
+  (`{ Shares: COUNT }`), and the vesting series are named after the grants. Fix: give the columns their own map.
+- The explain list prints another series with no value at that point as "Unavailable", where the tooltip drops it.
+  Example: Portfolio → Performance, the Live ping. Main listed the first week's numbers there. Fix: skip null rows
+  in the list (and so in D20's captured values).
+- Portfolio's holding heading suffix (the ticker) and its "Clear selection" exist only while the holding dialog is
+  open, so they sit inert under its scrim. Fix: drop them; the dialog's title names the holding.
