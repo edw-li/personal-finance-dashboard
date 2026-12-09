@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { StrictMode, createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -313,6 +313,42 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     } finally {
       delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
     }
+  })
+
+  describe("under StrictMode's double mount (main.tsx renders the app in it)", () => {
+    it('keepMounted: one dialog, the same parked node in the body, initialFocus landed, and parked again on close', () => {
+      render(<StrictMode><DetailPanelProvider><CardPage keepMounted initialFocus="#card-limit" /></DetailPanelProvider></StrictMode>)
+      const name = document.getElementById('card-name') as HTMLInputElement
+      expect(inHolder(name)).toBe(true)
+      // A browser's click focuses the trigger; jsdom's does not.
+      const trigger = screen.getByRole('button', { name: 'Add card' })
+      trigger.focus()
+      fireEvent.click(trigger)
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      expect(document.getElementById('card-name')).toBe(name)
+      expect(name.closest('.dialog-body')).not.toBeNull()
+      expect(document.activeElement).toBe(document.getElementById('card-limit'))
+      fireEvent.click(within(dialogOf('New card')).getByRole('button', { name: 'Close' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(inHolder(name)).toBe(true)
+      expect(document.activeElement).toBe(trigger)
+    })
+
+    it("mount-on-open: one dialog, its children mounted in the body, a child's own focus landed", () => {
+      function SelfFocus() {
+        const ref = useRef<HTMLInputElement>(null)
+        useLayoutEffect(() => ref.current?.focus(), [])
+        return <input ref={ref} aria-label="Review label" />
+      }
+      render(<StrictMode><DetailPanelProvider><CardPage><SelfFocus /></CardPage></DetailPanelProvider></StrictMode>)
+      fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      expect(document.querySelectorAll('#card-name')).toHaveLength(1)
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Review label' }))
+      fireEvent.click(within(dialogOf('New card')).getByRole('button', { name: 'Close' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.getElementById('card-name')).toBeNull()
+    })
   })
 
   describe('outside a provider (tests, embeds)', () => {

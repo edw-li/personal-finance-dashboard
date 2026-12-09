@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { StrictMode, useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dialog from '../dialog/Dialog'
 import DetailPanelProvider from '../details/DetailPanelProvider'
@@ -275,5 +275,15 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     renderCard({ initiallyOpen: true, focusOnOpen: '#card-limit' })
     expect(dialogOf('New card')).toBeTruthy()
     expect(document.activeElement).toBe(document.getElementById('card-limit'))
+  })
+
+  it("survives StrictMode's double mount: initiallyOpen opens one dialog with its caret, and Close parks the form", () => {
+    render(<StrictMode><DetailPanelProvider><Card initiallyOpen focusOnOpen="#card-limit" /></DetailPanelProvider></StrictMode>)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(document.activeElement).toBe(document.getElementById('card-limit'))
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new card form' }))
+    noDialog()
+    expect(parked()).toBe(true)
+    expect(document.activeElement).toBe(slot())
   })
 })
