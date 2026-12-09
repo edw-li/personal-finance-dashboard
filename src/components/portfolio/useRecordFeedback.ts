@@ -1,31 +1,85 @@
-import { useEffect, useRef, useState } from 'react'
-import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useDetailPanel } from '../details/DetailPanelProvider'
+import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
 import { useSaveState } from '../feedback/useSaveState'
 import { useLatest } from '../reorder/useLatest'
 
+/** The row a successful save will land on once the list reloads. */
+interface Landing {
+  id: number
+  focus: boolean
+  rows: readonly unknown[]
+  at: number
+  /** The list has reloaded (within 10 s of the save): only a dialog still open holds the landing. */
+  reloaded: boolean
+}
+
+/** Reveal, flash and (when asked) focus the saved row's Edit. */
+function landOn(attribute: string, saved: Landing): void {
+  const element = document.querySelector<HTMLElement>(`[${attribute}="${saved.id}"]`)
+  if (element === null) return
+  revealRow(element)
+  flashElement(element)
+  if (saved.focus) element.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
+}
+
+/** Reveal row `id` and focus its Edit — or, with no such row, the form's submit. */
+function focusRowIn(attribute: string, form: HTMLFormElement | null, id: number | null): void {
+  const element = id === null ? null : document.querySelector<HTMLElement>(`[${attribute}="${id}"]`)
+  if (element !== null) revealRow(element)
+  const target = element?.querySelector<HTMLButtonElement>('[data-edit]')
+    ?? form?.querySelector<HTMLButtonElement>('[type="submit"]')
+  target?.focus({ preventScroll: true })
+}
+
 /** Feedback shared by the money-entry forms. The list stays its owner's: this only remembers
- *  the form's clean seed and the row a successful save will reveal after the list reloads. */
+ *  the form's clean seed and the row a successful save will reveal after the list reloads.
+ *
+ *  Landings wait for the dialog (2026-12-09 dialog surfaces spec §10.1, review decision 3): while a
+ *  dialog is open the page under it is inert, and a reveal there would move the page behind the
+ *  scrim. A saved row whose list reloads under a dialog, and a focusRow asked for under one, land once
+ *  the dialog layer has closed — in the commit that closes it, so the provider's hand-back to the
+ *  dialog's returnTo finds the caret already on the row and leaves it there (I1). */
 export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribute: string, cleanSeed: T = form) {
   const formRef = useRef<HTMLFormElement>(null)
   const [baseline, setBaseline] = useState(cleanSeed)
   const dirty = JSON.stringify(form) !== JSON.stringify(baseline)
   const state = useSaveState({ dirty })
-  const pending = useRef<{ id: number; focus: boolean; rows: readonly unknown[]; at: number } | null>(null)
-  const current = useLatest({ rows, attribute })
+  const dialogOpen = useDetailPanel()?.dialogOpen ?? false
+  const pending = useRef<Landing | null>(null)
+  // A focusRow asked for while a dialog was open (its id, null included).
+  const heldRow = useRef<{ id: number | null } | null>(null)
+  const current = useLatest({ rows, attribute, dialogOpen })
   const row = (id: number | null) => id === null ? null
     : document.querySelector<HTMLElement>(`[${attribute}="${id}"]`)
 
   useEffect(() => {
     const saved = pending.current
     if (saved === null || saved.rows === rows) return
+    if (!saved.reloaded) {
+      if (performance.now() - saved.at > 10_000) {
+        pending.current = null
+        return
+      }
+      saved.reloaded = true
+    }
+    // Reloaded under a dialog: the layout effect below lands it once the layer closes.
+    if (dialogOpen) return
     pending.current = null
-    if (performance.now() - saved.at > 10_000) return
-    const element = document.querySelector<HTMLElement>(`[${current.current.attribute}="${saved.id}"]`)
-    if (element === null) return
-    revealRow(element)
-    flashElement(element)
-    if (saved.focus) element.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
-  }, [rows, current])
+    landOn(current.current.attribute, saved)
+  }, [rows, dialogOpen, current])
+
+  // The dialog layer closed: what waited for it lands now, ahead of the provider's own layout effect.
+  useLayoutEffect(() => {
+    if (dialogOpen) return
+    const held = heldRow.current
+    heldRow.current = null
+    if (held !== null) focusRowIn(current.current.attribute, formRef.current, held.id)
+    const saved = pending.current
+    if (saved === null || !saved.reloaded) return
+    pending.current = null
+    landOn(current.current.attribute, saved)
+  }, [dialogOpen, current])
 
   const begin = (next: T) => {
     pending.current = null
@@ -34,7 +88,7 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
   }
   const saved = (next: T, id: number | null, focus: boolean) => {
     setBaseline(next)
-    if (id !== null) pending.current = { id, focus, rows: current.current.rows, at: performance.now() }
+    if (id !== null) pending.current = { id, focus, rows: current.current.rows, at: performance.now(), reloaded: false }
   }
   const reveal = (selector?: string) => queueMicrotask(() => {
     const formElement = formRef.current
@@ -47,11 +101,14 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
     revealEditor(target, selector)
   })
   const focusRow = (id: number | null) => {
-    const element = row(id)
-    if (element !== null) revealRow(element)
-    const target = element?.querySelector<HTMLButtonElement>('[data-edit]')
-      ?? formRef.current?.querySelector<HTMLButtonElement>('[type="submit"]')
-    target?.focus({ preventScroll: true })
+    if (current.current.dialogOpen) {
+      // The move's blur still happens now — an AmountInput in the form commits into the old form,
+      // as the focus used to make it (D16) — and the landing waits for the layer to close.
+      blurActiveInside(formRef)
+      heldRow.current = { id }
+      return
+    }
+    focusRowIn(attribute, formRef.current, id)
   }
   const focusAfterDelete = (id: number) => {
     const ids = current.current.rows as readonly { id: number }[]
