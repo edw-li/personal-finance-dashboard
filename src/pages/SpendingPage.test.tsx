@@ -7,6 +7,7 @@ import type { SpendingMatrix, SpendingYearly } from '../types/api'
 import SpendingPage from './SpendingPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { addMonths, currentMonthIso } from '../utils/months'
+import { formatMonth } from '../utils/format'
 import { setServerToday } from '../utils/productToday'
 import { flowsPart, timeStatus } from '../testing/timeFixtures'
 import { fetchSpendingEvidence, REVIEW_LABELS } from '../api/monthReview'
@@ -730,6 +731,29 @@ describe('SpendingPage — the month in progress in words', () => {
     renderPage()
     const bars = await screen.findByLabelText(/Stacked bar chart of all monthly category entries/)
     expect(within(bars.closest('.chart-card') as HTMLElement).queryByText('* Month in progress')).toBeNull()
+  })
+
+  // Review round 3 (2026-12-09 dialog surfaces): the bars' explain dialog notes what their tooltip head
+  // says of the month, in its words — from a Table twin row and from a ?month= alike. A whole month
+  // notes nothing, and neither does the savings rate, whose tooltip draws every month whole.
+  it('notes the month under way on the bars’ explain dialog, from a row and from ?month=', async () => {
+    const notesOf = (label: string) =>
+      [...screen.getByRole('article', { name: `${label} selected values` }).querySelectorAll('.explain-notes li')].map(
+        (note) => note.textContent,
+      )
+    vi.mocked(fetchMatrix).mockResolvedValue(withAhead())
+    renderPage()
+    const bars = await screen.findByLabelText(/Stacked bar chart of all monthly category entries/)
+    const card = bars.closest('.chart-card') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: 'Table' }))
+    fireEvent.click(within(card).getByRole('button', { name: `Inspect ${formatMonth(ahead)}` }))
+    expect(notesOf(formatMonth(ahead))).toEqual(['Future month (in progress)'])
+    fireEvent.click(within(card).getByRole('button', { name: 'Inspect Jul 2026' }))
+    expect(notesOf('Jul 2026')).toEqual([])
+    cleanup()
+    renderPage(`/spending?month=${ahead.slice(0, 7)}`)
+    expect(await screen.findByRole('article', { name: `${formatMonth(ahead)} selected values` })).toBeTruthy()
+    expect(notesOf(formatMonth(ahead))).toEqual(['Future month (in progress)'])
   })
 })
 

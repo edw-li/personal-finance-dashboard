@@ -26,6 +26,7 @@ import {
   marginalLadderOption,
   taxTrendCsv,
   trendOption,
+  trendYearNotes,
   waterfallCsv,
   waterfallOption,
   whatIfDeltaBarOption,
@@ -680,6 +681,15 @@ describe('trendOption — the year still in progress (2026-09-23 spec §C5, §C7
     expect(hover(2, '2026').foot).toEqual(['Effective rate 32.1%'])
     expect(hover(1, '2025').head).toBe('2025')
     expect(hover(1, '2025').foot).toEqual(['Effective rate 31.5%'])
+  })
+
+  // Review round 3 (2026-12-09 dialog surfaces): the panel's own year adapter notes what that head says,
+  // in its words — the table's Status cell — and nothing for a year that has ended.
+  it("gives the explain dialog the head's estimate words for that year, and none once it has ended", () => {
+    expect(trendYearNotes(2026, '2026-09-23')).toEqual({ explain: { notes: ['Estimate (in progress)'] } })
+    expect(taxTrendCsv([summaryFixture(2026)], { today: '2026-09-23' }).rows[0].at(-1)).toBe('Estimate (in progress)')
+    expect(trendYearNotes(2025, '2026-09-23')).toEqual({})
+    expect(trendYearNotes(2026, '2027-01-02')).toEqual({})
   })
 
   it('draws nothing as an estimate without a today, or once every year has ended', () => {

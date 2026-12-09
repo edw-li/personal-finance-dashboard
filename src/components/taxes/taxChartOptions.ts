@@ -20,6 +20,7 @@ import {
 } from '../../charts/grammar'
 import { legendFor } from '../../charts/legend'
 import { WARM_TINT } from '../../charts/scales'
+import { explainNotes } from '../../charts/selection'
 import {
   INK,
   NEGATIVE,
@@ -161,6 +162,15 @@ export function isEstimateYear(year: number, today: string): boolean {
  *  words every in-progress period uses ("Sep 2026 — month to date (in progress)"): the tax
  *  year's figure is the engine's estimate, not a total to date. */
 const ESTIMATE_NOTE = 'estimate (in progress)'
+/** The same words as a sentence: the trend table's Status cell and the explain dialog's note. */
+const ESTIMATE_STATUS = `${ESTIMATE_NOTE.charAt(0).toUpperCase()}${ESTIMATE_NOTE.slice(1)}`
+
+/** What the trend's tooltip head says of `year` while it runs, as the explain dialog's note (review
+ *  round 3): "Estimate (in progress)", spread into the panel's own year selection; nothing once the
+ *  year has ended. */
+export function trendYearNotes(year: number, today: string) {
+  return explainNotes(isEstimateYear(year, today) ? ESTIMATE_STATUS : null)
+}
 
 /** The years axis with every in-progress year LABELLED "2026 (est.)". The category itself stays
  *  the bare year: the drill-in adapter, the table twin and the page's tests all read it. */
@@ -359,9 +369,7 @@ export function taxTrendCsv(
     today === undefined
       ? null
       : (year: number) =>
-          isEstimateYear(year, today)
-            ? `${ESTIMATE_NOTE.charAt(0).toUpperCase()}${ESTIMATE_NOTE.slice(1)}`
-            : ''
+          isEstimateYear(year, today) ? ESTIMATE_STATUS : ''
   return {
     headers: ['Year', ...TAX_LABELS, 'Total tax', ...(status === null ? [] : ['Status'])],
     rows: ordered.map((y) => [

@@ -37,10 +37,11 @@ import {
 } from '../../charts/grammar'
 import type { OffScalePoint } from '../../charts/grammar'
 import { markedLabels } from '../../charts/partial'
-import { drawnPartial, partlyEnteredMonths, periodColumnFor, periodNote } from '../../charts/partlyEntered'
+import { drawnPartial, partlyEnteredMonths, periodColumnFor, periodNote, periodSentence } from '../../charts/partlyEntered'
 import { legendFor } from '../../charts/legend'
 import { zeroLine } from '../../charts/markLine'
 import { budgetReference, referenceLine } from '../../charts/reference'
+import { explainNotes } from '../../charts/selection'
 import { INK, MUTED, PALETTE, SURFACE } from '../../charts/theme'
 import { rangeZoom, resolvedWindow } from '../../charts/timeZoom'
 import type { RangeState } from '../../charts/timeZoom'
@@ -295,6 +296,17 @@ export function spendingBarsOption({
     yAxis: moneyAxis({ robust }),
     series,
   }
+}
+
+/** What the bars' tooltip head says of `month` — under way, or partly entered after it ended — as the
+ *  explain dialog's note (review round 3): the head's words as a sentence (the table twin's Period cell),
+ *  spread into the page's own month selection. Given what the option was given, it says what the head
+ *  says; nothing for a whole month. */
+export function spendingBarsNotes(
+  month: string,
+  { todayIso = null, flowsDue = null }: Pick<SpendingBarsInput, 'todayIso' | 'flowsDue'>,
+) {
+  return explainNotes(periodSentence(month, todayIso, partlyEnteredMonths(flowsDue)))
 }
 
 /** One month's breakdown as the bars' drill-in: the SAME fold and colours as the stack,

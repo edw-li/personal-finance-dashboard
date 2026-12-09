@@ -22,7 +22,8 @@ import { rangeDates, snapshotAt } from './snapshotStates'
  *  a final one. Absent lists: every snapshot final. The explain dialog says the same words: the
  *  drill's data carries them (below), and the stack's own month adapter (NetWorthPage) reads this
  *  — the note belongs to the month in every mode, Share % included, where no net-worth line is drawn
- *  to carry it (2026-12-09 dialog surfaces, review minor 3). */
+ *  to carry it (2026-12-09 dialog surfaces, review minor 3). The Overview's trend reads it for its
+ *  tooltip head and its explain note alike (review round 3). */
 export function provisionalHead(ts: Pick<NetWorthTimeseries, 'months'> & Partial<Pick<NetWorthTimeseries, 'provisional' | 'recorded_on'>>) {
   return (i: number) => (ts.provisional?.[i] ? provisionalNote(ts.months[i], ts.recorded_on?.[i]) : null)
 }

@@ -2014,6 +2014,29 @@ describe('?comp= composition drill (2026-08-25 spec §2d)', () => {
     }
   })
 
+  // Review round 3 (2026-12-09 dialog surfaces): the drilled year's explain notes what the trend's
+  // tooltip head says of it, in its words — the table's Status cell — and nothing once it has ended.
+  it('notes a drilled year still in progress as the estimate its tooltip head names', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2024, 5, 15)) // mid-June 2024: 2024 has not ended, 2023 has
+    const notesOf = (label: string) =>
+      [...screen.getByRole('article', { name: `${label} selected values` }).querySelectorAll('.explain-notes li')].map(
+        (note) => note.textContent,
+      )
+    try {
+      vi.mocked(fetchAllTaxSummaries).mockResolvedValue({ years: [summaryFor(2023), summaryFor(2024)] })
+      renderPage('/taxes?comp=2024')
+      await screen.findByRole('article', { name: 'Tax year 2024 selected values' })
+      expect(notesOf('Tax year 2024')).toEqual(['Estimate (in progress)'])
+      cleanup()
+      renderPage('/taxes?comp=2023')
+      await screen.findByRole('article', { name: 'Tax year 2023 selected values' })
+      expect(notesOf('Tax year 2023')).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // Review round 1: the hint's estimate sentence and the table's mark exist only while a charted
   // year is still in progress — never as boilerplate on a book of finished years.
   it('says a year is an estimate — in the hint and the table — only while one is charted', async () => {

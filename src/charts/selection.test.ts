@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getPercentSeats } from 'echarts/lib/util/number.js'
-import { anchorFromEvent, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
+import { anchorFromEvent, explainNotes, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
 import { isApplicationSource } from '../types/metrics'
 import type { ChartSelection } from '../types/metrics'
 import type { EChartsOption } from './echarts'
@@ -472,5 +472,20 @@ describe('withChartAbout', () => {
   it('adds nothing for a card without a hint', () => {
     expect(withChartAbout(point, '')).toBe(point)
     expect(withChartAbout(point, '   ')).toBe(point)
+  })
+})
+
+// Review round 3: a page's own adapter notes what its chart's tooltip qualifies the element with — the
+// words spread into the selection it builds, as the generic adapter lists a datum's explainNote.
+describe('explainNotes', () => {
+  it('lists the words given once each, in order, and drops the blanks', () => {
+    expect(explainNotes('Month to date (in progress)', null, undefined, '', 'Not entered', 'Month to date (in progress)')).toEqual({
+      explain: { notes: ['Month to date (in progress)', 'Not entered'] },
+    })
+  })
+
+  it('adds nothing when there is nothing to note', () => {
+    expect(explainNotes()).toEqual({})
+    expect(explainNotes(null, undefined, '')).toEqual({})
   })
 })

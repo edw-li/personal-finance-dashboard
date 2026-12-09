@@ -35,11 +35,13 @@ import {
 import { windowWords, ytdStats } from '../components/overview/ytd'
 import {
   netWorthTrendCsv,
+  netWorthTrendNotes,
   netWorthTrendOption,
   notEnteredMonths,
   pickTaxSummary,
   RECENT_SPEND_MONTHS,
   recentSpendCsv,
+  recentSpendNotes,
   recentSpendOption,
   spendStats,
 } from '../components/overview/overviewChartOptions'
@@ -756,7 +758,8 @@ export default function OverviewPage() {
                   if (!data.matrix || typeof params.dataIndex !== 'number') return null
                   const index = Math.max(0, data.matrix.months.length - RECENT_SPEND_MONTHS) + params.dataIndex
                   const month = data.matrix.months[index]
-                  return month ? { kind: 'period', id: `living:${month}`, period: month, label: formatMonth(month), scope: 'Household', values: [{ label: 'Living spending', value: data.matrix.living_total?.[index] ?? null, unit: 'USD' }], source: { href: `/spending?month=${month}`, label: 'Open spending' } } : null
+                  return month ? { kind: 'period', id: `living:${month}`, period: month, label: formatMonth(month), scope: 'Household', values: [{ label: 'Living spending', value: data.matrix.living_total?.[index] ?? null, unit: 'USD' }], source: { href: `/spending?month=${month}`, label: 'Open spending' },
+                    ...recentSpendNotes(month, notEntered, { todayIso: spendToday, flowsDue: data.coverage?.time?.flows_due }) } : null
                 }}
                 footer={
                   spendFootnote !== null ? (
@@ -842,7 +845,8 @@ export default function OverviewPage() {
                   const index = params.dataIndex
                   if (!data.ts || typeof index !== 'number' || !data.ts.months[index]) return null
                   const month = data.ts.months[index]
-                  return { kind: 'period', id: `net-worth:${owner}:${month}`, period: month, label: formatMonth(month), scope: owner ?? 'Household', values: [{ label: 'Net worth', value: data.ts.net_worth[index], unit: 'USD' }], source: { href: `/net-worth?month=${month}${owner === null ? '' : `&owner=${owner}`}`, label: 'Open net worth records' } }
+                  return { kind: 'period', id: `net-worth:${owner}:${month}`, period: month, label: formatMonth(month), scope: owner ?? 'Household', values: [{ label: 'Net worth', value: data.ts.net_worth[index], unit: 'USD' }], source: { href: `/net-worth?month=${month}${owner === null ? '' : `&owner=${owner}`}`, label: 'Open net worth records' },
+                    ...netWorthTrendNotes(data.ts, index) }
                 }}
                 busy={wealth.busy} error={wealth.error} selectionScopeKey={String(owner)}
                 footer={

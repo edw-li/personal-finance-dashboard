@@ -9,6 +9,7 @@ import {
   periodColumnFor,
   periodHeaderFor,
   periodNote,
+  periodSentence,
 } from './partlyEntered'
 
 beforeEach(() => setServerToday('2026-10-03'))
@@ -92,5 +93,27 @@ describe('the table twin and the footnote', () => {
     )
     expect(partialFootnote(['2026-10-01'], '2026-10-03', PARTLY)).toBe('* Month in progress')
     expect(partialFootnote(['2026-08-01'], '2026-10-03', PARTLY)).toBeNull()
+  })
+})
+
+// Review round 3: the head's note as a sentence is the one string the table twin's Period cell and an
+// explain dialog's note both print, so neither can drift from the tooltip.
+describe('periodSentence — the head’s words, capitalised', () => {
+  it('says what the head says of a partly entered month and of one under way', () => {
+    expect(periodSentence('2026-09-01', '2026-10-03', PARTLY)).toBe('Spending partly entered (due by Oct 15)')
+    expect(periodSentence('2026-10-01', '2026-10-03', PARTLY)).toBe('Month to date (in progress)')
+    expect(periodSentence('2026-11-01', '2026-10-03', PARTLY)).toBe('Future month (in progress)')
+    for (const month of ['2026-09-01', '2026-10-01', '2026-11-01']) {
+      const note = periodNote(month, '2026-10-03', PARTLY) ?? ''
+      expect(periodSentence(month, '2026-10-03', PARTLY)?.toLowerCase()).toBe(note.toLowerCase())
+    }
+  })
+
+  it('is null for a whole month, and is the Period column’s cell for every other', () => {
+    expect(periodSentence('2026-08-01', '2026-10-03', PARTLY)).toBeNull()
+    const months = ['2026-08-01', '2026-09-01', '2026-10-01']
+    expect(periodColumnFor(months, '2026-10-03', PARTLY)).toEqual(
+      months.map((month) => periodSentence(month, '2026-10-03', PARTLY) ?? 'Whole month'),
+    )
   })
 })

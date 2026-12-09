@@ -24,6 +24,7 @@ import {
   TOTAL_RATE_SERIES,
   savingsRateCsv,
   savingsRateOption,
+  spendingBarsNotes,
   spendingBarsOption,
   spendingCsv,
 } from './spendingChartOptions'
@@ -732,6 +733,33 @@ describe('spendingBarsOption: the month in progress (2026-09-23 spec §C5)', () 
     ]))
     expect(parsed.head).toBe('Sep 2026 — month to date (in progress)')
     expect(parsed.rows.filter((r) => r.label === 'Net pay').map((r) => r.value)).toEqual(['$3,000.00'])
+  })
+
+  // Review round 3 (2026-12-09 dialog surfaces): the page's own month adapter notes what that head says,
+  // in its words — the sentence the table twin's Period cell prints — and nothing for a whole month.
+  it('gives the explain dialog the head’s words for the month under way, and none for a whole one', () => {
+    const option = read(spendingBarsOption(input()))
+    const head = (label: string, dataIndex: number) => tooltipRows(option.tooltip.formatter([
+      { seriesName: 'Rent', seriesType: 'bar', axisValueLabel: label, dataIndex, value: 2000, color: CATEGORY_HUES[0] },
+    ])).head
+    expect(head('Sep 2026', 1)).toBe('Sep 2026 — month to date (in progress)')
+    expect(spendingBarsNotes('2026-09-01', { todayIso: '2026-09-23' })).toEqual({ explain: { notes: ['Month to date (in progress)'] } })
+    expect(head('Aug 2026', 0)).toBe('Aug 2026')
+    expect(spendingBarsNotes('2026-08-01', { todayIso: '2026-09-23' })).toEqual({})
+    expect(spendingBarsNotes('2026-09-01', {})).toEqual({})
+  })
+
+  it('notes a month partly entered after it ended in the head’s words too', () => {
+    setServerToday('2026-10-03')
+    const flowsDue = [flowsPart('2026-09-01', { spending: 'partial', overdue_from: '2026-10-16' })]
+    const option = read(spendingBarsOption(input({ todayIso: '2026-10-03', flowsDue })))
+    const parsed = tooltipRows(option.tooltip.formatter([
+      { seriesName: 'Rent', seriesType: 'bar', axisValueLabel: 'Sep 2026', dataIndex: 1, value: 2000, color: CATEGORY_HUES[0] },
+    ]))
+    expect(parsed.head).toBe('Sep 2026 — spending partly entered (due by Oct 15)')
+    expect(spendingBarsNotes('2026-09-01', { todayIso: '2026-10-03', flowsDue })).toEqual({
+      explain: { notes: ['Spending partly entered (due by Oct 15)'] },
+    })
   })
 
   it('draws nothing partial without a today, or once the month is done', () => {

@@ -406,6 +406,14 @@ export function stepFromOption(
   return null
 }
 
+/** A page adapter's notes (review round 3): what its chart's tooltip qualifies the element with, in the
+ *  tooltip's words, as the explain dialog lists them — spread into the selection the adapter builds, as
+ *  the generic adapter lists a datum's `explainNote`. Each once, in order; nothing when there is none. */
+export function explainNotes(...notes: (string | null | undefined)[]): { explain?: SelectionExplain } {
+  const listed = notes.filter((note, index): note is string => typeof note === 'string' && note !== '' && notes.indexOf(note) === index)
+  return listed.length === 0 ? {} : { explain: { notes: listed } }
+}
+
 /** Spec §3.4 item 3: a selection that says nothing about itself is explained by its chart — the
  *  card's own hint, headed "About this chart". Words a builder or an adapter gave the element win. */
 export function withChartAbout(selection: ChartSelection, hint: string): ChartSelection {

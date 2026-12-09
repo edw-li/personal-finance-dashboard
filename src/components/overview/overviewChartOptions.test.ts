@@ -9,10 +9,12 @@ import { flowsPart, timeStatus } from '../../testing/timeFixtures'
 import { setServerToday } from '../../utils/productToday'
 import {
   netWorthTrendCsv,
+  netWorthTrendNotes,
   netWorthTrendOption,
   notEnteredMonths,
   pickTaxSummary,
   recentSpendCsv,
+  recentSpendNotes,
   recentSpendOption,
   spendStats,
 } from './overviewChartOptions'
@@ -693,6 +695,70 @@ describe('recentSpendOption: a partly entered month (2026-09-23 spec §T12)', ()
       'Whole month',
       'Whole month',
       'Spending partly entered (due by Oct 15)',
+    ])
+  })
+})
+
+// Review round 3 (2026-12-09 dialog surfaces): the Overview's own adapters build their selections, so
+// the generic adapter's explainNote never reaches them. Each says what its chart's tooltip qualifies,
+// in the tooltip's words: the trend head's provisional sentence; the bars head's period note and the
+// row's "(not entered)", each as a sentence (the table twin's Period cell).
+describe('the explain dialog’s notes, in the tooltip’s words (review round 3)', () => {
+  beforeEach(() => setServerToday('2026-10-03'))
+
+  it('notes an early snapshot on the trend in its head’s own sentence, and nothing for a final one', () => {
+    const ts = {
+      months: ['2026-08-01', '2026-09-01', '2026-10-01'],
+      net_worth: ['700000.00', '806667.88', '933250.90'],
+      recorded_on: ['2026-08-01', '2026-09-01', '2026-09-22'],
+      provisional: [false, false, true],
+    }
+    const head = tooltipRows(
+      tooltipOf(netWorthTrendOption(ts)).formatter([
+        { seriesName: 'Net worth', seriesType: 'line', axisValueLabel: 'Oct 2026', dataIndex: 2, value: 1, color: PALETTE[0] },
+      ]),
+    ).head
+    const note = 'Oct 1 balances recorded early, on Sep 22 — provisional'
+    expect(head).toBe(`Oct 2026 — ${note}`)
+    expect(netWorthTrendNotes(ts, 2)).toEqual({ explain: { notes: [note] } })
+    expect(netWorthTrendNotes(ts, 1)).toEqual({})
+    // Without the lists every snapshot is final.
+    expect(netWorthTrendNotes({ months: ts.months }, 2)).toEqual({})
+  })
+
+  it('notes a month partly entered or under way as the bars’ head does, and a month nobody entered as its row does', () => {
+    const feed = { months: monthsFrom('2026-08-01', 3), totals: ['4200.00', '2072.23', '0.00'] }
+    const options = {
+      todayIso: '2026-10-03',
+      flowsDue: [flowsPart('2026-09-01', { spending: 'partial', overdue_from: '2026-10-16' })],
+    }
+    const blank = new Set(['2026-10-01'])
+    const option = recentSpendOption(feed, 12, blank, options)
+    const hover = (label: string, dataIndex: number, value: number) =>
+      tooltipRows(
+        tooltipOf(option).formatter([
+          { seriesName: 'Spend', seriesType: 'bar', axisValueLabel: label, dataIndex, value, color: MUTED },
+        ]),
+      )
+    // September, saved while it ran: the head's note.
+    expect(hover('Sep 2026', 1, 2072.23).head).toBe('Sep 2026 — spending partly entered (due by Oct 15)')
+    expect(recentSpendNotes('2026-09-01', blank, options)).toEqual({
+      explain: { notes: ['Spending partly entered (due by Oct 15)'] },
+    })
+    // October, under way with nothing entered: the head's note, then the row's word.
+    expect(hover('Oct 2026', 2, 0).head).toBe('Oct 2026 — month to date (in progress)')
+    expect(hover('Oct 2026', 2, 0).rows).toEqual([{ kind: 'row', label: 'Spend (not entered)', value: '$0.00' }])
+    expect(recentSpendNotes('2026-10-01', blank, options)).toEqual({
+      explain: { notes: ['Month to date (in progress)', 'Not entered'] },
+    })
+    // August, whole and entered: the tooltip qualifies nothing, and neither does the dialog.
+    expect(hover('Aug 2026', 0, 4200).head).toBe('Aug 2026')
+    expect(recentSpendNotes('2026-08-01', blank, options)).toEqual({})
+    // The table twin's Period cells are the same sentences.
+    expect(recentSpendCsv(feed, 12, options).rows.map((row) => row.at(-1))).toEqual([
+      'Whole month',
+      'Spending partly entered (due by Oct 15)',
+      'Month to date (in progress)',
     ])
   })
 })

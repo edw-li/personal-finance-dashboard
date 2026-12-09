@@ -13,6 +13,7 @@ import {
   isEstimateYear,
   taxTrendCsv,
   trendOption,
+  trendYearNotes,
   yearPieCsv,
   yearPieOption,
 } from './taxChartOptions'
@@ -148,6 +149,8 @@ export default function CompositionPanel({
     values: [{ label: 'Total tax', value: summary.totals.total_tax, unit: 'USD' }, { label: 'Gross income', value: summary.totals.gross_income, unit: 'USD' }, { label: 'Effective rate', value: summary.totals.effective_rate, unit: 'ratio' }],
     source: { href: `/taxes?section=summary&year=${summary.year}`, label: `Open ${summary.year} return` },
     context: { year: summary.year },
+    // The trend's tooltip head calls a year still running an estimate; its explain dialog says so too.
+    ...trendYearNotes(summary.year, today),
   })
 
   return (
