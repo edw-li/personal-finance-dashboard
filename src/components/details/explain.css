@@ -103,3 +103,50 @@
   font-size: 0.82rem;
   line-height: 1.5;
 }
+
+/* ‹ › in the dialog's header (spec §3.4), at the header's icon-button scale (the dialog's Back and Close).
+   The request's slot draws no box of its own; with nothing to step — a domain adapter's pin, a table
+   row's — its host is empty and takes no room. */
+.explain-step-slot {
+  display: contents;
+}
+
+.explain-step {
+  display: inline-flex;
+  flex: none;
+  gap: 0.25rem;
+}
+
+.explain-step:empty {
+  display: none;
+}
+
+.explain-step .explain-step-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.explain-step .explain-step-button:hover:not([aria-disabled='true']) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.explain-step .explain-step-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Quiet at either end: the house's aria-disabled look (feedback.css's quiet .button). */
+.explain-step .explain-step-button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

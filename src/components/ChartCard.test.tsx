@@ -1,14 +1,40 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EChartsOption } from '../charts/echarts'
+import type { DetailPanelRequest } from './details/DetailPanelProvider'
 import { hintLabel } from './InfoHint'
+
+// What the mock chart sends on a click: element 1 of series 0 unless a test says otherwise.
+const CLICK = { dataIndex: 1, seriesIndex: 0 }
+const click = vi.hoisted(() => ({ params: {} as Record<string, unknown> }))
+// Every request the card hands the detail panel, to read what it asked for (the dialog's size).
+const requests = vi.hoisted(() => [] as DetailPanelRequest[])
 
 // The engine never draws in jsdom: the page tests' mock shape, so this file pins the CARD.
 vi.mock('./EChart', async () => {
   const { createElement } = await import('react')
   return {
-    default: ({ ariaLabel, animateEntrance = true, group, height, onClick, onDataZoom, onWidth }: { ariaLabel?: string; animateEntrance?: boolean; group?: string; height?: number | 'fill'; onClick?: (params: { dataIndex: number; seriesIndex: number }) => void; onDataZoom?: (window: { startValue: number; endValue: number }) => void; onWidth?: (width: number) => void }) =>
-      createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, 'data-animate': String(animateEntrance), 'data-group': group ?? '', 'data-height': String(height), style: { height }, onClick: () => onClick?.({ dataIndex: 1, seriesIndex: 0 }), onDoubleClick: () => onDataZoom?.({ startValue: 1, endValue: 2 }), onContextMenu: () => onWidth?.(640) }),
+    default: ({ ariaLabel, animateEntrance = true, group, height, onClick, onDataZoom, onWidth }: { ariaLabel?: string; animateEntrance?: boolean; group?: string; height?: number | 'fill'; onClick?: (params: Record<string, unknown>) => void; onDataZoom?: (window: { startValue: number; endValue: number }) => void; onWidth?: (width: number) => void }) =>
+      createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, 'data-animate': String(animateEntrance), 'data-group': group ?? '', 'data-height': String(height), style: { height }, onClick: () => onClick?.({ ...click.params }), onDoubleClick: () => onDataZoom?.({ startValue: 1, endValue: 2 }), onContextMenu: () => onWidth?.(640) }),
+  }
+})
+// The real provider, its `open` recorded. One wrapper per real `open`, so the card's effect deps stay stable.
+vi.mock('./details/DetailPanelProvider', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./details/DetailPanelProvider')>()
+  const wrapped = new WeakMap<object, (request: DetailPanelRequest) => void>()
+  return {
+    ...actual,
+    useDetailPanel: () => {
+      const api = actual.useDetailPanel()
+      if (api === null) return null
+      let open = wrapped.get(api.open)
+      if (open === undefined) {
+        const real = api.open
+        open = (request: DetailPanelRequest) => { requests.push(request); real(request) }
+        wrapped.set(api.open, open)
+      }
+      return { ...api, open }
+    },
   }
 })
 vi.mock('../utils/download', () => ({ toCsv: vi.fn(() => 'CSV'), downloadDataUrl: vi.fn(), downloadText: vi.fn() }))
@@ -23,12 +49,18 @@ import ChartCard from './ChartCard'
 import PageFrame from './shell/PageFrame'
 import { CHART_CARD_ROWS } from './skeletonMetrics'
 import DetailPanelProvider, { useDetailPanel } from './details/DetailPanelProvider'
+import SelectionDetail from './details/SelectionDetail'
+import { InDialogContext } from './details/inDialog'
 import type { ChartSelection } from '../types/metrics'
 import { holdPosition } from './shell/holdPosition'
 import { LocalSectionVisibility } from './shell/localSectionContext'
 
 const OPTION = { series: [] } as EChartsOption
 const base = { title: 'Net worth', hint: 'What it shows.', ariaLabel: 'Line chart of net worth', empty: 'No snapshots yet.', exportName: 'net-worth' }
+beforeEach(() => {
+  click.params = { ...CLICK }
+  requests.length = 0
+})
 afterEach(cleanup)
 
 describe('ChartCard states', () => {
@@ -480,5 +512,236 @@ describe('ChartCard Table reveal (spec §5.5)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Table' }))
     rerender(<ChartCard {...base} option={{ series: [] } as EChartsOption} csv={csv} />)
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The explain dialog (2026-12-09 dialog surfaces spec §3.4, amended by §10.2 after the review).
+describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
+  const HISTORY = { xAxis: { type: 'category', data: ['Jul', 'Aug', 'Sep'] }, series: [{ type: 'line', name: 'Net worth', data: [100, 200, 300] }], dataZoom: [{ type: 'inside', startValue: 0 }] } as EChartsOption
+  const USD = { unit: 'USD' } as const
+  const august: ChartSelection = { kind: 'period', id: 'aug', period: '2026-08-01', label: 'August', values: [{ label: 'Net worth', value: 200, unit: 'USD' }] }
+  const figure = (root: ParentNode = document) => root.querySelector('.explain-figure-value')?.textContent
+  const steps = () => screen.queryAllByRole('button', { name: /^(Previous|Next)\b/ })
+
+  it("prints the generic selection in the card's units, the clicked series as the figure (C3, C4)", () => {
+    const two = { xAxis: { type: 'category', data: ['Jul', 'Aug', 'Sep'] }, series: [
+      { type: 'line', name: 'Net worth', data: [100, 200, 300] },
+      { type: 'line', name: 'Invested share', data: [0.1, 0.25, 0.3] },
+    ] } as EChartsOption
+    click.params = { dataIndex: 1, seriesIndex: 1 }
+    render(<DetailPanelProvider><ChartCard {...base} option={two} selectionUnit={{ 'Invested share': { unit: 'ratio', precision: 1 }, default: USD }} /></DetailPanelProvider>)
+    fireEvent.click(screen.getByTestId('echart'))
+    const panel = screen.getByRole('dialog', { name: 'Aug' })
+    expect(figure(panel)).toBe('25.0%')
+    expect(panel.querySelector('.explain-figure-label')?.textContent).toBe('Invested share')
+    expect(Array.from(panel.querySelectorAll('.metric-receipt-list > div')).map((row) => row.textContent)).toEqual(['Net worth$200.00'])
+  })
+
+  it("reads a pie slice's share from the click, of the whole the card names (I12)", () => {
+    const pie = { series: [{ type: 'pie', name: 'Tax', data: [{ name: 'Federal', value: 700 }, { name: 'State', value: 300 }] }] } as EChartsOption
+    click.params = { ...CLICK, percent: 30 }
+    render(<DetailPanelProvider><ChartCard {...base} option={pie} selectionUnit={USD} shareOf="tax" /></DetailPanelProvider>)
+    fireEvent.click(screen.getByTestId('echart'))
+    const panel = screen.getByRole('dialog', { name: 'State' })
+    expect(figure(panel)).toBe('$300.00')
+    expect(panel.querySelector('.explain-share')?.textContent).toBe('30.0% of tax')
+  })
+
+  it("explains a selection with the card's hint under About this chart, unless the element has words of its own", () => {
+    render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+    fireEvent.click(screen.getByTestId('echart'))
+    let panel = screen.getByRole('dialog', { name: 'Aug' })
+    expect(within(panel).getByRole('heading', { name: 'About this chart' })).toBeTruthy()
+    expect(panel.querySelector('.explain-about')?.textContent).toBe('What it shows.')
+    cleanup()
+    const described: ChartSelection = { ...august, explain: { about: 'The balance on the first of the month.', aboutScope: 'element' } }
+    render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionAdapter={() => described} /></DetailPanelProvider>)
+    fireEvent.click(screen.getByTestId('echart'))
+    panel = screen.getByRole('dialog', { name: 'August' })
+    expect(within(panel).queryByRole('heading', { name: 'About this chart' })).toBeNull()
+    expect(panel.querySelector('.explain-about')?.textContent).toBe('The balance on the first of the month.')
+  })
+
+  it("hands a custom renderSelection the chart's About too", () => {
+    render(<ChartCard {...base} option={HISTORY} selectionAdapter={() => august} renderSelection={(selected) => <p className="custom-about">{selected.explain?.about}</p>} />)
+    fireEvent.click(screen.getByTestId('echart'))
+    expect(document.querySelector('.custom-about')?.textContent).toBe('What it shows.')
+  })
+
+  it('opens every explain dialog at size m — a click, Show details, a selection the page sets', () => {
+    const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} /></DetailPanelProvider>)
+    fireEvent.click(screen.getByTestId('echart'))
+    fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+    rerender(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selection={august} /></DetailPanelProvider>)
+    expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+    expect(requests.length).toBeGreaterThanOrEqual(3)
+    expect(requests.map((request) => request.size)).toEqual(requests.map(() => 'm'))
+  })
+
+  describe('the way back (review M16)', () => {
+    it('returns focus to Show details after a dialog a click on the chart opened — never to the page body', () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} /></DetailPanelProvider>)
+      expect(document.activeElement).toBe(document.body)
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      const showDetails = screen.getByRole('button', { name: 'Show details' })
+      expect(document.activeElement).toBe(showDetails)
+      // Pinned already: the next click on the chart names the control at once.
+      showDetails.blur()
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+    })
+
+    it('keeps the focused control as the way back when the reader opened it from one', () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+      const inspect = screen.getByRole('button', { name: 'Inspect Aug' })
+      inspect.focus()
+      fireEvent.click(inspect)
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      expect(document.activeElement).toBe(inspect)
+    })
+  })
+
+  describe('inside a dialog (C6, I17, I11)', () => {
+    it('pins inline: no second dialog, no Show details, no Expand, no Export — the Table twin stays', () => {
+      render(<DetailPanelProvider><InDialogContext.Provider value={true}>
+        <ChartCard {...base} option={HISTORY} selectionUnit={USD} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} />
+      </InDialogContext.Provider></DetailPanelProvider>)
+      expect(screen.queryByRole('button', { name: 'Expand Net worth' })).toBeNull()
+      expect(screen.queryByRole('group', { name: 'Export net-worth' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Table' }).getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(requests).toEqual([])
+      expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+      expect(figure(document.querySelector('.chart-inline-selection') as HTMLElement)).toBe('$200.00')
+      expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull()
+      expect(steps()).toEqual([]) // no ‹ › on an inline selection (M10)
+    })
+
+    it('shows a slice of a donut nested in an open explain dialog inline, and the stack stays at one', () => {
+      const pie = { series: [{ type: 'pie', name: 'Categories', data: [{ name: 'Rent', value: 1200 }, { name: 'Food', value: 400 }] }] } as EChartsOption
+      render(<DetailPanelProvider>
+        <ChartCard {...base} option={HISTORY} selectionUnit={USD} renderSelection={(selected) => <>
+          <SelectionDetail selection={selected} chartTitle="Net worth" />
+          <ChartCard title="August breakdown" hint="The month's categories." ariaLabel="Donut chart of August categories" option={pie}
+            empty="Nothing to draw." exportName="breakdown-aug" selectionUnit={USD} shareOf="the month" />
+        </>} />
+      </DetailPanelProvider>)
+      fireEvent.click(screen.getByLabelText('Line chart of net worth'))
+      const panel = screen.getByRole('dialog', { name: 'Aug' })
+      expect(within(panel).queryByRole('button', { name: 'Expand August breakdown' })).toBeNull()
+      expect(within(panel).queryByRole('group', { name: 'Export breakdown-aug' })).toBeNull()
+      fireEvent.click(within(panel).getByLabelText('Donut chart of August categories'))
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBe(panel)
+      expect(within(panel).queryByRole('button', { name: /^Back to/ })).toBeNull()
+      expect(within(panel).getByText('Pinned: Food')).toBeTruthy()
+      const inline = panel.querySelector('.chart-inline-selection') as HTMLElement
+      expect(figure(inline)).toBe('$400.00')
+      expect(inline.querySelector('.explain-share')?.textContent).toBe('25.0% of the month')
+      expect(within(panel).queryByRole('button', { name: 'Show details' })).toBeNull()
+    })
+  })
+
+  describe('previous and next (spec §3.4, review M10)', () => {
+    it('names the neighbours in the dialog header and steps to them; the pin and the page follow', () => {
+      const changed = vi.fn()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} onSelectionChange={changed} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      const panel = screen.getByRole('dialog', { name: 'Aug' })
+      expect(within(panel).getByRole('button', { name: 'Previous: Jul' })).toBeTruthy()
+      fireEvent.click(within(panel).getByRole('button', { name: 'Next: Sep' }))
+      expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+      expect(screen.getByText('Pinned: Sep')).toBeTruthy()
+      expect(figure(screen.getByRole('dialog'))).toBe('$300.00')
+      expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'Sep', index: 2 }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Previous: Aug' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+    })
+
+    it('is quiet at either end: aria-disabled, named without a neighbour, and a press does nothing', () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
+      const next = screen.getByRole('button', { name: 'Next' })
+      expect(next.getAttribute('aria-disabled')).toBe('true')
+      expect((next as HTMLButtonElement).disabled).toBe(false)
+      fireEvent.click(next)
+      expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Previous: Aug' }).getAttribute('aria-disabled')).toBeNull()
+    })
+
+    it('steps with ArrowLeft and ArrowRight on the dialog itself or its ‹ › — never from a field, never with a modifier', () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} renderSelection={(selected) => <>
+        <SelectionDetail selection={selected} chartTitle="Net worth" />
+        <input aria-label="Note" />
+      </>} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      const panel = screen.getByRole('dialog', { name: 'Aug' })
+      fireEvent.keyDown(panel, { key: 'ArrowRight' })
+      expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+      fireEvent.keyDown(panel, { key: 'ArrowLeft', altKey: true })
+      fireEvent.keyDown(panel, { key: 'ArrowLeft', shiftKey: true })
+      fireEvent.keyDown(within(panel).getByRole('textbox', { name: 'Note' }), { key: 'ArrowLeft' })
+      expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Previous: Aug' }), { key: 'ArrowLeft' })
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      fireEvent.keyDown(document.body, { key: 'ArrowLeft' }) // the page behind: not this dialog's key
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      fireEvent.keyDown(panel, { key: 'ArrowLeft' })
+      expect(screen.getByRole('dialog', { name: 'Jul' })).toBeTruthy()
+    })
+
+    it('never steps outside the zoomed window — the preset one, or the one the reader zoomed to', () => {
+      const zoomed = { ...HISTORY, dataZoom: [{ type: 'inside', startValue: 1 }] } as EChartsOption
+      render(<DetailPanelProvider><ChartCard {...base} option={zoomed} selectionUnit={USD} zoomable /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('button', { name: 'Previous' }).getAttribute('aria-disabled')).toBe('true')
+      expect(screen.getByRole('button', { name: 'Next: Sep' })).toBeTruthy()
+      cleanup()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} zoomable /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('button', { name: 'Previous: Jul' })).toBeTruthy()
+      fireEvent.doubleClick(screen.getByTestId('echart')) // the reader zooms to Aug–Sep
+      expect(screen.getByRole('button', { name: 'Previous' }).getAttribute('aria-disabled')).toBe('true')
+    })
+
+    it('offers no ‹ › for a custom adapter, a table-row pin, or a selection the page set', () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionAdapter={() => august} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      expect(steps()).toEqual([])
+      cleanup()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Inspect Aug' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(steps()).toEqual([])
+      cleanup()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selection={august} /></DetailPanelProvider>)
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      expect(steps()).toEqual([])
+    })
+
+    it('keeps the panel renders bounded while it steps', () => {
+      let renders = 0
+      function PageWithDetails() {
+        const details = useDetailPanel()
+        if (++renders > 40) throw new Error('Stepping caused a panel render loop')
+        return <><span>{details?.activeId ?? 'No open details'}</span><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></>
+      }
+      render(<DetailPanelProvider><PageWithDetails /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Previous: Aug' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+    })
   })
 })
