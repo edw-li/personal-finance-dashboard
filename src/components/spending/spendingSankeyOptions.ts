@@ -20,7 +20,15 @@ import {
   wholeName,
 } from '../../charts/sankey'
 import type { SankeyLink, SankeyNode } from '../../charts/sankey'
-import { monthWords, spendingLeftOut, takeHomeLeftOut } from '../../charts/windowWords'
+import {
+  MATCHED_DRAWDOWN_DESCRIPTION,
+  MATCHED_MONTHS,
+  REFUNDS_DESCRIPTION,
+  matchedCategoryDescription,
+  monthWords,
+  spendingLeftOut,
+  takeHomeLeftOut,
+} from '../../charts/windowWords'
 import type { SpendingMatrix, SpendingYearly, YearRollup } from '../../types/api'
 import { toCents } from '../../utils/cents'
 import type { ExportTable } from '../../utils/download'
@@ -168,8 +176,8 @@ const REFUNDS = 'Refunds & credits'
 // beside the code that computes the node, and read by the explain dialog. A MONTH is its own
 // column; a YEAR is its window's matched months (FlowWindow). No figure in a sentence — the
 // dialog prints the figures beside it. Plain text: a category's name goes in as the user typed
-// it, and whoever renders the sentence escapes it.
-const MATCHED = 'the months with both take-home and spending entered'
+// it, and whoever renders the sentence escapes it. A year's window is the Overview money flow's
+// too, so the words both charts say of it are written once, in charts/windowWords.
 interface PeriodWords {
   netPay: string
   drawdown: string
@@ -191,17 +199,13 @@ const MONTH_WORDS: PeriodWords = {
   ],
 }
 const YEAR_WORDS: PeriodWords = {
-  netPay: `The take-home entered on Monthly update → Spending for ${MATCHED}, fanned out across their categories.`,
-  drawdown: `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`,
-  category: (name) => `What went to ${name} over ${MATCHED}, as entered on Monthly update → Spending.`,
-  other: `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED}.`,
+  netPay: `The take-home entered on Monthly update → Spending for ${MATCHED_MONTHS}, fanned out across their categories.`,
+  drawdown: MATCHED_DRAWDOWN_DESCRIPTION,
+  category: matchedCategoryDescription,
+  other: `Every living or tax category the stacked chart folds into Other, added together over ${MATCHED_MONTHS}.`,
   // The page hint's own words (SpendingPage), the glossary's cash saved between them.
-  saved: `Cash saved over ${MATCHED} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
+  saved: `Cash saved over ${MATCHED_MONTHS} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
 }
-// The Overview money flow's sentence for the same money, by the same rule.
-const REFUNDS_WORDS =
-  'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund the rest.'
-
 /** The fold's remainder (buildMonthSlices / yearWindowPeriod push it last as a gray 'Other'),
  *  told from a real category named Other by its colour: categoryFold gives every member a hue of
  *  its own, so only the remainder wears the Other gray under that name. */
@@ -271,7 +275,7 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
       value: refunds,
       itemStyle: { color: ENTITY.structural },
       kind: 'refunds',
-      description: REFUNDS_WORDS,
+      description: REFUNDS_DESCRIPTION,
     })
   }
   if (deficit) {

@@ -17,7 +17,16 @@ import type { EChartsOption } from '../../charts/echarts'
 import { ENTITY, SALARY_TINTS, foldCategories, foldColor } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL, fanCents } from '../../charts/grammar'
-import { monthOrdinal as ordinal, monthRuns, monthWords, runWords } from '../../charts/windowWords'
+import {
+  MATCHED_DRAWDOWN_DESCRIPTION,
+  MATCHED_MONTHS,
+  REFUNDS_DESCRIPTION,
+  matchedCategoryDescription,
+  monthOrdinal as ordinal,
+  monthRuns,
+  monthWords,
+  runWords,
+} from '../../charts/windowWords'
 import {
   SANKEY_MARKS,
   claimNodeName,
@@ -62,8 +71,8 @@ const SALARY_PREFIX = 'Salary — '
 // description — the dialog prints the figures; a note may carry the chart's own (the Taxes
 // lines, the estimate's counts). Plain text: a name goes in as typed, and the reader escapes.
 // Income and taxes are the server's money_flow.py over the year's tax inputs; the right-hand
-// side is its matched months (the card hint).
-const MATCHED = 'the months with both take-home and spending entered'
+// side is its matched months (the card hint), which the Spending year draws too: the words both
+// charts say of that window are written once, in charts/windowWords.
 const WORDS = {
   // SALARY_KEYS: latest_w2_income, w2_bonuses, w2_salary_checkpoint.
   salary: "The year's salary and bonuses, from its tax inputs on Taxes → Inputs.",
@@ -91,16 +100,14 @@ const WORDS = {
     "Take-home for the year's months without it entered: an estimate, drawn dashed because it was computed rather " +
     'than entered. Entering their take-home on Monthly update → Spending replaces it.',
   // −Σ the net-negative category totals over the window.
-  refunds:
-    'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund ' +
-    'the rest.',
+  refunds: REFUNDS_DESCRIPTION,
   // −saved: spending beyond the window's take-home and refunds; fanCents splits it pro-rata.
-  drawdown: `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`,
+  drawdown: MATCHED_DRAWDOWN_DESCRIPTION,
   // category_totals: the window's living and tax categories.
-  category: (name: string) => `What went to ${name} over ${MATCHED}, as entered on Monthly update → Spending.`,
-  other: `Every living or tax category without a node of its own, added together over ${MATCHED}.`,
+  category: matchedCategoryDescription,
+  other: `Every living or tax category without a node of its own, added together over ${MATCHED_MONTHS}.`,
   // window.cash_savings — the YTD card's figure; the hint's words, the glossary's cash saved.
-  saved: `Cash saved over ${MATCHED} — take-home minus living spend and tax paid — so Saved matches the Year-to-date card's cash saved.`,
+  saved: `Cash saved over ${MATCHED_MONTHS} — take-home minus living spend and tax paid — so Saved matches the Year-to-date card's cash saved.`,
   unmatched: 'Take-home entered for months with no spending entered — it joins the spending fan once their spending is entered.',
 } as const
 

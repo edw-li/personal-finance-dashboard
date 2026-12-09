@@ -48,3 +48,25 @@ export function takeHomeLeftOut(months: readonly string[], year: number, total: 
   const whose = months.length === 1 ? 'its' : 'their'
   return `${monthWords(months)} ${year} take-home (${formatCurrency(total)}) is shown once ${whose} spending is entered.`
 }
+
+// --- the window's explain copy (2026-12-09 dialog surfaces spec §5.1) ----------------------
+// The nodes both flow charts draw over this window — the Spending "Where … went" year and the
+// Overview money flow's fan — by the same rule, so they say the same thing in the same words,
+// written once here. Plain text, no figure: the explain dialog prints the figures.
+
+/** The window, in words. */
+export const MATCHED_MONTHS = 'the months with both take-home and spending entered'
+
+/** Refunds & credits: the categories' net refunds over the window. */
+export const REFUNDS_DESCRIPTION =
+  'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund the rest.'
+
+/** Drawdown: the window's spending beyond its take-home and refunds, split pro-rata. */
+export const MATCHED_DRAWDOWN_DESCRIPTION =
+  `Covers the overspend: what ${MATCHED_MONTHS} spent beyond their take-home and refunds. ` +
+  'Each category draws on it in proportion to its size.'
+
+/** A category over the window, named as the user typed it. */
+export function matchedCategoryDescription(name: string): string {
+  return `What went to ${name} over ${MATCHED_MONTHS}, as entered on Monthly update → Spending.`
+}
