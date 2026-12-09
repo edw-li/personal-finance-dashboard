@@ -31,10 +31,14 @@ describe('the Settings → Household steps (2026-12-08 manage tabs spec §5)', (
     )
   })
 
-  it('reaches an account’s Owner and Parent through its Edit, or a new one through the slot', () => {
-    // A step that opens an edit ends at its save: the edit submit's own label.
+  it('reaches an existing account’s Owner through its Edit, a new one’s in Add an account, and a Parent through either', () => {
+    // The ownership topic is about an existing account, so it starts at Edit and ends at the edit
+    // submit's own label; a new account's Owner is picked in "Add an account", before Add account.
     expect(steps('accounts-owner')[0]).toBe(
-      'Press **Edit** on the account (or **+ New account**), pick a person in **Owner** to make it theirs or **Joint** to leave it shared, and press **Save account**.',
+      'Press **Edit** on the account, pick a person in **Owner** to make it theirs or **Joint** to leave it shared, and press **Save account**.',
+    )
+    expect(steps('accounts-add')[1]).toBe(
+      'Pick the **Owner** and press **Add account** — it lands at the end of its group; drag its grip to move it.',
     )
     expect(steps('accounts-parent-component')[0]).toBe(
       'On the component — its row’s **Edit**, or **+ New account** — pick the **Parent account** and tick **Component of the parent**.',
