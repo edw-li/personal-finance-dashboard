@@ -139,7 +139,7 @@ describe('spendingFlowPeriod', () => {
       slices: [
         { name: 'Rent', value: 4000, color: CATEGORY_HUES[0] },
         { name: 'Groceries <b>& more</b>', value: 1180, color: CATEGORY_HUES[1] },
-        { name: 'Other', value: 150, color: OTHER_SERIES_COLOR },
+        { name: 'Other', value: 150, color: OTHER_SERIES_COLOR, remainder: true },
       ],
       window: {
         months: ['2026-01-01', '2026-02-01'],
@@ -688,7 +688,7 @@ describe('spendingSankeyOption — the explain copy', () => {
       slices: [
         { name: 'Net pay', value: 2000, color: CATEGORY_HUES[0] },
         { name: 'Other', value: 500, color: CATEGORY_HUES[1] },
-        { name: 'Other', value: 200, color: OTHER_SERIES_COLOR },
+        { name: 'Other', value: 200, color: OTHER_SERIES_COLOR, remainder: true },
       ],
     })!
     expect(wordsOf(option).slice(1, 4)).toEqual([
@@ -700,6 +700,14 @@ describe('spendingSankeyOption — the explain copy', () => {
         description: MONTH_OTHER,
       },
     ])
+    // The fold's own mark decides, not the name and the gray: a slice that does not say it is the
+    // remainder is a category.
+    const unmarked = spendingSankeyOption({
+      label: 'Jul 2026',
+      netPay: '6000.00',
+      slices: [{ name: 'Other', value: 200, color: OTHER_SERIES_COLOR }],
+    })!
+    expect(wordsOf(unmarked).find((node) => node.name === 'Other')?.kind).toBe('category')
   })
 
   const everyPeriod = (): [string, SpendingFlowPeriod][] => [

@@ -111,7 +111,7 @@ function yearWindowPeriod(matrix: SpendingMatrix, rollup: YearRollup, fold: Cate
       refunds -= total
     }
   }
-  if (other > 0) slices.push({ name: 'Other', value: other / 100, color: ENTITY.other })
+  if (other > 0) slices.push({ name: 'Other', value: other / 100, color: ENTITY.other, remainder: true })
 
   const netPay = sum(matched, matrix.net_pay)
   const ownSaved = netPay + refunds - positive
@@ -217,10 +217,6 @@ const YEAR_WORDS: PeriodWords = {
   // The page hint's own words (SpendingPage), the glossary's cash saved between them.
   saved: `Cash saved over ${MATCHED_MONTHS} — take-home minus living spend and tax paid — so Saved matches the Overview's cash saved.`,
 }
-/** The fold's remainder (buildMonthSlices / yearWindowPeriod push it last as a gray 'Other'),
- *  told from a real category named Other by its colour: categoryFold gives every member a hue of
- *  its own, so only the remainder wears the Other gray under that name. */
-const isFoldRemainder = (slice: MonthSlice) => slice.name === 'Other' && slice.color === ENTITY.other
 
 // Cent arithmetic on display floats: Saved/Drawdown are DERIVED figures, and float dust
 // (6000 − 2580.0000000000005) must neither invent a node nor leak into a tooltip.
@@ -255,8 +251,9 @@ export function spendingSankeyOption(period: SpendingFlowPeriod): EChartsOption 
   const slices = period.slices.map((slice): FanSlice => ({
     ...slice,
     name: claimNodeName(slice.name, taken),
-    // Words name the category as the user did, not by its claimed node name.
-    ...(isFoldRemainder(slice)
+    // The fold's remainder says so (MonthSlice.remainder); every other slice is a category. Words
+    // name the category as the user did, not by its claimed node name.
+    ...(slice.remainder === true
       ? { kind: 'other_spend', description: words.other }
       : { kind: 'category', description: words.category(slice.name) }),
   }))

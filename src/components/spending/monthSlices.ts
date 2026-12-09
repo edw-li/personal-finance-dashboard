@@ -11,6 +11,9 @@ export interface MonthSlice {
   value: number
   /** The slice's registry colour (charts/entities.ts): its fold hue, or the Other gray. */
   color: string
+  /** Set on the fold's remainder alone — every category outside the fold, added together under
+   *  'Other' — so a reader tells it from a real category named Other without reading its colour. */
+  remainder?: true
 }
 
 // Pure month-breakdown math for the spending drill-in pie. Mirrors the stacked bars'
@@ -39,6 +42,6 @@ export function buildMonthSlices(
     const value = Number(s.values[monthIndex] ?? 0)
     return Number.isFinite(value) && value > 0 ? acc + value : acc
   }, 0)
-  if (other > 0) slices.push({ name: 'Other', value: other, color: ENTITY.other })
+  if (other > 0) slices.push({ name: 'Other', value: other, color: ENTITY.other, remainder: true })
   return slices
 }

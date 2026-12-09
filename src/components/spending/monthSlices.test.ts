@@ -33,17 +33,18 @@ function matrix(
 describe('buildMonthSlices', () => {
   it('keeps the fold order, each slice in its fold colour, and folds the rest into Other', () => {
     const m = matrix({ 1: ['2000.00'], 2: ['300.00'], 3: ['50.00'], 4: ['25.00'] })
+    // The folded rest says so itself (`remainder`), so no reader has to tell it by name or colour.
     expect(buildMonthSlices(m, foldOf([1, 2]), 0)).toEqual([
       { name: 'Rent', value: 2000, color: CATEGORY_HUES[0] },
       { name: 'Food', value: 300, color: CATEGORY_HUES[1] },
-      { name: 'Other', value: 75, color: OTHER_SERIES_COLOR },
+      { name: 'Other', value: 75, color: OTHER_SERIES_COLOR, remainder: true },
     ])
   })
 
   it('skips null, zero, and negative amounts (a pie cannot draw them)', () => {
     const m = matrix({ 1: [null], 2: ['0.00'], 3: ['-40.00'], 4: ['10.00'] })
     expect(buildMonthSlices(m, foldOf([1, 2, 3]), 0)).toEqual([
-      { name: 'Other', value: 10, color: OTHER_SERIES_COLOR },
+      { name: 'Other', value: 10, color: OTHER_SERIES_COLOR, remainder: true },
     ])
   })
 
