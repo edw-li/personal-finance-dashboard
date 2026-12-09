@@ -29,9 +29,10 @@ page is still inert, so focus lands after the closing commit (rAF or effect), pr
 2. **No-provider fallback stays the inline card** (tests, embeds): `useDetailPanel() === null` renders the
    card above the grid exactly as today, with the form's own `useEscapeCancel`. With a provider the form is in
    the `<Dialog>` only, and Escape is the provider's.
-3. **The form keeps its last mode while it closes** (`formMode` state, set by the two openers): the Dialog's
-   children are never gated on `open` (controller note 3), so the closing render needs a mode — "Save changes"
-   must not flip to "Save event" in the exit copy.
+3. **The form keeps its last mode while it closes** (`formMode` state, derived at render from the open form
+   with Dialog's own pattern, so the two openers stay as they were — review P2-M4): the Dialog's children are
+   never gated on `open` (controller note 3), so the closing render needs a mode — "Save changes" must not flip
+   to "Save event" in the exit copy.
 4. **Focus on open moves into AddEventForm**: a layout effect `revealEditor(form, '#cal-event-date' |
    '#cal-event-title')` on mount and on `focusTick` (the page's formTick). A mount-on-open Dialog mounts its
    children only once their host is in the dialog body, so this lands without the old `requestAnimationFrame`
@@ -59,7 +60,9 @@ page is still inert, so focus lands after the closing commit (rAF or effect), pr
    dialog's name is its title, so the count moves to the subtitle (§7: every figure still shows). Opening focus
    is the dialog itself (the drawer focused its heading). Its own Escape handler goes (the provider's is the only
    one); `onClose` is the page's `closeDrawer`, whose focusTick returns the caret to the cell after the closing
-   commit. **Add event on {date}** sits in the dialog's sticky foot (`.dialog-foot`).
+   commit. Its `returnTo` is the cell too (`dayReturnRef`, set in `openDay` — review P1-M1), for the closes
+   that bring no landing of the page's own (a Delete inside it). **Add event on {date}** sits in the dialog's
+   sticky foot (`.dialog-foot`).
 10. **A row's verb that takes its own row away** (Hide: the event leaves the visible list; Use the estimate: the
     button leaves) dropped the caret on `<body>`; under a modal dialog the page's landing (`focusDay`, the cell)
     is inert. The day dialog takes it back: a layout effect puts the caret on the dialog itself whenever it is
@@ -167,3 +170,31 @@ the popover; from a day dialog it stacks (Back to the day).
 **Day dialog** — `m`, titled with the date, "Close the day", backdrop closes it; keeps the events with their
 expanding details, the cash line and **Add event on {date}**; Escape returns focus to the cell; Enter/Space on a
 focused day opens it.
+
+## Review round (2026-12-09)
+
+New commits, no rebase. Lane set, both tsc projects and eslint rerun after them.
+
+- **P1-M3** (81a6899b): `eventElement` prefers the live element and falls back to an inert one, so a Delete
+  pressed in the day dialog fades the dialog's row, not the grid chip under the scrim; the restore's "is its chip
+  on the grid?" check reads as before.
+- **P1-M1** (6f2ba3f1): the day dialog's `returnTo` is the day's cell (`dayReturnRef`, focus-only, set in
+  `openDay`; DayDrawer's new optional `returnTo` prop), so a Delete inside a day opened by mouse leaves the caret
+  on the cell, not on the day number or "+N more".
+- **P2-M4** (a7926415, pinned by 4ba49b6f): `formMode` is derived at render; `openAddForm` and `startEdit` are
+  the base's byte for byte. The pin: an edit's exit copy says Save changes, not Save event.
+- **P2-M1** (5ba013b9): CalendarGrid's `focusTick` comment names the day dialog.
+- **P2-M5** (fc79a1ee): the panel-mock test no longer asserts the foundation's `controlled` flag.
+- **P2-M7** (4136825c): pins for × on Your figure over the day (both close, caret on the cell), Cancel after
+  Add event on {date} (caret on the header's Add event), and Your figure from a list row (a stack of one; Escape
+  lands on Your figure in the row).
+- **D21** (f9fae84d): `.cal-day-dialog { line-height: 1.5 }`, the dialog body's reading standard, over the
+  foundation's inherited `normal`; the forms keep `normal`.
+
+Left as they are: 7c / P1-M2 (Escape after a backdrop click on Your figure over the popover; the foundation adds
+`preventDefault` on the backdrop's mousedown) and 7d (the restore's `setDrawerDay` can open the day over another
+dialog). 7d also bypasses `openDay`: a day the restore opens takes as its `returnTo` the cell of the last day
+opened through `openDay` (none yet: the element focused as it opens). That is the same day in the usual path
+(Delete inside day X, then Undo). Only if another day was opened between the delete and its Undo does a second
+Delete inside the restored day land on that other day's cell. Its Escape, ×, and backdrop still land on the
+restored day's cell, which `landOn` made the active day.
