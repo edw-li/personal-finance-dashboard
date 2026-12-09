@@ -1,28 +1,69 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react'
+import { startTransition, useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider, { defaultPanelWidth, MODE_STORAGE_KEY, panelGeometry, useDetailPanel, WIDTH_STORAGE_KEY } from './DetailPanelProvider'
+import type { DetailPanelRequest } from './DetailPanelProvider'
+import { useInDialog } from './inDialog'
+import { useDialogHolder } from '../dialog/dialogHolder'
 import { MOTION_MS } from '../../theme/motion'
+import { installRealisticFocus } from '../../testing/realisticFocus'
 
 // The anchoring loop is holdPosition's own unit (shell/holdPosition.test.ts); here only WHEN the
 // provider asks for it matters.
 vi.mock('../shell/holdPosition', () => ({ holdPosition: vi.fn(() => () => {}) }))
 import { holdPosition } from '../shell/holdPosition'
 
-function Harness() {
+/** A chart selection and its evidence, nested: `surface` says which layer both open in. The dock is the
+ *  assistant's (2026-12-09 dialog surfaces spec D2); every other request is a dialog by default. */
+function Harness({ surface }: { surface?: 'dialog' | 'dock' }) {
   const panel = useDetailPanel()!
-  return <button type="button" onClick={() => panel.open({ id: 'chart', title: 'August spending', content: <>
+  return <button type="button" onClick={() => panel.open({ id: 'chart', title: 'August spending', surface, content: <>
     <p>Selected month retained</p>
-    <button type="button" onClick={() => panel.open({ id: 'metric', title: 'Living spending', content: <p>Source receipt</p> })}>Open calculation</button>
+    <button type="button" onClick={() => panel.open({ id: 'metric', title: 'Living spending', surface, content: <p>Source receipt</p> })}>Open calculation</button>
   </> })}>Inspect month</button>
 }
 
-/** The assistant's shape (spec §4): a request that must not take the page hostage in overlay mode. */
+/** The assistant's shape (spec §4): a dock request that must not take the page hostage in overlay mode. */
 function NonModalHarness() {
   const panel = useDetailPanel()!
-  return <button type="button" onClick={() => panel.open({ id: 'assistant', title: 'Assistant', content: <p>Chat</p>, modal: false })}>Open assistant</button>
+  return <button type="button" onClick={() => panel.open({ id: 'assistant', title: 'Assistant', surface: 'dock', content: <p>Chat</p>, modal: false })}>Open assistant</button>
 }
 
+/** The provider's API, captured from inside it, so a test can drive it directly. */
+let api: ReturnType<typeof useDetailPanel> = null
+function Capture() {
+  const value = useDetailPanel()
+  useLayoutEffect(() => {
+    api = value
+  })
+  return null
+}
+const panel = () => api!
+const request = (id: string, title: string, rest: Partial<DetailPanelRequest> = {}): DetailPanelRequest =>
+  ({ id, title, content: <p>{title} body</p>, ...rest })
+const assistant = (rest: Partial<DetailPanelRequest> = {}) =>
+  request('assistant', 'Assistant', { surface: 'dock', modal: false, content: <p>Chat</p>, ...rest })
+
 const setViewport = (width: number) => Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })
+const content = () => document.querySelector('.detail-layout-content') as HTMLElement
+const dialogOf = (name: string) => screen.getByRole('dialog', { name })
+// The dialog's × keeps the panel's old name by default (review decision M1).
+const closeOf = (dialog: HTMLElement) => within(dialog).getByRole('button', { name: 'Close details' })
+const backdrop = () => document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+/** A press that begins and ends on the backdrop (review decision M13). */
+function pressBackdrop() {
+  fireEvent.pointerDown(backdrop())
+  fireEvent.click(backdrop())
+}
+
+/** Page-owned content in miniature: one element that outlives the dialog's renders, as a <Dialog>'s
+ *  host does — appended again each time the entry renders on top. */
+function persistentContent(html: string) {
+  const host = document.createElement('div')
+  host.innerHTML = html
+  return { host, content: <div ref={(node) => { if (node !== null) node.appendChild(host) }} /> }
+}
 
 type PointerHost = { PointerEvent?: typeof PointerEvent }
 /** jsdom ships no PointerEvent, and Testing Library then falls back to a bare Event that carries no
@@ -51,12 +92,19 @@ function withAnimations(run: () => void) {
   }
 }
 
-beforeEach(() => setViewport(1600))
+// Browser focus rules (review decision I7): focus() refuses a detached, inert or hidden element, so a
+// focus RETURN behind an inert page passes here only when it would in a browser.
+let restoreFocus: () => void = () => {}
+beforeEach(() => {
+  setViewport(1600)
+  restoreFocus = installRealisticFocus()
+})
 // The provider persists mode and width; a test that switched to overlay must not leak into the next.
-afterEach(() => { cleanup(); localStorage.clear() })
+afterEach(() => { cleanup(); localStorage.clear(); api = null; restoreFocus() })
 
 describe('coordinated detail panels', () => {
   it('replaces a surface with its evidence; Back returns to the selection; Escape pops one level, then closes', () => {
+    // A dialog stack now (2026-12-09 spec §2.2 "Stacking"): only the top dialog renders, Back returns to the one below.
     render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
     const trigger = screen.getByRole('button', { name: 'Inspect month' })
     trigger.focus()
@@ -78,17 +126,17 @@ describe('coordinated detail panels', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('resizes by keyboard and reserves page space only in dock mode', () => {
-    render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+  it('the dock: resizes by keyboard and reserves page space only in dock mode', () => {
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
     const separator = screen.getByRole('separator', { name: 'Resize detail panel' })
     // clamp(400px, 26vw, 560px) at 1600 → 416 (spec §4), no longer a fixed 440.
     expect(separator.getAttribute('aria-valuenow')).toBe('416')
     fireEvent.keyDown(separator, { key: 'ArrowLeft' })
     expect(separator.getAttribute('aria-valuenow')).toBe('436')
-    expect((document.querySelector('.detail-layout-content') as HTMLElement).style.marginInlineEnd).toBe('436px')
+    expect(content().style.marginInlineEnd).toBe('436px')
     fireEvent.click(screen.getByRole('button', { name: 'Over the page' }))
-    expect((document.querySelector('.detail-layout-content') as HTMLElement).style.marginInlineEnd).toBe('0')
+    expect(content().style.marginInlineEnd).toBe('0')
     expect(screen.getByRole('dialog').getAttribute('aria-modal')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Reading mode' }))
     expect(screen.getByRole('dialog').className).toContain('detail-panel-expanded')
@@ -107,18 +155,17 @@ describe('coordinated detail panels', () => {
     expect(defaultPanelWidth(2400)).toBe(560) // 26vw = 624 → the 560px ceiling
   })
 
-  it('restores focus only after an overlay releases the inert page', () => {
-    render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+  it('the dock: restores focus only after an overlay releases the inert page', () => {
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     const trigger = screen.getByRole('button', { name: 'Inspect month' })
     trigger.focus()
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('button', { name: 'Over the page' }))
-    const content = document.querySelector('.detail-layout-content')!
-    expect(content.hasAttribute('inert')).toBe(true)
+    expect(content().hasAttribute('inert')).toBe(true)
     const focusedWhileInert: boolean[] = []
     const originalFocus = trigger.focus.bind(trigger)
     const focus = vi.spyOn(trigger, 'focus').mockImplementation((options) => {
-      focusedWhileInert.push(content.hasAttribute('inert'))
+      focusedWhileInert.push(content().hasAttribute('inert'))
       originalFocus(options)
     })
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
@@ -127,8 +174,8 @@ describe('coordinated detail panels', () => {
     focus.mockRestore()
   })
 
-  it('one chrome row: icon Back/Close, an icon mode control with tooltips, content before controls in the tab order', () => {
-    render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+  it('the dock: one chrome row — icon Back/Close, an icon mode control with tooltips, content before controls in the tab order', () => {
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
     const dialog = screen.getByRole('dialog', { name: 'August spending' })
     expect(dialog.querySelector('.detail-panel-toolbar')).toBeNull()
@@ -151,7 +198,7 @@ describe('coordinated detail panels', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
   })
 
-  it('a non-modal request leaves the page live: no backdrop, no aria-modal, no inert, no Tab trap; Escape still closes', () => {
+  it('a non-modal dock request leaves the page live: no backdrop, no aria-modal, no inert, no Tab trap; Escape still closes', () => {
     setViewport(1200) // no room to dock → overlay, where a modal request would take the page hostage
     render(<DetailPanelProvider><NonModalHarness /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Open assistant' }))
@@ -159,7 +206,7 @@ describe('coordinated detail panels', () => {
     expect(dialog.className).toContain('detail-panel-overlay')
     expect(dialog.getAttribute('aria-modal')).toBeNull()
     expect(document.querySelector('.detail-panel-backdrop')).toBeNull()
-    expect(document.querySelector('.detail-layout-content')!.hasAttribute('inert')).toBe(false)
+    expect(content().hasAttribute('inert')).toBe(false)
     // The disabled Dock option explains itself.
     const dock = screen.getByRole('button', { name: 'Beside the page' })
     expect(dock.hasAttribute('disabled')).toBe(true)
@@ -173,9 +220,9 @@ describe('coordinated detail panels', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('a modal overlay still traps Tab inside the panel', () => {
+  it('the dock: a modal overlay still traps Tab inside the panel', () => {
     setViewport(1200)
-    render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
     expect(screen.getByRole('dialog').getAttribute('aria-modal')).toBe('true')
     screen.getByRole('separator', { name: 'Resize detail panel' }).focus()
@@ -185,8 +232,8 @@ describe('coordinated detail panels', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open calculation' }))
   })
 
-  it('remembers the layout mode and the dragged width across mounts — localStorage, not the server', () => {
-    const first = render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+  it('the dock: remembers the layout mode and the dragged width across mounts — localStorage, not the server', () => {
+    const first = render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
     // Untouched controls persist nothing: the default keeps following the viewport.
     expect(localStorage.getItem(MODE_STORAGE_KEY)).toBeNull()
@@ -196,7 +243,7 @@ describe('coordinated detail panels', () => {
     expect(localStorage.getItem(MODE_STORAGE_KEY)).toBe('overlay')
     expect(localStorage.getItem(WIDTH_STORAGE_KEY)).toBe('436')
     first.unmount()
-    render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
     expect(screen.getByRole('dialog').getAttribute('aria-modal')).toBe('true')
     expect(screen.getByRole('button', { name: 'Over the page' }).getAttribute('aria-pressed')).toBe('true')
@@ -204,7 +251,7 @@ describe('coordinated detail panels', () => {
   })
 
   it('publishes the dock width on <html> for the assistant launcher, and 0px away from the dock', () => {
-    render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
     expect(document.documentElement.style.getPropertyValue('--dock-width')).toBe('0px')
     fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
     expect(document.documentElement.style.getPropertyValue('--dock-width')).toBe('416px')
@@ -216,26 +263,25 @@ describe('coordinated detail panels', () => {
     expect(document.documentElement.style.getPropertyValue('--dock-width')).toBe('0px')
   })
 
-  it('flags the layout while the resizer has the pointer, tracks the drag, and stores the result', () => {
+  it('the dock: flags the layout while the resizer has the pointer, tracks the drag, and stores the result', () => {
     withPointerEvents(() => {
-      render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+      render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
       fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
       const separator = screen.getByRole('separator', { name: 'Resize detail panel' })
-      const content = document.querySelector('.detail-layout-content') as HTMLElement
       fireEvent.pointerDown(separator, { button: 0, clientX: 800 })
-      expect(content.classList.contains('is-dragging')).toBe(true)
+      expect(content().classList.contains('is-dragging')).toBe(true)
       expect(document.querySelector('.detail-panel-layer')?.classList.contains('is-dragging')).toBe(true)
       fireEvent.pointerMove(separator, { clientX: 780 })
       expect(separator.getAttribute('aria-valuenow')).toBe('436')
       fireEvent.pointerUp(separator, {})
-      expect(content.classList.contains('is-dragging')).toBe(false)
+      expect(content().classList.contains('is-dragging')).toBe(false)
       expect(document.querySelector('.detail-panel-layer')?.classList.contains('is-dragging')).toBe(false)
       expect(localStorage.getItem(WIDTH_STORAGE_KEY)).toBe('436')
     })
   })
-  it('keeps the closing panel painted as an inert ghost until its exit animation ends', () => {
+  it('the dock: keeps the closing panel painted as an inert ghost until its exit animation ends', () => {
     withAnimations(() => {
-      render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+      render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
       const trigger = screen.getByRole('button', { name: 'Inspect month' })
       trigger.focus()
       fireEvent.click(trigger)
@@ -257,11 +303,11 @@ describe('coordinated detail panels', () => {
     })
   })
 
-  it('unmounts the ghost on the fallback timer when no animationend ever arrives (reduced motion)', () => {
+  it('the dock: unmounts the ghost on the fallback timer when no animationend ever arrives (reduced motion)', () => {
     vi.useFakeTimers()
     try {
       withAnimations(() => {
-        render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+        render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
         fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
         expect(document.querySelector('.detail-panel.is-leaving')).toBeTruthy()
@@ -275,9 +321,9 @@ describe('coordinated detail panels', () => {
     }
   })
 
-  it('a surface opened during the exit beat replaces the ghost instead of stacking under it', () => {
+  it('the dock: a surface opened during the exit beat replaces the ghost instead of stacking under it', () => {
     withAnimations(() => {
-      render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+      render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
       fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
       expect(document.querySelector('.detail-panel.is-leaving')).toBeTruthy()
@@ -288,9 +334,9 @@ describe('coordinated detail panels', () => {
     })
   })
 
-  it('the ghost keeps the box model it was closed from', () => {
+  it('the dock: the ghost keeps the box model it was closed from', () => {
     withAnimations(() => {
-      render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+      render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
       fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
       fireEvent.click(screen.getByRole('button', { name: 'Reading mode' }))
       fireEvent.keyDown(document, { key: 'Escape' })
@@ -298,18 +344,18 @@ describe('coordinated detail panels', () => {
       expect(ghost.className).toContain('detail-panel-expanded')
       // No backdrop lingers behind a ghost: the page is live the moment the stack empties.
       expect(document.querySelector('.detail-panel-backdrop')).toBeNull()
-      expect(document.querySelector('.detail-layout-content')!.hasAttribute('inert')).toBe(false)
+      expect(content().hasAttribute('inert')).toBe(false)
       fireEvent.animationEnd(ghost)
       expect(document.querySelector('.detail-panel')).toBeNull()
     })
   })
-  it('closes instantly under reduce — no opaque ghost over the reflowed page', () => {
+  it('the dock: closes instantly under reduce — no opaque ghost over the reflowed page', () => {
     // The motion block is gated on no-preference, so under reduce there is no detail-panel-out to
     // fade: an inert ghost would just sit there opaque for the fallback timer's ~170ms.
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     try {
       withAnimations(() => {
-        render(<DetailPanelProvider><Harness /></DetailPanelProvider>)
+        render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
         fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
         expect(document.querySelector('.detail-panel')).toBeNull()
@@ -320,15 +366,637 @@ describe('coordinated detail panels', () => {
   })
 })
 
+// 2026-12-09 dialog surfaces spec §2, §3.1: every request but the assistant's renders as a centered,
+// modal dialog in a layer of its own over the page and the dock.
+describe('the dialog layer', () => {
+  it('renders a request as a centered dialog: a labelled section with a header and a body, in a layer under <body>', () => {
+    render(<DetailPanelProvider><Capture /><p>Page</p></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth', {
+      subtitle: 'As of August', content: <p>Figure</p>, actions: <button type="button">Previous</button>,
+    })))
+    const dialog = dialogOf('Net worth')
+    expect(dialog.tagName).toBe('SECTION')
+    expect([...dialog.classList]).toEqual(['dialog', 'dialog-m'])
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(dialog.getAttribute('tabindex')).toBe('-1')
+    const layer = dialog.parentElement!
+    expect(layer.className).toBe('dialog-layer')
+    expect(layer.parentElement).toBe(document.body)
+    expect(layer.querySelector(':scope > .dialog-backdrop')?.getAttribute('aria-hidden')).toBe('true')
+    const header = dialog.querySelector(':scope > header.dialog-header') as HTMLElement
+    expect(header.querySelector('h2.dialog-title')?.textContent).toBe('Net worth')
+    expect(dialog.getAttribute('aria-labelledby')).toBe(header.querySelector('h2')?.id)
+    expect(header.querySelector('.dialog-subtitle')?.textContent).toBe('As of August')
+    // Header order: the title, the request's own controls, then Close — named as the panel's Close
+    // always was (review decision M1), an icon with that name as its tooltip.
+    expect(within(header).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent))
+      .toEqual(['Previous', 'Close details'])
+    expect(closeOf(dialog).getAttribute('title')).toBe('Close details')
+    expect(closeOf(dialog).textContent).toBe('')
+    expect(dialog.querySelector(':scope > .dialog-body')?.textContent).toBe('Figure')
+  })
+
+  it('names its × from the request when the request says (closeLabel)', () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('day', 'August 14', { closeLabel: 'Close the day' })))
+    const close = within(dialogOf('August 14')).getByRole('button', { name: 'Close the day' })
+    expect(close.getAttribute('title')).toBe('Close the day')
+  })
+
+  it('never narrows the page or shows the dock chrome: no margin, no --dock-width, no mode control, no resizer', () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    expect(content().style.marginInlineEnd).toBe('0')
+    expect(document.documentElement.style.getPropertyValue('--dock-width')).toBe('0px')
+    expect(screen.queryByRole('group', { name: 'Detail panel layout' })).toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
+    expect(document.querySelector('.detail-panel')).toBeNull()
+  })
+
+  it('sizes the dialog s, m (the default) or l', () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('small', 'Rename', { size: 's' })))
+    expect(dialogOf('Rename').classList.contains('dialog-s')).toBe(true)
+    act(() => panel().close())
+    act(() => panel().open(request('large', 'New grant', { size: 'l' })))
+    expect(dialogOf('New grant').classList.contains('dialog-l')).toBe(true)
+  })
+
+  it('tells content it sits in a dialog (useInDialog), and the page that it does not', () => {
+    function Where() {
+      return <span>{useInDialog() ? 'in a dialog' : 'on the page'}</span>
+    }
+    render(<DetailPanelProvider><Capture /><Where /></DetailPanelProvider>)
+    act(() => panel().open(request('where', 'Where', { content: <Where /> })))
+    expect(within(dialogOf('Where')).getByText('in a dialog')).toBeTruthy()
+    expect(within(content()).getByText('on the page')).toBeTruthy()
+  })
+
+  it('keeps one API object while nothing it reports changes', () => {
+    const seen = new Set<unknown>()
+    function Count() {
+      seen.add(useDetailPanel())
+      return null
+    }
+    render(<DetailPanelProvider><Capture /><Count /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    const before = seen.size
+    act(() => panel().update('receipt', { title: 'Net worth, August', subtitle: 'Household' }))
+    expect(dialogOf('Net worth, August')).toBeTruthy()
+    expect(seen.size).toBe(before)
+  })
+
+  it('offers a hidden holder under <body> for page-owned content that waits closed', () => {
+    const seen: Array<HTMLElement | null> = []
+    function Peek() {
+      seen.push(useDialogHolder())
+      return null
+    }
+    const view = render(<DetailPanelProvider><Peek /></DetailPanelProvider>)
+    const holder = seen[0]!
+    expect(holder.parentElement).toBe(document.body)
+    expect(holder.hidden).toBe(true)
+    view.unmount()
+    expect(holder.isConnected).toBe(false)
+  })
+
+  it('takes the page and the dock out of reach while open, and gives them back on close', () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(assistant()))
+    const dockLayer = document.querySelector('.detail-panel-layer') as HTMLElement
+    expect(content().hasAttribute('inert')).toBe(false)
+    expect(dockLayer.hasAttribute('inert')).toBe(false)
+    act(() => panel().open(request('evidence', 'Living spending')))
+    expect(content().hasAttribute('inert')).toBe(true)
+    expect(dockLayer.hasAttribute('inert')).toBe(true)
+    // The dock stays painted beneath it.
+    expect(document.querySelector('.detail-panel')?.textContent).toContain('Chat')
+    act(() => panel().close('evidence'))
+    expect(content().hasAttribute('inert')).toBe(false)
+    expect(dockLayer.hasAttribute('inert')).toBe(false)
+  })
+
+  it('lets go of the page in the close call itself, and no render before its own takes that back (decision 2)', () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    expect(content().hasAttribute('inert')).toBe(true)
+    act(() => {
+      // A close at transition priority, so an urgent provider render can come before its own.
+      startTransition(() => panel().close('receipt'))
+      // Not rendered yet — and already live.
+      expect(content().hasAttribute('inert')).toBe(false)
+      expect(document.documentElement.style.overflow).toBe('')
+      // That urgent render, still on the OLD stack (the dialog is still painted): a resize.
+      setViewport(1500)
+      flushSync(() => { window.dispatchEvent(new Event('resize')) })
+      expect(document.querySelector('.dialog')).not.toBeNull()
+      expect(content().hasAttribute('inert')).toBe(false)
+      expect(document.documentElement.style.overflow).toBe('')
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(content().hasAttribute('inert')).toBe(false)
+  })
+
+  describe('the page scroll under a dialog (D7, C10)', () => {
+    const root = document.documentElement
+    afterEach(() => {
+      root.style.overflow = ''
+    })
+
+    it('locks the document scroller while a dialog is open and pads nothing: the gutter is reserved (C10)', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('receipt', 'Net worth')))
+      expect(root.style.overflow).toBe('hidden')
+      expect(root.style.paddingInlineEnd).toBe('')
+      act(() => panel().close('receipt'))
+      expect(root.style.overflow).toBe('')
+      expect(root.style.paddingInlineEnd).toBe('')
+    })
+
+    it('puts back an inline overflow that was there before, and never locks for the dock', () => {
+      root.style.overflow = 'clip'
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant()))
+      expect(root.style.overflow).toBe('clip')
+      act(() => panel().open(request('receipt', 'Net worth')))
+      expect(root.style.overflow).toBe('hidden')
+      act(() => panel().close())
+      expect(root.style.overflow).toBe('clip')
+    })
+
+    it('lets go when the provider unmounts with a dialog open', () => {
+      const view = render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('receipt', 'Net worth')))
+      expect(root.style.overflow).toBe('hidden')
+      view.unmount()
+      expect(root.style.overflow).toBe('')
+    })
+  })
+
+  describe('closing it', () => {
+    it('Escape goes back one dialog when two are stacked, then closes the last; each onClose runs once', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First', { onClose: () => closed.push('first') })))
+      act(() => panel().open(request('second', 'Second', { onClose: () => closed.push('second') })))
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(dialogOf('First')).toBeTruthy()
+      expect(closed).toEqual(['second'])
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['second', 'first'])
+    })
+
+    it('holds Escape while the entry is busy — claimed, nothing closes — and honours it again after', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('card', 'New card', { busy: true })))
+      // fireEvent returns false when preventDefault ran: the key is the dialog's, even while it holds.
+      expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+      expect(dialogOf('New card')).toBeTruthy()
+      act(() => panel().update('card', { busy: false }))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('leaves an Escape a control inside already handled (a native select, a confirm question)', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('picker', 'Pick', {
+        content: <input aria-label="Choice" onKeyDown={(event) => { if (event.key === 'Escape') event.preventDefault() }} />,
+      })))
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Choice' }), { key: 'Escape' })
+      expect(dialogOf('Pick')).toBeTruthy()
+    })
+
+    it('closes from the backdrop one level at a time — for a press that begins and ends there only (M13)', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      act(() => panel().open(request('second', 'Second')))
+      // A press that began in the dialog (a drag out of a field that ends on the scrim): nothing.
+      fireEvent.pointerDown(dialogOf('Second'))
+      fireEvent.click(backdrop())
+      expect(dialogOf('Second')).toBeTruthy()
+      // A click with no press at all: nothing.
+      fireEvent.click(backdrop())
+      expect(dialogOf('Second')).toBeTruthy()
+      pressBackdrop()
+      expect(dialogOf('First')).toBeTruthy()
+      pressBackdrop()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('never closes from the backdrop for a form (D6) or while busy', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'New card', { closeOnBackdrop: false })))
+      pressBackdrop()
+      expect(dialogOf('New card')).toBeTruthy()
+      act(() => panel().close())
+      act(() => panel().open(request('saving', 'Saving', { busy: true })))
+      pressBackdrop()
+      expect(dialogOf('Saving')).toBeTruthy()
+    })
+
+    it('Close (×) puts every dialog away, top first, and leaves the dock', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant()))
+      act(() => panel().open(request('first', 'First', { onClose: () => closed.push('first') })))
+      act(() => panel().open(request('second', 'Second', { onClose: () => closed.push('second') })))
+      fireEvent.click(closeOf(dialogOf('Second')))
+      expect(document.querySelector('.dialog')).toBeNull()
+      expect(closed).toEqual(['second', 'first'])
+      expect(screen.getByRole('dialog', { name: 'Assistant' }).className).toContain('detail-panel')
+      expect(panel().dockId).toBe('assistant')
+    })
+
+    it('close() with no id closes the dialog layer only, top first — with no dialog open it leaves the dock alone (I3)', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant({ onClose: () => closed.push('assistant') })))
+      act(() => panel().open(request('first', 'First', { onClose: () => closed.push('first') })))
+      act(() => panel().open(request('second', 'Second', { onClose: () => closed.push('second') })))
+      act(() => panel().close())
+      expect(closed).toEqual(['second', 'first'])
+      expect(panel().dialogOpen).toBe(false)
+      act(() => panel().close())
+      expect(closed).toEqual(['second', 'first'])
+      expect(panel().dockId).toBe('assistant')
+      // The dock closes by its id.
+      act(() => panel().close('assistant'))
+      expect(panel().dockId).toBeNull()
+      expect(closed).toEqual(['second', 'first', 'assistant'])
+    })
+
+    it('quiets Close and Back while the entry is busy, the house way: aria-disabled, the press swallowed, never disabled', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      act(() => panel().open(request('second', 'Second', { busy: true })))
+      const dialog = dialogOf('Second')
+      const close = closeOf(dialog)
+      const back = within(dialog).getByRole('button', { name: 'Back to First' })
+      for (const button of [close, back]) {
+        expect(button.getAttribute('aria-disabled')).toBe('true')
+        expect((button as HTMLButtonElement).disabled).toBe(false)
+        fireEvent.click(button)
+        expect(dialogOf('Second')).toBeTruthy()
+      }
+      act(() => panel().update('second', { busy: false }))
+      expect(closeOf(dialogOf('Second')).getAttribute('aria-disabled')).toBeNull()
+      fireEvent.click(within(dialogOf('Second')).getByRole('button', { name: 'Back to First' }))
+      expect(dialogOf('First')).toBeTruthy()
+    })
+
+    it('reopening an entry below the top returns to it; every entry above leaves, each onClose running, top first (I3)', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      act(() => panel().open(request('second', 'Second', { onClose: () => closed.push('second') })))
+      act(() => panel().open(request('third', 'Third', { controlled: true, onClose: () => closed.push('third') })))
+      act(() => panel().open(request('first', 'First again')))
+      expect(dialogOf('First again')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
+      expect(closed).toEqual(['third', 'second'])
+    })
+  })
+
+  // Review decision I5: a <Dialog>'s entry belongs to its page.
+  describe('a page-owned entry (controlled)', () => {
+    it('×, Escape, the backdrop, close() and Back only ask: onClose runs, and the dialog stays — the very same element', () => {
+      const asked: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'New card', { controlled: true, onClose: () => asked.push('form') })))
+      const section = dialogOf('New card')
+      fireEvent.click(closeOf(section))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      pressBackdrop()
+      act(() => panel().close())
+      expect(asked).toEqual(['form', 'form', 'form', 'form'])
+      // A cancel the page declines stays open without a flicker: nothing re-rendered it away.
+      expect(dialogOf('New card')).toBe(section)
+      act(() => panel().open(request('receipt', 'Receipt', { controlled: true, onClose: () => asked.push('receipt') })))
+      fireEvent.click(within(dialogOf('Receipt')).getByRole('button', { name: 'Back to New card' }))
+      expect(asked.at(-1)).toBe('receipt')
+      expect(dialogOf('Receipt')).toBeTruthy()
+    })
+
+    it('leaves when its page closes it by id — without an onClose, which is for the provider closes', () => {
+      const asked: string[] = []
+      render(<DetailPanelProvider><Capture /><button type="button">Add card</button></DetailPanelProvider>)
+      const slot = screen.getByRole('button', { name: 'Add card' })
+      slot.focus()
+      act(() => panel().open(request('form', 'New card', { controlled: true, onClose: () => asked.push('form') })))
+      act(() => panel().close('form'))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(asked).toEqual([])
+      expect(document.activeElement).toBe(slot)
+    })
+
+    it('is asked, and stays over the dock, when the dock opens; a provider-owned one goes', () => {
+      const asked: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'New card', { controlled: true, onClose: () => asked.push('form') })))
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => asked.push('receipt') })))
+      act(() => panel().open(assistant()))
+      expect(asked).toEqual(['receipt', 'form'])
+      expect(dialogOf('New card')).toBeTruthy()
+      expect(panel().dockId).toBe('assistant')
+      expect(panel().activeId).toBe('form')
+      expect((document.querySelector('.detail-panel-layer') as HTMLElement).hasAttribute('inert')).toBe(true)
+      act(() => panel().close('form'))
+      expect(panel().dialogOpen).toBe(false)
+      expect((document.querySelector('.detail-panel-layer') as HTMLElement).hasAttribute('inert')).toBe(false)
+    })
+
+    it('fades a copy of the dialog the reader closed, not the page-owned one uncovered on the way out', () => {
+      withAnimations(() => {
+        render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+        // The page answers at once, as a <Dialog>'s page does: open false, so the entry closes by id.
+        act(() => panel().open(request('form', 'New card', { controlled: true, onClose: () => panel().close('form') })))
+        act(() => panel().open(request('receipt', 'Receipt')))
+        fireEvent.click(closeOf(dialogOf('Receipt')))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        const ghost = document.querySelector('.dialog.is-leaving') as HTMLElement
+        expect(ghost.textContent).toContain('Receipt')
+        expect(ghost.textContent).not.toContain('New card')
+      })
+    })
+  })
+
+  describe('focus', () => {
+    it('focuses the dialog itself on open, and returns focus to the trigger on close', () => {
+      render(<DetailPanelProvider><Capture /><button type="button">Trigger</button></DetailPanelProvider>)
+      const trigger = screen.getByRole('button', { name: 'Trigger' })
+      trigger.focus()
+      act(() => panel().open(request('receipt', 'Net worth', { content: <button type="button">Inside</button> })))
+      expect(document.activeElement).toBe(dialogOf('Net worth'))
+      fireEvent.click(closeOf(dialogOf('Net worth')))
+      expect(document.activeElement).toBe(trigger)
+    })
+
+    it('leaves the caret where content already put it on open (4a)', () => {
+      function Field() {
+        const ref = useRef<HTMLInputElement>(null)
+        useLayoutEffect(() => ref.current?.focus(), [])
+        return <input ref={ref} aria-label="Amount" />
+      }
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'New card', { content: <Field /> })))
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Amount' }))
+    })
+
+    it('never takes the caret back from what the page focused after the dialog opened', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'New card', { content: <input aria-label="Amount" /> })))
+      const field = screen.getByRole('textbox', { name: 'Amount' })
+      field.focus()
+      act(() => panel().update('form', { subtitle: 'Draft kept' }))
+      expect(document.activeElement).toBe(field)
+    })
+
+    it('returns focus to a named landmark rather than the trigger when the request says so', () => {
+      render(<DetailPanelProvider><Capture /><button type="button">Trigger</button><button type="button">Landmark</button></DetailPanelProvider>)
+      screen.getByRole('button', { name: 'Trigger' }).focus()
+      act(() => panel().open(request('receipt', 'Net worth', { returnTo: screen.getByRole('button', { name: 'Landmark' }) })))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Landmark' }))
+    })
+
+    it('gives the page back before onClose runs, so a page that moves focus there keeps it', () => {
+      let inertAtClose: boolean | null = null
+      render(<DetailPanelProvider><Capture /><button type="button">Trigger</button><button type="button">Saved row</button></DetailPanelProvider>)
+      screen.getByRole('button', { name: 'Trigger' }).focus()
+      act(() => panel().open(request('edit', 'Edit card', {
+        onClose: () => {
+          inertAtClose = content().hasAttribute('inert')
+          screen.getByRole('button', { name: 'Saved row' }).focus()
+        },
+      })))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(inertAtClose).toBe(false)
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Saved row' }))
+    })
+
+    it('Back hands the caret to what opened the closed dialog, when the dialog below still holds it (I1)', () => {
+      const page = persistentContent('<button type="button">Open receipt</button>')
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'New card', { content: page.content })))
+      const opener = page.host.querySelector('button') as HTMLElement
+      opener.focus()
+      act(() => panel().open(request('receipt', 'Receipt')))
+      expect(document.activeElement).toBe(dialogOf('Receipt'))
+      fireEvent.click(within(dialogOf('Receipt')).getByRole('button', { name: 'Back to New card' }))
+      expect(document.activeElement).toBe(opener)
+    })
+
+    it('Back focuses the dialog it returns to when what opened the closed one is gone', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      act(() => panel().open(request('second', 'Second')))
+      expect(document.activeElement).toBe(dialogOf('Second'))
+      fireEvent.click(within(dialogOf('Second')).getByRole('button', { name: 'Back to First' }))
+      expect(document.activeElement).toBe(dialogOf('First'))
+    })
+
+    it('traps Tab over the stops Tab really makes — one per radio group — wrapping both ways (M8)', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('form', 'Filing status', {
+        content: <><button type="button">One</button>
+          <input type="radio" name="status" aria-label="Single" />
+          <input type="radio" name="status" aria-label="Joint" defaultChecked />
+          <span tabIndex={-1}>Not a stop</span></>,
+      })))
+      const dialog = dialogOf('Filing status')
+      const close = closeOf(dialog)
+      const joint = screen.getByRole('radio', { name: 'Joint' })
+      joint.focus()
+      const forward = createEvent.keyDown(document, { key: 'Tab' })
+      fireEvent(document, forward)
+      expect(forward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(close)
+      const backward = createEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+      fireEvent(document, backward)
+      expect(backward.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(joint)
+      // From the dialog itself (where it puts the caret on open), Shift+Tab wraps to the last stop.
+      dialog.focus()
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+      expect(document.activeElement).toBe(joint)
+      // A caret that fell to <body> is pulled back in.
+      joint.blur()
+      expect(document.activeElement).toBe(document.body)
+      fireEvent.keyDown(document, { key: 'Tab' })
+      expect(document.activeElement).toBe(close)
+    })
+
+    it('leaves Tab alone while a live surface outside holds the caret — a confirm question asked from the dialog', () => {
+      render(<><DetailPanelProvider><Capture /></DetailPanelProvider><button type="button">Cancel question</button></>)
+      act(() => panel().open(request('form', 'New card', { content: <button type="button">Delete</button> })))
+      screen.getByRole('button', { name: 'Cancel question' }).focus()
+      const tab = createEvent.keyDown(document, { key: 'Tab' })
+      fireEvent(document, tab)
+      expect(tab.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel question' }))
+    })
+  })
+
+  describe('beside the dock (one stack, two layers)', () => {
+    function Chat() {
+      const details = useDetailPanel()!
+      return <button type="button" onClick={() => details.open(request('assistant-metric:x', 'Living spending'))}>Inspect Living spending</button>
+    }
+
+    it('opening the dock puts every dialog away first, running each onClose, and the dock takes the caret', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('selection', 'August', { onClose: () => closed.push('selection') })))
+      expect(panel().dialogOpen).toBe(true)
+      expect(panel().activeId).toBe('selection')
+      act(() => panel().open(assistant()))
+      expect(closed).toEqual(['selection'])
+      expect(document.querySelector('.dialog')).toBeNull()
+      expect(panel().dialogOpen).toBe(false)
+      expect(panel().dockId).toBe('assistant')
+      expect(panel().activeId).toBe('assistant')
+      expect(content().hasAttribute('inert')).toBe(false)
+      expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Assistant' }))
+    })
+
+    it('reopening the dock that is already open puts the dialogs over it away and hands the caret back to the link that opened them (I1)', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant({ content: <Chat /> })))
+      const link = screen.getByRole('button', { name: 'Inspect Living spending' })
+      link.focus()
+      fireEvent.click(link)
+      act(() => panel().update('assistant-metric:x', { onClose: () => closed.push('evidence') }))
+      act(() => panel().open(assistant({ content: <Chat /> })))
+      expect(closed).toEqual(['evidence'])
+      expect(document.querySelector('.dialog')).toBeNull()
+      expect(panel().dockId).toBe('assistant')
+      expect(document.activeElement).toBe(link)
+    })
+
+    it('names the top dialog as active over the dock; Escape closes the dialog first, then the dock', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant()))
+      expect(panel().activeId).toBe('assistant')
+      act(() => panel().open(request('evidence', 'Living spending')))
+      expect(panel().activeId).toBe('evidence')
+      expect(panel().dockId).toBe('assistant')
+      expect(panel().dialogOpen).toBe(true)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(document.querySelector('.dialog')).toBeNull()
+      expect(panel().activeId).toBe('assistant')
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(panel().dockId).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('returns focus from an evidence dialog to the link in the dock that opened it', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant({ content: <Chat /> })))
+      const link = screen.getByRole('button', { name: 'Inspect Living spending' })
+      link.focus()
+      fireEvent.click(link)
+      expect(document.activeElement).toBe(dialogOf('Living spending'))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(document.activeElement).toBe(link)
+    })
+  })
+
+  describe('the exit (spec §2.1 motion)', () => {
+    it('fades a still copy of the closing dialog: inert, aria-hidden, with nothing in it that answers a lookup', () => {
+      withAnimations(() => {
+        render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+        act(() => panel().open(request('receipt', 'Net worth', {
+          content: <form><label htmlFor="amount">Amount</label><input id="amount" name="amount" defaultValue="12" /></form>,
+        })))
+        fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '34' } })
+        fireEvent.click(closeOf(dialogOf('Net worth')))
+        // For assistive tech, focus and lookups the dialog is already gone, and the page is live…
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(document.getElementById('amount')).toBeNull()
+        expect(content().hasAttribute('inert')).toBe(false)
+        // …while its copy fades out with the last content still in it.
+        const ghost = document.querySelector('.dialog.is-leaving') as HTMLElement
+        expect(ghost).toBeTruthy()
+        const layer = ghost.closest('.dialog-layer') as HTMLElement
+        expect(layer.classList.contains('is-leaving')).toBe(true)
+        expect(layer.getAttribute('aria-hidden')).toBe('true')
+        expect(layer.hasAttribute('inert')).toBe(true)
+        expect(ghost.getAttribute('role')).toBeNull()
+        expect(ghost.textContent).toContain('Net worth')
+        expect(ghost.querySelector('[id], [name], [for]')).toBeNull()
+        expect((ghost.querySelector('input') as HTMLInputElement).value).toBe('34')
+        fireEvent.animationEnd(ghost)
+        expect(document.querySelector('.dialog-layer')).toBeNull()
+      })
+    })
+
+    it('unmounts the copy on the fallback timer when no animationend arrives', () => {
+      vi.useFakeTimers()
+      try {
+        withAnimations(() => {
+          render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+          act(() => panel().open(request('receipt', 'Net worth')))
+          act(() => panel().close())
+          expect(document.querySelector('.dialog.is-leaving')).toBeTruthy()
+          act(() => { vi.advanceTimersByTime(MOTION_MS.fast + 49) })
+          expect(document.querySelector('.dialog.is-leaving')).toBeTruthy()
+          act(() => { vi.advanceTimersByTime(1) })
+          expect(document.querySelector('.dialog-layer')).toBeNull()
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a dialog opened during the exit beat replaces the copy', () => {
+      withAnimations(() => {
+        render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+        act(() => panel().open(request('receipt', 'Net worth')))
+        act(() => panel().close())
+        act(() => panel().open(request('next', 'Spending')))
+        expect(document.querySelectorAll('.dialog-layer')).toHaveLength(1)
+        expect(document.querySelector('.dialog.is-leaving')).toBeNull()
+        expect(dialogOf('Spending')).toBeTruthy()
+      })
+    })
+
+    it('keeps no copy for Back (the dialog below takes its place) or under reduced motion', () => {
+      withAnimations(() => {
+        render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+        act(() => panel().open(request('first', 'First')))
+        act(() => panel().open(request('second', 'Second')))
+        act(() => panel().back())
+        expect(document.querySelector('.dialog.is-leaving')).toBeNull()
+      })
+      cleanup()
+      vi.stubGlobal('matchMedia', () => ({ matches: true }))
+      try {
+        withAnimations(() => {
+          render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+          act(() => panel().open(request('receipt', 'Net worth')))
+          act(() => panel().close())
+          expect(document.querySelector('.dialog-layer')).toBeNull()
+        })
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+  })
+})
+
 // 2026-09-23 spec §C10 (charts F1): a docked panel narrows the page, text above the drilled
-// chart rewraps and the chart slid ~350px under the pointer. A request can name the element to
-// hold in place while the dock opens — and again while it lets go.
+// chart rewraps and the chart slid ~350px under the pointer. A dock request can name the element to
+// hold in place while the dock opens — and again while it lets go. A dialog never narrows the page,
+// so it never holds anything (2026-12-09 dialog surfaces spec §3.1).
 describe('holding the drilled element while the dock reflows the page', () => {
-  function AnchoredHarness() {
+  function AnchoredHarness({ surface = 'dock' }: { surface?: 'dialog' | 'dock' }) {
     const panel = useDetailPanel()!
     return <>
       <section data-testid="chart">chart</section>
-      <button type="button" onClick={() => panel.open({ id: 'chart', title: 'August', content: <p>detail</p>, anchor: screen.getByTestId('chart') })}>Drill</button>
+      <button type="button" onClick={() => panel.open({ id: 'chart', title: 'August', surface, content: <p>detail</p>, anchor: screen.getByTestId('chart') })}>Drill</button>
     </>
   }
   beforeEach(() => vi.mocked(holdPosition).mockClear())
@@ -349,7 +1017,7 @@ describe('holding the drilled element while the dock reflows the page', () => {
       const panel = useDetailPanel()!
       return <>
         <section data-testid="chart">chart</section>
-        <button type="button" onClick={() => panel.open({ id: 'chart', title: 'August', content: <p>detail</p>, anchor: () => answer })}>Drill</button>
+        <button type="button" onClick={() => panel.open({ id: 'chart', title: 'August', surface: 'dock', content: <p>detail</p>, anchor: () => answer })}>Drill</button>
       </>
     }
     render(<DetailPanelProvider><GetterHarness /></DetailPanelProvider>)
@@ -376,6 +1044,13 @@ describe('holding the drilled element while the dock reflows the page', () => {
     render(<DetailPanelProvider><AnchoredHarness /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Drill' }))
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+    expect(holdPosition).not.toHaveBeenCalled()
+  })
+
+  it('never holds for a dialog: it does not narrow the page', () => {
+    render(<DetailPanelProvider><AnchoredHarness surface="dialog" /></DetailPanelProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Drill' }))
+    fireEvent.click(closeOf(dialogOf('August')))
     expect(holdPosition).not.toHaveBeenCalled()
   })
 })

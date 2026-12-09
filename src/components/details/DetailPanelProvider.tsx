@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, Layers, Maximize2, Minimize2, PanelRight, X } from 'lucide-react'
@@ -7,7 +7,15 @@ import { prefersReducedMotion } from '../useReducedMotion'
 import { holdPosition } from '../shell/holdPosition'
 import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
+import BusyButton from '../feedback/BusyButton'
+import { tabbablesIn } from '../feedback/focusable'
+import { DialogHolderContext } from '../dialog/dialogHolder'
+import { lockDocumentScroll } from '../dialog/scrollLock'
+import { snapshotDialog } from '../dialog/snapshot'
+import type { DialogSnapshot } from '../dialog/snapshot'
+import { InDialogContext } from './inDialog'
 import './details.css'
+import '../dialog/dialog.css'
 
 export type DetailPanelMode = 'dock' | 'overlay' | 'expanded'
 export interface DetailPanelRequest {
@@ -25,7 +33,7 @@ export interface DetailPanelRequest {
   /** Held where it is on screen while the dock opens or lets go and the page reflows around it
    *  — the chart a drill came from (2026-09-23 spec §C10). A getter is asked at that moment, so
    *  the requester can decline then (ChartCard: never on arrival, never off screen — review
-   *  round 1); null holds nothing. */
+   *  round 1); null holds nothing. A dialog never narrows the page, so it never holds. */
   anchor?: HTMLElement | null | (() => HTMLElement | null)
   /** 2026-12-09 dialog surfaces spec §3.1: 'dialog' (the default) renders centered and modal;
    *  'dock' is the assistant's surface alone. */
@@ -36,6 +44,13 @@ export interface DetailPanelRequest {
   closeOnBackdrop?: boolean
   /** The entry's own work is in flight: Escape, × and the backdrop hold (spec §2.2). */
   busy?: boolean
+  /** Page-owned (a <Dialog>; review decision I5): ×, Escape, the backdrop, Back and a dock opening only
+   *  ASK — onClose runs and the entry stays until its page sets open false, which closes it by id
+   *  without an onClose. A cancel the page declines therefore stays open, without a flicker. */
+  controlled?: boolean
+  /** The dialog's × name and tooltip. Default "Close details", the name the panel's Close has always
+   *  had (review decision M1); <Dialog> passes "Close". */
+  closeLabel?: string
 }
 
 /** Holds the request's anchor if it names one NOW — measured before the commit that moves it. */
@@ -45,11 +60,18 @@ function holdAnchor(anchor: DetailPanelRequest['anchor']) {
 }
 
 interface DetailPanelApi {
+  /** The top dialog entry while one is open, else the dock's entry (spec §3.1). */
   activeId: string | null
+  /** A dialog is open: the page and the dock are inert under it. */
+  dialogOpen: boolean
+  /** The dock's entry — the assistant — whether or not a dialog stands over it. */
+  dockId: string | null
   mode: DetailPanelMode
   open: (request: DetailPanelRequest) => void
   update: (id: string, request: Partial<Omit<DetailPanelRequest, 'id'>>) => void
+  /** An id closes that entry. No id closes the dialog layer, top first; never the dock (I3). */
   close: (id?: string) => void
+  /** One level back: among the dialogs while any is open, else in the dock. */
   back: () => void
   setMode: (mode: DetailPanelMode) => void
 }
@@ -118,6 +140,7 @@ const focusableSelector = 'button:not([disabled]),a[href],input:not([disabled]),
 const MODE_TITLES: Record<DetailPanelMode, string> = { dock: 'Beside the page', overlay: 'Over the page', expanded: 'Reading mode' }
 const EXIT_READING_TITLE = 'Exit reading mode'
 const DOCK_DISABLED_TITLE = 'Widen the window to keep at least 720 pixels of page content beside details.'
+const CLOSE_LABEL = 'Close details'
 
 /** An icon-only option whose accessible name is visually-hidden text: Segmented options carry a
  *  `title` but no per-option aria-label, and Segmented.tsx is not this lane's file to change. */
@@ -125,61 +148,179 @@ function iconOption(value: DetailPanelMode, name: string, icon: ReactNode, extra
   return { value, title: name, ...extra, label: <>{icon}<span className="visually-hidden">{name}</span></> }
 }
 
+// One stack, two layers (2026-12-09 dialog surfaces spec §3.1). The dock only opens with no dialog
+// above it to keep (provider-owned dialogs go; page-owned ones stay over it), and a dialog only ever
+// opens on top, so the stack always reads [dock entries…, dialogs…].
+const isDock = (entry: DetailPanelRequest) => entry.surface === 'dock'
+const isDialog = (entry: DetailPanelRequest) => entry.surface !== 'dock'
+
+function sameDialogs(a: DetailPanelRequest[], b: DetailPanelRequest[]): boolean {
+  const left = a.filter(isDialog)
+  const right = b.filter(isDialog)
+  return left.length === right.length && left.every((entry, index) => entry.id === right[index].id)
+}
+
+function focusedElement(): HTMLElement | null {
+  return document.activeElement instanceof HTMLElement ? document.activeElement : null
+}
+
+/** Connected, and in no inert or hidden subtree: a browser would let it take the caret. */
+function canTakeCaret(element: HTMLElement): boolean {
+  return element.isConnected && element.closest('[inert], [hidden]') === null
+}
+
+/** The caret is nowhere a reader can use: on <body>, gone with its element, or in a hidden or inert
+ *  subtree (a parked form, the page under a dialog). */
+function caretAdrift(): boolean {
+  const active = document.activeElement
+  return active === null || active === document.body || !active.isConnected || active.closest('[hidden], [inert]') !== null
+}
+
+/** The caret already rests somewhere live OUTSIDE the dialog layer — the page moved it on, in an
+ *  onClose, to a saved row's Edit: a leaving dialog leaves it there (review decision I1). */
+function caretSettledOutside(): boolean {
+  return !caretAdrift() && document.activeElement?.closest('.dialog-layer') === null
+}
+
+/** Where the caret goes once the commit that dropped a top dialog has painted (I1): the leaving
+ *  entries' returnTo, lowest first — the element that opened them — else the dialog now on top.
+ *  `stack` is that commit's stack: an intent waits for its own commit. */
+interface DialogFocus {
+  to: Array<HTMLElement | null>
+  stack: DetailPanelRequest[]
+}
+
+/** The dialog's Tab loop (spec §2.2) over the stops Tab really makes (tabbablesIn, M8). A caret held
+ *  by a LIVE surface outside — a confirm question asked from the dialog, an Undo toast — is left
+ *  alone: those stand over the dialog on purpose (layers 25 and 30). A caret left in the inert page or
+ *  dock, or on <body>, is pulled back in. */
+function trapDialogTab(event: KeyboardEvent, dialog: HTMLElement) {
+  const active = document.activeElement
+  const inside = active !== null && dialog.contains(active)
+  if (!inside && !caretAdrift()) return
+  const nodes = tabbablesIn(dialog)
+  const first = nodes[0]
+  const last = nodes.at(-1)
+  if (first === undefined || last === undefined) {
+    event.preventDefault()
+    dialog.focus()
+  } else if (!inside) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  } else if (event.shiftKey && (active === first || active === dialog)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
+/** The modal dock overlay's Tab loop — exactly as it was before dialogs existed. */
+function trapPanelTab(event: KeyboardEvent, panel: HTMLElement | null) {
+  const nodes = Array.from(panel?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
+    .filter((el) => !el.closest('[hidden]'))
+  const first = nodes[0]
+  const last = nodes.at(-1)
+  if (!first || !last) {
+    event.preventDefault()
+    panel?.focus()
+  } else if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
 export default function DetailPanelProvider({ children }: { children: ReactNode }) {
   const [stack, setStack] = useState<DetailPanelRequest[]>([])
+  // The LIVE stack: every mutation writes it at once, before React renders (review decision 2).
   const stackRef = useRef<DetailPanelRequest[]>([])
   const [desiredMode, setDesiredMode] = useState<DetailPanelMode>(() => readStoredMode() ?? 'dock')
   // null = nothing stored and nothing dragged yet: the width follows the viewport.
   const [preferredWidth, setPreferredWidth] = useState<number | null>(readStoredWidth)
   const [viewport, setViewport] = useState(() => typeof window === 'undefined' ? 1600 : window.innerWidth)
   const [dragging, setDragging] = useState(false)
-  // The exit ghost (spec §2.2): the last request stays painted, inert, for one --t-fast beat after
-  // the stack empties. Null in engines without Web Animations (jsdom), where the unmount is at once.
+  // The dock's exit ghost (spec §2.2): the last dock request stays painted, inert, for one --t-fast
+  // beat after the dock empties. Null in engines without Web Animations (jsdom), where the unmount is at once.
   const [leaving, setLeaving] = useState<{ request: DetailPanelRequest; mode: DetailPanelMode } | null>(null)
+  // The dialog layer's exit copy: a still snapshot of the dialog that closed (dialog/snapshot.ts).
+  const [dialogGhost, setDialogGhost] = useState<DialogSnapshot | null>(null)
+  // Where a closed keepMounted <Dialog> parks its content (dialog/dialogHolder.ts): one hidden div
+  // under <body>, attached for the provider's lifetime.
+  const [holder] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'dialog-holder'
+    element.hidden = true
+    return element
+  })
   const modeRef = useRef<DetailPanelMode>('dock')
   const panelRef = useRef<HTMLElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const dockLayerRef = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
+  const dialogFocus = useRef<DialogFocus | null>(null)
+  // The dialog last on top: a dialog that newly reaches the top takes the caret once.
+  const shownDialog = useRef<string | null>(null)
+  // A copy of the dialog on screen, taken when the reader put the whole layer away but a page has
+  // the last word on part of it (armExitCopy).
+  const exitCopy = useRef<DialogSnapshot | null>(null)
+  // The press began on the backdrop (M13): only a press that begins AND ends there closes.
+  const backdropPress = useRef(false)
+  const releaseScroll = useRef<(() => void) | null>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
   const readingOrigin = useRef<DetailPanelMode>('dock')
   const titleId = useId()
-  const active = stack.at(-1)
-  const previous = stack.at(-2)
-  const { mode, width, maxWidth, canDock } = panelGeometry(viewport, preferredWidth ?? defaultPanelWidth(viewport), desiredMode)
+  const dialogTitleId = useId()
+  const docks = stack.filter(isDock)
+  const dialogs = stack.filter(isDialog)
+  // The dock shows its top-most entry; the dialog layer shows ITS top-most entry (spec §3.1).
+  const active = docks.at(-1)
+  const previous = docks.at(-2)
+  const dialog = dialogs.at(-1)
+  const dialogBelow = dialogs.at(-2)
+  const { width, maxWidth, canDock } = panelGeometry(viewport, preferredWidth ?? defaultPanelWidth(viewport), desiredMode)
+  // The same fallback panelGeometry applies, spelled out on primitives: the API's memo reads it, and the
+  // compiler cannot see that a field of panelGeometry's object never changes after this line.
+  const mode: DetailPanelMode = desiredMode === 'dock' && !canDock ? 'overlay' : desiredMode
 
-  const commit = useCallback((next: DetailPanelRequest[]) => {
-    stackRef.current = next
-    setStack(next)
-    // A surface that comes back during the exit beat replaces the ghost; it never stacks under one.
-    if (next.length > 0) setLeaving(null)
+  /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,
+   *  D7); under a modal dock overlay the page is inert. Imperative, never a React prop (plan decision
+   *  4, review decision 2): a close lets go of all of it in the same call that empties the layer —
+   *  before React re-renders, before any onClose runs — so a page that moves the caret in its onClose
+   *  lands it. Every re-assertion reads the live stack. */
+  const applyLayers = useCallback((next: DetailPanelRequest[]) => {
+    const dialogUp = next.some(isDialog)
+    const dockTop = next.filter(isDock).at(-1)
+    const dockModal = dockTop !== undefined && modeRef.current !== 'dock' && dockTop.modal !== false
+    contentRef.current?.toggleAttribute('inert', dialogUp || dockModal)
+    dockLayerRef.current?.toggleAttribute('inert', dialogUp)
+    if (dialogUp && releaseScroll.current === null) releaseScroll.current = lockDocumentScroll()
+    if (!dialogUp && releaseScroll.current !== null) {
+      releaseScroll.current()
+      releaseScroll.current = null
+    }
   }, [])
 
-  const open = useCallback((request: DetailPanelRequest) => {
-    const current = stackRef.current
-    const existing = current.findIndex((entry) => entry.id === request.id)
-    if (existing !== -1) {
-      // Reopening an existing surface updates it and returns to it, never duplicates it.
-      commit([...current.slice(0, existing), { ...current[existing], ...request, returnTo: current[existing].returnTo }])
-      return
+  const commit = useCallback((next: DetailPanelRequest[]) => {
+    // A caret intent waits for ITS commit. A later change that leaves the dialogs as they were (an
+    // update, a busy flag) carries it along; one that changes them (a dialog opening) overrules it.
+    const pending = dialogFocus.current
+    if (pending !== null && pending.stack !== next) {
+      dialogFocus.current = sameDialogs(pending.stack, next) ? { ...pending, stack: next } : null
     }
-    // A dock opening on an empty stack narrows the page under the reader: hold the element the
-    // request names (the drilled chart) where it is, measured before this commit moves it.
-    if (current.length === 0 && modeRef.current === 'dock') holdAnchor(request.anchor)
-    commit([...current, {
-      ...request,
-      returnTo: request.returnTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null),
-    }])
-  }, [commit])
+    stackRef.current = next
+    setStack(next)
+    // A surface that comes back during its layer's exit beat replaces the ghost; it never stacks under one.
+    if (next.some(isDock)) setLeaving(null)
+    if (next.some(isDialog)) setDialogGhost(null)
+    applyLayers(next)
+  }, [applyLayers])
 
-  const update = useCallback((id: string, request: Partial<Omit<DetailPanelRequest, 'id'>>) => {
-    const current = stackRef.current
-    const index = current.findIndex((entry) => entry.id === id)
-    if (index === -1) return
-    const next = [...current]
-    next[index] = { ...next[index], ...request }
-    commit(next)
-  }, [commit])
-
-  /** Arm the exit ghost for `last`. Gated on Web Animations because that is what separates a CSS
+  /** Arm the dock's exit ghost for `last`. Gated on Web Animations because that is what separates a CSS
    *  animation engine from jsdom: without it the ghost would never hear animationend and would sit
    *  for the whole fallback timer in every unit test. Gated on reduce too: the motion block is
    *  no-preference only, so there would be no detail-panel-out to play and an opaque, inert ghost
@@ -191,37 +332,181 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     setLeaving({ request: last, mode: modeRef.current })
   }, [])
 
-  const close = useCallback((id?: string) => {
-    const current = stackRef.current
-    if (id !== undefined) {
-      const entry = current.find((item) => item.id === id)
-      if (entry === undefined) return
-      const next = current.filter((item) => item.id !== id)
-      if (next.length === 0) {
-        returnFocus.current = entry.returnTo ?? null
-        beginExit(entry)
-        // The dock lets go and the page widens back: hold the anchor through that reflow too.
-        if (modeRef.current === 'dock') holdAnchor(entry.anchor)
-      }
-      commit(next)
-      entry.onClose?.()
+  /** The reader put the whole dialog layer away, but a page-owned entry in it leaves only when its page
+   *  answers (I5): copy the dialog on screen NOW, before the provider-owned entries go and uncover
+   *  another one, so the exit fades what the reader closed. Good for the page's immediate answer
+   *  only: a page that declines, or answers later, gets a copy of what is on screen then. */
+  const armExitCopy = useCallback(() => {
+    const element = dialogRef.current
+    if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
+    const copy = snapshotDialog(element)
+    exitCopy.current = copy
+    window.setTimeout(() => {
+      if (exitCopy.current === copy) exitCopy.current = null
+    }, 0)
+  }, [])
+
+  /** The dialog layer empties: fade its copy (dialog/snapshot.ts), taken NOW — before the commit that
+   *  removes the dialog — under the dock ghost's gates. Back never empties it: the dialog below takes
+   *  the closing one's place. */
+  const beginDialogExit = useCallback(() => {
+    const armed = exitCopy.current
+    exitCopy.current = null
+    if (armed !== null) {
+      setDialogGhost(armed)
       return
     }
-    if (current.length === 0) return
-    returnFocus.current = current[0]?.returnTo ?? null
-    beginExit(current[current.length - 1])
-    if (modeRef.current === 'dock') holdAnchor(current.find((entry) => entry.anchor)?.anchor)
-    commit([])
-    current.forEach((entry) => entry.onClose?.())
-  }, [beginExit, commit])
+    const element = dialogRef.current
+    if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
+    setDialogGhost(snapshotDialog(element))
+  }, [])
+
+  /** Commit `next`, with everything the entries it drops set off — the dialog layer's caret return (I1)
+   *  and exit copy, the dock's ghost, focus return and hold — but no onClose: callers decide whose runs. */
+  const settle = useCallback((next: DetailPanelRequest[]) => {
+    const current = stackRef.current
+    const staying = new Set(next.map((entry) => entry.id))
+    const dialogsBefore = current.filter(isDialog)
+    const top = dialogsBefore.at(-1)
+    if (top !== undefined && !staying.has(top.id)) {
+      const to = dialogsBefore.filter((entry) => !staying.has(entry.id)).map((entry) => entry.returnTo ?? null)
+      dialogFocus.current = { to, stack: next }
+      if (!next.some(isDialog)) beginDialogExit()
+    }
+    const docksBefore = current.filter(isDock)
+    if (docksBefore.length > 0 && !next.some(isDock)) {
+      returnFocus.current = docksBefore[0].returnTo ?? null
+      beginExit(docksBefore[docksBefore.length - 1])
+      // The dock lets go and the page widens back: hold the anchor through that reflow too.
+      if (modeRef.current === 'dock') holdAnchor(docksBefore.find((entry) => entry.anchor)?.anchor)
+    }
+    commit(next)
+  }, [beginDialogExit, beginExit, commit])
+
+  /** Put these dialog entries away at the reader's word — ×, Escape, the backdrop, Back — or for
+   *  close() with no id (I3, I5). A provider-owned entry leaves now; a page-owned one (`controlled`) is
+   *  only asked: its onClose runs and it leaves when its page sets open false. Each onClose runs, top
+   *  first, after the commit — so the page is live again when they do. */
+  const dismissDialogs = useCallback((asked: DetailPanelRequest[]) => {
+    if (asked.length === 0) return
+    const current = stackRef.current
+    if (asked.length === current.filter(isDialog).length && asked.some((entry) => entry.controlled === true)) armExitCopy()
+    const leaving = new Set(asked.filter((entry) => entry.controlled !== true))
+    if (leaving.size > 0) settle(current.filter((entry) => !leaving.has(entry)))
+    for (const entry of [...asked].reverse()) entry.onClose?.()
+  }, [armExitCopy, settle])
+
+  const open = useCallback((request: DetailPanelRequest) => {
+    let current = stackRef.current
+    const focused = focusedElement()
+    // An id that changes layers starts over in its new one.
+    const moved = current.find((entry) => entry.id === request.id && isDock(entry) !== isDock(request))
+    if (moved !== undefined) current = current.filter((entry) => entry !== moved)
+    if (isDock(request)) {
+      const dialogsNow = current.filter(isDialog)
+      const dockEntries = current.filter(isDock)
+      const index = dockEntries.findIndex((entry) => entry.id === request.id)
+      let docksNext: DetailPanelRequest[]
+      let discarded: DetailPanelRequest[] = []
+      if (index !== -1) {
+        // Reopening an existing surface updates it and returns to it, never duplicates it.
+        discarded = dockEntries.slice(index + 1)
+        docksNext = [...dockEntries.slice(0, index), { ...dockEntries[index], ...request, returnTo: dockEntries[index].returnTo }]
+      } else {
+        // A dock opening on an empty dock layer narrows the page under the reader: hold the element
+        // the request names (the drilled chart) where it is, measured before this commit moves it.
+        if (dockEntries.length === 0 && modeRef.current === 'dock') holdAnchor(request.anchor)
+        // A caret inside a dialog leaves with it: the dock hands back to where the dialogs began.
+        const fallback = dialogsNow.length > 0 ? dialogsNow[0].returnTo ?? null : focused
+        docksNext = [...dockEntries, { ...request, returnTo: request.returnTo ?? fallback }]
+      }
+      // Opening the dock puts every dialog away first (spec §3.1): "Explain selection" is pressed
+      // inside a dialog, and the assistant opens beside the page. It is the reader's word, as × is:
+      // a page-owned dialog is asked, and stays over the dock until its page lets it go (I5).
+      const kept = dialogsNow.filter((entry) => entry.controlled === true)
+      if (kept.length > 0) armExitCopy()
+      settle([...docksNext, ...kept])
+      for (const entry of [...discarded, ...dialogsNow].reverse()) entry.onClose?.()
+      return
+    }
+    const existing = current.findIndex((entry) => entry.id === request.id)
+    if (existing !== -1) {
+      // Reopening an existing dialog updates it and returns to it, never duplicates it. Every entry
+      // above it leaves, and each one's onClose runs, top first (I3).
+      const entry = current[existing]
+      const above = current.slice(existing + 1)
+      const next = [...current.slice(0, existing), { ...entry, ...request, returnTo: entry.returnTo }]
+      if (above.length === 0) commit(next)
+      else settle(next)
+      for (const closed of [...above].reverse()) closed.onClose?.()
+      return
+    }
+    commit([...current, { ...request, returnTo: request.returnTo ?? focused }])
+  }, [armExitCopy, commit, settle])
+
+  const update = useCallback((id: string, request: Partial<Omit<DetailPanelRequest, 'id'>>) => {
+    const current = stackRef.current
+    const index = current.findIndex((entry) => entry.id === id)
+    if (index === -1) return
+    const next = [...current]
+    next[index] = { ...next[index], ...request }
+    commit(next)
+  }, [commit])
+
+  /** "Close details" in the dock, and Escape there: the whole dock, as before dialogs existed. */
+  const closeDock = useCallback(() => {
+    const current = stackRef.current
+    const closing = current.filter(isDock)
+    if (closing.length === 0) return
+    settle(current.filter(isDialog))
+    closing.forEach((entry) => entry.onClose?.())
+  }, [settle])
+
+  const close = useCallback((id?: string) => {
+    const current = stackRef.current
+    if (id === undefined) {
+      // No id: the dialog layer only, top first; the dock stays (I3). A source link in an evidence
+      // dialog over the assistant puts the dialog away and keeps the conversation.
+      dismissDialogs(current.filter(isDialog))
+      return
+    }
+    const entry = current.find((item) => item.id === id)
+    if (entry === undefined) return
+    settle(current.filter((item) => item !== entry))
+    // A page-owned entry closed by its own page: onClose is for the provider's closes (spec §3.2).
+    if (entry.controlled !== true) entry.onClose?.()
+  }, [dismissDialogs, settle])
 
   const back = useCallback(() => {
     const current = stackRef.current
-    if (current.length < 2) return
-    const last = current.at(-1)
-    commit(current.slice(0, -1))
-    last?.onClose?.()
-  }, [commit])
+    const dialogsNow = current.filter(isDialog)
+    if (dialogsNow.length > 0) {
+      if (dialogsNow.length > 1) dismissDialogs([dialogsNow[dialogsNow.length - 1]])
+      return
+    }
+    const docksNow = current.filter(isDock)
+    if (docksNow.length < 2) return
+    const last = docksNow[docksNow.length - 1]
+    settle(current.filter((entry) => entry !== last))
+    last.onClose?.()
+  }, [dismissDialogs, settle])
+
+  /** Escape and the backdrop (spec §2.2): back one dialog if two are stacked, otherwise close the top one. */
+  const stepDialogBack = useCallback(() => {
+    const dialogsNow = stackRef.current.filter(isDialog)
+    if (dialogsNow.length > 1) back()
+    else dismissDialogs(dialogsNow)
+  }, [back, dismissDialogs])
+
+  const closeFromBackdrop = () => {
+    const pressed = backdropPress.current
+    backdropPress.current = false
+    const top = stackRef.current.filter(isDialog).at(-1)
+    // Form dialogs ignore it (D6): a stray click must not put a form away mid-entry. And only a press
+    // that began on the backdrop counts (M13): a drag out of a field that ends on the scrim is no close.
+    if (!pressed || top === undefined || top.busy === true || top.closeOnBackdrop === false) return
+    stepDialogBack()
+  }
 
   /** Persisted on change, not on mount: a reader who never touched the control keeps following the
    *  default (and the viewport-derived width) on every visit. */
@@ -256,70 +541,121 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     return () => window.removeEventListener('resize', measure)
   }, [])
 
-  const activeId = active?.id ?? null
   useLayoutEffect(() => {
-    // Overlay/expanded content is inert until this commit removes the surface.
-    // Restoring focus in close() itself would fail in a real browser.
-    if (activeId === null && returnFocus.current) {
-      if (returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true })
-      returnFocus.current = null
+    document.body.appendChild(holder)
+    return () => holder.remove()
+  }, [holder])
+
+  // After every commit: the layers' modality from the LIVE stack, then the dialog layer's caret.
+  useLayoutEffect(() => {
+    // The mode the panel is in, for the callbacks above (beginExit, holdAnchor, applyLayers).
+    modeRef.current = mode
+    applyLayers(stackRef.current)
+    // Any page answer to the onClose calls has had its commit (its <Dialog>'s effect runs before this one).
+    exitCopy.current = null
+    const intent = dialogFocus.current
+    if (intent !== null && intent.stack !== stack) return
+    dialogFocus.current = null
+    const top = stack.filter(isDialog).at(-1)
+    const element = dialogRef.current
+    const fresh = top !== undefined && top.id !== shownDialog.current
+    shownDialog.current = top?.id ?? null
+    if (intent !== null) {
+      // A top dialog left (I1): the caret goes back where it began — unless it already rests somewhere
+      // live outside the dialog layer (a page that moved it on in its onClose keeps it).
+      if (caretSettledOutside()) return
+      const target = intent.to.find((candidate) => candidate !== null && canTakeCaret(candidate))
+      if (target) target.focus({ preventScroll: true })
+      else if (top !== undefined && element !== null) element.focus({ preventScroll: true })
+      return
     }
-  }, [activeId])
+    // A dialog newly on top focuses itself (tabIndex -1) — unless its content already took the caret
+    // on mount (spec §2.2 "Opening focus"; review decision 4a).
+    if (fresh && element !== null && !element.contains(document.activeElement)) element.focus({ preventScroll: true })
+  })
+
+  // Unmounted with a dialog open: the document scrolls again.
+  useEffect(() => () => applyLayers([]), [applyLayers])
+
+  const dockId = active?.id ?? null
+  useLayoutEffect(() => {
+    // The dock hands the caret back unconditionally, as it always has — once the commit that removes
+    // it has released the inert page (restoring focus in close() itself would fail in a real browser).
+    if (dockId !== null || returnFocus.current === null) return
+    const target = returnFocus.current
+    returnFocus.current = null
+    if (target.isConnected && !stackRef.current.some(isDialog)) target.focus({ preventScroll: true })
+  }, [dockId])
 
   // Modal = the page is taken hostage: backdrop, aria-modal, inert, Tab trap. Never in dock mode,
   // and never for a request that asked not to be (the assistant).
   const modal = active !== undefined && mode !== 'dock' && active.modal !== false
 
   useEffect(() => {
-    if (activeId === null) return
+    // Never under a dialog: the dock is inert there, and the caret belongs to the dialog.
+    if (dockId === null || stackRef.current.some(isDialog)) return
     panelRef.current?.focus({ preventScroll: true })
+  }, [dockId, modal])
+
+  // One listener for the provider's lifetime, reading the live stack.
+  useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
+      // A control inside already handled it — a native select, a confirm question (spec §2.2).
       if (event.defaultPrevented) return
+      const current = stackRef.current
+      const dialogsNow = current.filter(isDialog)
+      if (dialogsNow.length > 0) {
+        if (event.key === 'Escape') {
+          // The key is the dialog's even while its work holds it: claimed, and nothing closes.
+          event.preventDefault()
+          if (dialogsNow[dialogsNow.length - 1].busy !== true) stepDialogBack()
+        } else if (event.key === 'Tab' && dialogRef.current !== null) {
+          trapDialogTab(event, dialogRef.current)
+        }
+        return
+      }
+      const dockTop = current.at(-1)
+      if (dockTop === undefined) return
       if (event.key === 'Escape') {
         event.preventDefault()
         // One level at a time (design §5.1): evidence opened from a conversation returns to it.
-        if (stackRef.current.length > 1) back()
-        else close()
+        if (current.length > 1) back()
+        else closeDock()
         return
       }
-      if (event.key !== 'Tab' || !modal) return
-      const panel = panelRef.current
-      const nodes = Array.from(panel?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
-        .filter((el) => !el.closest('[hidden]'))
-      const first = nodes[0]
-      const last = nodes.at(-1)
-      if (!first || !last) {
-        event.preventDefault()
-        panel?.focus()
-      } else if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && (document.activeElement === last || !panel?.contains(document.activeElement))) {
-        event.preventDefault()
-        first.focus()
-      }
+      if (event.key === 'Tab' && modeRef.current !== 'dock' && dockTop.modal !== false) trapPanelTab(event, panelRef.current)
     }
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
-  }, [activeId, back, close, modal])
+  }, [back, closeDock, stepDialogBack])
 
   // The assistant launcher sits BESIDE a dock, not under it (spec §2.2): assistant.css reads this.
   useEffect(() => {
-    document.documentElement.style.setProperty('--dock-width', activeId !== null && mode === 'dock' ? `${Math.round(width)}px` : '0px')
-  }, [activeId, mode, width])
+    document.documentElement.style.setProperty('--dock-width', dockId !== null && mode === 'dock' ? `${Math.round(width)}px` : '0px')
+  }, [dockId, mode, width])
   useEffect(() => () => { document.documentElement.style.removeProperty('--dock-width') }, [])
 
-  // Unkeyed on purpose (the EChart latest-ref idiom): beginExit reads the mode the panel was in.
-  useEffect(() => { modeRef.current = mode })
-  // `reduce` zeroes --t-fast, and a 0ms animation may never report animationend: the timer is the
+  // `reduce` zeroes --t-fast, and a 0ms animation may never report animationend: the timers are the
   // guarantee that no reader is ever stranded behind a ghost (spec §16).
   useEffect(() => {
     if (leaving === null) return
     const timer = window.setTimeout(() => setLeaving(null), MOTION_MS.fast + 50)
     return () => window.clearTimeout(timer)
   }, [leaving])
+  useEffect(() => {
+    if (dialogGhost === null) return
+    const timer = window.setTimeout(() => setDialogGhost(null), MOTION_MS.fast + 50)
+    return () => window.clearTimeout(timer)
+  }, [dialogGhost])
 
-  const api: DetailPanelApi = { activeId, mode, open, update, close, back, setMode }
+  const activeId = dialog?.id ?? dockId
+  const dialogOpen = dialog !== undefined
+  // Memoized (plan decision 9): <Dialog> calls `update` from an effect on its prop changes, and a
+  // fresh object per provider render would re-render every consumer each time.
+  const api = useMemo<DetailPanelApi>(
+    () => ({ activeId, dialogOpen, dockId, mode, open, update, close, back, setMode }),
+    [activeId, dialogOpen, dockId, mode, open, update, close, back, setMode],
+  )
   const modeOptions: SegmentedOption<DetailPanelMode>[] = [
     iconOption('dock', MODE_TITLES.dock, <PanelRight size={14} aria-hidden="true" />, { disabled: !canDock, title: canDock ? MODE_TITLES.dock : DOCK_DISABLED_TITLE }),
     iconOption('overlay', MODE_TITLES.overlay, <Layers size={14} aria-hidden="true" />),
@@ -328,104 +664,166 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       : iconOption('expanded', MODE_TITLES.expanded, <Maximize2 size={14} aria-hidden="true" />),
   ]
   const draggingClass = dragging ? ' is-dragging' : ''
+  const dialogBusy = dialog?.busy === true
+  const closeLabel = dialog?.closeLabel ?? CLOSE_LABEL
 
   return (
     <DetailPanelContext.Provider value={api}>
-      <div className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }} inert={modal || undefined}>
-        {children}
-      </div>
-      {active && createPortal(
-        <div className={`detail-panel-layer detail-panel-layer-${mode}${draggingClass}`}>
-          {modal && <div className="detail-panel-backdrop" aria-hidden="true" onClick={() => close()} />}
-          <aside
-            ref={panelRef}
-            className={`detail-panel detail-panel-${mode}`}
-            style={{ '--dp-dock-w': `${width}px` } as CSSProperties}
-            role="dialog"
-            aria-modal={modal || undefined}
-            aria-labelledby={titleId}
-            tabIndex={-1}
-          >
-            <header className="detail-panel-header">
-              <div className="detail-panel-heading">
-                <h2 id={titleId}>{active.title}</h2>
-                {active.subtitle && <p title={active.subtitle}>{active.subtitle}</p>}
-              </div>
-            </header>
-            <div className="detail-panel-body">{active.content}</div>
-            {/* DOM-after the body, CSS-placed in the header row (spec §4): Tab from the panel lands
-                on the content first; Back, the layout control, the request's actions, Close and the
-                resizer come after it. */}
-            {previous !== undefined && (
-              <div className="detail-panel-back">
-                <button type="button" className="detail-panel-icon-button" aria-label={`Back to ${previous.title}`} title={`Back to ${previous.title}`} onClick={back}>
-                  <ChevronLeft size={14} aria-hidden="true" />
+      <DialogHolderContext.Provider value={holder}>
+        <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
+          {children}
+        </div>
+        {active && createPortal(
+          <div ref={dockLayerRef} className={`detail-panel-layer detail-panel-layer-${mode}${draggingClass}`}>
+            {modal && <div className="detail-panel-backdrop" aria-hidden="true" onClick={closeDock} />}
+            <aside
+              ref={panelRef}
+              className={`detail-panel detail-panel-${mode}`}
+              style={{ '--dp-dock-w': `${width}px` } as CSSProperties}
+              role="dialog"
+              aria-modal={modal || undefined}
+              aria-labelledby={titleId}
+              tabIndex={-1}
+            >
+              <header className="detail-panel-header">
+                <div className="detail-panel-heading">
+                  <h2 id={titleId}>{active.title}</h2>
+                  {active.subtitle && <p title={active.subtitle}>{active.subtitle}</p>}
+                </div>
+              </header>
+              <div className="detail-panel-body">{active.content}</div>
+              {/* DOM-after the body, CSS-placed in the header row (spec §4): Tab from the panel lands
+                  on the content first; Back, the layout control, the request's actions, Close and the
+                  resizer come after it. */}
+              {previous !== undefined && (
+                <div className="detail-panel-back">
+                  <button type="button" className="detail-panel-icon-button" aria-label={`Back to ${previous.title}`} title={`Back to ${previous.title}`} onClick={back}>
+                    <ChevronLeft size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+              <div className="detail-panel-controls">
+                <Segmented variant="toggle" size="sm" ariaLabel="Detail panel layout" value={mode} onChange={chooseMode} options={modeOptions} />
+                {active.actions}
+                <button type="button" className="detail-panel-icon-button" aria-label={CLOSE_LABEL} title={CLOSE_LABEL} onClick={closeDock}>
+                  <X size={14} aria-hidden="true" />
                 </button>
               </div>
-            )}
-            <div className="detail-panel-controls">
-              <Segmented variant="toggle" size="sm" ariaLabel="Detail panel layout" value={mode} onChange={chooseMode} options={modeOptions} />
-              {active.actions}
-              <button type="button" className="detail-panel-icon-button" aria-label="Close details" title="Close details" onClick={() => close()}>
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-            {mode !== 'expanded' && (
-              <div
-                className="detail-panel-resizer"
-                role="separator"
-                aria-label="Resize detail panel"
-                aria-orientation="vertical"
-                aria-valuemin={MIN_WIDTH}
-                aria-valuemax={Math.round(maxWidth)}
-                aria-valuenow={Math.round(width)}
-                tabIndex={0}
-                onPointerDown={(event) => {
-                  if (event.button !== 0) return
-                  dragRef.current = { x: event.clientX, width }
-                  setDragging(true)
-                  event.currentTarget.setPointerCapture?.(event.pointerId)
-                  event.preventDefault()
-                }}
-                onPointerMove={(event) => {
-                  if (!dragRef.current) return
-                  resizeTo(dragRef.current.width + dragRef.current.x - event.clientX)
-                }}
-                onPointerUp={(event) => {
-                  dragRef.current = null
-                  setDragging(false)
-                  event.currentTarget.releasePointerCapture?.(event.pointerId)
-                }}
-                onPointerCancel={() => { dragRef.current = null; setDragging(false) }}
-                onKeyDown={(event) => {
-                  const next = event.key === 'ArrowLeft' ? width + 20 : event.key === 'ArrowRight' ? width - 20 : event.key === 'Home' ? MIN_WIDTH : event.key === 'End' ? maxWidth : null
-                  if (next === null) return
-                  event.preventDefault()
-                  resizeTo(next)
-                }}
-              />
-            )}
-          </aside>
-        </div>, document.body,
-      )}
-      {active === undefined && leaving !== null && createPortal(
-        <div className={`detail-panel-layer detail-panel-layer-${leaving.mode}`} aria-hidden="true">
-          <aside
-            className={`detail-panel detail-panel-${leaving.mode} is-leaving`}
-            style={{ '--dp-dock-w': `${width}px` } as CSSProperties}
-            inert
-            onAnimationEnd={(event) => { if (event.target === event.currentTarget) setLeaving(null) }}
+              {mode !== 'expanded' && (
+                <div
+                  className="detail-panel-resizer"
+                  role="separator"
+                  aria-label="Resize detail panel"
+                  aria-orientation="vertical"
+                  aria-valuemin={MIN_WIDTH}
+                  aria-valuemax={Math.round(maxWidth)}
+                  aria-valuenow={Math.round(width)}
+                  tabIndex={0}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return
+                    dragRef.current = { x: event.clientX, width }
+                    setDragging(true)
+                    event.currentTarget.setPointerCapture?.(event.pointerId)
+                    event.preventDefault()
+                  }}
+                  onPointerMove={(event) => {
+                    if (!dragRef.current) return
+                    resizeTo(dragRef.current.width + dragRef.current.x - event.clientX)
+                  }}
+                  onPointerUp={(event) => {
+                    dragRef.current = null
+                    setDragging(false)
+                    event.currentTarget.releasePointerCapture?.(event.pointerId)
+                  }}
+                  onPointerCancel={() => { dragRef.current = null; setDragging(false) }}
+                  onKeyDown={(event) => {
+                    const next = event.key === 'ArrowLeft' ? width + 20 : event.key === 'ArrowRight' ? width - 20 : event.key === 'Home' ? MIN_WIDTH : event.key === 'End' ? maxWidth : null
+                    if (next === null) return
+                    event.preventDefault()
+                    resizeTo(next)
+                  }}
+                />
+              )}
+            </aside>
+          </div>, document.body,
+        )}
+        {active === undefined && leaving !== null && createPortal(
+          <div className={`detail-panel-layer detail-panel-layer-${leaving.mode}`} aria-hidden="true">
+            <aside
+              className={`detail-panel detail-panel-${leaving.mode} is-leaving`}
+              style={{ '--dp-dock-w': `${width}px` } as CSSProperties}
+              inert
+              onAnimationEnd={(event) => { if (event.target === event.currentTarget) setLeaving(null) }}
+            >
+              <header className="detail-panel-header">
+                <div className="detail-panel-heading">
+                  <h2>{leaving.request.title}</h2>
+                  {leaving.request.subtitle && <p>{leaving.request.subtitle}</p>}
+                </div>
+              </header>
+              <div className="detail-panel-body">{leaving.request.content}</div>
+            </aside>
+          </div>, document.body,
+        )}
+        {/* The dialog layer (spec §2.1): over the page and the dock (layer 17), under the palette,
+            confirm questions and toasts. Only the top dialog renders; keyed by entry, so the one below
+            comes back as itself — with its own entrance — when Back returns to it. */}
+        {dialog !== undefined && createPortal(
+          <div
+            className="dialog-layer"
+            onPointerDown={(event) => { backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') }}
+            onClick={() => { backdropPress.current = false }}
           >
-            <header className="detail-panel-header">
-              <div className="detail-panel-heading">
-                <h2>{leaving.request.title}</h2>
-                {leaving.request.subtitle && <p>{leaving.request.subtitle}</p>}
+            <div className="dialog-backdrop" aria-hidden="true" onClick={closeFromBackdrop} />
+            <section
+              key={dialog.id}
+              ref={dialogRef}
+              className={`dialog dialog-${dialog.size ?? 'm'}`}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={dialogTitleId}
+              tabIndex={-1}
+            >
+              <header className="dialog-header">
+                {dialogBelow !== undefined && (
+                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={back}>
+                    <ChevronLeft size={14} aria-hidden="true" />
+                  </BusyButton>
+                )}
+                <div className="dialog-heading">
+                  <h2 id={dialogTitleId} className="dialog-title">{dialog.title}</h2>
+                  {dialog.subtitle && <p className="dialog-subtitle">{dialog.subtitle}</p>}
+                </div>
+                {dialog.actions && <div className="dialog-actions">{dialog.actions}</div>}
+                {/* Quiet while the entry's work is in flight, the house way (BusyButton): aria-disabled
+                    and the press swallowed, never natively disabled — the caret it holds stays put. */}
+                <BusyButton type="button" className="dialog-icon-button" aria-label={closeLabel} title={closeLabel} inert={dialogBusy} onClick={() => close()}>
+                  <X size={14} aria-hidden="true" />
+                </BusyButton>
+              </header>
+              <div className="dialog-body">
+                <InDialogContext.Provider value={true}>{dialog.content}</InDialogContext.Provider>
               </div>
-            </header>
-            <div className="detail-panel-body">{leaving.request.content}</div>
-          </aside>
-        </div>, document.body,
-      )}
+            </section>
+          </div>, document.body,
+        )}
+        {dialog === undefined && dialogGhost !== null && createPortal(
+          <div
+            key={dialogGhost.key}
+            className="dialog-layer is-leaving"
+            aria-hidden="true"
+            inert
+            ref={(layer) => {
+              if (layer === null || dialogGhost.node.parentNode === layer) return
+              layer.appendChild(dialogGhost.node)
+              dialogGhost.restoreScroll()
+            }}
+            onAnimationEnd={(event) => { if (event.target === dialogGhost.node) setDialogGhost(null) }}
+          >
+            <div className="dialog-backdrop" />
+          </div>, document.body,
+        )}
+      </DialogHolderContext.Provider>
     </DetailPanelContext.Provider>
   )
 }
