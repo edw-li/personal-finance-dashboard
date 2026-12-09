@@ -33,4 +33,11 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     expect(notes).toContain('overflow-wrap: break-word;')
     expect(notes).toContain('min-width: 12rem;')
   })
+
+  it('lets an inset foot’s refusal take a line of its own, its buttons never breaking their words', () => {
+    expect(declarationsFor('.comp-page .form-inset-foot .button')).toContain('white-space: nowrap;')
+    const banner = declarationsFor('.comp-page .form-inset-foot .error-banner')
+    expect(banner).toContain('flex-basis: 100%;')
+    expect(banner).toContain('margin: 0;')
+  })
 })

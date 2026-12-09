@@ -1437,6 +1437,94 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     await waitFor(() => expect(grantRow('FY29 new hire grant').hasAttribute('data-flash')).toBe(true))
     expect(document.activeElement).toBe(edit)
   })
+
+  it('keeps every box, its id and its place in the typing order', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+    openGrantForm()
+
+    // The Kind picker and Grant notes carry no id: their label names them.
+    const boxes = [...grantForm().querySelectorAll('input, select')].map(
+      (box) => box.id || box.closest('label')!.firstChild!.textContent,
+    )
+    expect(boxes).toEqual([
+      'Kind', 'grant-label', 'comp-grant-review', 'grant-focal-year', 'comp-grant-date', 'grant-shares',
+      'grant-price', 'comp-grant-value', 'comp-grant-vesting', 'grant-first-vest', 'grant-vest-quantum',
+      'comp-grant-award', 'Grant notes',
+    ])
+  })
+
+  it('groups the boxes in their typing order: Grant, Terms, Vesting, Records', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+    openGrantForm()
+
+    const labelsIn = (group: Element) =>
+      [...group.querySelectorAll('label.form-field')].map((label) => label.firstChild?.textContent)
+    const groups = () => [...grantForm().querySelectorAll('fieldset.form-group')]
+    expect(groups().map((group) => [group.querySelector(':scope > legend.form-group-title')?.textContent, labelsIn(group)])).toEqual([
+      ['Grant', ['Kind', 'Label', 'Review', 'Grant focal year']],
+      ['Terms', ['Grant date', 'Shares', 'Price at grant', 'Target value']],
+      ['Vesting', ['Vesting', 'First vest', 'Vest rounding']],
+      ['Records', ['Award ID', 'Grant notes']],
+    ])
+    // Custom's two boxes join the Vesting group, right after its picker — where they always sat.
+    type('Vesting', 'custom')
+    expect(labelsIn(groups()[2])).toEqual(['Vesting', 'Cliff %', 'Step %', 'First vest', 'Vest rounding'])
+    // Grant notes takes the grid's full width.
+    expect(field('Grant notes').closest('label')!.className).toBe('form-field form-field-wide')
+  })
+
+  it('titles the inset by its mode: New grant, or Edit grant with the row’s label', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+    openGrantForm()
+
+    const head = () => grantForm().querySelector(':scope > .form-inset-head') as HTMLElement
+    expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('New grant')
+    expect(head().querySelector('.form-inset-mode')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    expect(head().querySelector('h3.form-inset-title')?.textContent).toBe('Edit grant')
+    expect(head().querySelector('.form-inset-mode')?.textContent).toBe('FY29 new hire')
+  })
+
+  it('keeps the save, then Close, then the status text and any refusal in the add inset’s foot', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+    openGrantForm()
+
+    const foot = grantForm().querySelector(':scope > .form-inset-foot') as HTMLElement
+    const add = within(foot).getByRole('button', { name: 'Add grant' })
+    // Still inside the <form>: native Enter-to-submit depends on it.
+    expect(add.getAttribute('type')).toBe('submit')
+    const close = within(foot).getByRole('button', { name: 'Close the new grant form' })
+    // The page's old grid is gone from the form: the grammar draws it now.
+    expect(grantForm().className).toBe('form-inset form-inset-raised')
+    expect(grantForm().querySelector('.comp-form-actions, .span-2')).toBeNull()
+    fillNewGrant()
+    type('Shares', '240.6')
+    fireEvent.click(add)
+    const refusal = (await within(foot).findByText('Shares must be a whole number')).closest('.error-banner') as HTMLElement
+    expect(refusal).toBeTruthy()
+    // Every inset's order (spec §1.4): the submit, Close in add mode, then the status text.
+    expectInDocumentOrder(add, close, within(foot).getByText('Unsaved changes'), refusal)
+  })
+
+  it('puts Cancel beside the save in edit mode, the status text after it', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY29 new hire grant' }))
+    const foot = grantForm().querySelector(':scope > .form-inset-foot') as HTMLElement
+    // The query must retry, as the edit tests above say: the button's text flips Add → Save.
+    const save = await within(foot).findByRole('button', { name: 'Save grant' })
+    type('Grant notes', 'statement checked')
+    expectInDocumentOrder(
+      save,
+      within(foot).getByRole('button', { name: 'Cancel the grant edit' }),
+      within(foot).getByText('Unsaved changes'),
+    )
+  })
 })
 
 // The page's one banner after a schedule RELOAD failed with the tiles still up
