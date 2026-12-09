@@ -340,18 +340,20 @@ it('spells out what each kind means and that a change moves ALL history — on e
 
   // The rules line says the one thing to know before choosing a kind…
   expect(screen.getByText(/Changing a kind recomputes all history\.$/).className).toBe('drill-hint form-rules')
-  // …each kind button carries its own definition, read while deciding that row's picker…
+  // …each kind button carries its own definition, read while deciding that row's picker — bare: a
+  // screen reader says the button's name before its title, so the title does not say it again…
   const kinds = within(screen.getByRole('group', { name: 'Kind for Groceries' }))
   expect(kinds.getByRole('button', { name: 'Living' }).title).toBe(
-    'Living: money that left the household — food, housing, a loan payment you must fund each month.',
+    'money that left the household — food, housing, a loan payment you must fund each month.',
   )
   expect(kinds.getByRole('button', { name: 'Tax' }).title).toBe(
-    'Tax: an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.',
+    'an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.',
   )
   expect(kinds.getByRole('button', { name: 'Transfer' }).title).toBe(
-    'Transfer: money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.',
+    'money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.',
   )
-  // …and the card's ⓘ reads all three, with the whole kind sentence, word for word.
+  // …and the card's ⓘ reads all three, each under its kind's name as before, with the whole kind
+  // sentence, word for word.
   fireEvent.click(screen.getByRole('button', { name: /^About The spending matrix's/ }))
   const hint = screen.getByRole('tooltip').textContent
   expect(hint).toContain('Living: money that left the household — food, housing, a loan payment you must fund each month.')

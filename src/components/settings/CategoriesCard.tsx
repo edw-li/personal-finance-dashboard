@@ -50,23 +50,25 @@ const EMPTY_CATEGORY: CategoryFormState = { name: '' }
 // Living · Tax · Transfer (2026-09-04 honest-numbers spec §1) on the house's ONE pick-one
 // control, so a category's kind reads like every other three-way choice in the app. Each carries
 // its definition as the button's title (2026-12-08 manage tabs spec §1.5): read while deciding that
-// row's picker, one hover away, where the bulleted list under the table used to say it.
+// row's picker, one hover away, where the bulleted list under the table used to say it. Bare — a
+// screen reader says the button's name before its title, so "Living: …" would say it twice; the
+// card's ⓘ puts each under its name (CATEGORIES_HINT).
 const KINDS: { value: CategoryKind; label: string; title: string }[] = [
   {
     value: 'living',
     label: 'Living',
-    title: 'Living: money that left the household — food, housing, a loan payment you must fund each month.',
+    title: 'money that left the household — food, housing, a loan payment you must fund each month.',
   },
   {
     value: 'tax',
     label: 'Tax',
     title:
-      'Tax: an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.',
+      'an income-tax payment made from take-home — the April bill, estimated payments; payroll withholding is not here, it never reaches net pay.',
   },
   {
     value: 'transfer',
     label: 'Transfer',
-    title: 'Transfer: money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.',
+    title: 'money that stayed yours — a brokerage or savings deposit, extra principal — part of net worth, not spend.',
   },
 ]
 
@@ -78,11 +80,12 @@ const KIND_SENTENCE =
   'Changing a kind recomputes ALL history: every month, chart and projection that reads it moves, not just this one. The change is recorded in Activity.'
 
 // The card's ⓘ: what the table is, then everything the notes under it used to say — the order
-// sentence, the three kind definitions, the kind sentence — so no sentence the card said is lost.
+// sentence, the three kind definitions each under its kind's name ("Living: money that left…"), the
+// kind sentence — so no sentence the card said is lost.
 const CATEGORIES_HINT = [
   "The spending matrix's rows. Retire keeps a category out of the wizard without losing its history; delete only works while a category has no monthly rows. The slug never changes — it is the workbook importer's key. Drag a row by its grip to change the order the app lists categories in.",
   ORDER_SENTENCE,
-  ...KINDS.map((kind) => kind.title),
+  ...KINDS.map((kind) => `${kind.label}: ${kind.title}`),
   KIND_SENTENCE,
 ].join(' ')
 
