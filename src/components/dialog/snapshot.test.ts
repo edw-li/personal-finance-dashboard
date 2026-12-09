@@ -22,4 +22,17 @@ describe('snapshotDialog', () => {
     // A part of the form its page keeps hidden stays hidden in the copy.
     expect((copy.querySelector('.form-error') as HTMLElement).hidden).toBe(true)
   })
+
+  // Review pass 2: pages find their rows and buttons by data-* hooks — `[data-edit]`, `[data-entry-id="7"]`,
+  // `[data-delete]` — and the copy stays in the document for its fade.
+  it('answers no data-attribute lookup, but keeps the two hooks that only paint', () => {
+    const copy = snapshotDialog(dialogWith(
+      '<form data-entry-scope><div data-entry-id="7"><button data-edit="7">Edit</button><button data-delete>Delete</button></div>'
+      + '<div class="table-scroll" data-scroll-more="right"></div><div class="segmented-sliding" data-indicator-ready></div></form>',
+    )).node
+    expect(copy.querySelector('[data-entry-scope], [data-entry-id], [data-edit], [data-delete]')).toBeNull()
+    // The scroll edge's fade and the sliding indicator: the copy looks like the dialog it replaces.
+    expect(copy.querySelector('.table-scroll')?.getAttribute('data-scroll-more')).toBe('right')
+    expect(copy.querySelector('.segmented-sliding')?.hasAttribute('data-indicator-ready')).toBe(true)
+  })
 })

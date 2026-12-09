@@ -7,8 +7,10 @@
  * So the provider takes a still copy of the dialog's DOM just before the commit that removes it, and
  * fades THAT out:
  *
- * - nothing in it answers a lookup: ids, names, label targets and id references are stripped, so
- *   `getElementById`, a form's `elements` and an `aria-labelledby` keep meaning the live page;
+ * - nothing in it answers a lookup: ids, names, label targets, id references and every data-* hook
+ *   (`[data-edit]`, `[data-entry-id="7"]`, `[data-delete]`…) are stripped, so `getElementById`, a form's
+ *   `elements`, an `aria-labelledby` and a page's row queries keep meaning the live page. Two data-*
+ *   attributes stay: they only paint (a scroll box's edge fade, a segmented control's indicator);
  * - it looks like the dialog it replaces: typed values, choices and checks, canvas pixels (ECharts
  *   draws on canvas) and scroll offsets are carried over — `cloneNode` copies none of them reliably;
  * - it is no dialog: no role, no aria-modal, no tab stop, and `is-leaving` for dialog.css's exit;
@@ -21,6 +23,9 @@ const REFERENCES = [
   'id', 'name', 'for', 'form', 'autofocus',
   'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns', 'aria-activedescendant',
 ] as const
+
+/** The data-* attributes that only shape how the copy looks (tableScroll.css, shell.css), never a lookup. */
+const PAINTS: ReadonlySet<string> = new Set(['data-scroll-more', 'data-indicator-ready'])
 
 export interface DialogSnapshot {
   /** Unique per snapshot: the ghost layer is keyed on it, so a second ghost never shares the first's. */
@@ -72,6 +77,9 @@ export function snapshotDialog(source: HTMLElement): DialogSnapshot {
     copyField(from, to)
     if (from.scrollTop !== 0 || from.scrollLeft !== 0) scrolled.push({ element: to, top: from.scrollTop, left: from.scrollLeft })
     for (const name of REFERENCES) to.removeAttribute(name)
+    for (const { name } of Array.from(to.attributes)) {
+      if (name.startsWith('data-') && !PAINTS.has(name)) to.removeAttribute(name)
+    }
   })
   node.querySelectorAll('.dialog-host > [hidden]').forEach((element) => element.removeAttribute('hidden'))
   node.removeAttribute('role')
