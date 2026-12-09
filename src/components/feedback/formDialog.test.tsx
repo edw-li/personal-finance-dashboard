@@ -31,6 +31,9 @@ interface CardProps {
   landOnSaved?: boolean
   /** The slot renders AFTER the dialog: its ref is still empty when a dialog open at mount opens. */
   slotAfter?: boolean
+  /** The page's Cancel puts the caret back on the row's Edit — at once, in the handler, or from an
+   *  effect of the commit that ends the edit (review I-3). */
+  cancelLands?: 'now' | 'effect'
 }
 
 /** A manage card in miniature, wired the way Phase 2 wires one: the list, its "+ New card" slot, and
@@ -46,10 +49,17 @@ function Card({
   vetoCancel = false,
   landOnSaved = false,
   slotAfter = false,
+  cancelLands,
 }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  // A Cancel's landing, from a layout effect of the commit that ends the edit: the dialog let go of the
+  // page in that commit's mutation phase, so the page is live by now.
+  const [landing, setLanding] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (landing !== null) document.querySelector<HTMLElement>(`[data-edit="${landing}"]`)?.focus()
+  }, [landing])
   // The earliest a page can land after its add's save: a layout effect of the commit that saw 'saved',
   // declared before the hook — it finds the page live only if the dialog let go in that same commit.
   useLayoutEffect(() => {
@@ -66,7 +76,10 @@ function Card({
     subtitle: editing === null ? 'Lands at the end of the list' : undefined,
     size: 'l',
     onCancelEdit: () => {
-      if (!vetoCancel) setEditing(null)
+      if (vetoCancel) return
+      setEditing(null)
+      if (cancelLands === 'now') document.querySelector<HTMLElement>(`[data-edit="${editing}"]`)?.focus()
+      if (cancelLands === 'effect') setLanding(editing)
     },
     focusOnOpen,
   })
@@ -227,6 +240,24 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     expect(dialogOf('Edit card')).toBe(dialog)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(dialogOf('Edit card')).toBe(dialog)
+  })
+
+  // Review I-3: a page-owned dialog stays, and the page under it stays inert, until the page ends the
+  // edit — its onCancelEdit runs under the scrim. A landing waits for the commit that ends the edit.
+  it("lands a Cancel's focus from an effect of the commit that ends the edit: the page is live by then (I-3)", () => {
+    renderCard({ cancelLands: 'effect' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    escape()
+    noDialog()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Visa' }))
+  })
+
+  it('never lands a focus its Cancel moves at once, under the scrim: the caret goes back to the slot (I-3)', () => {
+    renderCard({ cancelLands: 'now' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+    escape()
+    noDialog()
+    expect(document.activeElement).toBe(slot())
   })
 
   it("closes an edit's dialog once the page ends the edit (its save)", () => {

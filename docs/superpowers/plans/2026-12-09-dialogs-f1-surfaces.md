@@ -237,8 +237,15 @@ Compiler rules.
 - Spread `dialogProps` onto `<Dialog {...dialog.dialogProps}>` (it already carries `keepMounted`). KEEP the form's
   `hidden={!dialog.shown}` exactly as batch 2 renders it (review decision C7). The `.form-inset-head` may stay in
   the JSX: CSS hides it inside a dialog (M9), and the dialog header carries the title and mode words.
-- The page is inert while a dialog is open: to move focus into the page after closing, close first (`close()`
-  commits with flushSync), then focus. A provider close (×, Escape) releases the page before `onClose` runs.
+- The page is inert while a dialog is open. A page-owned dialog (every `<Dialog>`, every `useFormDialog` form)
+  stays open, and the page stays inert, until the page itself sets `open` (or `editing`) false: its `onClose`,
+  `onCancelEdit` and the form's own Cancel and submit handlers all run UNDER the scrim (review I-3). Never focus a
+  page element synchronously in `onClose` / `onCancelEdit` / Cancel / submit: it does not land, and the caret ends
+  on the slot. Land focus in a layout or passive effect of the commit that ends the edit, or later, or call
+  `useRecordFeedback`'s `focusRow`, which holds it until the dialog layer has closed. `useFormDialog`'s own
+  `close()` commits with flushSync and then focuses the slot itself. Only provider-owned entries (a request without
+  `controlled`, such as a chart's explain dialog) leave, and release the page, before their `onClose` runs.
+  formDialog.test.tsx pins both sides: a Cancel's focus lands from an effect, and a synchronous one does not.
 - Page-scoped selectors (`.comp-page …`) do not reach a dialog: its content is portaled to `<body>`.
 - Edits: the page's Edit handler still commits `editing` and may reveal its field (`revealEditor` is
   dialog-aware); the dialog's own opening focus (`focusOnOpen`, default the first field) lands the caret anyway.
