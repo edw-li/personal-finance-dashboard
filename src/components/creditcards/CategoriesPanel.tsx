@@ -157,11 +157,10 @@ export default function CategoriesPanel({
     if (held !== null) land.current(held.id, held.flash)
   }, [dialogOpen, land])
   const resetForm = () => {
-    // The field holding the caret is blurred first, at once (D16, review decision I6): an AmountInput
-    // commits its figure on blur, and that commit belongs to the draft that is ending — never left to
-    // a focus move, which the inert page under a dialog, or a parked form, would refuse.
+    // The blur commits an AmountInput holding the caret into the draft that is ending, at once, before
+    // the reset empties it (D16, review decision I6). The focus then keeps the caret inside the live
+    // dialog, on the form's first box, until the dialog closes; with the form parked it does nothing.
     blurActiveInside(formRef)
-    // Blur an AmountInput before resetting: its blur commit belongs to the old draft.
     formRef.current?.querySelector<HTMLInputElement>('input')?.focus()
     setEditingId(null)
     setForm(EMPTY_CATEGORY)
