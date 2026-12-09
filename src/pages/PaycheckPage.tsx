@@ -1347,8 +1347,8 @@ export default function PaycheckPage() {
   // `forKey` is the profile panel's key AT THE MOMENT OF THE CLICK. The panel remounts for
   // reasons of its own — a person chip, the household landing and flipping `switchable` —
   // and a seed with no owner attached would be handed to whichever form mounted next: one
-  // person's scenario pre-filling another person's new-profile row, scrolled and focused as
-  // if they had asked for it (review I1).
+  // person's scenario opening in another person's New profile dialog, the caret on its date,
+  // as if they had asked for it (review I1).
   const [formRequest, setFormRequest] = useState<{
     /** Apply's scenario; none for "Add a profile". */
     seed?: ApplySeed
