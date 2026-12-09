@@ -72,6 +72,10 @@ design tokens, ESLint with the React Compiler rules (eslint-plugin-react-hooks 7
    a dialog under the provider. The 23 tests that query these dialogs by role, or close one with Escape, take it.
    The rest keep today's render: there the mount-on-open content renders inline (the `<Dialog>`'s no-provider path)
    and their create/delete assertions are unchanged.
+9. **Retry keeps the caret in the dialog** (added during Task 4). The status read's FeedBanner Retry leaves with its
+   banner, which used to drop the caret on `<body>`. Inside a dialog that breaks the brief's rule that no path
+   leaves focus on `<body>`. Retry now focuses the checked radio first, then reads again (the read itself is
+   unchanged). Pinned by the component test "…a failed read's Retry reads again, the caret kept in the dialog".
 
 ## CSS: rules that reached the content through an ancestor that stays in the page
 
