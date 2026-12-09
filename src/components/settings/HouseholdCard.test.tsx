@@ -55,8 +55,10 @@ const memberForm = () => memberBox().closest('form') as HTMLFormElement
 const memberSlot = () => screen.getByRole('button', { name: /^\+ New member/ })
 const dialogOf = (name: string) => screen.getByRole('dialog', { name })
 const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
-/** Closed, a form waits in the dialog layer's hidden holder — in the document, never unmounted. */
-const parked = (element: Element) => element.closest('.dialog-holder') !== null
+/** Closed, a form waits in the dialog layer's hidden holder — in the document, never unmounted. Keyed
+ *  on what Dialog documents for a keepMounted host (connected, under a `[hidden]` element), not on the
+ *  provider's own class names. */
+const parked = (element: Element) => element.isConnected && element.closest('[hidden]') !== null
 /** Opens the member dialog the way a reader does, and proves it opened: a label query would find the
  *  box in a parked form too. */
 function openMemberForm() {

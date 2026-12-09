@@ -146,8 +146,10 @@ const categoryForm = () => nameBox().closest('form') as HTMLFormElement
 const slot = () => screen.getByRole('button', { name: /^\+ New category/ })
 const dialogOf = (name: string) => screen.getByRole('dialog', { name })
 const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
-/** Closed, the form waits in the dialog layer's hidden holder — in the document, never unmounted. */
-const parked = (element: Element) => element.closest('.dialog-holder') !== null
+/** Closed, the form waits in the dialog layer's hidden holder — in the document, never unmounted. Keyed
+ *  on what Dialog documents for a keepMounted host (connected, under a `[hidden]` element), not on the
+ *  provider's own class names. */
+const parked = (element: Element) => element.isConnected && element.closest('[hidden]') !== null
 const subtitleOf = (dialog: HTMLElement) => dialog.querySelector('.dialog-subtitle')?.textContent
 /** Opens the add dialog the way a reader does, and proves it opened: a label query would find the box
  *  in a parked form too. */
