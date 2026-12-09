@@ -59,15 +59,10 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     expect(declarationsFor('.comp-page .row-actions .button')).toContain('padding: 0.3rem 0.6rem;')
   })
 
-  it('draws the pinned actions’ hairline and cue inside the cell, where Edge paints them', () => {
-    // Edge paints no OUTER box-shadow on a sticky cell in a collapsed table.
-    expect(declarationsFor('.comp-page .data-table td.row-actions')).toContain(
-      'box-shadow: inset 1px 0 0 var(--border);',
-    )
-    expect(() => declarationsFor('.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions')).toThrow()
-    // The cue that columns run on under the pinned actions: a shadow cast over the columns still to come.
-    const cue = declarationsFor('.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions::before')
-    for (const declaration of [
+  it('draws the pinned actions’ hairline and cue inside the cells, header to last row, where Edge paints them', () => {
+    // Edge paints no OUTER box-shadow on a sticky cell in a collapsed table — the header's last cell
+    // included, so an outer shadow there never showed at all.
+    const CUE = [
       "content: '';",
       'position: absolute;',
       'top: 0;',
@@ -76,15 +71,14 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
       'width: 8px;',
       'background: linear-gradient(to left, rgb(var(--shadow)), transparent);',
       'pointer-events: none;',
-    ]) {
-      expect(cue, declaration).toContain(declaration)
+    ]
+    for (const cell of ['.data-table td.row-actions', '.data-table:has(td.row-actions) th:last-child']) {
+      expect(declarationsFor(`.comp-page ${cell}`), cell).toContain('box-shadow: inset 1px 0 0 var(--border);')
+      expect(() => declarationsFor(`.comp-scroll[data-scroll-more~="right"] ${cell}`), cell).toThrow()
+      // The cue that columns run on under the pinned actions: a shadow cast over the columns still to come.
+      const cue = declarationsFor(`.comp-scroll[data-scroll-more~="right"] ${cell}::before`)
+      for (const declaration of CUE) expect(cue, `${cell} ${declaration}`).toContain(declaration)
     }
-  })
-
-  it('casts the pinned actions’ shadow from the header’s last cell too', () => {
-    expect(
-      declarationsFor('.comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child'),
-    ).toContain('box-shadow: -1px 0 0 var(--border), -8px 0 10px -6px rgb(var(--shadow));')
   })
 
   it('drops the grid form the grant and exception insets replaced, keeping the review form’s rules', () => {
