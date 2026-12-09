@@ -3,6 +3,8 @@ import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
 import { useEscapeCancel } from '../components/feedback/reveal'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
+import { FormAddSlot, FormInsetClose } from '../components/feedback/FormAddSlot'
+import { useFormInset } from '../components/feedback/useFormInset'
 import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
@@ -544,6 +546,22 @@ function ProfilesPanel({
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, profiles, 'data-profile-id', newProfileForm(latest))
   const current = useLatest({ onChanged, editingId, profiles })
   const deleteWithUndo = useDeleteWithUndo()
+  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.1): the form
+  // sits under the history as an inset that "+ New profile" opens; an Edit shows it for as long as
+  // it lasts. The panel mounts only once the list has loaded (the page's Feed), so an empty
+  // `profiles` here is a person with no profile yet — the form is the empty state, shown. An Apply
+  // mount (a keyed remount carrying `initialForm`) opens it, so the seeded-mount focus below lands.
+  const inset = useFormInset({
+    formRef: editorRef,
+    editing: editingId !== null,
+    empty: profiles.length === 0,
+    initiallyOpen: initialForm !== undefined,
+    // The form's OWN save, not the panel's single-flight `busy` (which a delete also sets): while it
+    // runs, Close and Escape hold, so "Saved ✓" or a failed save's error is never put away unseen.
+    busy: saveState.status === 'saving',
+  })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown } = inset
 
   const fail = (field: keyof ProfileFormState, text: string) => {
     setError(text)
@@ -831,12 +849,144 @@ function ProfilesPanel({
         One row per comp change, newest first. A new profile starts as a copy of the current
         one — change what moved and give it the date it takes effect on.
       </p>
+      {/* The scroller renders before its first row: useScrollEdges reads the ref ONCE, at
+          mount, so a wrapper that only appears with the first row would never arm (lead note,
+          2026-09-13). Empty, it is a zero-height `overflow-x: auto` box. */}
+      <div className="paycheck-scroll" ref={scrollRef}>
+        {profiles.length > 0 && (
+          <table className="data-table">
+            <thead>
+              <tr>
+                {/* Sticky left, the actions sticky right (panels.css, spec §7): the identity and
+                    the row's controls frame a scrollable middle at every width. */}
+                <th className="col-identity">Effective</th>
+                <th className="num">Salary</th>
+                <th className="num">Periods</th>
+                <th className="num">Traditional</th>
+                <th className="num">Roth</th>
+                <th className="num">After-tax</th>
+                <th className="num">ESPP</th>
+                <th className="num">Withholding</th>
+                <th className="num">Withholding (fed)</th>
+                <th className="num">Withholding (state)</th>
+                <th className="num">Dental &amp; vision</th>
+                <th className="num">HSA</th>
+                <th>HSA coverage</th>
+                <th>Notes</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {profiles.map((profile) => (
+                <tr
+                  key={profile.id} data-profile-id={profile.id} aria-current={editingId === profile.id ? true : undefined}
+                  className={profile.id === editingId ? 'is-editing' : undefined}
+                >
+                  <td className="col-identity">
+                    {/* The date cell IS the selector: pressing it moves the waterfall
+                        above to this profile. `shownId` comes from the breakdown payload,
+                        so the server's own default is what lights up on arrival. */}
+                    <button
+                      type="button"
+                      className={profile.id === shownId ? 'chip active' : 'chip'}
+                      aria-pressed={profile.id === shownId}
+                      aria-label={`Show the breakdown for ${formatDate(profile.effective_date)}`}
+                      onClick={() => onSelect(profile.id)}
+                    >
+                      {formatDate(profile.effective_date)}
+                    </button>
+                  </td>
+                  <td className="num">{formatCurrency(profile.annual_salary)}</td>
+                  <td className="num">{profile.pay_periods_per_year}</td>
+                  <td className="num">{formatPct(profile.trad_401k_pct, { signed: false })}</td>
+                  <td className="num">{formatPct(profile.roth_401k_pct, { signed: false })}</td>
+                  <td className="num">
+                    {formatPct(profile.after_tax_401k_pct, { signed: false })}
+                  </td>
+                  <td className="num">{formatPct(profile.espp_pct, { signed: false })}</td>
+                  <td className="num">
+                    {formatPct(profile.withholding_pct, { signed: false })}
+                  </td>
+                  {/* An em dash on a null, by formatPct's own rule — never "0.0%": these
+                      two are unentered until a paystub says otherwise, and a confident zero
+                      would read as a rate somebody typed. */}
+                  <td className="num">
+                    {formatPct(profile.fed_withholding_pct, { signed: false })}
+                  </td>
+                  <td className="num">
+                    {formatPct(profile.state_withholding_pct, { signed: false })}
+                  </td>
+                  <td className="num">{formatCurrency(profile.dental_vision_per_check)}</td>
+                  <td className="num">{formatCurrency(profile.hsa_per_check)}</td>
+                  {/* The stored tier in the plan's words. The map is total over the union,
+                      so the `??` only ever answers a payload from a newer server. */}
+                  <td>{COVERAGE_LABELS.get(profile.hsa_coverage) ?? profile.hsa_coverage}</td>
+                  {/* The cell ellipsises a long note (PaycheckPage.css), so the full text
+                      is the hover title — `undefined`, never null, or React would render a
+                      literal title="null" on every unnoted row. */}
+                  <td className="paycheck-notes-cell" title={profile.notes ?? undefined}>
+                    {profile.notes ?? '—'}
+                  </td>
+                  <td className="row-actions">
+                    <BusyButton
+                      type="button"
+                      className="button"
+                      aria-label={`Edit the profile effective ${formatDate(
+                        profile.effective_date,
+                      )}`}
+                      data-edit inert={busy} onClick={() => startEdit(profile)}
+                    >
+                      Edit
+                    </BusyButton>
+                    <BusyButton
+                      type="button"
+                      className="button"
+                      aria-label={`Delete the profile effective ${formatDate(
+                        profile.effective_date,
+                      )}`}
+                      disabled={busy}
+                      data-delete onClick={() => remove(profile)}
+                    >
+                      Delete
+                    </BusyButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {/* A SIBLING of the scroller, not a child of it: twelve columns overflow the strip,
+          and a control parked at the end of a horizontally scrolled one is a control the
+          user has to go looking for sideways. It belongs to the table as a whole. */}
+      {profiles.length > 0 && pinnedId !== null && (
+        <button
+          type="button"
+          className="button paycheck-current"
+          aria-label="Show the current profile"
+          onClick={onShowCurrent}
+        >
+          Show the current profile
+        </button>
+      )}
+      {/* "+ New profile" (2026-12-08 manage tabs redesign spec §1.1, §3.1): the slot under the
+          history, standing in for the form while it is closed. While the form holds an unsaved
+          add draft it reads "+ New profile · draft kept". A press opens the form, then reveals the
+          date — the box an Edit focuses too (spec §1.2). */}
+      <FormAddSlot
+        inset={inset}
+        label="+ New profile"
+        draftKept={feedback.dirty && editingId === null}
+        onOpen={() => feedback.reveal('#paycheck-effective-date')}
+      />
       {/* A save that failed, not a feed that is behind: the bare alert, with no stale cue
-          and nothing to retry — the form itself is the retry. */}
+          and nothing to retry — the form itself is the retry. Closed is `hidden` (spec §1.2): the
+          form never unmounts, so its draft, its refs and its listeners stay where they are. */}
       <form
         ref={editorRef}
+        hidden={!shown}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="paycheck-form"
+        className="paycheck-form form-inset form-inset-raised"
         onSubmit={(e) => {
           e.preventDefault()
           submit()
@@ -1013,128 +1163,12 @@ function ProfilesPanel({
               Cancel
             </BusyButton>
           )}
+          {/* Add mode with a history to go back to (spec §1.2): hides the form, keeps the draft and
+              hands the caret to the slot; named "Close the new profile form". Escape does the same
+              (useFormInset). */}
+          <FormInsetClose inset={inset} what="new profile" />
         </div>
       </form>
-      {/* The scroller renders before its first row: useScrollEdges reads the ref ONCE, at
-          mount, so a wrapper that only appears with the first row would never arm (lead note,
-          2026-09-13). Empty, it is a zero-height `overflow-x: auto` box. */}
-      <div className="paycheck-scroll" ref={scrollRef}>
-        {profiles.length > 0 && (
-          <table className="data-table">
-            <thead>
-              <tr>
-                {/* Sticky left, the actions sticky right (panels.css, spec §7): the identity and
-                    the row's controls frame a scrollable middle at every width. */}
-                <th className="col-identity">Effective</th>
-                <th className="num">Salary</th>
-                <th className="num">Periods</th>
-                <th className="num">Traditional</th>
-                <th className="num">Roth</th>
-                <th className="num">After-tax</th>
-                <th className="num">ESPP</th>
-                <th className="num">Withholding</th>
-                <th className="num">Withholding (fed)</th>
-                <th className="num">Withholding (state)</th>
-                <th className="num">Dental &amp; vision</th>
-                <th className="num">HSA</th>
-                <th>HSA coverage</th>
-                <th>Notes</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {profiles.map((profile) => (
-                <tr
-                  key={profile.id} data-profile-id={profile.id} aria-current={editingId === profile.id ? true : undefined}
-                  className={profile.id === editingId ? 'is-editing' : undefined}
-                >
-                  <td className="col-identity">
-                    {/* The date cell IS the selector: pressing it moves the waterfall
-                        above to this profile. `shownId` comes from the breakdown payload,
-                        so the server's own default is what lights up on arrival. */}
-                    <button
-                      type="button"
-                      className={profile.id === shownId ? 'chip active' : 'chip'}
-                      aria-pressed={profile.id === shownId}
-                      aria-label={`Show the breakdown for ${formatDate(profile.effective_date)}`}
-                      onClick={() => onSelect(profile.id)}
-                    >
-                      {formatDate(profile.effective_date)}
-                    </button>
-                  </td>
-                  <td className="num">{formatCurrency(profile.annual_salary)}</td>
-                  <td className="num">{profile.pay_periods_per_year}</td>
-                  <td className="num">{formatPct(profile.trad_401k_pct, { signed: false })}</td>
-                  <td className="num">{formatPct(profile.roth_401k_pct, { signed: false })}</td>
-                  <td className="num">
-                    {formatPct(profile.after_tax_401k_pct, { signed: false })}
-                  </td>
-                  <td className="num">{formatPct(profile.espp_pct, { signed: false })}</td>
-                  <td className="num">
-                    {formatPct(profile.withholding_pct, { signed: false })}
-                  </td>
-                  {/* An em dash on a null, by formatPct's own rule — never "0.0%": these
-                      two are unentered until a paystub says otherwise, and a confident zero
-                      would read as a rate somebody typed. */}
-                  <td className="num">
-                    {formatPct(profile.fed_withholding_pct, { signed: false })}
-                  </td>
-                  <td className="num">
-                    {formatPct(profile.state_withholding_pct, { signed: false })}
-                  </td>
-                  <td className="num">{formatCurrency(profile.dental_vision_per_check)}</td>
-                  <td className="num">{formatCurrency(profile.hsa_per_check)}</td>
-                  {/* The stored tier in the plan's words. The map is total over the union,
-                      so the `??` only ever answers a payload from a newer server. */}
-                  <td>{COVERAGE_LABELS.get(profile.hsa_coverage) ?? profile.hsa_coverage}</td>
-                  {/* The cell ellipsises a long note (PaycheckPage.css), so the full text
-                      is the hover title — `undefined`, never null, or React would render a
-                      literal title="null" on every unnoted row. */}
-                  <td className="paycheck-notes-cell" title={profile.notes ?? undefined}>
-                    {profile.notes ?? '—'}
-                  </td>
-                  <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Edit the profile effective ${formatDate(
-                        profile.effective_date,
-                      )}`}
-                      data-edit inert={busy} onClick={() => startEdit(profile)}
-                    >
-                      Edit
-                    </BusyButton>
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete the profile effective ${formatDate(
-                        profile.effective_date,
-                      )}`}
-                      disabled={busy}
-                      data-delete onClick={() => remove(profile)}
-                    >
-                      Delete
-                    </BusyButton>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-      {/* A SIBLING of the scroller, not a child of it: twelve columns overflow the strip,
-          and a control parked at the end of a horizontally scrolled one is a control the
-          user has to go looking for sideways. It belongs to the table as a whole. */}
-      {profiles.length > 0 && pinnedId !== null && (
-        <button
-          type="button"
-          className="button paycheck-current"
-          aria-label="Show the current profile"
-          onClick={onShowCurrent}
-        >
-          Show the current profile
-        </button>
-      )}
     </section>
   )
 }

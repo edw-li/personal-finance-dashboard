@@ -303,6 +303,18 @@ const field = (label: string) => screen.getByLabelText(label) as HTMLInputElemen
 const type = (label: string, value: string) =>
   fireEvent.change(field(label), { target: { value } })
 
+// The profile form opens on demand under the history (2026-12-08 manage tabs redesign spec §3.1).
+// Closed is the `hidden` attribute: role queries skip it, but label queries still find its boxes —
+// so a test that types into the form opens it first and proves it is open.
+const profileForm = () => document.querySelector<HTMLFormElement>('form.paycheck-form')!
+const newProfileSlot = () => screen.getByRole('button', { name: /^\+ New profile/ })
+async function openNewProfile() {
+  fireEvent.click(newProfileSlot())
+  expect(profileForm().hidden).toBe(false)
+  // The slot's reveal is a microtask (useRecordFeedback.reveal): let it land the caret on the date.
+  await act(async () => {})
+}
+
 /**
  * The value beside a waterfall label. The same words also head a table column and label a
  * form box, so the lookup is anchored on the definition TERM — the one element that only
@@ -326,6 +338,7 @@ it('focuses a newly created profile after its list reloads', async () => {
   vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2025]).mockResolvedValueOnce(PROFILES)
   renderPage('/paycheck?section=profiles')
   await screen.findByLabelText('Effective date')
+  await openNewProfile()
   type('Effective date', '2026-01-01')
   fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
   const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
@@ -364,6 +377,7 @@ it('restores the original profile id and focuses it after its reload', async () 
 it('keeps profile validation beside Save and focuses its named field', async () => {
   renderPage('/paycheck?section=profiles')
   await screen.findByLabelText('Effective date')
+  await openNewProfile()
   type('Effective date', '2027-01-01')
   type('Pay periods per year', '0')
   fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
@@ -586,6 +600,7 @@ describe('PaycheckPage — the waterfall', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText('Gross')).toBeNull()
     // The form is still there, with nothing to copy from.
+    expect(profileForm().hidden).toBe(false)
     expect(field('Annual salary').value).toBe('')
     expect(field('Pay periods per year').value).toBe('24')
   })
@@ -640,6 +655,7 @@ describe('PaycheckPage — the profile form', () => {
   it('prefills the new-profile form from the latest profile, percents in percent form', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     // The comp-change ritual: everything carries over except the date it takes effect on.
     // Every figure box is an AmountInput, so a BLURRED one shows its formatted echo
@@ -668,6 +684,7 @@ describe('PaycheckPage — the profile form', () => {
   it('posts the full profile with every percent shifted, never divided', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Traditional 401(k) %', '13')
@@ -800,6 +817,7 @@ describe('PaycheckPage — the profile form', () => {
   it('requires the three NOT NULL columns before spending a request', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     fireEvent.submit(screen.getByRole('button', { name: 'Add profile' }).closest('form')!)
 
@@ -812,6 +830,7 @@ describe('PaycheckPage — the profile form', () => {
   it('answers a zero pay-period count in the server’s own sentence', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Pay periods per year', '0')
@@ -827,6 +846,7 @@ describe('PaycheckPage — the profile form', () => {
   it('bounds a percent in the box’s own vocabulary, not the stored fraction’s', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Traditional 401(k) %', '110')
@@ -848,6 +868,7 @@ describe('PaycheckPage — the profile form', () => {
   it("holds the ESPP box to the plan's 1–25%, in the server's words (2026-12-06 spec §7)", async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     type('Effective date', '2026-07-01')
 
     // 30 is past the plan's top; 0.5 is half a percent, under its floor.
@@ -887,6 +908,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     // The form starts from the latest row, 0.5%: on Jul 1, 2026 that IS the rate in force, so
     // the new profile changes nothing the range could refuse (the server's rule, lane E2).
@@ -900,6 +922,7 @@ describe('PaycheckPage — the profile form', () => {
     vi.mocked(fetchProfiles).mockResolvedValue(LEGACY)
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     // Dated Jun 1, 2025 the same 0.5% is a change: the profile in force then deducts 15%.
     type('Effective date', '2025-06-01')
@@ -921,6 +944,7 @@ describe('PaycheckPage — the profile form', () => {
   it('says when an ESPP rate can change, under the box and outside its label', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     const box = await screen.findByLabelText('ESPP %')
+    await openNewProfile()
     const note = screen.getByText(
       'Raise your rate in open enrollment for the next period; outside it you may lower it once per period. A change never moves your subscription price.',
     )
@@ -933,6 +957,7 @@ describe('PaycheckPage — the profile form', () => {
   it('refuses exponent notation in a percent box, client-side', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Traditional 401(k) %', '1e-3')
@@ -954,6 +979,7 @@ describe('PaycheckPage — the profile form', () => {
   it('canonicalizes a grouped salary at the wire boundary, with no blur', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Annual salary', '$150,000')
@@ -973,6 +999,7 @@ describe('PaycheckPage — the profile form', () => {
   it('refuses an =-expression in a percent box, which the box itself will not evaluate', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Traditional 401(k) %', '=13')
@@ -1005,6 +1032,7 @@ describe('PaycheckPage — the profile form', () => {
     // The 2025 row's numbers, in the new-profile form: salary, and its own 10% traditional
     // — blurred, so each box shows its formatted echo (display rule §3.3).
     await waitFor(() => expect(field('Annual salary').value).toBe('$162,000.00'))
+    await openNewProfile()
     expect(field('Traditional 401(k) %').value).toBe('10%')
     expect(field('ESPP %').value).toBe('15%')
     // The two things a new profile never inherits.
@@ -1016,9 +1044,14 @@ describe('PaycheckPage — the profile form', () => {
   it('puts the caret back on the effective date after a save', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
-    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    // The slot's reveal left the caret on the date; a real click on Add moves it there first,
+    // so the caret coming BACK to the date below is the save's doing, not the slot's.
+    const add = screen.getByRole('button', { name: 'Add profile' })
+    add.focus()
+    fireEvent.click(add)
 
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
     // The reseed and the focus are ONE ritual (spec §5.1): the carry-forward form refills
@@ -1027,6 +1060,8 @@ describe('PaycheckPage — the profile form', () => {
     // the Add button, which is where the last entry session ended, not where the next starts.
     await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
     expect(field('Effective date').value).toBe('')
+    // After an add the form stays open, as it always has (2026-12-08 manage tabs redesign spec §1.2).
+    expect(profileForm().hidden).toBe(false)
   })
 
   it('renders a 409 verbatim and keeps the typed row', async () => {
@@ -1035,6 +1070,7 @@ describe('PaycheckPage — the profile form', () => {
     )
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
@@ -1052,6 +1088,7 @@ describe('PaycheckPage — the profile form', () => {
     )
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     type('Annual salary', '0.001')
@@ -1063,6 +1100,7 @@ describe('PaycheckPage — the profile form', () => {
   it('carries the HSA coverage tier on a save and shows it in the history', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     // Carried forward from the latest row like every other box (the comp-change ritual) —
     // the tier changes when the plan does, not when the salary does.
@@ -1087,6 +1125,7 @@ describe('PaycheckPage — the profile form', () => {
   it('carries the match policy forward into the next profile, in the box’s own words', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     // The stored fraction is 1.000000000; the box holds a percent, like every other rate.
     expect(field('First match rate %').value).toBe('100%')
     expect(field('First match band').value).toBe('$6,000.00')
@@ -1101,12 +1140,14 @@ describe('PaycheckPage — the profile form', () => {
     ])
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     expect(await screen.findByText('No employer match entered.')).toBeTruthy()
   })
 
   it('reads a band box the way SUBMIT will, and never prints a $NaN', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     // A money box evaluates "=" arithmetic, so the sentence has to parse with the same
     // options the wire body does — otherwise it describes a figure that is not the one
     // being saved.
@@ -1127,6 +1168,7 @@ describe('PaycheckPage — the profile form', () => {
   it('posts the match rates as fractions and the bands as money', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     type('Effective date', '2026-07-01')
     type('First match rate %', '75')
     type('Second match band', '9000')
@@ -1142,6 +1184,7 @@ describe('PaycheckPage — the profile form', () => {
   it('carries the employer HSA policy forward into the next profile', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     expect(field('Employer HSA per year').value).toBe('$2,000.00')
     expect(field('Per additional covered individual').value).toBe('$500.00')
     // A count, not money: the box shows what was stored, unformatted.
@@ -1155,6 +1198,7 @@ describe('PaycheckPage — the profile form', () => {
   it('prints the per-head clause only when it is worth something', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     fireEvent.change(field('HSA coverage'), { target: { value: 'family' } })
     type('Additional individuals covered', '2')
     expect(
@@ -1173,6 +1217,7 @@ describe('PaycheckPage — the profile form', () => {
     // coverage and nowhere else — the stored count is ignored the moment the tier drops.
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     expect(field('HSA coverage').value).toBe('self')
     type('Additional individuals covered', '2')
     expect(screen.getByText('$2,000.00 a year for your coverage')).toBeTruthy()
@@ -1197,12 +1242,14 @@ describe('PaycheckPage — the profile form', () => {
     ])
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     expect(await screen.findByText('No employer HSA contribution entered.')).toBeTruthy()
   })
 
   it('posts the employer HSA deposit as money and the covered count as a whole number', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     type('Effective date', '2026-07-01')
     fireEvent.change(field('HSA coverage'), { target: { value: 'family' } })
     type('Employer HSA per year', '2400')
@@ -1225,6 +1272,7 @@ describe('PaycheckPage — the profile form', () => {
   it('leaves an unentered withholding split blank and posts it as null, never a zero rate', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     expect(field('Federal withholding %').value).toBe('')
     expect(field('State withholding %').value).toBe('')
     // The paystub hint is what says why the two boxes are there at all.
@@ -1249,6 +1297,7 @@ describe('PaycheckPage — the profile form', () => {
     ])
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     // Percent form in the box, fraction on the wire — the five pcts' own rule.
     expect(field('Federal withholding %').value).toBe('22%')
     expect(field('State withholding %').value).toBe('8%')
@@ -1280,6 +1329,7 @@ describe('PaycheckPage — the profile form', () => {
   it('refuses a withholding split outside 0–100', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     type('Effective date', '2026-07-01')
     // The BOX's vocabulary (percents), not the column's [0, 1] fraction.
     type('Federal withholding %', '120')
@@ -1291,6 +1341,7 @@ describe('PaycheckPage — the profile form', () => {
   it('refuses a covered count that is not a whole number in range', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     type('Effective date', '2026-07-01')
     // 25 is a typo, not a household: the box says so in its own vocabulary rather than
     // quoting the column's `hsa_dependents`.
@@ -1311,6 +1362,7 @@ describe('PaycheckPage — the profile form', () => {
   it('bounds a match rate at a full doubling, in the box’s vocabulary', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     type('Effective date', '2026-07-01')
     // The server's fence is the stored fraction's [0, 2]; this box says percents, so its
     // sentence says 200 — quoting the column's would call a legal 100 out of range.
@@ -1328,6 +1380,7 @@ describe('PaycheckPage — the profile form', () => {
   it('folds the optional withholding split behind a disclosure, after the employer policies', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     // 2026-09-13 polish spec §11 / audit W8: the optional, usually-blank policy no longer sits
     // between the pay figures and the deductions.
@@ -1353,6 +1406,7 @@ describe('PaycheckPage — the profile form', () => {
     ])
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
     // The carry-forward form copies the latest row's split, so the disclosure opens with it.
     const details = screen.getByText('Withholding split (optional)').closest('details') as HTMLDetailsElement
     expect(details.open).toBe(true)
@@ -1367,6 +1421,190 @@ describe('PaycheckPage — the profile form', () => {
     const row = screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2026' }).closest('tr') as HTMLTableRowElement
     expect(row.querySelector('td.col-identity')).toBeTruthy()
     expect(row.querySelector('td.row-actions')).toBeTruthy()
+  })
+})
+
+// The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.1): the history,
+// then "+ New profile", then the form drawn as an inset that the slot, an Edit, an empty history or
+// an Apply shows. Closed is the `hidden` attribute on the form; the slot's row hides while it shows.
+describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesign spec §3.1)', () => {
+  const slotRow = () => screen.getByRole('button', { name: /^\+ New profile/, hidden: true }).parentElement!
+
+  it('lists the history first, then "+ New profile", with the form closed under it', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    expect(profileForm().hidden).toBe(true)
+    expect(slotRow().hidden).toBe(false)
+    expect(newProfileSlot().textContent).toBe('+ New profile')
+    // Closed, the form's own buttons are out of the accessibility tree.
+    expect(screen.queryByRole('button', { name: 'Add profile' })).toBeNull()
+    expectInDocumentOrder(
+      screen.getByText(/One row per comp change, newest first\./),
+      document.querySelector('.paycheck-scroll')!,
+      newProfileSlot(),
+      profileForm(),
+    )
+  })
+
+  it('opens from "+ New profile" with the caret on the effective date, the box an Edit focuses', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    fireEvent.click(newProfileSlot())
+    expect(profileForm().hidden).toBe(false)
+    expect(slotRow().hidden).toBe(true)
+    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
+    expect(screen.getByRole('button', { name: 'Add profile' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+  })
+
+  it('closes on Close with the draft kept, the caret on the slot that now says so', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    type('Notes', 'Half-typed raise')
+    fireEvent.click(screen.getByRole('button', { name: 'Close the new profile form' }))
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '+ New profile · draft kept' }))
+    await openNewProfile()
+    expect(field('Notes').value).toBe('Half-typed raise')
+  })
+
+  it('closes on Escape in add mode, the way Close does', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+  })
+
+  it('holds Close and Escape while the new profile saves, so its status is never put away unseen', async () => {
+    // A create held open: the save is in flight until the test lets it land. The echo is a copy of
+    // profile2026 under a new id and the typed date (use the file's own create mock and types).
+    let land: (echo: typeof profile2026) => void = () => {}
+    vi.mocked(createProfile).mockImplementationOnce(() => new Promise((resolve) => { land = resolve }))
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    type('Effective date', '2026-07-01')
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(1))
+    const close = () => screen.getByRole('button', { name: 'Close the new profile form' }) as HTMLButtonElement
+    expect(close().disabled).toBe(true)
+    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(profileForm().hidden).toBe(false)
+    await act(async () => { land({ ...profile2026, id: 99, effective_date: '2026-07-01' }) })
+    await waitFor(() => expect(close().disabled).toBe(false))
+    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(profileForm().hidden).toBe(true)
+  })
+
+  it('shows the form for an Edit, with no Close, and hides it again when the edit is cancelled', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
+    fireEvent.click(edit)
+    expect(profileForm().hidden).toBe(false)
+    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
+    expect(screen.queryByRole('button', { name: 'Close the new profile form' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the profile edit' }))
+    expect(profileForm().hidden).toBe(true)
+    expect(slotRow().hidden).toBe(false)
+    expect(document.activeElement).toBe(edit)
+  })
+
+  it('goes back to add mode, still open, when an Edit began with the form open for adding', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    await openNewProfile()
+    const edit = screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
+    fireEvent.click(edit)
+    await waitFor(() => expect(document.activeElement).toBe(field('Effective date')))
+    // The edit's own Escape-cancel, not the inset's Close: the caret goes back to the row.
+    fireEvent.keyDown(field('Effective date'), { key: 'Escape' })
+    expect(document.activeElement).toBe(edit)
+    expect(profileForm().hidden).toBe(false)
+    expect(screen.getByRole('button', { name: 'Add profile' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+  })
+
+  // Focus never falls with the inset (spec §1.2): a save ends the edit and closes the form, and the
+  // caret is never on <body> — not before the reload lands, not after it.
+  it('never leaves the caret on <body> when an edit is saved: the form closes, the row’s Edit keeps it', async () => {
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
+    type('Notes', 'A note edited in place')
+    const save = screen.getByRole('button', { name: 'Save profile' })
+    save.focus()
+    fireEvent.click(save)
+    await waitFor(() => expect(profileForm().hidden).toBe(true))
+    expect(document.activeElement).not.toBe(document.body)
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })),
+    )
+    expect(profileForm().hidden).toBe(true)
+  })
+
+  it('hands the caret to the slot on Cancel when the row being edited has left the list', async () => {
+    // The reload after deleting the 2025 row answers without the 2026 row too (gone elsewhere), so
+    // Cancel's own fallback is the form's Add profile — which the closing inset hides. The slot takes
+    // the caret instead (useFormInset), never <body>.
+    const other = { ...profile2025, id: 9, effective_date: '2024-01-01', notes: null }
+    vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([other])
+    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
+    await screen.findByText('Deleted the profile effective Jan 1, 2025')
+    expect(screen.queryByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })).toBeNull()
+    const cancel = screen.getByRole('button', { name: 'Cancel the profile edit' })
+    // Cancel is quiet while the delete is in flight (BusyButton swallows the click).
+    await waitFor(() => expect(cancel.getAttribute('aria-disabled')).toBeNull())
+    fireEvent.click(cancel)
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+  })
+
+  it('shows the form as an empty history’s empty state, with no slot and no Close, and keeps it open after the first add', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValueOnce([]).mockResolvedValueOnce([profile2026])
+    vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
+    render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
+    await screen.findByLabelText('Effective date')
+    expect(profileForm().hidden).toBe(false)
+    expect(screen.queryByRole('button', { name: /^\+ New profile/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close the new profile form' })).toBeNull()
+    type('Effective date', '2026-01-01')
+    type('Annual salary', '150000')
+    fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
+    await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+    // The first row ends the empty state but not the form under the caret: it stays open, and
+    // now offers Close.
+    expect(profileForm().hidden).toBe(false)
+    expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+  })
+
+  it('mounts open on an Apply from Try changes, the date focused and Close offered', async () => {
+    vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
+    renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
+    await screen.findByText('Payroll savings')
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    await screen.findAllByLabelText('Traditional 401(k) %')
+    expect(profileForm().hidden).toBe(false)
+    expect(slotRow().hidden).toBe(true)
+    expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
+    expect(screen.getByRole('button', { name: 'Close the new profile form' })).toBeTruthy()
+  })
+
+  it('opens the form, the caret on Add profile, when the last row is deleted', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([])
+    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
+    expect(profileForm().hidden).toBe(true)
+    remove.focus()
+    fireEvent.click(remove)
+    await screen.findByText('Deleted the profile effective Jan 1, 2026')
+    // The empty history is the form's empty state: shown before the caret moves, so it lands.
+    expect(profileForm().hidden).toBe(false)
+    expect(slotRow().hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add profile' }))
   })
 })
 
@@ -1388,6 +1626,7 @@ describe('PaycheckPage — loading', () => {
       .mockRejectedValueOnce(new ApiError('profiles unavailable', 503))
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Notes', 'half-typed profile')
     fireEvent.click(
@@ -1413,6 +1652,7 @@ describe('PaycheckPage — loading', () => {
       .mockResolvedValueOnce(breakdown2025) // the write's own refetch
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    await openNewProfile()
 
     type('Effective date', '2026-07-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
@@ -1729,6 +1969,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
     // My newest row is the 2026 one — never Sam's 120,000.
     await waitFor(() => expect(field('Annual salary').value).toBe('$188,930.00'))
+    await openNewProfile()
     expect(field('Traditional 401(k) %').value).toBe('13%')
     expect(field('Notes').value).toBe('')
   })
@@ -1795,6 +2036,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     // The carry-forward form is Sam's now: a half-typed row of mine surviving the switch
     // would be filed under Sam on the next save.
     await waitFor(() => expect(field('Annual salary').value).toBe('$120,000.00'))
+    await openNewProfile()
     expect(field('Traditional 401(k) %').value).toBe('6%')
   })
 
@@ -1802,6 +2044,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     twoEarners()
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByRole('group', { name: 'Whose' })
+    await openNewProfile()
 
     type('Effective date', '2026-09-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
@@ -1812,6 +2055,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Sam' }))
     await waitFor(() => expect(field('Annual salary').value).toBe('$120,000.00'))
+    await openNewProfile()
     type('Effective date', '2026-09-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
     await waitFor(() => expect(vi.mocked(createProfile)).toHaveBeenCalledTimes(2))
@@ -1888,6 +2132,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     await screen.findByLabelText('Effective date')
     await waitFor(() => expect(fetchBreakdown).toHaveBeenCalledTimes(3))
     vi.mocked(fetchBreakdown).mockClear()
+    await openNewProfile()
 
     type('Effective date', '2026-09-01')
     fireEvent.click(screen.getByRole('button', { name: 'Add profile' }))
@@ -1922,6 +2167,7 @@ describe('PaycheckPage — two earners (2026-08-27 spec §5)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
     expect(screen.getByText('Jan 1, 2026')).toBeTruthy()
     expect(screen.getByText('Jan 1, 2025')).toBeTruthy()
+    await openNewProfile()
     expect(field('Annual salary').value).toBe('$188,930.00')
   })
 
