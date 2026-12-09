@@ -72,7 +72,7 @@ export default function FilingStatusMenu({
   status,
   disabled,
   saving = false,
-  error: yearError = null,
+  yearError = null,
   onChange,
 }: {
   year: number
@@ -82,7 +82,7 @@ export default function FilingStatusMenu({
   saving?: boolean
   /** The page's own sentence about the year (its banner beside the year). The dialog repeats it
    *  only as the answer to a Change to … pressed in this opening (decision D22). */
-  error?: string | null
+  yearError?: string | null
   onChange: (next: FilingStatus, anchor: HTMLElement) => void | Promise<boolean>
 }) {
   const [open, setOpen] = useState(false)

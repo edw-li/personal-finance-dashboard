@@ -1237,7 +1237,7 @@ export default function TaxesPage() {
             status={filingStatus}
             disabled={statusSaving || busy}
             saving={statusSaving}
-            error={yearError}
+            yearError={yearError}
             onChange={changeFilingStatus}
           />
         )}

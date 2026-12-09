@@ -393,8 +393,8 @@ describe('a refused change, said in the dialog (decision D22)', () => {
   /** The page's side of a press, as TaxesPage runs it: the save starts (its sentence cleared, the
    *  dialog held), then the change is refused in `sentence` and the answer is false. */
   function pageRefuses(update: (next: Partial<MenuProps>) => void, answer: () => void, sentence: string) {
-    update({ saving: true, disabled: true, error: null })
-    update({ saving: false, disabled: false, error: sentence })
+    update({ saving: true, disabled: true, yearError: null })
+    update({ saving: false, disabled: false, yearError: sentence })
     return act(async () => answer())
   }
 
@@ -430,7 +430,7 @@ describe('a refused change, said in the dialog (decision D22)', () => {
   it('never shows a sentence that stood before the press — not on opening, not after a press the page never saved', async () => {
     // A declined discard question: the page answers false and leaves its sentence alone.
     const onChange = vi.fn().mockResolvedValue(false)
-    mount('married_joint', { onChange, error: 'Couldn’t load tax year 2024: tax year unavailable' })
+    mount('married_joint', { onChange, yearError: 'Couldn’t load tax year 2024: tax year unavailable' })
     fireEvent.click(trigger())
     await rulesRead()
     expect(within(dialog()).queryByRole('alert')).toBeNull()
