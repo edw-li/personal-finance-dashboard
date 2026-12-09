@@ -2444,7 +2444,7 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
   it('holds Close and Escape while the add is out, so its status or error is never put away unseen', async () => {
     // The POST is held, so the save is still out while Close and Escape are tried (spec §1.2).
     let answer: (card: CreditCardOut) => void = () => {}
-    vi.mocked(createCreditCard).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.mocked(createCreditCard).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     await screen.findByText('Card roster')
     const form = openInset('card')
@@ -2466,7 +2466,7 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
   it('holds the edit’s own Cancel and Escape while its save is out, and ends the edit once the save lands', async () => {
     // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
     let answer: (card: CreditCardOut) => void = () => {}
-    vi.mocked(updateCreditCard).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.mocked(updateCreditCard).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
     expect(rosterForm().hidden).toBe(false)
@@ -2553,7 +2553,7 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
   })
 
   it('never leaves the caret on <body> when an edit is saved: the slot holds it until the saved row’s Edit takes it', async () => {
-    vi.mocked(updateCreditCard).mockResolvedValue(SAVOR)
+    vi.mocked(updateCreditCard).mockResolvedValueOnce(SAVOR)
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
     expect(rosterForm().hidden).toBe(false)
@@ -2572,7 +2572,7 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
 
   it('shows the form as an empty roster’s state — no slot, no Close — and keeps it open once the first card lands', async () => {
     serveCards([])
-    vi.mocked(createCreditCard).mockResolvedValue(vx())
+    vi.mocked(createCreditCard).mockResolvedValueOnce(vx())
     renderManage()
     const note = await screen.findByText('No cards yet — add your first card below.')
     expect(rosterForm().hidden).toBe(false)
@@ -2597,11 +2597,8 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
 })
 
 describe('CreditCardsPage — the card roster: focus never lands in the hidden form (2026-12-08 manage tabs redesign spec §1.2)', () => {
-  beforeEach(() => {
-    vi.mocked(deleteCreditCard).mockResolvedValue({ batchId: 'card-delete' })
-  })
-
   it('puts the caret in Card name when the last card goes: the empty roster opens the inset', async () => {
+    vi.mocked(deleteCreditCard).mockResolvedValueOnce({ batchId: 'card-delete' })
     serveCards([vx()])
     renderManage()
     const button = await screen.findByRole('button', { name: 'Delete Venture X' })
@@ -2616,6 +2613,7 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
   })
 
   it('hands the caret to the slot when a deleted card leaves no row in scope to take it', async () => {
+    vi.mocked(deleteCreditCard).mockResolvedValueOnce({ batchId: 'card-delete' })
     renderManage('/credit-cards?section=manage&owner=2')
     const button = await screen.findByRole('button', { name: 'Delete RH Gold' })
     vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR])
@@ -2641,7 +2639,7 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
   })
 
   it('hands the caret to the slot when a saved edit moves its card out of the scope', async () => {
-    vi.mocked(updateCreditCard).mockResolvedValue({ ...RH, person_id: 1 })
+    vi.mocked(updateCreditCard).mockResolvedValueOnce({ ...RH, person_id: 1 })
     renderManage('/credit-cards?section=manage&owner=2')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit RH Gold' }))
     expect(rosterForm().hidden).toBe(false)
@@ -2657,6 +2655,7 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
   })
 
   it('keeps the inset open in add mode when the card in edit is deleted — the caret stays in Card name, as today', async () => {
+    vi.mocked(deleteCreditCard).mockResolvedValueOnce({ batchId: 'card-delete' })
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
     expect(rosterForm().hidden).toBe(false)
@@ -2810,7 +2809,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
   it('holds Close and Escape while the add is out, so its status or error is never put away unseen', async () => {
     // The POST is held, so the save is still out while Close and Escape are tried (spec §1.2).
     let answer: (row: RewardCategoryOut) => void = () => {}
-    vi.mocked(createRewardCategory).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.mocked(createRewardCategory).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     await screen.findByText('Categories & weights')
     const form = openInset('category')
@@ -2832,7 +2831,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
   it('holds the edit’s own Cancel and Escape while its save is out, and ends the edit once the save lands', async () => {
     // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
     let answer: (row: RewardCategoryOut) => void = () => {}
-    vi.mocked(updateRewardCategory).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.mocked(updateRewardCategory).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
     expect(categoriesForm().hidden).toBe(false)
@@ -2909,7 +2908,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
   })
 
   it('never leaves the caret on <body> when an edit is saved: the slot holds it until the saved row’s Edit takes it', async () => {
-    vi.mocked(updateRewardCategory).mockResolvedValue(CATEGORIES[1])
+    vi.mocked(updateRewardCategory).mockResolvedValueOnce(CATEGORIES[1])
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
     expect(categoriesForm().hidden).toBe(false)
@@ -2928,7 +2927,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
 
   it('shows the form under the seed note as the empty list’s state — no slot, no Close — and a failed seed says so in its foot', async () => {
     serveCategories([])
-    vi.mocked(createRewardCategory).mockRejectedValue(new Error('offline'))
+    vi.mocked(createRewardCategory).mockRejectedValueOnce(new Error('offline'))
     renderManage()
     const seed = await screen.findByRole('button', { name: "Start with the spreadsheet's categories" })
     expect(categoriesForm().hidden).toBe(false)
@@ -2942,11 +2941,8 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
 })
 
 describe('CreditCardsPage — Categories & weights: focus never lands in the hidden form (2026-12-08 manage tabs redesign spec §1.2)', () => {
-  beforeEach(() => {
-    vi.mocked(deleteRewardCategory).mockResolvedValue({ batchId: 'category-delete' })
-  })
-
   it('puts the caret in Category name when the last category goes: the empty list opens the inset', async () => {
+    vi.mocked(deleteRewardCategory).mockResolvedValueOnce({ batchId: 'category-delete' })
     serveCategories([CATEGORIES[0]])
     renderManage()
     const button = await screen.findByRole('button', { name: 'Delete Groceries' })
@@ -2960,6 +2956,7 @@ describe('CreditCardsPage — Categories & weights: focus never lands in the hid
   })
 
   it('keeps the inset open in add mode when the category in edit is deleted — the caret stays in Category name, as today', async () => {
+    vi.mocked(deleteRewardCategory).mockResolvedValueOnce({ batchId: 'category-delete' })
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
     expect(categoriesForm().hidden).toBe(false)
@@ -2976,7 +2973,7 @@ describe('CreditCardsPage — Categories & weights: focus never lands in the hid
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))
     expect(categoriesForm().hidden).toBe(false)
     // Another tab deleted Rent: the next reload — the one a Hide makes — no longer carries it.
-    vi.mocked(updateRewardCategory).mockResolvedValue({ ...CATEGORIES[1], is_active: false })
+    vi.mocked(updateRewardCategory).mockResolvedValueOnce({ ...CATEGORIES[1], is_active: false })
     vi.mocked(fetchRewardCategories).mockResolvedValue([CATEGORIES[0], { ...CATEGORIES[1], is_active: false }])
     fireEvent.click(screen.getByRole('button', { name: 'Hide Dining' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Rent' })).toBeNull())
