@@ -1,5 +1,5 @@
 /* The add/edit form is an inset under the categories now (2026-12-08 manage tabs redesign spec
-   §3.3), drawn by panels.css's form grammar: its group and 11rem grid, sentence-case labels over
+   §3.3), drawn by panels.css's form grammar: its 11rem grid, sentence-case labels over
    their boxes, one box height, words and pickers in the UI font. The form's own grid, label and
    actions rules gave way to it — a page rule outranking .form-field would have won. All it keeps is
    the slot's gap above it: the inset stands in the slot's place. */
@@ -77,9 +77,9 @@
 }
 /* Same panel-scoped row-action/edited-row rules as roster.css — without them the
    spec-required is-editing class is inert and portfolio.css's bare `.row-actions
-   button` rules (globally bundled) leak into this table. */
-/* Keep the td a table cell so its height and border follow the row (roster.css's 56081b94 fix):
-   only the inner button group uses flex; the cell keeps the shared sticky-column styles. */
+   button` rules (globally bundled) leak into this table. The td stays a table cell, so its
+   height and border follow the row (roster.css's 56081b94 fix): only the inner button group
+   uses flex, and the cell keeps the shared sticky-column styles. */
 .categories-table .categories-actions {
   display: flex;
   gap: 0.4rem;
