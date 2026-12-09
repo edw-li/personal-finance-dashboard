@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MOTION } from './motion'
-import { SANKEY_MARKS, claimNodeName, makeSankeyTooltipFormatter, sankeyCsv } from './sankey'
+import { SANKEY_MARKS, claimNodeName, describeLinks, linkDescription, makeSankeyTooltipFormatter, sankeyCsv } from './sankey'
 import type { SankeyLink, SankeyNode } from './sankey'
 import { INK } from './theme'
 import { isGrammarTooltip } from './tooltip'
@@ -75,6 +75,39 @@ describe('makeSankeyTooltipFormatter', () => {
     expect(format(null)).toBe('')
     // echarts hands item-trigger formatters a lone object, but tolerate the array form.
     expect(format([{ dataType: 'node', name: 'Net pay' }])).toContain('$5,000.00')
+  })
+})
+
+// The explain dialog's words for a link (2026-12-09 dialog surfaces spec §5.1): what part of its
+// source it is, then the target's own description — one sentence pattern for all three builders.
+describe('linkDescription / describeLinks', () => {
+  it('says what part of its source a link is, then what its target is', () => {
+    expect(linkDescription('Net pay', 'Rent', 'What went to Rent in the month.')).toBe(
+      'Part of Net pay that goes to Rent. What went to Rent in the month.',
+    )
+    // A target with no words of its own: the lead alone.
+    expect(linkDescription('Net pay', 'Rent', undefined)).toBe('Part of Net pay that goes to Rent.')
+    expect(linkDescription('Net pay', 'Rent', '')).toBe('Part of Net pay that goes to Rent.')
+  })
+
+  it('describes every link off the node it reaches, keeping every other field and the builder’s own links', () => {
+    const nodes: SankeyNode[] = [
+      { name: 'Net pay', value: 5000, itemStyle: { color: '#8b93a3' }, kind: 'net_pay', description: 'The take-home.' },
+      // Plain text: a user's name stays as typed here — the tooltip escapes it, React escapes it.
+      { name: '<b>Rent</b>', value: 2000, itemStyle: { color: '#3987e5' }, kind: 'category', description: 'What went to <b>Rent</b>.' },
+    ]
+    const links: SankeyLink[] = [{ source: 'Net pay', target: '<b>Rent</b>', value: 2000 }]
+    expect(describeLinks(nodes, links)).toEqual([
+      {
+        source: 'Net pay',
+        target: '<b>Rent</b>',
+        value: 2000,
+        description: 'Part of Net pay that goes to <b>Rent</b>. What went to <b>Rent</b>.',
+      },
+    ])
+    expect(links).toEqual([{ source: 'Net pay', target: '<b>Rent</b>', value: 2000 }])
+    // A link into a node the list does not hold still gets its lead.
+    expect(describeLinks([], links)[0].description).toBe('Part of Net pay that goes to <b>Rent</b>.')
   })
 })
 

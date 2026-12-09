@@ -36,12 +36,29 @@ export interface SankeyNode {
     /** echarts' decal: the keys the grammar's hatches set (a token colour for the lines). */
     decal?: { symbol: 'rect'; symbolSize: number; dashArrayX: number[]; dashArrayY: number[]; rotation: number; color: string }
   }
+  // The explain copy (2026-12-09 dialog surfaces spec §3.5, §5.1). echarts ignores these keys — the
+  // chart draws exactly what it drew without them — and the explain dialog copies them into
+  // `selection.explain`. Each builder writes them ONCE, where it builds the node; a tooltip that
+  // explains a node reads these same fields, so the two can never say different things. All three
+  // are PLAIN text: the dialog renders them as text, and a tooltip escapes them.
+  /** The node's class, stable across renders: the payload field it draws where there is one
+   *  (`trad_401k`, `take_home_pending`), else `category` / `other_spend` for the spending fan. */
+  kind?: string
+  /** One or two plain sentences: what the node is and where its money comes from or goes, and the
+   *  page it is entered on. No figure (spec D13): the dialog shows the figures. */
+  description?: string
+  /** Short lines the dialog lists under the description. A figure here is the chart's own and the
+   *  same string the tooltip prints (spec §3.4: no dialog figure may differ from the tooltip's). */
+  notes?: string[]
 }
 
 export interface SankeyLink {
   source: string
   target: string
   value: number
+  /** The explain dialog's sentence for the link (`describeLinks`): what part of its source it is,
+   *  then what its target is. Plain text, like a node's. */
+  description?: string
 }
 
 /**
@@ -65,6 +82,25 @@ export function claimNodeName(name: string, taken: Set<string>): string {
   while (taken.has(candidate)) candidate = `${name} (spending ${n++})`
   taken.add(candidate)
   return candidate
+}
+
+/** A link's explain sentence (2026-12-09 dialog surfaces spec §5.1): "Part of {source} that goes
+ *  to {target}.", then the target's own description — the target's words are not written twice. */
+export function linkDescription(source: string, target: string, targetDescription: string | undefined): string {
+  const lead = `Part of ${source} that goes to ${target}.`
+  return targetDescription === undefined || targetDescription === '' ? lead : `${lead} ${targetDescription}`
+}
+
+/** Every link with its explain sentence, read off the node it reaches. A builder calls this once,
+ *  after its last link and with its nodes described, and hands the result to both the series and
+ *  the tooltip factory — so no link goes without one. The builder's own links are left untouched:
+ *  each comes back as a new object with every field it had. */
+export function describeLinks(nodes: readonly SankeyNode[], links: readonly SankeyLink[]): SankeyLink[] {
+  const described = new Map(nodes.map((node) => [node.name, node.description]))
+  return links.map((link) => ({
+    ...link,
+    description: linkDescription(link.source, link.target, described.get(link.target)),
+  }))
 }
 
 export const SANKEY_MARKS: SankeySeriesOption = {
