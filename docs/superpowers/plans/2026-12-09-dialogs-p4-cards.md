@@ -76,7 +76,10 @@ on `<body>`.
 
 1. **The hook call moves below `editedCard`.** `useFormDialog` needs the dialog's subtitle (`editedCard?.name`,
    computed from the reorder layers), so the call sits after it, and `useImperativeHandle` (which needs `open`)
-   follows it. `formFallback` keeps its place and reads the slot ref through its closure, at call time.
+   follows it. `formFallback` keeps its place and finds the slot inside the panel (`panelRef` → `.form-add`), not
+   through the hook's `slotRef`: the React Compiler lint (react-hooks/immutability) refuses a closure that reads a
+   binding declared further down, and the hook cannot move up — it needs `editedCard` (its subtitle) and
+   `cancelEdit` (its `onCancelEdit`), and `cancelEdit` lands through `formFallback`.
 2. **`focusRow` holds while a dialog is open** (useRecordFeedback's idiom, spec §10.1 "landings wait for the
    dialog"). Its body becomes `landOnRow(id, flash)`; `focusRow` asks the provider's `dialogOpen` (via
    `useLatest`) and, while a dialog is up, blurs the caret inside the form (D16's reason) and holds `{ id, flash }`;
@@ -212,17 +215,27 @@ inset code: all 147 tests pass unchanged — a harness-only commit, so later dif
 cancelled flag (decision 7). The header button gains `aria-haspopup="dialog"`; its name and onClick stay.
 
 **Tests:**
-- Updated: "switches to Manage, then opens the "New card" dialog with the caret in Card name — no frame waited for
-  (spec §10.3)" (was: lands only after the view's scroll restore). Frames are stubbed never to run: the dialog
-  still opens; and the Manage tab is already selected at the moment the caret lands (the wait for the switch).
-- Updated: "opens the dialog when Manage is already the view"; "opens the dialog from a card detail, dropping
-  ?card="; "spends the press once it has opened the dialog: a later navigation on Manage leaves it closed".
-- Updated: "keeps an unfinished new card across tasks: + Add card opens it in Manage, Close keeps the draft, and
-  the slot brings it back" (was: the inset stayed open across a tab switch; the tabs are under the scrim now).
+- Updated: "switches to Manage, then opens the "New card" dialog with the caret in Card name; Manage's own depth
+  is restored under it" (was: lands only after the view's scroll restore). Frames run as they do; a `scrollTo`
+  spy records where the caret stands at the moment LocalSections restores Manage's depth: in Card name already,
+  under the open dialog — no frame waited for (spec §10.3).
+- New (review): "waits for the switch when Manage was visited before and stays mounted: the Manage tab is
+  selected as the caret lands in Card name". A Manage visited earlier stays mounted, its roster's handle attached
+  before the press; a focus listener on Card name records the Manage tab's `aria-selected` each time the caret
+  arrives: exactly `["true"]` (the wait for the switch — a press that opened before switching records
+  `["false"]`, and the first-visit test above cannot tell).
+- Updated: "opens the dialog when Manage is already the view, and hands the caret to the "+ New card" slot when
+  it closes (D9)"; "opens the dialog from a card detail, dropping ?card="; "spends the press once it has opened
+  the dialog: a later navigation on Manage opens nothing".
+- Updated: "retains an unfinished card draft across tasks and Add card opens management" (was: the inset stayed
+  open across a tab switch; the tabs are under the scrim now: Close keeps the draft, and the slot brings it back).
+  Its describe runs under realistic focus (review), so the caret it finds in Card name is in the live dialog.
 - Updated: "renders through PageFrame with the add action in the title row" (+ `aria-haspopup="dialog"`).
-- Replaced: "only puts the caret back in the edit's name box while an edit is open" → (a) "keeps an open edit as
-  it is: the roster's handle only puts the caret back in the edit's name box" (CardsPanel with a ref, the guard
-  driven through `openAdd`) and (b) "sits under the scrim while an edit's dialog is open" (the header is inert).
+- Replaced: "only puts the caret back in the edit's name box while an edit is open" → (a) "keeps the roster
+  handle's word: an openAdd during an edit only puts the caret back in the edit's name box" (CardsPanel with a
+  ref, driven through `openAdd`; its guard is defensive — useFormDialog closes the dialog when the edit ends,
+  `opened` included, so the test passes with or without it) and (b) "sits under the scrim while an edit's dialog
+  is open, so it never presses into an edit" (the header is inert).
 
 **Acceptance:** A2, A3.
 
@@ -241,9 +254,12 @@ keep the draft; the add's hold and D15 close on the flashed row; the edit's hold
 Escape; "Edit category" naming the row with no Close; the edit save's slot-then-row caret; the last category's
 delete hands the caret to the slot (D10); an edit that ends on a row gone from the list — by a re-render, the Hide
 under the scrim now); replaced: "keeps the inset open in add mode when the category in edit is deleted" → the
-inert rows; updated: "offers the seed and the slot under an empty list's note — the form waits for the slot (D10)
-— and a failed seed says so under the note" (was: the form open under the seed note, the failure in its foot);
-new: the add's frame before the close, the refused add, D16. Also "a new category names no position" (comment),
+inert rows; updated: "offers the slot under the seed note — the form waits for it (D10) — and a failed seed says
+so under the note" (was: the form open under the seed note, the failure in its foot); new: the add's frame before
+the close, the refused add, D16 ("calls blur on the field holding the caret before an edit's reset, and the reset
+still wins"), and from the review "keeps a refused add's sentence with its draft when Close puts it away over an
+empty list: nothing stands under the note (review M1)" and "says a failed seed under the note even while an add's
+draft waits put away" (decision 6). Also "a new category names no position" (comment),
 and Polish L7's two editors (`it.each` over both panels: the named invalid field in the dialog; Escape ends the
 edit on the row's Edit, the dialog gone).
 
