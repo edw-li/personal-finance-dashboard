@@ -330,6 +330,13 @@ export function stepFromOption(option: EChartsOption, anchor: SelectionAnchor, d
   return null
 }
 
+/** Spec §3.4 item 3: a selection that says nothing about itself is explained by its chart — the
+ *  card's own hint, headed "About this chart". Words a builder or an adapter gave the element win. */
+export function withChartAbout(selection: ChartSelection, hint: string): ChartSelection {
+  if (selection.explain?.about !== undefined || hint.trim() === '') return selection
+  return { ...selection, explain: { ...selection.explain, about: hint, aboutScope: 'chart' } }
+}
+
 /** The exact export row is also a keyboard-accessible pinned readout. */
 export function selectionFromRow(table: ExportTable, row: (string | number)[], index: number, chartId: string): ChartSelection {
   return { kind: 'point', id: `${chartId}:row:${index}`, label: String(row[0] ?? `Row ${index + 1}`), index, values: table.headers.map((label, column) => ({ label, value: row[column] === '' || row[column] === undefined ? null : row[column] })) }

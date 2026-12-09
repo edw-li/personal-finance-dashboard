@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { anchorFromEvent, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption } from './selection'
+import { anchorFromEvent, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
 import { isApplicationSource } from '../types/metrics'
+import type { ChartSelection } from '../types/metrics'
 import type { EChartsOption } from './echarts'
 
 // Fixtures held in a const lose echarts' literal types; the adapter reads them as plain records anyway.
@@ -342,5 +343,29 @@ describe('stepping through a chart', () => {
   it('offers no step where the data is not a sequence (a treemap is a tree)', () => {
     const tree = chart({ series: [{ type: 'treemap', data: [{ name: 'Stocks', children: [{ name: 'ABC', value: 42 }] }, { name: 'Bonds', value: 8 }] }] })
     expect(stepFromOption(tree, { seriesIndex: 0, dataIndex: 0 }, 1, 'allocation')).toBeNull()
+  })
+})
+
+// Spec §3.4 item 3: where a selection says nothing about itself, its dialog says what the CHART is —
+// the card's own hint, headed "About this chart".
+describe('withChartAbout', () => {
+  const point: ChartSelection = { kind: 'point', id: 'nw:1', label: 'Aug', values: [{ label: 'Net worth', value: 200, unit: 'USD' }] }
+
+  it("adds the card's hint as the chart's About, keeping every other explanation", () => {
+    const shared = { ...point, explain: { share: { value: 0.25, of: 'tax' }, notes: ['Estimated.'] } }
+    expect(withChartAbout(shared, 'What it shows.')).toEqual({
+      ...shared, explain: { share: { value: 0.25, of: 'tax' }, notes: ['Estimated.'], about: 'What it shows.', aboutScope: 'chart' },
+    })
+    expect(withChartAbout(point, 'What it shows.').explain).toEqual({ about: 'What it shows.', aboutScope: 'chart' })
+  })
+
+  it('keeps the words a builder or an adapter gave the element itself', () => {
+    const described = { ...point, explain: { about: 'Pay before anything comes out.', aboutScope: 'element' as const } }
+    expect(withChartAbout(described, 'What it shows.')).toBe(described)
+  })
+
+  it('adds nothing for a card without a hint', () => {
+    expect(withChartAbout(point, '')).toBe(point)
+    expect(withChartAbout(point, '   ')).toBe(point)
   })
 })
