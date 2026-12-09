@@ -229,8 +229,8 @@ Each pinned sentence keeps its exact text where tests pin it, and the pins move 
 ### 1.6 Entry points that must keep landing
 - **Credit cards header "+ Add card":** it switches to Manage, opens the roster inset, then focuses
   `#card-name`. Its focus runs after the section switch and its scroll restore; today's one-frame
-  delay is not enough once the form sits below the list. While an edit is open it still just focuses
-  the edit's name box.
+  delay is not enough once the form sits below the list. While an edit is open it opens nothing new:
+  it reveals the edit's name box, focused and selected, as that card's Edit press does.
 - **Paycheck Apply** (from Try changes): it mounts the panel with the inset open (`initiallyOpen`).
   The existing on-mount focus of the date runs unchanged.
 - **Comp:** the seed chips, a review's "Add grant to this review" and the failed-check fixes that

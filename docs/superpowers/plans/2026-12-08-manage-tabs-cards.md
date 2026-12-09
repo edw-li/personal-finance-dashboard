@@ -2824,7 +2824,7 @@ The implementer runs no visual check. These are the places a picture can go wron
 9. **The pills.** With the badge's left margin gone, the Status pill starts at the cell's padding. Check that it lines up with the header's text.
 10. **The raised inset.** Both insets use `--surface-2` inside a `--surface` card, under a table. Check the contrast between the slot's dashed border, the inset's border and the table's last hairline in both themes.
 11. **The empty states.** In the empty roster, "No cards yet — add your first card below." is followed straight by the open inset. In the empty categories list, the seed note and button come first, then the inset. Check that the spacing reads as one block, not two.
-12. **Close while a request is out.** Close turns natively `disabled` for as long as any of the panel's requests is out: a save with its reload, a delete, an Undo, a reorder's PUT. A quick request makes it dim and come back within a moment, beside a submit that shows its spinner only for its own save. Check that the disabled look is not a jarring blink, in both themes.
+12. **Close while the form's own save is out** (superseded by §10.12 and 63fc02fc). Close is a BusyButton that goes quiet only while `saveState.status === 'saving'`: `aria-disabled`, the press swallowed, the caret kept, never native `disabled`. A delete, an Undo or a reorder leaves it a plain Close. Check that the quiet look during a quick save is not a jarring blink, in both themes.
 
 ## 8. Self-review against the spec
 
