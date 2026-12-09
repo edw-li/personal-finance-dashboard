@@ -5,6 +5,8 @@ import type { EChartsOption } from './echarts'
 
 // Fixtures held in a const lose echarts' literal types; the adapter reads them as plain records anyway.
 const chart = (value: object) => value as EChartsOption
+// The card's unit: money, as the tooltip's formatCurrency prints it.
+const MONEY = { unit: { unit: 'USD' } } as const
 
 describe('source-based chart selection', () => {
   it('pins all series at a category period without parsing tooltip text', () => {
@@ -41,7 +43,7 @@ describe('the generic adapter for the explain dialog', () => {
   ] })
 
   it("puts the card's unit on every value it builds", () => {
-    expect(selectionFromOption(wealth, { seriesIndex: 0, dataIndex: 1, name: 'Aug' }, 'wealth', { unit: 'USD' })?.values)
+    expect(selectionFromOption(wealth, { seriesIndex: 0, dataIndex: 1, name: 'Aug' }, 'wealth', MONEY)?.values)
       .toEqual([{ label: 'Value', value: 130, unit: 'USD' }, { label: 'Cost', value: 95, unit: 'USD' }])
     // No unit asked for: the values stay as bare as they always were.
     const bare = selectionFromOption(wealth, { seriesIndex: 0, dataIndex: 1, name: 'Aug' }, 'wealth')
@@ -55,8 +57,18 @@ describe('the generic adapter for the explain dialog', () => {
       // Series names are user text: an account may be called this.
       { name: 'toString', type: 'line', data: [1, 2] },
     ] })
-    const selection = selectionFromOption(vests, { seriesIndex: 0, dataIndex: 0, name: 'Mar' }, 'vests', { unit: { Shares: 'count', default: 'USD' } })
+    const selection = selectionFromOption(vests, { seriesIndex: 0, dataIndex: 0, name: 'Mar' }, 'vests', { unit: { Shares: { unit: 'count' }, default: { unit: 'USD' } } })
     expect(selection?.values.map((value) => [value.label, value.unit])).toEqual([['Shares', 'count'], ['Value', 'USD'], ['toString', 'USD']])
+    // A series may even be called "unit": a map is told from a single unit by its values' shape.
+    const named = chart({ xAxis: { type: 'category', data: ['Mar'] }, series: [{ name: 'unit', type: 'bar', data: [3] }] })
+    expect(selectionFromOption(named, { seriesIndex: 0, dataIndex: 0, name: 'Mar' }, 'vests', { unit: { unit: { unit: 'count' }, default: { unit: 'USD' } } })?.values)
+      .toEqual([{ label: 'unit', value: 3, unit: 'count' }])
+  })
+
+  it("carries the tooltip's precision with the unit — a fraction the tooltip prints as a percent", () => {
+    const rates = chart({ xAxis: { type: 'category', data: ['Jul', 'Aug'] }, series: [{ name: 'Savings rate', type: 'line', data: [0.25, 0.3] }] })
+    expect(selectionFromOption(rates, { seriesIndex: 0, dataIndex: 1, name: 'Aug' }, 'rates', { unit: { unit: 'ratio', precision: 1 } })?.values)
+      .toEqual([{ label: 'Savings rate', value: 0.3, unit: 'ratio', precision: 1 }])
   })
 
   it('never turns a helper series into a row — the silent placeholder, a wash the tooltip hides', () => {
@@ -65,7 +77,7 @@ describe('the generic adapter for the explain dialog', () => {
       { name: 'Amount', type: 'bar', stack: 'w', data: [1000, 100, 900] },
       { name: 'wash-above-base', type: 'line', tooltip: { show: false }, data: [1, 2, 3] },
     ] })
-    expect(selectionFromOption(waterfall, { seriesIndex: 1, dataIndex: 1, name: 'Federal' }, 'tax-waterfall', { unit: 'USD' }))
+    expect(selectionFromOption(waterfall, { seriesIndex: 1, dataIndex: 1, name: 'Federal' }, 'tax-waterfall', MONEY))
       .toMatchObject({ label: 'Federal', values: [{ label: 'Amount', value: 100, unit: 'USD' }] })
     expect(selectionFromOption(waterfall, { seriesIndex: 1, dataIndex: 1, name: 'Federal' }, 'tax-waterfall')?.values).toHaveLength(1)
   })
@@ -83,7 +95,7 @@ describe('the generic adapter for the explain dialog', () => {
         { name: 'Dining', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: [5, 6] },
       ],
     })
-    expect(selectionFromOption(multiples, { seriesIndex: 1, dataIndex: 1, name: 'Aug' }, 'trends', { unit: 'USD' }))
+    expect(selectionFromOption(multiples, { seriesIndex: 1, dataIndex: 1, name: 'Aug' }, 'trends', MONEY))
       .toMatchObject({ label: 'Aug', values: [{ label: 'Dining', value: 6, unit: 'USD' }] })
     expect(selectionFromOption(multiples, { seriesIndex: 1, dataIndex: 1, name: 'Aug' }, 'trends')?.values).toHaveLength(1)
   })
@@ -96,7 +108,7 @@ describe('the generic adapter for the explain dialog', () => {
     ] })
 
     it("pins an annotating marker's own week (it read the marker's index as a week) and lists no row for where it rides", () => {
-      expect(selectionFromOption(history, { seriesIndex: 1, dataIndex: 1 }, 'performance', { unit: 'USD' }))
+      expect(selectionFromOption(history, { seriesIndex: 1, dataIndex: 1 }, 'performance', MONEY))
         .toMatchObject({ label: 'Jan 19', date: 'Jan 19', index: 2, values: [{ label: 'Market value', value: 120, unit: 'USD' }] })
       expect(selectionFromOption(history, { seriesIndex: 1, dataIndex: 1 }, 'performance')?.values).toHaveLength(1)
     })
@@ -107,43 +119,48 @@ describe('the generic adapter for the explain dialog', () => {
     })
 
     it("lists a data point's own value first — the live ping, a projection dot", () => {
-      expect(selectionFromOption(history, { seriesIndex: 2, dataIndex: 0 }, 'performance', { unit: 'USD' }))
+      expect(selectionFromOption(history, { seriesIndex: 2, dataIndex: 0 }, 'performance', MONEY))
         .toMatchObject({ label: 'Jan 26', values: [{ label: 'Live', value: 125, unit: 'USD' }, { label: 'Market value', value: null, unit: 'USD' }] })
       const projection = chart({ xAxis: { type: 'category', data: ['Jan', 'Feb', 'Mar'] }, series: [
         // Shorter than the axis: snapshots end where the fitted trend carries on.
         { name: 'Net worth', type: 'scatter', data: [500, { value: 520, itemStyle: { color: '#3987e5' } }] },
         { name: 'Quadratic trend', type: 'line', data: [505, 515, 525] },
       ] })
-      expect(selectionFromOption(projection, { seriesIndex: 0, dataIndex: 1, name: 'Feb' }, 'net-worth-trend', { unit: 'USD' })?.values)
+      expect(selectionFromOption(projection, { seriesIndex: 0, dataIndex: 1, name: 'Feb' }, 'net-worth-trend', MONEY)?.values)
         .toEqual([{ label: 'Net worth', value: 520, unit: 'USD' }, { label: 'Quadratic trend', value: 515, unit: 'USD' }])
     })
   })
 
-  it("reads a datum's figure before the geometry it draws, and a horizontal pair's x — never the category beside it", () => {
-    // Movers draw magnitudes (a loss is a positive, hollow bar); the tooltip reports the signed figure.
+  it("reads a datum's explainValue before the geometry it draws, and a horizontal pair's x — never the category beside it", () => {
+    // Movers draw magnitudes (a loss is a positive, hollow bar); the tooltip reports the signed change.
     const movers = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Taxable', 'Liabilities'] }, series: [
-      { name: 'Change', type: 'bar', data: [{ value: 100, figure: 100 }, { value: 40, figure: -40 }] },
+      { name: 'Change', type: 'bar', data: [{ value: 100, explainValue: 100 }, { value: 40, explainValue: -40 }] },
     ] })
-    expect(selectionFromOption(movers, { seriesIndex: 0, dataIndex: 1, name: 'Liabilities' }, 'net-worth-movers', { unit: 'USD' }))
+    expect(selectionFromOption(movers, { seriesIndex: 0, dataIndex: 1, name: 'Liabilities' }, 'net-worth-movers', MONEY))
       .toMatchObject({ label: 'Liabilities', values: [{ label: 'Change', value: -40, unit: 'USD' }] })
     // The ladder's income diamonds are [income, lane]: the value is the income, not "State".
     const ladder = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Federal', 'State'] }, series: [
       { name: 'Taxable income', type: 'scatter', data: [[50000, 'Federal'], [60000, 'State']] },
     ] })
-    expect(selectionFromOption(ladder, { seriesIndex: 0, dataIndex: 1, name: 'State' }, 'marginal-ladder', { unit: 'USD' }))
+    expect(selectionFromOption(ladder, { seriesIndex: 0, dataIndex: 1, name: 'State' }, 'marginal-ladder', MONEY))
       .toMatchObject({ label: 'State', values: [{ label: 'Taxable income', value: 60000, unit: 'USD' }] })
   })
 
-  it('gives a pie slice its share of its own ring and labels its value with the slice', () => {
+  // Review I12: the share is echarts' own — the click's `percent`, which the tooltips print with
+  // toFixed(1) — worded as the card's tooltip words its whole ("of tax", "of the month").
+  it("gives a pie slice the click's own percent as its share, worded by the card, and labels its value with the slice", () => {
     const donut = chart({ series: [
       { type: 'pie', data: [{ name: 'Rent', value: 300 }, { name: 'Food', value: 100 }, { name: 'Fun', value: 100 }] },
       { type: 'pie', data: [{ name: 'Inner', value: 1 }] },
     ] })
-    expect(selectionFromOption(donut, { seriesIndex: 0, dataIndex: 1, name: 'Food' }, 'month-pie', { unit: 'USD' }))
-      .toMatchObject({ label: 'Food', values: [{ label: 'Food', value: 100, unit: 'USD' }], explain: { share: { value: 0.2, of: 'the total' } } })
+    // echarts' pie click params carry `percent` beside the fields EChartEventParams names.
+    const click = { seriesIndex: 0, dataIndex: 1, name: 'Food', percent: 20 }
+    expect(selectionFromOption(donut, click, 'month-pie', { ...MONEY, shareOf: 'the month' }))
+      .toMatchObject({ label: 'Food', values: [{ label: 'Food', value: 100, unit: 'USD' }], explain: { share: { value: 0.2, of: 'the month' } } })
+    expect(selectionFromOption(donut, click, 'month-pie')?.explain?.share?.of).toBe('the total')
   })
 
-  it("reads the slice's share the way echarts' percent does — largest remainder at two decimals — so it matches the tooltip", () => {
+  it("seats a slice the way echarts' percent does when there is no click to read it from — a ‹ › step", () => {
     // 23.046% exactly; echarts seats it at 23.05 (the largest remainder takes the spare hundredth),
     // and the tooltip prints 23.05.toFixed(1). A bare value / sum would print 23.0.
     const pie = chart({ series: [{ type: 'pie', data: [{ name: 'Rent', value: 23046 }, { name: 'Rest', value: 76954 }] }] })
@@ -161,15 +178,17 @@ describe('the generic adapter for the explain dialog', () => {
 })
 
 // 2026-12-09 dialog surfaces spec §3.4–3.5: a sankey's node and link explain themselves from the
-// chart's own data and links. The builders' text fields are lane F3's; these options carry them.
+// chart's own data and links. Review C5: a node's share of a whole is the BUILDER's (`share` on the
+// node, beside lane F3's kind / description / notes) — the adapter copies it and computes no whole.
+// Every other share divides by a node's own drawn `value`. These options carry F3's fields.
 describe('sankey nodes and links in the explain dialog', () => {
-  // One source, explicit depths, every node carrying the page's own figure (the paycheck shape).
   const check = chart({ series: [{ type: 'sankey', data: [
     { name: 'Gross', value: 4000, depth: 0, description: 'The whole check before anything comes out.' },
-    { name: 'Taxable', value: 3000, depth: 1 },
-    { name: 'Traditional 401(k)', value: 1000, depth: 1, notes: 'Entered on Paycheck → Profiles.' },
+    { name: 'Taxable', value: 3000, depth: 1, share: { value: 0.75, of: 'Gross pay' } },
+    { name: 'Traditional 401(k)', value: 1000, depth: 1, notes: ['Entered on Paycheck → Profiles.'] },
     { name: 'Withholding', value: 940, depth: 2, notes: ['Federal and state together.', 'Withheld from each check.'] },
-    { name: 'Net pay', value: 2060, depth: 3 },
+    // A builder figure a cent off its links' sum: the node's own value is the whole for its flows.
+    { name: 'Net pay', value: 2060.01, depth: 3 },
   ], links: [
     { source: 'Gross', target: 'Taxable', value: 3000, description: 'Part of Gross that goes to Taxable.' },
     { source: 'Gross', target: 'Traditional 401(k)', value: 1000 },
@@ -178,19 +197,29 @@ describe('sankey nodes and links in the explain dialog', () => {
   ] }] })
   const node = (name: string, dataIndex: number) => ({ seriesIndex: 0, dataIndex, dataType: 'node', name })
 
-  it("gives a node its figure, its share of the first column's total and its flows, largest first", () => {
-    const selection = selectionFromOption(check, node('Taxable', 1), 'paycheck-sankey', { unit: 'USD' })
+  it("gives a node its figure, the builder's share, and its flows — largest first, each of the node's own value", () => {
+    const selection = selectionFromOption(check, node('Taxable', 1), 'paycheck-sankey', MONEY)
     expect(selection).toMatchObject({ label: 'Taxable', values: [{ label: 'Taxable', value: 3000, unit: 'USD' }] })
     expect(selection?.explain).toEqual({
-      share: { value: 0.75, of: 'Gross' },
+      share: { value: 0.75, of: 'Gross pay' },
       flows: {
         incoming: [{ label: 'Gross', value: 3000, share: 1 }],
         outgoing: [{ label: 'Net pay', value: 2060, share: 2060 / 3000 }, { label: 'Withholding', value: 940, share: 940 / 3000 }],
       },
     })
+    expect(selectionFromOption(check, node('Net pay', 4), 'paycheck-sankey')?.explain?.flows?.incoming).toEqual([{ label: 'Taxable', value: 2060, share: 2060 / 2060.01 }])
   })
 
-  it("gives the whole itself no share, and copies the builder's description and notes", () => {
+  it('computes no share where the builder gave none — no whole is ever summed from the columns', () => {
+    expect(selectionFromOption(check, node('Withholding', 3), 'paycheck-sankey')?.explain?.share).toBeUndefined()
+    expect(selectionFromOption(check, node('Gross', 0), 'paycheck-sankey')?.explain?.share).toBeUndefined()
+    // A malformed share is no share.
+    const odd = chart({ series: [{ type: 'sankey', data: [{ name: 'A', value: 1, share: { value: 'half', of: 'B' } }, { name: 'B', value: 2, share: { value: 0.5 } }], links: [{ source: 'A', target: 'B', value: 1 }] }] })
+    expect(selectionFromOption(odd, node('A', 0), 'flow')?.explain?.share).toBeUndefined()
+    expect(selectionFromOption(odd, node('B', 1), 'flow')?.explain?.share).toBeUndefined()
+  })
+
+  it("copies the builder's description and notes", () => {
     expect(selectionFromOption(check, node('Gross', 0), 'paycheck-sankey')?.explain).toEqual({
       about: 'The whole check before anything comes out.',
       aboutScope: 'element',
@@ -200,66 +229,18 @@ describe('sankey nodes and links in the explain dialog', () => {
     expect(selectionFromOption(check, node('Withholding', 3), 'paycheck-sankey')?.explain?.notes).toEqual(['Federal and state together.', 'Withheld from each check.'])
   })
 
-  it('names the whole after the node that collects several sources, and shares every other node of it', () => {
-    const income = chart({ series: [{ type: 'sankey', data: [
-      { name: 'Salary', value: 9000, depth: 0 },
-      { name: 'Interest', value: 1000, depth: 0 },
-      { name: 'Gross income', value: 10000, depth: 1 },
-      { name: 'Taxes', value: 2500, depth: 2 },
-      { name: 'Take-home', value: 7500, depth: 2 },
-      // An explicit later column is not a source, links in or not.
-      { name: 'Refunds', value: 200, depth: 2 },
-      { name: 'Groceries', value: 1200, depth: 3 },
-    ], links: [
-      { source: 'Salary', target: 'Gross income', value: 9000 },
-      { source: 'Interest', target: 'Gross income', value: 1000 },
-      { source: 'Gross income', target: 'Taxes', value: 2500 },
-      { source: 'Gross income', target: 'Take-home', value: 7500 },
-      { source: 'Take-home', target: 'Groceries', value: 1000 },
-      { source: 'Refunds', target: 'Groceries', value: 200 },
-    ] }] })
-    expect(selectionFromOption(income, node('Taxes', 3), 'money-flow')?.explain?.share).toEqual({ value: 0.25, of: 'Gross income' })
-    expect(selectionFromOption(income, node('Salary', 0), 'money-flow')?.explain?.share).toEqual({ value: 0.9, of: 'Gross income' })
-    expect(selectionFromOption(income, node('Refunds', 5), 'money-flow')?.explain?.share).toEqual({ value: 0.02, of: 'Gross income' })
-    expect(selectionFromOption(income, node('Gross income', 2), 'money-flow')?.explain?.share).toBeUndefined()
-    expect(selectionFromOption(income, node('Groceries', 6), 'money-flow')?.explain?.flows?.incoming)
-      .toEqual([{ label: 'Take-home', value: 1000, share: 1000 / 1200 }, { label: 'Refunds', value: 200, share: 200 / 1200 }])
-  })
-
-  it('names a whole without a collector after its sources — joined, or counted past three', () => {
-    // No depths (the spending shape): the sources are the nodes nothing flows into.
-    const spent = chart({ series: [{ type: 'sankey', data: [
-      { name: 'Net pay', value: 5000 }, { name: 'Refunds', value: 500 }, { name: 'Rent', value: 2000 }, { name: 'Food', value: 1000 }, { name: 'Saved', value: 2500 },
-    ], links: [
-      { source: 'Net pay', target: 'Rent', value: 1800 }, { source: 'Refunds', target: 'Rent', value: 200 },
-      { source: 'Net pay', target: 'Food', value: 700 }, { source: 'Refunds', target: 'Food', value: 300 },
-      { source: 'Net pay', target: 'Saved', value: 2500 },
-    ] }] })
-    expect(selectionFromOption(spent, node('Rent', 2), 'spending-sankey')?.explain?.share).toEqual({ value: 2000 / 5500, of: 'Net pay + Refunds' })
-    expect(selectionFromOption(spent, node('Net pay', 0), 'spending-sankey')?.explain?.share).toEqual({ value: 5000 / 5500, of: 'Net pay + Refunds' })
-    const many = chart({ series: [{ type: 'sankey', data: [
-      { name: 'A', value: 1 }, { name: 'B', value: 1 }, { name: 'C', value: 1 }, { name: 'D', value: 1 }, { name: 'Out', value: 4 },
-    ], links: ['A', 'B', 'C', 'D'].map((source) => ({ source, target: 'Out', value: 1 })) }] })
-    // Out takes every source's links and nothing else: the whole is named after it.
-    expect(selectionFromOption(many, node('A', 0), 'flow')?.explain?.share).toEqual({ value: 0.25, of: 'Out' })
-    const spread = chart({ series: [{ type: 'sankey', data: [
-      { name: 'A', value: 1 }, { name: 'B', value: 1 }, { name: 'C', value: 1 }, { name: 'D', value: 1 }, { name: 'X', value: 2 }, { name: 'Y', value: 2 },
-    ], links: [{ source: 'A', target: 'X', value: 1 }, { source: 'B', target: 'X', value: 1 }, { source: 'C', target: 'Y', value: 1 }, { source: 'D', target: 'Y', value: 1 }] }] })
-    expect(selectionFromOption(spread, node('X', 4), 'flow')?.explain?.share).toEqual({ value: 0.5, of: 'all 4 sources' })
-  })
-
   it("selects a node that carries no figure of its own, at echarts' own size: the larger of in and out", () => {
     const bare = chart({ series: [{ type: 'sankey', data: [{ name: 'Pay' }, { name: 'Cash' }, { name: 'Rent' }], links: [
       { source: 'Pay', target: 'Cash', value: 90 }, { source: 'Cash', target: 'Rent', value: 60 },
     ] }] })
     expect(selectionFromOption(bare, node('Cash', 1), 'cashflow')).toMatchObject({
       label: 'Cash', values: [{ label: 'Cash', value: 90 }],
-      explain: { share: { value: 1, of: 'Pay' }, flows: { incoming: [{ label: 'Pay', value: 90, share: 1 }], outgoing: [{ label: 'Rent', value: 60, share: 60 / 90 }] } },
+      explain: { flows: { incoming: [{ label: 'Pay', value: 90, share: 1 }], outgoing: [{ label: 'Rent', value: 60, share: 60 / 90 }] } },
     })
   })
 
-  it("gives a link its share of its source's outflow and the From / To ends", () => {
-    expect(selectionFromOption(check, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, 'paycheck-sankey', { unit: 'USD' })).toMatchObject({
+  it("gives a link its share of its source node's value and the From / To ends", () => {
+    expect(selectionFromOption(check, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, 'paycheck-sankey', MONEY)).toMatchObject({
       kind: 'flow', label: 'Gross → Taxable', sourceId: 'Gross', targetId: 'Taxable',
       values: [{ label: 'Flow', value: 3000, unit: 'USD' }],
       explain: {
@@ -269,9 +250,10 @@ describe('sankey nodes and links in the explain dialog', () => {
         flows: { incoming: [{ label: 'Gross', value: 4000, share: 0.75 }], outgoing: [{ label: 'Taxable', value: 3000, share: 1 }] },
       },
     })
-    const plain = selectionFromOption(check, { seriesIndex: 0, dataIndex: 2, dataType: 'edge' }, 'paycheck-sankey')
+    const plain = selectionFromOption(check, { seriesIndex: 0, dataIndex: 3, dataType: 'edge' }, 'paycheck-sankey')
     expect(plain?.explain?.about).toBeUndefined()
-    expect(plain?.explain?.share).toEqual({ value: 940 / 3000, of: 'Taxable' })
+    expect(plain?.explain?.share).toEqual({ value: 2060 / 3000, of: 'Taxable' })
+    expect(plain?.explain?.flows?.outgoing).toEqual([{ label: 'Net pay', value: 2060.01, share: 2060 / 2060.01 }])
   })
 
   it('resolves links that name their nodes by index', () => {
@@ -300,9 +282,9 @@ describe('stepping through a chart', () => {
   })
 
   it("steps the clicked series' points, skipping its gaps, and stops at either end", () => {
-    const next = stepFromOption(wealth, { seriesIndex: 0, dataIndex: 2 }, 1, 'wealth', { unit: 'USD' })
+    const next = stepFromOption(wealth, { seriesIndex: 0, dataIndex: 2 }, 1, 'wealth', MONEY)
     expect(next?.anchor).toEqual({ seriesIndex: 0, dataIndex: 3 })
-    expect(next?.selection).toEqual(selectionFromOption(wealth, { seriesIndex: 0, dataIndex: 3, name: 'Sep' }, 'wealth', { unit: 'USD' }))
+    expect(next?.selection).toEqual(selectionFromOption(wealth, { seriesIndex: 0, dataIndex: 3, name: 'Sep' }, 'wealth', MONEY))
     // Jul is a gap in Value: the step lands on Jun.
     expect(stepFromOption(wealth, { seriesIndex: 0, dataIndex: 2 }, -1, 'wealth')).toMatchObject({ anchor: { dataIndex: 0 }, selection: { label: 'Jun' } })
     expect(stepFromOption(wealth, { seriesIndex: 0, dataIndex: 3 }, 1, 'wealth')).toBeNull()
@@ -311,9 +293,23 @@ describe('stepping through a chart', () => {
     expect(stepFromOption(wealth, { seriesIndex: 1, dataIndex: 2 }, -1, 'wealth')?.selection.label).toBe('Jul')
   })
 
+  // Review M10: a step never leaves the window the reader zoomed to.
+  it('stays inside the dataZoom window', () => {
+    const window = { startValue: 1, endValue: 2 }
+    expect(stepFromOption(wealth, { seriesIndex: 1, dataIndex: 1 }, 1, 'wealth', { window })?.selection.label).toBe('Aug')
+    expect(stepFromOption(wealth, { seriesIndex: 1, dataIndex: 2 }, 1, 'wealth', { window })).toBeNull()
+    expect(stepFromOption(wealth, { seriesIndex: 1, dataIndex: 1 }, -1, 'wealth', { window })).toBeNull()
+    // A marker steps by the category it sits at.
+    const markers = chart({ xAxis: { type: 'category', data: ['Jan 5', 'Jan 12', 'Jan 19'] }, series: [
+      { name: 'Market value', type: 'line', data: [100, 110, 120] },
+      { name: 'Buys', type: 'scatter', data: [{ value: ['Jan 5', 100], events: [{ text: 'Bought 1 VOO' }] }, { value: ['Jan 19', 120], events: [{ text: 'Bought 2 VOO' }] }] },
+    ] })
+    expect(stepFromOption(markers, { seriesIndex: 1, dataIndex: 0 }, 1, 'performance', { window: { startValue: 0, endValue: 1 } })).toBeNull()
+  })
+
   it('names a neighbour the way a click would: its own name, its category, or the y category of a horizontal chart', () => {
     const movers = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Taxable', 'Cash', 'Liabilities'] }, series: [
-      { name: 'Change', type: 'bar', data: [{ value: 100, figure: 100 }, { value: 30, figure: 30 }, { value: 40, figure: -40 }] },
+      { name: 'Change', type: 'bar', data: [{ value: 100, explainValue: 100 }, { value: 30, explainValue: 30 }, { value: 40, explainValue: -40 }] },
     ] })
     expect(stepFromOption(movers, { seriesIndex: 0, dataIndex: 1 }, 1, 'movers')?.selection).toMatchObject({ label: 'Liabilities', values: [{ value: -40 }] })
     const ladder = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Federal', 'State'] }, series: [
@@ -327,7 +323,7 @@ describe('stepping through a chart', () => {
     expect(stepFromOption(markers, { seriesIndex: 1, dataIndex: 0 }, 1, 'performance')?.selection)
       .toMatchObject({ label: 'Jan 19', values: [{ label: 'Market value', value: 120 }], explain: { notes: ['Bought 2 VOO'] } })
     const pie = chart({ series: [{ type: 'pie', data: [{ name: 'Rent', value: 300 }, { name: 'Food', value: 100 }] }] })
-    expect(stepFromOption(pie, { seriesIndex: 0, dataIndex: 0 }, 1, 'pie')?.selection).toMatchObject({ label: 'Food', explain: { share: { value: 0.25 } } })
+    expect(stepFromOption(pie, { seriesIndex: 0, dataIndex: 0 }, 1, 'pie', { shareOf: 'tax' })?.selection).toMatchObject({ label: 'Food', explain: { share: { value: 0.25, of: 'tax' } } })
     expect(stepFromOption(pie, { seriesIndex: 0, dataIndex: 1 }, 1, 'pie')).toBeNull()
   })
 

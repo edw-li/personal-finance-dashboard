@@ -4,7 +4,7 @@ import type { ChartSelection, SelectionExplain, SelectionValue } from '../types/
 import type { ExportTable } from '../utils/download'
 import type { ZoomWindow } from './timeZoom'
 
-type DatumRecord = { name?: string; value?: unknown; figure?: unknown; events?: unknown; children?: Datum[]; depth?: unknown; description?: unknown; notes?: unknown }
+type DatumRecord = { name?: string; value?: unknown; explainValue?: unknown; events?: unknown; children?: Datum[]; description?: unknown; notes?: unknown; share?: unknown }
 type Datum = string | number | null | DatumRecord | unknown[]
 /** A sankey link as echarts takes it: its ends by node name or by node index. */
 type LinkDatum = { source?: unknown; target?: unknown; value?: unknown; description?: unknown }
@@ -21,18 +21,32 @@ type Series = {
 }
 type Axis = { type?: string; data?: unknown[] }
 
-/** The unit a card's generic selections carry (2026-12-09 dialog surfaces spec §3.5): one unit for every
- *  series, or a per-series map whose `default` covers the series it does not name. */
-export type SelectionUnit = string | Readonly<Record<string, string>>
+/** What a series' DATA is, as its card's tooltip prints it (2026-12-09 dialog surfaces spec §3.5,
+ *  review C3): money ('USD', formatCurrency), a fraction the tooltip shows as a percent ('ratio',
+ *  formatPct), 0–100 data shown as formatPct(v / 100) ('percent'), shares ('count'). `precision` is
+ *  the tooltip's fixed decimals; formatSelectionValue prints the tooltip's exact string from both. */
+export interface SelectionUnit {
+  unit: 'USD' | 'ratio' | 'percent' | 'count'
+  precision?: number
+}
+/** One unit for every series, or a per-series map whose `default` covers the series it does not name. */
+export type SelectionUnits = SelectionUnit | Readonly<Record<string, SelectionUnit>>
 export interface SelectionOptions {
-  unit?: SelectionUnit
+  unit?: SelectionUnits
+  /** A pie's whole, worded as the chart's tooltip words it: "tax", "the month" (review I12). */
+  shareOf?: string
+}
+export interface StepOptions extends SelectionOptions {
+  /** The category window on screen (the chart's dataZoom): a step never leaves it (review M10). */
+  window?: ZoomWindow | null
 }
 
 function list<T>(value: T | T[] | undefined): T[] { return value === undefined ? [] : Array.isArray(value) ? value : [value] }
 function isRecord(datum: unknown): datum is DatumRecord { return datum !== null && typeof datum === 'object' && !Array.isArray(datum) }
-/** A datum's figure: its `figure` where the builder draws geometry rather than the number its tooltip
- *  reports (a loss drawn as a positive bar), else its value. A pair reads its number: `[category, y]`
- *  its y, a horizontal `[x, category]` its x — never the category beside it. */
+/** A datum's figure: its `explainValue` where the builder draws geometry rather than the number its
+ *  tooltip reports (a loss drawn as a positive bar, a bracket's span under its rate — review C4),
+ *  else its value. A pair reads its number: `[category, y]` its y, a horizontal `[x, category]` its
+ *  x — never the category beside it. */
 function scalar(datum: unknown): string | number | null {
   if (datum === null || datum === undefined) return null
   if (typeof datum === 'string' || typeof datum === 'number') return datum
@@ -44,7 +58,7 @@ function scalar(datum: unknown): string | number | null {
     return scalar(last)
   }
   if (isRecord(datum)) {
-    if (typeof datum.figure === 'number' && Number.isFinite(datum.figure)) return datum.figure
+    if (typeof datum.explainValue === 'number' && Number.isFinite(datum.explainValue)) return datum.explainValue
     if ('value' in datum) return scalar(datum.value)
   }
   return null
@@ -58,14 +72,20 @@ function named(data: Datum[], name: string): Datum | undefined {
   }
   return undefined
 }
-function unitFor(unit: SelectionUnit | undefined, series: string | undefined): string | undefined {
-  if (unit === undefined || typeof unit === 'string') return unit
+function isUnit(units: SelectionUnits): units is SelectionUnit {
+  // A map is told from a unit by its values' shape: even a series called "unit" maps to an object.
+  return typeof (units as { unit?: unknown }).unit === 'string'
+}
+function unitFor(units: SelectionUnits | undefined, series: string | undefined): SelectionUnit | undefined {
+  if (units === undefined || isUnit(units)) return units
   // Own keys only: a series name is user text, and an account called "toString" must not read
   // Object.prototype's member.
-  return series !== undefined && Object.hasOwn(unit, series) ? unit[series] : unit.default
+  if (series !== undefined && Object.hasOwn(units, series)) return units[series]
+  return Object.hasOwn(units, 'default') ? units.default : undefined
 }
-function row(label: string, value: string | number | null, unit: string | undefined): SelectionValue {
-  return unit === undefined ? { label, value } : { label, value, unit }
+function row(label: string, value: string | number | null, unit: SelectionUnit | undefined): SelectionValue {
+  if (unit === undefined) return { label, value }
+  return unit.precision === undefined ? { label, value, unit: unit.unit } : { label, value, unit: unit.unit, precision: unit.precision }
 }
 /** A series drawn for another's sake — the waterfall's silent placeholder, a stacked wash, a cap
  *  label's carrier — is no figure: the tooltip never shows it, so the dialog never lists it. */
@@ -74,12 +94,12 @@ function pairOf(datum: Datum | undefined): unknown[] | undefined {
   if (Array.isArray(datum)) return datum
   return isRecord(datum) && Array.isArray(datum.value) ? datum.value : undefined
 }
-/** echarts' own pie percent (its getPercentSeats: largest remainder at the series' percentPrecision,
- *  2 by default) as a fraction, so the share line reads what the slice's tooltip prints from
- *  `percent` — a plain value / sum can land a tenth away on a rounding edge. */
+/** echarts' own pie percent, for a slice no click described (a ‹ › step): its getPercentSeats —
+ *  largest remainder at the series' percentPrecision, 2 by default — over the values it draws, as a
+ *  fraction. A click carries echarts' `percent` itself, and that is what the adapter reads then. */
 function pieShare(item: Series, index: number): number | null {
   const values = (item.data ?? []).map((datum) => {
-    const value = Number(scalar(datum))
+    const value = Number(scalar(isRecord(datum) ? datum.value : datum))
     return Number.isNaN(value) ? 0 : value
   })
   const sum = values.reduce((total, value) => total + value, 0)
@@ -104,20 +124,25 @@ function pieShare(item: Series, index: number): number | null {
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
+/** The builder's own share of a whole on a sankey node (review C5), or nothing. */
+function builderShare(value: unknown): { value: number; of: string } | undefined {
+  if (!isRecord(value)) return undefined
+  const { value: share, of } = value as { value?: unknown; of?: unknown }
+  return typeof share === 'number' && Number.isFinite(share) && typeof of === 'string' && of.trim() !== '' ? { value: share, of } : undefined
+}
 
 /** A sankey read from its own nodes and links (2026-12-09 dialog surfaces spec §3.4–3.5).
  *
- * - A node's total is its datum's `value` — the page's own figure, the one the builders' tooltip
+ * - A node's figure is its drawn `value` — the page's own figure, the one the builders' tooltip
  *   echoes — and, for a node without one, echarts' own size: the larger of its inflow and outflow.
- * - The whole is the depth-0 total: the nodes pinned at `depth: 0`, or, without a depth, the
- *   nodes nothing flows into (where echarts places them). It is named after its one source; with
- *   several, after the node that collects every one of them and nothing else (Money flow's Gross
- *   income); else after the sources themselves. The node the whole is named after shows no share.
- * - A node's flows are its links, each with its share of the node's total, largest first.
- * - A link's share is of its source's outflow; its From / To ends are each end's total, with this
- *   flow's share of that end's outflow / inflow.
- * - The builder's `description` becomes the element's About and a node's `notes` its notes. */
-function sankeySelection(selected: Series, event: EChartEventParams, index: number, chartId: string, unit: SelectionUnit | undefined): ChartSelection | null {
+ * - Its share of a whole is the builder's own `share`, copied (review C5): the adapter sums no
+ *   column into a whole (the Spending sankey pins no depths; Money flow mixes full-year and
+ *   matched-month windows).
+ * - Its flows are its links, largest first, each with its share of the node's own value.
+ * - A link's share is of its source node's value; its From / To ends carry each end's value and
+ *   this flow's share of it.
+ * - The builder's `description` becomes the element's About and a node's `notes` its notes, as given. */
+function sankeySelection(selected: Series, event: EChartEventParams, index: number, chartId: string, units: SelectionUnits | undefined): ChartSelection | null {
   const nodes = (selected.data ?? []).map((datum) => (isRecord(datum) ? datum : {}))
   const end = (value: unknown) => (typeof value === 'number' ? nodes[value]?.name : typeof value === 'string' ? value : undefined)
   // Kept at their own indices: an edge click's dataIndex is the link's index in the option.
@@ -129,60 +154,64 @@ function sankeySelection(selected: Series, event: EChartEventParams, index: numb
   })
   const drawn = links.filter((link) => link !== null)
   const sum = (pick: (link: (typeof drawn)[number]) => boolean) => drawn.reduce((total, link) => (pick(link) ? total + link.value : total), 0)
-  const inflow = (name: string) => sum((link) => link.target === name)
-  const outflow = (name: string) => sum((link) => link.source === name)
-  const total = (name: string) => {
+  const size = (name: string) => {
     const own = nodes.find((datum) => datum.name === name)?.value
-    return typeof own === 'number' && Number.isFinite(own) ? own : Math.max(inflow(name), outflow(name))
+    return typeof own === 'number' && Number.isFinite(own) ? own : Math.max(sum((link) => link.target === name), sum((link) => link.source === name))
   }
-  const fed = new Set(drawn.map((link) => link.target))
-  const sources = nodes.flatMap((datum) => (datum.name !== undefined && (datum.depth === 0 || (datum.depth === undefined && !fed.has(datum.name))) ? [datum.name] : []))
-  const whole = sources.reduce((all, name) => all + total(name), 0)
-  const fromSources = new Set(drawn.filter((link) => sources.includes(link.source)).map((link) => link.target))
-  const collector = sources.length > 1 && fromSources.size === 1 ? [...fromSources][0] : undefined
-  const wholeNode = sources.length === 1 ? sources[0]
-    : collector !== undefined && drawn.every((link) => link.target !== collector || sources.includes(link.source)) ? collector
-      : undefined
-  const wholeName = wholeNode ?? (sources.length <= 3 ? sources.join(' + ') : `all ${sources.length} sources`)
-  const shareOf = (part: number, of: number) => (of !== 0 ? part / of : null)
-  const nodeUnit = unitFor(unit, selected.name)
+  const shareOf = (part: number, whole: number) => (whole !== 0 ? part / whole : null)
+  const unit = unitFor(units, selected.name)
 
   if (event.dataType === 'edge') {
     const link = links[index]
     if (!link) return null
-    const out = outflow(link.source)
-    const share = shareOf(link.value, out)
+    const source = size(link.source)
+    const target = size(link.target)
+    const share = shareOf(link.value, source)
     const explain: SelectionExplain = {
       ...(share !== null ? { share: { value: share, of: link.source } } : {}),
       ...(link.description !== undefined ? { about: link.description, aboutScope: 'element' as const } : {}),
       flows: {
-        incoming: [{ label: link.source, value: total(link.source), share }],
-        outgoing: [{ label: link.target, value: total(link.target), share: shareOf(link.value, inflow(link.target)) }],
+        incoming: [{ label: link.source, value: source, share }],
+        outgoing: [{ label: link.target, value: target, share: shareOf(link.value, target) }],
       },
     }
-    return { kind: 'flow', id: `${chartId}:flow:${link.source}:${link.target}`, label: `${link.source} → ${link.target}`, sourceId: link.source, targetId: link.target, values: [row('Flow', link.value, nodeUnit)], explain }
+    return { kind: 'flow', id: `${chartId}:flow:${link.source}:${link.target}`, label: `${link.source} → ${link.target}`, sourceId: link.source, targetId: link.target, values: [row('Flow', link.value, unit)], explain }
   }
 
   const node = (event.name ? nodes.find((datum) => datum.name === event.name) : undefined) ?? nodes[index]
   const label = node?.name
   if (label === undefined) return null
-  const value = total(label)
+  const value = size(label)
   const largestFirst = (a: { value: number }, b: { value: number }) => b.value - a.value
   const incoming = drawn.filter((link) => link.target === label).map((link) => ({ label: link.source, value: link.value, share: shareOf(link.value, value) })).sort(largestFirst)
   const outgoing = drawn.filter((link) => link.source === label).map((link) => ({ label: link.target, value: link.value, share: shareOf(link.value, value) })).sort(largestFirst)
-  const share = label === wholeNode ? null : shareOf(value, whole)
+  const share = builderShare(node.share)
   const about = text(node.description)
   const notes = (Array.isArray(node.notes) ? node.notes : [node.notes]).flatMap((note) => text(note) ?? [])
   const explain: SelectionExplain = {
     ...(about !== undefined ? { about, aboutScope: 'element' as const } : {}),
-    ...(share !== null && whole > 0 ? { share: { value: share, of: wholeName } } : {}),
+    ...(share !== undefined ? { share } : {}),
     ...(incoming.length > 0 || outgoing.length > 0 ? { flows: { incoming, outgoing } } : {}),
     ...(notes.length > 0 ? { notes } : {}),
   }
   return {
-    kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index, values: [row(label, value, nodeUnit)],
+    kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index, values: [row(label, value, unit)],
     ...(Object.keys(explain).length > 0 ? { explain } : {}),
   }
+}
+
+/** The clicked series' own x axis, when it is a category axis: a small multiple's grid has its own. */
+function categoryAxis(option: EChartsOption, selected: Series): Axis | undefined {
+  const axis = list((option as { xAxis?: Axis | Axis[] }).xAxis)[selected.xAxisIndex ?? 0]
+  return axis !== undefined && (axis.type === 'category' || axis.data !== undefined) ? axis : undefined
+}
+/** The category a datum sits at: a `[category, y]` marker at its category, not at its own index. */
+function categoryAt(axis: Axis | undefined, datum: Datum | undefined, index: number): number {
+  const pair = pairOf(datum)
+  if (axis === undefined) return index
+  if (typeof pair?.[0] === 'string') return axis.data?.indexOf(pair[0]) ?? -1
+  if (typeof pair?.[0] === 'number' && Number.isInteger(pair[0])) return pair[0]
+  return index
 }
 
 /** Conservative adapter for old, read-only charts. It reads actual series records and
@@ -191,8 +220,8 @@ function sankeySelection(selected: Series, event: EChartEventParams, index: numb
  * For the explain dialog (2026-12-09 dialog surfaces spec §3.4–3.5) every value carries the card's
  * unit; the clicked series comes first (the dialog's figure), then the other series on the same x
  * axis; helper series never list; a marker riding a category reads that category; a pie slice
- * carries its share of its ring. Every figure is the option's own. */
-export function selectionFromOption(option: EChartsOption, event: EChartEventParams, chartId: string, { unit }: SelectionOptions = {}): ChartSelection | null {
+ * carries echarts' own percent as its share. Every figure is the option's own. */
+export function selectionFromOption(option: EChartsOption, event: EChartEventParams, chartId: string, { unit, shareOf }: SelectionOptions = {}): ChartSelection | null {
   const series = list((option as { series?: Series | Series[] }).series)
   const selected = event.seriesIndex === undefined ? series.find((item) => item.name === event.seriesName) ?? series[0] : series[event.seriesIndex]
   const index = event.dataIndex
@@ -200,15 +229,8 @@ export function selectionFromOption(option: EChartsOption, event: EChartEventPar
   if (selected.type === 'sankey') return sankeySelection(selected, event, index, chartId, unit)
   const raw = event.name ? named(selected.data ?? [], event.name) ?? selected.data?.[index] : selected.data?.[index]
   if (raw === undefined) return null
-  // The clicked series' own x axis: a small multiple's grid lists its own series, not every grid's.
-  const ownAxis = list((option as { xAxis?: Axis | Axis[] }).xAxis)[selected.xAxisIndex ?? 0]
-  const axis = ownAxis !== undefined && (ownAxis.type === 'category' || ownAxis.data !== undefined) ? ownAxis : undefined
-  // A `[category, y]` marker sits at its category, not at its own index in its series.
-  const pair = pairOf(raw)
-  const at = axis === undefined ? index
-    : typeof pair?.[0] === 'string' ? axis.data?.indexOf(pair[0]) ?? -1
-      : typeof pair?.[0] === 'number' && Number.isInteger(pair[0]) ? pair[0]
-        : index
+  const axis = categoryAxis(option, selected)
+  const at = categoryAt(axis, raw, index)
   const axisDatum = at >= 0 ? axis?.data?.[at] : undefined
   const date = typeof axisDatum === 'string' ? axisDatum : undefined
   const label = (isRecord(raw) ? raw.name : undefined) || date || event.name || `${selected.name || 'Point'} ${index + 1}`
@@ -228,10 +250,12 @@ export function selectionFromOption(option: EChartsOption, event: EChartEventPar
   if (values.every((value) => value.value === null)) return null
   const explain: SelectionExplain = {}
   if (selected.type === 'pie') {
-    const share = pieShare(selected, index)
-    if (share !== null) explain.share = { value: share, of: 'the total' }
+    // Review I12: the click's own percent, which the tooltip prints with toFixed(1).
+    const percent = (event as { percent?: unknown }).percent
+    const share = typeof percent === 'number' && Number.isFinite(percent) ? percent / 100 : pieShare(selected, index)
+    if (share !== null) explain.share = { value: share, of: shareOf ?? 'the total' }
   }
-  const notes = (events ?? []).flatMap((line) => (isRecord(line) && typeof (line as { text?: unknown }).text === 'string' ? [(line as { text: string }).text] : []))
+  const notes = (events ?? []).flatMap((line) => text((line as { text?: unknown } | null)?.text) ?? [])
   if (notes.length > 0) explain.notes = notes
   return {
     kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index: at >= 0 ? at : index, date, values,
@@ -284,16 +308,21 @@ function clickAt(option: EChartsOption, selected: Series, seriesIndex: number, i
 }
 
 /** The neighbour of an anchored selection, `direction` steps along its series — selected exactly as
- *  a click on it would be — or null at either end. A generic series skips its gaps; a sankey steps
- *  its nodes in data order, or its links in link order. */
-export function stepFromOption(option: EChartsOption, anchor: SelectionAnchor, direction: -1 | 1, chartId: string, options: SelectionOptions = {}): { selection: ChartSelection; anchor: SelectionAnchor } | null {
+ *  a click on it would be — or null at either end. A generic series skips its gaps and never leaves
+ *  the zoomed window; a sankey steps its nodes in data order, or its links in link order. */
+export function stepFromOption(option: EChartsOption, anchor: SelectionAnchor, direction: -1 | 1, chartId: string, { window, ...options }: StepOptions = {}): { selection: ChartSelection; anchor: SelectionAnchor } | null {
   const selected = seriesOf(option)[anchor.seriesIndex]
   if (selected === undefined || !STEPPED.includes(selected.type ?? '')) return null
   const sankey = selected.type === 'sankey'
   const edge = sankey && anchor.dataType === 'edge'
+  const axis = sankey || selected.type === 'pie' ? undefined : categoryAxis(option, selected)
   const count = edge ? selected.links?.length ?? 0 : selected.data?.length ?? 0
   for (let i = anchor.dataIndex + direction; i >= 0 && i < count; i += direction) {
     if (!sankey && scalar(selected.data?.[i]) === null) continue
+    if (window && axis !== undefined) {
+      const at = categoryAt(axis, selected.data?.[i], i)
+      if (at < window.startValue || at > window.endValue) continue
+    }
     const click = clickAt(option, selected, anchor.seriesIndex, i, edge)
     const selection = selectionFromOption(option, click, chartId, options)
     if (selection !== null) return { selection, anchor: anchorFromEvent(option, click) ?? { seriesIndex: anchor.seriesIndex, dataIndex: i } }
