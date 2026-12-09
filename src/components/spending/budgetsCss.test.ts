@@ -33,4 +33,14 @@ describe('the budget editor in its dialog (budgets.css; 2026-12-09 dialog surfac
   it('drops the editor’s own frame inside a dialog body', () => {
     expect(CSS).toContain('.dialog-body .budget-editor { margin: 0; padding: 0; border: 0; border-radius: 0; }')
   })
+
+  // The dialog body's padding is the editor's edge (1rem under the head, as in every dialog). The form's own
+  // 0.5rem block margins would add to it: above the first field always, and at the foot when no history
+  // follows the form. Between the form and its history the 0.5rem stays, as under the row; the page's own
+  // rule is main's layout and stays as it is.
+  it('lets the dialog body’s padding be the editor’s edge, keeping the gap before the history', () => {
+    expect(CSS).toContain('.dialog-body .budget-editor-form { margin-top: 0; }')
+    expect(CSS).toContain('.dialog-body .budget-editor-form:last-child { margin-bottom: 0; }')
+    expect(CSS).toContain('.budget-editor-form { display: flex; align-items: end; gap: 0.75rem; margin: 0.5rem 0; flex-wrap: wrap; }')
+  })
 })

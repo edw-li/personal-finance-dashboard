@@ -120,6 +120,12 @@
   flex-wrap: wrap;
 }
 
+/* In the dialog the body's padding is the editor's edge — 1rem under the head, as in every dialog. The form's
+   own margins above would add to it, and so would the one below when no history follows the form. Between the
+   form and its history the 0.5rem stays, as under the row. */
+.dialog-body .budget-editor-form { margin-top: 0; }
+.dialog-body .budget-editor-form:last-child { margin-bottom: 0; }
+
 .budget-editor-form label {
   display: flex;
   flex-direction: column;
