@@ -632,7 +632,8 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
     fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(monthButton('Dec 2025, 1 entry').getAttribute('aria-expanded')).toBe('true')
+    // openMonth is set in the same continuation that calls onChanged: wait for its commit too.
+    await waitFor(() => expect(monthButton('Dec 2025, 1 entry').getAttribute('aria-expanded')).toBe('true'))
     expect(document.activeElement).toBe(screen.getByLabelText('Amount'))
   })
 
@@ -644,7 +645,8 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-03-31' } })
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(monthButton('Mar 2026, 1 entry').getAttribute('aria-expanded')).toBe('true')
+    // openMonth is set in the same continuation that calls onChanged: wait for its commit too.
+    await waitFor(() => expect(monthButton('Mar 2026, 1 entry').getAttribute('aria-expanded')).toBe('true'))
   })
 
   it('brings a saved entry into view in the BOX once the refreshed ledger renders — not before, and once', async () => {
