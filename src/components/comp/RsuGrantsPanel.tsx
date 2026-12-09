@@ -54,6 +54,12 @@ const VEST_QUANTUM_MAX = 1000
 
 const AWARD_ID_HINT = 'Copy the award ID from your broker once the grant appears there'
 
+// The card's title hint: its own two sentences, then the rules paragraph's others, moved here
+// verbatim (2026-12-08 manage tabs redesign spec §1.5) — AFTER, so the button's name, read off its
+// first four words (hintLabel), stays the same.
+const GRANTS_HINT =
+  "Grant parameters only — the schedule is computed. Dashboard-only: workbook imports never touch grants. Each grant carries its own vesting — the first vest's share, then every later quarter's — and its kind only says what it is. Vest rounding is the broker's per-vest share multiple: 1 for single shares, the split factor for a grant made before a stock split (each vest floors to it; the final vest trues up). A grant linked to a comp review feeds that review's checks."
+
 /**
  * The grants table and the one form that doubles as add-row and row editor (the house
  * add-or-edit idiom). It owns its form state, and the page hands it a replaced `grants` array rather than
@@ -332,15 +338,14 @@ export default function RsuGrantsPanel({
       <h2 className="eyebrow">
         {/* The title alone names the form below: the whole heading would add the ⓘ's own name. */}
         <span id="rsu-grants-title">RSU grants</span>
-        <InfoHint text="Grant parameters only — the schedule is computed. Dashboard-only: workbook imports never touch grants." />
+        <InfoHint text={GRANTS_HINT} />
       </h2>
-      <p className="drill-hint">
-        Parameters, not tranches: the schedule below is recomputed on every read from these
-        fields. Each grant carries its own vesting — the first vest&apos;s share, then every later
-        quarter&apos;s — and its kind only says what it is. Vest rounding is the broker&apos;s
-        per-vest share multiple: 1 for single shares, the split factor for a grant made before a
-        stock split (each vest floors to it; the final vest trues up). A grant linked to a comp
-        review feeds that review&apos;s checks.
+      {/* The rules line (2026-12-08 manage tabs redesign spec §1.5), corrected: the schedule is the
+          Vesting view's now, not "below". The paragraph's other sentences moved to the end of the
+          title's hint (GRANTS_HINT). */}
+      <p className="drill-hint form-rules">
+        Parameters, not tranches: each grant&apos;s vests are recomputed from these fields on every
+        read — the schedule is on Vesting.
       </p>
       {seedCandidates.length > 0 && (
         <>

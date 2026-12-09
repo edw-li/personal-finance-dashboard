@@ -294,6 +294,11 @@ const SCHEDULE_HINT =
 const VESTED_THIS_YEAR_HINT =
   "This year's vests, each valued at the prior trading day's close — the taxable value. The priced subset only."
 
+// The grants card's title hint, whole (2026-12-08 manage tabs redesign spec §1.5): its own two
+// sentences, then the rules paragraph's others — after them, so the button keeps its name.
+const GRANTS_HINT =
+  "Grant parameters only — the schedule is computed. Dashboard-only: workbook imports never touch grants. Each grant carries its own vesting — the first vest's share, then every later quarter's — and its kind only says what it is. Vest rounding is the broker's per-vest share multiple: 1 for single shares, the split factor for a grant made before a stock split (each vest floors to it; the final vest trues up). A grant linked to a comp review feeds that review's checks."
+
 // --- helpers --------------------------------------------------------------------------
 
 function deferred<T>() {
@@ -327,6 +332,9 @@ const grantsTable = () =>
  *  drift note's words on the same card. `name` is the grant as its sentences say it. */
 const grantRow = (name: string) =>
   screen.getByRole('button', { name: `Edit the ${name}` }).closest('tr') as HTMLElement
+
+/** The grants card itself. */
+const grantsCard = () => screen.getByText('RSU grants').closest('.card') as HTMLElement
 
 /** The four boxes a grant cannot be saved without; every other box keeps its default. */
 function fillNewGrant() {
@@ -1218,6 +1226,33 @@ describe('CompPage — RSU grant writes', () => {
     expect(row.getAttribute('data-grant-id')).toBe('12')
     expect(row.contains(document.activeElement)).toBe(true)
     expect(row.hasAttribute('data-flash')).toBe(true)
+  })
+})
+
+describe('CompPage — the grants card, the list first (2026-12-08 manage tabs redesign spec §3.2)', () => {
+  // Every test here starts and ends with no queued schedule answer. The file's afterEach only CLEARS
+  // mocks, which keeps a mockResolvedValueOnce queue: a test that stops before its last load would
+  // hand its queued answers to the next test, and a failing run would fail somewhere else too.
+  beforeEach(() => {
+    vi.mocked(fetchVestingSchedule).mockReset().mockResolvedValue(SCHEDULE)
+  })
+  afterEach(() => {
+    vi.mocked(fetchVestingSchedule).mockReset()
+  })
+
+  it('says what a grant is in one line, the schedule on Vesting, and keeps the rest in the title’s hint', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    const rules = grantsCard().querySelector('p.drill-hint') as HTMLElement
+    expect(rules.className).toBe('drill-hint form-rules')
+    expect(rules.textContent).toBe(
+      "Parameters, not tranches: each grant's vests are recomputed from these fields on every read — the schedule is on Vesting.",
+    )
+    // The stale "below": the schedule is the Vesting view's, not this card's.
+    expect(grantsCard().textContent).not.toContain('the schedule below')
+    fireEvent.click(within(grantsCard()).getByRole('button', { name: hintLabel(GRANTS_HINT) }))
+    expect(screen.getByRole('tooltip').textContent).toBe(GRANTS_HINT)
   })
 })
 
