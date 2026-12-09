@@ -29,7 +29,7 @@ export interface CalendarGridProps {
   events: CalendarEvent[]
   today: string
   activeDay: string
-  /** Bump to pull focus back to the active cell (the drawer's Escape does). */
+  /** Bump to pull focus back to the active cell (closing the day dialog does). */
   focusTick: number
   /** The event whose anchored popover is open, by key. */
   openKey: string | null
