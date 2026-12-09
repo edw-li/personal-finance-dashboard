@@ -49,3 +49,41 @@ describe('categories.css — the category form is an inset now (spec §1.3, §3.
     expect(flat(CATEGORIES)).toContain('.categories-form { margin-top: 0.6rem; }')
   })
 })
+
+describe('categories.css — the table’s own fixes (spec §3.3)', () => {
+  it('lays the row buttons out in an inner box, leaving the cell a table cell (56081b94’s roster rule)', () => {
+    expect(flat(CATEGORIES)).toContain('.categories-table .categories-actions { display: flex; gap: 0.4rem; }')
+    expect(selectorsOf(CATEGORIES)).not.toContain('.categories-table .row-actions')
+    expect(flat(CATEGORIES)).toContain('.categories-table .row-actions .button { padding: 0.3rem 0.6rem; font-size: 0.78rem; }')
+  })
+
+  it('puts the weight caption on a line of its own in the UI font, and the Weight header in that font too', () => {
+    expect(flat(CATEGORIES)).toContain(
+      ".categories-table td .sub { display: block; color: var(--muted); font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 0.72rem; font-weight: 400; }",
+    )
+    expect(flat(CATEGORIES)).toContain('.categories-table th.num { font-family: inherit; }')
+  })
+
+  it('starts the status pill at its cell’s edge', () => {
+    expect(flat(CATEGORIES)).toContain('.categories-table td .badge { margin-left: 0; }')
+  })
+
+  it('fades the cap’s foot while rows hide below it, as the table-scroll boxes do', () => {
+    expect(flat(CATEGORIES)).toContain(
+      ".categories-scroll::after { content: ''; position: sticky; left: 0; bottom: 0; z-index: 1; display: block; height: 28px; margin-top: -28px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--surface)); opacity: 0; }",
+    )
+    expect(flat(CATEGORIES)).toContain('.categories-scroll[data-scroll-more~="bottom"]::after { opacity: 1; }')
+    expect(flat(CATEGORIES)).toContain(
+      '@media (prefers-reduced-motion: no-preference) { .categories-scroll::after { transition: opacity var(--t-fast) var(--ease-out); } }',
+    )
+    expect(flat(CATEGORIES)).toContain('@media (forced-colors: active) { .categories-scroll::after { display: none; } }')
+    expect(flat(CATEGORIES)).toContain('@media print { .categories-scroll::after { display: none; } }')
+  })
+})
+
+describe('roster.css — the table’s own fixes (spec §3.3)', () => {
+  it('sets the Limit header in the UI font and starts the status pill at its cell’s edge', () => {
+    expect(flat(ROSTER)).toContain('.roster-table th.num { font-family: inherit; }')
+    expect(flat(ROSTER)).toContain('.roster-table td .badge { margin-left: 0; }')
+  })
+})

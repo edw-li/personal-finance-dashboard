@@ -20,15 +20,67 @@
   background: var(--surface);
   z-index: 1;
 }
+/* "More below" (spec §3.3): tableScroll.css's fade, for this older cap — a child of the box stuck
+   to its foot while rows hide there (useScrollEdges' "bottom"), so the cap no longer cuts a row in
+   half with no cue. Hidden at the end: the last row is never faded. */
+.categories-scroll::after {
+  content: '';
+  position: sticky;
+  left: 0;
+  bottom: 0;
+  z-index: 1;
+  display: block;
+  height: 28px;
+  margin-top: -28px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  opacity: 0;
+}
+.categories-scroll[data-scroll-more~="bottom"]::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .categories-scroll::after {
+    transition: opacity var(--t-fast) var(--ease-out);
+  }
+}
+/* Forced colours drop author backgrounds (a gradient left there reads as a smear), and paper has no
+   "more below": tableScroll.css's two hides, for this box. */
+@media (forced-colors: active) {
+  .categories-scroll::after {
+    display: none;
+  }
+}
+@media print {
+  .categories-scroll::after {
+    display: none;
+  }
+}
+/* The weight's caption is a line of its own under the figure (spec §3.3), in the UI font: the cell
+   is a .num, whose monospace it would otherwise take. The stack is index.css's body font, restated
+   as panels.css's .stat-value-unit does. */
 .categories-table td .sub {
+  display: block;
   color: var(--muted);
+  font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   font-size: 0.72rem;
   font-weight: 400;
+}
+/* Headers are words, not figures: the Weight header keeps .num's right alignment, not its
+   monospace. (0,2,1) outranks panels.css's `.data-table .num` (0,2,0) in any load order. */
+.categories-table th.num {
+  font-family: inherit;
+}
+/* The status pill starts its cell: .badge's left margin is for a pill beside a title. */
+.categories-table td .badge {
+  margin-left: 0;
 }
 /* Same panel-scoped row-action/edited-row rules as roster.css — without them the
    spec-required is-editing class is inert and portfolio.css's bare `.row-actions
    button` rules (globally bundled) leak into this table. */
-.categories-table .row-actions {
+/* Keep the td a table cell so its height and border follow the row (roster.css's 56081b94 fix):
+   only the inner button group uses flex; the cell keeps the shared sticky-column styles. */
+.categories-table .categories-actions {
   display: flex;
   gap: 0.4rem;
 }

@@ -2886,3 +2886,37 @@ describe('CreditCardsPage — Categories & weights: focus never lands in the hid
     expect(document.activeElement).toBe(slot('+ New category'))
   })
 })
+
+describe('CreditCardsPage — Categories & weights: the table’s own fixes (2026-12-08 manage tabs redesign spec §3.3)', () => {
+  it('holds each row’s buttons in one box inside the cell, so the cell stays a table cell — the roster’s layout (56081b94)', async () => {
+    renderManage()
+    await screen.findByRole('button', { name: 'Edit Dining' })
+    const cells = [...document.querySelectorAll('.categories-table td.row-actions')]
+    expect(cells.map((cell) => [...cell.children].map((child) => child.className))).toEqual([
+      ['categories-actions'],
+      ['categories-actions'],
+      ['categories-actions'],
+    ])
+    expect([...cells[1].children[0].children].map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Edit Dining',
+      'Hide Dining',
+      'Delete Dining',
+    ])
+  })
+
+  it('names the rows hidden under the cap, so its foot can fade as the table-scroll boxes do', async () => {
+    renderManage()
+    await screen.findByRole('button', { name: 'Edit Dining' })
+    const box = document.querySelector<HTMLElement>('.categories-scroll')!
+    // jsdom lays nothing out: the box is faked as own properties, then announced with a scroll
+    // (useScrollEdges.test.ts's idiom). A box that fits carries no attribute.
+    expect(box.hasAttribute('data-scroll-more')).toBe(false)
+    Object.defineProperty(box, 'scrollHeight', { value: 900, configurable: true })
+    Object.defineProperty(box, 'clientHeight', { value: 440, configurable: true })
+    box.dispatchEvent(new Event('scroll'))
+    expect(box.getAttribute('data-scroll-more')).toBe('bottom')
+    box.scrollTop = 460
+    box.dispatchEvent(new Event('scroll'))
+    expect(box.getAttribute('data-scroll-more')).toBe('top')
+  })
+})

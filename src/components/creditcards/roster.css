@@ -17,6 +17,16 @@
   font-size: 0.72rem;
   font-weight: 400;
 }
+/* Headers are words, not figures: the Limit header keeps .num's right alignment, not its monospace
+   (2026-12-08 manage tabs redesign spec §3.3). (0,2,1) outranks panels.css's `.data-table .num`
+   (0,2,0) in any load order. */
+.roster-table th.num {
+  font-family: inherit;
+}
+/* The status pill starts its cell: .badge's left margin is for a pill beside a title. */
+.roster-table td .badge {
+  margin-left: 0;
+}
 /* The house's row-action and edited-row rules (CompPage.css / EsppPage.css) are PAGE-scoped
    in those features, and this feature's page sheet is deliberately empty — the feature CSS
    travels with the components. So they live here, scoped to this panel's own table rather

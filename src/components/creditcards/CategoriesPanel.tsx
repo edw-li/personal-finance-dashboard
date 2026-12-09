@@ -19,6 +19,7 @@ import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../feedback/reveal'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import { useScrollEdges } from '../useScrollEdges'
 import DragHandle from '../reorder/DragHandle'
 import {
   ORDER_RESTORED,
@@ -188,6 +189,11 @@ export default function CategoriesPanel({
   const categoryById = new Map(ordered.map((category) => [category.id, category]))
   /** The category in edit as stored, for the inset's head. */
   const editedCategory = editingId === null ? undefined : categoryById.get(editingId)
+  // The cap's "more below" (2026-12-08 manage tabs redesign spec §3.3): the box names the edges that
+  // still hide rows, and categories.css fades its foot while rows hide there, as the table-scroll
+  // boxes do. `active`, because the box renders only once there are rows.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(scrollRef, ordered.length > 0, 'xy')
 
   const activeCards = cards.filter((c) => c.is_active)
   const spendingName = new Map(spendingCategories.map((c) => [c.id, c.name]))
@@ -477,7 +483,7 @@ export default function CategoriesPanel({
               niche MCC category, and the rest of the page must stay reachable (wherever this
               panel sits — the 2026-08-31 reorder moved it below the matrix). A drag near its
               edge scrolls the box; a keyboard move keeps the landing row in view (lane R0). */}
-          <div className="categories-scroll">
+          <div className="categories-scroll" ref={scrollRef}>
             <table className="data-table categories-table reorder-table">
               <thead>
                 <tr>
@@ -521,37 +527,39 @@ export default function CategoriesPanel({
                     {/* Shut while a row is lifted, as during a save (lane R0 consumer rule 5): a
                         click mid-drag would act on a row that is about to move. */}
                     <td className="row-actions">
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        data-row-edit
-                        aria-label={`Edit ${category.name}`}
-                        inert={busy || rowBusy.has(category.id) || reorder.active}
-                        onClick={() => startEdit(category)}
-                      >
-                        Edit
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={
-                          category.is_active ? `Hide ${category.name}` : `Show ${category.name}`
-                        }
-                        busy={rowBusy.has(category.id)}
-                        inert={busy || reorder.active}
-                        onClick={() => toggleActive(category)}
-                      >
-                        {category.is_active ? 'Hide' : 'Show'}
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={`Delete ${category.name}`}
-                        inert={busy || rowBusy.has(category.id) || reorder.active}
-                        onClick={() => remove(category)}
-                      >
-                        Delete
-                      </BusyButton>
+                      <div className="categories-actions">
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          data-row-edit
+                          aria-label={`Edit ${category.name}`}
+                          inert={busy || rowBusy.has(category.id) || reorder.active}
+                          onClick={() => startEdit(category)}
+                        >
+                          Edit
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={
+                            category.is_active ? `Hide ${category.name}` : `Show ${category.name}`
+                          }
+                          busy={rowBusy.has(category.id)}
+                          inert={busy || reorder.active}
+                          onClick={() => toggleActive(category)}
+                        >
+                          {category.is_active ? 'Hide' : 'Show'}
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete ${category.name}`}
+                          inert={busy || rowBusy.has(category.id) || reorder.active}
+                          onClick={() => remove(category)}
+                        >
+                          Delete
+                        </BusyButton>
+                      </div>
                     </td>
                   </tr>
                 ))}
