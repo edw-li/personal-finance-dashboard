@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -101,6 +102,7 @@ import { fetchCategories, fetchMatrix } from '../api/spending'
 import ToastProvider from '../components/ToastProvider'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import CardsPanel from '../components/creditcards/CardsPanel'
+import type { CardsPanelHandle } from '../components/creditcards/CardsPanel'
 import CategoriesPanel from '../components/creditcards/CategoriesPanel'
 
 // --- fixtures: the valuation-flip scenario straight from the spec -----------------------
@@ -1248,21 +1250,24 @@ describe('CreditCardsPage — task views', () => {
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
   })
 
-  it('retains an unfinished card edit across tasks and Add card opens management', async () => {
+  it('retains an unfinished card draft across tasks and Add card opens management', async () => {
     renderPage()
     await screen.findByRole('heading', { name: /Rewards matrix/ })
     fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
-    // The press opens the roster's inset and lands the caret in its name box (2026-12-08 manage
-    // tabs redesign spec §1.6).
+    // The press opens the roster's form in its dialog and lands the caret in its name box (2026-12-08
+    // manage tabs redesign spec §1.6; 2026-12-09 dialog surfaces spec §4 #4).
     const name = await screen.findByLabelText('Card name')
     await waitFor(() => expect(document.activeElement).toBe(name))
-    expect(rosterForm().hidden).toBe(false)
+    expect(dialogOf('New card')).toBeTruthy()
     fireEvent.change(name, { target: { value: 'Travel card draft' } })
+    // The tabs sit under the dialog's scrim: the add is put away first, its draft kept.
+    fireEvent.click(within(rosterForm()).getByRole('button', { name: 'Close the new card form' }))
     fireEvent.click(screen.getByRole('tab', { name: 'Rewards' }))
     expect(screen.queryByRole('heading', { name: /Card roster/ })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
-    // Back on Manage the inset is still open, the draft as typed.
-    expect(rosterForm().hidden).toBe(false)
+    // Back on Manage the slot says the draft is kept, and the form opens on it as typed.
+    fireEvent.click(slot('+ New card · draft kept'))
+    expect(dialogOf('New card')).toBeTruthy()
     expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Travel card draft')
     expect(createCreditCard).not.toHaveBeenCalled()
   })
@@ -2865,10 +2870,14 @@ describe('CreditCardsPage — the card roster: the caret never lands in the park
   })
 })
 
-describe('CreditCardsPage — the header’s "+ Add card" lands in the roster’s inset (2026-12-08 manage tabs redesign spec §1.6)', () => {
-  it('switches to Manage, opens the inset and lands the caret in Card name only after the view’s scroll restore', async () => {
-    // A reader deep in Rewards: switching to Manage restores Manage's own depth (LocalSections),
-    // the top on a first visit. Each restore records where the caret stood at that moment.
+describe('CreditCardsPage — the header’s "+ Add card" opens the roster’s dialog (2026-12-08 manage tabs redesign spec §1.6; 2026-12-09 dialog surfaces spec §4 #4, §10.3)', () => {
+  withRealisticFocus()
+
+  it('switches to Manage, then opens the "New card" dialog with the caret in Card name; Manage’s own depth is restored under it', async () => {
+    // A reader deep in Rewards: switching to Manage restores Manage's own depth (LocalSections), the
+    // top on a first visit. Each restore records where the caret stood at that moment. The dialog
+    // stands over the page, so it waits for the switch and for no scroll (spec §10.3): it is open
+    // before the restore runs, and the restore, under its scrim, leaves the caret where it is.
     const depth = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(600)
     const atRestore: (Element | null)[] = []
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {
@@ -2880,66 +2889,103 @@ describe('CreditCardsPage — the header’s "+ Add card" lands in the roster’
     })
     renderPage()
     await screen.findByRole('heading', { name: /Rewards matrix/ })
-    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    const header = screen.getByRole('button', { name: '+ Add card' })
+    expect(header.getAttribute('aria-haspopup')).toBe('dialog')
+    fireEvent.click(header)
     const name = screen.getByLabelText('Card name')
     await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(dialogOf('New card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'instant' })
-    // The restore ran first: the caret was not in the name box yet when it scrolled.
-    expect(atRestore).not.toContain(name)
+    expect(screen.getByTestId('location').textContent).toContain('section=manage')
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'instant' }))
+    // The caret was in the name box already when the restore scrolled the page, and it stays there.
+    expect(atRestore).toHaveLength(1)
+    expect(atRestore[0]).toBe(name)
+    expect(document.activeElement).toBe(name)
+    expect(dialogOf('New card')).toBeTruthy()
   })
 
-  it('opens the inset when Manage is already the view', async () => {
+  it('opens the dialog when Manage is already the view, and hands the caret to the "+ New card" slot when it closes (D9)', async () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
+    const header = screen.getByRole('button', { name: '+ Add card' })
+    header.focus()
+    fireEvent.click(header)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Card name')))
+    expect(dialogOf('New card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
+    // The form lives under the roster, so its slot — not the header — is where the caret comes back.
+    escape()
+    noDialog()
+    expect(document.activeElement).toBe(slot('+ New card'))
   })
 
-  it('opens the inset from a card detail, dropping ?card=', async () => {
+  it('opens the dialog from a card detail, dropping ?card=', async () => {
     renderPage('/credit-cards?card=venture-x')
     await screen.findByText('Worth keeping? (est.)')
     // The detail stands in place of the views, so no roster is mounted under it: the press mounts a
-    // fresh one, whose handle is attached by the time the page's frame asks it to open.
+    // fresh one, whose handle is attached by the time the page's effect asks it to open.
     expect(document.querySelector('form.roster-form')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
     const name = await screen.findByLabelText('Card name')
     await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(dialogOf('New card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
     expect(screen.getByTestId('location').textContent).not.toContain('card=')
   })
 
-  it('spends the press once it has opened the inset: a later navigation on Manage leaves a closed inset closed', async () => {
+  it('spends the press once it has opened the dialog: a later navigation on Manage opens nothing', async () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
     fireEvent.click(screen.getByRole('button', { name: '+ Add card' }))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Card name')))
     fireEvent.click(within(rosterForm()).getByRole('button', { name: 'Close the new card form' }))
-    expect(rosterForm().hidden).toBe(true)
+    noDialog()
     expect(document.activeElement).toBe(slot('+ New card'))
     // A scope chip is a navigation (it writes ?owner=), so the page's effect runs again on it; the
-    // press it answered is spent by then, and nothing reopens the inset under the reader.
+    // press it answered is spent by then, and nothing reopens the dialog over the reader.
     fireEvent.click(screen.getByRole('button', { name: 'Joint' }))
     expect(screen.getByTestId('location').textContent).toContain('owner=joint')
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New card'))
   })
 
-  it('only puts the caret back in the edit’s name box while an edit is open', async () => {
+  it('sits under the scrim while an edit’s dialog is open, so it never presses into an edit (spec §10.3)', async () => {
     renderPage('/credit-cards?section=manage')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    expect(dialogOf('Edit card')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '+ Add card', hidden: true }).closest('[inert]')).not.toBeNull()
+  })
+
+  it('keeps the roster handle’s word: an openAdd during an edit only puts the caret back in the edit’s name box', () => {
+    // The header can no longer press during an edit (above); the handle it drives still promises
+    // that an edit holds the form as it is (CardsPanelHandle.openAdd).
+    const handle = createRef<CardsPanelHandle>()
+    render(
+      <ToastProvider>
+        <DetailPanelProvider>
+          <CardsPanel ref={handle} cards={[vx(), SAVOR, RH]} accounts={[]} people={PEOPLE} onChanged={() => {}} />
+        </DetailPanelProvider>
+      </ToastProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
+    expect(dialogOf('Edit card')).toBeTruthy()
     const name = screen.getByLabelText('Card name') as HTMLInputElement
-    const header = screen.getByRole('button', { name: '+ Add card' })
-    header.focus()
-    fireEvent.click(header)
-    await waitFor(() => expect(document.activeElement).toBe(name))
-    // Still the edit, never add mode under it: ending it closes the inset it opened.
+    const notes = screen.getByLabelText('Card notes')
+    notes.focus()
+    expect(document.activeElement).toBe(notes)
+    act(() => handle.current!.openAdd())
+    expect(document.activeElement).toBe(name)
+    // Still the edit, never add mode under it: ending it closes the dialog it opened.
     expect(name.value).toBe('SavorOne')
+    expect(dialogOf('Edit card')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save card' })).toBeTruthy()
-    fireEvent.keyDown(name, { key: 'Escape' })
+    escape()
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
   })
 })
