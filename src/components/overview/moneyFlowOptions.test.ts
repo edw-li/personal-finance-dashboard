@@ -4,8 +4,9 @@ import { CATEGORY_HUES, ENTITY, SALARY_TINTS } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
 import { SANKEY_MARKS } from '../../charts/sankey'
+import type { SankeyNode } from '../../charts/sankey'
 import { NORMAL_VISION_FLOOR, deltaEBothThemes, distinguishable } from '../../testing/perceptual'
-import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
+import { NODE_COPY_KEYS, figuresIn, geometry, rawOf } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, PALETTE, POSITIVE, SEQUENTIAL_BLUE } from '../../charts/theme'
 import type { MoneyFlowCategoryTotal, MoneyFlowOut } from '../../types/api'
 import {
@@ -906,24 +907,6 @@ describe('moneyFlowOption — the tooltip text it always printed', () => {
 
 // --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
 describe('moneyFlowOption — the explain copy', () => {
-  interface CopyNode {
-    name: string
-    value: number
-    depth?: number
-    kind?: string
-    description?: string
-    notes?: string[]
-    share?: { value: number; of: string }
-  }
-  interface CopyLink {
-    source: string
-    target: string
-    value: number
-    description?: string
-  }
-  /** The raw series — the copy included — as the explain dialog's adapter reads it. */
-  const rawOf = (option: EChartsOption) =>
-    (option as unknown as { series: { data: CopyNode[]; links: CopyLink[] }[] }).series[0]
   const optionOf = (flow: MoneyFlowOut, fold: CategoryFold | null = FOLD, todayIso: string | null = '2026-09-23') =>
     moneyFlowOption(flow, { fold, todayIso })!
   const wordsOf = (flow: MoneyFlowOut, fold: CategoryFold | null = FOLD, todayIso: string | null = '2026-09-23') =>
@@ -1376,7 +1359,7 @@ describe('moneyFlowOption — the explain copy', () => {
     const YEAR_SOURCES = ['salary_and_bonus', 'salary_person', 'rsu_vests', 'espp', 'investment_income', 'other_income']
     const MIDDLE = ['taxes', 'pre_tax_savings', 'retained_equity', 'take_home_cash']
     const FAN = ['category', 'other_spend', 'saved']
-    const total = (nodes: CopyNode[]) => nodes.reduce((acc, node) => acc + node.share!.value, 0)
+    const total = (nodes: SankeyNode[]) => nodes.reduce((acc, node) => acc + node.share!.value, 0)
     for (const [label, flow, fold, todayIso] of everyFlow()) {
       const { data } = rawOf(optionOf(flow, fold, todayIso))
       const names = new Set(data.map((node) => node.name))

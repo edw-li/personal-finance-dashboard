@@ -4,7 +4,7 @@ import { ENTITY } from '../../charts/entities'
 import { SANKEY_MARKS } from '../../charts/sankey'
 import { MUTED, POSITIVE } from '../../charts/theme'
 import { NORMAL_VISION_FLOOR, separation } from '../../testing/perceptual'
-import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
+import { NODE_COPY_KEYS, figuresIn, geometry, rawOf } from '../../testing/sankeyCopy'
 import type { PaycheckBreakdownOut, PaycheckProfileOut } from '../../types/api'
 import { paycheckSankeyCsv, paycheckSankeyOption } from './paycheckSankeyOptions'
 import type { PaycheckLine } from './paycheckSankeyOptions'
@@ -258,23 +258,6 @@ describe('paycheckSankeyOption', () => {
 })
 
 // --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
-interface CopyNode {
-  name: string
-  value: number
-  kind?: string
-  description?: string
-  notes?: string[]
-  share?: { value: number; of: string }
-}
-interface CopyLink {
-  source: string
-  target: string
-  description?: string
-}
-/** The raw series — the copy included — as the explain dialog's adapter reads it. */
-function rawOf(option: EChartsOption): { data: CopyNode[]; links: CopyLink[] } {
-  return (option as unknown as { series: { data: CopyNode[]; links: CopyLink[] }[] }).series[0]
-}
 
 // The breakdown card's own sentence (PaycheckPage), on the three stages whose flows out are other
 // display-rounded lines — the dialog's flow table can sum a cent off them.

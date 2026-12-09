@@ -4,8 +4,9 @@ import { CATEGORY_HUES, ENTITY } from '../../charts/entities'
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
 import { SANKEY_MARKS } from '../../charts/sankey'
+import type { SankeyNode } from '../../charts/sankey'
 import { distinguishable } from '../../testing/perceptual'
-import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
+import { NODE_COPY_KEYS, figuresIn, geometry, rawOf } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, POSITIVE } from '../../charts/theme'
 import type { SpendingMatrix, SpendingYearly } from '../../types/api'
 import {
@@ -520,23 +521,6 @@ describe('spendingSankeyOption — the whole drawing', () => {
 })
 
 // --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
-interface CopyNode {
-  name: string
-  value: number
-  kind?: string
-  description?: string
-  notes?: string[]
-  share?: { value: number; of: string }
-}
-interface CopyLink {
-  source: string
-  target: string
-  description?: string
-}
-/** The raw series — the copy included — as the explain dialog's adapter reads it. */
-function rawOf(option: EChartsOption): { data: CopyNode[]; links: CopyLink[] } {
-  return (option as unknown as { series: { data: CopyNode[]; links: CopyLink[] }[] }).series[0]
-}
 const wordsOf = (option: EChartsOption) =>
   rawOf(option).data.map(({ name, kind, description, notes }) => ({ name, kind, description, notes }))
 
@@ -779,7 +763,7 @@ describe('spendingSankeyOption — the explain copy', () => {
         expect(node.share!.value, `${label}: ${node.name}`).toBeGreaterThanOrEqual(0)
         expect(node.share!.value, `${label}: ${node.name}`).toBeLessThanOrEqual(1)
       }
-      const total = (nodes: CopyNode[]) => nodes.reduce((acc, node) => acc + (node === lone ? 1 : node.share!.value), 0)
+      const total = (nodes: SankeyNode[]) => nodes.reduce((acc, node) => acc + (node === lone ? 1 : node.share!.value), 0)
       expect(Math.abs(total(funded) - 1), label).toBeLessThan(0.001)
       expect(Math.abs(total(sources) - 1), label).toBeLessThan(0.001)
     }
