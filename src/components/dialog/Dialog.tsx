@@ -50,11 +50,12 @@ interface ExitCopyProps {
   onClosing: () => void
 }
 
-/** Review I-1: a page that closes its own dialog hides or unmounts the content in that same commit —
- *  the form's `hidden={!shown}` (C7), a `{open && …}` — and React applies those changes before the
- *  entry's close runs (the mutation phase goes children first), so a copy taken there was a header over
- *  an empty body. getSnapshotBeforeUpdate is the one hook that runs before ANY of a commit's DOM
- *  changes: the dialog is still as the reader saw it. Renders nothing. */
+/** Review I-1: a page that closes its own dialog hides, unmounts or resets the content in that same
+ *  commit — the form's `hidden={!shown}` (C7), a `{open && …}`, the draft a save's success or a Cancel
+ *  clears (round 2, A) — and React applies those changes before the entry's close runs (the mutation
+ *  phase goes children first), so a copy taken there was a header over an empty body, or an emptied
+ *  form. getSnapshotBeforeUpdate is the one hook that runs before ANY of a commit's DOM changes: the
+ *  dialog is still as the reader saw it, typed values and all. Renders nothing. */
 class ExitCopy extends Component<ExitCopyProps> {
   getSnapshotBeforeUpdate(previous: Readonly<ExitCopyProps>): null {
     if (previous.open && !this.props.open) this.props.onClosing()

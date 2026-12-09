@@ -36,6 +36,11 @@ interface CardProps {
   cancelLands?: 'now' | 'effect'
   /** The page passes no onCancelEdit: its edit ends only by its own Save or Cancel. */
   noCancel?: boolean
+  /** Edit loads the row into the draft, as a page's Edit does. */
+  loadsRow?: boolean
+  /** The page resets its form in the commit that ends the add or the edit — its save's success, its
+   *  Cancel — as the Settings forms do (review round 2, A). */
+  resetsDraft?: boolean
 }
 
 /** A manage card in miniature, wired the way Phase 2 wires one: the list, its "+ New card" slot, and
@@ -53,10 +58,23 @@ function Card({
   slotAfter = false,
   cancelLands,
   noCancel = false,
+  loadsRow = false,
+  resetsDraft = false,
 }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  // An add's save succeeds: the page resets its form in that very commit — the one that closes the dialog.
+  const [statusSeen, setStatusSeen] = useState(status)
+  if (statusSeen !== status) {
+    setStatusSeen(status)
+    if (resetsDraft && status === 'saved' && editing === null) setDraft('')
+  }
+  // The page's own end of an edit, its Save or its Cancel: the form resets in the same commit.
+  const endEdit = () => {
+    setEditing(null)
+    if (resetsDraft) setDraft('')
+  }
   // A Cancel's landing, from a layout effect of the commit that ends the edit: the dialog let go of the
   // page in that commit's mutation phase, so the page is live by now.
   const [landing, setLanding] = useState<string | null>(null)
@@ -80,7 +98,7 @@ function Card({
     size: 'l',
     onCancelEdit: noCancel ? undefined : () => {
       if (vetoCancel) return
-      setEditing(null)
+      endEdit()
       if (cancelLands === 'now') document.querySelector<HTMLElement>(`[data-edit="${editing}"]`)?.focus()
       if (cancelLands === 'effect') setLanding(editing)
     },
@@ -92,7 +110,10 @@ function Card({
         {rows.map((row) => (
           <li key={row}>
             {row}
-            <button type="button" data-edit={row} onClick={() => setEditing(row)}>
+            <button type="button" data-edit={row} onClick={() => {
+              setEditing(row)
+              if (loadsRow) setDraft(row)
+            }}>
               Edit {row}
             </button>
           </li>
@@ -107,13 +128,14 @@ function Card({
           hidden={!dialog.shown}
           onSubmit={(event) => {
             event.preventDefault()
-            setEditing(null)
+            endEdit()
           }}
         >
           <input aria-label="Card name" value={draft} onChange={(event) => setDraft(event.target.value)} />
           <input id="card-limit" aria-label="Card limit" />
           <div className="form-inset-foot">
             <button type="submit">Save card</button>
+            {editing !== null && <button type="button" onClick={endEdit}>Cancel</button>}
             <FormInsetClose inset={dialog} what="new card" />
           </div>
         </form>
@@ -382,6 +404,39 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
         rerender({ status: 'saved' })
         noDialog()
         expect((formInGhost().querySelector('input') as HTMLInputElement).value).toBe('Travel card')
+      })
+    })
+
+    // Review round 2, A: the page resets its form in the commit that closes the dialog. The copy is taken
+    // before that commit touches the DOM (<Dialog>'s ExitCopy), so it holds the values the reader saw.
+    it("still shows the saved value when the page resets the form in the closing commit: an add's save (D15)", () => {
+      withAnimations(() => {
+        const rerender = renderCard({ resetsDraft: true })
+        fireEvent.click(slot())
+        fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+        rerender({ resetsDraft: true, status: 'saving' })
+        rerender({ resetsDraft: true, status: 'saved' })
+        noDialog()
+        // The page's form is reset: no draft is kept…
+        expect(slot().textContent).toBe('+ New card')
+        // …and the fading copy still shows what was saved.
+        expect((formInGhost().querySelector('input') as HTMLInputElement).value).toBe('Travel card')
+      })
+    })
+
+    it.each([
+      ['its Save', () => fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Save card' }))],
+      ['its own Cancel', () => fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Cancel' }))],
+      ["Escape, answered by the page's Cancel", () => escape()],
+    ])('still shows the typed value when the page resets the form as %s ends an edit', (_, end) => {
+      withAnimations(() => {
+        renderCard({ loadsRow: true, resetsDraft: true })
+        fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+        fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
+        end()
+        noDialog()
+        expect(slot().textContent).toBe('+ New card')
+        expect((formInGhost().querySelector('input') as HTMLInputElement).value).toBe('Visa Signature')
       })
     })
   })
