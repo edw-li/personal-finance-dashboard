@@ -333,14 +333,21 @@ describe('VestExceptionsPanel — the form as an inset (2026-12-08 manage tabs r
     fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
     expect(createVestException).toHaveBeenCalledTimes(1)
     const close = () => screen.getByRole('button', { name: 'Close the new exception form' }) as HTMLButtonElement
-    // Still offered, so the foot does not jump — only held.
-    expect(close().disabled).toBe(true)
+    // Still offered, so the foot does not jump — only held, the house way: quiet, never natively
+    // disabled (that would drop a caret on it to <body>), and a press is swallowed.
+    expect(close().getAttribute('aria-disabled')).toBe('true')
+    expect(close().disabled).toBe(false)
+    fireEvent.click(close())
+    expect(exceptionForm().hidden).toBe(false)
     fireEvent.keyDown(field('Scheduled date'), { key: 'Escape' })
     expect(exceptionForm().hidden).toBe(false)
 
     await act(async () => land({ data: JUNE, batchId: 'batch-7' }))
-    // The save, its reload included, has landed: Close is Close again.
-    await waitFor(() => expect(close().disabled).toBe(false))
+    // The save, its reload included, has landed: Close is Close again, and Escape puts the form away
+    // once more (the grants card's test presses Close itself).
+    await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
     expect(exceptionForm().hidden).toBe(false)
+    fireEvent.keyDown(field('Scheduled date'), { key: 'Escape' })
+    expect(exceptionForm().hidden).toBe(true)
   })
 })

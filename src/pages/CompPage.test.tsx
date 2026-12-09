@@ -1586,17 +1586,23 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(vi.mocked(createRsuGrant)).toHaveBeenCalledTimes(1)
     const close = () =>
       within(grantForm()).getByRole('button', { name: 'Close the new grant form' }) as HTMLButtonElement
-    // Still offered, so the foot does not jump — only held.
-    expect(close().disabled).toBe(true)
+    // Still offered, so the foot does not jump — only held, the house way: quiet, never natively
+    // disabled (that would drop a caret on it to <body>), and a press is swallowed.
+    expect(close().getAttribute('aria-disabled')).toBe('true')
+    expect(close().disabled).toBe(false)
+    fireEvent.click(close())
+    expect(grantForm().hidden).toBe(false)
     fireEvent.keyDown(field('Label'), { key: 'Escape' })
     expect(grantForm().hidden).toBe(false)
 
     await act(async () => {
       slow.resolve(GRANT_NEW_HIRE)
     })
-    // The save, its reload included, has landed: Close is Close again.
-    await waitFor(() => expect(close().disabled).toBe(false))
+    // The save, its reload included, has landed: Close is Close again, and closes.
+    await waitFor(() => expect(close().getAttribute('aria-disabled')).toBeNull())
     expect(grantForm().hidden).toBe(false)
+    fireEvent.click(close())
+    expect(grantForm().hidden).toBe(true)
   })
 })
 
