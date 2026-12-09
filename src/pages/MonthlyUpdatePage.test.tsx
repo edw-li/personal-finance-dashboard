@@ -1069,9 +1069,10 @@ it('shows the budget in a column of its own, tones it when over, and never block
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
   const food = await screen.findByLabelText('Food')
   const cell = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col') as HTMLElement
-  // Within budget (seeded 0.00): the figure alone, muted by its column, untoned.
+  // Within budget (seeded 0.00): the figure alone, muted by its column, untoned, no hover words.
   expect(cell.textContent).toBe('$200.00')
   expect((cell.querySelector('.entry-budget') as HTMLElement).className).toBe('entry-budget')
+  expect((cell.querySelector('.entry-budget') as HTMLElement).hasAttribute('title')).toBe(false)
   // Nothing under the box any more: every row is one box tall, and the amounts line up.
   expect((food.closest('td') as HTMLElement).querySelector('.entry-budget')).toBeNull()
   // Typing past the budget tones it — with the glyph and the words, never colour alone.
@@ -1081,6 +1082,8 @@ it('shows the budget in a column of its own, tones it when over, and never block
   expect(budget.textContent).toBe('▲ $200.00 — over budget')
   expect(budget.querySelector('[aria-hidden="true"]')?.textContent).toBe('▲ ')
   expect(budget.querySelector('.visually-hidden')?.textContent).toBe(' — over budget')
+  // A mouse gets the words too: "▲ $200.00" alone under a Budget head could read as a raised budget.
+  expect(budget.getAttribute('title')).toBe('Over budget')
   // Advice, not validation (spec §4.1): the step advances and the PUT carries the amount.
   const next = screen.getByRole('button', { name: /next: review/i }) as HTMLButtonElement
   expect(next.disabled).toBe(false)
@@ -1094,6 +1097,28 @@ it('shows the budget in a column of its own, tones it when over, and never block
   })
 })
 
+it('leaves a category spent exactly at its budget untoned: over means past it, not at it', async () => {
+  vi.mocked(spendingApi.fetchSpendingMonth).mockResolvedValue({
+    month: '2026-08-01',
+    exists: false,
+    net_pay: null,
+    amounts: [],
+    budgets: [{ category_id: 7, amount: '200.00' }],
+  })
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  const food = await screen.findByLabelText('Food')
+  fireEvent.change(food, { target: { value: '200.00' } })
+  // The Budget column is the row's only over-budget signal now, so its boundary is pinned: the
+  // budget spent to the cent is within it — no tone, no ▲, no hidden words, no hover title.
+  const budget = (food.closest('tr') as HTMLElement).querySelector('td.entry-budget-col .entry-budget') as HTMLElement
+  expect(budget.className).toBe('entry-budget')
+  expect(budget.textContent).toBe('$200.00')
+  expect(budget.querySelector('[aria-hidden="true"]')).toBeNull()
+  expect(budget.querySelector('.visually-hidden')).toBeNull()
+  expect(budget.hasAttribute('title')).toBe(false)
+})
+
 it('reads a dash in the Budget column of an unbudgeted row', async () => {
   renderWizard() // the default fetchSpendingMonth mock ships budgets: []
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
@@ -1103,13 +1128,18 @@ it('reads a dash in the Budget column of an unbudgeted row', async () => {
   expect(cell.querySelector('.entry-budget')).toBeNull()
 })
 
-it('heads the Budget column between Typical and the month', async () => {
+it('heads the Budget column between Typical and the month, each row’s Budget cell under it', async () => {
   renderWizard()
   fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
-  const table = (await screen.findByLabelText('Food')).closest('table') as HTMLElement
+  const food = await screen.findByLabelText('Food')
+  const table = food.closest('table') as HTMLElement
   expect(Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent)).toEqual([
     'Category', 'Typical (3-mo median)', 'Budget', 'August', 'Δ vs typical',
   ])
+  // The other tests find the body cells by class, which holds wherever the cell sits: this pins
+  // the Budget cell to the third column, under its head, not after the amount box under "August".
+  const cells = (food.closest('tr') as HTMLTableRowElement).cells
+  expect(cells[2].classList.contains('entry-budget-col')).toBe(true)
 })
 
 it('frames the take-home as the step’s sub-card, with the rules line between it and the table', async () => {
@@ -1126,7 +1156,17 @@ it('frames the take-home as the step’s sub-card, with the rules line between i
     'Type each category’s spend for August. A column pasted from a spreadsheet fills down from the box it lands in, in this order. A budget is a guide, never a limit.',
   )
   expect(rules.className).toBe('drill-hint form-rules')
+  expect(rules.hidden).toBe(false)
   expectInDocumentOrder(card, rules, screen.getByLabelText('Food').closest('table') as HTMLElement)
+})
+
+it('hides the rules line over a step with no categories to enter', async () => {
+  vi.mocked(spendingApi.fetchCategories).mockResolvedValue([])
+  renderWizard()
+  fireEvent.click(await screen.findByRole('button', { name: /^next: [a-z]+ spending$/i }))
+  // The take-home still stands; only the line about typing each category's spend has nothing to govern.
+  await screen.findByLabelText('Household take-home')
+  expect(screen.getByText(/^Type each category’s spend for August\./).hidden).toBe(true)
 })
 
 // --- owner grouping (2026-08-26 household spec §6) ---------------------------------------

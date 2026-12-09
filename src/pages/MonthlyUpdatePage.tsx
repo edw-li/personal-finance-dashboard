@@ -2193,8 +2193,9 @@ function MonthlyUpdateWizard() {
                 </label>
               </div>}
             </div>
-            {/* The entry rules, above the table they govern (spec §3.2). */}
-            <p className="drill-hint form-rules">
+            {/* The entry rules, above the table they govern (spec §3.2) — hidden once a finished load
+                leaves no category to type, the test the Balances table hides by over no accounts. */}
+            <p className="drill-hint form-rules" hidden={!loading && categories.length === 0}>
               Type each category’s spend for {monthNameOf(month)}. A column pasted from a spreadsheet
               fills down from the box it lands in, in this order. A budget is a guide, never a limit.
             </p>
@@ -2240,7 +2241,12 @@ function MonthlyUpdateWizard() {
                           colour alone (StatTile's grammar): the amount went UP past the budget. */}
                       <td className="num entry-budget-col">
                         {budget === undefined ? '—' : (
-                          <span className={`entry-budget${overBudget ? ' delta-negative' : ''}`}>
+                          <span
+                            className={`entry-budget${overBudget ? ' delta-negative' : ''}`}
+                            // Words for a mouse as well as a screen reader (the hidden span): a bare
+                            // "▲ $X" under a Budget head could read as the budget having gone up.
+                            title={overBudget ? 'Over budget' : undefined}
+                          >
                             {overBudget && <span aria-hidden="true">▲ </span>}
                             {formatCurrency(budget)}
                             {overBudget && <span className="visually-hidden"> — over budget</span>}
