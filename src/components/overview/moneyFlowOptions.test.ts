@@ -5,7 +5,7 @@ import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL } from '../../charts/grammar'
 import { SANKEY_MARKS } from '../../charts/sankey'
 import { NORMAL_VISION_FLOOR, deltaEBothThemes, distinguishable } from '../../testing/perceptual'
-import { geometry } from '../../testing/sankeyCopy'
+import { NODE_COPY_KEYS, figuresIn, geometry } from '../../testing/sankeyCopy'
 import { MUTED, NEGATIVE, OTHER_SERIES_COLOR, PALETTE, POSITIVE, SEQUENTIAL_BLUE } from '../../charts/theme'
 import type { MoneyFlowCategoryTotal, MoneyFlowOut } from '../../types/api'
 import {
@@ -899,6 +899,382 @@ describe('moneyFlowOption — the tooltip text it always printed', () => {
     expect(format({ dataType: 'edge', data: { source: 'Take-home cash', target: 'Saved' } })).toBe(
       '<strong>$76,000.00</strong><br/>Take-home cash → Saved',
     )
+  })
+})
+
+// --- the explain copy (2026-12-09 dialog surfaces spec §5.1) ------------------------------
+describe('moneyFlowOption — the explain copy', () => {
+  interface CopyNode {
+    name: string
+    value: number
+    kind?: string
+    description?: string
+    notes?: string[]
+  }
+  interface CopyLink {
+    source: string
+    target: string
+    description?: string
+  }
+  /** The raw series — the copy included — as the explain dialog's adapter reads it. */
+  const rawOf = (option: EChartsOption) =>
+    (option as unknown as { series: { data: CopyNode[]; links: CopyLink[] }[] }).series[0]
+  const optionOf = (flow: MoneyFlowOut, fold: CategoryFold | null = FOLD, todayIso: string | null = '2026-09-23') =>
+    moneyFlowOption(flow, { fold, todayIso })!
+  const wordsOf = (flow: MoneyFlowOut, fold: CategoryFold | null = FOLD, todayIso: string | null = '2026-09-23') =>
+    rawOf(optionOf(flow, fold, todayIso)).data.map(({ name, kind, description, notes }) => ({ name, kind, description, notes }))
+  const wordsFor = (flow: MoneyFlowOut, name: string, fold: CategoryFold | null = FOLD, todayIso: string | null = '2026-09-23') =>
+    wordsOf(flow, fold, todayIso).find((node) => node.name === name)
+
+  const MATCHED = 'the months with both take-home and spending entered'
+  const PENDING =
+    "Take-home for the year's months without it entered: an estimate, drawn dashed because it was computed rather than " +
+    'entered. Entering their take-home on Monthly update → Spending replaces it.'
+  const REFUNDS =
+    'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund the rest.'
+  const DRAWDOWN = `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`
+  const UNMATCHED = 'Take-home entered for months with no spending entered — it joins the spending fan once their spending is entered.'
+  const category = (name: string) => `What went to ${name} over ${MATCHED}, as entered on Monthly update → Spending.`
+  const OTHER = `Every living or tax category without a node of its own, added together over ${MATCHED}.`
+
+  // Every branch the builder draws, on the shapes the tests above already pin.
+  const split = () =>
+    flowOut({
+      sources: {
+        salary_and_bonus: '220000.00',
+        rsu_vests: '80000.00',
+        espp: '4000.00',
+        investment_income: '2500.00',
+        other_income: '1000.00',
+        salary_people: [
+          { name: 'Me', amount: '132000.00' },
+          { name: 'Sam', amount: '88000.00' },
+        ],
+      },
+    })
+  const partial = () =>
+    flowOut({
+      take_home_cash: '52000.00',
+      take_home_matched: '52000.00',
+      take_home_pending: '26000.00',
+      take_home_months_entered: 8,
+      retained_equity: '135183.95',
+      matched_months: YEAR.slice(0, 8),
+      take_home_pending_months: YEAR.slice(8),
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '16000.00' }],
+      total_spend: '16000.00',
+      saved: '36000.00',
+    })
+  const beforeTracking = () =>
+    flowOut({
+      year: 2025,
+      take_home_cash: '50000.00',
+      take_home_matched: '50000.00',
+      take_home_pending: '10000.00',
+      take_home_months_entered: 10,
+      retained_equity: '153183.95',
+      matched_months: Array.from({ length: 10 }, (_, i) => `2025-${String(i + 3).padStart(2, '0')}-01`),
+      take_home_pending_months: ['2025-01-01', '2025-02-01'],
+      tracking_start: '2025-03-01',
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '20000.00' }],
+      total_spend: '20000.00',
+      saved: '30000.00',
+    })
+  const unmatched = () =>
+    flowOut({
+      take_home_cash: '15100.00',
+      take_home_matched: '5000.00',
+      take_home_unmatched: '10100.00',
+      take_home_unmatched_months: ['2026-02-01', '2026-03-01'],
+      matched_months: ['2026-01-01'],
+      retained_equity: '198083.95',
+      category_totals: [{ category_id: 1, name: 'Rent', kind: 'living', amount: '2000.00' }],
+      total_spend: '2000.00',
+      saved: '3000.00',
+    })
+  const refunds = () =>
+    flowOut({
+      take_home_cash: '52000.00',
+      take_home_matched: '52000.00',
+      refunds: '300.00',
+      retained_equity: '161183.95',
+      category_totals: [
+        { category_id: 1, name: 'Rent', kind: 'living', amount: '16000.00' },
+        { category_id: 9, name: 'Returns', kind: 'living', amount: '-300.00' },
+      ],
+      total_spend: '16000.00',
+      saved: '36300.00',
+    })
+  const deficit = () =>
+    flowOut({
+      take_home_cash: '10000.00',
+      take_home_matched: '10000.00',
+      retained_equity: '203183.95',
+      refunds: '300.00',
+      category_totals: [
+        { category_id: 1, name: 'Rent', kind: 'living', amount: '16000.00' },
+        { category_id: 9, name: 'Returns', kind: 'living', amount: '-300.00' },
+      ],
+      total_spend: '16000.00',
+      saved: '-5700.00',
+    })
+  const collisions = () =>
+    flowOut({
+      category_totals: [
+        { category_id: 1, name: 'Taxes', kind: 'tax', amount: '24000.00' },
+        { category_id: 2, name: 'Gross income', kind: 'living', amount: '6000.00' },
+        { category_id: 3, name: 'RSU vests', kind: 'living', amount: '4200.00' },
+      ],
+      total_spend: '34200.00',
+      saved: '85800.00',
+    })
+  const realOther = () =>
+    flowOut({
+      category_totals: [
+        { category_id: 1, name: 'Other', kind: 'living', amount: '24000.00' },
+        { category_id: 2, name: 'Tiny', kind: 'living', amount: '1000.00' },
+      ],
+      total_spend: '25000.00',
+      saved: '95000.00',
+    })
+  const OTHER_FOLD: CategoryFold = { ids: [1], colors: new Map([[1, CATEGORY_HUES[0]]]) }
+  const preWindow = () =>
+    flowOut({
+      category_totals: undefined,
+      take_home_matched: undefined,
+      refunds: undefined,
+      categories: [
+        { name: 'Rent', amount: '24000.00' },
+        { name: 'Food', amount: '6000.00' },
+      ],
+      other_spend: '14000.00',
+    })
+  const everyFlow = (): [string, MoneyFlowOut, CategoryFold | null, string | null][] => [
+    ['complete year', flowOut(), FOLD, '2026-09-23'],
+    ['complete year, its own fold', flowOut(), null, '2026-09-23'],
+    ['split salary', split(), FOLD, '2026-09-23'],
+    ['partial year', partial(), null, '2026-09-23'],
+    ['partial year, no clock', partial(), null, null],
+    ['before tracking', beforeTracking(), null, '2026-09-23'],
+    ['count-named estimate', { ...partial(), take_home_pending_months: undefined }, null, '2026-09-23'],
+    ['pay without spending', unmatched(), null, '2026-09-23'],
+    ['refunds', refunds(), null, '2026-09-23'],
+    ['deficit with refunds', deficit(), null, '2026-09-23'],
+    ['collisions', collisions(), null, '2026-09-23'],
+    ['a real Other', realOther(), OTHER_FOLD, '2026-09-23'],
+    ['before the window', preWindow(), null, '2026-09-23'],
+  ]
+
+  it('a complete year says what every node is, the Taxes node listing its jurisdictions', () => {
+    const fromInputs = 'Taxes → Inputs'
+    expect(wordsOf(flowOut())).toEqual([
+      { name: 'Salary & bonus', kind: 'salary_and_bonus', description: `The year's salary and bonuses, from its tax inputs on ${fromInputs}.` },
+      {
+        name: 'RSU vests',
+        kind: 'rsu_vests',
+        description: `The year's RSU income — the Stock/RSUs Sold line of its W-2 income, entered on ${fromInputs}.`,
+      },
+      {
+        name: 'ESPP',
+        kind: 'espp',
+        description:
+          `The year's ESPP income — the ESPP Sale Component line of its W-2 income, entered on ${fromInputs}. ` +
+          'Capital gains on ESPP shares are not in it; they count in Other income.',
+      },
+      {
+        name: 'Investment income',
+        kind: 'investment_income',
+        description:
+          `The year's dividends, interest and capital gains, from its tax inputs on ${fromInputs}. ` +
+          'Capital gains on ESPP shares are not in it; they count in Other income.',
+      },
+      {
+        name: 'Other income',
+        kind: 'other_income',
+        description:
+          'What is left of gross income once salary and bonus, RSU vests, ESPP and investment income are taken out — ' +
+          "such as other 1099 income, the employer's HSA contribution and capital gains on ESPP shares.",
+      },
+      {
+        name: 'Gross income',
+        kind: 'gross_income',
+        description: `The year's gross income — the full figure from its tax inputs (${fromInputs}) through the tax engine. The income sources add up to it.`,
+      },
+      {
+        name: 'Taxes',
+        kind: 'taxes',
+        description: `The year's total tax, every jurisdiction together — the full figure from its tax inputs (${fromInputs}) through the tax engine.`,
+        notes: [
+          'Federal $26,520.00',
+          'State $14,225.00',
+          'Medicare $4,345.65',
+          'Social Security $18,581.40',
+          'Disability $3,344.00',
+          'Capital gains $0.00',
+          'NIIT $123.45',
+        ],
+      },
+      {
+        name: 'Pre-tax savings',
+        kind: 'pre_tax_savings',
+        // The Taxes → Inputs card's own note, then the card's three lines.
+        description: `Pre-tax payroll contributions for the whole year — Traditional 401(k) and HSA, the employer's HSA share included — entered on ${fromInputs}.`,
+      },
+      {
+        name: 'Retained equity & other',
+        kind: 'retained_equity',
+        // The card hint's residual sentence.
+        description:
+          'The residual: what is left of gross income after taxes, pre-tax savings and take-home, entered or estimated — ' +
+          '≈ vest shares kept + ESPP contributions + timing between W-2 income and cash.',
+      },
+      {
+        name: 'Take-home cash',
+        kind: 'take_home_cash',
+        description: "The take-home entered for the year's months on Monthly update → Spending — actual received pay.",
+      },
+      ...['Rent', 'Food', 'Travel', 'Utilities', 'Insurance'].map((name) => ({ name, kind: 'category', description: category(name) })),
+      { name: 'Other', kind: 'other_spend', description: OTHER },
+      {
+        name: 'Saved',
+        kind: 'saved',
+        // The card hint's words, the glossary's cash saved between them.
+        description: `Cash saved over ${MATCHED} — take-home minus living spend and tax paid — so Saved matches the Year-to-date card's cash saved.`,
+      },
+    ])
+    // A payload from before NIIT: six lines, as the tooltip prints.
+    const sixKeys = flowOut({
+      taxes: {
+        total: '66892.60',
+        federal: '26520.00',
+        state: '14225.00',
+        medicare: '4345.65',
+        social_security: '18581.40',
+        disability: '3344.00',
+        capital_gains: '0.00',
+      },
+    })
+    expect(wordsFor(sixKeys, 'Taxes')?.notes).toEqual([
+      'Federal $26,520.00',
+      'State $14,225.00',
+      'Medicare $4,345.65',
+      'Social Security $18,581.40',
+      'Disability $3,344.00',
+      'Capital gains $0.00',
+    ])
+  })
+
+  it('a split names each earner in their own words', () => {
+    expect(wordsOf(split()).slice(0, 2)).toEqual([
+      { name: 'Salary — Me', kind: 'salary_person', description: "Me's salary and bonuses for the year, from their tax inputs on Taxes → Inputs." },
+      { name: 'Salary — Sam', kind: 'salary_person', description: "Sam's salary and bonuses for the year, from their tax inputs on Taxes → Inputs." },
+    ])
+  })
+
+  it('the estimate, the terminal, refunds and drawdown say what they are — the estimate’s figures in its note', () => {
+    expect(wordsFor(partial(), 'Est. take-home, Sep–Dec')).toEqual({
+      name: 'Est. take-home, Sep–Dec',
+      kind: 'take_home_pending',
+      description: PENDING,
+      notes: [
+        'Estimated: the average take-home of the 8 entered months × 4. Sep is still in progress; Oct–Dec are not earned yet. ' +
+          'Entering them replaces the estimate.',
+      ],
+    })
+    expect(wordsFor(partial(), 'Est. take-home, Sep–Dec', null, null)?.notes).toEqual([
+      'Estimated: the average take-home of the 8 entered months × 4. Sep–Dec have no take-home entered. Entering them replaces the estimate.',
+    ])
+    expect(wordsFor({ ...partial(), take_home_pending_months: undefined }, 'Est. take-home (4 months)', null)).toEqual({
+      name: 'Est. take-home (4 months)',
+      kind: 'take_home_pending',
+      description: PENDING,
+      notes: ['Estimated: the average take-home of the 8 entered months × 4. Entering them replaces the estimate.'],
+    })
+    expect(wordsFor(unmatched(), 'Take-home, spending not entered (Feb–Mar)', null)).toEqual({
+      name: 'Take-home, spending not entered (Feb–Mar)',
+      kind: 'take_home_unmatched',
+      description: UNMATCHED,
+    })
+    expect(wordsFor(deficit(), 'Refunds & credits', null)).toEqual({ name: 'Refunds & credits', kind: 'refunds', description: REFUNDS })
+    expect(wordsFor(deficit(), 'Drawdown', null)).toEqual({ name: 'Drawdown', kind: 'drawdown', description: DRAWDOWN })
+  })
+
+  it('names a category by its own name, and tells the fold’s Other from a real one', () => {
+    const renamed = wordsOf(collisions(), null).filter((node) => node.name.endsWith(' (spending)'))
+    expect(renamed).toEqual([
+      { name: 'Taxes (spending)', kind: 'category', description: category('Taxes') },
+      { name: 'Gross income (spending)', kind: 'category', description: category('Gross income') },
+      { name: 'RSU vests (spending)', kind: 'category', description: category('RSU vests') },
+    ])
+    expect(wordsFor(realOther(), 'Other', OTHER_FOLD)).toEqual({ name: 'Other', kind: 'category', description: category('Other') })
+    expect(wordsFor(realOther(), 'Other (spending)', OTHER_FOLD)).toEqual({ name: 'Other (spending)', kind: 'other_spend', description: OTHER })
+    expect(wordsOf(preWindow(), null).filter((node) => node.kind === 'category' || node.kind === 'other_spend')).toEqual([
+      { name: 'Rent', kind: 'category', description: category('Rent') },
+      { name: 'Food', kind: 'category', description: category('Food') },
+      { name: 'Other', kind: 'other_spend', description: OTHER },
+    ])
+  })
+
+  // One copy: the tooltip prints the node's own words, so the dialog and the tooltip cannot drift.
+  it('the tooltip prints the node’s own notes and words — change them and the tooltip follows', () => {
+    const option = optionOf(flowOut())
+    const format = tooltipOf(option)
+    const taxes = rawOf(option).data.find((node) => node.name === 'Taxes')!
+    expect(format({ dataType: 'node', name: 'Taxes' })).toBe(`<strong>$67,016.05</strong><br/>Taxes<br/>${taxes.notes!.join('<br/>')}`)
+    taxes.notes = ['Federal <b>1</b>']
+    expect(format({ dataType: 'node', name: 'Taxes' })).toBe('<strong>$67,016.05</strong><br/>Taxes<br/>Federal &lt;b&gt;1&lt;/b&gt;')
+
+    const estimated = optionOf(partial(), null)
+    const estimate = rawOf(estimated).data.find((node) => node.kind === 'take_home_pending')!
+    expect(tooltipOf(estimated)({ dataType: 'node', name: estimate.name })).toBe(
+      `<strong>$26,000.00</strong><br/>${estimate.name}<br/>${estimate.notes![0]}`,
+    )
+    estimate.notes = ['Changed.']
+    expect(tooltipOf(estimated)({ dataType: 'node', name: estimate.name })).toBe(`<strong>$26,000.00</strong><br/>${estimate.name}<br/>Changed.`)
+
+    for (const [flow, name, figure] of [
+      [unmatched(), 'Take-home, spending not entered (Feb–Mar)', '$10,100.00'],
+      [refunds(), 'Refunds & credits', '$300.00'],
+    ] as const) {
+      const drawn = optionOf(flow, null)
+      const node = rawOf(drawn).data.find((candidate) => candidate.name === name)!
+      expect(tooltipOf(drawn)({ dataType: 'node', name })).toBe(`<strong>${figure}</strong><br/>${name}<br/>${node.description}`)
+      node.description = 'Changed & said once.'
+      expect(tooltipOf(drawn)({ dataType: 'node', name })).toBe(`<strong>${figure}</strong><br/>${name}<br/>Changed &amp; said once.`)
+    }
+  })
+
+  it('gives every node of every branch a kind and words, and every link its lead and then its target’s words', () => {
+    for (const [label, flow, fold, todayIso] of everyFlow()) {
+      const { data, links } = rawOf(optionOf(flow, fold, todayIso))
+      const words = new Map(data.map((node) => [node.name, node.description]))
+      for (const node of data) {
+        expect(node.kind, `${label}: ${node.name}`).toMatch(/^[a-z0-9_]+$/)
+        expect(node.description, `${label}: ${node.name}`).toMatch(/\S/)
+      }
+      for (const link of links) {
+        expect(link.description, label).toBe(`Part of ${link.source} that goes to ${link.target}. ${words.get(link.target)}`)
+      }
+    }
+  })
+
+  it('puts no figure in a description — the figures are the dialog’s, and the notes’ own', () => {
+    for (const [label, flow, fold, todayIso] of everyFlow()) {
+      const { data, links } = rawOf(optionOf(flow, fold, todayIso))
+      for (const node of data) expect(figuresIn(node.description ?? '', [node.name]), `${label}: ${node.name}`).toEqual([])
+      for (const link of links) expect(figuresIn(link.description ?? '', [link.source, link.target]), label).toEqual([])
+    }
+  })
+
+  it('adds the copy beside the drawing and nothing else', () => {
+    const drawn = ['name', 'value', 'depth', 'itemStyle']
+    for (const [label, flow, fold, todayIso] of everyFlow()) {
+      const { data, links } = (optionOf(flow, fold, todayIso) as unknown as { series: { data: object[]; links: object[] }[] }).series[0]
+      for (const node of data) {
+        expect(Object.keys(node).filter((key) => !drawn.includes(key) && !NODE_COPY_KEYS.includes(key)), label).toEqual([])
+      }
+      for (const link of links) expect(Object.keys(link).sort(), label).toEqual(['description', 'source', 'target', 'value'])
+    }
   })
 })
 

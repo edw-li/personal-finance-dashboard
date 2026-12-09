@@ -18,7 +18,7 @@ import { ENTITY, SALARY_TINTS, foldCategories, foldColor } from '../../charts/en
 import type { CategoryFold } from '../../charts/entities'
 import { DEFICIT_DECAL, fanCents } from '../../charts/grammar'
 import { monthOrdinal as ordinal, monthRuns, monthWords, runWords } from '../../charts/windowWords'
-import { SANKEY_MARKS, claimNodeName, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
+import { SANKEY_MARKS, claimNodeName, describeLinks, makeSankeyTooltipFormatter, sankeyCsv } from '../../charts/sankey'
 import type { SankeyLink, SankeyNode } from '../../charts/sankey'
 import { brandTooltip } from '../../charts/tooltip'
 import type { MoneyFlowCategoryTotal, MoneyFlowOut } from '../../types/api'
@@ -48,19 +48,100 @@ const OTHER_SPEND = 'Other'
 const SALARY = 'Salary & bonus'
 const SALARY_PREFIX = 'Salary — '
 
+// What each node is, in plain words (2026-12-09 dialog surfaces spec §5.1): written once, here
+// and in SOURCES below, beside the code that computes the node. The explain dialog reads them,
+// and so does this card's tooltip for the four nodes it has always explained. No figure in a
+// description — the dialog prints the figures; a note may carry the chart's own (the Taxes
+// lines, the estimate's counts). Plain text: a name goes in as typed, and the reader escapes.
+// Income and taxes are the server's money_flow.py over the year's tax inputs; the right-hand
+// side is its matched months (the card hint).
+const MATCHED = 'the months with both take-home and spending entered'
+const WORDS = {
+  // SALARY_KEYS: latest_w2_income, w2_bonuses, w2_salary_checkpoint.
+  salary: "The year's salary and bonuses, from its tax inputs on Taxes → Inputs.",
+  // overview._salary_by_person: the same keys, per person.
+  salaryOf: (name: string) => `${name}'s salary and bonuses for the year, from their tax inputs on Taxes → Inputs.`,
+  // breakdown.totals.gross_income — the balancing Other income makes the sources sum to it.
+  gross:
+    "The year's gross income — the full figure from its tax inputs (Taxes → Inputs) through the tax engine. " +
+    'The income sources add up to it.',
+  taxes:
+    "The year's total tax, every jurisdiction together — the full figure from its tax inputs (Taxes → Inputs) " +
+    'through the tax engine.',
+  // PRETAX_KEYS, in the Taxes → Inputs card's own note (inputGroups 'Retirement & HSA').
+  preTax:
+    "Pre-tax payroll contributions for the whole year — Traditional 401(k) and HSA, the employer's HSA share " +
+    'included — entered on Taxes → Inputs.',
+  // gross − taxes − pre-tax − take-home cash − the estimate; the card hint's residual words.
+  retained:
+    'The residual: what is left of gross income after taxes, pre-tax savings and take-home, entered or estimated — ' +
+    '≈ vest shares kept + ESPP contributions + timing between W-2 income and cash.',
+  // net_pay_sum: every entered month of the year.
+  takeHome: "The take-home entered for the year's months on Monthly update → Spending — actual received pay.",
+  // The mean of the entered months × the missing ones; the note says how, with its counts.
+  pending:
+    "Take-home for the year's months without it entered: an estimate, drawn dashed because it was computed rather " +
+    'than entered. Entering their take-home on Monthly update → Spending replaces it.',
+  // −Σ the net-negative category totals over the window.
+  refunds:
+    'Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund ' +
+    'the rest.',
+  // −saved: spending beyond the window's take-home and refunds; fanCents splits it pro-rata.
+  drawdown: `Covers the overspend: what ${MATCHED} spent beyond their take-home and refunds. Each category draws on it in proportion to its size.`,
+  // category_totals: the window's living and tax categories.
+  category: (name: string) => `What went to ${name} over ${MATCHED}, as entered on Monthly update → Spending.`,
+  other: `Every living or tax category without a node of its own, added together over ${MATCHED}.`,
+  // window.cash_savings — the YTD card's figure; the hint's words, the glossary's cash saved.
+  saved: `Cash saved over ${MATCHED} — take-home minus living spend and tax paid — so Saved matches the Year-to-date card's cash saved.`,
+  unmatched: 'Take-home entered for months with no spending entered — it joins the spending fan once their spending is entered.',
+} as const
+
 // The four FIXED sources on their registry ENTITY colours: an omitted zero source never
 // reshuffles its neighbours' hues. Salary is not here because it is one node or many; it is
-// always emitted FIRST, on the salary hue family (SALARY_TINTS).
+// always emitted FIRST, on the salary hue family (SALARY_TINTS). Each source's kind is its key.
 const SOURCES: {
   key: keyof Omit<MoneyFlowOut['sources'], 'salary_and_bonus' | 'salary_people'>
   label: string
   color: string
+  description: string
 }[] = [
-  { key: 'rsu_vests', label: 'RSU vests', color: ENTITY.rsu },
-  { key: 'espp', label: 'ESPP', color: ENTITY.espp },
-  { key: 'investment_income', label: 'Investment income', color: ENTITY.investmentIncome },
+  {
+    key: 'rsu_vests',
+    label: 'RSU vests',
+    color: ENTITY.rsu,
+    // RSU_KEY: w2_stock_rsus_sold, shown "Stock/RSUs Sold" in the Other W2 Income card.
+    description: "The year's RSU income — the Stock/RSUs Sold line of its W-2 income, entered on Taxes → Inputs.",
+  },
+  {
+    key: 'espp',
+    label: 'ESPP',
+    color: ENTITY.espp,
+    // ESPP_KEY: w2_espp_sale_component. The STCG/LTCG ESPP components are in the engine's gross
+    // and in neither named source, so the balancing Other income carries them.
+    description:
+      "The year's ESPP income — the ESPP Sale Component line of its W-2 income, entered on Taxes → Inputs. " +
+      'Capital gains on ESPP shares are not in it; they count in Other income.',
+  },
+  {
+    key: 'investment_income',
+    label: 'Investment income',
+    color: ENTITY.investmentIncome,
+    // INVESTMENT_KEYS: the engine's gross-income components, the ESPP gain components aside.
+    description:
+      "The year's dividends, interest and capital gains, from its tax inputs on Taxes → Inputs. " +
+      'Capital gains on ESPP shares are not in it; they count in Other income.',
+  },
   // The BALANCING remainder of income (gross minus the named four): the Other gray.
-  { key: 'other_income', label: 'Other income', color: ENTITY.otherIncome },
+  {
+    key: 'other_income',
+    label: 'Other income',
+    color: ENTITY.otherIncome,
+    // money_flow.py: it carries other_income_1099, the W-2's employer HSA, w2_other and the
+    // ESPP gain components.
+    description:
+      'What is left of gross income once salary and bonus, RSU vests, ESPP and investment income are taken out — ' +
+      "such as other 1099 income, the employer's HSA contribution and capital gains on ESPP shares.",
+  },
 ]
 
 // The claim seed: every structural node this builder can emit, seeded UNCONDITIONALLY
@@ -82,21 +163,40 @@ const STRUCTURAL_NAMES = [
   ...SOURCES.map((source) => source.label),
 ]
 
+/** A depth-0 node before it is drawn: its label, figure, colour and words. */
+interface SourceNode {
+  label: string
+  value: number
+  color: string
+  kind: string
+  description: string
+}
+
 /** The depth-0 salary node(s): one per earner on a split payload, else the single node. */
-function salaryNodes(flow: MoneyFlowOut): { label: string; value: number; color: string }[] {
+function salaryNodes(flow: MoneyFlowOut): SourceNode[] {
   const people = flow.sources.salary_people
   if (people.length < 2) {
-    return [{ label: SALARY, value: Number(flow.sources.salary_and_bonus), color: ENTITY.salary }]
+    return [
+      {
+        label: SALARY,
+        value: Number(flow.sources.salary_and_bonus),
+        color: ENTITY.salary,
+        kind: 'salary_and_bonus',
+        description: WORDS.salary,
+      },
+    ]
   }
   return people.map((person, index) => ({
     label: `${SALARY_PREFIX}${person.name}`,
     value: Number(person.amount),
     color: SALARY_TINTS[Math.min(index, SALARY_TINTS.length - 1)],
+    kind: 'salary_person',
+    description: WORDS.salaryOf(person.name),
   }))
 }
 
-// The Taxes tooltip's per-jurisdiction lines (seven since the NIIT split), in the engine's
-// own order (tax_keys).
+// The Taxes node's per-jurisdiction lines (seven since the NIIT split), in the engine's
+// own order (tax_keys): its notes, which the tooltip prints and the explain dialog lists.
 const JURISDICTION_LINES: { key: keyof MoneyFlowOut['taxes']; label: string }[] = [
   { key: 'federal', label: 'Federal' },
   { key: 'state', label: 'State' },
@@ -186,6 +286,8 @@ interface Slice {
   name: string
   value: number
   color: string
+  kind: 'category' | 'other_spend'
+  description: string
 }
 
 /** The fan's category slices: the fold's categories in fold order (positive totals only — a
@@ -224,7 +326,14 @@ function fanSlices(flow: MoneyFlowOut, fold: CategoryFold | null, taken: Set<str
     inFold.add(id)
     const value = Number(total.amount)
     if (!(value >= A_CENT)) continue
-    slices.push({ name: claimNodeName(total.name, taken), value, color: foldColor(effective, id) })
+    slices.push({
+      name: claimNodeName(total.name, taken),
+      value,
+      color: foldColor(effective, id),
+      kind: 'category',
+      // Named as the user named it, not by its claimed node name.
+      description: WORDS.category(total.name),
+    })
   }
   let other = flow.category_totals === undefined && flow.other_spend !== null ? Number(flow.other_spend) : 0
   for (const [id, total] of byId) {
@@ -233,7 +342,15 @@ function fanSlices(flow: MoneyFlowOut, fold: CategoryFold | null, taken: Set<str
     if (value > 0) other += value
   }
   other = cents(other)
-  if (other >= A_CENT) slices.push({ name: claimNodeName(OTHER_SPEND, taken), value: other, color: ENTITY.other })
+  if (other >= A_CENT) {
+    slices.push({
+      name: claimNodeName(OTHER_SPEND, taken),
+      value: other,
+      color: ENTITY.other,
+      kind: 'other_spend',
+      description: WORDS.other,
+    })
+  }
   return slices
 }
 
@@ -302,30 +419,70 @@ export function moneyFlowOption(
   const nodes: SankeyNode[] = []
   const links: SankeyLink[] = []
 
-  const sourceNodes = [
+  const sourceNodes: SourceNode[] = [
     ...salary,
-    ...SOURCES.map((source) => ({ label: source.label, value: Number(flow.sources[source.key]), color: source.color })),
+    ...SOURCES.map((source) => ({
+      label: source.label,
+      value: Number(flow.sources[source.key]),
+      color: source.color,
+      kind: source.key,
+      description: source.description,
+    })),
   ]
   for (const source of sourceNodes) {
     if (source.value < A_CENT) continue
-    nodes.push({ name: source.label, value: source.value, depth: 0, itemStyle: { color: source.color } })
+    nodes.push({
+      name: source.label,
+      value: source.value,
+      depth: 0,
+      itemStyle: { color: source.color },
+      kind: source.kind,
+      description: source.description,
+    })
     links.push({ source: source.label, target: GROSS, value: source.value })
   }
   const gross = Number(flow.gross_income)
   if (links.length === 0 || gross < A_CENT) return null
-  nodes.push({ name: GROSS, value: gross, depth: 1, itemStyle: { color: ENTITY.structural } })
+  nodes.push({
+    name: GROSS,
+    value: gross,
+    depth: 1,
+    itemStyle: { color: ENTITY.structural },
+    kind: 'gross_income',
+    description: WORDS.gross,
+  })
 
   // The middle column: tax on the one tax hue, pre-tax savings on the kept green, the
-  // residual and take-home on the structural grey (neither is an entity of its own).
-  const mid: [string, number, string][] = [
-    [TAXES, Number(flow.taxes.total), ENTITY.tax],
-    [PRE_TAX, Number(flow.pre_tax_savings), ENTITY.preTaxSavings],
-    [RETAINED, Number(flow.retained_equity), ENTITY.structural],
-    [TAKE_HOME, takeHome, ENTITY.structural],
+  // residual and take-home on the structural grey (neither is an entity of its own). The Taxes
+  // node's notes are its per-jurisdiction lines, server figures verbatim: the tooltip prints
+  // them under the total, and the explain dialog lists them.
+  const taxLines = JURISDICTION_LINES.filter((line) => flow.taxes[line.key] !== undefined).map(
+    (line) => `${line.label} ${formatCurrency(flow.taxes[line.key])}`,
+  )
+  const mid: { name: string; value: number; color: string; copy: Pick<SankeyNode, 'kind' | 'description' | 'notes'> }[] = [
+    {
+      name: TAXES,
+      value: Number(flow.taxes.total),
+      color: ENTITY.tax,
+      copy: { kind: 'taxes', description: WORDS.taxes, notes: taxLines },
+    },
+    {
+      name: PRE_TAX,
+      value: Number(flow.pre_tax_savings),
+      color: ENTITY.preTaxSavings,
+      copy: { kind: 'pre_tax_savings', description: WORDS.preTax },
+    },
+    {
+      name: RETAINED,
+      value: Number(flow.retained_equity),
+      color: ENTITY.structural,
+      copy: { kind: 'retained_equity', description: WORDS.retained },
+    },
+    { name: TAKE_HOME, value: takeHome, color: ENTITY.structural, copy: { kind: 'take_home_cash', description: WORDS.takeHome } },
   ]
-  for (const [name, value, color] of mid) {
+  for (const { name, value, color, copy } of mid) {
     if (value < A_CENT) continue
-    nodes.push({ name, value, depth: 2, itemStyle: { color } })
+    nodes.push({ name, value, depth: 2, itemStyle: { color }, ...copy })
     links.push({ source: GROSS, target: name, value })
   }
 
@@ -346,11 +503,21 @@ export function moneyFlowOption(
     // changes from year to year — seeding it unconditionally would make a colliding
     // category's rendering depend on how much of the year is entered.
     taken.add(pendingName)
+    // How the estimate was computed and why its months are missing, with the counts: the note
+    // the tooltip prints under the figure and the explain dialog lists.
+    const reasons = pendingMonths === undefined ? '' : estimateSentence(pendingMonths, flow.tracking_start ?? null, todayIso)
+    const how =
+      `Estimated: the average take-home of the ${entered} entered ${entered === 1 ? 'month' : 'months'} × ${missingCount}.` +
+      (reasons === '' ? '' : ` ${reasons}.`) +
+      ' Entering them replaces the estimate.'
     nodes.push({
       name: pendingName,
       value: cents(pending),
       depth: 2,
       itemStyle: { color: ENTITY.structural, borderColor: ENTITY.structural, borderWidth: 1, borderType: 'dashed' },
+      kind: 'take_home_pending',
+      description: WORDS.pending,
+      notes: [how],
     })
     links.push({ source: GROSS, target: pendingName, value: cents(pending) })
   }
@@ -370,9 +537,27 @@ export function moneyFlowOption(
   // fabricate causality.
   const deficit = saved <= -A_CENT
   const drawsRefunds = refunds >= A_CENT
-  if (drawsRefunds) nodes.push({ name: REFUNDS, value: cents(refunds), depth: 2, itemStyle: { color: ENTITY.structural } })
+  if (drawsRefunds) {
+    nodes.push({
+      name: REFUNDS,
+      value: cents(refunds),
+      depth: 2,
+      itemStyle: { color: ENTITY.structural },
+      kind: 'refunds',
+      description: WORDS.refunds,
+    })
+  }
   // Hatched as well as red: the deficit red reads as the tax hue beside it (grammar DEFICIT_DECAL).
-  if (deficit) nodes.push({ name: DRAWDOWN, value: cents(-saved), depth: 2, itemStyle: { color: ENTITY.deficit, decal: DEFICIT_DECAL } })
+  if (deficit) {
+    nodes.push({
+      name: DRAWDOWN,
+      value: cents(-saved),
+      depth: 2,
+      itemStyle: { color: ENTITY.deficit, decal: DEFICIT_DECAL },
+      kind: 'drawdown',
+      description: WORDS.drawdown,
+    })
+  }
 
   const slices = fanSlices(flow, fold, taken)
   // In whole cents and exact on both sides (grammar fanCents): every source's links sum to its
@@ -387,67 +572,78 @@ export function moneyFlowOption(
     slices.map((slice) => Math.round(slice.value * 100)),
   )
   slices.forEach((slice, j) => {
-    nodes.push({ name: slice.name, value: slice.value, depth: 3, itemStyle: { color: slice.color } })
+    nodes.push({
+      name: slice.name,
+      value: slice.value,
+      depth: 3,
+      itemStyle: { color: slice.color },
+      kind: slice.kind,
+      description: slice.description,
+    })
     // Sub-cent slivers never exist in whole cents; a zero share draws no link.
     if (viaTakeHome[j] > 0) links.push({ source: TAKE_HOME, target: slice.name, value: viaTakeHome[j] / 100 })
     if (viaRefunds[j] > 0) links.push({ source: REFUNDS, target: slice.name, value: viaRefunds[j] / 100 })
     if (viaDrawdown[j] > 0) links.push({ source: DRAWDOWN, target: slice.name, value: viaDrawdown[j] / 100 })
   })
   if (!deficit && saved >= A_CENT) {
-    nodes.push({ name: SAVED, value: saved, depth: 3, itemStyle: { color: ENTITY.saved } })
+    nodes.push({
+      name: SAVED,
+      value: saved,
+      depth: 3,
+      itemStyle: { color: ENTITY.saved },
+      kind: 'saved',
+      description: WORDS.saved,
+    })
     links.push({ source: TAKE_HOME, target: SAVED, value: saved })
   }
   if (drawsUnmatched) {
-    nodes.push({ name: unmatchedName, value: cents(unmatched), depth: 3, itemStyle: { color: ENTITY.structural } })
+    nodes.push({
+      name: unmatchedName,
+      value: cents(unmatched),
+      depth: 3,
+      itemStyle: { color: ENTITY.structural },
+      kind: 'take_home_unmatched',
+      description: WORDS.unmatched,
+    })
     links.push({ source: TAKE_HOME, target: unmatchedName, value: cents(unmatched) })
   }
+
+  // Every link says whose money it is and where it goes: the lead, then its target's words.
+  const described = describeLinks(nodes, links)
 
   // The Taxes node alone gets an extended tooltip (spec §5: the jurisdictions, server
   // figures verbatim); the estimate, the refunds and the terminal say what they are; every
   // other node delegates to the shared factory so values can never drift from the page's
-  // figures. Labels are constants, digits and escaped month words — no raw user text.
-  const base = makeSankeyTooltipFormatter(nodes, links)
-  const taxLines = JURISDICTION_LINES.filter((line) => flow.taxes[line.key] !== undefined)
-    .map((line) => `${line.label} ${formatCurrency(flow.taxes[line.key])}`)
-    .join('<br/>')
-  const reasons = pendingMonths === undefined ? '' : estimateSentence(pendingMonths, flow.tracking_start ?? null, todayIso)
+  // figures. The words are the DRAWN node's own — its notes, or its description — the same
+  // fields the explain dialog reads, so the two can never say different things; plain text,
+  // escaped here. (Refunds & credits prints its name raw, as it always has.)
+  const base = makeSankeyTooltipFormatter(nodes, described)
+  const drawn = new Map(nodes.map((node) => [node.name, node]))
+  const notesOf = (name: string) => (drawn.get(name)?.notes ?? []).map(escapeHtml)
+  const wordsOf = (name: string) => escapeHtml(drawn.get(name)?.description ?? '')
   // Branded like the factory it wraps: this composition IS the grammar's sankey tooltip
   // with a few nodes' extended bodies, and conformance keys on the brand (chart spec §17).
   const formatter = brandTooltip((params: unknown): string => {
     const p = (Array.isArray(params) ? params[0] : params) as { dataType?: string; name?: string } | null
     const node = p !== null && p.dataType !== 'edge' ? p.name : undefined
     if (node === TAXES) {
-      return `<strong>${formatCurrency(flow.taxes.total)}</strong><br/>${TAXES}<br/>${taxLines}`
+      return `<strong>${formatCurrency(flow.taxes.total)}</strong><br/>${TAXES}<br/>${notesOf(TAXES).join('<br/>')}`
     }
     if (drawsPending && node === pendingName) {
-      return (
-        `<strong>${formatCurrency(cents(pending))}</strong><br/>${escapeHtml(pendingName)}<br/>` +
-        `Estimated: the average take-home of the ${entered} entered ` +
-        `${entered === 1 ? 'month' : 'months'} × ${missingCount}.` +
-        (reasons === '' ? '' : ` ${escapeHtml(reasons)}.`) +
-        ' Entering them replaces the estimate.'
-      )
+      return `<strong>${formatCurrency(cents(pending))}</strong><br/>${escapeHtml(pendingName)}<br/>${notesOf(pendingName).join(' ')}`
     }
     if (drawsUnmatched && node === unmatchedName) {
-      return (
-        `<strong>${formatCurrency(cents(unmatched))}</strong><br/>${escapeHtml(unmatchedName)}<br/>` +
-        'Take-home entered for months with no spending entered — it joins the spending fan once ' +
-        'their spending is entered.'
-      )
+      return `<strong>${formatCurrency(cents(unmatched))}</strong><br/>${escapeHtml(unmatchedName)}<br/>${wordsOf(unmatchedName)}`
     }
     if (drawsRefunds && node === REFUNDS) {
-      return (
-        `<strong>${formatCurrency(cents(refunds))}</strong><br/>${REFUNDS}<br/>` +
-        'Categories whose refunds outweighed their spending over these months — money that came ' +
-        'back, so it helps fund the rest.'
-      )
+      return `<strong>${formatCurrency(cents(refunds))}</strong><br/>${REFUNDS}<br/>${wordsOf(REFUNDS)}`
     }
     return base(params)
   })
 
   return {
     tooltip: { trigger: 'item', formatter },
-    series: [{ ...SANKEY_MARKS, data: nodes, links }],
+    series: [{ ...SANKEY_MARKS, data: nodes, links: described }],
   }
 }
 
