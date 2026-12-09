@@ -31,7 +31,7 @@
 
 ## 1. The field contract (lane F2's adapter reads exactly these)
 
-- **Node datum:** `{ name, value, depth?, itemStyle, kind?: string, description?: string, notes?: string[] }`.
+- **Node datum:** `{ name, value, depth?, itemStyle, kind?: string, description?: string, notes?: string[], share?: { value: number; of: string } }`. `share` was added by the spec review (C5); §2.4 says which whole each chart's shares are of.
 - **Link datum:** `{ source, target, value, description?: string }`.
 - **Text rules:**
   - Descriptions and notes are **plain text**. The dialog renders them as React text; a tooltip escapes them.
@@ -72,16 +72,16 @@ Income and taxes are the server's tax-engine figures; the right-hand side covers
 |---|---|---|
 | `salary_and_bonus` | Salary & bonus | The year's salary and bonuses, from its tax inputs on Taxes → Inputs. (`SALARY_KEYS`) |
 | `salary_person` | Salary — {name} | {name}'s salary and bonuses for the year, from their tax inputs on Taxes → Inputs. (`_salary_by_person`: the same keys per person) |
-| `rsu_vests` | RSU vests | The year's RSU income — the Stock/RSUs sold line of its tax inputs on Taxes → Inputs. (`RSU_KEY = w2_stock_rsus_sold`) |
-| `espp` | ESPP | The year's ESPP income — the ESPP sale component line of its tax inputs on Taxes → Inputs. (`ESPP_KEY`) |
-| `investment_income` | Investment income | The year's dividends, interest and capital gains, from its tax inputs on Taxes → Inputs. Gains on ESPP shares are not in it; they count in Other income. (`INVESTMENT_KEYS`; the engine's gross adds the two ESPP gain components) |
-| `other_income` | Other income | What is left of gross income once salary and bonus, RSU vests, ESPP and investment income are taken out — such as other 1099 income, the employer's HSA deposit and gains on ESPP shares. (`other_income = gross_income - named`, the balancing node) |
+| `rsu_vests` | RSU vests | The year's RSU income — the Stock/RSUs Sold line of its W-2 income, entered on Taxes → Inputs. (`RSU_KEY = w2_stock_rsus_sold`, shown "Stock/RSUs Sold" in the Other W2 Income card) |
+| `espp` | ESPP | The year's ESPP income — the ESPP Sale Component line of its W-2 income, entered on Taxes → Inputs. Capital gains on ESPP shares are not in it; they count in Other income. (`ESPP_KEY = w2_espp_sale_component`; Taxes → Inputs also shows STCG and LTCG lines named "ESPP Sale Component", so the W-2 one is named as such) |
+| `investment_income` | Investment income | The year's dividends, interest and capital gains, from its tax inputs on Taxes → Inputs. Capital gains on ESPP shares are not in it; they count in Other income. (`INVESTMENT_KEYS`; the engine's gross adds the two ESPP gain components, `tax_service.py` 854-865) |
+| `other_income` | Other income | What is left of gross income once salary and bonus, RSU vests, ESPP and investment income are taken out — such as other 1099 income, the employer's HSA contribution and capital gains on ESPP shares. (`other_income = gross_income - named`, the balancing node; its docstring: other_income_1099, employer HSA, w2_other) |
 | `gross_income` | Gross income | The year's gross income — the full figure from its tax inputs (Taxes → Inputs) through the tax engine. The income sources add up to it. (hint 66) |
 | `taxes` | Taxes | The year's total tax, every jurisdiction together — the full figure from its tax inputs (Taxes → Inputs) through the tax engine. **Notes:** the tooltip's per-jurisdiction lines ("Federal $…", engine order, NIIT only when present), which the tooltip reads back. |
 | `pre_tax_savings` | Pre-tax savings | Pre-tax payroll contributions for the whole year — Traditional 401(k) and HSA, the employer's HSA share included — entered on Taxes → Inputs. (`PRETAX_KEYS`; `inputGroups.ts` 73) |
 | `retained_equity` | Retained equity & other | The residual: what is left of gross income after taxes, pre-tax savings and take-home, entered or estimated — ≈ vest shares kept + ESPP contributions + timing between W-2 income and cash. (`retained_equity = gross - taxes - pre_tax - take_home_cash - take_home_pending`; hint 66) |
-| `take_home_cash` | Take-home cash | The take-home entered for the year's months on Monthly update → Spending — actual received pay, before any of it was spent or saved. (`net_pay_sum`; dataSources "Take-home is actual received pay") |
-| `take_home_pending` | Est. take-home, {months} | Take-home for the year's months with none entered, estimated rather than entered — which is why it is drawn dashed. Take-home is entered on Monthly update → Spending. **Note:** the tooltip's sentence, verbatim with its figures and reasons ("Estimated: the average take-home of the 8 entered months × 4. Sep is still in progress; … Entering them replaces the estimate."), which the tooltip reads back. |
+| `take_home_cash` | Take-home cash | The take-home entered for the year's months on Monthly update → Spending — actual received pay. (`net_pay_sum`; dataSources "Take-home is actual received pay") |
+| `take_home_pending` | Est. take-home, {months} | Take-home for the year's months without it entered: an estimate, drawn dashed because it was computed rather than entered. Entering their take-home on Monthly update → Spending replaces it. **Note:** the tooltip's sentence, verbatim with its figures and reasons ("Estimated: the average take-home of the 8 entered months × 4. Sep is still in progress; … Entering them replaces the estimate."), which the tooltip reads back. |
 | `refunds` | Refunds & credits | Categories whose refunds outweighed their spending over these months — money that came back, so it helps fund the rest. (the tooltip's sentence, verbatim; the tooltip reads it back) |
 | `drawdown` | Drawdown | Covers the overspend: what the months with both take-home and spending entered spent beyond their take-home and refunds. Each category draws on it in proportion to its size. (`saved = take_home_matched + refunds - total_spend`; `fanCents`) |
 | `category` | {category} | What went to {category} over the months with both take-home and spending entered, as entered on Monthly update → Spending. (`matched_window` totals: living and tax kinds) |
@@ -108,6 +108,19 @@ The month's Saved note is grounded in `buildMonthSlices`, which keeps every kind
 
 **The Other bucket** is told apart from a real category named "Other" by its colour: the period builders give the bucket `ENTITY.other`, a colour no fold entry wears. `MonthSlice` is left unchanged, so the drill-in pie is not touched.
 
+### 2.4 Shares (spec review C5)
+
+`share = { value, of }`: the node's figure over a whole the same chart draws, in the same time window, worked in whole cents by `shareOf` (none for an empty whole or a part outside it). `of` names the whole as drawn: one node's name, or several joined by `wholeName` (' + ', in drawn order). The dialog prints it as given.
+
+| chart | nodes | whole (`of`) | none |
+|---|---|---|---|
+| Paycheck | every line but Gross | Gross (`'Gross'`) | Gross |
+| Spending | every node but a lone source | the sum of the sources as drawn — Net pay, and Refunds & credits and Drawdown when drawn (`'Net pay + Refunds & credits'`) | a lone source (it is the whole) |
+| Money flow, the year | the income column; Taxes, Pre-tax savings, Retained equity & other, Take-home cash | Gross income (`'Gross income'`) | Gross income; the estimate |
+| Money flow, the matched months | the categories, Other, Saved; Refunds & credits, Drawdown | the sum of the links into the fan, named by the nodes they come from (`'Take-home cash + Refunds & credits + Drawdown'`). When Take-home cash also feeds the terminal, only its matched months fund the fan, and that part is named as the card's lede names them: `'Take-home cash, Jan–Aug'` | the pay-without-spending terminal |
+
+Partitions the tests hold to one (±0.001): the paycheck's split of Gross and its end lines; spending's sources, and the nodes they fund; money flow's income column, its middle with the estimate's part, and its fan.
+
 ## 3. Tasks
 
 - [ ] **Task 1: this plan.** Commit `docs(sankey-copy): the lane plan — …`.
@@ -133,6 +146,7 @@ The month's Saved note is grounded in `buildMonthSlices`, which keeps every kind
 - [ ] **Task 6: money flow copy, and the tooltip reads it.**
   - Failing tests: every branch fixture has kind and description on every node and link; the exact words per kind; the Taxes notes equal the jurisdiction lines; the estimate's note; the original category name; and the tooltip strings read the node fields (Task 2's pins stay green).
   - Then the builder: `SOURCES` / `salaryNodes` / the middle column / the pushes / `fanSlices` gain the fields, the tooltip's words come from the node, and `describeLinks` runs.
+- [ ] **Task 6b: shares (spec review C5).** `share?: { value, of }` on `SankeyNode`, with `shareOf` and `wholeName` in `sankey.ts` (failing tests first). Then each builder sets it from its drawn figures per §2.4, one commit per builder, tests holding every share to 0..1, its partitions to one, and its `of` to drawn names.
 - [ ] **Task 7: verification.**
   - The four builder test files, plus the conformance and selection tests, per file.
   - One full `npx vitest run --maxWorkers=2`.
@@ -150,6 +164,7 @@ The month's Saved note is grounded in `buildMonthSlices`, which keeps every kind
 ## 5. Notes for lane F2 and the reviewers
 
 - Every node of the three charts carries `kind` and `description`, and every link carries `description`. Notes appear on: paycheck Gross, Taxable and Post-tax; Money flow's Taxes and estimate; Spending's month Saved.
+- `share` is set where §2.4 says, and nowhere else: a node without one has no honest whole in its chart (a whole itself, an estimate, the terminal). Copy it verbatim; never work one out.
 - A node's `notes` are plain strings, and two of them carry figures: the jurisdiction lines and the estimate's counts. They are the same strings the tooltip prints, so no dialog figure can differ from the tooltip (§3.4).
 - The Money flow tooltip still prints `Refunds & credits` unescaped, as today. Escaping it would change bytes, and the rule here is byte-identity.
 - The tooltip's Taxes case now reads the drawn node's notes. A Taxes node that is not drawn (a total under half a cent) prints no jurisdiction lines; ECharts never shows a tooltip for an undrawn node.
