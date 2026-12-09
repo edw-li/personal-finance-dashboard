@@ -600,6 +600,11 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
   })
 
   describe('the way back (review M16)', () => {
+    // Under browser focus rules (final review M5): plain jsdom would accept a focus into the inert page.
+    let restoreFocusRules: () => void
+    beforeEach(() => { restoreFocusRules = installRealisticFocus() })
+    afterEach(() => restoreFocusRules())
+
     it('returns focus to Show details after a dialog a click on the chart opened — never to the page body', () => {
       render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} /></DetailPanelProvider>)
       expect(document.activeElement).toBe(document.body)
@@ -628,9 +633,6 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
     // shell's <main tabIndex={-1}> — so the caret is not "lost" and the dialog handed it back to <main>.
     // Where the pin came from decides: a canvas click always comes back to Show details.
     describe('in a browser, where a press on the canvas focuses <main>', () => {
-      let restoreFocus: () => void
-      beforeEach(() => { restoreFocus = installRealisticFocus() })
-      afterEach(() => restoreFocus())
       const inMain = (card: ReactNode) => <DetailPanelProvider><main id="main" tabIndex={-1}>{card}</main></DetailPanelProvider>
       const pressCanvas = () => {
         document.getElementById('main')!.focus() // what the mousedown does

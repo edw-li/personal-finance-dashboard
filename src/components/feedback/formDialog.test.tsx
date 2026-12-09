@@ -190,6 +190,8 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     expect(slot().parentElement!.hidden).toBe(false)
     expect(slot().getAttribute('aria-haspopup')).toBe('dialog')
     expect([...slot().classList]).toEqual(['button', 'form-add'])
+    expect(slot().getAttribute('type')).toBe('button')
+    expect(slot().parentElement!.className).toBe('form-add-row')
   })
 
   it('opens from the slot: titled and sized, the same form in the body, its first field holding the caret, the slot still in place', () => {
@@ -330,19 +332,32 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Save card' }))
     noDialog()
     expect(parked()).toBe(true)
+    expect(document.activeElement).toBe(slot())
   })
 
   it('holds ×, Escape and Close while its own save is in flight, and the backdrop never closes it (D6)', () => {
     const rerender = renderCard()
     fireEvent.click(slot())
+    const footClose = () => screen.getByRole('button', { name: 'Close the new card form' })
+    footClose().focus()
     rerender({ status: 'saving' })
+    // Quiet the house way, never natively disabled (BusyButton's contract): a disabled button drops
+    // the focus it holds, so a caret left on Close stays there, and the press is swallowed instead.
+    expect(footClose().getAttribute('aria-disabled')).toBe('true')
+    expect((footClose() as HTMLButtonElement).disabled).toBe(false)
+    expect(document.activeElement).toBe(footClose())
     escape()
     fireEvent.click(within(dialogOf('New card')).getByRole('button', { name: 'Close' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Close the new card form' }))
+    fireEvent.click(footClose())
     expect(dialogOf('New card')).toBeTruthy()
     rerender({ status: 'error' })
     pressBackdrop()
     expect(dialogOf('New card')).toBeTruthy()
+    // The hold lets go with the save: Close speaks again, and Escape puts the form away onto the slot.
+    expect(footClose().getAttribute('aria-disabled')).toBeNull()
+    escape()
+    noDialog()
+    expect(document.activeElement).toBe(slot())
   })
 
   it("closes on an add's successful save, the caret back on the slot (D15)", () => {
