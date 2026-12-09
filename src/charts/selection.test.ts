@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { getPercentSeats } from 'echarts/lib/util/number.js'
 import { anchorFromEvent, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
 import { isApplicationSource } from '../types/metrics'
 import type { ChartSelection } from '../types/metrics'
@@ -25,6 +26,30 @@ describe('source-based chart selection', () => {
   it('retains missing cells as unavailable and explicit zero as zero in keyboard readouts', () => {
     const table = { headers: ['Month', 'Income', 'Saved'], rows: [['2026-08', '', 0]] }
     expect(selectionFromRow(table, table.rows[0], 0, 'spending').values).toEqual([{ label: 'Month', value: '2026-08' }, { label: 'Income', value: null }, { label: 'Saved', value: 0 }])
+  })
+  // Review minor 2: a row of the Table twin prints each number in its column's unit — the unit of the
+  // series its header names, else the card's default — so a row never shows a raw number. The row's
+  // label cell and its text stay as they are.
+  it("prints a table row's numbers in their columns' units: the series a header names, else the default", () => {
+    const table = { headers: ['Vest date', 'Grant', 'Shares', 'Value', 'Estimate'], rows: [['2030-09-18', 'FY29 new hire', 25, '1430.55', 'yes']] }
+    const units = { default: { unit: 'USD' }, Shares: { unit: 'count' } } as const
+    expect(selectionFromRow(table, table.rows[0], 0, 'vesting', units).values).toEqual([
+      { label: 'Vest date', value: '2030-09-18' },
+      { label: 'Grant', value: 'FY29 new hire' },
+      { label: 'Shares', value: 25, unit: 'count' },
+      { label: 'Value', value: '1430.55', unit: 'USD' },
+      { label: 'Estimate', value: 'yes' },
+    ])
+    // The label column never takes a unit, a gap stays unavailable, a pre-formatted cell stays text.
+    const trend = { headers: ['Year', 'Dining', 'Rate', 'Share'], rows: [[2026, '', '0.25', '12.5%']] }
+    expect(selectionFromRow(trend, trend.rows[0], 0, 'trends', { Rate: { unit: 'ratio', precision: 1 }, default: { unit: 'USD' } }).values).toEqual([
+      { label: 'Year', value: 2026 },
+      { label: 'Dining', value: null },
+      { label: 'Rate', value: '0.25', unit: 'ratio', precision: 1 },
+      { label: 'Share', value: '12.5%' },
+    ])
+    // A card without units (a custom adapter's table): the plain receipt, as before.
+    expect(selectionFromRow(table, table.rows[0], 0, 'vesting').values[3]).toEqual({ label: 'Value', value: '1430.55' })
   })
   it('uses the actual initial category end for Reset zoom', () => {
     expect(initialZoomWindow({ xAxis: { data: ['a', 'b', 'c'] }, dataZoom: [{ type: 'inside', startValue: 1 }] })).toEqual({ startValue: 1, endValue: 2 })
@@ -172,9 +197,89 @@ describe('the generic adapter for the explain dialog', () => {
     expect(selectionFromOption(empty, { seriesIndex: 0, dataIndex: 0, name: 'Rent' }, 'pie')?.explain).toBeUndefined()
   })
 
+  // Review P2 minor 5: a stepped slice's share is echarts' own seat. Pinned to the function echarts' pie
+  // runs for a click's `percent` (getPercentSeats, echarts/lib/util/number.js) over many slice sets —
+  // zeros, cents, every precision — so the dialog can never print a tenth its tooltip does not.
+  it("seats every slice exactly as echarts' getPercentSeats does, at the series' own precision", () => {
+    let seed = 20261209
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed / 2147483648
+    }
+    let compared = 0
+    for (let round = 0; round < 240; round += 1) {
+      const count = 2 + Math.floor(random() * 7)
+      const values = Array.from({ length: count }, () => (random() < 0.15 ? 0 : Math.round(random() * 1e6) / 100))
+      if (values.every((value) => value === 0)) continue
+      const percentPrecision = round % 4
+      const pie = chart({ series: [{ type: 'pie', percentPrecision, data: values.map((value, i) => ({ name: `Slice ${i}`, value })) }] })
+      const seats = getPercentSeats(values, percentPrecision)
+      for (let i = 0; i < count; i += 1) {
+        expect(selectionFromOption(pie, { seriesIndex: 0, dataIndex: i, name: `Slice ${i}` }, 'pie')?.explain?.share?.value).toBe(seats[i] / 100)
+        compared += 1
+      }
+      // A ‹ › step reads the same seat as a direct selection.
+      expect(stepFromOption(pie, { seriesIndex: 0, dataIndex: 0 }, 1, 'pie')?.selection.explain?.share?.value).toBe(seats[1] / 100)
+    }
+    expect(compared).toBeGreaterThan(800)
+  })
+
   it('falls through an empty element name to the next label source', () => {
     const fees = chart({ series: [{ name: 'Fees', type: 'bar', data: [5, 7] }] })
     expect(selectionFromOption(fees, { seriesIndex: 0, dataIndex: 1, name: '' }, 'fees')?.label).toBe('Fees 2')
+  })
+
+  // Review minor 4: a pair's number sits on the axis that holds the value. A horizontal chart runs its
+  // categories down y, so its `[x, y]` keeps the value first — even where the category is an index,
+  // which used to print as money. A heatmap cell keeps its value last.
+  it("reads a horizontal pair's value on x even when its category is an index, and a heatmap cell's last", () => {
+    const bars = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['Card A', 'Card B'] }, series: [
+      { name: 'Net', type: 'bar', data: [[310, 0], [-45, 1]] },
+    ] })
+    expect(selectionFromOption(bars, { seriesIndex: 0, dataIndex: 1, name: 'Card B' }, 'card-value', MONEY)?.values)
+      .toEqual([{ label: 'Net', value: -45, unit: 'USD' }])
+    const upright = chart({ xAxis: { type: 'category', data: ['Jul', 'Aug'] }, yAxis: { type: 'value' }, series: [
+      { name: 'Net worth', type: 'line', data: [[0, 100], [1, 200]] },
+    ] })
+    expect(selectionFromOption(upright, { seriesIndex: 0, dataIndex: 1 }, 'net-worth', MONEY))
+      .toMatchObject({ label: 'Aug', values: [{ label: 'Net worth', value: 200, unit: 'USD' }] })
+    const heat = chart({ xAxis: { type: 'category', data: ['Jul', 'Aug'] }, yAxis: { type: 'category', data: ['Food', 'Rent'] }, series: [
+      { name: 'Spend', type: 'heatmap', data: [[0, 0, 12], [1, 1, 34]] },
+    ] })
+    expect(selectionFromOption(heat, { seriesIndex: 0, dataIndex: 1 }, 'heat', MONEY)?.values).toEqual([{ label: 'Spend', value: 34, unit: 'USD' }])
+    // Stepping skips a horizontal chart's gaps by the same reading.
+    const gappy = chart({ xAxis: { type: 'value' }, yAxis: { type: 'category', data: ['A', 'B', 'C'] }, series: [
+      { name: 'Net', type: 'bar', data: [[10, 0], [null, 1], [30, 2]] },
+    ] })
+    expect(stepFromOption(gappy, { seriesIndex: 0, dataIndex: 0 }, 1, 'card-value', MONEY)?.selection.values).toEqual([{ label: 'Net', value: 30, unit: 'USD' }])
+  })
+
+  // Review minor 3: the words a tooltip prints about a datum — an estimate's mark, a provisional month's
+  // note — travel with it as `explainNote` (its builder sets it beside the datum; nothing drawn changes),
+  // and the dialog lists them as notes, once each, the column's other series' words included.
+  it("carries a datum's qualifier as a note — and those of the other series it lists — once each", () => {
+    const vests = chart({ xAxis: { type: 'category', data: ['Mar 2029', 'Sep 2030'] }, series: [
+      { name: 'Grant A', type: 'bar', data: [4800, { value: 1430.55, estimate: true, explainNote: 'Estimated (est.)' }] },
+      { name: 'Grant B', type: 'bar', data: [0, { value: 2174.39, estimate: true, explainNote: 'Estimated (est.)' }] },
+    ] })
+    expect(selectionFromOption(vests, { seriesIndex: 1, dataIndex: 1, name: 'Sep 2030' }, 'vesting', MONEY)).toMatchObject({
+      values: [{ label: 'Grant B', value: 2174.39 }, { label: 'Grant A', value: 1430.55 }],
+      explain: { notes: ['Estimated (est.)'] },
+    })
+    expect(selectionFromOption(vests, { seriesIndex: 0, dataIndex: 0, name: 'Mar 2029' }, 'vesting', MONEY)?.explain).toBeUndefined()
+    // The note rides one drill line's datum; a click on another line at that month reads it too.
+    const drill = chart({ xAxis: { type: 'category', data: ['Jul', 'Aug'] }, series: [
+      { name: 'Checking', type: 'line', data: [100, { value: 120, explainNote: 'Aug 1 balances recorded early, on Jul 24 — provisional' }] },
+      { name: 'Savings', type: 'line', data: [50, 60] },
+    ] })
+    expect(selectionFromOption(drill, { seriesIndex: 1, dataIndex: 1 }, 'drill', MONEY)?.explain)
+      .toEqual({ notes: ['Aug 1 balances recorded early, on Jul 24 — provisional'] })
+    // A marker's own lines come first; a qualifier it repeats is not listed twice.
+    const marked = chart({ xAxis: { type: 'category', data: ['Jan 5', 'Jan 12'] }, series: [
+      { name: 'Market value', type: 'line', data: [100, { value: 110, explainNote: 'Bought 1 VOO' }] },
+      { name: 'Buys', type: 'scatter', data: [{ value: ['Jan 12', 110], events: [{ text: 'Bought 1 VOO' }, { text: 'Sold 1 VTI' }] }] },
+    ] })
+    expect(selectionFromOption(marked, { seriesIndex: 1, dataIndex: 0 }, 'performance', MONEY)?.explain).toEqual({ notes: ['Bought 1 VOO', 'Sold 1 VTI'] })
   })
 })
 
