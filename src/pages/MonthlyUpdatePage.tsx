@@ -1830,19 +1830,6 @@ function MonthlyUpdateWizard() {
                 {confirmBanner(month, balancesMeta.recorded_on)}
               </p>
             )}
-            <div className="meta-row">
-              <label>
-                Notes
-                <input
-                  type="text"
-                  className="field-input"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="optional"
-                  disabled={phase === 'beyond'}
-                />
-              </label>
-            </div>
             {/* One table, not a card per group: cells sit in a single visual column so the
                 Phase 1 Enter/arrow protocol (DOM order = this GROUP_ORDER walk) goes straight
                 down, the way the sheet's muscle memory expects (spec §4.2). */}
@@ -1857,6 +1844,11 @@ function MonthlyUpdateWizard() {
                 <Link to="/guide?section=start#start-setup">start with the guide</Link>.
               </p>
             )}
+            {/* The sign rule, above the table it governs (2026-12-08 input pages redesign spec §3.1),
+                hidden with the table when the book has no accounts. */}
+            <p className="drill-hint form-rules" hidden={!loading && accounts.length === 0}>
+              Liabilities are stored signed — enter card balances as negative numbers.
+            </p>
             <table
               ref={balanceTableRef}
               className="data-table entry-table entry-balances"
@@ -1874,14 +1866,21 @@ function MonthlyUpdateWizard() {
                 <tr className="entry-context-row"><td colSpan={4}>
                   <div className="entry-context-content">
                     <span ref={balanceContextRef} className="entry-context-label" aria-hidden="true" />
+                    {/* The form grammar's bar (spec §3.1): its label, then the people as its larger
+                        segmented control. useEntryHeaders presses the person on screen (aria-current,
+                        matched on data-entry-owner) from the frame that writes the context label. No
+                        sliding indicator: the pressed button paints itself, as on the Tax tables bar. */}
                     {ownerSections.length > 1 && <nav className="entry-owner-jumps" aria-label="Jump to a person's balances">
-                      <span>Jump to</span>
-                      {ownerSections.map(section => <button key={section.key} type="button" className="button"
-                        onClick={() => {
-                          const heading = document.getElementById(`balance-owner-${section.key}`)
-                          heading?.closest('tr')?.scrollIntoView({ block: 'start' })
-                          heading?.focus({ preventScroll: true })
-                        }}>{section.label}</button>)}
+                      <span className="form-bar-label">Jump to</span>
+                      <SegmentedGroup variant="toggle" className="form-tabs" animateIndicator={false}>
+                        {ownerSections.map(section => <button key={section.key} type="button" className="button"
+                          data-entry-owner={section.label ?? undefined}
+                          onClick={() => {
+                            const heading = document.getElementById(`balance-owner-${section.key}`)
+                            heading?.closest('tr')?.scrollIntoView({ block: 'start' })
+                            heading?.focus({ preventScroll: true })
+                          }}>{section.label}</button>)}
+                      </SegmentedGroup>
                     </nav>}
                   </div>
                 </td></tr>
@@ -1921,49 +1920,57 @@ function MonthlyUpdateWizard() {
                                 prior === undefined ? null : committed(value) - Number(prior)
                               const derived = derivedByParent.has(account.id)
                               const readOnly = isReadOnlyRow(account)
+                              // A1 (2026-08-31 tier-1): advisory amber, NEVER a gate — a card can
+                              // legitimately go positive after a refund, so Next/Save stay enabled and
+                              // the rules line above the table states the sign convention.
+                              const cue = !readOnly && account.group === 'liability' && committed(value) > 0
                               return (
-                                <tr
-                                  key={account.id}
-                                  data-entry-group={GROUP_LABELS[group]}
-                                  className={derived ? 'entry-derived' : undefined}
-                                >
-                                  <td
-                                    className={`entry-account-name${account.is_component ? ' entry-component' : ''}`}
+                                <Fragment key={account.id}>
+                                  <tr
+                                    data-entry-group={GROUP_LABELS[group]}
+                                    className={derived ? 'entry-derived' : undefined}
                                   >
-                                    {readOnly ? (
-                                      // No <label>: there is no control to point at. The badge
-                                      // is the row's whole explanation (spec §5) — "derived"
-                                      // for a parent its cells add up to, "inactive" for a
-                                      // retired component the server still counts this month.
-                                      <span>
-                                        {account.name}
-                                        <span className="badge">
-                                          {derived ? 'derived' : 'inactive'}
+                                    <td
+                                      className={`entry-account-name${account.is_component ? ' entry-component' : ''}`}
+                                    >
+                                      {readOnly ? (
+                                        // No <label>: there is no control to point at. The word is the
+                                        // row's whole explanation (spec §5) — "derived" for a parent its
+                                        // cells add up to, out of sight since the 2026-12-08 redesign
+                                        // (§3.1: the boxless figure says it, the word stays for a
+                                        // reader); "inactive" for a retired component the server still
+                                        // counts this month, a visible badge — a state, not a structure.
+                                        <span>
+                                          {account.name}
+                                          <span className={derived ? 'visually-hidden' : 'badge'}>
+                                            {derived ? ' derived' : 'inactive'}
+                                          </span>
                                         </span>
-                                      </span>
-                                    ) : (
-                                      <label htmlFor={`bal-${account.id}`}>
-                                        {account.name}
-                                        {account.is_component && (
-                                          <span className="badge">component</span>
-                                        )}
-                                      </label>
-                                    )}
-                                  </td>
-                                  <td className="num entry-ref">
-                                    {prior === undefined ? '—' : formatCurrency(prior)}
-                                  </td>
-                                  <td className="num entry-cell-col">
-                                    {readOnly ? (
-                                      // A derived parent shows the live sum of the cells below
-                                      // it, written by the same state update that fills any of
-                                      // them; a retired component shows the figure already
-                                      // stored for the month, which nobody may edit here.
-                                      <span className="entry-derived-value">
-                                        {formatCurrency(committed(value))}
-                                      </span>
-                                    ) : (
-                                      <>
+                                      ) : (
+                                        <label htmlFor={`bal-${account.id}`}>
+                                          {account.name}
+                                          {/* Out of sight (spec §3.1: the guide rule down the indent
+                                              says it); the leading space keeps the accessible name
+                                              exactly "<name> component". */}
+                                          {account.is_component && (
+                                            <span className="visually-hidden">{' component'}</span>
+                                          )}
+                                        </label>
+                                      )}
+                                    </td>
+                                    <td className="num entry-ref">
+                                      {prior === undefined ? '—' : formatCurrency(prior)}
+                                    </td>
+                                    <td className="num entry-cell-col">
+                                      {readOnly ? (
+                                        // A derived parent shows the live sum of the cells below it,
+                                        // written by the same state update that fills any of them; a
+                                        // retired component shows the figure already stored for the
+                                        // month, which nobody may edit here.
+                                        <span className="entry-derived-value">
+                                          {formatCurrency(committed(value))}
+                                        </span>
+                                      ) : (
                                         <AmountInput
                                           id={`bal-${account.id}`}
                                           className={
@@ -1979,48 +1986,51 @@ function MonthlyUpdateWizard() {
                                           disabled={phase === 'beyond'}
                                           value={value}
                                           onValueChange={(typed) =>
-                                            // Spec §5: a component's keystroke IS its
-                                            // parent's value — ONE write, so the row, the
-                                            // subtotals and the live net worth can never
-                                            // show three different answers.
+                                            // Spec §5: a component's keystroke IS its parent's
+                                            // value — ONE write, so the row, the subtotals and the
+                                            // live net worth can never show three different answers.
                                             fillBalances({ [account.id]: typed })
                                           }
                                         />
-                                        {/* A1 (2026-08-31 tier-1): advisory amber, NEVER a gate —
-                                            a card can legitimately go positive after a refund, so
-                                            Next/Save stay enabled and the table hint below keeps
-                                            stating the sign convention. */}
-                                        {account.group === 'liability' &&
-                                          committed(value) > 0 && (
-                                            <span className="entry-liability-cue" role="status">
-                                              liabilities are entered negative
-                                              <button
-                                                type="button"
-                                                className="button"
-                                                aria-label={`Flip sign on ${account.name}`}
-                                                disabled={phase === 'beyond'}
-                                                onClick={() => flipSign(account.id)}
-                                              >
-                                                Flip sign
-                                              </button>
-                                            </span>
-                                          )}
-                                      </>
-                                    )}
-                                  </td>
-                                  <td
-                                    className={`num entry-delta${
-                                      delta === null || delta === 0
-                                        ? ''
-                                        : delta > 0
-                                          ? ' delta-positive'
-                                          : ' delta-negative'
-                                    }`}
-                                  >
-                                    {/* Typo tripwire: a fat-fingered digit shows a huge Δ instantly. */}
-                                    {delta === null ? '—' : formatCurrency(delta)}
-                                  </td>
-                                </tr>
+                                      )}
+                                    </td>
+                                    <td
+                                      className={`num entry-delta${
+                                        delta === null || delta === 0
+                                          ? ''
+                                          : delta > 0
+                                            ? ' delta-positive'
+                                            : ' delta-negative'
+                                      }`}
+                                    >
+                                      {/* Typo tripwire: a fat-fingered digit shows a huge Δ instantly. */}
+                                      {delta === null ? '—' : formatCurrency(delta)}
+                                    </td>
+                                  </tr>
+                                  {cue && (
+                                    // The cue's own row (spec §3.1), under its account: one cell across
+                                    // the name, reference and amount columns, so its words and Flip
+                                    // sign end under the amount box at every width; the Δ cell stays
+                                    // empty. No data-entry-group, so the sticky context label skips it.
+                                    <tr className="entry-cue-row">
+                                      <td colSpan={3}>
+                                        <span className="entry-liability-cue" role="status">
+                                          liabilities are entered negative
+                                          <button
+                                            type="button"
+                                            className="button"
+                                            aria-label={`Flip sign on ${account.name}`}
+                                            disabled={phase === 'beyond'}
+                                            onClick={() => flipSign(account.id)}
+                                          >
+                                            Flip sign
+                                          </button>
+                                        </span>
+                                      </td>
+                                      <td className="entry-delta" />
+                                    </tr>
+                                  )}
+                                </Fragment>
                               )
                             })}
                             <tr className="entry-subtotal-row">
@@ -2064,9 +2074,21 @@ function MonthlyUpdateWizard() {
                   )
                 })}
             </table>
-            <p className="drill-hint">
-              Liabilities are stored signed — enter card balances as negative numbers.
-            </p>
+            {/* Notes, under the table (spec §3.1): it is not an entry cell — not in the walk, not a
+                paste target — so moving it moves nothing else. */}
+            <div className="meta-row entry-notes">
+              <label>
+                Notes
+                <input
+                  type="text"
+                  className="field-input"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="optional"
+                  disabled={phase === 'beyond'}
+                />
+              </label>
+            </div>
             {pasteNote && (
               <p className="drill-hint" role="status" aria-live="polite">
                 {pasteNote}

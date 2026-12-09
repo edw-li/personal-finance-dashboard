@@ -108,9 +108,20 @@
 .entry-balances .entry-account-name {
   padding-inline-start: calc(var(--entry-group-inset) + var(--entry-indent));
 }
-/* Indent the cell, including wrapped lines and retired components' read-only text. */
+/* Indent the cell, including wrapped lines and retired components' read-only text — and draw a guide
+   rule down the indent, under the parent's name (2026-12-08 input pages redesign spec §3.1), so the
+   eye ties each component to the row it sums into now that the "component" pill is out of sight. */
 .entry-balances .entry-component {
+  position: relative;
   padding-inline-start: calc(var(--entry-group-inset) + 2 * var(--entry-indent));
+}
+.entry-balances .entry-component::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--entry-group-inset) + var(--entry-indent) + 0.3rem);
+  border-left: 1px solid var(--border);
 }
 
 /* Spec §5: a parent with components is DERIVED — the sum of the cells under it, never typed.
@@ -149,9 +160,14 @@
 .entry-table tbody > .entry-owner-row:first-child th {
   padding-top: 0.6rem;
 }
+/* More air between people (spec §3.1): every owner's band after the first opens further down. */
+.entry-table tbody + tbody > .entry-owner-row:first-child th {
+  padding-top: 1.75rem;
+}
 .entry-context-content { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 1rem; }
-.entry-owner-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
-.entry-owner-jumps .button { padding: 0.2rem 0.55rem; font-size: inherit; }
+/* The Jump to bar (spec §3.1): the form grammar's label and larger segmented control (panels.css
+   .form-bar-label, .segmented.form-tabs); the person on screen pressed by useEntryHeaders. */
+.entry-owner-jumps { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem; font-weight: 400; }
 /* Both rows stick as one opaque surface. Separately positioned cells leave a seam when
    measured row heights are scaled or rounded differently from their sticky offsets. */
 .entry-balances thead {
@@ -315,6 +331,14 @@
   font-size: 0.7rem;
   color: var(--warn);
 }
+/* The cue's own row (spec §3.1), under its account: the account row above drops its rule, so the two
+   read as one entry. */
+.entry-balances tr:has(+ .entry-cue-row) td { border-bottom-color: transparent; }
+.entry-balances .entry-cue-row td { padding-block: 0 0.4rem; }
+
+/* The rules line above the step's table, and Notes under it (spec §3.1, §3.2). */
+.monthly-update-page .form-rules { margin-bottom: 0.75rem; }
+.meta-row.entry-notes { margin: 0.9rem 0 0; }
 
 /* ── Delete month — the Review head's arm-and-confirm, inside the kebab popover ──── */
 .review-change-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: .75rem 0 0; }

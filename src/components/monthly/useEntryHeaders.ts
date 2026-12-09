@@ -8,6 +8,10 @@ export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
     const table = tableRef.current
     if (table === null) return
     const entries = [...table.querySelectorAll<HTMLElement>('tr[data-entry-group]')]
+    // The Jump to bar's buttons (2026-12-08 input pages redesign spec §3.1): the person whose rows
+    // are on screen is pressed — aria-current="location", the form grammar's pressed look — by the
+    // same frame that writes the label. DOM only, like the label: nothing re-renders on scroll.
+    const jumps = [...table.querySelectorAll<HTMLElement>('button[data-entry-owner]')]
     let frame = 0
     const updateContext = () => {
       const context = contextRef.current
@@ -15,6 +19,10 @@ export function useEntryHeaders(step: string, rows: unknown, owners: unknown) {
       const boundary = table.tHead?.getBoundingClientRect().bottom ?? 0
       const firstVisible = entries.find(row => row.getBoundingClientRect().bottom > boundary) ?? entries.at(-1)
       const owner = firstVisible?.closest('tbody')?.dataset.entryOwner
+      for (const jump of jumps) {
+        if (owner !== undefined && jump.dataset.entryOwner === owner) jump.setAttribute('aria-current', 'location')
+        else jump.removeAttribute('aria-current')
+      }
       // This label is a visual scroll aid; the original owner/group headings remain in the
       // accessible table. Updating the span avoids re-rendering every amount input on scroll.
       context.textContent = [owner, firstVisible?.dataset.entryGroup].filter(Boolean).join(' / ') || 'Account balances'

@@ -33,6 +33,40 @@ describe('MonthlyUpdatePage.css — the Review footer (batch 2 final verificatio
   })
 })
 
+describe('MonthlyUpdatePage.css — the Balances step (2026-12-08 input pages redesign spec §3.1)', () => {
+  // The "component" pill is visually hidden now: a guide rule down the indent ties each component to
+  // the row it sums into.
+  it('draws a guide rule down a component’s indent', () => {
+    expect(declarationsFor('.entry-balances .entry-component')).toContain('position: relative;')
+    const rule = declarationsFor('.entry-balances .entry-component::before')
+    expect(rule).toContain("content: '';")
+    expect(rule).toContain('position: absolute;')
+    expect(rule).toContain('left: calc(var(--entry-group-inset) + var(--entry-indent) + 0.3rem);')
+    expect(rule).toContain('border-left: 1px solid var(--border);')
+  })
+
+  it('opens each person after the first with more air', () => {
+    expect(declarationsFor('.entry-table tbody + tbody > .entry-owner-row:first-child th')).toContain('padding-top: 1.75rem;')
+  })
+
+  it('leaves the Jump to buttons to the form grammar', () => {
+    const jumps = declarationsFor('.entry-owner-jumps')
+    expect(jumps).toContain('font-weight: 400;')
+    expect(jumps).not.toContain('font-size')
+    expect(() => declarationsFor('.entry-owner-jumps .button')).toThrow()
+  })
+
+  it('runs the liability cue’s row on from its account’s', () => {
+    expect(declarationsFor('.entry-balances tr:has(+ .entry-cue-row) td')).toContain('border-bottom-color: transparent;')
+    expect(declarationsFor('.entry-balances .entry-cue-row td')).toContain('padding-block: 0 0.4rem;')
+  })
+
+  it('spaces the rules line and the Notes box', () => {
+    expect(declarationsFor('.monthly-update-page .form-rules')).toContain('margin-bottom: 0.75rem;')
+    expect(declarationsFor('.meta-row.entry-notes')).toContain('margin: 0.9rem 0 0;')
+  })
+})
+
 describe('MonthlyUpdatePage.css — the Spending step (2026-12-08 input pages redesign spec §3.2)', () => {
   it('gives the budget a muted column of its own, kept at every width', () => {
     const column = declarationsFor('.entry-table .entry-budget-col')

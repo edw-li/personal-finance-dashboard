@@ -1320,6 +1320,86 @@ it('renders the cue for a server-seeded positive liability and Flip marks the dr
   expect((screen.getByLabelText('Visa') as HTMLInputElement).value).toBe('-$500.00')
 })
 
+// --- the Balances step in the form grammar (2026-12-08 input pages redesign spec §3.1) ------------
+
+it('states the sign rule above the table and keeps Notes under it', async () => {
+  renderWizard()
+  const table = (await screen.findByLabelText('Checking')).closest('table') as HTMLElement
+  const rules = screen.getByText('Liabilities are stored signed — enter card balances as negative numbers.')
+  expect(rules.className).toBe('drill-hint form-rules')
+  expect(rules.hidden).toBe(false)
+  const notes = screen.getByLabelText('Notes')
+  expect(notes.closest('.meta-row')?.classList.contains('entry-notes')).toBe(true)
+  expectInDocumentOrder(rules, table, notes, screen.getByRole('status', { name: /live totals/i }))
+})
+
+it('hides the sign rule with the table when the book has no accounts', async () => {
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([])
+  renderWizard()
+  await screen.findByText(/No accounts yet/)
+  expect(screen.getByText('Liabilities are stored signed — enter card balances as negative numbers.').hidden).toBe(true)
+})
+
+it('marks whose balances are on screen in the Jump to bar', async () => {
+  twoPersonHousehold()
+  renderWizard()
+  await screen.findByLabelText('Checking')
+  const nav = screen.getByRole('navigation', { name: "Jump to a person's balances" })
+  expect(within(nav).getByText('Jump to').className).toBe('form-bar-label')
+  const jumps = within(nav).getAllByRole('button')
+  expect(jumps.map((jump) => jump.dataset.entryOwner)).toEqual(['Me', 'Sam', 'Joint'])
+  expect(jumps[0].parentElement?.classList.contains('form-tabs')).toBe(true)
+  // jsdom lays nothing out: every row's box is zero-sized, so the hook falls back to the LAST row —
+  // Joint's — as the first one visible.
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
+  // Scrolled until Sam's row is the first under the sticky header (the header's bottom is 0 here).
+  const bottoms: Partial<Record<string, number>> = { Checking: -20, 'Sam Brokerage': 40, 'Joint Savings': 90 }
+  for (const row of document.querySelectorAll<HTMLElement>('tr[data-entry-group]')) {
+    const name = row.querySelector('label')?.textContent ?? ''
+    row.getBoundingClientRect = () => ({ bottom: bottoms[name] ?? 0 }) as DOMRect
+  }
+  act(() => {
+    window.dispatchEvent(new Event('resize'))
+  })
+  expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
+})
+
+it('keeps the hierarchy words for a reader, out of sight', async () => {
+  withComponents()
+  renderWizard()
+  const parentRow = (await screen.findByText('Fidelity 401(k)')).closest('tr') as HTMLElement
+  expect(within(parentRow).getByText('derived').className).toBe('visually-hidden')
+  // The component's name still says what it is — exactly "401(k) pre-tax component".
+  const part = screen.getByLabelText('401(k) pre-tax component') as HTMLInputElement
+  expect(part.labels?.[0].querySelector('.visually-hidden')?.textContent).toBe(' component')
+  expect(document.querySelector('.entry-balances .badge')).toBeNull()
+})
+
+it('gives a positive liability’s cue a row of its own, under its account', async () => {
+  vi.mocked(netWorthApi.fetchAccounts).mockResolvedValue([account, creditCard])
+  renderWizard()
+  const visa = (await screen.findByLabelText('Visa')) as HTMLInputElement
+  expect(document.querySelector('tr.entry-cue-row')).toBeNull()
+  fireEvent.change(visa, { target: { value: '500' } })
+  const cue = screen.getByText(/liabilities are entered negative/i)
+  expect(cue.getAttribute('role')).toBe('status')
+  const cueRow = cue.closest('tr') as HTMLElement
+  expect(cueRow.className).toBe('entry-cue-row')
+  expect(cueRow.previousElementSibling).toBe(visa.closest('tr'))
+  // No data-entry-group: the sticky context label skips it.
+  expect(cueRow.hasAttribute('data-entry-group')).toBe(false)
+  // One cell across the name, reference and amount columns; the Δ column's cell left empty.
+  const cells = Array.from(cueRow.children) as HTMLTableCellElement[]
+  expect(cells.map((cell) => cell.colSpan)).toEqual([3, 1])
+  expect(cells[1].className).toBe('entry-delta')
+  expect(cells[1].textContent).toBe('')
+  // The amount cell holds only its box.
+  expect((visa.closest('td') as HTMLElement).querySelector('.entry-liability-cue')).toBeNull()
+  fireEvent.click(within(cueRow).getByRole('button', { name: 'Flip sign on Visa' }))
+  expect(visa.value).toBe('-$500.00')
+  expect(document.querySelector('tr.entry-cue-row')).toBeNull()
+})
+
 // --- split-save truth (2026-08-31 tier-1 A8) -----------------------------------------------
 
 it('retries a coordinated save with the same request id after an unconfirmed response', async () => {
