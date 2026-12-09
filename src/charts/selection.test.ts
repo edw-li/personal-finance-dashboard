@@ -159,3 +159,125 @@ describe('the generic adapter for the explain dialog', () => {
     expect(selectionFromOption(fees, { seriesIndex: 0, dataIndex: 1, name: '' }, 'fees')?.label).toBe('Fees 2')
   })
 })
+
+// 2026-12-09 dialog surfaces spec §3.4–3.5: a sankey's node and link explain themselves from the
+// chart's own data and links. The builders' text fields are lane F3's; these options carry them.
+describe('sankey nodes and links in the explain dialog', () => {
+  // One source, explicit depths, every node carrying the page's own figure (the paycheck shape).
+  const check = chart({ series: [{ type: 'sankey', data: [
+    { name: 'Gross', value: 4000, depth: 0, description: 'The whole check before anything comes out.' },
+    { name: 'Taxable', value: 3000, depth: 1 },
+    { name: 'Traditional 401(k)', value: 1000, depth: 1, notes: 'Entered on Paycheck → Profiles.' },
+    { name: 'Withholding', value: 940, depth: 2, notes: ['Federal and state together.', 'Withheld from each check.'] },
+    { name: 'Net pay', value: 2060, depth: 3 },
+  ], links: [
+    { source: 'Gross', target: 'Taxable', value: 3000, description: 'Part of Gross that goes to Taxable.' },
+    { source: 'Gross', target: 'Traditional 401(k)', value: 1000 },
+    { source: 'Taxable', target: 'Withholding', value: 940 },
+    { source: 'Taxable', target: 'Net pay', value: 2060 },
+  ] }] })
+  const node = (name: string, dataIndex: number) => ({ seriesIndex: 0, dataIndex, dataType: 'node', name })
+
+  it("gives a node its figure, its share of the first column's total and its flows, largest first", () => {
+    const selection = selectionFromOption(check, node('Taxable', 1), 'paycheck-sankey', { unit: 'USD' })
+    expect(selection).toMatchObject({ label: 'Taxable', values: [{ label: 'Taxable', value: 3000, unit: 'USD' }] })
+    expect(selection?.explain).toEqual({
+      share: { value: 0.75, of: 'Gross' },
+      flows: {
+        incoming: [{ label: 'Gross', value: 3000, share: 1 }],
+        outgoing: [{ label: 'Net pay', value: 2060, share: 2060 / 3000 }, { label: 'Withholding', value: 940, share: 940 / 3000 }],
+      },
+    })
+  })
+
+  it("gives the whole itself no share, and copies the builder's description and notes", () => {
+    expect(selectionFromOption(check, node('Gross', 0), 'paycheck-sankey')?.explain).toEqual({
+      about: 'The whole check before anything comes out.',
+      aboutScope: 'element',
+      flows: { incoming: [], outgoing: [{ label: 'Taxable', value: 3000, share: 0.75 }, { label: 'Traditional 401(k)', value: 1000, share: 0.25 }] },
+    })
+    expect(selectionFromOption(check, node('Traditional 401(k)', 2), 'paycheck-sankey')?.explain?.notes).toEqual(['Entered on Paycheck → Profiles.'])
+    expect(selectionFromOption(check, node('Withholding', 3), 'paycheck-sankey')?.explain?.notes).toEqual(['Federal and state together.', 'Withheld from each check.'])
+  })
+
+  it('names the whole after the node that collects several sources, and shares every other node of it', () => {
+    const income = chart({ series: [{ type: 'sankey', data: [
+      { name: 'Salary', value: 9000, depth: 0 },
+      { name: 'Interest', value: 1000, depth: 0 },
+      { name: 'Gross income', value: 10000, depth: 1 },
+      { name: 'Taxes', value: 2500, depth: 2 },
+      { name: 'Take-home', value: 7500, depth: 2 },
+      // An explicit later column is not a source, links in or not.
+      { name: 'Refunds', value: 200, depth: 2 },
+      { name: 'Groceries', value: 1200, depth: 3 },
+    ], links: [
+      { source: 'Salary', target: 'Gross income', value: 9000 },
+      { source: 'Interest', target: 'Gross income', value: 1000 },
+      { source: 'Gross income', target: 'Taxes', value: 2500 },
+      { source: 'Gross income', target: 'Take-home', value: 7500 },
+      { source: 'Take-home', target: 'Groceries', value: 1000 },
+      { source: 'Refunds', target: 'Groceries', value: 200 },
+    ] }] })
+    expect(selectionFromOption(income, node('Taxes', 3), 'money-flow')?.explain?.share).toEqual({ value: 0.25, of: 'Gross income' })
+    expect(selectionFromOption(income, node('Salary', 0), 'money-flow')?.explain?.share).toEqual({ value: 0.9, of: 'Gross income' })
+    expect(selectionFromOption(income, node('Refunds', 5), 'money-flow')?.explain?.share).toEqual({ value: 0.02, of: 'Gross income' })
+    expect(selectionFromOption(income, node('Gross income', 2), 'money-flow')?.explain?.share).toBeUndefined()
+    expect(selectionFromOption(income, node('Groceries', 6), 'money-flow')?.explain?.flows?.incoming)
+      .toEqual([{ label: 'Take-home', value: 1000, share: 1000 / 1200 }, { label: 'Refunds', value: 200, share: 200 / 1200 }])
+  })
+
+  it('names a whole without a collector after its sources — joined, or counted past three', () => {
+    // No depths (the spending shape): the sources are the nodes nothing flows into.
+    const spent = chart({ series: [{ type: 'sankey', data: [
+      { name: 'Net pay', value: 5000 }, { name: 'Refunds', value: 500 }, { name: 'Rent', value: 2000 }, { name: 'Food', value: 1000 }, { name: 'Saved', value: 2500 },
+    ], links: [
+      { source: 'Net pay', target: 'Rent', value: 1800 }, { source: 'Refunds', target: 'Rent', value: 200 },
+      { source: 'Net pay', target: 'Food', value: 700 }, { source: 'Refunds', target: 'Food', value: 300 },
+      { source: 'Net pay', target: 'Saved', value: 2500 },
+    ] }] })
+    expect(selectionFromOption(spent, node('Rent', 2), 'spending-sankey')?.explain?.share).toEqual({ value: 2000 / 5500, of: 'Net pay + Refunds' })
+    expect(selectionFromOption(spent, node('Net pay', 0), 'spending-sankey')?.explain?.share).toEqual({ value: 5000 / 5500, of: 'Net pay + Refunds' })
+    const many = chart({ series: [{ type: 'sankey', data: [
+      { name: 'A', value: 1 }, { name: 'B', value: 1 }, { name: 'C', value: 1 }, { name: 'D', value: 1 }, { name: 'Out', value: 4 },
+    ], links: ['A', 'B', 'C', 'D'].map((source) => ({ source, target: 'Out', value: 1 })) }] })
+    // Out takes every source's links and nothing else: the whole is named after it.
+    expect(selectionFromOption(many, node('A', 0), 'flow')?.explain?.share).toEqual({ value: 0.25, of: 'Out' })
+    const spread = chart({ series: [{ type: 'sankey', data: [
+      { name: 'A', value: 1 }, { name: 'B', value: 1 }, { name: 'C', value: 1 }, { name: 'D', value: 1 }, { name: 'X', value: 2 }, { name: 'Y', value: 2 },
+    ], links: [{ source: 'A', target: 'X', value: 1 }, { source: 'B', target: 'X', value: 1 }, { source: 'C', target: 'Y', value: 1 }, { source: 'D', target: 'Y', value: 1 }] }] })
+    expect(selectionFromOption(spread, node('X', 4), 'flow')?.explain?.share).toEqual({ value: 0.5, of: 'all 4 sources' })
+  })
+
+  it("selects a node that carries no figure of its own, at echarts' own size: the larger of in and out", () => {
+    const bare = chart({ series: [{ type: 'sankey', data: [{ name: 'Pay' }, { name: 'Cash' }, { name: 'Rent' }], links: [
+      { source: 'Pay', target: 'Cash', value: 90 }, { source: 'Cash', target: 'Rent', value: 60 },
+    ] }] })
+    expect(selectionFromOption(bare, node('Cash', 1), 'cashflow')).toMatchObject({
+      label: 'Cash', values: [{ label: 'Cash', value: 90 }],
+      explain: { share: { value: 1, of: 'Pay' }, flows: { incoming: [{ label: 'Pay', value: 90, share: 1 }], outgoing: [{ label: 'Rent', value: 60, share: 60 / 90 }] } },
+    })
+  })
+
+  it("gives a link its share of its source's outflow and the From / To ends", () => {
+    expect(selectionFromOption(check, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, 'paycheck-sankey', { unit: 'USD' })).toMatchObject({
+      kind: 'flow', label: 'Gross → Taxable', sourceId: 'Gross', targetId: 'Taxable',
+      values: [{ label: 'Flow', value: 3000, unit: 'USD' }],
+      explain: {
+        share: { value: 0.75, of: 'Gross' },
+        about: 'Part of Gross that goes to Taxable.',
+        aboutScope: 'element',
+        flows: { incoming: [{ label: 'Gross', value: 4000, share: 0.75 }], outgoing: [{ label: 'Taxable', value: 3000, share: 1 }] },
+      },
+    })
+    const plain = selectionFromOption(check, { seriesIndex: 0, dataIndex: 2, dataType: 'edge' }, 'paycheck-sankey')
+    expect(plain?.explain?.about).toBeUndefined()
+    expect(plain?.explain?.share).toEqual({ value: 940 / 3000, of: 'Taxable' })
+  })
+
+  it('resolves links that name their nodes by index', () => {
+    const indexed = chart({ series: [{ type: 'sankey', data: [{ name: 'Pay', value: 90 }, { name: 'Cash', value: 90 }], links: [{ source: 0, target: 1, value: 90 }] }] })
+    expect(selectionFromOption(indexed, { seriesIndex: 0, dataIndex: 0, dataType: 'edge' }, 'cashflow'))
+      .toMatchObject({ kind: 'flow', label: 'Pay → Cash', sourceId: 'Pay', targetId: 'Cash' })
+    expect(selectionFromOption(indexed, node('Cash', 1), 'cashflow')?.explain?.flows?.incoming).toEqual([{ label: 'Pay', value: 90, share: 1 }])
+  })
+})

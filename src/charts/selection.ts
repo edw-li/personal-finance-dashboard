@@ -4,13 +4,15 @@ import type { ChartSelection, SelectionExplain, SelectionValue } from '../types/
 import type { ExportTable } from '../utils/download'
 import type { ZoomWindow } from './timeZoom'
 
-type DatumRecord = { name?: string; value?: unknown; figure?: unknown; events?: unknown; children?: Datum[] }
+type DatumRecord = { name?: string; value?: unknown; figure?: unknown; events?: unknown; children?: Datum[]; depth?: unknown; description?: unknown; notes?: unknown }
 type Datum = string | number | null | DatumRecord | unknown[]
+/** A sankey link as echarts takes it: its ends by node name or by node index. */
+type LinkDatum = { source?: unknown; target?: unknown; value?: unknown; description?: unknown }
 type Series = {
   name?: string
   type?: string
   data?: Datum[]
-  links?: { source: string; target: string; value?: number }[]
+  links?: LinkDatum[]
   silent?: boolean
   tooltip?: { show?: boolean }
   xAxisIndex?: number
@@ -98,6 +100,90 @@ function pieShare(item: Series, index: number): number | null {
   return seats[index] / digits / 100
 }
 
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined
+}
+
+/** A sankey read from its own nodes and links (2026-12-09 dialog surfaces spec §3.4–3.5).
+ *
+ * - A node's total is its datum's `value` — the page's own figure, the one the builders' tooltip
+ *   echoes — and, for a node without one, echarts' own size: the larger of its inflow and outflow.
+ * - The whole is the depth-0 total: the nodes pinned at `depth: 0`, or, without a depth, the
+ *   nodes nothing flows into (where echarts places them). It is named after its one source; with
+ *   several, after the node that collects every one of them and nothing else (Money flow's Gross
+ *   income); else after the sources themselves. The node the whole is named after shows no share.
+ * - A node's flows are its links, each with its share of the node's total, largest first.
+ * - A link's share is of its source's outflow; its From / To ends are each end's total, with this
+ *   flow's share of that end's outflow / inflow.
+ * - The builder's `description` becomes the element's About and a node's `notes` its notes. */
+function sankeySelection(selected: Series, event: EChartEventParams, index: number, chartId: string, unit: SelectionUnit | undefined): ChartSelection | null {
+  const nodes = (selected.data ?? []).map((datum) => (isRecord(datum) ? datum : {}))
+  const end = (value: unknown) => (typeof value === 'number' ? nodes[value]?.name : typeof value === 'string' ? value : undefined)
+  // Kept at their own indices: an edge click's dataIndex is the link's index in the option.
+  const links = (selected.links ?? []).map((link) => {
+    const source = end(link.source)
+    const target = end(link.target)
+    const value = Number(link.value)
+    return source === undefined || target === undefined ? null : { source, target, value: Number.isFinite(value) ? value : 0, description: text(link.description) }
+  })
+  const drawn = links.filter((link) => link !== null)
+  const sum = (pick: (link: (typeof drawn)[number]) => boolean) => drawn.reduce((total, link) => (pick(link) ? total + link.value : total), 0)
+  const inflow = (name: string) => sum((link) => link.target === name)
+  const outflow = (name: string) => sum((link) => link.source === name)
+  const total = (name: string) => {
+    const own = nodes.find((datum) => datum.name === name)?.value
+    return typeof own === 'number' && Number.isFinite(own) ? own : Math.max(inflow(name), outflow(name))
+  }
+  const fed = new Set(drawn.map((link) => link.target))
+  const sources = nodes.flatMap((datum) => (datum.name !== undefined && (datum.depth === 0 || (datum.depth === undefined && !fed.has(datum.name))) ? [datum.name] : []))
+  const whole = sources.reduce((all, name) => all + total(name), 0)
+  const fromSources = new Set(drawn.filter((link) => sources.includes(link.source)).map((link) => link.target))
+  const collector = sources.length > 1 && fromSources.size === 1 ? [...fromSources][0] : undefined
+  const wholeNode = sources.length === 1 ? sources[0]
+    : collector !== undefined && drawn.every((link) => link.target !== collector || sources.includes(link.source)) ? collector
+      : undefined
+  const wholeName = wholeNode ?? (sources.length <= 3 ? sources.join(' + ') : `all ${sources.length} sources`)
+  const shareOf = (part: number, of: number) => (of !== 0 ? part / of : null)
+  const nodeUnit = unitFor(unit, selected.name)
+
+  if (event.dataType === 'edge') {
+    const link = links[index]
+    if (!link) return null
+    const out = outflow(link.source)
+    const share = shareOf(link.value, out)
+    const explain: SelectionExplain = {
+      ...(share !== null ? { share: { value: share, of: link.source } } : {}),
+      ...(link.description !== undefined ? { about: link.description, aboutScope: 'element' as const } : {}),
+      flows: {
+        incoming: [{ label: link.source, value: total(link.source), share }],
+        outgoing: [{ label: link.target, value: total(link.target), share: shareOf(link.value, inflow(link.target)) }],
+      },
+    }
+    return { kind: 'flow', id: `${chartId}:flow:${link.source}:${link.target}`, label: `${link.source} → ${link.target}`, sourceId: link.source, targetId: link.target, values: [row('Flow', link.value, nodeUnit)], explain }
+  }
+
+  const node = (event.name ? nodes.find((datum) => datum.name === event.name) : undefined) ?? nodes[index]
+  const label = node?.name
+  if (label === undefined) return null
+  const value = total(label)
+  const largestFirst = (a: { value: number }, b: { value: number }) => b.value - a.value
+  const incoming = drawn.filter((link) => link.target === label).map((link) => ({ label: link.source, value: link.value, share: shareOf(link.value, value) })).sort(largestFirst)
+  const outgoing = drawn.filter((link) => link.source === label).map((link) => ({ label: link.target, value: link.value, share: shareOf(link.value, value) })).sort(largestFirst)
+  const share = label === wholeNode ? null : shareOf(value, whole)
+  const about = text(node.description)
+  const notes = (Array.isArray(node.notes) ? node.notes : [node.notes]).flatMap((note) => text(note) ?? [])
+  const explain: SelectionExplain = {
+    ...(about !== undefined ? { about, aboutScope: 'element' as const } : {}),
+    ...(share !== null && whole > 0 ? { share: { value: share, of: wholeName } } : {}),
+    ...(incoming.length > 0 || outgoing.length > 0 ? { flows: { incoming, outgoing } } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
+  }
+  return {
+    kind: 'point', id: `${chartId}:${selected.name ?? ''}:${index}:${label}`, label, series: selected.name, index, values: [row(label, value, nodeUnit)],
+    ...(Object.keys(explain).length > 0 ? { explain } : {}),
+  }
+}
+
 /** Conservative adapter for old, read-only charts. It reads actual series records and
  * creates no source URL; domain pages supply adapters when identifiers have meaning.
  *
@@ -110,10 +196,7 @@ export function selectionFromOption(option: EChartsOption, event: EChartEventPar
   const selected = event.seriesIndex === undefined ? series.find((item) => item.name === event.seriesName) ?? series[0] : series[event.seriesIndex]
   const index = event.dataIndex
   if (!selected || index === undefined || index < 0 || isHelper(selected)) return null
-  if (selected.type === 'sankey' && event.dataType === 'edge') {
-    const link = selected.links?.[index]
-    return link ? { kind: 'flow', id: `${chartId}:flow:${link.source}:${link.target}`, label: `${link.source} → ${link.target}`, sourceId: link.source, targetId: link.target, values: [{ label: 'Flow', value: link.value ?? null }] } : null
-  }
+  if (selected.type === 'sankey') return sankeySelection(selected, event, index, chartId, unit)
   const raw = event.name ? named(selected.data ?? [], event.name) ?? selected.data?.[index] : selected.data?.[index]
   if (raw === undefined) return null
   // The clicked series' own x axis: a small multiple's grid lists its own series, not every grid's.
