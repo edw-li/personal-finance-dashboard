@@ -16,9 +16,11 @@ import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../feedback/reveal'
+import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
 import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
-import { useFormInset } from '../feedback/useFormInset'
+import { useFormDialog } from '../feedback/useFormDialog'
+import { useDetailPanel } from '../details/DetailPanelProvider'
+import Dialog from '../dialog/Dialog'
 import { useLatest } from '../reorder/useLatest'
 import DragHandle from '../reorder/DragHandle'
 import {
@@ -120,19 +122,18 @@ export default function CategoriesCard() {
   const saveState = useSaveState({ dirty: form.name !== savedName })
   const toast = useToast()
   const formRef = useRef<HTMLFormElement>(null)
-  const revealRequested = useRef(false)
   const landingId = useRef<number | null>(null)
+  // An edit put away — Cancel, Escape or the dialog's × — hands the caret back to this row's Edit.
+  const caretRow = useRef<number | null>(null)
   const [rowUpdates, setRowUpdates] = useState<Record<number, Partial<CategoryOut>>>({})
   const deleteWithUndo = useDeleteWithUndo()
   const findRow = (id: number) => document.querySelector<HTMLElement>(`#categories [data-settings-row="${id}"]`)
+  // A dialog is open (2026-12-09 dialog surfaces spec §10.1): the page under it is inert, so the
+  // landings below wait for the dialog layer to let it go. Outside a provider: never.
+  const dialogOpen = useDetailPanel()?.dialogOpen ?? false
 
   useLayoutEffect(() => {
-    if (!revealRequested.current) return
-    revealRequested.current = false
-    revealEditor(formRef.current, 'input')
-  })
-  useLayoutEffect(() => {
-    if (busy || landingId.current === null) return
+    if (busy || dialogOpen || landingId.current === null) return
     const row = findRow(landingId.current)
     if (row === null) return
     landingId.current = null
@@ -140,29 +141,21 @@ export default function CategoriesCard() {
     flashElement(row)
     // Single-add lists hand focus to the row; the page follows if its inner scroller is offscreen.
     row.querySelector<HTMLButtonElement>('[data-edit]')?.focus()
-  }, [categories, busy])
+  }, [categories, busy, dialogOpen])
+  // An edit put away (cancelEdit) lands on its row's Edit in the commit after the dialog let the page
+  // go — ahead of the provider's own hand-back to the slot, which then leaves the caret on the row.
+  useLayoutEffect(() => {
+    if (dialogOpen || caretRow.current === null) return
+    const id = caretRow.current
+    caretRow.current = null
+    findRow(id)?.querySelector<HTMLButtonElement>('[data-edit]')?.focus()
+  }, [dialogOpen, editingId])
 
 
   if (lastCategories !== categories) {
     setLastCategories(categories)
     setPendingOrder(null)
   }
-  // The form is an inset under the table now, opened on demand (2026-12-08 manage tabs spec §3.4,
-  // §1.2). An edit's save clears editingId before its reload lands: the inset hides with focus still
-  // on its Save, the hook hands focus to the "+ New category" slot, and the landing effect above puts
-  // it on the saved row's Edit once the reload is in. While a save is on the wire, Close and Escape
-  // hold, so its status line — or its refusal — is never put away unread inside a closed form. `busy`
-  // is the form's own save flag, not the card's request count: drags, deletes and kind changes raise
-  // that one too, and none of them writes to the inset.
-  const inset = useFormInset({
-    formRef,
-    editing: editingId !== null,
-    empty: loaded && categories.length === 0,
-    busy: saveState.status === 'saving',
-  })
-  // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
-  // and renamed: `shown` is already the rows the table draws.
-  const { shown: insetShown, slotRef } = inset
   // What the table draws: the dropped order while its save is in flight, else the server's.
   const shown = (pendingOrder ?? categories).map((row) => ({ ...row, ...rowUpdates[row.id] }))
   const nameOf = new Map(shown.map((category) => [category.id, category.name]))
@@ -197,15 +190,36 @@ export default function CategoriesCard() {
   }
 
   const cancelEdit = () => {
-    if (editingId !== null) findRow(editingId)?.querySelector<HTMLButtonElement>('[data-edit]')?.focus()
+    // Back to the row's Edit — once the dialog has let the page go (the layout effect above): run from
+    // here, under the dialog, the focus would fall on an inert page.
+    if (editingId !== null) caretRow.current = editingId
     setEditingId(null)
     setForm(EMPTY_CATEGORY)
     setFormError(null)
     saveState.clearError()
   }
-  // An edit's own Escape and Cancel hold while its save is on the wire, as add mode's Close does: a
-  // refusal must land in the form it answers, never in one already folded away (manage tabs §1.2).
-  useEscapeCancel(formRef, cancelEdit, editingId !== null && saveState.status !== 'saving')
+  // The form opens on demand in a dialog, from the "+ New category" slot under the table or a row's
+  // Edit (2026-12-08 manage tabs spec §3.4, §1.2; 2026-12-09 dialog surfaces spec #7). An empty list
+  // shows the slot like any other (D10). An add's save closes it (D15); the landing effect above then
+  // reveals, flashes and focuses the new row. An edit's save clears editingId before its reload lands:
+  // the dialog closes and hands the caret to the slot, and the landing puts it on the saved row's Edit
+  // once the reload is in. Escape and the × end an edit through cancelEdit, as its Cancel does. While
+  // a save is on the wire, Close, Cancel, the × and Escape hold, so its status line — or its refusal —
+  // is never put away unread: the hook's `busy` is the form's own save flag, not the card's request
+  // count — drags, deletes and kind changes raise that one too, and none of them writes to the form.
+  const inset = useFormDialog({
+    id: 'settings:category-form',
+    formRef,
+    editing: editingId !== null,
+    status: saveState.status,
+    title: editingId !== null ? 'Edit category' : 'New category',
+    subtitle: editingId !== null ? savedName : 'lands at the end of the list',
+    size: 's',
+    onCancelEdit: cancelEdit,
+  })
+  // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
+  // and renamed: `shown` is already the rows the table draws.
+  const { shown: insetShown, slotRef, dialogProps } = inset
   const latest = useLatest({ editingId, cancelEdit, load, rows: categories })
 
   const submit = () => {
@@ -279,9 +293,9 @@ export default function CategoriesCard() {
         if (latest.current.editingId === category.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      // Today's fallbacks, then the inset's (2026-12-08 manage tabs spec §1.2): the neighbour's
-      // Delete; else the form's first field while the inset shows (an emptied list shows it, and the
-      // reload has committed by now); else the "+ New category" slot — never a hidden box.
+      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else the
+      // "+ New category" slot — an emptied list shows the slot, never the form (dialog surfaces spec
+      // D10), and the form is hidden whenever its dialog is closed; never a hidden box.
       focusAfter: () => {
         if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
         const editor = formRef.current
@@ -396,7 +410,6 @@ export default function CategoriesCard() {
                 editingId={editingId}
                 reorder={reorder}
                 onEdit={(category) => {
-                  revealRequested.current = true
                   setEditingId(category.id)
                   setFormError(null)
                   saveState.clearError()
@@ -413,42 +426,44 @@ export default function CategoriesCard() {
             </>
           )}
           <FormAddSlot inset={inset} label="+ New category" draftKept={editingId === null && form.name !== ''} />
-          <form
-            ref={formRef}
-            className="form-inset form-inset-raised"
-            hidden={!insetShown}
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit()
-            }}
-          >
-            <div className="form-inset-head">
-              <h3 className="form-inset-title">{editingId !== null ? 'Edit category' : 'New category'}</h3>
-              <span className="form-inset-mode">{editingId !== null ? savedName : 'lands at the end of the list'}</span>
-            </div>
-            <div className="form-fields">
-              <label className="form-field">
-                Category name
-                <input
-                  className="field-input"
-                  value={form.name}
-                  onChange={(e) => setText('name')(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="form-inset-foot">
-              <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy}>
-                {editingId !== null ? 'Save category' : 'Add category'}
-              </SaveButton>
-              {editingId !== null && (
-                <BusyButton type="button" className="button" inert={saveState.status === 'saving'} onClick={cancelEdit}>
-                  Cancel
-                </BusyButton>
-              )}
-              <FormInsetClose inset={inset} what="new category" />
-              {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
-            </div>
-          </form>
+          <Dialog {...dialogProps}>
+            <form
+              ref={formRef}
+              className="form-inset form-inset-raised"
+              hidden={!insetShown}
+              onSubmit={(e) => {
+                e.preventDefault()
+                submit()
+              }}
+            >
+              <div className="form-inset-head">
+                <h3 className="form-inset-title">{editingId !== null ? 'Edit category' : 'New category'}</h3>
+                <span className="form-inset-mode">{editingId !== null ? savedName : 'lands at the end of the list'}</span>
+              </div>
+              <div className="form-fields">
+                <label className="form-field">
+                  Category name
+                  <input
+                    className="field-input"
+                    value={form.name}
+                    onChange={(e) => setText('name')(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="form-inset-foot">
+                <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={busy}>
+                  {editingId !== null ? 'Save category' : 'Add category'}
+                </SaveButton>
+                {editingId !== null && (
+                  <BusyButton type="button" className="button" inert={saveState.status === 'saving'} onClick={cancelEdit}>
+                    Cancel
+                  </BusyButton>
+                )}
+                <FormInsetClose inset={inset} what="new category" />
+                {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
+              </div>
+            </form>
+          </Dialog>
         </>
       )}
     </section>
@@ -533,7 +548,7 @@ function CategoriesTable({
                 <span className="badge">{category.is_active ? 'Active' : 'Retired'}</span>
               </td>
               <td className="row-actions">
-                <BusyButton data-edit type="button" className="button" aria-label={`Edit ${category.name}`} inert={rowLocked} onClick={() => onEdit(category)}>
+                <BusyButton data-edit type="button" className="button" aria-label={`Edit ${category.name}`} aria-haspopup="dialog" inert={rowLocked} onClick={() => onEdit(category)}>
                   Edit
                 </BusyButton>
                 <BusyButton
