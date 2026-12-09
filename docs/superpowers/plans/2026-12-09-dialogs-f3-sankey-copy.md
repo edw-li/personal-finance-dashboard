@@ -31,13 +31,15 @@
 
 ## 1. The field contract (lane F2's adapter reads exactly these)
 
-- **Node datum:** `{ name, value, depth?, itemStyle, kind?: string, description?: string, notes?: string[], share?: { value: number; of: string } }`. `share` was added by the spec review (C5); §2.4 says which whole each chart's shares are of.
+- **Node datum:** `SankeyNode<K>` = `{ name, value, depth?, itemStyle, kind?: K, description?: string, notes?: readonly string[], share?: SankeyShare }`, with `SankeyShare = NonNullable<SelectionExplain['share']>` (the dialog's own type, not a copy). `share` was added by the spec review (C5); §2.4 says which whole each chart's shares are of.
+  - Each builder emits `DescribedSankeyNode<K>` (kind and description required) over its own exported union: `PaycheckLine`, `SpendingSankeyKind`, `MoneyFlowKind`. A misspelt kind does not compile (code review D).
+  - `notes` is read-only (code review E): the adapter copies the lines (`[...node.notes]`) into `SelectionExplain.notes`, which is a mutable `string[]`.
 - **Link datum:** `{ source, target, value, description?: string }`.
 - **Text rules:**
   - Descriptions and notes are **plain text**. The dialog renders them as React text; a tooltip escapes them.
   - A description has no figure (D13). Digits appear only inside names: the node's own name, the names a link joins, and the form names 401(k), W-2 and 1099.
   - Notes may carry figures, and when they do they are the chart's own: Money flow's per-jurisdiction tax lines, and the estimate's month counts.
-- **Kinds** are stable snake_case identifiers. Where one exists, a kind is the payload field the node draws (`trad_401k`, `take_home_pending`, …). A user category is `category`, and the fold's remainder is `other_spend`.
+- **Kinds** are stable snake_case identifiers. Where one exists, a kind is the payload field the node draws (`trad_401k`, `take_home_pending`, …). A user category is `category`, and the fold's remainder is `other_spend`. On /spending the remainder is the slice its producer marks `remainder: true` (`buildMonthSlices`, the year window), never the name and colour (code review C).
 - **Links:** `Part of {source} that goes to {target}.`, then a space and the target's description (spec §5.1: links take their target's description).
 
 ## 2. The node kinds and their words
