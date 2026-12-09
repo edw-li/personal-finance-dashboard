@@ -1,7 +1,7 @@
 /* Page-scoped rules ONLY (PortfolioPage.css's structure). The app-wide vocabulary
    (.page, .card, .eyebrow, .segmented, .field-input, .button, .error-banner, .empty-note,
    .loading-dim, .scope-bar, .scope-bar-group) lives in panels.css / shell.css, and everything the
-   taxes components consume — including the year menu's popover and form — lives in
+   taxes components consume — including the year menu's dialog and its form — lives in
    src/components/taxes/taxes.css. Nothing either file defines is redefined here. */
 
 .taxes-page .card {

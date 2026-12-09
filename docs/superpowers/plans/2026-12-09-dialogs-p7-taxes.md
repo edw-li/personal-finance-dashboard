@@ -79,8 +79,9 @@ design tokens, ESLint with the React Compiler rules (eslint-plugin-react-hooks 7
 10. **A refused change is said in the dialog** (the controller's decision D22, after the lane report). The page's
     `yearError` banner beside the year sits under the dialog's scrim, in the inert page. A refusal that leaves the
     dialog open was therefore neither visible in context nor announced. FilingStatusMenu now takes
-    `error?: string | null`, and the page passes `error={yearError}`. That one call-site line is the only page
-    change: every handler body is byte-identical, and there is no new page state.
+    `yearError?: string | null` (named `error` in the first D22 commit, renamed in the review round), and the page
+    passes `yearError={yearError}`. That one call-site line is the only page change: every handler body is
+    byte-identical, and there is no new page state.
     - The dialog repeats the sentence in a FeedBanner (role=alert), placed like the New tax year dialog's
       refused-year banner: the last thing above the foot.
     - It shows the sentence only as the answer to a **Change to {status}** pressed in this opening. The press
@@ -89,6 +90,9 @@ design tokens, ESLint with the React Compiler rules (eslint-plugin-react-hooks 7
       never saved (a declined discard question).
     - The record is cleared on every open and close.
     - The choice stays selected and the caret does not move. The page's own banner is kept.
+    - Accepted limitation (review round): after a press, any later page sentence shows as the answer, including
+      one that is not about the change — a totals-refresh failure from an earlier save landing late, or a reload
+      failure after a toast's Undo pressed over the dialog.
 
 ## CSS: rules that reached the content through an ancestor that stays in the page
 
@@ -110,10 +114,11 @@ Dropped, because nothing else uses them (grep of every `.tsx`/`.ts`/`.css`): `.t
 (Overview Customize, month actions, the confirm): untouched.
 
 Not re-anchored, on purpose: the frame's own differences — the dialog's padding and width (s 30rem / m 42rem against
-the popover's 22rem / 31–36rem), the sticky feet, and `.dialog-body { line-height: 1.5 }`. In the page these
-popovers inherited `line-height: normal`, and `button { font: inherit }` (index.css) passes the 1.5 to every
-`.button`, so the buttons' boxes grow by a few pixels in every lane's dialog. That is the frame's choice; it is not
-overridden here, and the report names it.
+the popover's 22rem / 31–36rem) and the sticky feet. The line height is not a difference any more. This plan first
+recorded `.dialog-body { line-height: 1.5 }` against the page's `normal`, which made every `.button` a few pixels
+taller through `button { font: inherit }`. The controller's decision D21 superseded that in the foundation:
+`.dialog-host { line-height: normal }` gives page-owned dialog content the page's own line height again. Nothing in
+this lane overrides it.
 
 ## Tasks
 
