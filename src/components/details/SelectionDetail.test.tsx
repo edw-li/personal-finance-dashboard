@@ -57,6 +57,18 @@ describe('SelectionDetail — the explain layout', () => {
     expect(figure?.getAttribute('aria-atomic')).toBe('true')
   })
 
+  // Review P2-1: a step announces WHAT it landed on, not a bare figure — the element's name opens the
+  // region, for the ear only (the dialog's title already shows it).
+  it('names its element first in the live region, for the ear only', () => {
+    const { container, rerender } = render(<SelectionDetail selection={point} chartTitle="Wealth" />)
+    const figure = container.querySelector('.explain-figure')!
+    expect(figure.firstElementChild?.className).toBe('visually-hidden')
+    expect(figure.textContent).toBe('Aug: $130.00Value')
+    // A share without a figure of its own is named too.
+    rerender(<SelectionDetail selection={{ kind: 'point', id: 'pie::0:Rent', label: 'Rent', values: [{ label: 'Rent', value: 5 }], explain: { share: { value: 0.5, of: 'the month' } } }} chartTitle="Month" />)
+    expect(container.querySelector('.explain-figure')?.textContent).toBe('Rent: 50.0% of the month')
+  })
+
   it('keeps a row selection — CSV cells, no units — as the plain receipt list with no figure', () => {
     const row: ChartSelection = { kind: 'point', id: 'spending:row:0', label: '2026-08', index: 0, values: [{ label: 'Month', value: '2026-08' }, { label: 'Income', value: null }, { label: 'Saved', value: 0 }] }
     const { container } = render(<SelectionDetail selection={row} chartTitle="Spending" />)
@@ -152,6 +164,31 @@ describe('SelectionDetail — the explain layout', () => {
     expect(onClear).toHaveBeenCalledOnce()
     rerender(<SelectionDetail selection={point} chartTitle="Wealth" />)
     expect(screen.queryByRole('button', { name: 'Clear selection' })).toBeNull()
+    off()
+  })
+
+  // Spec §10.5 D20 (review P1-2): Explain selection sends the selection in the shape the assistant and a
+  // saved finding have always read — no `explain` block: About, a share, flows and notes stay in the
+  // dialog — while its values keep their unit, precision and the signed figure the tooltip shows.
+  it("sends the assistant the selection without the dialog's own words, its values as the tooltip printed them", () => {
+    const asked = vi.fn()
+    const off = onExplainSelection(asked)
+    const loss: ChartSelection = {
+      kind: 'point', id: 'net-worth-movers:Change:1:Liabilities', label: 'Liabilities', series: 'Change',
+      values: [{ label: 'Change', value: -40, unit: 'USD' }, { label: 'Rate', value: 0.22, unit: 'ratio', precision: 1 }],
+      explain: { about: 'What moved the month.', aboutScope: 'chart', share: { value: 0.5, of: 'the move' }, notes: ['A note.'], flows: { incoming: [], outgoing: [] } },
+    }
+    render(<SelectionDetail selection={loss} chartTitle="What moved" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Explain selection' }))
+    const sent = asked.mock.calls[0][0].selection
+    expect(sent).not.toHaveProperty('explain')
+    expect(sent).toEqual({
+      kind: 'point', id: 'net-worth-movers:Change:1:Liabilities', label: 'Liabilities', series: 'Change',
+      values: [{ label: 'Change', value: -40, unit: 'USD' }, { label: 'Rate', value: 0.22, unit: 'ratio', precision: 1 }],
+    })
+    // The dialog keeps every word of it.
+    expect(screen.getByText('What moved the month.')).toBeTruthy()
+    expect(screen.getByText('A note.')).toBeTruthy()
     off()
   })
 })

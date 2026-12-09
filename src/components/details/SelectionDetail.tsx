@@ -30,10 +30,11 @@ function FlowTable({ name, total, share, rows, unit }: { name: string; total: st
 // selection (ChartCard passes title = selection.label, subtitle = chart title — 2026-09-13 spec §4),
 // so the body starts with the figure: the clicked series' value (or, where the selection names no
 // series, its first), large, as the tooltip prints it, its label under it, and its share of a whole —
-// a polite live region, so a ‹ › step is announced. Then what the element is (About), the rest of the
-// values with Scope as the receipt list, a sankey's flows, the notes, the calculation and the actions —
-// each part only when it has something to say. A value without a unit is no figure: the table twin's
-// row selections (CSV cells) keep the plain receipt list.
+// a polite live region that names its element first for the ear (review P2-1), so a ‹ › step is
+// announced with what it landed on. Then what the element is (About), the rest of the values with
+// Scope as the receipt list, a sankey's flows, the notes, the calculation and the actions — each part
+// only when it has something to say. A value without a unit is no figure: a table row's label cell
+// leads it, so a row keeps the receipt list.
 export default function SelectionDetail({ selection, chartTitle, onClear, onOpenSource }: { selection: ChartSelection; chartTitle: string; onClear?: () => void; onOpenSource?: () => void }) {
   const panel = useDetailPanel()
   const explain = selection.explain
@@ -47,6 +48,7 @@ export default function SelectionDetail({ selection, chartTitle, onClear, onOpen
   const notes = explain?.notes ?? []
   return <article className="selection-detail explain" aria-label={`${selection.label} selected values`}>
     {(figure || explain?.share) && <div className="explain-figure" aria-live="polite" aria-atomic="true">
+      <span className="visually-hidden">{selection.label}: </span>
       {figure && <>
         <p className="explain-figure-value">{formatSelectionValue(figure)}</p>
         <p className="explain-figure-label">{figure.label}</p>
