@@ -2338,11 +2338,13 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     await readyInputs()
 
     await chooseStatus('Married filing separately')
-    expect(
-      await screen.findByText(
-        'filing_status must be one of single, married_joint, married_separate',
-      ),
-    ).toBeTruthy()
+    // Verbatim in the page's own banner beside the year — and, since decision D22, repeated in
+    // the dialog the change was pressed in (the page's banner is under its scrim).
+    const said = await screen.findAllByText(
+      'filing_status must be one of single, married_joint, married_separate',
+    )
+    expect(said.filter((element) => element.closest('.dialog-layer') === null)).toHaveLength(1)
+    expect(said.filter((element) => element.closest('[role="dialog"]') !== null)).toHaveLength(1)
     // Nothing was reloaded, the text still reads the row the server has, and no Undo is offered.
     expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
     expect(document.querySelector('.filing-status-now')?.textContent).toBe('Filing status: Single')
@@ -2358,12 +2360,72 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     await chooseStatus('Married filing jointly')
 
     // The PATCH changed nothing, so "Showing earlier data" — the year LIST's grammar —
-    // would be a lie about it. The year's own bucket keeps the assertive banner.
-    const banner = await screen.findByRole('alert')
-    expect(banner.textContent).toContain('filing_status is not settable')
+    // would be a lie about it. The year's own bucket keeps the assertive banner (the dialog's
+    // repeat of it, decision D22, is the other alert).
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
+    const banner = screen.getAllByRole('alert').find((alert) => alert.closest('.dialog-layer') === null)
+    expect(banner?.textContent).toContain('filing_status is not settable')
     expect(screen.queryByText(/showing earlier data/i)).toBeNull()
     // ...and the year it is about is still on screen behind it.
     expect(salary().value).toBe('$200,000.00')
+  })
+
+  // Decision D22: the page's banner beside the year is under the dialog's scrim, in the inert page,
+  // so a change refused from the dialog is said in it too — only as the answer to a press there.
+  it('says a refused change in the server’s words inside the dialog, open with the choice kept (D22)', async () => {
+    vi.mocked(patchTaxYear).mockRejectedValue(new ApiError('filing_status is not settable', 422))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    await readyInputs()
+
+    await chooseStatus('Married filing jointly')
+    const inDialog = await within(statusDialog()).findByRole('alert')
+    expect(inDialog.textContent).toBe('filing_status is not settable')
+    expect(
+      within(statusDialog()).getByRole('radio', { name: /^Married filing jointly/ }),
+    ).toHaveProperty('checked', true)
+    expect(changeTo('Married filing jointly')).toBeTruthy()
+    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the page’s own sentence in the dialog when the network loses a status change (D22)', async () => {
+    vi.mocked(patchTaxYear).mockRejectedValue(new TypeError('Failed to fetch'))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    await readyInputs()
+
+    await chooseStatus('Married filing separately')
+    expect((await within(statusDialog()).findByRole('alert')).textContent).toBe(
+      'Failed to set the filing status for 2024',
+    )
+    expect(
+      within(statusDialog()).getByRole('radio', { name: /^Married filing separately/ }),
+    ).toHaveProperty('checked', true)
+  })
+
+  it('keeps a sentence the year already had out of the dialog (D22)', async () => {
+    vi.mocked(fetchTaxInputs).mockRejectedValue(new ApiError('tax year unavailable', 503))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't load tax year 2024")
+
+    openStatus()
+    await waitFor(() => expect(statusDialog().textContent).not.toMatch(/Reading what/))
+    expect(within(statusDialog()).queryByRole('alert')).toBeNull()
+  })
+
+  it('opens clean after a refusal, while the page’s banner still says it (D22)', async () => {
+    vi.mocked(patchTaxYear).mockRejectedValue(new ApiError('filing_status is not settable', 422))
+    renderPage('/taxes?section=summary', { withDialogs: true })
+    await readyInputs()
+    await chooseStatus('Married filing jointly')
+    await within(statusDialog()).findByRole('alert')
+    fireEvent.click(within(statusDialog()).getByRole('button', { name: 'Keep Single' }))
+    expect(screen.queryByRole('dialog', { name: /^Filing status for / })).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('filing_status is not settable')
+
+    openStatus()
+    await waitFor(() => expect(statusDialog().textContent).not.toMatch(/Reading what/))
+    expect(within(statusDialog()).queryByRole('alert')).toBeNull()
+    // The page's banner is the year's own and stays.
+    expect(screen.getByRole('alert').textContent).toContain('filing_status is not settable')
   })
 
   it('stands the California community-property caveat under MFS only', async () => {

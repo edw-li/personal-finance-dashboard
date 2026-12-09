@@ -386,6 +386,99 @@ describe('Change… opens a dialog (2026-12-09 dialog surfaces spec §4 #17)', (
   })
 })
 
+// A refused change is said in the dialog (decision D22): the page's own banner beside the year is
+// under the dialog's scrim, in the inert page. The dialog repeats the page's sentence only as the
+// answer to a Change to … pressed in this opening. The sentences are invented.
+describe('a refused change, said in the dialog (decision D22)', () => {
+  /** The page's side of a press, as TaxesPage runs it: the save starts (its sentence cleared, the
+   *  dialog held), then the change is refused in `sentence` and the answer is false. */
+  function pageRefuses(update: (next: Partial<MenuProps>) => void, answer: () => void, sentence: string) {
+    update({ saving: true, disabled: true, error: null })
+    update({ saving: false, disabled: false, error: sentence })
+    return act(async () => answer())
+  }
+
+  it('says the page’s sentence inside the dialog, above its foot, with the choice and the caret kept', async () => {
+    let answer: (accepted: boolean) => void = () => {}
+    const onChange = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const { update } = mount('married_joint', { onChange })
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(radio(/^Single/))
+    const change = within(dialog()).getByRole('button', { name: 'Change to Single' })
+    // Where a pointer press leaves the caret in a browser.
+    act(() => change.focus())
+    fireEvent.click(change)
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    await pageRefuses(update, () => answer(false), 'filing_status is not settable')
+
+    const banner = within(dialog()).getByRole('alert')
+    expect(banner.textContent).toBe('filing_status is not settable')
+    // Placed as the year dialog's refused-year banner: in the content, the last thing above the foot.
+    expect(banner.closest('.filing-status-dialog')).not.toBeNull()
+    expect(banner.nextElementSibling?.classList.contains('dialog-foot')).toBe(true)
+    expect(dialog()).toBeTruthy()
+    expect(radio(/^Single/).checked).toBe(true)
+    expect(document.activeElement).toBe(change)
+  })
+
+  it('never shows a sentence that stood before the press — not on opening, not after a press the page never saved', async () => {
+    // A declined discard question: the page answers false and leaves its sentence alone.
+    const onChange = vi.fn().mockResolvedValue(false)
+    mount('married_joint', { onChange, error: 'Couldn’t load tax year 2024: tax year unavailable' })
+    fireEvent.click(trigger())
+    await rulesRead()
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+
+    fireEvent.click(radio(/^Single/))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Change to Single' }))
+    await act(async () => {})
+    expect(onChange).toHaveBeenCalledOnce()
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+  })
+
+  it('opens clean after a refusal, and says a second refusal in the same words again', async () => {
+    let answer: (accepted: boolean) => void = () => {}
+    const onChange = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const { update } = mount('married_joint', { onChange })
+    const refused = 'Failed to set the filing status for 2024'
+    const pressAndRefuse = async () => {
+      fireEvent.click(radio(/^Single/))
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Change to Single' }))
+      await pageRefuses(update, () => answer(false), refused)
+    }
+
+    fireEvent.click(trigger())
+    await rulesRead()
+    await pressAndRefuse()
+    expect(within(dialog()).getByRole('alert').textContent).toBe(refused)
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Keep Married filing jointly' }))
+
+    // The page still holds its sentence (its banner beside the year); a new opening starts clean.
+    fireEvent.click(trigger())
+    await rulesRead()
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    // The same refusal again, word for word: it answers this press, so it is said.
+    await pressAndRefuse()
+    expect(within(dialog()).getByRole('alert').textContent).toBe(refused)
+    // Escape puts it away with the dialog; the next opening is clean again.
+    fireEvent.keyDown(radio(/^Single/), { key: 'Escape' })
+    fireEvent.click(trigger())
+    await rulesRead()
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+  })
+})
+
 // 2024 for a household married on Dec 31 of it (2026-12-07 spec §5): the server refuses Single, in
 // its own words. The date is invented.
 const SINGLE_REFUSED =
