@@ -97,6 +97,7 @@ import { undoBatch } from '../api/lifecycle'
 import { fetchAccounts, fetchMonthBalances, fetchSummary } from '../api/netWorth'
 import { fetchCategories, fetchMatrix } from '../api/spending'
 import ToastProvider from '../components/ToastProvider'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import CardsPanel from '../components/creditcards/CardsPanel'
 import CategoriesPanel from '../components/creditcards/CategoriesPanel'
 
@@ -186,11 +187,15 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>
 }
 
+/** The page as the app mounts it: under the detail panel provider, which holds the dialog layer the
+ *  Manage forms open in (2026-12-09 dialog surfaces spec §3.1). */
 function renderPage(entry = '/credit-cards') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
-      <CreditCardsPage />
-      <LocationProbe />
+      <DetailPanelProvider>
+        <CreditCardsPage />
+        <LocationProbe />
+      </DetailPanelProvider>
     </MemoryRouter>,
   )
 }
@@ -225,12 +230,16 @@ const STALE_CATEGORIES =
   'The reward categories changed since this list was loaded — nothing was moved.'
 const STALE_CARDS = 'The cards changed since this list was loaded — nothing was moved.'
 
-/** The page inside a ToastProvider, on Manage — the reorder toasts and their Undo live there. */
+/** The page inside a ToastProvider, on Manage — the reorder toasts and their Undo live there. Nested
+ *  as App.tsx nests them: the toasts outside the detail panel provider, so a toast stands over a
+ *  dialog and stays live while the page under the dialog is inert. */
 function renderManage(entry = '/credit-cards?section=manage') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
-        <CreditCardsPage />
+        <DetailPanelProvider>
+          <CreditCardsPage />
+        </DetailPanelProvider>
       </ToastProvider>
     </MemoryRouter>,
   )
