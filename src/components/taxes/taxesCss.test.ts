@@ -106,3 +106,37 @@ describe('the recommended filing status (taxes.css)', () => {
     expect(CSS).toContain('.filing-table .filing-total-row td.is-recommended { color: var(--positive); }')
   })
 })
+
+// Taxes → Inputs as cards (2026-12-08 input pages redesign spec §2.3): one track template per card
+// — the label, then a 120px box track (two on a married year) — so the boxes line up down a stack;
+// the chip on a line of its own; the total at the foot under a divider, in the text's own ink.
+describe('the Taxes → Inputs cards (taxes.css)', () => {
+  it('lays every row on the label track and one box track, washing it in --fill on hover', () => {
+    expect(CSS).toContain('.tax-input-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 0.1rem 0.5rem; }')
+    expect(CSS).toContain('.tax-input-row:hover { background: var(--fill); border-radius: 4px; }')
+    expect(CSS).toContain(
+      '.tax-input-note { grid-column: 1; grid-row: 2; min-width: 0; color: var(--muted); font-size: 0.72rem; line-height: 1.35; }',
+    )
+  })
+
+  it('gives a married year’s cards two box tracks, a household line spanning both', () => {
+    expect(CSS).toContain(
+      '.tax-card.is-split .tax-card-head, .tax-card.is-split .tax-input-row { grid-template-columns: minmax(0, 1fr) 120px 120px; }',
+    )
+    expect(CSS).toContain(
+      '.tax-card.is-split .field-input.tax-input-wide, .tax-card.is-split .tax-computed.tax-input-wide, .tax-card.is-split .tax-input-household { grid-column: span 2; }',
+    )
+  })
+
+  it('puts a chip on its own line, and the total at the foot under a divider', () => {
+    expect(CSS).toContain('.tax-card .tax-suggestion { grid-column: 1 / -1; justify-self: start; }')
+    expect(CSS).toContain('.tax-card .tax-total-row { margin-top: 0.1rem; padding-top: 0.45rem; border-top: 1px solid var(--border); }')
+    expect(CSS).toContain('.tax-total-row .tax-input-name, .tax-total-row .tax-computed { color: var(--text); font-weight: 600; }')
+  })
+
+  it('retires the flat grid’s reserved chip track and its person header row', () => {
+    expect(CSS).not.toContain('170px')
+    expect(CSS).not.toContain('.tax-input-head')
+    expect(CSS).not.toContain('.tax-input-grid.is-split')
+  })
+})
