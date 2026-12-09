@@ -69,7 +69,11 @@ describe('metric receipts and captured questions', () => {
     expect(container.querySelector('article > p')).toBeNull()
     const rows = Array.from(container.querySelectorAll('.metric-receipt-list > div'))
       .map((row) => `${row.querySelector('dt')?.textContent}: ${row.querySelector('dd')?.textContent}`)
-    expect(rows).toEqual(['Scope: Household', 'Net worth: $200.00'])
+    // The explain layout (2026-12-09 dialog surfaces spec §3.4): the value leads as the figure, its
+    // label under it; the receipt list keeps Scope and whatever else the selection carries.
+    expect(container.querySelector('.explain-figure-value')?.textContent).toBe('$200.00')
+    expect(container.querySelector('.explain-figure-label')?.textContent).toBe('Net worth')
+    expect(rows).toEqual(['Scope: Household'])
   })
   // The calculation hangs off the shared Disclosure (2026-09-13 polish §2.6) — same closed-
   // until-asked behaviour, one grammar with the table twin and the assistant's blocks.

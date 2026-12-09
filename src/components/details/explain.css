@@ -1,0 +1,105 @@
+/* The explain layout (2026-12-09 dialog surfaces spec §3.4, §5.3): a chart selection's figure, its
+   share, what it is, its values, its flows and its notes — and the metric receipt in the same order.
+   Tokens only, no new colour. The figure block wears the form grammar's sub-card (panels.css
+   .form-subcard — the Tax tables' figures card): the accent-tinted hairline over the accent-washed
+   second surface. Every selector is two classes deep on purpose: details.css styles
+   `.selection-detail p` / `h3` and `.metric-inspector p` / `h3` at (0,1,1), and this layout sets
+   its own margins and sizes over them. */
+
+.explain .explain-figure {
+  margin: 0 0 1rem;
+  padding: 0.85rem 1rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface-2));
+}
+
+.explain .explain-figure-value {
+  margin: 0;
+  font-size: 1.7rem;
+  font-weight: 650;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+/* Secondary ink: the figure's own label, then its share of a whole. */
+.explain .explain-figure-label {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.explain .explain-share {
+  margin: 0.55rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.explain .explain-share strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* The eyebrow's voice (panels.css .eyebrow), a touch tighter for a dialog. */
+.explain .explain-heading {
+  margin: 1.1rem 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.explain .explain-about {
+  margin: 0.4rem 0 0.9rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+/* Comes from / Goes to: the receipt list's rhythm (hairline rows, .8rem) in three columns. */
+.explain .explain-flow-table {
+  width: 100%;
+  margin: 0.9rem 0;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.explain .explain-flow-table th,
+.explain .explain-flow-table td {
+  padding: 0.42rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-weight: 400;
+}
+
+.explain .explain-flow-table thead th {
+  padding-top: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.explain .explain-flow-table tbody th {
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.explain .explain-flow-table .num {
+  padding-left: 1rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.explain .explain-notes ul {
+  margin: 0.3rem 0 0.9rem;
+  padding-left: 1.1rem;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
