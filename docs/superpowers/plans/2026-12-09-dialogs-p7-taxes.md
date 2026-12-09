@@ -76,6 +76,19 @@ design tokens, ESLint with the React Compiler rules (eslint-plugin-react-hooks 7
    banner, which used to drop the caret on `<body>`. Inside a dialog that breaks the brief's rule that no path
    leaves focus on `<body>`. Retry now focuses the checked radio first, then reads again (the read itself is
    unchanged). Pinned by the component test "…a failed read's Retry reads again, the caret kept in the dialog".
+10. **A refused change is said in the dialog** (the controller's decision D22, after the lane report). The page's
+    `yearError` banner beside the year sits under the dialog's scrim, in the inert page. A refusal that leaves the
+    dialog open was therefore neither visible in context nor announced. FilingStatusMenu now takes
+    `error?: string | null`, and the page passes `error={yearError}`. That one call-site line is the only page
+    change: every handler body is byte-identical, and there is no new page state.
+    - The dialog repeats the sentence in a FeedBanner (role=alert), placed like the New tax year dialog's
+      refused-year banner: the last thing above the foot.
+    - It shows the sentence only as the answer to a **Change to {status}** pressed in this opening. The press
+      records the sentence that stood then, and only a sentence other than that one, or one arriving after the page
+      cleared it, is shown. A sentence from before the press therefore never shows, even after a press the page
+      never saved (a declined discard question).
+    - The record is cleared on every open and close.
+    - The choice stays selected and the caret does not move. The page's own banner is kept.
 
 ## CSS: rules that reached the content through an ancestor that stays in the page
 
