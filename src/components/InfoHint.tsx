@@ -30,6 +30,10 @@ function bubbleHeightEstimate(text: string): number {
 // is the fix, not the bubble's z-index: the scroll-reveal transform makes every card its own
 // stacking context, so a bubble inside a card can never out-paint the row.
 const STUCK_ROW_SELECTOR = '.page-frame-scope'
+// Inside a dialog (2026-12-09 dialog surfaces spec §10.1, review decision I11) the body is the box
+// that clips the bubble (dialog.css: overflow auto), and the scope row lies under the scrim: the
+// body's edges are the ones to clear.
+const DIALOG_BODY_SELECTOR = '.dialog-body'
 const EDGE_GAP_PX = 8 // air between the bubble and whatever it must clear
 
 /** The button's NAME: four words, so the sentence is read once — as the bubble, through
@@ -63,11 +67,12 @@ export default function InfoHint({ text }: { text: string }) {
     const el = wrapRef.current
     if (el !== null) {
       const rect = el.getBoundingClientRect()
-      setFlip(rect.left + BUBBLE_MAX_PX > window.innerWidth)
+      const body = el.closest(DIALOG_BODY_SELECTOR)?.getBoundingClientRect()
+      setFlip(rect.left + BUBBLE_MAX_PX > (body?.right ?? window.innerWidth))
       // Its BOTTOM edge, not its height: that is the y the bubble has to clear, and the two
       // are only equal while the row is pinned at 0. Measured, not assumed — pages without a
       // scope row (Settings) have nothing to clear.
-      const row = document.querySelector(STUCK_ROW_SELECTOR)?.getBoundingClientRect().bottom ?? 0
+      const row = body?.top ?? document.querySelector(STUCK_ROW_SELECTOR)?.getBoundingClientRect().bottom ?? 0
       setBelow(rect.top < bubbleHeightEstimate(text) + row + EDGE_GAP_PX)
     }
     setOpen(true)
@@ -95,8 +100,12 @@ export default function InfoHint({ text }: { text: string }) {
   useEffect(() => {
     if (!open) return
     const el = wrapRef.current
+    // Claimed, in the capture phase (review decision M4): Escape closes the bubble and nothing else —
+    // the dialog or dock it sits in yields to a claimed key, and would otherwise close with it. The
+    // capture phase because their listener is on the document, which a window bubble listener follows.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault()
         setPinned(false)
         setOpen(false)
       }
@@ -109,10 +118,10 @@ export default function InfoHint({ text }: { text: string }) {
         setOpen(false)
       }
     }
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     window.addEventListener('mousedown', onDown)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('mousedown', onDown)
     }
   }, [open])
