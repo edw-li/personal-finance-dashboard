@@ -119,7 +119,8 @@ export default function CategoriesPanel({
   const { shown, open, slotRef } = inset
   /** Where the caret goes when the row meant for it is not on screen: the form's first box while
    *  the inset shows, else the slot standing in its place — never a box in a hidden form, which
-   *  would leave it on <body> (spec §1.2). */
+   *  would leave it on <body> (spec §1.2). A form hiding on this same commit (an edit ending)
+   *  still counts as shown here; useFormInset's hand-off then moves the caret on to the slot. */
   const formFallback = () => {
     const formEl = formRef.current
     return formEl !== null && !formEl.hidden ? formEl.querySelector<HTMLElement>('input') : slotRef.current
