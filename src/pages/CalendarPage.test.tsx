@@ -491,6 +491,30 @@ describe('CalendarPage — the day dialog (2026-12-09 dialog surfaces §8 P5)', 
     await screen.findByText('Hid Payday')
     expect(document.activeElement).toBe(day)
   })
+
+  // The event has two elements while the day is open: its chip in the grid, first in the document but
+  // inert under the scrim, and its row in the dialog. The row the reader pressed Delete in is the one
+  // that fades (review P1-M3).
+  it("a Delete inside it fades the dialog's row, not the chip under the scrim", async () => {
+    let answer: (value: { batchId: string | null }) => void = () => {}
+    vi.mocked(deleteCustomEvent).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
+    const day = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    const row = within(day).getByRole('button', { name: /^Car insurance/ })
+    fireEvent.click(row)
+    fireEvent.click(within(day).getByRole('button', { name: 'Delete' }))
+    expect(deleteCustomEvent).toHaveBeenCalledWith(41)
+    const chip = chipIn(DAY_15, 'Car insurance')
+    expect(chip.dataset.eventKey).toBe(row.dataset.eventKey)
+    expect(row.hasAttribute('data-leaving')).toBe(true)
+    expect(chip.hasAttribute('data-leaving')).toBe(false)
+    vi.mocked(fetchCalendar).mockResolvedValue(payload(fixtureEvents().filter((event) => event.id !== 41)))
+    await act(async () => answer({ batchId: 'event-delete' }))
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 })
 
 // Your figure on the page (2026-12-09 dialog surfaces §4 #12, §10.3 C9 and D17): over the chip popover,

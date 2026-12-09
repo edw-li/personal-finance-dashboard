@@ -231,8 +231,14 @@ export default function CalendarPage() {
 
   const cursorRef = useLatest(cursorDay)
   const viewRef = useLatest(view)
-  const eventElement = (key: string) => Array.from(document.querySelectorAll<HTMLElement>('[data-event-key]'))
-    .find((element) => element.dataset.eventKey === key && !element.closest('[hidden]')) ?? null
+  // An event open in the day dialog has two elements: its chip in the grid, first in the document but
+  // inert under the scrim, and its row in the dialog. The live one is the one a delete fades, a landing
+  // flashes and focuses; an inert one still counts as there (the restore's "is its chip on the grid?").
+  const eventElement = (key: string) => {
+    const found = Array.from(document.querySelectorAll<HTMLElement>('[data-event-key]'))
+      .filter((element) => element.dataset.eventKey === key && !element.closest('[hidden]'))
+    return found.find((element) => !element.closest('[inert]')) ?? found[0] ?? null
+  }
   const dayElement = (day: string) => document.querySelector<HTMLElement>(`[role="gridcell"][data-day="${day}"]`)
   const focusDay = (day: string) => (dayElement(day) ?? addEventBtnRef.current)?.focus({ preventScroll: true })
   const revalidate = (monthIso: string) => {
