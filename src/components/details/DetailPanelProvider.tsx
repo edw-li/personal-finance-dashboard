@@ -618,8 +618,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // One listener for the provider's lifetime, reading the live stack.
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      // A control inside already handled it — a native select, a confirm question (spec §2.2).
-      if (event.defaultPrevented) return
+      // A control inside already handled it — a native select, a confirm question (spec §2.2) — or the
+      // key belongs to an IME that is composing: its Escape closes the candidate list (review I-4).
+      if (event.defaultPrevented || event.isComposing) return
       const current = stackRef.current
       const dialogsNow = current.filter(isDialog)
       if (dialogsNow.length > 0) {

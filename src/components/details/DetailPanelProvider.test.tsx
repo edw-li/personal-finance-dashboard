@@ -568,6 +568,21 @@ describe('the dialog layer', () => {
       expect(dialogOf('Pick')).toBeTruthy()
     })
 
+    it('leaves an Escape that ends an IME composition alone — the dialog stays, and so does the dock (I-4)', () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(assistant()))
+      act(() => panel().open(request('form', 'New card', { content: <input aria-label="Card name" /> })))
+      const field = screen.getByRole('textbox', { name: 'Card name' })
+      // The key that closes the IME's candidate list, not the dialog: unclaimed, for the IME.
+      expect(fireEvent.keyDown(field, { key: 'Escape', isComposing: true })).toBe(true)
+      expect(dialogOf('New card')).toBeTruthy()
+      fireEvent.keyDown(field, { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: 'New card' })).toBeNull()
+      // The assistant's composer is the same case.
+      expect(fireEvent.keyDown(document, { key: 'Escape', isComposing: true })).toBe(true)
+      expect(panel().dockId).toBe('assistant')
+    })
+
     it('closes from the backdrop one level at a time — for a press that begins and ends there only (M13)', () => {
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
       act(() => panel().open(request('first', 'First')))
