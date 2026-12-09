@@ -1613,6 +1613,20 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     expect(document.activeElement).toBe(newProfileSlot())
   })
 
+  // Only that fallback moves: with a neighbour row left, a delete keeps today's landing, the
+  // neighbour's Delete (useRecordFeedback.focusAfterDelete), though the form is closed.
+  it('lands a delete on the neighbour row’s Delete with the form closed, not on the slot', async () => {
+    vi.mocked(fetchProfiles).mockResolvedValueOnce(PROFILES).mockResolvedValueOnce([profile2025])
+    render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
+    const remove = await screen.findByRole('button', { name: 'Delete the profile effective Jan 1, 2026' })
+    expect(profileForm().hidden).toBe(true)
+    remove.focus()
+    fireEvent.click(remove)
+    await screen.findByText('Deleted the profile effective Jan 1, 2026')
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete the profile effective Jan 1, 2025' }))
+  })
+
   it('opens the form, the caret on Add profile, when the last row is deleted', async () => {
     vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2026]).mockResolvedValueOnce([])
     render(<ToastProvider><MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter></ToastProvider>)
@@ -1706,6 +1720,8 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   it('titles an Edit with the row it changes', async () => {
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
+    // Shown, not merely mounted: a hidden form's title row reads the very same words.
+    expect(profileForm().hidden).toBe(false)
     const head = profileForm().querySelector('.form-inset-head')!
     expect(head.querySelector('.form-inset-title')?.textContent).toBe('Edit profile')
     expect(head.querySelector('.form-inset-mode')?.textContent).toBe('effective Jan 1, 2025')
@@ -1726,11 +1742,32 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
     await waitFor(() => expect(mode()).toBe('starts as a copy of the latest profile'))
   })
 
+  it('says a copy again once an Edit begun after an Apply ends', async () => {
+    vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
+    renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
+    await screen.findByText('Payroll savings')
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    await screen.findAllByLabelText('Traditional 401(k) %')
+    const mode = () => profileForm().querySelector('.form-inset-mode')?.textContent
+    expect(profileForm().hidden).toBe(false)
+    expect(mode()).toBe('starts from the changes you tried')
+    // An Edit refills the form from its row: the changes tried are no longer in it.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the profile effective Jan 1, 2025' }))
+    expect(mode()).toBe('effective Jan 1, 2025')
+    // Cancel reseeds a copy of the newest row. The Apply opened the form, so it stays open in add
+    // mode, as it does when an Edit began from an open add form.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the profile edit' }))
+    expect(profileForm().hidden).toBe(false)
+    expect(mode()).toBe('starts as a copy of the latest profile')
+  })
+
   it('names no source for a new profile when there is none to copy', async () => {
     vi.mocked(fetchProfiles).mockResolvedValue([])
     vi.mocked(fetchBreakdown).mockRejectedValue(new ApiError('no paycheck profiles', 404))
     render(<MemoryRouter initialEntries={['/paycheck?section=profiles']}><PaycheckPage /></MemoryRouter>)
     await screen.findByLabelText('Effective date')
+    // Shown, not merely mounted: the label query above finds a hidden form's boxes too.
+    expect(profileForm().hidden).toBe(false)
     expect(profileForm().querySelector('.form-inset-title')?.textContent).toBe('New profile')
     expect(profileForm().querySelector('.form-inset-mode')).toBeNull()
   })
