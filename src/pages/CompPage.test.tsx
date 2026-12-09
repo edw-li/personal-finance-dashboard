@@ -1608,6 +1608,31 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     fireEvent.click(close())
     expect(grantForm().hidden).toBe(true)
   })
+
+  it('leaves Close a plain Close while a delete runs: the hold is the form’s own save, not the card’s', async () => {
+    // The delete is held, so the card's single-flight busy stays up (spec §1.2: only the form's own
+    // saving flag holds the inset — with nothing of the form's in flight there is no status to guard).
+    const held = deferred<{ batchId: string | null }>()
+    vi.mocked(deleteRsuGrant).mockReturnValueOnce(held.promise)
+    render(<ToastProvider><MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter></ToastProvider>)
+    await screen.findByText('RSU grants')
+
+    openGrantForm()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete the FY31 Focal grant' }))
+    expect(vi.mocked(deleteRsuGrant)).toHaveBeenCalledTimes(1)
+    // The card is busy: the form's submit waits its turn behind the delete ...
+    expect(screen.getByRole('button', { name: 'Add grant' }).getAttribute('aria-disabled')).toBe('true')
+    // ... but its Close is not held, and closes.
+    const close = within(grantForm()).getByRole('button', { name: 'Close the new grant form' })
+    expect(close.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(close)
+    expect(grantForm().hidden).toBe(true)
+
+    await act(async () => {
+      held.resolve({ batchId: 'grant-batch' })
+    })
+    await screen.findByText('Deleted the FY31 Focal grant')
+  })
 })
 
 // The page's one banner after a schedule RELOAD failed with the tiles still up
