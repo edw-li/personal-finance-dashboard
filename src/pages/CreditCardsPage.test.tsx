@@ -1690,6 +1690,8 @@ describe('CreditCardsPage — Categories & weights: the rows and the form around
     })
     renderManage()
     await screen.findByText('Categories & weights')
+    // The add form opens on demand under the list (2026-12-08 manage tabs redesign spec §3.3).
+    expect(openInset('category').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
     await waitFor(() => expect(createRewardCategory).toHaveBeenCalledTimes(1))
@@ -2270,6 +2272,8 @@ describe('Polish L7 — roster feedback', () => {
     expect(screen.getByRole('button', { name: save }).getAttribute('aria-disabled')).toBe('true')
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(document.activeElement).toBe(edit)
+    // The inset was closed before the Edit, so it closes again (spec §1.2).
+    expect(input.closest('form')?.hidden).toBe(true)
     expect(screen.queryByRole('button', { name: save })).toBeNull()
   })
 
@@ -2670,5 +2674,215 @@ describe('CreditCardsPage — the header’s "+ Add card" lands in the roster’
     expect(screen.getByRole('button', { name: 'Save card' })).toBeTruthy()
     fireEvent.keyDown(name, { key: 'Escape' })
     expect(rosterForm().hidden).toBe(true)
+  })
+})
+
+describe('CreditCardsPage — Categories & weights: the list first, the form on demand (2026-12-08 manage tabs redesign spec §3.3)', () => {
+  it('puts the categories first and a "+ New category" slot under them, with the form closed', async () => {
+    renderManage()
+    await screen.findByText('Categories & weights')
+    const form = categoriesForm()
+    expect(form.hidden).toBe(true)
+    expect(form.className).toBe('categories-form form-inset form-inset-raised')
+    const add = slot('+ New category')
+    expect([...add.classList]).toEqual(['button', 'form-add'])
+    expect(add.parentElement?.hidden).toBe(false)
+    expectInDocumentOrder(document.querySelector('.categories-scroll')!, add, form)
+  })
+
+  it('opens from the slot as "New category": one group of the four fields in today’s order, the caret in Category name, the foot in its order', async () => {
+    renderManage()
+    await screen.findByText('Categories & weights')
+    const form = openInset('category')
+    expect(form.hidden).toBe(false)
+    expect(slot('+ New category').parentElement?.hidden).toBe(true)
+    expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
+    expect(form.querySelector(':scope > .form-inset-head > h3.form-inset-title')?.textContent).toBe('New category')
+    expect(form.querySelector('.form-inset-mode')).toBeNull()
+    // One group, so no fieldset and no legend (spec §1.3): the boxes sit straight in the grid, in the
+    // order they are typed in, and the inset's title names them.
+    expect(form.querySelector('fieldset, legend, .form-group')).toBeNull()
+    expect([...form.querySelectorAll(':scope > .form-fields > label.form-field')].map(labelWords)).toEqual([
+      'Category name',
+      'Annual spend override',
+      'Spending category (for auto weight)',
+      'Pin to card',
+    ])
+    expect(form.querySelector('input')?.id).toBe('reward-category-name')
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    expect(form.lastElementChild).toBe(foot)
+    expect(within(foot).getByRole('button', { name: 'Add category' }).getAttribute('type')).toBe('submit')
+    const close = within(foot).getByRole('button', { name: 'Close the new category form' })
+    // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
+    expect([close.className, close.textContent]).toEqual(['button busy-button', 'Close'])
+    // The order in every inset (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then
+    // the status text — "Unsaved changes", or a failure's sentence in its place.
+    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form'])
+    fireEvent.change(screen.getByLabelText('Pin to card'), { target: { value: String(SAVOR.id) } })
+    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Unsaved changes'])
+    fireEvent.click(within(foot).getByRole('button', { name: 'Add category' }))
+    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Category name is required'])
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Dining' }))
+    expect(footOrder(foot)).toEqual(['Save category', 'Cancel the category edit'])
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
+    expect(footOrder(foot)).toEqual(['Save category', 'Cancel the category edit', 'Unsaved changes'])
+  })
+
+  it('closes on Close with the draft kept, the caret back on the slot that now says so', async () => {
+    renderManage()
+    await screen.findByText('Categories & weights')
+    expect(openInset('category').hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
+    fireEvent.click(within(categoriesForm()).getByRole('button', { name: 'Close the new category form' }))
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New category · draft kept'))
+    fireEvent.click(slot('+ New category · draft kept'))
+    expect((screen.getByLabelText('Category name') as HTMLInputElement).value).toBe('Gas')
+  })
+
+  it('closes on Escape while adding, the way Close does', async () => {
+    renderManage()
+    await screen.findByText('Categories & weights')
+    expect(openInset('category').hidden).toBe(false)
+    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New category'))
+  })
+
+  it('holds Close and Escape while the add is out, so its status or error is never put away unseen', async () => {
+    // The POST is held, so the save is still out while Close and Escape are tried (spec §1.2).
+    let answer: (row: RewardCategoryOut) => void = () => {}
+    vi.mocked(createRewardCategory).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    renderManage()
+    await screen.findByText('Categories & weights')
+    const form = openInset('category')
+    expect(form.hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    const close = within(foot).getByRole('button', { name: 'Close the new category form' })
+    fireEvent.click(within(foot).getByRole('button', { name: 'Add category' }))
+    fireEvent.click(close)
+    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    expect(categoriesForm().hidden).toBe(false)
+    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Saving…'])
+    await act(async () => answer({ ...CATEGORIES[0], id: 13, name: 'Gas', slug: 'gas', sort_order: 3 }))
+    await waitFor(() => expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Saved ✓']))
+    fireEvent.click(close)
+    expect(categoriesForm().hidden).toBe(true)
+  })
+
+  it('holds the edit’s own Cancel and Escape while its save is out, so a failed save’s error never lands in a closed form', async () => {
+    // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
+    let answer: (row: RewardCategoryOut) => void = () => {}
+    vi.mocked(updateRewardCategory).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
+    expect(categoriesForm().hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save category' }))
+    const cancel = screen.getByRole('button', { name: 'Cancel the category edit' })
+    fireEvent.click(cancel)
+    fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    expect(categoriesForm().hidden).toBe(false)
+    expect(categoriesForm().querySelector('.form-inset-title')?.textContent).toBe('Edit category')
+    expect(cancel.getAttribute('aria-disabled')).toBe('true')
+    // Once the save answers, the edit ends as it always has: the inset closes with it, and the
+    // saved row's Edit takes the caret.
+    await act(async () => answer({ ...CATEGORIES[1], name: 'Dining out' }))
+    await waitFor(() => expect(categoriesForm().hidden).toBe(true))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' })))
+    expect(updateRewardCategory).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the form for an Edit as "Edit category" naming the row, with no Close, and closes it when the edit ends', async () => {
+    renderManage()
+    const edit = await screen.findByRole('button', { name: 'Edit Dining' })
+    fireEvent.click(edit)
+    const form = categoriesForm()
+    expect(form.hidden).toBe(false)
+    expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
+    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit category')
+    expect(form.querySelector('.form-inset-mode')?.textContent).toBe('Dining')
+    expect(within(form).queryByRole('button', { name: 'Close the new category form' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the category edit' }))
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(edit)
+  })
+
+  it('never leaves the caret on <body> when an edit is saved: the slot holds it until the saved row’s Edit takes it', async () => {
+    vi.mocked(updateRewardCategory).mockResolvedValue(CATEGORIES[1])
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
+    expect(categoriesForm().hidden).toBe(false)
+    fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Dining out' } })
+    // The save's reload is held, so the moment between the edit's end and the saved row's focus stays put.
+    let land: (rows: RewardCategoryOut[]) => void = () => {}
+    vi.mocked(fetchRewardCategories).mockReturnValue(new Promise((resolve) => { land = resolve }))
+    const save = screen.getByRole('button', { name: 'Save category' })
+    save.focus()
+    fireEvent.click(save)
+    await waitFor(() => expect(categoriesForm().hidden).toBe(true))
+    expect(document.activeElement).toBe(slot('+ New category'))
+    await act(async () => land(CATEGORIES))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' })))
+  })
+
+  it('shows the form under the seed note as the empty list’s state — no slot, no Close — and a failed seed says so in its foot', async () => {
+    serveCategories([])
+    vi.mocked(createRewardCategory).mockRejectedValue(new Error('offline'))
+    renderManage()
+    const seed = await screen.findByRole('button', { name: "Start with the spreadsheet's categories" })
+    expect(categoriesForm().hidden).toBe(false)
+    expectInDocumentOrder(seed, categoriesForm())
+    expect(slot('+ New category').parentElement?.hidden).toBe(true)
+    expect(within(categoriesForm()).queryByRole('button', { name: 'Close the new category form' })).toBeNull()
+    fireEvent.click(seed)
+    const failed = await screen.findByText('Seeding failed')
+    expect(categoriesForm().contains(failed)).toBe(true)
+  })
+})
+
+describe('CreditCardsPage — Categories & weights: focus never lands in the hidden form (2026-12-08 manage tabs redesign spec §1.2)', () => {
+  beforeEach(() => {
+    vi.mocked(deleteRewardCategory).mockResolvedValue({ batchId: 'category-delete' })
+  })
+
+  it('puts the caret in Category name when the last category goes: the empty list opens the inset', async () => {
+    serveCategories([CATEGORIES[0]])
+    renderManage()
+    const button = await screen.findByRole('button', { name: 'Delete Groceries' })
+    expect(categoriesForm().hidden).toBe(true)
+    vi.mocked(fetchRewardCategories).mockResolvedValue([])
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(categoriesForm().hidden).toBe(false)
+    expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
+  })
+
+  it('keeps the inset open in add mode when the category in edit is deleted — the caret stays in Category name, as today', async () => {
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Dining' }))
+    expect(categoriesForm().hidden).toBe(false)
+    vi.mocked(fetchRewardCategories).mockResolvedValue([CATEGORIES[0], CATEGORIES[2]])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Dining' }))
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(categoriesForm().hidden).toBe(false)
+    expect(categoriesForm().querySelector('.form-inset-title')?.textContent).toBe('New category')
+    expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
+  })
+
+  it('hands the caret to the slot when an edit ends on a row that is gone', async () => {
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Rent' }))
+    expect(categoriesForm().hidden).toBe(false)
+    // Another tab deleted Rent: the next reload — the one a Hide makes — no longer carries it.
+    vi.mocked(updateRewardCategory).mockResolvedValue({ ...CATEGORIES[1], is_active: false })
+    vi.mocked(fetchRewardCategories).mockResolvedValue([CATEGORIES[0], { ...CATEGORIES[1], is_active: false }])
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Dining' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Rent' })).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the category edit' }))
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New category'))
   })
 })

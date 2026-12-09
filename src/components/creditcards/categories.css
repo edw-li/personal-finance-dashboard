@@ -1,20 +1,10 @@
+/* The add/edit form is an inset under the categories now (2026-12-08 manage tabs redesign spec
+   §3.3), drawn by panels.css's form grammar: its group and 11rem grid, sentence-case labels over
+   their boxes, one box height, words and pickers in the UI font. The form's own grid, label and
+   actions rules gave way to it — a page rule outranking .form-field would have won. All it keeps is
+   the slot's gap above it: the inset stands in the slot's place. */
 .categories-form {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.6rem 0.8rem;
-  margin-bottom: 0.9rem;
-}
-.categories-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-.categories-form-actions {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.5rem;
+  margin-top: 0.6rem;
 }
 /* Cap the row list at ~10 rows and scroll the TABLE, never the page (comp-scroll's
    law, turned vertical). Shorter lists render naturally — max-height only bites when
@@ -48,9 +38,4 @@
 }
 .categories-table tr.is-editing td {
   background: var(--surface-2);
-}
-@media (max-width: 900px) {
-  .categories-form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

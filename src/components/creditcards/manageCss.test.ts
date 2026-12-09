@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 const sheet = (file: string) => readFileSync(path.join(__dirname, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
 const flat = (css: string) => css.replace(/\s+/g, ' ')
 const ROSTER = sheet('roster.css')
+const CATEGORIES = sheet('categories.css')
 const PAGE = sheet('../../pages/CreditCardsPage.css')
 
 /** Every selector a sheet styles, one entry per selector in a list, whitespace folded. A rule
@@ -39,5 +40,12 @@ describe('CreditCardsPage.css — the page-wide word-box rule stays', () => {
     expect(flat(PAGE)).toContain(
       '.credit-cards-page input.field-input:not([inputmode]):not([type]), .credit-cards-page select.field-input { text-align: left; font-family: inherit; }',
     )
+  })
+})
+
+describe('categories.css — the category form is an inset now (spec §1.3, §3.3)', () => {
+  it('keeps nothing of the old form but the gap the slot keeps above itself', () => {
+    expect(selectorsOf(CATEGORIES).filter((selector) => selector.includes('categories-form'))).toEqual(['.categories-form'])
+    expect(flat(CATEGORIES)).toContain('.categories-form { margin-top: 0.6rem; }')
   })
 })
