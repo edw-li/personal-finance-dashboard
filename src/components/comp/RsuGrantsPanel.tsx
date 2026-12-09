@@ -3,6 +3,8 @@ import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useEscapeCancel } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { useFormInset } from '../feedback/useFormInset'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
 import { useState } from 'react'
@@ -106,6 +108,15 @@ export default function RsuGrantsPanel({
     setError(null)
   }
   useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  // The list first, the form on demand (2026-12-08 manage tabs redesign spec §1.2, §3.2): the form
+  // shows while it is opened for adding, a row is in edit, or there is no grant at all — the
+  // schedule feed has landed whenever this card renders, so an empty list is a loaded one. In add
+  // mode Escape closes it (the hook's own binding); an edit keeps the Escape-cancel above. An edit
+  // that ends with the caret still in the form (its row gone, so focusRow fell back to the submit)
+  // hands it to the slot as the form hides: the hook's guard, not code here.
+  const inset = useFormInset({ formRef: editorRef, editing: editingId !== null, empty: grants.length === 0 })
+  // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
+  const { shown, open: openInset } = inset
 
   const set = (field: Exclude<keyof GrantFormState, 'kind' | 'preset'>) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
@@ -154,6 +165,9 @@ export default function RsuGrantsPanel({
    * is the vesting truth for years afterwards.
    */
   const prefill = (seed: SeedCandidateOut) => {
+    // The chip fills the form, so the form comes on screen first (spec §1.6) — committed before
+    // the reveal below looks for Label.
+    openInset()
     // Any open edit is dropped first: seeding the boxes while a row is being edited would
     // PATCH that row with this offer the moment Save was pressed.
     feedback.begin(EMPTY_GRANT)
@@ -373,13 +387,137 @@ export default function RsuGrantsPanel({
           </div>
         </>
       )}
+      {grants.length === 0 ? (
+        <p className="empty-note">No grants yet.</p>
+      ) : (
+        <div className="comp-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Kind</th>
+                <th className="num">Focal year</th>
+                <th>Granted</th>
+                <th className="num">Shares</th>
+                <th className="num">Price</th>
+                <th>First vest</th>
+                <th className="num">Vests</th>
+                <th className="num">Vested</th>
+                <th className="num">Unvested</th>
+                <th>Award</th>
+                <th>Notes</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {grants.map((grant) => (
+                <tr key={grant.id} data-grant-id={grant.id} aria-current={editingId === grant.id ? true : undefined} className={grant.id === editingId ? 'is-editing' : undefined}>
+                  <td>
+                    {grant.label}
+                    {/* The server's own flag, judged against its day: the statement commits the
+                        grant and the schedule counts it already, but the broker has nothing yet. */}
+                    {grant.pending && (
+                      <span className="badge" title={`The grant date, ${formatDate(grant.grant_date)}, is still ahead`}>
+                        Pending
+                      </span>
+                    )}
+                    {/* Granted, and still without the broker's award ID: the badge names what to
+                        copy, and where from. A pending grant has none to copy yet, and an
+                        undated one cannot say it is granted. */}
+                    {grant.award_id === null && !grant.pending && grant.grant_date !== null && (
+                      <span className="badge" title={AWARD_ID_HINT}>
+                        Add award ID
+                      </span>
+                    )}
+                    {/* A stored grant the vest engine refuses still lists, with zero computed
+                        shares; the server's sentences say why, on its own row, in the words the
+                        schedule card uses for its notes. */}
+                    {grant.warnings.map((warning) => (
+                      <p className="hint" key={warning}>
+                        {warning}
+                      </p>
+                    ))}
+                  </td>
+                  <td>
+                    <span className="badge">{KIND_LABELS[grant.kind]}</span>
+                  </td>
+                  <td className="num">{grant.focal_year ?? '—'}</td>
+                  {/* The grant date, then the value at grant — the statement's target value
+                      where it gave one, else shares × price — both the server's. */}
+                  <td>
+                    {formatDate(grant.grant_date)}
+                    {grant.value_at_grant !== null && (
+                      <span className="sub"> · {formatCurrencyWhole(grant.value_at_grant)}</span>
+                    )}
+                  </td>
+                  {/* The three counts on the right are the SERVER's, judged against its own
+                      day — never re-derived here (global rule 9). A non-unit vest rounding
+                      rides the shares cell rather than owning a column of its own. */}
+                  <td className="num">
+                    {formatShares(grant.shares)}
+                    {grant.vest_quantum !== 1 && (
+                      <span className="sub"> ×{grant.vest_quantum}</span>
+                    )}
+                  </td>
+                  <td className="num">{formatCurrency(grant.grant_price)}</td>
+                  <td>{formatDate(grant.first_vest_date)}</td>
+                  <td className="num">{grant.vest_count}</td>
+                  <td className="num">{formatShares(grant.vested_shares)}</td>
+                  <td className="num">{formatShares(grant.unvested_shares)}</td>
+                  <td>{grant.award_id ?? '—'}</td>
+                  {/* The cell ellipsises a long note (CompPage.css), so the full text is the
+                      hover title — `undefined`, never null, or React would render a literal
+                      title="null" on every unnoted row. */}
+                  <td className="comp-notes-cell" title={grant.notes ?? undefined}>
+                    {grant.notes ?? '—'}
+                  </td>
+                  <td className="row-actions">
+                    <BusyButton
+                      type="button"
+                      className="button"
+                      aria-label={`Edit the ${grantName(grant.label)}`}
+                      // Same reason as the seed chips above and the Delete beside it: this
+                      // fills the form from the row, and a save landing a moment later would
+                      // reset it out from under the click.
+                      disabled={busy}
+                      data-edit inert={busy} onClick={() => startEdit(grant)}
+                    >
+                      Edit
+                    </BusyButton>
+                    <BusyButton
+                      type="button"
+                      className="button"
+                      aria-label={`Delete the ${grantName(grant.label)}`}
+                      disabled={busy}
+                      data-delete onClick={() => remove(grant)}
+                    >
+                      Delete
+                    </BusyButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {/* The slot under the list (2026-12-08 manage tabs redesign spec §3.2); the form after it
+          stands in its place while open. Its reveal is Edit's own: the caret lands in Label, never
+          on the Kind picker above it. "· draft kept" only for an add draft — an edit's boxes are
+          the row's, and an edit never leaves the slot showing. */}
+      <FormAddSlot
+        inset={inset}
+        label="+ New grant"
+        draftKept={editingId === null && feedback.dirty}
+        onOpen={() => feedback.reveal('#grant-label')}
+      />
       {/* Named, so its boxes ("Kind", "First vest", "Award ID"…) are told apart from the
           statement form's same-named ones in this section. */}
       <form
         ref={editorRef}
         aria-labelledby="rsu-grants-title"
         onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="comp-form"
+        className="comp-form form-inset form-inset-raised"
+        hidden={!shown}
         onSubmit={(e) => {
           e.preventDefault()
           submit()
@@ -560,121 +698,11 @@ export default function RsuGrantsPanel({
               Cancel
             </BusyButton>
           )}
+          {/* Add mode's Close (spec §1.2): renders only while the inset is closable, and is named
+              for the form it shuts — "Close the new grant form". */}
+          <FormInsetClose inset={inset} what="new grant" />
         </div>
       </form>
-      {grants.length === 0 ? (
-        <p className="empty-note">No grants yet.</p>
-      ) : (
-        <div className="comp-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Label</th>
-                <th>Kind</th>
-                <th className="num">Focal year</th>
-                <th>Granted</th>
-                <th className="num">Shares</th>
-                <th className="num">Price</th>
-                <th>First vest</th>
-                <th className="num">Vests</th>
-                <th className="num">Vested</th>
-                <th className="num">Unvested</th>
-                <th>Award</th>
-                <th>Notes</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {grants.map((grant) => (
-                <tr key={grant.id} data-grant-id={grant.id} aria-current={editingId === grant.id ? true : undefined} className={grant.id === editingId ? 'is-editing' : undefined}>
-                  <td>
-                    {grant.label}
-                    {/* The server's own flag, judged against its day: the statement commits the
-                        grant and the schedule counts it already, but the broker has nothing yet. */}
-                    {grant.pending && (
-                      <span className="badge" title={`The grant date, ${formatDate(grant.grant_date)}, is still ahead`}>
-                        Pending
-                      </span>
-                    )}
-                    {/* Granted, and still without the broker's award ID: the badge names what to
-                        copy, and where from. A pending grant has none to copy yet, and an
-                        undated one cannot say it is granted. */}
-                    {grant.award_id === null && !grant.pending && grant.grant_date !== null && (
-                      <span className="badge" title={AWARD_ID_HINT}>
-                        Add award ID
-                      </span>
-                    )}
-                    {/* A stored grant the vest engine refuses still lists, with zero computed
-                        shares; the server's sentences say why, on its own row, in the words the
-                        schedule card uses for its notes. */}
-                    {grant.warnings.map((warning) => (
-                      <p className="hint" key={warning}>
-                        {warning}
-                      </p>
-                    ))}
-                  </td>
-                  <td>
-                    <span className="badge">{KIND_LABELS[grant.kind]}</span>
-                  </td>
-                  <td className="num">{grant.focal_year ?? '—'}</td>
-                  {/* The grant date, then the value at grant — the statement's target value
-                      where it gave one, else shares × price — both the server's. */}
-                  <td>
-                    {formatDate(grant.grant_date)}
-                    {grant.value_at_grant !== null && (
-                      <span className="sub"> · {formatCurrencyWhole(grant.value_at_grant)}</span>
-                    )}
-                  </td>
-                  {/* The three counts on the right are the SERVER's, judged against its own
-                      day — never re-derived here (global rule 9). A non-unit vest rounding
-                      rides the shares cell rather than owning a column of its own. */}
-                  <td className="num">
-                    {formatShares(grant.shares)}
-                    {grant.vest_quantum !== 1 && (
-                      <span className="sub"> ×{grant.vest_quantum}</span>
-                    )}
-                  </td>
-                  <td className="num">{formatCurrency(grant.grant_price)}</td>
-                  <td>{formatDate(grant.first_vest_date)}</td>
-                  <td className="num">{grant.vest_count}</td>
-                  <td className="num">{formatShares(grant.vested_shares)}</td>
-                  <td className="num">{formatShares(grant.unvested_shares)}</td>
-                  <td>{grant.award_id ?? '—'}</td>
-                  {/* The cell ellipsises a long note (CompPage.css), so the full text is the
-                      hover title — `undefined`, never null, or React would render a literal
-                      title="null" on every unnoted row. */}
-                  <td className="comp-notes-cell" title={grant.notes ?? undefined}>
-                    {grant.notes ?? '—'}
-                  </td>
-                  <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Edit the ${grantName(grant.label)}`}
-                      // Same reason as the seed chips above and the Delete beside it: this
-                      // fills the form from the row, and a save landing a moment later would
-                      // reset it out from under the click.
-                      disabled={busy}
-                      data-edit inert={busy} onClick={() => startEdit(grant)}
-                    >
-                      Edit
-                    </BusyButton>
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete the ${grantName(grant.label)}`}
-                      disabled={busy}
-                      data-delete onClick={() => remove(grant)}
-                    >
-                      Delete
-                    </BusyButton>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </section>
   )
 }
