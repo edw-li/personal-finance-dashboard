@@ -526,7 +526,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Taxes → Inputs → Tax inputs',
         steps: [
           'Type the line items under **Ordinary income**, **Deductions** and **Capital gains**.',
-          'Each section groups its lines into cards; a total sits at its card’s foot.',
+          'Each section groups its lines into cards; a card with a total shows it at the bottom.',
           'Press **Apply** on a chip to take its offer into the box — that alone saves nothing.',
           'Press **Save inputs**, or Ctrl+Enter — only the cells you changed are written.',
           'Clearing a box and saving unsets that input; a box you never touched is never sent.',
@@ -632,13 +632,15 @@ export const INCOME_CARDS: GuideCard[] = [
       },
       {
         id: 'taxes-derived-rows',
-        title: 'Understand derived rows',
+        title: 'Understand computed lines',
         where: 'Taxes → Inputs → Tax inputs',
         steps: [
-          'A computed line has no box: the figure is the server’s, and its formula sits under its name — a card’s total sits at its foot.',
+          'A computed line has no box — the server works out its figure, and its formula sits under its name.',
+          'A card’s total sits at the bottom of the card; its formula is the note under the card’s title.',
           'Edit its components instead; a write aimed at the total is refused and names them.',
         ],
         to: '/taxes?section=inputs',
+        keywords: ['derived', 'computed', 'total', 'formula'],
       },
       {
         id: 'taxes-apply-vest',
@@ -646,7 +648,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Taxes → Summary → Will I owe?',
         steps: [
           'Press **Apply** on the RSU income row of **Your inputs vs your records** — it shows only while the two differ.',
-          'It writes the projected vest income into that person\'s RSU income input (W2: Stock/RSUs Sold on the Inputs tab) — nothing else changes.',
+          'It writes the projected vest income into that person’s Stock/RSUs Sold input (Other W2 Income, on the Inputs tab) — nothing else changes.',
         ],
         to: '/taxes',
       },

@@ -79,6 +79,12 @@ const VIEW_LABELS = new Set(Array.from(PAGE_FILES.keys()).flatMap((route) => pag
 
 const allCards: { card: GuideCard; chapter: string }[] = GUIDE.flatMap((chapter) => chapter.cards.map((card) => ({ card, chapter: chapter.id })))
 const allTasks: { task: GuideTask; card: GuideCard }[] = allCards.flatMap(({ card }) => [...card.tasks, ...(card.more ?? [])].map((task) => ({ task, card })))
+/** A task's steps and watch lines as one string, for the copy pins; an unknown id fails the asking test, not a silent empty pass. */
+const taskText = (id: string) => {
+  const task = allTasks.find(({ task }) => task.id === id)?.task
+  expect(task, id).toBeDefined()
+  return [...(task?.steps ?? []), ...(task?.watch ?? [])].join(' ')
+}
 const allLinks: { to: string; owner: string }[] = [
   ...allCards.filter(({ card }) => card.to).map(({ card }) => ({ to: card.to!, owner: card.id })),
   ...allTasks.filter(({ task }) => task.to).map(({ task }) => ({ to: task.to!, owner: task.id })),
@@ -283,11 +289,6 @@ describe('guide content — the Projection card claims no direction it cannot kn
 // one-row-per-year focal history or a grant kind that sets the cliff.
 describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
   const card = (id: string) => allCards.find(({ card }) => card.id === id)?.card
-  const taskText = (id: string) => {
-    const task = allTasks.find(({ task }) => task.id === id)?.task
-    expect(task, id).toBeDefined()
-    return [...(task?.steps ?? []), ...(task?.watch ?? [])].join(' ')
-  }
 
   it('the routine copies the statement, reads its checks, works the follow-ups and checks the broker', () => {
     expect(chapterOf('routine-comp-review')).toBe('routines')
@@ -324,27 +325,26 @@ describe('guide content — after a comp review (2026-12-06 spec §9)', () => {
 })
 
 // The input pages redesign (2026-12-08 spec §5): Taxes → Inputs is drawn as cards with the totals at
-// their foot and no "derived" badge; the Balances step has a Jump to bar; the Spending step a Budget
+// the bottom and no "derived" badge; the Balances step has a Jump to bar; the Spending step a Budget
 // column. No line may still describe a badge or a budget "underneath".
 describe('guide content — the input pages redesign (2026-12-08 spec §5)', () => {
-  const taskText = (id: string) => {
-    const task = allTasks.find(({ task }) => task.id === id)?.task
-    expect(task, id).toBeDefined()
-    return [...(task?.steps ?? []), ...(task?.watch ?? [])].join(' ')
-  }
-
   it('Taxes → Inputs names its cards, and no line badges a derived row', () => {
     expect(taskText('taxes-inputs')).toContain('groups its lines into cards')
     expect(taskText('taxes-derived-rows')).toContain('its formula sits under its name')
     expect(taskText('season-inputs')).toContain('grouped into cards')
     for (const id of ['taxes-inputs', 'taxes-derived-rows', 'season-inputs']) {
-      expect(taskText(id), id).not.toContain('badged')
+      expect(taskText(id), id).not.toContain('badge')
     }
+  })
+
+  // The cards show short labels, without the "W2: " prefix: a line quoting the long one names a label nobody sees.
+  it('the vest line no longer quotes the long "W2: " label', () => {
+    expect(taskText('taxes-apply-vest')).not.toContain('W2: Stock/RSUs Sold')
   })
 
   it('the monthly update names the Jump to bar and the Budget column', () => {
     expect(taskText('update-balances')).toContain('**Jump to**')
-    expect(taskText('update-balances')).not.toContain('badged')
+    expect(taskText('update-balances')).not.toContain('badge')
     expect(taskText('update-spending')).toContain('**Budget** column')
     expect(taskText('update-spending')).not.toContain('underneath')
   })

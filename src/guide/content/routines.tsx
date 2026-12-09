@@ -47,17 +47,17 @@ export const ROUTINE_CARDS: GuideCard[] = [
         steps: [
           'Type each account’s balance on the 1st; the column before it and **Δ since <Date>** check it.',
           'Enter card and loan balances as negative numbers — a positive one offers **Flip sign**.',
-          'Type into the component rows, set in under their parent; the parent sums them and takes no typing.',
-          'Add a **Notes** line if the month needs one.',
+          'Type into the component rows, indented under their parent; the parent sums them and takes no typing.',
           'Paste a spreadsheet column into the first cell you want filled.',
+          'Add a **Notes** line if the month needs one.',
           'Press **Save <Date> balances**, or press Enter twice from the last cell.',
         ],
         to: '/update?step=balances',
         watch: [
-          'With two or more people, **Jump to** in the table’s sticky bar moves to a person and marks whose balances are on screen.',
           'The line under the heading says which day the balances describe and when they were recorded.',
           'Balances saved before their date stay provisional; from their date on, **Confirm <Date> balances** makes them final.',
           'Saving balances never touches the month’s spending or take-home.',
+          'With two or more people, **Jump to** in the table’s sticky bar moves to a person or **Joint** and marks whose balances are on screen.',
         ],
         keywords: ['balances', 'account balance', 'net worth entry', 'liability', 'confirm balances', 'provisional'],
       },
@@ -68,7 +68,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         steps: [
           'Once the month has ended and its charges have posted, open its **Spending** step.',
           'Enter each person’s take-home for the month; **Household take-home** adds the amounts automatically. A one-person household has a single take-home box.',
-          'Type each category’s spend; **Typical (3-mo median)** sits beside it.',
+          'Type each category’s spend; **Typical (3-mo median)** and **Budget** sit in the columns before it.',
           'To record a month that really spent nothing, tick **Confirm remaining categories as $0**.',
           'Press **Save <Month> spending**.',
         ],
@@ -331,7 +331,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         title: 'Enter the inputs',
         where: 'Taxes → Inputs',
         steps: [
-          'The year’s line items, grouped into cards. A line with no box computes itself; a card’s total sits at its foot.',
+          'The year’s line items, grouped into cards. A line with no box computes itself; a card’s total sits at the bottom.',
           'An **Apply** chip fills a box with its suggestion — a formula’s, or the paycheck profile’s.',
           'Finish with **Save inputs**.',
         ],
