@@ -10,10 +10,12 @@ import type {
   SpendingMatrix,
 } from '../types/api'
 import { ApiError, invalidateForMutation } from '../api/client'
+import type { OwnerScope } from '../api/netWorth'
 import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
 import CreditCardsPage from './CreditCardsPage'
 import { INK, PALETTE } from '../charts/theme'
 import { expectInDocumentOrder } from '../testing/domOrder'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import { setServerToday } from '../utils/productToday'
 
 vi.mock('../api/creditCards', () => ({
@@ -305,25 +307,66 @@ function renderCardsPanel(onChanged: () => void): (next: () => void) => void {
   return (next) => view.rerender(panel(next))
 }
 
+/** CardsPanel on its own under the dialog provider, as the page mounts it, for a test that changes
+ *  what the page hands down while a dialog is open: the owner scope a Back/Forward step writes (the
+ *  scope chips themselves sit under the dialog's scrim). Returns the rerender for a new scope. */
+function renderRosterInDialogs(owner: OwnerScope = null): (next: OwnerScope) => void {
+  const cards = [vx(), SAVOR, RH]
+  const panel = (scope: OwnerScope) => (
+    <ToastProvider>
+      <DetailPanelProvider>
+        <CardsPanel cards={cards} accounts={[]} people={PEOPLE} owner={scope} onChanged={() => {}} />
+      </DetailPanelProvider>
+    </ToastProvider>
+  )
+  const view = render(panel(owner))
+  return (next) => view.rerender(panel(next))
+}
+
 /** A table's row ids, top to bottom, as rendered. */
 const rowIds = (table: '.roster-table' | '.categories-table') =>
   [...document.querySelectorAll(`${table} tbody tr`)].map((row) => row.getAttribute('data-reorder-id'))
 
-// ── The inset forms (2026-12-08 manage tabs redesign spec §1, §3.3) ─────────────────────────────
-// No jest-dom: shown is the `hidden` property, and focus is document.activeElement.
+// ── The Manage forms, in dialogs (2026-12-09 dialog surfaces spec §4 #4–#5, §3.3, §10) ───────────
+// No jest-dom: shown is the `hidden` property, and focus is document.activeElement. A closed form
+// is still mounted (keepMounted), waiting in the provider's hidden holder, so a label query finds
+// its boxes even then.
 
-/** The card roster's add/edit form: the inset under the roster. */
+/** The card roster's add/edit form: in its dialog while open, parked in the dialog holder while closed. */
 const rosterForm = () => document.querySelector<HTMLFormElement>('form.roster-form')!
-/** Categories & weights' add/edit form: the inset under its table. */
+/** Categories & weights' add/edit form, likewise. */
 const categoriesForm = () => document.querySelector<HTMLFormElement>('form.categories-form')!
-/** A "+ New …" slot by its whole name ("+ New card", "+ New card · draft kept"), shown or not: its
- *  row hides while the inset stands in its place. */
+/** A "+ New …" slot by its whole name ("+ New card", "+ New card · draft kept"). */
 const slot = (name: string) => screen.getByRole('button', { name, hidden: true })
-/** Press a view's "+ New …" slot and answer the form it opens, for the caller to check that it
- *  shows: a label query finds a box in a hidden form too (spec §4). */
-function openInset(thing: 'card' | 'category'): HTMLFormElement {
+/** Press a view's "+ New …" slot and answer the form its dialog shows. */
+function openDialog(thing: 'card' | 'category'): HTMLFormElement {
   fireEvent.click(screen.getByRole('button', { name: `+ New ${thing}` }))
   return thing === 'card' ? rosterForm() : categoriesForm()
+}
+/** The open dialog, by its title. */
+const dialogOf = (title: string) => screen.getByRole('dialog', { name: title })
+/** No dialog is open. */
+const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
+/** The form waits closed in the provider's holder: mounted, and never in the page. */
+const parked = (form: HTMLFormElement) => form.closest('.dialog-holder') !== null
+/** An open dialog's ×, named "Close" (<Dialog>'s own name for it). */
+const dialogX = (title: string) => within(dialogOf(title)).getByRole('button', { name: 'Close' })
+/** Escape where the caret is: the provider's Escape, the only one a dialog has (spec §3.3). */
+const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+/** A press outside the dialog: both halves land on the backdrop (review decision M13). */
+function pressBackdrop(): void {
+  const backdrop = document.querySelector<HTMLElement>('.dialog-layer > .dialog-backdrop')!
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+}
+/** Browser focus rules for a describe's tests (review decision I7): a parked field, or the page under
+ *  a dialog, refuses the caret, so a focus landing passes only where a browser's would. */
+function withRealisticFocus(): void {
+  let restore: () => void = () => {}
+  beforeEach(() => {
+    restore = installRealisticFocus()
+  })
+  afterEach(() => restore())
 }
 /** A label's own words: its first text node, without the option text a select inside it adds. */
 const labelWords = (label: Element) => label.firstChild?.textContent?.trim()
@@ -714,7 +757,8 @@ describe('CreditCardsPage', () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
     fireEvent.click(screen.getByRole('button', { name: 'Edit Venture X' }))
-    // An Edit shows the inset (2026-12-08 manage tabs redesign spec §1.2).
+    // An Edit opens the form in its dialog (2026-12-09 dialog surfaces spec §4 #4).
+    expect(dialogOf('Edit card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Venture X Prime' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
@@ -729,8 +773,8 @@ describe('CreditCardsPage', () => {
     vi.mocked(createCreditCard).mockResolvedValue(vx())
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
-    // The add form opens on demand under the roster (2026-12-08 manage tabs redesign spec §3.3).
-    expect(openInset('card').hidden).toBe(false)
+    // The add form opens on demand, in its dialog (2026-12-09 dialog surfaces spec §4 #4).
+    expect(openDialog('card').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'BILT' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
     await waitFor(() => expect(createCreditCard).toHaveBeenCalledTimes(1))
@@ -1010,8 +1054,8 @@ describe('CreditCardsPage — card ownership', () => {
     // The fresh form follows the roster once /household lands — Joint must be a CHOICE.
     // `selector` keeps this on the form's own select — the shared scope row's chips are
     // labelled "Whose", but the selector is the durable way to name this box. The add form opens
-    // on demand (2026-12-08 manage tabs redesign spec §3.3), so it is opened first.
-    expect(openInset('card').hidden).toBe(false)
+    // on demand, in its dialog (2026-12-09 dialog surfaces spec §4 #4), so it is opened first.
+    expect(openDialog('card').hidden).toBe(false)
     const select = screen.getByLabelText('Owner', { selector: 'select' }) as HTMLSelectElement
     expect(select.value).toBe('1')
   })
@@ -1020,7 +1064,7 @@ describe('CreditCardsPage — card ownership', () => {
     vi.mocked(createCreditCard).mockResolvedValue(vx())
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
-    expect(openInset('card').hidden).toBe(false)
+    expect(openDialog('card').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Blue Cash' } })
     fireEvent.change(screen.getByLabelText('Owner', { selector: 'select' }), {
       target: { value: '2' },
@@ -1080,9 +1124,12 @@ describe('CreditCardsPage — owner chips and the household advantage', () => {
       fireEvent.click(screen.getByRole('button', { name: owner }))
       expect(rowNames()).toEqual([expected])
     }
-    // The add form opens on demand (2026-12-08 manage tabs redesign spec §3.3).
-    expect(openInset('card').hidden).toBe(false)
+    // The add form opens on demand, in its dialog (2026-12-09 dialog surfaces spec §4 #4); the scope
+    // chips sit under its scrim, so it is put away before the next chip.
+    const form = openDialog('card')
+    expect(form.hidden).toBe(false)
     expect((screen.getByLabelText('Owner', { selector: 'select' }) as HTMLSelectElement).value).toBe('')
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new card form' }))
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(rowNames()).toHaveLength(3)
   })
@@ -1111,8 +1158,11 @@ describe('CreditCardsPage — owner chips and the household advantage', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
     expect(screen.queryByRole('button', { name: 'Edit SavorOne' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Edit RH Gold' })).toBeTruthy()
-    expect(openInset('card').hidden).toBe(false)
+    // The add form's dialog covers the chips and the tabs: it is put away before them.
+    const form = openDialog('card')
+    expect(form.hidden).toBe(false)
     expect((screen.getByLabelText('Owner', { selector: 'select' }) as HTMLSelectElement).value).toBe('2')
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new card form' }))
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     expect(screen.getByRole('button', { name: 'Edit SavorOne' })).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Rewards' }))
@@ -1711,7 +1761,7 @@ describe('CreditCardsPage — Categories & weights: the rows and the form around
     renderManage()
     await screen.findByText('Categories & weights')
     // The add form opens on demand under the list (2026-12-08 manage tabs redesign spec §3.3).
-    expect(openInset('category').hidden).toBe(false)
+    expect(openDialog('category').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
     await waitFor(() => expect(createRewardCategory).toHaveBeenCalledTimes(1))
@@ -2030,7 +2080,8 @@ describe('CreditCardsPage — the card roster: the rows and the form around a dr
     await screen.findByText('Moved Venture X')
     await waitFor(() => expect(grip('RH Gold').getAttribute('aria-disabled')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Edit Venture X' }))
-    // An Edit shows the inset (2026-12-08 manage tabs redesign spec §1.2).
+    // An Edit opens the form in its dialog (2026-12-09 dialog surfaces spec §4 #4).
+    expect(dialogOf('Edit card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Updated after reorder' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
@@ -2354,22 +2405,31 @@ describe('Polish L7 — card details', () => {
   })
 })
 
-describe('CreditCardsPage — the card roster: the list first, the form on demand (2026-12-08 manage tabs redesign spec §3.3)', () => {
-  it('puts the roster first and a "+ New card" slot under it, with the form closed', async () => {
+describe('CreditCardsPage — the card roster: the list first, the form in a dialog (2026-12-09 dialog surfaces spec §4 #4, §3.3, §10)', () => {
+  withRealisticFocus()
+
+  /** A card the add tests save: the server answers it, and the reload after the save lists it last. */
+  const BLUE_CASH: CreditCardOut = { ...SAVOR, id: 4, name: 'Blue Cash', slug: 'blue-cash', sort_order: 3 }
+
+  it('puts the roster first and a "+ New card" slot under it; the form waits closed in the dialog holder', async () => {
     renderManage()
     await screen.findByText('Card roster')
+    noDialog()
     const form = rosterForm()
+    // Mounted from the start and never in the page (keepMounted): parked in the provider's holder with
+    // its own `hidden` kept (review decision C7). The dialog is its frame, so the raised inset's is gone.
     expect(form.hidden).toBe(true)
-    expect(form.className).toBe('roster-form form-inset form-inset-raised')
+    expect(parked(form)).toBe(true)
+    expect(form.className).toBe('roster-form form-inset')
     const add = slot('+ New card')
     expect([...add.classList]).toEqual(['button', 'form-add'])
     expect(add.parentElement?.hidden).toBe(false)
+    expect(add.getAttribute('aria-haspopup')).toBe('dialog')
     // The nudge belongs to the list it counts, so it stays under the table, above the slot.
     expectInDocumentOrder(
       document.querySelector('.roster-table')!,
       screen.getByText(/2 active cards have no opened date/),
       add,
-      form,
     )
   })
 
@@ -2378,23 +2438,30 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     renderManage()
     expect(document.querySelector('form.roster-form')).toBeNull()
     expect(screen.queryByRole('button', { name: '+ New card', hidden: true })).toBeNull()
+    noDialog()
   })
 
-  it('opens from the slot as "New card" with the caret in Card name', async () => {
+  it('opens from the slot as the large "New card" dialog, the caret in Card name, the slot staying in place', async () => {
     renderManage()
     await screen.findByText('Card roster')
-    const form = openInset('card')
+    const form = openDialog('card')
+    const dialog = dialogOf('New card')
+    expect(dialog.className).toBe('dialog dialog-l')
+    // Add mode names no row: the inset head showed its title alone, so the dialog has no subtitle.
+    expect(dialog.querySelector('.dialog-subtitle')).toBeNull()
     expect(form.hidden).toBe(false)
-    expect(slot('+ New card').parentElement?.hidden).toBe(true)
+    expect(form.closest('.dialog-body')?.closest('[role="dialog"]')).toBe(dialog)
     expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
-    expect(form.querySelector(':scope > .form-inset-head > h3.form-inset-title')?.textContent).toBe('New card')
-    expect(form.querySelector('.form-inset-mode')).toBeNull()
+    // The slot no longer hides while its form shows: the caret comes back to it on Close (spec §3.3).
+    expect(slot('+ New card').parentElement?.hidden).toBe(false)
+    // The page under the dialog is inert.
+    expect(slot('+ New card').closest('[inert]')).not.toBeNull()
   })
 
   it('groups the nine fields in the order they are typed: Card & rewards, Holders & account, then the notes across', async () => {
     renderManage()
     await screen.findByText('Card roster')
-    const form = openInset('card')
+    const form = openDialog('card')
     const groups = [...form.querySelectorAll(':scope > .form-group')]
     expect(groups.map((group) => group.tagName)).toEqual(['FIELDSET', 'FIELDSET', 'DIV'])
     expect(groups.map((group) => group.querySelector(':scope > legend.form-group-title')?.textContent ?? null)).toEqual([
@@ -2418,7 +2485,7 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
   it('keeps the submit, Cancel and the status in the foot — the buttons first — and offers Close only while adding', async () => {
     renderManage()
     await screen.findByText('Card roster')
-    const form = openInset('card')
+    const form = openDialog('card')
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     expect(form.lastElementChild).toBe(foot)
     expect(within(foot).getByRole('button', { name: 'Add card' }).getAttribute('type')).toBe('submit')
@@ -2426,82 +2493,159 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
     expect(close.className).toBe('button busy-button')
     expect(close.getAttribute('type')).toBe('button')
-    // The order in every inset (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then
-    // the status text — "Unsaved changes", or a failure's sentence in its place.
+    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then the
+    // status text — "Unsaved changes", or a failure's sentence in its place.
     expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form'])
     fireEvent.change(screen.getByLabelText('Authorized users'), { target: { value: 'Pat' } })
     expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Unsaved changes'])
     fireEvent.click(within(foot).getByRole('button', { name: 'Add card' }))
     expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Card name is required'])
+    // A row's Edit sits under the open add, in the inert page: the add is put away first.
+    fireEvent.click(close)
     fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
     expect(footOrder(foot)).toEqual(['Save card', 'Cancel the card edit'])
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
     expect(footOrder(foot)).toEqual(['Save card', 'Cancel the card edit', 'Unsaved changes'])
   })
 
-  it('closes on Close with the draft kept, the caret back on the slot that now says so', async () => {
+  it('closes on Close with the draft kept, the caret back on the slot that now says so — the same form, parked', async () => {
     renderManage()
     await screen.findByText('Card roster')
-    expect(openInset('card').hidden).toBe(false)
+    const form = openDialog('card')
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Draft card' } })
-    fireEvent.click(within(rosterForm()).getByRole('button', { name: 'Close the new card form' }))
-    expect(rosterForm().hidden).toBe(true)
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new card form' }))
+    noDialog()
+    // Never unmounted (keepMounted): the same form waits in the holder with its draft as typed.
+    expect(rosterForm()).toBe(form)
+    expect(form.hidden).toBe(true)
+    expect(parked(form)).toBe(true)
     expect(document.activeElement).toBe(slot('+ New card · draft kept'))
     fireEvent.click(slot('+ New card · draft kept'))
+    expect(dialogOf('New card')).toBeTruthy()
+    expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Draft card')
+  })
+
+  it.each([
+    ['Escape', () => escape()],
+    ['the dialog’s ×', () => fireEvent.click(dialogX('New card'))],
+  ])('closes on %s while adding, the way Close does', async (_how, press) => {
+    renderManage()
+    await screen.findByText('Card roster')
+    openDialog('card')
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Draft card' } })
+    press()
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card · draft kept'))
+  })
+
+  it('ignores a click outside the dialog: a form never closes from its backdrop (D6)', async () => {
+    renderManage()
+    await screen.findByText('Card roster')
+    openDialog('card')
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Draft card' } })
+    pressBackdrop()
+    expect(dialogOf('New card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
     expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Draft card')
   })
 
-  it('closes on Escape while adding, the way Close does', async () => {
-    renderManage()
-    await screen.findByText('Card roster')
-    expect(openInset('card').hidden).toBe(false)
-    fireEvent.keyDown(screen.getByLabelText('Card name'), { key: 'Escape' })
-    expect(rosterForm().hidden).toBe(true)
-    expect(document.activeElement).toBe(slot('+ New card'))
-  })
-
-  it('holds Close and Escape while the add is out, so its status or error is never put away unseen', async () => {
-    // The POST is held, so the save is still out while Close and Escape are tried (spec §1.2).
+  it('holds Close, × and Escape while the add is out; once it lands the dialog closes and the saved row takes the caret, flashed (D15)', async () => {
+    // The POST is held, so the save is still out while Close, × and Escape are tried (spec §3.3).
     let answer: (card: CreditCardOut) => void = () => {}
     vi.mocked(createCreditCard).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     await screen.findByText('Card roster')
-    const form = openInset('card')
-    expect(form.hidden).toBe(false)
+    const form = openDialog('card')
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Blue Cash' } })
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     const close = within(foot).getByRole('button', { name: 'Close the new card form' })
     fireEvent.click(within(foot).getByRole('button', { name: 'Add card' }))
     fireEvent.click(close)
-    fireEvent.keyDown(screen.getByLabelText('Card name'), { key: 'Escape' })
-    expect(rosterForm().hidden).toBe(false)
+    fireEvent.click(dialogX('New card'))
+    escape()
+    expect(dialogOf('New card')).toBeTruthy()
+    expect(form.hidden).toBe(false)
+    expect(close.getAttribute('aria-disabled')).toBe('true')
+    expect(dialogX('New card').getAttribute('aria-disabled')).toBe('true')
     expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Saving…'])
-    await act(async () => answer(vx({ id: 4, name: 'Blue Cash', slug: 'blue-cash' })))
-    await waitFor(() => expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Saved ✓']))
-    fireEvent.click(close)
-    expect(rosterForm().hidden).toBe(true)
+    // The save's reload lists the new card. Once the save is done the dialog closes by itself (D15),
+    // and the saved row — revealed, flashed, its Edit holding the caret — is the confirmation.
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, RH, BLUE_CASH])
+    await act(async () => answer(BLUE_CASH))
+    await waitFor(() => noDialog())
+    expect(form.hidden).toBe(true)
+    const edit = screen.getByRole('button', { name: 'Edit Blue Cash' })
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
+    // The form reset with the save: no draft waits behind the slot.
+    expect(slot('+ New card')).toBeTruthy()
   })
 
-  it('holds the edit’s own Cancel and Escape while its save is out, and ends the edit once the save lands', async () => {
-    // The PUT is held, so the edit's save is still out while Cancel and Escape are tried (spec §1.2).
+  it('keeps a refused add open with the refusal in its foot (D15)', async () => {
+    vi.mocked(createCreditCard).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
+    renderManage()
+    await screen.findByText('Card roster')
+    const form = openDialog('card')
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Blue Cash' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
+    const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
+    await waitFor(() =>
+      expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'the server had a problem (HTTP 500)']),
+    )
+    expect(dialogOf('New card')).toBeTruthy()
+    expect(form.hidden).toBe(false)
+    expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Blue Cash')
+    // The hold ends with the save: Close puts the add away again, its draft kept.
+    fireEvent.click(within(foot).getByRole('button', { name: 'Close the new card form' }))
+    noDialog()
+    expect(document.activeElement).toBe(slot('+ New card · draft kept'))
+  })
+
+  it('lands an add on its saved row even when the save’s frame comes before the dialog has closed', async () => {
+    vi.mocked(createCreditCard).mockResolvedValueOnce(BLUE_CASH)
+    renderManage()
+    await screen.findByText('Card roster')
+    openDialog('card')
+    fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Blue Cash' } })
+    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, RH, BLUE_CASH])
+    // Every frame runs at once, so the save's landing frame (the submit's requestAnimationFrame) runs
+    // inside the save, before its status reaches 'saved': the dialog is still up and the page under it
+    // inert. The landing waits for the dialog layer to close, then lands (spec §10.1).
+    const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+      frame(performance.now())
+      return 0
+    })
+    onTestFinished(() => frames.mockRestore())
+    fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
+    await waitFor(() => noDialog())
+    const edit = screen.getByRole('button', { name: 'Edit Blue Cash' })
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    expect(edit.closest('tr')?.hasAttribute('data-flash')).toBe(true)
+  })
+
+  it('holds the edit’s own Cancel, × and Escape while its save is out, and ends the edit once the save lands', async () => {
+    // The PUT is held, so the edit's save is still out while Cancel, × and Escape are tried.
     let answer: (card: CreditCardOut) => void = () => {}
     vi.mocked(updateCreditCard).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
-    expect(rosterForm().hidden).toBe(false)
+    expect(dialogOf('Edit card')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
     const cancel = screen.getByRole('button', { name: 'Cancel the card edit' })
     fireEvent.click(cancel)
-    fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
+    fireEvent.click(dialogX('Edit card'))
+    escape()
+    expect(dialogOf('Edit card')).toBeTruthy()
     expect(rosterForm().hidden).toBe(false)
-    expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('Edit card')
     expect(cancel.getAttribute('aria-disabled')).toBe('true')
-    // Once the save answers, the edit ends as it always has: the inset closes with it, and the
-    // saved row's Edit takes the caret.
+    expect(dialogX('Edit card').getAttribute('aria-disabled')).toBe('true')
+    // Once the save answers, the edit ends as it always has: the dialog closes with it, and the saved
+    // row's Edit takes the caret.
     await act(async () => answer({ ...SAVOR, notes: 'Dining card' }))
-    await waitFor(() => expect(rosterForm().hidden).toBe(true))
+    await waitFor(() => noDialog())
+    expect(rosterForm().hidden).toBe(true)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' })))
     expect(updateCreditCard).toHaveBeenCalledTimes(1)
   })
@@ -2510,7 +2654,6 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     vi.mocked(updateCreditCard).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
-    expect(rosterForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
     const form = rosterForm()
@@ -2520,65 +2663,77 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
       expect(footOrder(foot)).toEqual(['Save card', 'Cancel the card edit', 'the server had a problem (HTTP 500)']),
     )
     expect(within(foot).getByRole('alert').textContent).toBe('the server had a problem (HTTP 500)')
+    expect(dialogOf('Edit card')).toBeTruthy()
     expect(form.hidden).toBe(false)
-    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit card')
     // The hold ends with the save: Cancel is a button again, and it ends the edit on the row's Edit.
     const cancel = within(foot).getByRole('button', { name: 'Cancel the card edit' })
     expect(cancel.hasAttribute('aria-disabled')).toBe(false)
     fireEvent.click(cancel)
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' }))
     expect(updateCreditCard).toHaveBeenCalledTimes(1)
   })
 
-  it('binds a refused edit’s Escape again: it ends the edit on that row', async () => {
+  it('lets a refused edit’s Escape end it on that row', async () => {
     vi.mocked(updateCreditCard).mockRejectedValueOnce(new ApiError('Internal Server Error', 500))
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
-    expect(rosterForm().hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Dining card' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save card' }))
     await within(rosterForm()).findByRole('alert')
-    expect(rosterForm().hidden).toBe(false)
-    // useEscapeCancel binds its keydown in a passive effect, which the refusal's own commit can leave
-    // pending when the alert first shows, so Escape is pressed again until the form has heard it.
-    await waitFor(() => {
-      fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
-      expect(rosterForm().hidden).toBe(true)
-    })
+    expect(dialogOf('Edit card')).toBeTruthy()
+    // The provider's Escape is bound for its whole life and reads the dialog's live busy flag: once the
+    // refusal has landed, one press ends the edit.
+    fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' }))
   })
 
-  it('shows the form for an Edit as "Edit card" naming the card, and closes it again when the edit ends', async () => {
+  it('opens an Edit as the "Edit card" dialog naming the card; its Cancel and its × end the edit on that row', async () => {
     renderManage()
     const edit = await screen.findByRole('button', { name: 'Edit SavorOne' })
+    expect(edit.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(edit)
-    const form = rosterForm()
-    expect(form.hidden).toBe(false)
+    const dialog = dialogOf('Edit card')
+    expect(dialog.className).toBe('dialog dialog-l')
+    // The inset head's mode words are the dialog's subtitle now.
+    expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('SavorOne')
+    expect(rosterForm().hidden).toBe(false)
     expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
-    expect(form.querySelector('.form-inset-title')?.textContent).toBe('Edit card')
-    expect(form.querySelector('.form-inset-mode')?.textContent).toBe('SavorOne')
+    expect(within(rosterForm()).queryByRole('button', { name: 'Close the new card form' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(edit)
     expect(slot('+ New card').parentElement?.hidden).toBe(false)
+    // The dialog's × is the edit's own Cancel (spec §3.3): the edit ends on the same row.
+    fireEvent.click(edit)
+    fireEvent.click(dialogX('Edit card'))
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(edit)
   })
 
-  it('stays open in add mode when the edit began with the inset open for adding', async () => {
+  it('covers the rows while it is open: their Edit and Delete sit in the inert page, so no edit starts under an add and no card is deleted mid-edit (spec §10.3)', async () => {
     renderManage()
     await screen.findByText('Card roster')
-    expect(openInset('card').hidden).toBe(false)
+    const rowButtons = () => ['Edit SavorOne', 'Delete SavorOne'].map((name) => screen.getByRole('button', { name }))
+    const form = openDialog('card')
+    expect(rowButtons().every((button) => button.closest('[inert]') !== null)).toBe(true)
+    fireEvent.click(within(form).getByRole('button', { name: 'Close the new card form' }))
+    expect(rowButtons().every((button) => button.closest('[inert]') === null)).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
-    expect(rosterForm().hidden).toBe(false)
-    expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('New card')
+    expect(dialogOf('Edit card')).toBeTruthy()
+    expect(rowButtons().every((button) => button.closest('[inert]') !== null)).toBe(true)
   })
 
   it('never leaves the caret on <body> when an edit is saved: the slot holds it until the saved row’s Edit takes it', async () => {
     vi.mocked(updateCreditCard).mockResolvedValueOnce(SAVOR)
     renderManage()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
-    expect(rosterForm().hidden).toBe(false)
+    expect(dialogOf('Edit card')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Card notes'), { target: { value: 'Groceries and dining' } })
     // The save's reload is held, so the moment between the edit's end and the saved row's focus stays put.
     let land: (cards: CreditCardOut[]) => void = () => {}
@@ -2586,52 +2741,81 @@ describe('CreditCardsPage — the card roster: the list first, the form on deman
     const save = screen.getByRole('button', { name: 'Save card' })
     save.focus()
     fireEvent.click(save)
-    await waitFor(() => expect(rosterForm().hidden).toBe(true))
+    await waitFor(() => noDialog())
+    expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New card'))
     await act(async () => land([vx(), SAVOR, RH]))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' })))
   })
 
-  it('shows the form as an empty roster’s state — no slot, no Close — and keeps it open once the first card lands', async () => {
+  it('offers the slot under an empty roster’s note — the form waits for it (D10) — and the first card’s save closes the dialog on its row (D15)', async () => {
     serveCards([])
     vi.mocked(createCreditCard).mockResolvedValueOnce(vx())
     renderManage()
     const note = await screen.findByText('No cards yet — add your first card below.')
-    expect(rosterForm().hidden).toBe(false)
-    expectInDocumentOrder(note, rosterForm())
-    expect(slot('+ New card').parentElement?.hidden).toBe(true)
-    expect(within(rosterForm()).queryByRole('button', { name: 'Close the new card form' })).toBeNull()
+    // An empty roster no longer opens its form by itself (D10): the slot stands under the note.
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
+    const add = slot('+ New card')
+    expect(add.parentElement?.hidden).toBe(false)
+    expectInDocumentOrder(note, add)
+    fireEvent.click(add)
+    expect(dialogOf('New card')).toBeTruthy()
+    // An add can always be put away now — its Close is there even over an empty roster.
+    expect(within(rosterForm()).getByRole('button', { name: 'Close the new card form' })).toBeTruthy()
     vi.mocked(fetchCreditCards).mockResolvedValue([vx()])
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Venture X' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
-    await screen.findByRole('button', { name: 'Edit Venture X' })
-    expect(rosterForm().hidden).toBe(false)
-    expect(within(rosterForm()).getByRole('button', { name: 'Close the new card form' })).toBeTruthy()
+    const edit = await screen.findByRole('button', { name: 'Edit Venture X' })
+    await waitFor(() => noDialog())
+    await waitFor(() => expect(document.activeElement).toBe(edit))
   })
 
   it('points a scope that holds no cards at the slot below', async () => {
     vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR])
     renderPage('/credit-cards?section=manage&owner=2')
     const note = await screen.findByText('No cards for this owner yet — add one below or select All.')
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
-    expectInDocumentOrder(note, slot('+ New card'), rosterForm())
+    expectInDocumentOrder(note, slot('+ New card'))
+  })
+
+  it('blurs the field holding the caret before an edit’s reset, so a figure typed there commits into the draft that is ending (D16)', async () => {
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
+    const fee = screen.getByLabelText('Annual fee') as HTMLInputElement
+    fee.focus()
+    fireEvent.change(fee, { target: { value: '$95' } })
+    const blur = vi.spyOn(HTMLElement.prototype, 'blur')
+    onTestFinished(() => blur.mockRestore())
+    // A click moves no caret in jsdom: Cancel is pressed with the caret still in Annual fee. The reset
+    // blurs it first, at once (blurActiveInside), so its commit lands in the edit that is ending — never
+    // left to a focus move, which the inert page under a dialog would refuse (review decision I6).
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
+    expect(blur.mock.contexts).toContain(fee)
+    noDialog()
+    // The reset that follows wins: a new card starts from an empty form.
+    fireEvent.click(slot('+ New card'))
+    expect((screen.getByLabelText('Annual fee') as HTMLInputElement).value).toBe('')
   })
 })
 
-describe('CreditCardsPage — the card roster: focus never lands in the hidden form (2026-12-08 manage tabs redesign spec §1.2)', () => {
-  it('puts the caret in Card name when the last card goes: the empty roster opens the inset', async () => {
+describe('CreditCardsPage — the card roster: the caret never lands in the parked form (2026-12-08 manage tabs redesign spec §1.2; 2026-12-09 dialog surfaces spec D10)', () => {
+  withRealisticFocus()
+
+  it('hands the caret to the slot when the last card goes: an empty roster waits for + New card (D10)', async () => {
     vi.mocked(deleteCreditCard).mockResolvedValueOnce({ batchId: 'card-delete' })
     serveCards([vx()])
     renderManage()
     const button = await screen.findByRole('button', { name: 'Delete Venture X' })
-    expect(rosterForm().hidden).toBe(true)
     vi.mocked(fetchCreditCards).mockResolvedValue([])
     button.focus()
     fireEvent.click(button)
     await screen.findByRole('button', { name: 'Undo' })
-    expect(rosterForm().hidden).toBe(false)
-    expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
-    expect(within(rosterForm()).queryByRole('button', { name: 'Close the new card form' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(slot('+ New card')))
+    // The empty roster opens nothing by itself.
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
   })
 
   it('hands the caret to the slot when a deleted card leaves no row in scope to take it', async () => {
@@ -2643,19 +2827,22 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
     fireEvent.click(button)
     await screen.findByRole('button', { name: 'Undo' })
     // RH Gold's neighbour, SavorOne, is Ed's — outside Sam's scope, so no row of it is there to take
-    // the caret. The inset is closed: the slot takes it, never a box in the hidden form.
+    // the caret. The form is put away: the slot takes it, never a box in the parked form.
+    await waitFor(() => expect(document.activeElement).toBe(slot('+ New card')))
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
-    expect(document.activeElement).toBe(slot('+ New card'))
   })
 
-  it('hands the caret to the slot when an edit ends on a row the scope has hidden', async () => {
-    renderManage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit RH Gold' }))
-    expect(rosterForm().hidden).toBe(false)
-    // Joint hides Sam's card while its edit stays open.
-    fireEvent.click(screen.getByRole('button', { name: 'Joint' }))
+  it('hands the caret to the slot when an edit ends on a row the scope hides under the open dialog', async () => {
+    // The scope chips sit under the dialog's scrim, but a Back/Forward step still rewrites the owner while
+    // the dialog is open: the roster renders again on Ed's scope with Sam's card in edit.
+    const rerenderOn = renderRosterInDialogs()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit RH Gold' }))
+    expect(dialogOf('Edit card')).toBeTruthy()
+    rerenderOn(1)
     expect(screen.queryByRole('button', { name: 'Edit RH Gold' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the card edit' }))
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New card'))
   })
@@ -2664,7 +2851,7 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
     vi.mocked(updateCreditCard).mockResolvedValueOnce({ ...RH, person_id: 1 })
     renderManage('/credit-cards?section=manage&owner=2')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit RH Gold' }))
-    expect(rosterForm().hidden).toBe(false)
+    expect(dialogOf('Edit card')).toBeTruthy()
     // Sam's card goes to Ed: once it is saved, Sam's scope holds no row for the caret to go back to.
     fireEvent.change(screen.getByLabelText('Owner', { selector: 'select' }), { target: { value: '1' } })
     vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, { ...RH, person_id: 1 }])
@@ -2672,21 +2859,9 @@ describe('CreditCardsPage — the card roster: focus never lands in the hidden f
     await screen.findByText('No cards for this owner yet — add one below or select All.')
     // The save's own frame (its focusRow, after the reload) has run once a frame asked for now has.
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+    noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New card'))
-  })
-
-  it('keeps the inset open in add mode when the card in edit is deleted — the caret stays in Card name, as today', async () => {
-    vi.mocked(deleteCreditCard).mockResolvedValueOnce({ batchId: 'card-delete' })
-    renderManage()
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit SavorOne' }))
-    expect(rosterForm().hidden).toBe(false)
-    vi.mocked(fetchCreditCards).mockResolvedValue([vx(), RH])
-    fireEvent.click(screen.getByRole('button', { name: 'Delete SavorOne' }))
-    await screen.findByRole('button', { name: 'Undo' })
-    expect(rosterForm().hidden).toBe(false)
-    expect(rosterForm().querySelector('.form-inset-title')?.textContent).toBe('New card')
-    expect(document.activeElement).toBe(screen.getByLabelText('Card name'))
   })
 })
 
@@ -2785,7 +2960,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
   it('opens from the slot as "New category": one group of the four fields in today’s order, the caret in Category name, the foot in its order', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
-    const form = openInset('category')
+    const form = openDialog('category')
     expect(form.hidden).toBe(false)
     expect(slot('+ New category').parentElement?.hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByLabelText('Category name'))
@@ -2823,7 +2998,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
   it('closes on Close with the draft kept, the caret back on the slot that now says so', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
-    expect(openInset('category').hidden).toBe(false)
+    expect(openDialog('category').hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     fireEvent.click(within(categoriesForm()).getByRole('button', { name: 'Close the new category form' }))
     expect(categoriesForm().hidden).toBe(true)
@@ -2835,7 +3010,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
   it('closes on Escape while adding, the way Close does', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
-    expect(openInset('category').hidden).toBe(false)
+    expect(openDialog('category').hidden).toBe(false)
     fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
     expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(slot('+ New category'))
@@ -2847,7 +3022,7 @@ describe('CreditCardsPage — Categories & weights: the list first, the form on 
     vi.mocked(createRewardCategory).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     renderManage()
     await screen.findByText('Categories & weights')
-    const form = openInset('category')
+    const form = openDialog('category')
     expect(form.hidden).toBe(false)
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
