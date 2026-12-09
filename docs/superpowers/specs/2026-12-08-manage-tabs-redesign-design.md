@@ -226,6 +226,11 @@ const inset = useFormInset({
 
 Each pinned sentence keeps its exact text where tests pin it, and the pins move with it.
 
+Because long paragraphs now live in ⓘ hints, InfoHint estimates a bubble's height from its text's
+length before it opens (c4b57cfa), so a long hint near the top of the window opens below its button
+rather than under the sticky row. The estimate is InfoHint's own, so this placement applies to every
+hint in the app. It changes where a bubble opens, never what it says.
+
 ### 1.6 Entry points that must keep landing
 - **Credit cards header "+ Add card":** it switches to Manage, opens the roster inset, then focuses
   `#card-name`. Its focus runs after the section switch and its scroll restore; today's one-frame
@@ -257,6 +262,7 @@ Each pinned sentence keeps its exact text where tests pin it, and the pins move 
 | `.form-inset-foot` | `display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.9rem`. |
 | `.form-inset-foot .error-banner` | `flex-basis: 100%; margin: 0`. A refused save's banner takes a line of its own under the buttons and status words. With its usual 0.75rem margin it stood the row 63px tall (added 2026-12-09 from the Cards review). |
 | `.form-add-row` | The slot's row under a list: `margin-top: 0.6rem`. |
+| `.form-add-row + .form-inset` | `margin-top: 0.6rem`. The inset takes the slot's place, so it takes the slot row's gap under the list; the row stays its sibling, hidden (added 2026-12-09 from the final review: Comp's two insets had sat flush on their tables, the other pages each carrying a copy). |
 
 Each is pinned in `formGrammar.test.ts`.
 
