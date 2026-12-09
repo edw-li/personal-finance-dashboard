@@ -105,6 +105,13 @@ describe('dialog.css — a form inside the frame (spec §2.1)', () => {
     expect(inset).toContain('box-shadow: none;')
   })
 
+  it("gives what a <Dialog> renders the page's line-height back, so a form reads as it did inline (D21)", () => {
+    // The body's 1.5 is for the provider's own content (explain, the inspector). A <Dialog>'s host sets the
+    // page's `normal` on its subtree, inherited — so a lane's own rule on anything inside still wins.
+    expect(rule('.dialog-body')).toContain('line-height: 1.5;')
+    expect(rule('.dialog-host')).toContain('line-height: normal;')
+  })
+
   it('hides the inset head inside a dialog: the dialog header carries the title and mode words (M9)', () => {
     // The page JSX stays exactly as main renders it; only the frame decides the head is redundant.
     expect(rule('.dialog-body .form-inset-head')).toContain('display: none;')

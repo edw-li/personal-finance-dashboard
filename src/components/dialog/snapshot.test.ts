@@ -35,4 +35,10 @@ describe('snapshotDialog', () => {
     expect(copy.querySelector('.table-scroll')?.getAttribute('data-scroll-more')).toBe('right')
     expect(copy.querySelector('.segmented-sliding')?.hasAttribute('data-indicator-ready')).toBe(true)
   })
+
+  // D21: what a <Dialog> renders keeps the page's line-height through its host's class; so must its copy.
+  it("keeps the host's class, so the fading form keeps the page's line-height as the live one did (D21)", () => {
+    const copy = snapshotDialog(dialogWith('<form aria-label="Card form"><input aria-label="Card name"></form>')).node
+    expect(copy.querySelector('.dialog-body > .dialog-mount > .dialog-host > form')).not.toBeNull()
+  })
 })

@@ -140,6 +140,14 @@
   padding-bottom: 0;
 }
 
+/* What a <Dialog> renders keeps the page's line-height (D21): a page's form reads in its dialog as it did inline,
+   where it inherited `normal` (index.css sets none, and its `button { font: inherit }` passes it on to buttons). The
+   body's 1.5 is for the provider's own content: explain, the inspector. Set on the host and inherited, so a lane's
+   own rule on anything inside still wins. */
+.dialog-host {
+  line-height: normal;
+}
+
 /* The foot: a form's Save and its status, or any .dialog-foot, always on screen however long the form — pinned to
    the bottom of the body on the dialog's own surface, under a hairline, from edge to edge. */
 .dialog-body :is(.form-inset-foot, .dialog-foot) {

@@ -63,6 +63,8 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('A card of your own')
     const body = dialog.querySelector('.dialog-body') as HTMLElement
     expect(within(body).getByLabelText('Name')).toBeTruthy()
+    // The page's subtree hangs off the host that dialog.css gives the page's line-height back to (D21).
+    expect(within(body).getByLabelText('Name').closest('form')?.parentElement?.className).toBe('dialog-host')
     // React context follows the React tree (review decision C6): the page's context reaches the form…
     expect(within(body).getByText('tone page')).toBeTruthy()
     // …and the form knows it sits in a dialog.
