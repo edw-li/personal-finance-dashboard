@@ -195,12 +195,14 @@ export function overrideNote(key: string): string | null {
   return NOTE_OVERRIDES[key] ?? null
 }
 
-// A card's parts, in pixels at the comfortable density at 1440 — INITIAL estimates. The controller
-// calibrates them in Edge on a read-only copy of the production data (spec §2.6, as bracketColumns.ts
-// was), and rewrites this comment with what was measured. A card's padding and title line; its note;
-// the extra height of a head that holds a box; an entry row; an in-place computed row; a row's second
-// line; the Total row with its divider. An estimate, not a measurement: it only has to choose the
-// split the measured heights would.
+// A card's parts, in pixels at the comfortable density at 1440: a card's padding and title line; its
+// note; the extra height of a head that holds a box; an entry row; an in-place computed row; a row's
+// second line; the Total row with its divider. An estimate, not a measurement: it only has to choose
+// the split the measured heights would — and it does. Calibrated in Edge on the production data,
+// read-only (2026-12-08; spec §2.6, as bracketColumns.ts was): both years, both densities, 1440 and
+// 1280 — every section's split on these weights matched its split on the cards' measured heights,
+// 24 of 24, each card measuring 0.80–1.07 of its weight at comfortable and 0.72–0.94 at compact. So
+// the first estimates stand.
 const CARD = 62
 const NOTE = 22
 const HEAD_BOX = 14

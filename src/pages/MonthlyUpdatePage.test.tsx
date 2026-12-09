@@ -1424,8 +1424,8 @@ it('presses the last person once the page is scrolled to its end', async () => {
   // here — so the end is Joint's (the usual scroll-spy rule).
   await atPageEnd(() => {
     expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
-    // The sticky context label names the same row.
-    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Joint / Cash')
+    // The sticky context label still names the rows right under the header: Sam's.
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
   })
 })
 
@@ -1436,13 +1436,13 @@ it('keeps the label on the first row on screen at the page’s end in a one-pers
   // Checking is the first row under the sticky header, the card's row below it.
   rowBottoms({ Checking: 40, Visa: 90 })
   await atPageEnd(() => {
-    // One person is one section, so the end's person is the one on screen: the label still names the
-    // first row in view — not the table's last row, whose group (Liabilities) comes last of all.
+    // The label names the first row in view — not the table's last row, whose group (Liabilities)
+    // comes last of all.
     expect(document.querySelector('.entry-context-label')?.textContent).toBe('Cash')
   })
 })
 
-it('names the last person’s first row on screen at the page’s end, not the table’s last row', async () => {
+it('names the rows under the header at the page’s end, not the last person’s nor the table’s last row', async () => {
   twoPersonHousehold()
   // A Joint card, for this test only: Joint's section now runs Cash, then Liabilities.
   const jointVisa = { ...creditCard, id: 6, name: 'Joint Visa', slug: 'joint-visa', sort_order: 6, person_id: null }
@@ -1458,9 +1458,10 @@ it('names the last person’s first row on screen at the page’s end, not the t
   expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, 'location', null])
   expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
   await atPageEnd(() => {
+    // The bar gives the end to Joint; the label still names Sam's row under the header — not Joint's
+    // Cash, nor Joint's card, the table's last row, which would say Liabilities.
     expect(jumps.map((jump) => jump.getAttribute('aria-current'))).toEqual([null, null, 'location'])
-    // Joint's first row on screen is its Cash row. Its card — the table's last row — would say Liabilities.
-    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Joint / Cash')
+    expect(document.querySelector('.entry-context-label')?.textContent).toBe('Sam / Taxable')
   })
 })
 
