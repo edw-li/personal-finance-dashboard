@@ -4,7 +4,6 @@ import { flushSync } from 'react-dom'
 import type { DialogProps } from '../dialog/Dialog'
 import { useLatest } from '../reorder/useLatest'
 import { FIELDS } from './reveal'
-import type { FormInset } from './useFormInset'
 import type { SaveStatusKind } from './useSaveState'
 
 // The batch-2 inset contract, as a dialog (2026-12-09 dialog surfaces spec §3.3, amended §10.1). A
@@ -61,11 +60,6 @@ export interface FormDialog {
   formRef: RefObject<HTMLFormElement | null>
   /** Spread onto <Dialog> around the form (keepMounted, closeOnBackdrop false, returnTo the slot). */
   dialogProps: DialogProps
-}
-
-/** FormAddSlot and FormInsetClose take either contract; the dialog's slot never hides. */
-export function isFormDialog(inset: FormInset | FormDialog): inset is FormDialog {
-  return 'dialogProps' in inset
 }
 
 export function useFormDialog({

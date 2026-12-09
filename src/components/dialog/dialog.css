@@ -184,7 +184,7 @@
 }
 
 /* A form inset inside a dialog loses its own frame: the dialog is the frame. Two classes, so it outranks
-   .form-inset and .form-inset-raised (one class each) in any load order. */
+   .form-inset (one class) in any load order. */
 .dialog-body .form-inset {
   padding: 0;
   border: 0;
@@ -194,7 +194,7 @@
 }
 
 /* Nor does it show its head: the dialog header carries the same title and mode words (spec §2.1, M9).
-   The page's JSX stays exactly as it renders on main; only the frame decides the head is redundant. */
+   A page may keep its inset head in the JSX; only the frame decides the head is redundant. */
 .dialog-body .form-inset-head {
   display: none;
 }

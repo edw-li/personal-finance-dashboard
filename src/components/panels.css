@@ -1669,18 +1669,12 @@
 }
 
 /* ── The inset form (2026-12-08 manage tabs redesign spec §1–§2) ─────────────────────────────────
-   A manage card's add/edit form, drawn as an inset under its list and opened on demand
-   (useFormInset, FormAddSlot). Closed is the `hidden` attribute, which has to beat the `display` a
-   page gives its form (a grid, a flex row) at any specificity and in any load order. */
+   A manage card's add/edit form, opened on demand from the "+ New …" slot under its list
+   (FormAddSlot). Since 2026-12-09 it opens in a dialog (useFormDialog), whose frame replaces the
+   inset's own (dialog.css). Closed is the `hidden` attribute, which has to beat the `display` a page
+   gives its form (a grid, a flex row) at any specificity and in any load order. */
 .form-inset[hidden] {
   display: none !important;
-}
-
-/* An inset placed straight in a .card: the card's own fill is --surface, so the inset steps up to
-   --surface-2 to read as a panel of its own, with a card's room inside. */
-.form-inset-raised {
-  padding: 0.85rem 1rem 0.9rem;
-  background: var(--surface-2);
 }
 
 /* Its title row: the title (.form-inset-title, on a heading one level under the card's own), then
@@ -1784,12 +1778,5 @@
 
 /* The slot's row under its list. */
 .form-add-row {
-  margin-top: 0.6rem;
-}
-
-/* The inset stands where its slot stood (spec §1.1): the slot row's 0.6rem under the list. In every
-   manage card the slot row is the inset's sibling just before it, hidden while the inset shows, and a
-   hidden sibling still matches. */
-.form-add-row + .form-inset {
   margin-top: 0.6rem;
 }

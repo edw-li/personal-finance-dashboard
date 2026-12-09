@@ -135,7 +135,7 @@ describe('CompPage.css — the forms in dialogs (2026-12-09 dialog surfaces spec
     expect(declarationsFor('.comp-review-form-title')).toContain('font-size: 0.95rem;')
     // Its grant rows are --surface tiles on the form's own --surface-2 on the page. On the dialog's
     // --surface they step up to --surface-2: the house grammar for a panel nested on --surface
-    // (panels.css .form-inset-raised). Three classes, over the page rule's two.
+    // (the raised inset's fill before forms moved into dialogs). Three classes, over the page rule's two.
     expect(declarationsFor('.dialog-body .comp-review-form .comp-grant-row')).toContain('background: var(--surface-2);')
     expect(declarationsFor('.comp-review-form .comp-grant-row')).toContain('background: var(--surface);')
   })
