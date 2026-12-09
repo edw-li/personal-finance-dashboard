@@ -1412,3 +1412,55 @@ it('holds Close and Escape while an add is on the wire, so its status is never p
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
   expect(form.hidden).toBe(true)
 })
+
+it('holds an edit’s Cancel and Escape while its save is on the wire, so its refusal never lands in a closed form (manage tabs spec §1.2)', async () => {
+  const RENAMED: AccountOut = { ...HSA, name: 'Fidelity HSA (renamed)' }
+  const update = deferred<AccountOut>()
+  vi.mocked(updateAccount).mockReturnValue(update.promise)
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Fidelity HSA' }))
+  const form = accountForm()
+  const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+  fireEvent.change(nameBox(), { target: { value: 'Fidelity HSA (renamed)' } })
+  const save = screen.getByRole('button', { name: 'Save account' })
+  save.focus()
+  fireEvent.click(save)
+
+  // The save is on the wire (the submit ran, not swallowed): Escape in the box does nothing, and
+  // Cancel goes quiet the house way — BusyButton's aria-disabled, never natively disabled — its press
+  // swallowed. The form stays shown, still editing the row, the draft as typed.
+  expect(vi.mocked(updateAccount)).toHaveBeenCalledWith(11, expect.objectContaining({ name: 'Fidelity HSA (renamed)' }))
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  expect(nameBox().value).toBe('Fidelity HSA (renamed)')
+  expect(cancel().getAttribute('aria-disabled')).toBe('true')
+  expect(cancel().disabled).toBe(false)
+  fireEvent.click(cancel())
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit account' })).toBeTruthy()
+  expect(document.activeElement).toBe(save)
+
+  // The save lands: the edit ends as today — the inset folds away and the saved row's Edit takes the
+  // caret.
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, RENAMED])
+  await act(async () => {
+    update.resolve(RENAMED)
+  })
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' })),
+  )
+  expect(form.hidden).toBe(true)
+
+  // A fresh edit's Cancel and Escape answer again.
+  const editChecking = screen.getByRole('button', { name: 'Edit Joint Checking' })
+  fireEvent.click(editChecking)
+  expect(cancel().getAttribute('aria-disabled')).toBeNull()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(editChecking)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Fidelity HSA (renamed)' }))
+  fireEvent.click(cancel())
+  expect(form.hidden).toBe(true)
+})

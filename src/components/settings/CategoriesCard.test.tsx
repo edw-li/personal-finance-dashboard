@@ -983,3 +983,52 @@ it('holds Close and Escape while an add is on the wire, so its status is never p
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
   expect(form.hidden).toBe(true)
 })
+
+it('holds an edit’s Cancel and Escape while its save is on the wire, so its refusal never lands in a closed form (manage tabs spec §1.2)', async () => {
+  const update = deferred<CategoryOut>()
+  vi.mocked(updateCategory).mockReturnValue(update.promise)
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Groceries' }))
+  const form = categoryForm()
+  const cancel = () => within(form).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+  fireEvent.change(nameBox(), { target: { value: 'Food' } })
+  const save = screen.getByRole('button', { name: 'Save category' })
+  save.focus()
+  fireEvent.click(save)
+
+  // The save is on the wire (the submit ran, not swallowed): Escape in the box does nothing, and
+  // Cancel goes quiet the house way — BusyButton's aria-disabled, never natively disabled — its press
+  // swallowed. The form stays shown, still editing the row, the draft as typed.
+  expect(vi.mocked(updateCategory)).toHaveBeenCalledWith(5, { name: 'Food' })
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+  expect(nameBox().value).toBe('Food')
+  expect(cancel().getAttribute('aria-disabled')).toBe('true')
+  expect(cancel().disabled).toBe(false)
+  fireEvent.click(cancel())
+  expect(form.hidden).toBe(false)
+  expect(within(form).getByRole('heading', { name: 'Edit category' })).toBeTruthy()
+  expect(document.activeElement).toBe(save)
+
+  // The save lands: the edit ends as today — the inset folds away and the saved row's Edit takes the
+  // caret.
+  vi.mocked(fetchCategories).mockResolvedValue([{ ...GROCERIES, name: 'Food' }, PETS, TAXES])
+  await act(async () => {
+    update.resolve({ ...GROCERIES, name: 'Food' })
+  })
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Food' })))
+  expect(form.hidden).toBe(true)
+
+  // A fresh edit's Cancel and Escape answer again.
+  const editTaxes = screen.getByRole('button', { name: 'Edit Taxes' })
+  fireEvent.click(editTaxes)
+  expect(cancel().getAttribute('aria-disabled')).toBeNull()
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(true)
+  expect(document.activeElement).toBe(editTaxes)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Food' }))
+  fireEvent.click(cancel())
+  expect(form.hidden).toBe(true)
+})

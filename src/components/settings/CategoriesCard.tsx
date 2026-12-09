@@ -200,7 +200,9 @@ export default function CategoriesCard() {
     setFormError(null)
     saveState.clearError()
   }
-  useEscapeCancel(formRef, cancelEdit, editingId !== null)
+  // An edit's own Escape and Cancel hold while its save is on the wire, as add mode's Close does: a
+  // refusal must land in the form it answers, never in one already folded away (manage tabs §1.2).
+  useEscapeCancel(formRef, cancelEdit, editingId !== null && saveState.status !== 'saving')
   const latest = useLatest({ editingId, cancelEdit, load, rows: categories })
 
   const submit = () => {
@@ -434,9 +436,9 @@ export default function CategoriesCard() {
                 {editingId !== null ? 'Save category' : 'Add category'}
               </SaveButton>
               {editingId !== null && (
-                <button type="button" className="button" onClick={cancelEdit}>
+                <BusyButton type="button" className="button" inert={saveState.status === 'saving'} onClick={cancelEdit}>
                   Cancel
-                </button>
+                </BusyButton>
               )}
               <FormInsetClose inset={inset} what="new category" />
               {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
