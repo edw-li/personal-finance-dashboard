@@ -1790,6 +1790,29 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
   })
 })
 
+describe('CompPage — the forms in dialogs (2026-12-09 dialog surfaces spec §10.3)', () => {
+  it('holds no card, rules line or drill hint inside any of its forms, so no page rule for those reaches in', async () => {
+    // CompPage.css scopes .card, .drill-hint and .form-rules by .comp-page. In a dialog the forms sit
+    // outside .comp-page, where those rules would no longer reach them — and nothing in the forms is
+    // theirs to reach, so none needs another anchor (the hints, asides and foot buttons that were are
+    // re-anchored on the forms: compPageCss.test.ts).
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
+    await screen.findByText('RSU grants')
+    const holdsNone = (form: Element | null | undefined, which: string) => {
+      expect(form, which).toBeTruthy()
+      expect(form!.querySelector('.card, .drill-hint, .form-rules'), which).toBeNull()
+    }
+    holdsNone(grantForm(), 'the grant form')
+    holdsNone(document.getElementById('comp-exception-scheduled')?.closest('form'), 'the exception form')
+    // The review forms mount with their dialogs.
+    fireEvent.click(screen.getByRole('button', { name: /^Record a comp review/ }))
+    holdsNone(document.getElementById('comp-review-label')?.closest('form'), 'the statement form')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Record a comp review' })).getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    holdsNone(document.getElementById('comp-review-label')?.closest('form'), 'the review edit form')
+  })
+})
+
 // The page's one banner after a schedule RELOAD failed with the tiles still up
 // (motion spec §9's grammar, spelled out here rather than imported — these tests pin WORDS).
 const SCHEDULE_STALE =

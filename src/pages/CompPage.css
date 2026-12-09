@@ -160,13 +160,16 @@
 /* The "est." marker beside a future row's price, and the payload's own warning sentences.
    Deliberate near-twins of portfolio.css's `.sub` / `.hint` — that stylesheet travels with the
    portfolio page and this one must not depend on it happening to be in the bundle (this
-   file's header rule). */
-.comp-page .sub {
+   file's header rule). The review form's checks use both, and the form opens in a dialog, out of
+   .comp-page (2026-12-09 dialog surfaces spec §10.3): it is the rule's second anchor, same weight. */
+.comp-page .sub,
+.comp-review-form .sub {
   color: var(--muted);
   font-size: 11px;
 }
 
-.comp-page .hint {
+.comp-page .hint,
+.comp-review-form .hint {
   color: var(--muted);
   font-size: 0.75rem;
   margin: 4px 0 10px;
@@ -178,11 +181,14 @@
 .comp-form-actions .button { white-space: nowrap; }
 .comp-form-actions .error-banner { flex-basis: 100%; margin: 0; }
 
-/* The grant and exception insets' foot (2026-12-08 manage tabs redesign spec §1.4): buttons that
+/* The grant and exception forms' foot (2026-12-08 manage tabs redesign spec §1.4): buttons that
    never break their words, as .comp-form-actions gave their forms (and still gives the review
    form). The grammar's foot sets no white-space; a refusal's line of its own under the buttons and
-   the status text is the grammar's (panels.css, .form-inset-foot .error-banner). */
-.comp-page .form-inset-foot .button {
+   the status text is the grammar's (panels.css, .form-inset-foot .error-banner). Anchored on the
+   forms, not the page: they open in dialogs, out of .comp-page (2026-12-09 dialog surfaces spec
+   §10.3). The same weight as the page anchor was, (0,3,0). */
+.comp-grant-form .form-inset-foot .button,
+.comp-exception-form .form-inset-foot .button {
   white-space: nowrap;
 }
 
@@ -286,6 +292,23 @@
 .comp-review-form-title {
   margin: 0;
   font-size: 0.95rem;
+}
+
+/* In its dialog (2026-12-09 dialog surfaces spec §4 #3) the dialog is the frame, as it is for an inset
+   (dialog.css's .dialog-body .form-inset): the form's own box steps aside — two classes, so it outranks
+   the frame above in any load order — and its actions, the last child, sit flush as the dialog's sticky
+   foot. Its heading steps aside too: the dialog's header carries the same words (as .form-inset-head,
+   M9), and the form still takes its name from it (aria-labelledby). */
+.dialog-body .comp-review-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.dialog-body .comp-review-form-title {
+  display: none;
 }
 
 .comp-review-form fieldset {
