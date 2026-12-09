@@ -9,7 +9,7 @@ import { useLatest } from '../components/reorder/useLatest'
 import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { useArrivalValue } from '../components/useArrivalParam'
 import { ApiError, describeLoadFailures, errorDetail } from '../api/client'
 import {
@@ -1253,6 +1253,26 @@ const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"changes","label
 
 export default function PaycheckPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'summary', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('profile') ? 'summary' : hash.includes('profile') ? 'profiles' : searchParams.has('scenario') || searchParams.has('whatif') || hash.includes('try') ? 'changes' : null })
+  // An Apply's landing (spec §1.6). The remounted form centres its date box and puts the caret in
+  // it at once; a frame later the tab switch's scroll restore takes the page back to the depth
+  // Profiles was left at (the top, on a first visit), and the box with it. Declared after
+  // useLocalSections, this effect requests its frame after the restore's in the same commit, so it
+  // runs after it. One frame per Apply, and it only scrolls, never moving the caret: it centres the
+  // box again when the box is in the page, showing (not in a hidden tab, nor in the closed form a
+  // seed dropped for another panel leaves) and out of view.
+  const location = useLocation()
+  const applyPending = useRef(false)
+  useEffect(() => {
+    if (!applyPending.current) return
+    const frame = requestAnimationFrame(() => {
+      applyPending.current = false
+      const date = document.getElementById('paycheck-effective-date')
+      if (!date?.isConnected || date.closest('[hidden]') !== null) return
+      const box = date.getBoundingClientRect()
+      if (box.top < 0 || box.bottom > window.innerHeight) date.scrollIntoView?.({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [location.key, views.section])
   // The scope row's person chip IS this page's person picker (spec §6), so the URL — not a
   // piece of page state — is where the pick lives.
   const { scope } = useScope({ owner: true })
@@ -1746,6 +1766,9 @@ export default function PaycheckPage() {
                   breakdown={data}
                   defaultOpen
                   onApply={(seed) => {
+                    // Brings the date back into view after the switch's scroll restore (the
+                    // effect after useLocalSections).
+                    applyPending.current = true
                     views.setSection('profiles')
                     // The tab switch is a router navigation, which BrowserRouter commits as a
                     // transition. The seed joins it, so the keyed remount and the Profiles tab

@@ -1800,6 +1800,82 @@ describe('PaycheckPage — the new-profile inset (2026-12-08 manage tabs redesig
   })
 })
 
+describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage tabs redesign spec §1.6)', () => {
+  // One animation frame, under act so whatever it sets off settles before the next line.
+  const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+
+  // Back on Try changes after a look at Profiles: the Apply remounts a panel the page already holds,
+  // in a tab with a depth of its own for the tab switch to restore.
+  async function backFromProfiles() {
+    vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
+    renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
+    await screen.findByText('Payroll savings')
+    fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+    await screen.findAllByRole('button', { name: /^Edit the profile effective/ })
+    fireEvent.click(screen.getByRole('tab', { name: 'Try changes' }))
+    await screen.findByText('Payroll savings')
+  }
+
+  it('brings the date back into view after the tab’s scroll restore, the caret already in it', async () => {
+    // jsdom lays nothing out, so the page's scroll is modelled: the date box sits 1400px down the
+    // page, a scrollIntoView centres it, a scrollTo goes where it is told. Every call is logged.
+    const DATE_TOP = 1400
+    let y = 0
+    const scrolls: string[] = []
+    const depth = vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y)
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((...args: unknown[]) => {
+      const { top = 0 } = args[0] as ScrollToOptions
+      scrolls.push(`scrollTo ${top}`)
+      y = top
+    })
+    const measure = Element.prototype.getBoundingClientRect
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.id === 'paycheck-effective-date' ? new DOMRect(0, DATE_TOP - y, 240, 32) : measure.call(this)
+    })
+    const intoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value(this: Element, options?: ScrollIntoViewOptions) {
+        scrolls.push(`scrollIntoView #${this.id} ${options?.block}`)
+        if (this.id === 'paycheck-effective-date') y = DATE_TOP + 16 - window.innerHeight / 2
+      },
+    })
+    try {
+      await backFromProfiles()
+      scrolls.length = 0
+      fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+      for (let i = 0; i < 3; i += 1) await frame()
+      const date = document.getElementById('paycheck-effective-date')!
+      // The remount centred the date, then the restore took the page back to the top, where the tab
+      // was left, and the date with it. The last word is the date's, centred again; the caret,
+      // placed by the remount, never left it.
+      const restore = scrolls.lastIndexOf('scrollTo 0')
+      expect(restore).toBeGreaterThan(-1)
+      expect(scrolls.slice(restore + 1).at(-1)).toBe('scrollIntoView #paycheck-effective-date center')
+      expect(document.activeElement).toBe(date)
+
+      // Spent once it has run: the reader goes back to the top and away, and on the way back the
+      // date sits below the fold, showing, with nothing bringing it up.
+      scrolls.length = 0
+      y = 0
+      fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+      await frame()
+      fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+      for (let i = 0; i < 3; i += 1) await frame()
+      expect(date.closest('[hidden]')).toBeNull()
+      expect(date.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight)
+      expect(scrolls).not.toContain('scrollIntoView #paycheck-effective-date center')
+    } finally {
+      depth.mockRestore()
+      scrollTo.mockRestore()
+      box.mockRestore()
+      if (intoView) Object.defineProperty(Element.prototype, 'scrollIntoView', intoView)
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
+})
+
 describe('PaycheckPage — loading', () => {
   it('offers a retry when the profiles load fails, with no stale cue behind it', async () => {
     vi.mocked(fetchProfiles).mockRejectedValueOnce(new ApiError('profiles unavailable', 503))
