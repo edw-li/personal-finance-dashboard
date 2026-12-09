@@ -591,7 +591,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add a card',
         where: 'Credit cards → Manage → Card roster',
         steps: [
-          'Press **+ Add card** in the title row — Manage opens with the name box focused. Or, on Manage, press **+ New card** under the roster.',
+          'Press **+ Add card** in the title row — Manage opens with the card form in a dialog, name box focused. Or, on Manage, press **+ New card** under the roster.',
           'Fill **Card name**, **Annual fee**, **Rewards currency** and **Point value (¢)** — cents per point, 1 for cash back.',
           'Pick the **Owner**, list any **Authorized users**, set **Opened** and the **Linked liability account**.',
           'Press **Add card**; the roster lists it and the matrix grows a column.',
@@ -630,7 +630,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add a reward category',
         where: 'Credit cards → Manage → Categories & weights',
         steps: [
-          'Press **+ New category** under the list — with none yet, the form is already open — then type the **Category name**.',
+          'Press **+ New category** under the list — the form opens in a dialog — then type the **Category name**.',
           'Map it to a **Spending category (for auto weight)**, or type an **Annual spend override**.',
           'Use **Pin to card** to force the answer for that row, then press **Add category**.',
         ],
