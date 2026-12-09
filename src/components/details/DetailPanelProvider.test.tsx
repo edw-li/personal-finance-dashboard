@@ -761,6 +761,24 @@ describe('the dialog layer', () => {
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Landmark' }))
     })
 
+    it('asks a returnTo getter where the caret goes as the dialog leaves, not as it opens; a null answer falls back to the trigger (I-2)', () => {
+      let target: HTMLElement | null = null
+      render(<DetailPanelProvider><Capture /><button type="button">Trigger</button><button type="button">Landmark</button></DetailPanelProvider>)
+      const trigger = screen.getByRole('button', { name: 'Trigger' })
+      trigger.focus()
+      act(() => panel().open(request('receipt', 'Net worth', { returnTo: () => target })))
+      // Named only after the dialog opened.
+      target = screen.getByRole('button', { name: 'Landmark' })
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(document.activeElement).toBe(target)
+      // A getter with no answer: the element focused when the dialog opened, as without one.
+      target = null
+      trigger.focus()
+      act(() => panel().open(request('receipt', 'Net worth', { returnTo: () => target })))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(document.activeElement).toBe(trigger)
+    })
+
     it('gives the page back before onClose runs, so a page that moves focus there keeps it', () => {
       let inertAtClose: boolean | null = null
       render(<DetailPanelProvider><Capture /><button type="button">Trigger</button><button type="button">Saved row</button></DetailPanelProvider>)

@@ -29,6 +29,8 @@ interface CardProps {
   vetoCancel?: boolean
   /** The page lands on the saved row's Edit in a layout effect declared BEFORE the hook. */
   landOnSaved?: boolean
+  /** The slot renders AFTER the dialog: its ref is still empty when a dialog open at mount opens. */
+  slotAfter?: boolean
 }
 
 /** A manage card in miniature, wired the way Phase 2 wires one: the list, its "+ New card" slot, and
@@ -43,6 +45,7 @@ function Card({
   onOpen,
   vetoCancel = false,
   landOnSaved = false,
+  slotAfter = false,
 }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -79,7 +82,7 @@ function Card({
           </li>
         ))}
       </ul>
-      <FormAddSlot inset={dialog} label="+ New card" draftKept={draft !== '' && editing === null} onOpen={onOpen} />
+      {!slotAfter && <FormAddSlot inset={dialog} label="+ New card" draftKept={draft !== '' && editing === null} onOpen={onOpen} />}
       <Dialog {...dialog.dialogProps}>
         <form
           ref={formRef}
@@ -99,6 +102,7 @@ function Card({
           </div>
         </form>
       </Dialog>
+      {slotAfter && <FormAddSlot inset={dialog} label="+ New card" draftKept={draft !== '' && editing === null} onOpen={onOpen} />}
     </>
   )
 }
@@ -285,6 +289,14 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     rerender({ landOnSaved: true, status: 'saved' })
     noDialog()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Visa' }))
+  })
+
+  it('hands the caret back to a slot rendered after it, when it opened at mount (I-2: returnTo read as it closes)', () => {
+    renderCard({ initiallyOpen: true, slotAfter: true })
+    expect(dialogOf('New card')).toBeTruthy()
+    escape()
+    noDialog()
+    expect(document.activeElement).toBe(slot())
   })
 
   it("mounts open with initiallyOpen, focusOnOpen's field holding the caret (Paycheck's Apply)", () => {

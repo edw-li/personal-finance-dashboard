@@ -184,6 +184,23 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cards heading' }))
   })
 
+  it('reads a ref returnTo as it closes: a target rendered after it still counts when it opened at mount (I-2)', () => {
+    function Late() {
+      const [open, setOpen] = useState(true)
+      const slotRef = useRef<HTMLButtonElement>(null)
+      // The Dialog first, its slot after it: the slot's ref is still empty when the dialog opens.
+      return <>
+        <Dialog id="form" open={open} title="New card" returnTo={slotRef} onClose={() => setOpen(false)}><input aria-label="Name" /></Dialog>
+        <button type="button" ref={slotRef}>New card slot</button>
+      </>
+    }
+    render(<DetailPanelProvider><Late /></DetailPanelProvider>)
+    expect(dialogOf('New card')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New card slot' }))
+  })
+
   describe('initialFocus (C2)', () => {
     it('puts the caret on a selector inside its content once open, after the dialog took it', () => {
       render(<DetailPanelProvider><CardPage keepMounted initialFocus="#card-limit" /></DetailPanelProvider>)

@@ -25,7 +25,10 @@ export interface DetailPanelRequest {
   content: ReactNode
   actions?: ReactNode
   contextKey?: string
-  returnTo?: HTMLElement | null
+  /** Where the caret goes when the entry leaves; default the element focused when it opened. A getter
+   *  is asked as the entry leaves (review I-2): a <Dialog> open on mount may name a slot whose ref is
+   *  still empty when it opens — the slot renders after it. A getter's null falls back to the default. */
+  returnTo?: HTMLElement | null | (() => HTMLElement | null)
   onClose?: () => void
   /** Default true. `false` (the assistant — 2026-09-13 spec §4): in overlay or reading mode the
    *  page stays live — no backdrop, no aria-modal, no inert, no Tab trap. Escape still closes it. */
@@ -57,6 +60,20 @@ export interface DetailPanelRequest {
 function holdAnchor(anchor: DetailPanelRequest['anchor']) {
   const element = typeof anchor === 'function' ? anchor() : anchor
   if (element) holdPosition(element)
+}
+
+type ReturnTarget = DetailPanelRequest['returnTo']
+
+/** A returnTo as it stands NOW: a getter is asked (review I-2). */
+function resolveReturn(target: ReturnTarget): HTMLElement | null {
+  return (typeof target === 'function' ? target() : target) ?? null
+}
+
+/** `target`, or `fallback` where it names nothing — a getter's answer included, asked as late as it is. */
+function orElse(target: ReturnTarget, fallback: ReturnTarget): ReturnTarget {
+  if (target === undefined || target === null) return fallback
+  if (typeof target !== 'function') return target
+  return () => target() ?? resolveReturn(fallback)
 }
 
 interface DetailPanelApi {
@@ -183,10 +200,10 @@ function caretSettledOutside(): boolean {
 }
 
 /** Where the caret goes once the commit that dropped a top dialog has painted (I1): the leaving
- *  entries' returnTo, lowest first — the element that opened them — else the dialog now on top.
- *  `stack` is that commit's stack: an intent waits for its own commit. */
+ *  entries' returnTo, lowest first — the element that opened them — else the dialog now on top. Asked
+ *  only then, a getter included (I-2). `stack` is that commit's stack: an intent waits for its own commit. */
 interface DialogFocus {
-  to: Array<HTMLElement | null>
+  to: ReturnTarget[]
   stack: DetailPanelRequest[]
 }
 
@@ -261,7 +278,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const dialogRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const dockLayerRef = useRef<HTMLDivElement>(null)
-  const returnFocus = useRef<HTMLElement | null>(null)
+  const returnFocus = useRef<Exclude<ReturnTarget, undefined>>(null)
   const dialogFocus = useRef<DialogFocus | null>(null)
   // The dialog last on top: a dialog that newly reaches the top takes the caret once.
   const shownDialog = useRef<string | null>(null)
@@ -370,7 +387,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const dialogsBefore = current.filter(isDialog)
     const top = dialogsBefore.at(-1)
     if (top !== undefined && !staying.has(top.id)) {
-      const to = dialogsBefore.filter((entry) => !staying.has(entry.id)).map((entry) => entry.returnTo ?? null)
+      const to = dialogsBefore.filter((entry) => !staying.has(entry.id)).map((entry) => entry.returnTo)
       dialogFocus.current = { to, stack: next }
       if (!next.some(isDialog)) beginDialogExit()
     }
@@ -419,7 +436,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
         if (dockEntries.length === 0 && modeRef.current === 'dock') holdAnchor(request.anchor)
         // A caret inside a dialog leaves with it: the dock hands back to where the dialogs began.
         const fallback = dialogsNow.length > 0 ? dialogsNow[0].returnTo ?? null : focused
-        docksNext = [...dockEntries, { ...request, returnTo: request.returnTo ?? fallback }]
+        docksNext = [...dockEntries, { ...request, returnTo: orElse(request.returnTo, fallback) }]
       }
       // Opening the dock puts every dialog away first (spec §3.1): "Explain selection" is pressed
       // inside a dialog, and the assistant opens beside the page. It is the reader's word, as × is:
@@ -442,7 +459,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       for (const closed of [...above].reverse()) closed.onClose?.()
       return
     }
-    commit([...current, { ...request, returnTo: request.returnTo ?? focused }])
+    commit([...current, { ...request, returnTo: orElse(request.returnTo, focused) }])
   }, [armExitCopy, commit, settle])
 
   const update = useCallback((id: string, request: Partial<Omit<DetailPanelRequest, 'id'>>) => {
@@ -565,7 +582,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       // A top dialog left (I1): the caret goes back where it began — unless it already rests somewhere
       // live outside the dialog layer (a page that moved it on in its onClose keeps it).
       if (caretSettledOutside()) return
-      const target = intent.to.find((candidate) => candidate !== null && canTakeCaret(candidate))
+      const target = intent.to.map(resolveReturn).find((candidate) => candidate !== null && canTakeCaret(candidate))
       if (target) target.focus({ preventScroll: true })
       else if (top !== undefined && element !== null) element.focus({ preventScroll: true })
       return
@@ -583,9 +600,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     // The dock hands the caret back unconditionally, as it always has — once the commit that removes
     // it has released the inert page (restoring focus in close() itself would fail in a real browser).
     if (dockId !== null || returnFocus.current === null) return
-    const target = returnFocus.current
+    const target = resolveReturn(returnFocus.current)
     returnFocus.current = null
-    if (target.isConnected && !stackRef.current.some(isDialog)) target.focus({ preventScroll: true })
+    if (target !== null && target.isConnected && !stackRef.current.some(isDialog)) target.focus({ preventScroll: true })
   }, [dockId])
 
   // Modal = the page is taken hostage: backdrop, aria-modal, inert, Tab trap. Never in dock mode,

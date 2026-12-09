@@ -21,7 +21,9 @@ export interface DialogProps {
   busy?: boolean
   /** Form dialogs pass false (spec D6). */
   closeOnBackdrop?: boolean
-  /** Where the caret goes when the dialog closes; default the element focused when it opened. */
+  /** Where the caret goes when the dialog closes; default the element focused when it opened. Read as
+   *  it closes (review I-2), so a ref to a slot rendered after the dialog counts even when it opened on
+   *  mount, before that ref was set. */
   returnTo?: HTMLElement | null | RefObject<HTMLElement | null>
   /** The PROVIDER asked to close it — ×, Escape, the backdrop, Back, a dock opening (review decision
    *  I5). The dialog stays until the page sets `open` false; a page that declines keeps it open.
@@ -147,7 +149,7 @@ export default function Dialog({
       closeOnBackdrop: current.closeOnBackdrop,
       actions: current.actions,
       closeLabel: current.closeLabel,
-      returnTo: resolve(current.returnTo),
+      returnTo: () => resolve(props.current.returnTo) ?? null,
       content,
       controlled: true,
       onClose: () => props.current.onClose?.(),
