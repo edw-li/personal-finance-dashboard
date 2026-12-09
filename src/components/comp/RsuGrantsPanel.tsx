@@ -575,7 +575,7 @@ export default function RsuGrantsPanel({
                 // skipped), so the save-success path can hand the caret back to it by id —
                 // spec §5.1's focus-return.
                 id="grant-label"
-                className="field-input comp-text"
+                className="field-input"
                 value={form.label}
                 onChange={(e) => set('label')(e.target.value)}
               />
@@ -711,7 +711,7 @@ export default function RsuGrantsPanel({
               Award ID
               <input
                 id="comp-grant-award"
-                className="field-input comp-text"
+                className="field-input"
                 // The column's own width (String(40)); blank is null, and the server trims.
                 maxLength={40}
                 value={form.award_id}
