@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAllocationData, fetchClassifications, fetchEmployerExposure, saveClassification } from '../../api/allocation'
 import type { AllocationData, AllocationMember, EmployerExposure, SecurityClassification } from '../../api/allocation'
 import { expectInDocumentOrder } from '../../testing/domOrder'
-import { useDetailPanel } from '../details/DetailPanelProvider'
+import { installRealisticFocus } from '../../testing/realisticFocus'
+import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
 import AllocationPanel from './AllocationPanel'
 
 vi.mock('../details/DetailPanelProvider', async (original) => ({
@@ -212,5 +213,32 @@ describe('AllocationPanel — one card', () => {
     const detail = document.querySelector('.chart-inline-selection') as HTMLElement
     expect(detail.textContent).not.toContain('Classify these')
     expect(detail.textContent).toContain('Open NVDA')
+  })
+})
+
+// I10 with the real panel in the real dialog layer (2026-12-09 dialog surfaces spec #14): the targets form's
+// Classify runs the panel's own classify, which puts the dialog layer away (detailPanel.close()) and sends
+// the caret to the classifications card; the typed targets wait in the kept-mounted form for the next press.
+describe('AllocationPanel — the targets dialog and Classify', () => {
+  it('keeps the typed targets through Classify, the caret on the first Unclassified select', async () => {
+    const actual = await vi.importActual<typeof import('../details/DetailPanelProvider')>('../details/DetailPanelProvider')
+    vi.mocked(useDetailPanel).mockImplementation(actual.useDetailPanel)
+    const restoreFocus = installRealisticFocus()
+    try {
+      render(<MemoryRouter><DetailPanelProvider><AllocationPanel holdings={[]} onSelectTicker={vi.fn()} /></DetailPanelProvider></MemoryRouter>)
+      await screen.findByLabelText('VFFSX asset class')
+      const trigger = await screen.findByRole('button', { name: 'Set targets' })
+      fireEvent.click(trigger)
+      const dialog = screen.getByRole('dialog', { name: 'Allocation targets — Asset class' })
+      fireEvent.change(within(dialog).getByLabelText('Equity target percent'), { target: { value: '55' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Classify these 2 holdings' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(screen.getByLabelText('VFFSX asset class'))
+      fireEvent.click(trigger)
+      const reopened = screen.getByRole('dialog', { name: 'Allocation targets — Asset class' })
+      expect((within(reopened).getByLabelText('Equity target percent') as HTMLInputElement).value).toBe('55')
+    } finally {
+      restoreFocus()
+    }
   })
 })
