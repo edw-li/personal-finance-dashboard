@@ -28,7 +28,10 @@ export default function GuideCompanion() {
   const tasks = card ? [...card.tasks, ...(card.more ?? [])] : []
   const index = tasks.findIndex((task) => task.id === session.taskId)
   const task = tasks[index]
-  const suspended = inspector?.activeId != null
+  // Folds for the dock (the assistant) only (2026-12-09 dialog surfaces spec §10.1, I8). A dialog stands over
+  // the page, and this companion sits in the page: dimmed and inert with it (D19), never folded.
+  const dockId = inspector?.dockId ?? null
+  const suspended = dockId !== null
   return (
     <aside className={`guide-companion${suspended ? ' guide-companion-paused' : ''}`} aria-label="Guide instructions" onKeyDown={(event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); session.close() }
@@ -37,7 +40,7 @@ export default function GuideCompanion() {
         <div><span className="eyebrow">Follow along</span><p>{card?.title ?? 'Guide'}</p></div>
         <button type="button" className="button" aria-label="Close guide instructions" onClick={session.close}>Close ×</button>
       </div>
-      {suspended ? <div className="guide-companion-body"><p>Your instructions are kept while details are open.</p><button type="button" className="button" onClick={() => inspector?.close()}>Return to instructions</button></div> : (
+      {suspended ? <div className="guide-companion-body"><p>Your instructions are kept while details are open.</p><button type="button" className="button" onClick={() => { if (dockId !== null) inspector?.close(dockId) }}>Return to instructions</button></div> : (
         <div className="guide-companion-body" ref={bodyRef}>
           {task ? <SetupProgressProvider key={task.id.startsWith('setup-') ? 'setup' : 'reference'} enabled={task.id.startsWith('setup-')}>
             <TaskDetail task={task} id="guide-companion-task" companion watch={card?.watch}

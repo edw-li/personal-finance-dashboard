@@ -8,6 +8,7 @@ import { refreshPrices } from '../api/prices'
 import { fetchCategories } from '../api/spending'
 import { requestAssistantOpen } from './assistant/viewState'
 import './CommandPalette.css'
+import { useDetailPanel } from './details/DetailPanelProvider'
 import { onPaletteOpen } from './paletteBus'
 import {
   buildEntries,
@@ -44,6 +45,9 @@ function pushRecent(id: string): void {
 export default function CommandPalette() {
   const navigate = useNavigate()
   const toast = useToast()
+  // A modal dialog holds the reader (2026-12-09 dialog surfaces spec §2.2): the palette, a layer above
+  // it, would fight its Tab loop and its Escape, so neither the hotkey nor the bus opens it meanwhile.
+  const dialogOpen = useDetailPanel()?.dialogOpen ?? false
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   // An OVERRIDE, not the selection: null means "wherever the current query points"
@@ -198,7 +202,7 @@ export default function CommandPalette() {
       ) {
         event.preventDefault() // the browser's own ^K (search bar) must not fire
         if (open) closePalette()
-        else openPalette()
+        else if (!dialogOpen) openPalette()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -207,7 +211,9 @@ export default function CommandPalette() {
 
   // The sidebar's search row (and anything else that wants the palette) asks through the
   // bus. Unkeyed for the same latest-handler reason as the hotkey above.
-  useEffect(() => onPaletteOpen(() => openPalette()))
+  useEffect(() => onPaletteOpen(() => {
+    if (!dialogOpen) openPalette()
+  }))
 
   useEffect(() => {
     if (open) inputRef.current?.focus()
