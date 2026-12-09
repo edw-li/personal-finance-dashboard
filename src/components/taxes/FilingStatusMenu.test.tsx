@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { FilingStatus, TaxStatusOptions } from '../../types/api'
+import { expectInDocumentOrder } from '../../testing/domOrder'
+import { installRealisticFocus } from '../../testing/realisticFocus'
+import DetailPanelProvider from '../details/DetailPanelProvider'
 import FilingStatusMenu from './FilingStatusMenu'
 
 // The labels and the status list stay real; the one request this menu makes is stubbed.
@@ -49,21 +52,28 @@ function optionsFor(current: FilingStatus, missingMfs = true, cardYear = true): 
   }
 }
 
-function mount(
-  status: FilingStatus,
-  props: Partial<Parameters<typeof FilingStatusMenu>[0]> = {},
-) {
+type MenuProps = Parameters<typeof FilingStatusMenu>[0]
+
+/** In the app's dialog layer, as TaxesPage renders it under App.tsx's DetailPanelProvider (2026-12-09
+ *  dialog surfaces spec §4 #17). `update` re-renders with new props, as the page does when its save
+ *  starts and ends. */
+function mount(status: FilingStatus, props: Partial<MenuProps> = {}) {
   const onChange = vi.fn()
-  const view = render(
-    <FilingStatusMenu
-      year={2024}
-      status={status}
-      disabled={false}
-      onChange={onChange}
-      {...props}
-    />,
+  let current: MenuProps = { year: 2024, status, disabled: false, onChange, ...props }
+  const tree = () => (
+    <DetailPanelProvider>
+      <FilingStatusMenu {...current} />
+    </DetailPanelProvider>
   )
-  return { ...view, onChange }
+  const view = render(tree())
+  return {
+    ...view,
+    onChange,
+    update: (next: Partial<MenuProps>) => {
+      current = { ...current, ...next }
+      view.rerender(tree())
+    },
+  }
 }
 
 const trigger = () => screen.getByRole('button', { name: 'Change…' }) as HTMLButtonElement
@@ -71,13 +81,21 @@ const dialog = () => screen.getByRole('dialog', { name: 'Filing status for 2024'
 const radio = (name: RegExp) => within(dialog()).getByRole('radio', { name }) as HTMLInputElement
 const consequences = () =>
   Array.from(dialog().querySelectorAll('.filing-status-consequences li')).map((li) => li.textContent)
+const backdrop = () => document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+/** The server's rules have landed: the loading line is gone. */
+const rulesRead = () => waitFor(() => expect(dialog().textContent).not.toMatch(/Reading what/))
 
+// Browser focus rules (dialog surfaces, review decision I7): nothing in the inert page takes the
+// caret while the dialog is open, so a landing on Change… is real only after the dialog closed.
+let restoreFocus: () => void = () => {}
 beforeEach(() => {
+  restoreFocus = installRealisticFocus()
   vi.mocked(fetchStatusOptions).mockResolvedValue(optionsFor('married_joint'))
 })
 
 afterEach(() => {
   cleanup()
+  restoreFocus()
   vi.clearAllMocks()
 })
 
@@ -217,6 +235,154 @@ describe('FilingStatusMenu (2026-09-23 spec §W8)', () => {
     fireEvent.click(radio(/^Single/))
     const change = within(dialog()).getByRole('button', { name: 'Change to Single' }) as HTMLButtonElement
     expect(change.getAttribute('aria-disabled') === 'true').toBe(true)
+  })
+})
+
+describe('Change… opens a dialog (2026-12-09 dialog surfaces spec §4 #17)', () => {
+  it('opens a dialog of size m named for the year, with the caret on the year’s own status', async () => {
+    mount('married_joint')
+    expect(trigger().getAttribute('aria-haspopup')).toBe('dialog')
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(trigger())
+    expect(dialog().classList.contains('dialog-m')).toBe(true)
+    expect(trigger().getAttribute('aria-expanded')).toBe('true')
+    // The dialog is the surface now: no anchored popover in the scope row, and the page under it
+    // (the trigger with it) is inert.
+    expect(document.querySelector('.popover-surface')).toBeNull()
+    expect(trigger().closest('[inert]')).not.toBeNull()
+    const own = radio(/^Married filing jointly/)
+    expect(own.checked).toBe(true)
+    expect(own.closest('.dialog-body')).not.toBeNull()
+    expect(document.activeElement).toBe(own)
+    await rulesRead()
+  })
+
+  it('ignores a click outside it (D6); Keep, Escape and × each close it onto Change…, sending nothing', async () => {
+    const { onChange } = mount('married_joint')
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.pointerDown(backdrop())
+    fireEvent.click(backdrop())
+    expect(dialog()).toBeTruthy()
+
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Keep Married filing jointly' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger())
+
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.keyDown(radio(/^Married filing jointly/), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('waits for the page’s answer, then closes onto Change… once the change went through', async () => {
+    let answer: (accepted: boolean) => void = () => {}
+    const onChange = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        }),
+    )
+    mount('married_joint', { onChange })
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(radio(/^Single/))
+    const change = within(dialog()).getByRole('button', { name: 'Change to Single' })
+    fireEvent.click(change)
+    expect(onChange).toHaveBeenCalledWith('single', change)
+    // The page asks about unsaved work and PATCHes; the dialog stays until it answers.
+    expect(dialog()).toBeTruthy()
+    await act(async () => answer(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('stays open, the choice kept, when the page answers that nothing changed', async () => {
+    const onChange = vi.fn().mockResolvedValue(false)
+    mount('married_joint', { onChange })
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(radio(/^Single/))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Change to Single' }))
+    await act(async () => {})
+    expect(onChange).toHaveBeenCalledOnce()
+    expect(dialog()).toBeTruthy()
+    expect(trigger().getAttribute('aria-expanded')).toBe('true')
+    expect(radio(/^Single/).checked).toBe(true)
+  })
+
+  it('holds while the page saves the status: the change busy and never disabled, × quiet, Escape claimed', async () => {
+    const { update } = mount('married_joint')
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(radio(/^Single/))
+    // The page's flags while its PATCH is out: saving, and the menu's confirm shut.
+    update({ saving: true, disabled: true })
+    const change = within(dialog()).getByRole('button', { name: 'Change to Single' })
+    expect(change.getAttribute('aria-busy')).toBe('true')
+    expect(change.getAttribute('aria-disabled')).toBe('true')
+    expect(change.hasAttribute('disabled')).toBe(false)
+    const close = within(dialog()).getByRole('button', { name: 'Close' })
+    expect(close.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(close)
+    expect(dialog()).toBeTruthy()
+    // Claimed (defaultPrevented), and nothing closes.
+    expect(fireEvent.keyDown(radio(/^Single/), { key: 'Escape' })).toBe(false)
+    expect(dialog()).toBeTruthy()
+  })
+
+  it('stands Change to {status} and Keep {label} in the dialog’s foot, after the live region', async () => {
+    mount('married_joint')
+    fireEvent.click(trigger())
+    await rulesRead()
+    fireEvent.click(radio(/^Married filing separately/))
+    const change = within(dialog()).getByRole('button', { name: 'Change to Married filing separately' })
+    const keep = within(dialog()).getByRole('button', { name: 'Keep Married filing jointly' })
+    const foot = change.closest('.dialog-foot')
+    expect(foot?.classList.contains('filing-status-actions')).toBe(true)
+    expect(foot?.closest('.dialog-body')).not.toBeNull()
+    expect(foot?.contains(keep)).toBe(true)
+    const live = dialog().querySelector('[aria-live="polite"]') as HTMLElement
+    expect(live.querySelector('.filing-status-consequences')).not.toBeNull()
+    expect(live.closest('.filing-status-dialog')).not.toBeNull()
+    expectInDocumentOrder(radio(/^Single/), live, change, keep)
+  })
+
+  it('reads the rules under its loading line; a failed read’s Retry reads again, the caret kept in the dialog', async () => {
+    vi.mocked(fetchStatusOptions).mockRejectedValueOnce(new ApiError('tax year 2024 not found', 404))
+    mount('married_joint')
+    fireEvent.click(trigger())
+    const loading = within(dialog()).getByText('Reading what each status means for 2024…')
+    expect(loading.closest('.filing-status-dialog')).not.toBeNull()
+    const banner = await within(dialog()).findByRole('alert')
+    expect(banner.textContent).toContain('tax year 2024 not found')
+    expect(banner.closest('.filing-status-dialog')).not.toBeNull()
+
+    const retry = within(banner).getByRole('button', { name: 'Retry' })
+    act(() => retry.focus())
+    fireEvent.click(retry)
+    expect(vi.mocked(fetchStatusOptions)).toHaveBeenCalledTimes(2)
+    // The Retry leaves with its banner: the caret moves to the checked radio, never to <body>.
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    expect(document.activeElement).toBe(radio(/^Married filing jointly/))
+    await rulesRead()
+    fireEvent.click(radio(/^Single/))
+    expect(consequences()).toEqual([
+      'Alex’s inputs count on the return.',
+      'Sam’s withholding leaves the Will I owe? card.',
+      '2025’s prior-year safe harbor uses this year’s total tax.',
+    ])
   })
 })
 

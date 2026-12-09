@@ -2152,6 +2152,35 @@ describe('filing status (2026-08-26 design §6; a deliberate, undoable setting s
     await waitFor(() => expect(statusText()).toBe('Filing status: Married filing jointly · Change…'))
   })
 
+  it('lands the caret on Change… once a status change has closed its dialog, with the year reloading behind it', async () => {
+    // Browser focus rules (dialog surfaces, review decision I7): the inert page takes no caret
+    // while the dialog is up, so Change… can only take it once the dialog has gone.
+    const restoreFocus = installRealisticFocus()
+    try {
+      renderPage('/taxes?section=inputs', { withDialogs: true })
+      await readyInputs()
+      await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(1))
+      const trigger = screen.getByRole('button', { name: 'Change…' })
+      openStatus()
+      expect(trigger.closest('[inert]')).not.toBeNull()
+      // The caret opens on the year's own status: 2024 is filed single here.
+      expect(document.activeElement).toBe(within(statusDialog()).getByRole('radio', { name: /^Single/ }))
+      fireEvent.click(within(statusDialog()).getByRole('radio', { name: /^Married filing jointly/ }))
+      await waitFor(() => expect(changeTo('Married filing jointly').getAttribute('aria-disabled') === 'true').toBe(false))
+      fireEvent.click(changeTo('Married filing jointly'))
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Filing status for / })).toBeNull())
+      expect(trigger.closest('[inert]')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      // …and it stays there while the year reloads under its new status.
+      await waitFor(() => expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(statusText()).toBe('Filing status: Married filing jointly · Change…'))
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      restoreFocus()
+    }
+  })
+
   it('offers the standard Undo, which restores the status and reloads the year under it', async () => {
     renderPage('/taxes?section=summary', { withDialogs: true })
     await readyInputs()
