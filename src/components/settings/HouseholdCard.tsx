@@ -35,8 +35,15 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
   const renameBusy = renameState.status === 'saving'
   // The add form opens on demand under the list, from its "+ New member" slot (2026-12-08 manage
   // tabs spec §3.4). Add-only — a rename edits in place, in its own row — so nothing edits in it. An
-  // empty household (the list has LOADED and holds nobody) shows it as the card's empty state.
-  const memberInset = useFormInset({ formRef: memberFormRef, editing: false, empty: loaded && people.length === 0 })
+  // empty household (the list has LOADED and holds nobody) shows it as the card's empty state. While
+  // an add is on the wire its Close and Escape hold (busy: this form's own save flag), so the add's
+  // status line — or its refusal — is never put away unread inside a closed form (spec §1.2).
+  const memberInset = useFormInset({
+    formRef: memberFormRef,
+    editing: false,
+    empty: loaded && people.length === 0,
+    busy: addState.status === 'saving',
+  })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
   const { shown: memberShown } = memberInset
 

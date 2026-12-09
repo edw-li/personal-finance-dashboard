@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { HouseholdOut, PersonOut } from '../../types/api'
@@ -283,4 +283,32 @@ it('stays open after an add, the box cleared for the next name and Saved in its 
   expect(await within(memberForm()).findByText(/^Saved/)).toBeTruthy()
   expect(memberForm().hidden).toBe(false)
   expect(memberBox().value).toBe('')
+})
+
+it('holds Close and Escape while an add is on the wire, so its status is never put away unseen (manage tabs spec §1.2)', async () => {
+  let finishAdd!: (person: PersonOut) => void
+  vi.mocked(createPerson).mockReturnValue(new Promise<PersonOut>((resolve) => { finishAdd = resolve }))
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  await screen.findByText('Me')
+  openMemberForm()
+  const form = memberForm()
+  const close = () => within(form).getByRole('button', { name: 'Close the new member form' }) as HTMLButtonElement
+  fireEvent.change(memberBox(), { target: { value: 'Partner' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
+
+  // The add is on the wire (the submit ran, not swallowed): Close shows but is held, and Escape in
+  // the box does nothing — the caret stays where it was.
+  expect(vi.mocked(createPerson)).toHaveBeenCalledWith('Partner')
+  expect(close().disabled).toBe(true)
+  fireEvent.keyDown(memberBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(false)
+  expect(document.activeElement).toBe(memberBox())
+
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
+  await act(async () => {
+    finishAdd(PARTNER)
+  })
+  // Saved, its status read in the still-open inset: Close is offered again.
+  await waitFor(() => expect(close().disabled).toBe(false))
+  expect(form.hidden).toBe(false)
 })

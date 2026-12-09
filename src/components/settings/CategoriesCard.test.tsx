@@ -948,3 +948,31 @@ it('after an edit’s save, focus waits on the slot while the reload is on the w
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Food' })))
   expect(form.hidden).toBe(true)
 })
+
+it('holds Close and Escape while an add is on the wire, so its status is never put away unseen (manage tabs spec §1.2)', async () => {
+  const create = deferred<CategoryOut>()
+  vi.mocked(createCategory).mockReturnValue(create.promise)
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  openForm()
+  const form = categoryForm()
+  const close = () => within(form).getByRole('button', { name: 'Close the new category form' }) as HTMLButtonElement
+  fireEvent.change(nameBox(), { target: { value: 'Wedding' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+
+  // The add is on the wire (the submit ran, not swallowed): Close shows but is held, and Escape in
+  // the box does nothing — the caret stays where it was.
+  expect(vi.mocked(createCategory)).toHaveBeenCalledWith({ name: 'Wedding' })
+  expect(close().disabled).toBe(true)
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(false)
+  expect(document.activeElement).toBe(nameBox())
+
+  vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES, WEDDING])
+  await act(async () => {
+    create.resolve(WEDDING)
+  })
+  // Saved and reloaded, its status read in the still-open inset: Close is offered again.
+  await waitFor(() => expect(close().disabled).toBe(false))
+  expect(form.hidden).toBe(false)
+})

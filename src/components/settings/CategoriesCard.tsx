@@ -147,8 +147,16 @@ export default function CategoriesCard() {
   // The form is an inset under the table now, opened on demand (2026-12-08 manage tabs spec §3.4,
   // §1.2). An edit's save clears editingId before its reload lands: the inset hides with focus still
   // on its Save, the hook hands focus to the "+ New category" slot, and the landing effect above puts
-  // it on the saved row's Edit once the reload is in.
-  const inset = useFormInset({ formRef, editing: editingId !== null, empty: loaded && categories.length === 0 })
+  // it on the saved row's Edit once the reload is in. While a save is on the wire, Close and Escape
+  // hold, so its status line — or its refusal — is never put away unread inside a closed form. `busy`
+  // is the form's own save flag, not the card's request count: drags, deletes and kind changes raise
+  // that one too, and none of them writes to the inset.
+  const inset = useFormInset({
+    formRef,
+    editing: editingId !== null,
+    empty: loaded && categories.length === 0,
+    busy: saveState.status === 'saving',
+  })
   // Taken apart first (the hooks lint reads every member of an object that carries a ref as a ref),
   // and renamed: `shown` is already the rows the table draws.
   const { shown: insetShown, slotRef } = inset

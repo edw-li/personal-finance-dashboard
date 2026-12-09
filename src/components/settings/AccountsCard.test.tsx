@@ -1376,3 +1376,32 @@ it('after an edit’s save, focus waits on the slot while the reload is on the w
   )
   expect(form.hidden).toBe(true)
 })
+
+it('holds Close and Escape while an add is on the wire, so its status is never put away unseen (manage tabs spec §1.2)', async () => {
+  const SAVINGS: AccountOut = { ...CHECKING, id: 12, name: 'Savings', slug: 'savings', sort_order: 3 }
+  const create = deferred<AccountOut>()
+  vi.mocked(createAccount).mockReturnValue(create.promise)
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  openForm()
+  const form = accountForm()
+  const close = () => within(form).getByRole('button', { name: 'Close the new account form' }) as HTMLButtonElement
+  fireEvent.change(nameBox(), { target: { value: 'Savings' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+
+  // The add is on the wire (the submit ran, not swallowed): Close shows but is held, and Escape in
+  // the box does nothing — the caret stays where it was.
+  expect(vi.mocked(createAccount)).toHaveBeenCalledTimes(1)
+  expect(close().disabled).toBe(true)
+  fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(form.hidden).toBe(false)
+  expect(document.activeElement).toBe(nameBox())
+
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, SAVINGS, HSA])
+  await act(async () => {
+    create.resolve(SAVINGS)
+  })
+  // Saved and reloaded, its status read in the still-open inset: Close is offered again.
+  await waitFor(() => expect(close().disabled).toBe(false))
+  expect(form.hidden).toBe(false)
+})
