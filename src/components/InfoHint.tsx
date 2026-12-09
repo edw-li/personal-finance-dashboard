@@ -6,9 +6,25 @@ import './panels.css'
 // widest it can get run off the right edge?", so the number has to be the CSS one.
 const BUBBLE_MAX_PX = 280
 
-// The tallest a 280px bubble gets in practice (five lines + padding). Over-estimating only
-// sends a borderline hint downward, which is readable; under-estimating hides it under the row.
+// The floor of the height guess: a short hint's five lines + padding. Over-estimating only
+// sends a borderline hint downward, which is readable; under-estimating hides it under the row,
+// or runs it off the top of the window.
 const BUBBLE_EST_H_PX = 96
+// A long hint is guessed by its length (2026-12-08 manage tabs: the spending categories' rules
+// moved into their ⓘ, ~900 characters). The bubble's text box, kept in step with panels.css
+// .info-hint-bubble: 280px less 0.65rem padding and a 1px border each side, at 0.78rem × 1.45.
+// Characters per line are counted LOW on purpose (a wrapped word wastes the end of its line),
+// so the guess runs tall, which is the safe side.
+const BUBBLE_CHARS_PER_LINE = 38
+const BUBBLE_LINE_PX = 18.1 // 0.78rem × 1.45
+const BUBBLE_CHROME_PX = 18 // 0.5rem padding twice + 1px border twice
+
+/** How tall the bubble will stand for `text`, guessed before it paints (no measure-then-flip
+ *  flash): never under the five-line floor, longer hints by their length. */
+function bubbleHeightEstimate(text: string): number {
+  const lines = Math.ceil(text.length / BUBBLE_CHARS_PER_LINE)
+  return Math.max(BUBBLE_EST_H_PX, lines * BUBBLE_LINE_PX + BUBBLE_CHROME_PX)
+}
 // The scope row (shell.css: position: sticky; top: 0; z-index: 8) covers the top of the
 // page while pinned, so "does it fit above?" has to mean "above the ROW". This measurement
 // is the fix, not the bubble's z-index: the scroll-reveal transform makes every card its own
@@ -52,10 +68,10 @@ export default function InfoHint({ text }: { text: string }) {
       // are only equal while the row is pinned at 0. Measured, not assumed — pages without a
       // scope row (Settings) have nothing to clear.
       const row = document.querySelector(STUCK_ROW_SELECTOR)?.getBoundingClientRect().bottom ?? 0
-      setBelow(rect.top < BUBBLE_EST_H_PX + row + EDGE_GAP_PX)
+      setBelow(rect.top < bubbleHeightEstimate(text) + row + EDGE_GAP_PX)
     }
     setOpen(true)
-  }, [])
+  }, [text])
 
   const cancelPending = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current)
