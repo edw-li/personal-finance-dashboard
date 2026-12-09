@@ -1386,7 +1386,8 @@ describe('moneyFlowOption — the explain copy', () => {
         expect(node.share.value, `${label}: ${node.name}`).toBeGreaterThanOrEqual(0)
         expect(node.share.value, `${label}: ${node.name}`).toBeLessThanOrEqual(1)
       }
-      // The whole and the two estimates of the year carry none.
+      // None on Gross income, the whole itself; none on the estimate, the take-home computed for the
+      // unentered months; none on the terminal, take-home entered for months with no spending.
       for (const kind of ['gross_income', 'take_home_pending', 'take_home_unmatched']) {
         for (const node of ofKind([kind])) expect(node.share, `${label}: ${node.name}`).toBeUndefined()
       }
