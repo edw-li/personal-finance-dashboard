@@ -40,4 +40,15 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     expect(banner).toContain('flex-basis: 100%;')
     expect(banner).toContain('margin: 0;')
   })
+
+  it('casts the pinned actions’ shadow over the columns still to come', () => {
+    for (const selector of [
+      '.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions',
+      '.comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child',
+    ]) {
+      expect(declarationsFor(selector), selector).toContain(
+        'box-shadow: -1px 0 0 var(--border), -8px 0 10px -6px rgb(var(--shadow));',
+      )
+    }
+  })
 })

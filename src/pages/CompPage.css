@@ -36,6 +36,16 @@
   white-space: nowrap;
 }
 
+/* The cue that columns run on under the pinned actions (2026-12-08 manage tabs redesign spec §3.2).
+   panels.css leaves a scroller with a pinned column unmasked on that side — a mask would fade the
+   buttons too — so while useScrollEdges says more lies to the right, the pinned column casts a
+   shadow over the columns still to come. Its hairline stays first. (0,4,1) and (0,5,2) outrank
+   panels.css's sticky rules. */
+.comp-scroll[data-scroll-more~="right"] .data-table td.row-actions,
+.comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child {
+  box-shadow: -1px 0 0 var(--border), -8px 0 10px -6px rgb(var(--shadow));
+}
+
 /* ── Form ──────────────────────────────────────────────────────────── */
 
 .comp-form {

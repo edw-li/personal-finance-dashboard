@@ -1557,6 +1557,20 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(grantForm().hidden).toBe(false)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add grant' }))
   })
+
+  it('says when the grants table runs on under its pinned actions', async () => {
+    render(<MemoryRouter initialEntries={['/comp?section=manage']}><CompPage /></MemoryRouter>)
+    await screen.findByText('RSU grants')
+
+    const scroller = grantsTable().parentElement as HTMLElement
+    expect(scroller.className).toBe('comp-scroll')
+    // jsdom lays nothing out: the box is faked as own properties, then announced by a scroll
+    // (useScrollEdges.test.ts's box()).
+    Object.defineProperty(scroller, 'scrollWidth', { value: 1400, configurable: true })
+    Object.defineProperty(scroller, 'clientWidth', { value: 1100, configurable: true })
+    scroller.dispatchEvent(new Event('scroll'))
+    expect(scroller.getAttribute('data-scroll-more')).toBe('right')
+  })
 })
 
 // The page's one banner after a schedule RELOAD failed with the tiles still up

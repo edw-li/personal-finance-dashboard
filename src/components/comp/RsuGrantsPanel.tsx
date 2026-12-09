@@ -7,10 +7,11 @@ import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
 import { useFormInset } from '../feedback/useFormInset'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createRsuGrant, deleteRsuGrant, updateRsuGrant } from '../../api/comp'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import { useScrollEdges } from '../useScrollEdges'
 import type { CompEventOut, GrantKind, RsuGrantCreate, RsuGrantOut, SeedCandidateOut } from '../../types/api'
 import { canonicalAmount, isAmount } from '../../utils/amount'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatShares } from '../../utils/format'
@@ -118,6 +119,11 @@ export default function RsuGrantsPanel({
   const inset = useFormInset({ formRef: editorRef, editing: editingId !== null, empty: grants.length === 0 })
   // Taken apart first: the hooks lint reads every member of an object that carries a ref as a ref.
   const { shown, open: openInset, slotRef } = inset
+  // The table's edge cue (data-scroll-more) — the reviews table's hook: thirteen nowrap columns
+  // run on under the pinned actions at any card width (spec §3.2). Kept above the conditional
+  // scroller, so `active` arms it when the first grant lands.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(scrollRef, grants.length > 0)
 
   const set = (field: Exclude<keyof GrantFormState, 'kind' | 'preset'>) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
@@ -394,7 +400,7 @@ export default function RsuGrantsPanel({
       {grants.length === 0 ? (
         <p className="empty-note">No grants yet.</p>
       ) : (
-        <div className="comp-scroll">
+        <div className="comp-scroll" ref={scrollRef}>
           <table className="data-table">
             <thead>
               <tr>
