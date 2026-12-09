@@ -252,7 +252,9 @@ the decisions.
 
 ### 3.1 Paycheck → Profiles
 - **Order:** rules line → history table → "+ New profile" → the inset. Its title is "New profile"
-  with "starts as a copy of the current one", or "Edit profile" with the row's date.
+  with "starts as a copy of the latest profile" ("current" would misname a future-dated newest row),
+  or "starts from the changes you tried" on an Apply mount until the form is next refilled from a
+  row; or "Edit profile" with the row's date. The rules line's own sentences stay word for word.
 - **Groups, in today's DOM order:**
   - "Pay": Effective date, Annual salary, Pay periods per year;
   - "Contributions": Traditional 401(k) %, Roth 401(k) %, After-tax 401(k) %, ESPP % (its note under
