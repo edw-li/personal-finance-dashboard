@@ -239,7 +239,9 @@ export default function CardsPanel({
   const { shown, open, dialogProps } = dialog
   useImperativeHandle(ref, () => ({
     openAdd: () => {
-      // While an edit is open the header still only puts the caret in the edit's name box (§1.6).
+      // While an edit is open the header only puts the caret back in the edit's name box (§1.6). The guard
+      // is defensive: an open() under the edit would change nothing, as useFormDialog closes the dialog
+      // when the edit ends, `opened` included (2026-12-09 dialog surfaces spec §10.1, D15).
       if (editingRef.current === null) open()
       revealEditor(formRef.current, '#card-name')
     },

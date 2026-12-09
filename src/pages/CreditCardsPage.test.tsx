@@ -3011,7 +3011,9 @@ describe('CreditCardsPage — the header’s "+ Add card" opens the roster’s d
     expect(document.activeElement).toBe(notes)
     act(() => handle.current!.openAdd())
     expect(document.activeElement).toBe(name)
-    // Still the edit, never add mode under it: ending it closes the dialog it opened.
+    // Still the edit, never add mode under it. Ending it closes the dialog: useFormDialog resets its own
+    // `opened` when an edit ends (spec §10.1, D15), so the dialog would close here even had an open() run
+    // under the edit — openAdd's guard (CardsPanel) is defensive.
     expect(name.value).toBe('SavorOne')
     expect(dialogOf('Edit card')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save card' })).toBeTruthy()
