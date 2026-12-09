@@ -173,17 +173,12 @@
 .comp-form-actions .button { white-space: nowrap; }
 .comp-form-actions .error-banner { flex-basis: 100%; margin: 0; }
 
-/* The grant and exception insets' foot (2026-12-08 manage tabs redesign spec §1.4): what
-   .comp-form-actions gave their forms — and still gives the review form — a refusal on a line of
-   its own, here under the buttons and the status text that precede it, and buttons that never
-   break their words. The grammar's foot sets neither. */
+/* The grant and exception insets' foot (2026-12-08 manage tabs redesign spec §1.4): buttons that
+   never break their words, as .comp-form-actions gave their forms (and still gives the review
+   form). The grammar's foot sets no white-space; a refusal's line of its own under the buttons and
+   the status text is the grammar's (panels.css, .form-inset-foot .error-banner). */
 .comp-page .form-inset-foot .button {
   white-space: nowrap;
-}
-
-.comp-page .form-inset-foot .error-banner {
-  flex-basis: 100%;
-  margin: 0;
 }
 
 /* ── Comp reviews ──────────────────────────────────────────────────── */

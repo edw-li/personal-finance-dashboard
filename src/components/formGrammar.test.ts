@@ -181,6 +181,12 @@ describe('the form grammar (panels.css)', () => {
     expect(PANELS).toContain('.form-add-row { margin-top: 0.6rem; }')
   })
 
+  // A refusal's banner keeps a 0.75rem margin everywhere else: inline in the foot's row, its margin
+  // box stood the row 63px tall around 36px buttons (measured in Edge, 2026-12-09 Cards review).
+  it('gives a refused save’s banner in the foot a line of its own, with no margin', () => {
+    expect(PANELS).toContain('.form-inset-foot .error-banner { flex-basis: 100%; margin: 0; }')
+  })
+
   // The grammar follows the scrims' `@supports (animation-timeline: scroll())` block, the last in the
   // sheet, and must not fall inside it: a browser with no scroll timeline would drop the whole grammar
   // there, while every pin above still passed. Its one nested block is the stacks' container query.

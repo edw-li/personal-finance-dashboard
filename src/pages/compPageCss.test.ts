@@ -41,11 +41,11 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
     expect(declarationsFor('.comp-scroll .data-table')).toContain('white-space: nowrap;')
   })
 
-  it('lets an inset foot’s refusal take a line of its own, its buttons never breaking their words', () => {
+  it('keeps an inset foot’s buttons from breaking their words, and leaves the refusal’s line to the grammar', () => {
     expect(declarationsFor('.comp-page .form-inset-foot .button')).toContain('white-space: nowrap;')
-    const banner = declarationsFor('.comp-page .form-inset-foot .error-banner')
-    expect(banner).toContain('flex-basis: 100%;')
-    expect(banner).toContain('margin: 0;')
+    // The refusal's own line is panels.css's now (.form-inset-foot .error-banner, formGrammar.test.ts),
+    // for every inset's foot: a page copy here would only shadow it.
+    expect(() => declarationsFor('.comp-page .form-inset-foot .error-banner')).toThrow()
   })
 
   it('keeps the actions cell a table cell, its buttons in an inner flex row', () => {

@@ -255,6 +255,7 @@ Each pinned sentence keeps its exact text where tests pin it, and the pins move 
 | `.form-field`, `.form-field-wide`, `.form-field-note` | A label stacked over its control (gap 0.3rem, 0.78rem, muted). A field spanning the grid. A note under its control (0.74rem, muted, line-height 1.35). |
 | `.form-inset .field-input…` | One height (2.2rem) for every control but a textarea. The UI font, start-aligned, for dates, words, pickers and textareas. |
 | `.form-inset-foot` | `display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.9rem`. |
+| `.form-inset-foot .error-banner` | `flex-basis: 100%; margin: 0`. A refused save's banner takes a line of its own under the buttons and status words. With its usual 0.75rem margin it stood the row 63px tall (added 2026-12-09 from the Cards review). |
 | `.form-add-row` | The slot's row under a list: `margin-top: 0.6rem`. |
 
 Each is pinned in `formGrammar.test.ts`.
