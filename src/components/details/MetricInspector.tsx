@@ -11,7 +11,7 @@ import './details.css'
 import './explain.css'
 
 // Moved to utils/metricReceipt.ts (the explain prompt formats the same figure); re-exported so
-// SelectionDetail, AssistantEvidence and the tests keep their import path.
+// AssistantEvidence and MetricInspector.test.tsx keep their import path.
 export { formatEvidenceValue }
 
 export function ApplicationSourceLink({ href, children, onClick }: { href: string; children: ReactNode; onClick?: () => void }) {

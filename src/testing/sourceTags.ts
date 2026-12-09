@@ -2,6 +2,11 @@
 // (mounts.audit.test.ts, selectionUnits.test.tsx). Brace-depth aware, as mounts.audit's
 // `openingTags` is, but this walk also reads a tag NESTED inside another one — a chart a card's
 // `renderSelection` draws inside its own explain dialog.
+//
+// The limit (review P2 minor 10): the walk counts characters, it does not parse. A `{` or `}` inside a
+// string or a comment within a tag's expressions — `hint={'a } here'}`, a `// }` note — throws the
+// depth off, and a bare `>` in a quoted attribute (`title="a > b"`, depth 0) ends the tag early. The
+// mounts hold none today; a fence that starts failing (or passing) oddly after such an edit is the sign.
 
 /** Every opening tag of `<Name` in `text`, nested ones included, in source order. The name is matched
  *  whole: `<ChartCardProps` is not a `<ChartCard`. */
