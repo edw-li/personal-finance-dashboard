@@ -67,15 +67,17 @@ describe('CompPage.css — Manage (2026-12-08 manage tabs redesign spec §3.2)',
       'position: absolute;',
       'top: 0;',
       'bottom: 0;',
-      'left: -8px;',
-      'width: 8px;',
-      'background: linear-gradient(to left, rgb(var(--shadow)), transparent);',
+      'right: 100%;',
+      'width: 1.75rem;',
+      'background-color: inherit;',
+      'mask-image: linear-gradient(to right, transparent, #000);',
       'pointer-events: none;',
     ]
     for (const cell of ['.data-table td.row-actions', '.data-table:has(td.row-actions) th:last-child']) {
       expect(declarationsFor(`.comp-page ${cell}`), cell).toContain('box-shadow: inset 1px 0 0 var(--border);')
       expect(() => declarationsFor(`.comp-scroll[data-scroll-more~="right"] ${cell}`), cell).toThrow()
-      // The cue that columns run on under the pinned actions: a shadow cast over the columns still to come.
+      // The cue that columns run on under the pinned actions: the scroll-edge fade Paycheck's history
+      // draws — the cell's own fill, faded in over the columns still to come.
       const cue = declarationsFor(`.comp-scroll[data-scroll-more~="right"] ${cell}::before`)
       for (const declaration of CUE) expect(cue, `${cell} ${declaration}`).toContain(declaration)
     }

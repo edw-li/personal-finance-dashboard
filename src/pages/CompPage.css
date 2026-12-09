@@ -50,20 +50,25 @@
   box-shadow: inset 1px 0 0 var(--border);
 }
 
-/* The cue that columns run on under the pinned actions (2026-12-08 manage tabs redesign spec §3.2).
-   panels.css leaves a scroller with a pinned column unmasked on that side — a mask would fade the
-   buttons too — so while useScrollEdges says more lies to the right, the pinned column casts a
-   shadow over the columns still to come: a gradient just outside its left edge, the full height
-   of each row (the sticky cell is the pseudo-element's containing block). */
+/* The cue that columns run on under the pinned actions (2026-12-08 manage tabs redesign spec §3.2,
+   the scroll-edge fade §3.1 gives Paycheck's history). panels.css leaves a scroller with a pinned
+   column unmasked on that side — a mask would fade the buttons too — so while useScrollEdges says
+   more lies to the right, the pinned cells draw it: a strip just outside their left edge, the full
+   height of each row (the sticky cell is the pseudo-element's containing block), that IS the
+   cell's fill faded in from the left by a mask, so the columns sliding under dissolve into what
+   the cell paints — a plain row's --surface, the row in edit's --surface-2, a saved row's flash.
+   A deliberate twin of PaycheckPage.css's: each page's sheet travels with its own page. It meets
+   the cell's edge, the hairline being inside the cell here (above). */
 .comp-scroll[data-scroll-more~="right"] .data-table td.row-actions::before,
 .comp-scroll[data-scroll-more~="right"] .data-table:has(td.row-actions) th:last-child::before {
   content: '';
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -8px;
-  width: 8px;
-  background: linear-gradient(to left, rgb(var(--shadow)), transparent);
+  right: 100%;
+  width: 1.75rem;
+  background-color: inherit;
+  mask-image: linear-gradient(to right, transparent, #000);
   pointer-events: none;
 }
 
