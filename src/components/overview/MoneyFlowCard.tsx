@@ -4,6 +4,7 @@ import { spendingLeftOut } from '../../charts/windowWords'
 import type { MoneyFlowOut } from '../../types/api'
 import { todayIso } from '../../utils/months'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import Segmented from '../shell/Segmented'
 import { moneyFlowCsv, moneyFlowOption, monthWords } from './moneyFlowOptions'
 import '../panels.css'
@@ -70,6 +71,7 @@ export default function MoneyFlowCard({
       // payload the builder's negative backstop still refused.
       empty={flow?.reason ?? 'Nothing to draw for this year yet.'}
       exportName={`money-flow-${flow?.year ?? 'year'}`}
+      selectionUnit={SELECTION_UNITS.moneyFlow}
       csv={flow === null ? undefined : () => moneyFlowCsv(flow, { fold, todayIso: today })}
       // ~17 nodes at most, so 380px keeps every ribbon legible.
       height={380}

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { fetchAllTaxSummaries } from '../../api/taxes'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS, SHARE_OF } from '../../charts/selectionUnits'
 import type { ChartSelection } from '../../types/metrics'
 import SelectionDetail from '../details/SelectionDetail'
 import type { TaxSummaryOut } from '../../types/api'
@@ -181,6 +182,7 @@ export default function CompositionPanel({
           option={detailPie}
           empty={`No tax computed for ${detailSummary.year}.`}
           exportName={`tax-breakdown-${detailSummary.year}`}
+          selectionUnit={SELECTION_UNITS.taxYearPie} shareOf={SHARE_OF.taxYearPie}
           csv={() => yearPieCsv(detailSummary)}
           height={260}
         />}

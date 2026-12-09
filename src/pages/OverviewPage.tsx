@@ -14,6 +14,7 @@ import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { categoryFold } from '../charts/entities'
 import { partialFootnote, partlyEnteredMonths } from '../charts/partlyEntered'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import { chipAmount, eventKey } from '../components/calendar/calendarView'
 import { attentionItems, reviewAttentionItems } from '../components/overview/attention'
@@ -712,6 +713,7 @@ export default function OverviewPage() {
                 option={perf}
                 empty="No performance history yet."
                 exportName="portfolio-performance"
+                selectionUnit={SELECTION_UNITS.portfolioHistory}
                 onWidth={onPerfWidth}
                 csv={data.history ? () => portfolioHistoryCsv(data.history!, { startingBalance: 'omit' }) : undefined}
                 height={280}

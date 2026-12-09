@@ -3,6 +3,7 @@ import { describeLoadFailures, errorDetail } from '../api/client'
 import { fetchEvents, fetchVestingSchedule } from '../api/comp'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import CompReviewsPanel from '../components/comp/CompReviewsPanel'
 import RsuGrantsPanel from '../components/comp/RsuGrantsPanel'
 import VestExceptionsPanel from '../components/comp/VestExceptionsPanel'
@@ -175,6 +176,7 @@ export default function CompPage() {
             option={trajectory}
             empty="No comp reviews yet — record one in Manage."
             exportName="total-comp"
+            selectionUnit={SELECTION_UNITS.tcTrajectory}
             csv={events === null ? undefined : () => tcTrajectoryCsv(events)}
             height={320}
             // Dimmed by the SAME flag as the table above it: both are drawn from one payload,

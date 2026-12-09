@@ -17,6 +17,7 @@ import {
 import { fetchMonthBalances, fetchSummary } from '../../api/netWorth'
 import AmountInput from '../AmountInput'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import StatTile from '../StatTile'
 import { useToast } from '../ToastProvider'
@@ -479,6 +480,7 @@ export default function CardDetail({
           option={sparkOption}
           empty="No limit history yet — add the opening line below."
           exportName={`${card.slug}-credit-line`}
+          selectionUnit={SELECTION_UNITS.creditLine}
           csv={() =>
             creditLineCsv(
               [{ name: card.name, events: card.limit_events }],

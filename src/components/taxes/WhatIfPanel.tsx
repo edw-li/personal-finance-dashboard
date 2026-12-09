@@ -41,6 +41,7 @@ import { toneOf } from '../../utils/tone'
 import type { Tone } from '../../utils/tone'
 import AmountInput from '../AmountInput'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import { FeedBanner } from '../shell/Feed'
 import StatTile from '../StatTile'
@@ -652,6 +653,7 @@ export default function WhatIfPanel({
               option={whatIfDeltaBarOption(result.delta)}
               empty="Nothing moved — every jurisdiction computes to the stored year."
               exportName="whatif-delta"
+              selectionUnit={SELECTION_UNITS.whatIfDeltaBar}
               height={220}
             />
             <CompareTable<TaxSummaryOut>

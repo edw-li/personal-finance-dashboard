@@ -13,6 +13,7 @@ import { fetchAccounts } from '../api/netWorth'
 import { fetchCategories, fetchMatrix } from '../api/spending'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import StatTile from '../components/StatTile'
 import CardDetail from '../components/creditcards/CardDetail'
 import CardsPanel from '../components/creditcards/CardsPanel'
@@ -517,6 +518,7 @@ export default function CreditCardsPage() {
                     : 'No spend weights yet, so the optimizer values every card at $0 and nothing on this page is a verdict. Open Manage → Categories & weights to edit each reward category and either pick its spending category — its trailing 12-month spend becomes the weight, split evenly when several rows share one — or type an annual spend override. Rows with neither stay out of the $ math.'
                 }
                 exportName="card-value"
+                selectionUnit={SELECTION_UNITS.cardValue}
                 csv={() => cardValueCsv(valueRows)}
                 height={Math.max(140, valueRows.length * 34 + 70)}
                 footer={
@@ -534,6 +536,7 @@ export default function CreditCardsPage() {
                 option={lineOption}
                 empty="No limit history yet — open a card's details and add its opening credit line."
                 exportName="credit-lines"
+                selectionUnit={SELECTION_UNITS.creditLine}
                 csv={() => creditLineCsv(lineCards, lineMonths)}
                 height={300}
                 onLegendChange={(selected) =>

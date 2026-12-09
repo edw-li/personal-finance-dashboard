@@ -5,6 +5,7 @@ import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS, SHARE_OF } from '../charts/selectionUnits'
 import BreakdownLegend from '../components/spending/BreakdownLegend'
 import type { EChartEventParams, EChartsInstance } from '../components/EChart'
 import InfoHint from '../components/InfoHint'
@@ -652,7 +653,7 @@ export default function SpendingPage() {
               return <><SelectionDetail selection={selected} chartTitle="Monthly category entries" />{matrix && index >= 0 && <ChartCard
                 title={`${selected.label} breakdown`} hint="Positive categories make up this donut. Refunds are included in the totals above."
                 ariaLabel={`Donut chart of ${selected.label} categories`} option={monthPieOption(matrix, fold, index, { compact: true })}
-                empty="No positive category amounts to draw." exportName={`spending-breakdown-${matrix.months[index]}`}
+                empty="No positive category amounts to draw." exportName={`spending-breakdown-${matrix.months[index]}`} selectionUnit={SELECTION_UNITS.spendingMonthPie} shareOf={SHARE_OF.spendingMonthPie}
                 csv={() => monthPieCsv(matrix, fold, index)} height={240}
                 // W7: names beside the chart instead of leader labels that truncate in the dock.
                 aside={<BreakdownLegend rows={monthPieLegend(matrix, fold, index)} label={`${selected.label} breakdown legend`} />} />}</>
@@ -743,6 +744,7 @@ export default function SpendingPage() {
                   : `No flow to draw for ${flowPeriod.label}.`)
               }
               exportName={`spending-flow-${flowPeriod.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+              selectionUnit={SELECTION_UNITS.spendingSankey}
               csv={() => spendingSankeyCsv(flowPeriod)}
               height={320}
               controls={
@@ -843,6 +845,7 @@ export default function SpendingPage() {
               trendView === 'all' ? 'No months entered yet.' : `Pick up to ${MAX_TREND} categories.`
             }
             exportName="category-trends"
+            selectionUnit={SELECTION_UNITS.spendingTrends}
             csv={
               matrix === null
                 ? undefined

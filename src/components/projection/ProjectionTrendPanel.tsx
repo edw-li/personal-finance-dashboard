@@ -4,6 +4,7 @@ import { fetchTimeseries } from '../../api/netWorth'
 import { getSnapshot, setSnapshot } from '../../api/snapshotCache'
 import type { NetWorthTimeseries } from '../../types/api'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import Segmented from '../shell/Segmented'
 import { fitPolyTrend } from './polyTrend'
 import { netWorthProjectionCsv, netWorthProjectionOption } from './projectionChartOptions'
@@ -35,7 +36,7 @@ export default function ProjectionTrendPanel({ startMonth }: { startMonth: strin
     lede={`A second-degree curve fitted to every recorded net-worth snapshot, in nominal dollars, extended ${years} years. It is not a forecast and uses none of your plan's assumptions.`}
     ariaLabel={fit === null ? 'Net worth history as dots, on a log scale' : `Net worth history with a fitted trend extended ${years} years forward, on a log scale`}
     option={option} error={error} busy={history === null && error === null}
-    empty="Not enough monthly snapshots to chart yet." exportName="net-worth-trend"
+    empty="Not enough monthly snapshots to chart yet." exportName="net-worth-trend" selectionUnit={SELECTION_UNITS.netWorthProjection}
     csv={history ? () => netWorthProjectionCsv(history, fit, startMonth, years) : undefined} height={430} zoomable
     onLegendChange={setLegend}
     actions={error ? <button className="button" onClick={() => setRetry((value) => value + 1)}>Retry history</button> : undefined}

@@ -9,6 +9,7 @@ import { describeError } from '../api/client'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import { FeedBanner } from '../components/shell/Feed'
 import PageFrame from '../components/shell/PageFrame'
@@ -838,6 +839,7 @@ export default function NetWorthPage() {
                     option={moversOption}
                     empty={`Nothing moved between these two ${priorNoun}s.`}
                     exportName="net-worth-movers"
+                    selectionUnit={SELECTION_UNITS.netWorthMovers}
                     csv={() => netWorthMoversCsv(data, viewedIndex, moversBy)}
                     height={moversHeight(movers.length)}
                     controls={
@@ -868,6 +870,7 @@ export default function NetWorthPage() {
                   option={drillOption}
                   empty="No accounts selected."
                   exportName="net-worth-accounts"
+                  selectionUnit={SELECTION_UNITS.netWorthDrill}
                   csv={data === null ? undefined : () => netWorthDrillCsv(data, drill)}
                   height={280}
                   zoomable

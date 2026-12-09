@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import ChartCard from '../ChartCard'
+import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import Segmented from '../shell/Segmented'
 import type { EsppLotOut, EsppOfferingOut, PricePoint } from '../../types/api'
 import { formatPct } from '../../utils/format'
@@ -82,6 +83,7 @@ export default function EsppPriceCard({
           : `No stored price history for ${ticker} yet — run a price refresh.`
       }
       exportName="espp-price-history"
+      selectionUnit={SELECTION_UNITS.esppPrice}
       csv={window.length > 0 ? () => esppPriceCsv(window, offerings, lots) : undefined}
       height={300}
       span={6}

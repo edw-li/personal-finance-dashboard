@@ -21,6 +21,7 @@ import { fetchRefreshStatus, fetchSparklines } from '../api/prices'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import AllocationPanel from '../components/portfolio/AllocationPanel'
 import DividendsPanel from '../components/portfolio/DividendsPanel'
@@ -789,6 +790,7 @@ export default function PortfolioPage() {
                 lede={performanceLedeLine === null ? undefined : <PerformanceLede line={performanceLedeLine} />}
                 empty="No performance history yet — import your workbook in Settings to load it."
                 exportName="portfolio-performance"
+                selectionUnit={SELECTION_UNITS.portfolioHistory}
                 csv={history === null ? undefined : () => portfolioHistoryCsv(history)}
                 height={300}
                 zoomable

@@ -24,6 +24,7 @@ import { fetchHousehold } from '../api/household'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import AmountInput from '../components/AmountInput'
 import ChartCard from '../components/ChartCard'
+import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import Disclosure from '../components/Disclosure'
 import { useScrollEdges } from '../components/useScrollEdges'
@@ -262,6 +263,7 @@ function FlowPanel({ data }: { data: PaycheckBreakdownOut }) {
       option={option}
       empty="This profile's deductions exceed pay — see the table."
       exportName="paycheck-flow"
+      selectionUnit={SELECTION_UNITS.paycheckSankey}
       csv={() => paycheckSankeyCsv(data)}
       // The plot's FLOOR, under the breakdown's own height (2026-09-25 polish review): the pair's row is
       // then the list's, and the plot fills what is left (283px at 1440) instead of the list's card
