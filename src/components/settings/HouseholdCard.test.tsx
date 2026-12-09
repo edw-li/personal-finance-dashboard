@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
@@ -97,16 +98,26 @@ it('adds a member on the trimmed name and refetches', async () => {
   await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalledTimes(2))
 })
 
-it('renames a member through the inline editor', async () => {
+it('renames a member in a dialog: Save name sends the trimmed name, re-reads the household and hands the caret back to that member’s Rename (dialog surfaces spec #9)', async () => {
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
+  vi.mocked(updatePerson).mockResolvedValue({ ...PARTNER, name: 'Robin' })
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
-  await screen.findByText('Me')
+  const rename = await screen.findByRole('button', { name: 'Rename Partner' })
+  expect(rename.getAttribute('aria-haspopup')).toBe('dialog')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Rename Me' }))
-  fireEvent.change(screen.getByLabelText('New name for Me'), { target: { value: 'Jordan' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+  fireEvent.click(rename)
+  const dialog = dialogOf('Rename Partner')
+  fireEvent.change(within(dialog).getByLabelText('New name for Partner'), { target: { value: '  Robin  ' } })
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, { ...PARTNER, name: 'Robin' }] }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save name' }))
 
-  await waitFor(() => expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(1, 'Jordan'))
+  await waitFor(() => expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(2, 'Robin'))
   await waitFor(() => expect(vi.mocked(fetchHousehold)).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  // The member's row never swapped out for the form: the same Rename, renamed, holds the caret — the
+  // second member's, not the first button in the list.
+  expect(screen.getByRole('button', { name: 'Rename Robin' })).toBe(rename)
+  expect(document.activeElement).toBe(rename)
 })
 
 it('saves the marriage date and sends an explicit null when cleared', async () => {
@@ -187,20 +198,33 @@ it('keeps the saved form quiet without removing its Save control from the tab or
   expect(save.hasAttribute('disabled')).toBe(false)
 })
 
-it('selects an inline rename and Escape restores its Rename button without leaking its error', async () => {
+it('selects the name in a small Rename dialog; a refusal stays in it, and Escape restores its Rename button without leaking its error (dialog surfaces spec #9)', async () => {
   vi.mocked(updatePerson).mockRejectedValueOnce(new ApiError('Name is taken', 409))
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
-  const box = screen.getByLabelText('New name for Me') as HTMLInputElement
+  const rename = await screen.findByRole('button', { name: 'Rename Me' })
+  fireEvent.click(rename)
+  const dialog = dialogOf('Rename Me')
+  expect(dialog.classList.contains('dialog-s')).toBe(true)
+  const box = within(dialog).getByLabelText('New name for Me') as HTMLInputElement
   expect(document.activeElement).toBe(box)
   expect(box.selectionStart).toBe(0)
   expect(box.selectionEnd).toBe(2)
+  // The member's row stays in the list under the dialog — nothing in the card swaps out.
+  expect(rename.isConnected).toBe(true)
+  expect(rename.closest('#household')).not.toBeNull()
+  expect(box.closest('#household')).toBeNull()
   fireEvent.change(box, { target: { value: 'Partner' } })
   fireEvent.submit(box.closest('form')!)
-  expect(await screen.findByText('Name is taken')).toBeTruthy()
+  // The server's sentence, in the dialog it answers, which stays open.
+  expect(await within(dialog).findByText('Name is taken')).toBeTruthy()
+  expect(dialogOf('Rename Me')).toBe(dialog)
   fireEvent.keyDown(box, { key: 'Escape' })
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename Me' }))
+  noDialog()
+  expect(document.activeElement).toBe(rename)
   expect(screen.queryByText('Name is taken')).toBeNull()
+  // Opened again, the refusal is gone with the rename it answered.
+  fireEvent.click(rename)
+  expect(within(dialogOf('Rename Me')).queryByText('Name is taken')).toBeNull()
 })
 
 it('adding a member leaves a separately edited marriage date intact', async () => {
@@ -366,4 +390,105 @@ it('holds Close, × and Escape while an add is on the wire, so its status is nev
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.getByText('Partner')).toBeTruthy()
   expect(document.activeElement).toBe(memberSlot())
+})
+
+// --- Rename: a small dialog of its own, opened on demand (dialog surfaces spec #9) ---
+
+it('puts a rename away with ×, Escape or Cancel, the caret back on that member’s Rename every time (dialog surfaces spec #9)', async () => {
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [ME, PARTNER] }))
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  // The second member's, so "that member's Rename" is never just the list's first button. jsdom's
+  // click focuses nothing (Safari's neither): the dialog knows its opener from the press itself.
+  const rename = await screen.findByRole('button', { name: 'Rename Partner' })
+  const box = () => within(dialogOf('Rename Partner')).getByLabelText('New name for Partner')
+
+  fireEvent.click(rename)
+  expect(document.activeElement).toBe(box())
+  fireEvent.click(within(dialogOf('Rename Partner')).getByRole('button', { name: 'Close' }))
+  noDialog()
+  expect(document.activeElement).toBe(rename)
+
+  fireEvent.click(rename)
+  fireEvent.keyDown(box(), { key: 'Escape' })
+  noDialog()
+  expect(document.activeElement).toBe(rename)
+
+  fireEvent.click(rename)
+  fireEvent.change(box(), { target: { value: 'Robin' } })
+  fireEvent.click(within(dialogOf('Rename Partner')).getByRole('button', { name: 'Cancel' }))
+  noDialog()
+  expect(document.activeElement).toBe(rename)
+  // Nothing was sent, and the next rename starts from the stored name.
+  expect(vi.mocked(updatePerson)).not.toHaveBeenCalled()
+  fireEvent.click(rename)
+  expect((box() as HTMLInputElement).value).toBe('Partner')
+})
+
+it('refuses a blank name in the Rename dialog, which stays open; the backdrop never puts it away (dialog surfaces spec #9, D6)', async () => {
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
+  const dialog = dialogOf('Rename Me')
+  const box = within(dialog).getByLabelText('New name for Me') as HTMLInputElement
+  fireEvent.change(box, { target: { value: '   ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save name' }))
+
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toBe('Enter a name.')
+  expect(vi.mocked(updatePerson)).not.toHaveBeenCalled()
+  expect(dialogOf('Rename Me')).toBe(dialog)
+  // A press that begins and ends on the scrim: a form dialog ignores it, the typed text kept.
+  const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+  expect(dialogOf('Rename Me')).toBe(dialog)
+  expect(box.value).toBe('   ')
+})
+
+it('holds ×, Escape and Cancel while a rename is on the wire, its box read-only; once saved the dialog has closed and the caret is on the renamed Rename (dialog surfaces spec #9)', async () => {
+  let finishRename!: (person: PersonOut) => void
+  vi.mocked(updatePerson).mockReturnValue(new Promise<PersonOut>((resolve) => { finishRename = resolve }))
+  render(<HouseholdCard onPeopleChange={vi.fn()} />)
+  const rename = await screen.findByRole('button', { name: 'Rename Me' })
+  fireEvent.click(rename)
+  const dialog = dialogOf('Rename Me')
+  const box = within(dialog).getByLabelText('New name for Me') as HTMLInputElement
+  fireEvent.change(box, { target: { value: 'Jordan' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save name' }))
+
+  // On the wire: the × and Cancel go quiet the house way (aria-disabled, never natively disabled), so
+  // a press is swallowed; Escape is claimed and closes nothing; the box takes no keystroke.
+  expect(vi.mocked(updatePerson)).toHaveBeenCalledWith(1, 'Jordan')
+  const x = within(dialog).getByRole('button', { name: 'Close' }) as HTMLButtonElement
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
+  expect(x.getAttribute('aria-disabled')).toBe('true')
+  expect(cancel.getAttribute('aria-disabled')).toBe('true')
+  expect(cancel.disabled).toBe(false)
+  fireEvent.click(x)
+  fireEvent.click(cancel)
+  fireEvent.keyDown(box, { key: 'Escape' })
+  expect(dialogOf('Rename Me')).toBe(dialog)
+  expect(box.readOnly).toBe(true)
+  expect(document.activeElement).toBe(box)
+
+  vi.mocked(fetchHousehold).mockResolvedValue(household({ people: [{ ...ME, name: 'Jordan' }] }))
+  await act(async () => {
+    finishRename({ ...ME, name: 'Jordan' })
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(rename.getAttribute('aria-label')).toBe('Rename Jordan')
+  expect(document.activeElement).toBe(rename)
+})
+
+it("opens one Rename dialog under StrictMode's double mount, the name selected in its box", async () => {
+  render(<StrictMode><HouseholdCard onPeopleChange={vi.fn()} /></StrictMode>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  const box = within(dialogOf('Rename Me')).getByLabelText('New name for Me') as HTMLInputElement
+  expect(screen.getAllByLabelText('New name for Me')).toHaveLength(1)
+  expect(document.activeElement).toBe(box)
+  expect(box.selectionStart).toBe(0)
+  expect(box.selectionEnd).toBe(2)
+  fireEvent.keyDown(box, { key: 'Escape' })
+  noDialog()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename Me' }))
 })
