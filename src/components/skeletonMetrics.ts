@@ -6,11 +6,10 @@ export const CARD_FRAME = 40
 /** Ghost .card chrome: CARD_FRAME plus the stand-in label a ghost draws where a real card puts its
  *  header — 11 (.skeleton-label) + 9.6 margin. A REAL header is taller; chartCardBox charges that. */
 export const CARD_CHROME = 60
-/** One .drill-hint line (0.75rem × 1.5); one table row (0.85rem + 0.45rem padding, top and bottom);
- *  one .comp-form cell (11.5 label + 0.25rem gap + .field-input 6.4 + 6.4 + 2 + 17). */
+/** One .drill-hint line (0.75rem × 1.5); one table row (0.85rem + 0.45rem padding, top and bottom).
+ *  (FORM_ROW, a .comp-form cell, went with that grid in the 2026-12-08 manage tabs redesign.) */
 export const HINT_LINE = 18
 export const TABLE_ROW = 33
-export const FORM_ROW = 51
 /** The real .stat-tile with one delta line, measured at 1440 in Edge (2026-09-25 polish §4.6): 14.4 +
  *  1 border + 15.3 label + 7.2 + 23.8 figure + 5.6 + 17 delta + 16 + 1. Ghost TILES need no number —
  *  they stand in the real lines — so this is only for a CARD ghost standing in for a tile row. */
@@ -75,16 +74,18 @@ export const FEED_SKELETON = {
   // VestingTiles is a bare .kpi-row, not a card: the ghost card's own margin is the 1rem the row leaves
   // under its tiles, so the box is the tile alone (counting the 1rem as well stood the ghost 16px tall).
   compVesting: ghostCardBody(STAT_TILE),
-  // The comp reviews card, measured at 1440 in Edge (2026-12-07, four reviews): 393.9 tall — the head row
-  // (title + Record a comp review) 36, a four-line hint 64, the Columns row 26, the table (header + four
-  // reviews) 202.8 and their gaps — less the chrome SkeletonCard adds. The next-steps strip under the
-  // table is NOT counted: it loads by its own fetch once the reviews land, and may render nothing.
-  // It was 5 × 18 + 2 × 51 + 5 × 33 (the old inline focal form), 23px taller than the card.
-  compEvents: 334,
-  // The RSU grants card on Manage, measured the same way with seven grants: 664 tall (the hint, the
-  // two-row add form, Add grant, the table header + seven rows) less the chrome. It was a bare 280, so
-  // the exceptions card under it jumped 324px when the schedule landed.
-  compGrants: 604,
+  // The comp reviews card, measured at 1440 in Edge on production data (2026-12-09, four reviews, the
+  // manage tabs redesign): 345.4 tall — the head row (title + Record a comp review), the one-line rules,
+  // the Columns row and the table (header + four reviews) — less the 60.2 a SkeletonCard draws around
+  // its body (checked with the reviews GET held open: the ghost stands at 345.2). The next-steps strip
+  // under the table is NOT counted: it loads by its own fetch once the reviews land, and may render
+  // nothing. It was 334 over the four-line hint (2026-12-07), and 5 × 18 + 2 × 51 + 5 × 33 before that.
+  compEvents: 285,
+  // The RSU grants card on Manage, measured the same way with seven grants (2026-12-09): 478.2 tall —
+  // the one-line rules, the table header + seven rows and the "+ New grant" slot, the form an inset
+  // that opens on demand — less the chrome. It was 604 over the two-row add form, and a bare 280
+  // before that, so the exceptions card under it jumped 324px when the schedule landed.
+  compGrants: 418,
   // The ESPP lots card, measured at 1440 and 1280 in Edge (2026-12-07, six lots, two FMV findings):
   // 849.9 tall — the quote line and hint, the findings with their Use close buttons, the lot form
   // (its qualifying-date and purchase-price notes hang under level boxes), Add lot, the table header,

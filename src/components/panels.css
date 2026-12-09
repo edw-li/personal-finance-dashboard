@@ -1671,7 +1671,7 @@
 /* ── The inset form (2026-12-08 manage tabs redesign spec §1–§2) ─────────────────────────────────
    A manage card's add/edit form, drawn as an inset under its list and opened on demand
    (useFormInset, FormAddSlot). Closed is the `hidden` attribute, which has to beat the `display` a
-   page gives its form (.comp-form, .paycheck-form …) at any specificity and in any load order. */
+   page gives its form (a grid, a flex row) at any specificity and in any load order. */
 .form-inset[hidden] {
   display: none !important;
 }
