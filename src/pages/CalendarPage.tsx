@@ -132,7 +132,9 @@ export default function CalendarPage() {
   const [form, setForm] = useState<FormState>(null)
   // The form's last mode, kept while its dialog closes: the dialog's content is never gated on `open`
   // (its exit copy is taken from it), so "Save changes" must not turn into "Save event" on the way out.
+  // It follows the form at render, so no opener has to set it.
   const [formMode, setFormMode] = useState<'add' | 'edit'>('add')
+  if (form !== null && form.mode !== formMode) setFormMode(form.mode)
   const [fields, setFields] = useState<EventFields>(EMPTY_FIELDS)
   // Its own fetch, outside the per-month snapshot: the roster does not change with the
   // month, and folding it in would invalidate every cached month.
@@ -383,7 +385,6 @@ export default function CalendarPage() {
   // over stable setters and a ref: the arrival effect depends on it.
   const openAddForm = useCallback((day?: string) => {
     setForm({ mode: 'add', day })
-    setFormMode('add')
     const initial = { ...EMPTY_FIELDS, date: day ?? cursorRef.current }
     setFields(initial)
     setBaseline(initial)
@@ -428,7 +429,6 @@ export default function CalendarPage() {
     if (event.id === null) return
     const stored = storedBody(event)
     setForm({ mode: 'edit', id: event.id })
-    setFormMode('edit')
     // Every field the PATCH will replace is stashed here, money and series included: the
     // form IS the body, so a field the form never showed would be sent as its empty value.
     const initial: EventFields = {
