@@ -201,7 +201,8 @@ it('deletes before offering Undo and restores the identical category with focus'
   fireEvent.click(remove)
   const undo = await screen.findByRole('button', { name: 'Undo' })
   expect(row(5)).toBeNull()
-  expect(document.activeElement).not.toBe(document.body)
+  // The caret the deleted row took with it lands on its neighbour's Delete.
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Pets' }))
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES])
   fireEvent.click(undo)
   await waitFor(() => expect(row(5)?.hasAttribute('data-flash')).toBe(true))

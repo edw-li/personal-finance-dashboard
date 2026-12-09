@@ -319,6 +319,8 @@ it('deletes an account through its batch and restores its original id', async ()
   fireEvent.click(remove)
   const undo = await screen.findByRole('button', { name: 'Undo' })
   expect(screen.queryByRole('button', { name: 'Delete Fidelity HSA' })).toBeNull()
+  // The caret the deleted row took with it lands on its neighbour's Delete, across the group line too.
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Joint Checking' }))
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA])
   fireEvent.click(undo)
   await waitFor(() => expect(document.querySelector('[data-settings-row="11"]')?.hasAttribute('data-flash')).toBe(true))
