@@ -20,6 +20,9 @@ export interface FormInsetOptions {
   empty: boolean
   /** Mount open (Paycheck's Apply mount). */
   initiallyOpen?: boolean
+  /** A save is in flight: Close and Escape hold, so its status line — or a failed save's error — is
+   *  never put away inside a closed form before it is read. */
+  busy?: boolean
 }
 
 export interface FormInset {
@@ -28,6 +31,8 @@ export interface FormInset {
   shown: boolean
   /** Add mode with a list to go back to: the foot offers Close, and Escape closes. */
   closable: boolean
+  /** A save is in flight: Close shows but is disabled, and Escape does nothing. */
+  busy: boolean
   /** Open for adding, committed before it returns, so a reveal or a focus right after it finds the
    *  form on screen. */
   open: () => void
@@ -40,7 +45,13 @@ export interface FormInset {
   formRef: RefObject<HTMLElement | null>
 }
 
-export function useFormInset({ formRef, editing, empty, initiallyOpen = false }: FormInsetOptions): FormInset {
+export function useFormInset({
+  formRef,
+  editing,
+  empty,
+  initiallyOpen = false,
+  busy = false,
+}: FormInsetOptions): FormInset {
   const [opened, setOpened] = useState(initiallyOpen || empty)
   // An empty list latches the inset open (React's adjust-state-while-rendering idiom), so the first
   // add does not close the form under the caret when the list stops being empty.
@@ -55,7 +66,7 @@ export function useFormInset({ formRef, editing, empty, initiallyOpen = false }:
     flushSync(() => setOpened(false))
     slotRef.current?.focus()
   }, [])
-  useEscapeCancel(formRef, close, closable)
+  useEscapeCancel(formRef, close, closable && !busy)
   // An inset that hides with focus inside it drops focus to <body>: an edit's save ends the edit before
   // its reload lands and the page focuses the saved row, and an edit-only button (Cancel) unmounts with
   // the edit. The slot, standing where the inset was, takes focus until the page moves it on. Checked
@@ -69,5 +80,5 @@ export function useFormInset({ formRef, editing, empty, initiallyOpen = false }:
     if (wasShown.current && !shown && lost) slotRef.current?.focus({ preventScroll: true })
     wasShown.current = shown
   }, [shown, formRef])
-  return { shown, closable, open, close, slotRef, formRef }
+  return { shown, closable, busy, open, close, slotRef, formRef }
 }

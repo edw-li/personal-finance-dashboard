@@ -92,9 +92,11 @@ const inset = useFormInset({
   editing: editingId !== null,   // a row is in edit
   empty: loaded && rows.length === 0, // the list has LOADED and holds no rows; false while loading
   initiallyOpen,                 // optional: mount open (Paycheck's Apply mount)
+  busy: saving,                  // optional: a save is in flight; Close and Escape hold
 })
 // inset.shown     the inset shows: opened for adding, a row in edit, or an empty list
 // inset.closable  add mode with a list to go back to (shown && !editing && !empty)
+// inset.busy      the `busy` passed in: Close shows disabled, Escape does nothing
 // inset.open()    open for adding, committed (flushSync) before it returns
 // inset.close()   hide (the draft stays), focus the slot
 // inset.slotRef   the slot's button
@@ -144,6 +146,10 @@ const inset = useFormInset({
 - **Escape in add mode** closes the inset the same way. The hook binds this itself through
   `useEscapeCancel`, and only while `closable`, so the edit's own Escape-cancel never runs alongside
   it. An AmountInput's first Escape still only reverts its cell (it claims the key).
+- **A save in flight holds the inset.** Each page passes its own saving flag as `busy` (the flag its
+  submit button already disables on). While it is true, Close shows but is disabled and Escape does
+  nothing, so the save's status line — or a failed save's error — is never put away inside a closed
+  form before it is read. The flag is the page's existing one; nothing new is tracked.
 - **Deleting a row while the inset is closed** must not leave focus on `<body>`. Today's fallbacks
   run: the next row's Edit, else the previous row's, else the form's first input. Where the last
   fallback can now meet a hidden form, it lands instead:

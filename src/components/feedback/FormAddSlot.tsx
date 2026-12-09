@@ -45,12 +45,18 @@ interface FormInsetCloseProps {
 }
 
 /** The inset's Close, in its foot (spec §1.2): only in add mode with a list to go back to. It hides
- *  the inset, keeps the draft, and puts focus on the slot. */
+ *  the inset, keeps the draft, and puts focus on the slot. Held (disabled) while a save runs. */
 export function FormInsetClose({ inset, what }: FormInsetCloseProps) {
-  const { closable, close } = inset
+  const { closable, busy, close } = inset
   if (!closable) return null
   return (
-    <button type="button" className="button" aria-label={`Close the ${what} form`} onClick={close}>
+    <button
+      type="button"
+      className="button"
+      aria-label={`Close the ${what} form`}
+      disabled={busy}
+      onClick={close}
+    >
       Close
     </button>
   )

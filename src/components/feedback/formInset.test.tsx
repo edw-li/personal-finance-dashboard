@@ -21,16 +21,18 @@ function Card({
   initiallyOpen,
   onOpen,
   landOnRow = false,
+  busy = false,
 }: {
   rows: string[] | null
   initiallyOpen?: boolean
   onOpen?: () => void
   landOnRow?: boolean
+  busy?: boolean
 }) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const inset = useFormInset({ formRef, editing: editing !== null, empty: rows !== null && rows.length === 0, initiallyOpen })
+  const inset = useFormInset({ formRef, editing: editing !== null, empty: rows !== null && rows.length === 0, initiallyOpen, busy })
   useEscapeCancel(formRef, () => setEditing(null), editing !== null)
   return (
     <>
@@ -204,6 +206,19 @@ describe('useFormInset and FormAddSlot', () => {
     fireEvent.click(save)
     expect(form().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Amex' }))
+  })
+
+  it('holds Close and Escape while a save runs, so its status or error is never put away unseen', () => {
+    const { rerender } = render(<Card rows={['Visa']} />)
+    fireEvent.click(slot())
+    rerender(<Card rows={['Visa']} busy />)
+    expect((closeButton() as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(nameBox(), { key: 'Escape' })
+    expect(form().hidden).toBe(false)
+    rerender(<Card rows={['Visa']} />)
+    expect((closeButton() as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.keyDown(nameBox(), { key: 'Escape' })
+    expect(form().hidden).toBe(true)
   })
 
   it('stays open in add mode when an edit ends that began with the form open for adding', () => {
