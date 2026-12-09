@@ -1874,6 +1874,27 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
       else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     }
   })
+
+  it('lands the caret on the date in a Profiles tab visited before, the tab showing as it lands', async () => {
+    // jsdom focuses inside a [hidden] ancestor, where a browser does not and the caret is lost, so
+    // the check is where the date sat at the moment it was focused. The Apply's seed joins the tab
+    // switch's transition: set at once, it remounted the panel while the tab was still hidden.
+    await backFromProfiles()
+    const realFocus = HTMLElement.prototype.focus
+    const hiddenWhenFocused: boolean[] = []
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (this.id === 'paycheck-effective-date') hiddenWhenFocused.push(this.closest('[hidden]') !== null)
+      realFocus.call(this, options)
+    })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+      await screen.findAllByLabelText('Traditional 401(k) %')
+      expect(document.activeElement).toBe(document.getElementById('paycheck-effective-date'))
+      expect(hiddenWhenFocused).toEqual([false])
+    } finally {
+      focus.mockRestore()
+    }
+  })
 })
 
 describe('PaycheckPage — loading', () => {
