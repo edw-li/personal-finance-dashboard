@@ -412,6 +412,46 @@ function fanSlices(flow: MoneyFlowOut, fold: CategoryFold | null, taken: Set<str
   return slices
 }
 
+/** Each node's share (spec review C5), in place; SHARE_OF_GROSS / SHARE_OF_FAN say whose whole is
+ *  which. The year's nodes share Gross income as drawn. The fan's whole is the sum of the links into
+ *  it, named by the nodes those links come from, in drawn order. Take-home cash funds the fan whole
+ *  unless it also feeds the terminal; then only its matched months' part does, named by those months
+ *  in the lede's words and parenthesised like the terminal's own name — "Take-home cash (Jan–May,
+ *  Jul–Aug)" — so the runs never read as more sources after a ' + '. With no matched months to name
+ *  that part by, the fan carries none. */
+function assignShares(
+  nodes: FlowNode[],
+  links: readonly SankeyLink[],
+  gross: number,
+  takeHome: number,
+  matchedMonths: readonly string[],
+): void {
+  for (const node of nodes) {
+    if (!SHARE_OF_GROSS.has(node.kind)) continue
+    const share = shareOf(node.value, gross, GROSS)
+    if (share !== undefined) node.share = share
+  }
+  const fan = new Set(nodes.filter((node) => FAN_KINDS.has(node.kind)).map((node) => node.name))
+  const centsIntoFan = (from?: string) =>
+    links
+      .filter((link) => fan.has(link.target) && (from === undefined || link.source === from))
+      .reduce((acc, link) => acc + Math.round(link.value * 100), 0)
+  const matchedWords = monthWords(matchedMonths)
+  const takeHomePart =
+    centsIntoFan(TAKE_HOME) === Math.round(takeHome * 100) ? TAKE_HOME : matchedWords === '' ? null : `${TAKE_HOME} (${matchedWords})`
+  const funders = nodes
+    .filter((node) => centsIntoFan(node.name) > 0)
+    .map((node) => (node.name === TAKE_HOME ? takeHomePart : node.name))
+  if (!funders.every((name): name is string => name !== null)) return
+  const fanOf = wholeName(funders)
+  const fanWhole = centsIntoFan() / 100
+  for (const node of nodes) {
+    if (!SHARE_OF_FAN.has(node.kind)) continue
+    const share = shareOf(node.value, fanWhole, fanOf)
+    if (share !== undefined) node.share = share
+  }
+}
+
 export interface MoneyFlowOptions {
   /** The Spending page's category fold (charts/entities.ts categoryFold over the matrix);
    *  null = fold by the payload's own ranking. */
@@ -666,37 +706,8 @@ export function moneyFlowOption(
     links.push({ source: TAKE_HOME, target: unmatchedName, value: cents(unmatched) })
   }
 
-  // Each node's share (spec review C5; SHARE_OF_GROSS / SHARE_OF_FAN say whose whole is which).
-  for (const node of nodes) {
-    if (!SHARE_OF_GROSS.has(node.kind)) continue
-    const share = shareOf(node.value, gross, GROSS)
-    if (share !== undefined) node.share = share
-  }
-  // The fan's whole is the sum of the links into it, named by the nodes those links come from, in
-  // drawn order. Take-home cash funds the fan whole unless it also feeds the terminal; then only its
-  // matched months' part does, named by those months in the lede's words and parenthesised like the
-  // terminal's own name — "Take-home cash (Jan–May, Jul–Aug)" — so the runs never read as more
-  // sources after a ' + '.
-  const fan = new Set(nodes.filter((node) => FAN_KINDS.has(node.kind)).map((node) => node.name))
-  const centsIntoFan = (from?: string) =>
-    links
-      .filter((link) => fan.has(link.target) && (from === undefined || link.source === from))
-      .reduce((acc, link) => acc + Math.round(link.value * 100), 0)
-  const matchedWords = monthWords(flow.matched_months ?? [])
-  const takeHomePart =
-    centsIntoFan(TAKE_HOME) === Math.round(takeHome * 100) ? TAKE_HOME : matchedWords === '' ? null : `${TAKE_HOME} (${matchedWords})`
-  const funders = nodes
-    .filter((node) => centsIntoFan(node.name) > 0)
-    .map((node) => (node.name === TAKE_HOME ? takeHomePart : node.name))
-  if (funders.every((name): name is string => name !== null)) {
-    const fanOf = wholeName(funders)
-    const fanWhole = centsIntoFan() / 100
-    for (const node of nodes) {
-      if (!SHARE_OF_FAN.has(node.kind)) continue
-      const share = shareOf(node.value, fanWhole, fanOf)
-      if (share !== undefined) node.share = share
-    }
-  }
+  // Each node's share of a whole in its own window: the year's of Gross income, the fan's of its funding.
+  assignShares(nodes, links, gross, takeHome, flow.matched_months ?? [])
 
   // Every link says whose money it is and where it goes: the lead, then its target's words.
   const described = describeLinks(nodes, links)
