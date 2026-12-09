@@ -81,6 +81,45 @@ describe('CalendarPage.css — Your figure in its dialog (2026-12-09 dialog surf
   })
 })
 
+describe('CalendarPage.css — the day dialog (2026-12-09 dialog surfaces §8 P5)', () => {
+  // The drawer's rows ran edge to edge under its own 0.75rem of padding, each closed by a hairline below. In
+  // the dialog the body brings --dialog-pad-x on both sides: the rows bleed through it and take it back as
+  // their own, and each draws its hairline ABOVE — the first under the cash line, the sticky foot's own
+  // hairline closing the list, so no double line meets the foot.
+  it('runs the rows edge to edge through the body padding, a hairline above each', () => {
+    expect(declarationsFor('.cal-drawer-rows')).toContain('margin-inline: calc(-1 * var(--dialog-pad-x, 0px));')
+    const row = declarationsFor('.cal-drawer-row')
+    expect(row).toContain('padding: 0.5rem var(--dialog-pad-x, 0.75rem);')
+    expect(row).toContain('border-top: 1px solid var(--border);')
+    expect(row).not.toContain('border-bottom')
+    expect(declarationsFor('.cal-drawer-rows > .empty-note')).toContain('padding-inline: var(--dialog-pad-x, 0px);')
+  })
+
+  it("indents an open row's details 0.65rem past the row's own padding, with no hairline of their own", () => {
+    const expansion = declarationsFor('.cal-drawer-expansion')
+    expect(expansion).toContain(
+      'padding: 0.25rem var(--dialog-pad-x, 0.75rem) 0.75rem calc(var(--dialog-pad-x, 0.75rem) + 0.65rem);',
+    )
+    expect(expansion).not.toMatch(/border/)
+  })
+
+  it('sets the cash line as a plain muted line — the first row draws the rule under it', () => {
+    const cash = declarationsFor('.cal-drawer-cash')
+    expect(cash).toContain('color: var(--muted);')
+    expect(cash).not.toMatch(/border|padding/)
+  })
+
+  it("keeps none of the drawer's shell: its width, its heading's focus rule, its footer, its own scroll box", () => {
+    const named = rules.flatMap((rule) => rule.selectors)
+    for (const gone of ['cal-drawer', 'cal-drawer-title', 'cal-drawer-footer']) {
+      const pattern = new RegExp(`\\.${gone}(?![\\w-])`)
+      expect(named.filter((selector) => pattern.test(selector))).toEqual([])
+    }
+    // The dialog body is the one part that scrolls (dialog.css).
+    expect(declarationsFor('.cal-drawer-rows')).not.toMatch(/overflow|flex/)
+  })
+})
+
 describe('CalendarPage.css — the weekday header (2026-09-25 polish spec §3.4, PCC-04)', () => {
   // The header row is row 1 of the same grid (the ARIA rows are display: contents), and
   // grid-auto-rows sized it like a week: 76px for 15px of labels, a 65px blank band above the month.

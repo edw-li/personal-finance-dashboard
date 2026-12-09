@@ -5,6 +5,7 @@ import { ApiError } from '../api/client'
 import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import ToastProvider from '../components/ToastProvider'
 import { calendarEvent } from '../testing/calendarFixtures'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import type { CalendarEvent, CalendarResponse } from '../types/api'
 import { formatDate } from '../utils/format'
 import { addDays, addMonths, currentMonthIso, todayIso } from '../utils/months'
@@ -107,6 +108,37 @@ function renderPage(events: CalendarEvent[] = fixtureEvents(), entry = '/calenda
             }
           />
         </Routes>
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+}
+
+/** A way off the page that stays outside the dialog layer's inert page: a route change. */
+function Leave() {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => navigate('/elsewhere')}>
+      Leave
+    </button>
+  )
+}
+
+/** The page as the shell hosts it (App.tsx): the dialog layer's provider stands around the routes, so a
+ *  route change unmounts the page and leaves the provider. Pair it with installRealisticFocus(): under
+ *  a dialog the page is inert, and a caret sent there must go nowhere, as in a browser. */
+function renderInShell(events: CalendarEvent[] = fixtureEvents(), entry = '/calendar') {
+  vi.mocked(fetchCalendar).mockResolvedValue(payload(events))
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <ToastProvider>
+        <DetailPanelProvider>
+          <Routes>
+            <Route path="/elsewhere" element={<p>Elsewhere</p>} />
+            <Route path="*" element={<CalendarPage />} />
+          </Routes>
+        </DetailPanelProvider>
+        <Url />
+        <Leave />
       </ToastProvider>
     </MemoryRouter>,
   )
@@ -311,19 +343,6 @@ describe('CalendarPage — month, views, grid', () => {
     expect(screen.getByRole('group', { name: 'Vesting' }).textContent).toContain('~$41,200.00')
   })
 
-  it('"+N more" and the day number open the drawer; Escape returns focus to the cell', async () => {
-    renderPage()
-    await screen.findByRole('grid')
-    fireEvent.click(cell(DAY_15).querySelector('button.cal-more') as HTMLElement)
-    const dialog = screen.getByRole('dialog', { name: `${formatDate(DAY_15)} — 4 events` })
-    expect(dialog.textContent).toContain('Ex-dividend — NVDA')
-    fireEvent.keyDown(dialog, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(document.activeElement).toBe(cell(DAY_15))
-    fireEvent.click(screen.getByRole('button', { name: `Open ${formatDate(DAY_16)}` }))
-    expect(screen.getByRole('dialog', { name: `${formatDate(DAY_16)} — 1 event` })).toBeTruthy()
-  })
-
   it('"Add event on {day}" leaves the drawer for the FORM, not back onto the grid', async () => {
     renderPage()
     await screen.findByRole('grid')
@@ -371,6 +390,65 @@ describe('CalendarPage — month, views, grid', () => {
     ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByRole('grid')
+  })
+})
+
+// The "+N more" / day-number drawer is the day dialog (2026-12-09 dialog surfaces §8 P5). It replaced
+// '"+N more" and the day number open the drawer; Escape returns focus to the cell', which found the
+// drawer by its old name ("{date} — {n} events") outside any provider: the dialog's name is the date,
+// its count the subtitle, and only the shell's provider makes it a dialog.
+describe('CalendarPage — the day dialog (2026-12-09 dialog surfaces §8 P5)', () => {
+  let restoreFocus: () => void = () => {}
+  beforeEach(() => { restoreFocus = installRealisticFocus() })
+  afterEach(() => restoreFocus())
+
+  const backdropClick = () => {
+    const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+  }
+
+  it('"+N more" and the day number open it; Escape and a click outside close it, the caret back on the day', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    const more = cell(DAY_15).querySelector('button.cal-more') as HTMLElement
+    expect(more.getAttribute('aria-haspopup')).toBe('dialog')
+    more.focus()
+    fireEvent.click(more)
+    const dialog = await screen.findByRole('dialog', { name: formatDate(DAY_15) })
+    expect(dialog.classList.contains('dialog-m')).toBe(true)
+    expect(dialog.querySelector('.dialog-subtitle')?.textContent).toBe('4 events')
+    expect(dialog.textContent).toContain('Ex-dividend — NVDA')
+    expect(document.activeElement).toBe(dialog)
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The cell, not "+N more" (the element the dialog opened from): the page's landing once it is live.
+    expect(document.activeElement).toBe(cell(DAY_15))
+
+    const number = screen.getByRole('button', { name: `Open ${formatDate(DAY_16)}` })
+    expect(number.getAttribute('aria-haspopup')).toBe('dialog')
+    number.focus()
+    fireEvent.click(number)
+    const next = await screen.findByRole('dialog', { name: formatDate(DAY_16) })
+    expect(next.querySelector('.dialog-subtitle')?.textContent).toBe('1 event')
+    // A dialog of details: a click outside puts it away too.
+    backdropClick()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(cell(DAY_16))
+  })
+
+  it('Enter or Space on the focused day opens it; "Close the day" puts it away', async () => {
+    renderInShell()
+    await screen.findByRole('grid')
+    fireEvent.click(cell(DAY_16))
+    cell(DAY_16).focus()
+    fireEvent.keyDown(cell(DAY_16), { key: 'Enter' })
+    expect(await screen.findByRole('dialog', { name: formatDate(DAY_16) })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close the day' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(cell(DAY_16))
+    fireEvent.keyDown(cell(DAY_16), { key: ' ' })
+    expect(await screen.findByRole('dialog', { name: formatDate(DAY_16) })).toBeTruthy()
   })
 })
 
