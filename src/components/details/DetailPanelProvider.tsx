@@ -722,6 +722,11 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
    *  the question's answer and nothing more — the ‹ answered "Discard your changes?" on its pointerdown and
    *  asked it again on its click, a flicker. A keyboard's click (detail 0) is always the reader's word. */
   const pressWasAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => event.detail > 0 && pressAnswered.current
+  /** Such a press moves no caret either: its mousedown would take it off Keep editing (the × is the question's
+   *  anchor, so a press on it leaves the question open) or off the field Keep editing handed it back to (the ‹). */
+  const keepCaretOnAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (pressAnswered.current) event.preventDefault()
+  }
 
   /** The ×'s close (readerClose), asked from outside the layer — a link in the guide's companion (§8.2) — and then
    *  what it was asked for. */
@@ -1133,7 +1138,8 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
             >
               <header className="dialog-header">
                 {dialogBelow !== undefined && (
-                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={(event) => { if (!pressWasAnswer(event)) readerStepBack() }}>
+                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy}
+                    onMouseDown={keepCaretOnAnswer} onClick={(event) => { if (!pressWasAnswer(event)) readerStepBack() }}>
                     <ChevronLeft size={14} aria-hidden="true" />
                   </BusyButton>
                 )}
@@ -1160,6 +1166,7 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
                   title={dialogBelow === undefined ? `${closeLabel} · Esc` : closeLabel}
                   aria-keyshortcuts={dialogBelow === undefined ? 'Escape' : undefined}
                   inert={dialogBusy}
+                  onMouseDown={keepCaretOnAnswer}
                   onClick={(event) => { if (!pressWasAnswer(event)) readerClose() }}
                 >
                   <X size={14} aria-hidden="true" />

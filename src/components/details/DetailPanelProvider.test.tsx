@@ -1003,6 +1003,40 @@ describe('the dialog layer', () => {
       expect(dialogOf('August 14')).toBeTruthy()
     })
 
+    // The halves in a browser's order: the pointerdown answers, the answer's caret lands in a microtask, and only then
+    // the mousedown's default would move the caret onto the button pressed.
+    it('a press on the × or ‹ that answers the question moves no caret: it stays on Keep editing, or in the field', async () => {
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form()))
+      const x = () => closeOf(dialogOf('Edit card'))
+      const back = () => within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' })
+      const press = async (target: HTMLElement) => {
+        fireEvent.pointerDown(target)
+        await answered()
+        if (fireEvent.mouseDown(target)) target.focus()
+      }
+      // The × is the question's anchor: a press on it leaves the question open, its caret on Keep editing.
+      field().focus()
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      const keep = screen.getByRole('button', { name: 'Keep editing' })
+      expect(document.activeElement).toBe(keep)
+      await press(x())
+      expect(question()).toBeTruthy()
+      expect(document.activeElement).toBe(keep)
+      fireEvent.click(x(), { detail: 1 })
+      keepEditing()
+      await answered()
+      // The ‹ answers Keep editing on its pointerdown: the caret goes back to the field, and stays there.
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      await press(back())
+      expect(question()).toBeNull()
+      expect(document.activeElement).toBe(field())
+      // A press that answers nothing moves the caret as ever.
+      fireEvent.pointerDown(x())
+      expect(fireEvent.mouseDown(x())).toBe(true)
+    })
+
     it("the header's Back pressed while it asks is the answer and nothing more: no second question on its click", async () => {
       const closed: string[] = []
       renderAsking()
