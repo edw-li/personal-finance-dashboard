@@ -758,8 +758,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 <Segmented variant="toggle" size="sm" ariaLabel="Detail panel layout" value={mode} onChange={chooseMode} options={modeOptions} />
                 {active.actions}
                 {/* An icon-only close (2026-12-09 dialog polish D41): red on hover and focus; its tooltip names
-                    the key that does the same. */}
-                <button type="button" className="detail-panel-icon-button detail-panel-close" aria-label={CLOSE_LABEL} title={`${CLOSE_LABEL} · Esc`} aria-keyshortcuts="Escape" onClick={closeDock}>
+                    Escape only while Escape does the same. With a level stacked, Escape steps back one. */}
+                <button type="button" className="detail-panel-icon-button detail-panel-close" aria-label={CLOSE_LABEL} title={previous === undefined ? `${CLOSE_LABEL} · Esc` : CLOSE_LABEL} aria-keyshortcuts={previous === undefined ? 'Escape' : undefined} onClick={closeDock}>
                   <X size={14} aria-hidden="true" />
                 </button>
               </div>

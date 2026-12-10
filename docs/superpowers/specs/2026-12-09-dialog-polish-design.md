@@ -586,7 +586,9 @@ Which buttons:
   - the `title` becomes `"{name} · Esc"`, for example "Close · Esc" or "Close details · Esc";
   - the button gains `aria-keyshortcuts="Escape"`.
 
-  The accessible name (`aria-label`) is unchanged.
+  The accessible name (`aria-label`) is unchanged. The dock's × names Escape only while one level is open. With
+  evidence stacked over the conversation, Escape steps back one level while the × closes the whole dock, so
+  the × keeps its plain title then.
 - **Finger-sized on phones.** At ≤ 640px, and on `(pointer: coarse)`, the dialog header's icon buttons (×, Back,
   ‹ ›) grow from 28px to 40px, with their glyphs at 18px. The dock's × follows on `(pointer: coarse)`.
 

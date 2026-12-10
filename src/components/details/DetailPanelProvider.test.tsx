@@ -210,6 +210,21 @@ describe('coordinated detail panels', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
   })
 
+  it("names Escape on the dock's × only while Escape does the same: with a level stacked, Escape steps back one (D41)", () => {
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open calculation' }))
+    const close = () => screen.getByRole('button', { name: 'Close details' })
+    // The × still closes the whole dock; Escape would only go back to August spending.
+    expect(close().getAttribute('title')).toBe('Close details')
+    expect(close().hasAttribute('aria-keyshortcuts')).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Back to August spending' })).toBeNull()
+    // One level left: Escape and the × agree again.
+    expect(close().getAttribute('title')).toBe('Close details · Esc')
+    expect(close().getAttribute('aria-keyshortcuts')).toBe('Escape')
+  })
+
   it('a non-modal dock request leaves the page live: no backdrop, no aria-modal, no inert, no Tab trap; Escape still closes', () => {
     setViewport(1200) // no room to dock → overlay, where a modal request would take the page hostage
     render(<DetailPanelProvider><NonModalHarness /></DetailPanelProvider>)
