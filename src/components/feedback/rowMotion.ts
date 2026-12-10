@@ -146,6 +146,14 @@ function unroll(geometry: Geometry, options: KeyframeAnimationOptions): Animatio
   ]
 }
 
+/** Whether `animation` has moved yet. One that has not (a refusal in the frame its roll-up began) is
+ *  cancelled, never reversed: reversed at time 0, an animation first seeks to its end (the spec's
+ *  auto-rewind), which snaps the row shut before it unrolls (measured in Edge 158). */
+function underway(animation: Animation): boolean {
+  const time = animation.currentTime
+  return typeof time === 'number' && time > 0
+}
+
 /**
  * Roll a table `row` up while the rows below move up by its height, and hold it there (`fill: 'forwards'`)
  * until it really leaves, whenever that is (the list reloads after the request). A MutationObserver sees it
@@ -197,10 +205,16 @@ export function collapseOut(row: Element): RowCollapse {
     }
     restoring = true
     observer?.disconnect()
-    const running = animations.filter((animation) => animation.playState !== 'idle')
-    for (const animation of running) animation.reverse()
+    // Unrolled back over the glide from wherever the roll-up got to. An animation that has not moved yet
+    // (underway) is cancelled instead, and so is every one once motion is reduced (switched on while the
+    // request ran): the row is simply back at once.
+    const back = prefersReducedMotion()
+      ? []
+      : animations.filter((animation) => animation.playState !== 'idle' && underway(animation))
+    for (const animation of animations) if (!back.includes(animation)) animation.cancel()
+    for (const animation of back) animation.reverse()
     // A reversed forwards fill ends in its before phase and shows nothing; the effects go once it is back.
-    void Promise.all(running.map((animation) => animation.finished.catch(() => undefined))).then(() => {
+    void Promise.all(back.map((animation) => animation.finished.catch(() => undefined))).then(() => {
       for (const animation of animations) animation.cancel()
       finish('restored')
     })

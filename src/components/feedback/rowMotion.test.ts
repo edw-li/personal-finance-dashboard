@@ -18,6 +18,12 @@ interface FakeAnimation {
   options: KeyframeAnimationOptions
   id: string
   playState: AnimationPlayState
+  /** 0 as made, as a real animation's is before its first frame; a test sets it to stand mid-glide. */
+  currentTime: number | null
+  playbackRate: number
+  /** Set by a reverse() from time 0 (or none): the spec's auto-rewind seeks such an animation to its END
+   *  first, so a roll-up reversed there shows its row rolled up before it unrolls (measured in Edge 158). */
+  rewoundToEnd: boolean
   cancel: ReturnType<typeof vi.fn>
   reverse: ReturnType<typeof vi.fn>
   pause: ReturnType<typeof vi.fn>
@@ -37,6 +43,9 @@ function fakeAnimate(this: HTMLElement, frames: Keyframe[], options: KeyframeAni
     options,
     id: options.id ?? '',
     playState: 'running',
+    currentTime: 0,
+    playbackRate: 1,
+    rewoundToEnd: false,
   } as FakeAnimation
   animation.finished = new Promise<FakeAnimation>((resolve, reject) => {
     end = () => {
@@ -50,7 +59,13 @@ function fakeAnimate(this: HTMLElement, frames: Keyframe[], options: KeyframeAni
   })
   animation.finished.catch(() => {})
   animation.end = end
-  animation.reverse = vi.fn()
+  animation.reverse = vi.fn(() => {
+    if (animation.currentTime === null || animation.currentTime <= 0) {
+      animation.rewoundToEnd = true
+      animation.currentTime = Number(options.duration ?? 0)
+    }
+    animation.playbackRate *= -1
+  })
   animation.pause = vi.fn(() => {
     animation.playState = 'paused'
   })
@@ -62,6 +77,10 @@ const on = (element: Element) => made.filter((animation) => animation.target ===
 const live = (element: Element) => on(element).filter((animation) => animation.playState !== 'idle')
 /** MutationObserver callbacks are microtasks; a macrotask turn runs them all. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+/** Every animation made so far, `ms` into its glide. */
+const advance = (ms: number) => {
+  for (const animation of made) animation.currentTime = ms
+}
 
 /** `count` rows of `height`px stacked from `top` in one tbody, each in the same column. */
 function table(count: number, { top = 100, height = 40 } = {}) {
@@ -177,9 +196,11 @@ describe('collapseOut', () => {
   it('restore() unrolls a refused row back and glides the rows below back down', async () => {
     const { rows } = table(3)
     const collapse = collapseOut(rows[0])
+    advance(90) // the refusal lands mid-glide
     collapse.restore()
     for (const animation of [...on(rows[0]), ...on(rows[1]), ...on(rows[2])]) {
       expect(animation.reverse).toHaveBeenCalledTimes(1)
+      expect(animation.rewoundToEnd).toBe(false) // back from where it got to
       expect(animation.cancel).not.toHaveBeenCalled()
     }
     for (const animation of made) animation.end()
@@ -188,6 +209,32 @@ describe('collapseOut', () => {
     // Restored, the row no longer waits to leave: its removal later moves nothing.
     collapse.restore()
     expect(on(rows[0])[0].reverse).toHaveBeenCalledTimes(1)
+  })
+
+  it('restore() in the frame the roll-up began puts the row straight back, never snapping it shut first', async () => {
+    const { rows } = table(3)
+    const collapse = collapseOut(rows[0])
+    collapse.restore() // a refusal before the first frame: every animation still at 0
+    expect(made).toHaveLength(3)
+    for (const animation of made) {
+      expect(animation.reverse).not.toHaveBeenCalled()
+      expect(animation.rewoundToEnd).toBe(false)
+      expect(animation.cancel).toHaveBeenCalled()
+    }
+    await expect(collapse.done).resolves.toBe('restored')
+  })
+
+  it('restore() puts the row straight back once motion is reduced, even mid-glide', async () => {
+    const { rows } = table(3)
+    const collapse = collapseOut(rows[0])
+    advance(90)
+    vi.stubGlobal('matchMedia', () => ({ matches: true })) // switched on while the request ran
+    collapse.restore()
+    for (const animation of made) {
+      expect(animation.reverse).not.toHaveBeenCalled()
+      expect(animation.cancel).toHaveBeenCalled()
+    }
+    await expect(collapse.done).resolves.toBe('restored')
   })
 
   it('restore() on a row that left with its whole list lets go without a move', async () => {
