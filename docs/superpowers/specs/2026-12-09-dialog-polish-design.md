@@ -329,8 +329,10 @@ Replaces D6 ("the backdrop closes info dialogs, never forms").
   read as the press begins). Only a popover whose trigger is inside the dialog layer counts: one the page left
   open under the dim never turns a press on the dim into an answer. A keyboard's click on the ‹ or × (detail 0)
   is always the reader's word.
-  - A press on the ‹ or × that answers moves no caret: its mousedown's default is cancelled, so the caret stays
-    where the answer put it (on Keep editing while the question stays, or back in the field being typed in).
+  - A press on the ‹ or × that answers a question moves no caret: its mousedown's default is cancelled, so the
+    caret stays where the answer put it (on Keep editing while the question stays, or back in the field being
+    typed in). A press that only closes a popover keeps the default: the popover moves no caret as it closes, and
+    the caret would otherwise fall out of the dialog.
 - The question in §4.2 decides whether a form with unsaved input closes or asks first.
 - `useFormDialog` stops passing `closeOnBackdrop: false`. So do the page dialogs that pass it today:
   - EventDetails, the comp review dialogs, AllocationTargetEditor, the set-price dialog;
@@ -484,9 +486,12 @@ dialog layer one history entry of its own, the **dialog entry**:
    - Where the Navigation API is missing, `history.go(1)` goes nowhere: the reader stays on the stale entry, whose
      address is the router's location, and the next Back lands on the same page, one wasted press.
    - A jump of more than one onto it always skips forward: the entry below it is not the one the reader left.
-   - **The entry a closed layer left ahead** (by ×, Back, or any close of step 4) is known by its `idx`, mark or
-     no mark, for as long as the reader stays on the entry right below it. A replace made in its dialog (a ‹ ›
-     month step) took its mark; a Forward onto it is still skipped as above, never shown as a copy of the page.
+   - **The entry a closed layer left ahead** (by ×, Back, or any close of step 4) is known by its `idx` and the
+     router `key` it was left with, mark or no mark, for as long as the reader stays on the entry right below it.
+     A replace made in its dialog (a ‹ › month step) took its mark; a Forward onto it is still skipped as above,
+     never shown as a copy of the page. The key keeps out an entry the router pushed at that `idx` since: the
+     router commits a location in a transition, and a route still loading leaves the tracked `idx` behind, so a
+     Back pressed meanwhile can land there from what still reads as the entry below.
 7. **Tracking `idx`.** The `idx` before a pop is tracked by a tiny child of the provider: a `useLocation()` layout
    effect writes `history.state?.idx` to a ref on every router location change. The provider updates the same
    ref itself when it pushes, swallows or replaces. The child re-renders on navigation; the provider does not.
@@ -646,8 +651,8 @@ When a save succeeds and its page closes the dialog, the dialog says so for a mo
     dock, or the Calendar's popover under the copy, whose listener skips a claimed key (review nit 2);
   - a navigation to another page ends it: a Back or Forward (`popstate`), or a router push or replace that
     changes the path (a companion link, the palette), which fires no `popstate`. A search change on the same page
-    (a ‹ › month step) does not. A page change committed with the close itself finds no beat yet, and leaves it
-    to play.
+    (a ‹ › month step) does not. The router commits a location in a transition, after the close that armed the
+    beat: a save that navigated away (none does) would see its beat cut short as the new page commits.
 - **Reduced motion.** Nothing moves:
   - the copy is still shown for the hold, with the check drawn, the fill green and the word;
   - then it is removed without a fade.
@@ -1052,8 +1057,9 @@ No migration: alembic stays at `f12026120701`.
   intervention would let Back skip the app. A dialog that opens on a cold load, or after a Back with no new
   press, has no entry. The app opts in (`backClosesDialogs` on its provider), and no entry exists outside a
   `BrowserRouter` (the router-key latch). A Back while a question is open closes nothing. The entry a closed
-  layer left ahead is skipped on Forward by its `idx` even when a replace took its mark; the entry is never
-  marked again at the replace, which would cost a source link's Back the month the reader stepped to.
+  layer left ahead is skipped on Forward by its `idx` and router key even when a replace took its mark; the
+  entry is never marked again at the replace, which would cost a source link's Back the month the reader
+  stepped to.
 - **D37.** The success beat plays only when a page closes its dialog in the commit after it was busy: the save
   resolved and the page let it go. The reader's closes, later closes, unmounts, refusals and returns to a dialog
   below never beat.
