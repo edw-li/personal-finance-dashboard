@@ -5,6 +5,7 @@ import { useDialogCompanion } from '../components/dialog/companion'
 import { chapterOf } from './anchors'
 import { GUIDE } from './content'
 import { useGuideSession } from './guideSession'
+import { useLinkOverDialogs } from './linkOverDialogs'
 import SetupProgressProvider from './SetupProgressProvider'
 import TaskDetail from './TaskDetail'
 import '../pages/GuidePage.css'
@@ -31,11 +32,14 @@ export default function GuideCompanion() {
   const dockId = inspector?.dockId ?? null
   const suspended = dockId !== null
   const companionRef = useDialogCompanion(!suspended)
+  // Its links, followed over a live dialog, close the dialogs first, at the reader's word (§8.2), as its task link does.
+  const followOverDialogs = useLinkOverDialogs()
   if (!session?.taskId) return null
   const card = GUIDE.flatMap((chapter) => chapter.cards).find((card) => [...card.tasks, ...(card.more ?? [])].some((task) => task.id === session.taskId))
   const tasks = card ? [...card.tasks, ...(card.more ?? [])] : []
   const index = tasks.findIndex((task) => task.id === session.taskId)
   const task = tasks[index]
+  const inGuide = task ? `/guide?section=${chapterOf(task.id)}#${task.id}` : '/guide'
   return (
     <aside ref={companionRef} className={`guide-companion${suspended ? ' guide-companion-paused' : ''}`} aria-label="Guide instructions" onKeyDown={(event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); session.close() }
@@ -49,8 +53,8 @@ export default function GuideCompanion() {
           {task ? <SetupProgressProvider key={task.id.startsWith('setup-') ? 'setup' : 'reference'} enabled={task.id.startsWith('setup-')}>
             <TaskDetail task={task} id="guide-companion-task" companion watch={card?.watch}
               step={{ index, count: tasks.length, numbered: card?.numbered === true, previous: tasks[index - 1] ?? null, next: tasks[index + 1] ?? null, onGo: (next) => session.select(next.id) }} />
-            <Link className="guide-return" to={`/guide?section=${chapterOf(task.id)}#${task.id}`}>Back to this task in the Guide →</Link>
-          </SetupProgressProvider> : <p>This instruction link is no longer available. <Link to="/guide">Open the Guide</Link> to find a task.</p>}
+            <Link className="guide-return" to={inGuide} onClick={(event) => followOverDialogs(event, inGuide)}>Back to this task in the Guide →</Link>
+          </SetupProgressProvider> : <p>This instruction link is no longer available. <Link to={inGuide} onClick={(event) => followOverDialogs(event, inGuide)}>Open the Guide</Link> to find a task.</p>}
         </div>
       )}
     </aside>

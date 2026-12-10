@@ -158,10 +158,10 @@ describe('GuideCompanion beside the dialog surfaces (review decision I8)', () =>
     expect(within(companion()).getByRole('heading', { name: 'Add the accounts' })).toBeTruthy()
   })
 
-  // 2026-12-09 dialog polish spec §8.2: live above the dim, the companion's task link can be followed with a dialog
-  // open. Followed at once, it took an edit's typed input away with its page. It closes the dialogs first, at the
+  // 2026-12-09 dialog polish spec §8.2: live above the dim, the companion's links can be followed with a dialog open.
+  // Followed at once, they took an edit's typed input away with its page. They close the dialogs first, at the
   // reader's word, as the dialog's × does — asking "Discard your changes?" where typed input would be lost.
-  describe('its task link, followed over a dialog', () => {
+  describe('its links, followed over a dialog', () => {
     /** Where the router stands, and the navigation that put it there. */
     let at = { address: '', key: '', type: '' }
     function Where() {
@@ -274,6 +274,27 @@ describe('GuideCompanion beside the dialog surfaces (review decision I8)', () =>
       expect(at.key).not.toBe(before)
       expect(at.address).toBe(SETTINGS)
       expect(at.type).toBe('REPLACE')
+    })
+
+    it('closes the dialogs first for its way back to the Guide too, and for Open the Guide', async () => {
+      mountAt(SPENDING)
+      act(() => api().open(editForm({ unsaved: true })))
+      const back = within(companion()).getByRole('link', { name: 'Back to this task in the Guide →' })
+      const taskInGuide = back.getAttribute('href')
+      pressLikeABrowser(back)
+      expect(question()).toBeTruthy()
+      expect(at.address).toBe(SPENDING)
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      await answered()
+      expect(editCard()).toBeNull()
+      expect(at.address).toBe(taskInGuide)
+      // A task the guide no longer has: its one link is Open the Guide.
+      cleanup()
+      mountAt('/spending?guideTask=retired-task')
+      act(() => api().open(editForm({ unsaved: false })))
+      pressLikeABrowser(within(companion()).getByRole('link', { name: 'Open the Guide' }))
+      expect(editCard()).toBeNull()
+      expect(at.address).toBe('/guide')
     })
 
     it('leaves a click that opens a new tab to the browser: the dialog stays, and so does the page', () => {
