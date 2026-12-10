@@ -122,7 +122,10 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
   const Observer = typeof ResizeObserver === 'function' ? ResizeObserver : null
   // The settle window opens at the dialog's first frame: the observer's first delivery, or an animation
   // frame, whichever comes first (the frame callback runs before that frame's layout, the delivery after
-  // it). An engine with no animation frames opens it at once: the timer alone, as a fallback.
+  // it). An engine with no animation frames opens it at once: the timer alone, as a fallback. So does one
+  // with no ResizeObserver, where nothing is placed and so nothing settles — no frame is asked for there:
+  // jsdom's, asked for by every dialog a test opens and cancelled as it closes, left a later test's own
+  // frame callback unrun (a calendar landing in the list view).
   let settling = true
   let settleTimer: number | undefined
   const openSettleWindow = () => {
@@ -131,7 +134,7 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
       settling = false
     }, MOTION_MS.fast)
   }
-  const firstFrame = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(openSettleWindow) : null
+  const firstFrame = Observer !== null && typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(openSettleWindow) : null
   if (firstFrame === null) openSettleWindow()
   // Where this script last put the dialog (its --dialog-top), and the section's natural height then.
   let placedTop: number | null = null
