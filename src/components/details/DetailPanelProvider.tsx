@@ -16,6 +16,8 @@ import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
 import { caretToKeep, closeAtReadersWord, noteBodyCaret } from '../dialog/discard'
 import type { BodyCaret } from '../dialog/discard'
+import { createDialogHistory } from '../dialog/dialogHistory'
+import DialogHistoryTracker from '../dialog/DialogHistoryTracker'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
@@ -398,6 +400,11 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const companions = useRef(new Set<HTMLElement>())
   const heldInert = useRef<HTMLElement[]>([])
 
+  // Back closes the top dialog (2026-12-09 dialog polish spec §4.3, D36): the open layer owns one history
+  // entry. Made in the first render, because a <Dialog> open on mount arms it from its own layout effect,
+  // before any effect of the provider runs; it listens from the attach effect below stepDialogBack.
+  const [dialogHistory] = useState(createDialogHistory)
+
   /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,
    *  D7) by the keyboard or touch: that lock stays, and only a wheel over the dim scrolls the page, by script
    *  (2026-12-09 dialog polish D31, dialog/wheelThrough.ts). Under a modal dock overlay the page is inert.
@@ -416,7 +423,11 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       releaseScroll.current()
       releaseScroll.current = null
     }
-  }, [])
+
+    // The layer's history entry (§4.3): armed when it fills, stepped back over once it has emptied.
+    if (dialogUp) dialogHistory.arm()
+    else dialogHistory.release()
+  }, [dialogHistory])
   // A companion registers as it mounts live and unregisters as it goes or folds; either re-applies the layers.
   const registerCompanion = useCallback<RegisterDialogCompanion>((element) => {
     companions.current.add(element)
@@ -679,6 +690,13 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const dialogsNow = stackRef.current.filter(isDialog)
     closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow.slice(-1), stepDialogBack, caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
   }, [confirm, stepDialogBack])
+  // A browser Back off the dialog entry is the reader's word, as Escape is (§4.3 step 3); a busy top
+  // dialog only swallows it (§4.4). A layout effect, so StrictMode's rehearsal detaches and attaches again.
+  useLayoutEffect(() => dialogHistory.attach({
+    onBack: () => stepDialogBack(),
+    hasDialogs: () => stackRef.current.some(isDialog),
+    topBusy: () => stackRef.current.filter(isDialog).at(-1)?.busy === true,
+  }), [dialogHistory, stepDialogBack])
 
   const closeFromBackdrop = () => {
     const pressed = backdropPress.current
@@ -941,6 +959,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   return (
     <DetailPanelContext.Provider value={api}>
       <DialogHolderContext.Provider value={holder}><DialogExitContext.Provider value={armExitCopy}>
+        <DialogHistoryTracker onLocation={dialogHistory.noteLocation} />
         <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
           <DialogCompanionContext.Provider value={registerCompanion}>{children}</DialogCompanionContext.Provider>
         </div>

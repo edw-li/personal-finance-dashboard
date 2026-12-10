@@ -1,0 +1,1062 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode, useLayoutEffect, useState } from 'react'
+import { BrowserRouter, Link, MemoryRouter, Outlet, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
+import type { Location } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
+import Dialog from './Dialog'
+import { createDialogHistory, isDialogEntry } from './dialogHistory'
+
+// 2026-12-09 dialog polish spec §4.3 (D36): Back closes the top dialog. jsdom implements pushState,
+// replaceState, and an asynchronous history.back()/go() that fires popstate two tasks later — so every
+// traversal below is awaited, and the router is a real BrowserRouter.
+
+/** Every location the router rendered, in order. A pop the provider swallows adds none. */
+let rendered: Location[] = []
+const undo: (() => void)[] = []
+
+function Where() {
+  const location = useLocation()
+  useLayoutEffect(() => {
+    rendered.push(location)
+  }, [location])
+  return <p data-testid="where">{location.pathname + location.search}</p>
+}
+
+/** A page with provider-owned dialogs (the explain dialog's kind), as the app's routes render them. */
+function Home() {
+  const panel = useDetailPanel()!
+  const [, setSearchParams] = useSearchParams()
+  const openFirst = () => panel.open({
+    id: 'first', title: 'First dialog', content: <>
+      <button type="button" onClick={() => panel.open({ id: 'second', title: 'Second dialog', content: <p>Second body</p> })}>Open second</button>
+      {/* Spending's ‹ › writes ?month= with replace (§4.3 step 5). */}
+      <button type="button" onClick={() => setSearchParams({ month: '2026-10' }, { replace: true })}>Step month</button>
+      {/* A source link: the dialog goes, and the router pushes (§4.3 step 4). */}
+      <Link to="/other" onClick={() => panel.close()}>Open source</Link>
+      {/* A quick close and reopen within one task (§4.3 step 1). */}
+      <button type="button" onClick={() => { panel.close(); openFirst() }}>Reopen</button>
+    </>,
+  })
+  return <>
+    <h1>Home page</h1>
+    <button type="button" onClick={openFirst}>Open first</button>
+    <button type="button" onClick={() => panel.open({ id: 'busy', title: 'Busy dialog', busy: true, content: <p>Saving</p> })}>Open busy</button>
+    {/* The page's own ‹ ›, with no dialog open: a replace of the page's entry. */}
+    <button type="button" onClick={() => setSearchParams({ month: '2026-11' }, { replace: true })}>Next month</button>
+    <Link to="/other">Go to other</Link>
+  </>
+}
+
+/** A page-owned <Dialog> (a form's kind): the provider only asks it to close. */
+function FormPage() {
+  const [open, setOpen] = useState(false)
+  return <>
+    <h1>Form page</h1>
+    <button type="button" onClick={() => setOpen(true)}>New record</button>
+    <Dialog id="record" open={open} title="New record" onClose={() => setOpen(false)}>
+      <button type="button" onClick={() => setOpen(false)}>Save record</button>
+    </Dialog>
+  </>
+}
+
+/** The provider as the app mounts it: a layout route's element, inside the BrowserRouter. */
+function Shell() {
+  return <DetailPanelProvider><Where /><Outlet /></DetailPanelProvider>
+}
+
+const routes = (
+  <Routes>
+    <Route element={<Shell />}>
+      <Route path="/" element={<Home />} />
+      <Route path="/form" element={<FormPage />} />
+      <Route path="/other" element={<><h1>Other page</h1><Link to="/">Go home</Link></>} />
+    </Route>
+  </Routes>
+)
+
+function renderApp() {
+  return render(<BrowserRouter>{routes}</BrowserRouter>)
+}
+
+const state = () => window.history.state as { idx?: number; key?: string; usr?: unknown } | null
+const idx = () => state()?.idx
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const dialog = () => screen.queryByRole('dialog')
+
+/** Real time passes inside act: timers fire, a traversal lands, and any React update it causes is
+ *  flushed before the assertions that follow — so "nothing changed" is a real observation. */
+const ticks = (ms = 30) => act(() => new Promise<void>((resolve) => { window.setTimeout(resolve, ms) }))
+
+/** Every pop, seen first: a capture listener added before the provider's runs before it at the target. */
+function watchPops() {
+  const pops: unknown[] = []
+  const listener = (event: PopStateEvent) => { pops.push(event.state) }
+  window.addEventListener('popstate', listener, true)
+  undo.push(() => window.removeEventListener('popstate', listener, true))
+  return pops
+}
+
+/** A bubble listener on window, as React Router's own is: it must never hear a swallowed pop. */
+function routerSideSpy() {
+  const spy = vi.fn()
+  window.addEventListener('popstate', spy)
+  undo.push(() => window.removeEventListener('popstate', spy))
+  return spy
+}
+
+/** Every new history entry from here on, the router's and the provider's. */
+function watchPushes() {
+  const push = vi.spyOn(window.history, 'pushState')
+  undo.push(() => push.mockRestore())
+  return push
+}
+
+/** navigator.userActivation, as a browser that has it answers; jsdom has none. */
+function stubActivation(hasBeenActive: boolean) {
+  Object.defineProperty(window.navigator, 'userActivation', { configurable: true, value: { hasBeenActive, isActive: hasBeenActive } })
+  undo.push(() => { delete (window.navigator as { userActivation?: unknown }).userActivation })
+}
+
+beforeEach(() => {
+  rendered = []
+  // A push, not a replace: each test starts on the LAST entry (the entries an earlier test left ahead are
+  // dropped, so history.length counts only this test's), with no router state yet. jsdom's push also
+  // cancels any traversal still queued.
+  window.history.pushState(null, '', '/')
+})
+
+afterEach(async () => {
+  cleanup()
+  undo.splice(0).forEach((run) => run())
+  // A traversal still in flight lands now, with no app left to hear it, instead of in the next test.
+  await new Promise((resolve) => setTimeout(resolve, 30))
+})
+
+describe('the platform rules §4.3 relies on', () => {
+  it('runs a capture listener at the target before an earlier bubble listener, and stopImmediatePropagation keeps that one from running', () => {
+    const order: string[] = []
+    const bubble = () => order.push('bubble')
+    const capture = (event: Event) => {
+      order.push('capture')
+      event.stopImmediatePropagation()
+    }
+    window.addEventListener('popstate', bubble)
+    window.addEventListener('popstate', capture, true)
+    try {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
+    } finally {
+      window.removeEventListener('popstate', bubble)
+      window.removeEventListener('popstate', capture, true)
+    }
+    expect(order).toEqual(['capture'])
+  })
+
+  it("numbers on from the dialog entry: the router's push reads idx from history.state, and its replace keeps idx but drops the mark", async () => {
+    renderApp()
+    const base = idx()!
+    click('Open first')
+    expect(idx()).toBe(base + 1)
+    expect(isDialogEntry(state())).toBe(true)
+
+    click('Step month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
+    expect(idx()).toBe(base + 1)
+    expect(isDialogEntry(state())).toBe(false)
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open source' }))
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(idx()).toBe(base + 2)
+  })
+})
+
+describe('Back closes the top dialog (spec §4.3, D36)', () => {
+  it('arms one entry with the same URL when the layer fills; a stacked dialog arms nothing new', () => {
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+    const href = window.location.href
+    const before = state()
+
+    click('Open first')
+    expect(window.history.length).toBe(length + 1)
+    expect(idx()).toBe(base + 1)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(window.location.href).toBe(href)
+    // The router reads the same location from it: its usr and key are the page entry's.
+    expect(state()?.key).toBe(before?.key)
+    expect(state()?.usr).toBe(before?.usr)
+
+    click('Open second')
+    expect(screen.getByRole('dialog', { name: 'Second dialog' })).toBeTruthy()
+    expect(window.history.length).toBe(length + 1)
+    expect(idx()).toBe(base + 1)
+  })
+
+  it('× closes the layer and steps back over its entry; the router never sees that pop', async () => {
+    const routerSide = routerSideSpy()
+    renderApp()
+    const base = idx()!
+    const href = window.location.href
+    click('Open first')
+    const seen = rendered.length
+
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    expect(dialog()).toBeNull()
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    expect(isDialogEntry(state())).toBe(false)
+    expect(window.location.href).toBe(href)
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('Back closes the top dialog and stays on the page, with the same URL', async () => {
+    const routerSide = routerSideSpy()
+    renderApp()
+    const base = idx()!
+    const href = window.location.href
+    click('Open first')
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(isDialogEntry(state())).toBe(false)
+    expect(window.location.href).toBe(href)
+    expect(screen.getByRole('heading', { name: 'Home page' })).toBeTruthy()
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('steps one level per Back when dialogs are stacked: the dialog below takes the entry back by stepping forward onto it, never by a new push', async () => {
+    const pops = watchPops()
+    const routerSide = routerSideSpy()
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+    click('Open first')
+    click('Open second')
+    const pushes = watchPushes()
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'First dialog' })).toBeTruthy())
+    expect(screen.queryByRole('dialog', { name: 'Second dialog' })).toBeNull()
+    // The reader's Back, then the step forward onto the entry it left: the same entry, armed again.
+    await waitFor(() => expect(pops).toHaveLength(2))
+    await ticks()
+    expect(pops.map(isDialogEntry)).toEqual([false, true])
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(base + 1)
+    expect(window.history.length).toBe(length + 1)
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(pops).toHaveLength(3)
+    expect(idx()).toBe(base)
+    expect(isDialogEntry(state())).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Home page' })).toBeTruthy()
+    // No entry was made after a Back (Chromium's intervention would let the next Back skip the app).
+    expect(pushes).not.toHaveBeenCalled()
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('swallows a Back while the top dialog is busy, and steps forward onto the entry again: nothing closes, nothing is pushed (§4.4)', async () => {
+    const pops = watchPops()
+    const routerSide = routerSideSpy()
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+    click('Open busy')
+    const pushes = watchPushes()
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    await ticks()
+    expect(pops.map(isDialogEntry)).toEqual([false, true])
+    expect(screen.getByRole('dialog', { name: 'Busy dialog' })).toBeTruthy()
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(base + 1)
+    expect(window.history.length).toBe(length + 1)
+    expect(pushes).not.toHaveBeenCalled()
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+
+    // And it is armed: the next Back is swallowed again.
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(4))
+    await ticks()
+    expect(screen.getByRole('dialog', { name: 'Busy dialog' })).toBeTruthy()
+    expect(idx()).toBe(base + 1)
+    expect(routerSide).not.toHaveBeenCalled()
+  })
+
+  it('keeps the entry when the layer empties and fills again within one task', async () => {
+    const pops = watchPops()
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+    click('Open first')
+
+    click('Reopen')
+    expect(screen.getByRole('dialog', { name: 'First dialog' })).toBeTruthy()
+    await ticks()
+    expect(pops).toHaveLength(0)
+    expect(window.history.length).toBe(length + 1)
+    expect(idx()).toBe(base + 1)
+    expect(isDialogEntry(state())).toBe(true)
+  })
+
+  it('asks a page-owned dialog to close; and a page closing its own dialog steps back over the entry', async () => {
+    window.history.replaceState(null, '', '/form')
+    const routerSide = routerSideSpy()
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+
+    click('New record')
+    expect(screen.getByRole('dialog', { name: 'New record' })).toBeTruthy()
+    expect(idx()).toBe(base + 1)
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(isDialogEntry(state())).toBe(false)
+
+    // Opened again right below the entry that Back left, the layer steps forward onto it.
+    click('New record')
+    await waitFor(() => expect(isDialogEntry(state())).toBe(true))
+    expect(idx()).toBe(base + 1)
+    expect(window.history.length).toBe(length + 1)
+    // The page's own close, as after a save: the dialog entry is consumed, not left for Back to find.
+    click('Save record')
+    expect(dialog()).toBeNull()
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    expect(isDialogEntry(state())).toBe(false)
+    expect(window.location.pathname).toBe('/form')
+    expect(routerSide).not.toHaveBeenCalled()
+  })
+})
+
+describe('carrying the URL down (spec §4.3 step 5)', () => {
+  it('a replace made while a dialog was open stays a replace once × steps back: the address matches the router, with no extra entry', async () => {
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+    click('Open first')
+    click('Step month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
+    const routerKey = rendered.at(-1)?.key
+
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    expect(window.location.pathname + window.location.search).toBe('/?month=2026-10')
+    expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10')
+    // The base entry is the router's location now: its key, its own idx, and no mark.
+    expect(state()?.key).toBe(routerKey)
+    expect(isDialogEntry(state())).toBe(false)
+    // The dialog entry is still ahead (a stale copy); the next push takes its place.
+    expect(window.history.length).toBe(length + 1)
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(window.history.length).toBe(length + 1)
+    expect(idx()).toBe(base + 1)
+
+    // Back from there lands on the month the reader left, never on the URL from before the replace.
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Home page' })
+    expect(window.location.search).toBe('?month=2026-10')
+    expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10')
+  })
+
+  it('carries a replaced URL down on Back too', async () => {
+    renderApp()
+    const base = idx()!
+    click('Open first')
+    click('Step month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(window.location.search).toBe('?month=2026-10')
+    expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10')
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('carries down a replace the router made while its own step back was in flight', async () => {
+    renderApp()
+    const base = idx()!
+    click('Open first')
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    // The release task has run history.back(); the page replaces its entry before that pop lands.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    click('Next month')
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(screen.getByTestId('where').textContent).toBe('/?month=2026-11')
+    expect(state()?.key).toBe(rendered.at(-1)?.key)
+    expect(isDialogEntry(state())).toBe(false)
+  })
+})
+
+describe('taking the entry back: a step forward, never a new push (Chromium history manipulation intervention)', () => {
+  it("steps forward onto the entry × left ahead when a dialog opens again, with the router's latest URL written into it", async () => {
+    const routerSide = routerSideSpy()
+    renderApp()
+    const length = window.history.length
+    const base = idx()!
+    click('Open first')
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    // The page's own replace, with the old dialog entry still ahead: a copy of the URL before it.
+    click('Next month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-11'))
+    const routerKey = rendered.at(-1)?.key
+    const seen = rendered.length
+    const pushes = watchPushes()
+
+    click('Open first')
+    await waitFor(() => expect(isDialogEntry(state())).toBe(true))
+    expect(idx()).toBe(base + 1)
+    expect(window.history.length).toBe(length + 1)
+    expect(pushes).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(state()?.key).toBe(routerKey)
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(state()?.key).toBe(routerKey)
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('marks again a dialog entry the router replaced, when it steps forward onto it: left behind later, it is skipped', async () => {
+    renderApp()
+    const base = idx()!
+    click('Open first')
+    // The router's replace drops the mark.
+    click('Step month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
+    expect(isDialogEntry(state())).toBe(false)
+    click('Open second')
+
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Second dialog' })).toBeNull())
+    await waitFor(() => expect(isDialogEntry(state())).toBe(true))
+    expect(idx()).toBe(base + 1)
+    expect(window.location.search).toBe('?month=2026-10')
+
+    // A source link leaves it behind; Back from there skips it in one step.
+    fireEvent.click(screen.getByRole('link', { name: 'Open source' }))
+    await screen.findByRole('heading', { name: 'Other page' })
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Home page' })
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(window.location.search).toBe('?month=2026-10')
+  })
+
+  it('gives a dialog that opens on a page reached by Back or Forward no entry until the reader presses something', async () => {
+    stubActivation(true)
+    let reopen: (() => void) | null = null
+    function Arrive() {
+      const [open, setOpen] = useState(true)
+      useLayoutEffect(() => {
+        reopen = () => setOpen(true)
+      })
+      return <>
+        <h1>Arrival page</h1>
+        <button type="button" onClick={() => setOpen(true)}>Open again</button>
+        <Dialog id="arrival" open={open} title="Arrival dialog" onClose={() => setOpen(false)}><p>Arrived</p></Dialog>
+      </>
+    }
+    render(<BrowserRouter><Routes><Route element={<Shell />}>
+      <Route path="/" element={<Link to="/arrive">Go arrive</Link>} />
+      <Route path="/arrive" element={<Arrive />} />
+    </Route></Routes></BrowserRouter>)
+    const base = idx()!
+
+    // A press: the router's push, then the arrival's own entry.
+    fireEvent.click(screen.getByRole('link', { name: 'Go arrive' }))
+    await screen.findByRole('dialog', { name: 'Arrival dialog' })
+    expect(idx()).toBe(base + 2)
+    expect(isDialogEntry(state())).toBe(true)
+
+    // Back closes it, Back goes home, and Forward comes back to the arrival.
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    window.history.back()
+    await screen.findByRole('link', { name: 'Go arrive' })
+    const length = window.history.length
+    window.history.forward()
+    await screen.findByRole('dialog', { name: 'Arrival dialog' })
+    await ticks()
+    expect(idx()).toBe(base + 1)
+    expect(isDialogEntry(state())).toBe(false)
+    expect(window.history.length).toBe(length)
+
+    // Esc is no activation, and neither is a script's open.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(dialog()).toBeNull())
+    act(() => reopen!())
+    expect(screen.getByRole('dialog', { name: 'Arrival dialog' })).toBeTruthy()
+    await ticks()
+    expect(isDialogEntry(state())).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(dialog()).toBeNull())
+
+    // A press is.
+    click('Open again')
+    expect(idx()).toBe(base + 2)
+    expect(isDialogEntry(state())).toBe(true)
+  })
+
+  it('gives a dialog that opens on a cold load no entry: the document was never activated', async () => {
+    stubActivation(false)
+    window.history.replaceState(null, '', '/form')
+    const length = window.history.length
+    renderApp()
+    click('New record')
+    expect(dialog()).toBeTruthy()
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(isDialogEntry(state())).toBe(false)
+  })
+})
+
+describe('stale dialog entries (spec §4.3 steps 4 and 6)', () => {
+  it('a router push from inside a dialog leaves its entry behind; Back from the new page skips it, and so does Forward', async () => {
+    renderApp()
+    const base = idx()!
+    click('Open first')
+    fireEvent.click(screen.getByRole('link', { name: 'Open source' }))
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(dialog()).toBeNull()
+    await ticks()
+    // Never stepped back over: that would undo the navigation.
+    expect(screen.getByRole('heading', { name: 'Other page' })).toBeTruthy()
+    expect(idx()).toBe(base + 2)
+
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Home page' })
+    expect(idx()).toBe(base)
+    expect(dialog()).toBeNull()
+
+    window.history.forward()
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(idx()).toBe(base + 2)
+  })
+
+  it('Forward onto a stale entry at the end of history stays swallowed: same page, same address', async () => {
+    const routerSide = routerSideSpy()
+    renderApp()
+    const base = idx()!
+    const href = window.location.href
+    click('Open first')
+    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    const seen = rendered.length
+
+    window.history.forward()
+    await waitFor(() => expect(idx()).toBe(base + 1))
+    await ticks()
+    expect(window.location.href).toBe(href)
+    expect(rendered.length).toBe(seen)
+    expect(routerSide).not.toHaveBeenCalled()
+
+    // A dialog opened there arms on top of it, and Back still closes it.
+    click('Open first')
+    expect(idx()).toBe(base + 2)
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base + 1)
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('gives a multi-step jump below the dialog entry to the router, and never mistakes a later entry at its idx for it', async () => {
+    renderApp()
+    const base = idx()!
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Go home' }))
+    await screen.findByRole('heading', { name: 'Home page' })
+    click('Open first')
+    expect(idx()).toBe(base + 3)
+
+    // The history menu's jump of two: the router's pop. The provider-owned dialog stays open over it.
+    window.history.go(-2)
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(idx()).toBe(base + 1)
+    // Two pushes put a NEW entry where the dialog entry was.
+    fireEvent.click(screen.getByRole('link', { name: 'Go home' }))
+    await screen.findByRole('heading', { name: 'Home page' })
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(idx()).toBe(base + 3)
+
+    // Back from it is the router's: it goes home, and the address and the router agree.
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Home page' })
+    expect(idx()).toBe(base + 2)
+    expect(window.location.pathname).toBe('/')
+    expect(screen.getByTestId('where').textContent).toBe('/')
+  })
+
+  it('leaves alone an entry another document marked (a reload): the router has it', async () => {
+    renderApp()
+    const base = idx()!
+    // As a reload on a dialog entry leaves it: marked by the document before this one.
+    window.history.replaceState({ ...state(), dialogEntry: 'dialog-another-document' }, '', window.location.href)
+    expect(isDialogEntry(state())).toBe(false)
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    await screen.findByRole('heading', { name: 'Other page' })
+
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Home page' })
+    await ticks()
+    // Not skipped: a skip would step onto the previous document's entry and reload the page.
+    expect(idx()).toBe(base)
+  })
+})
+
+describe('where the feature is off', () => {
+  it('pushes nothing under a MemoryRouter, even with a BrowserRouter entry left in history.state', async () => {
+    window.history.replaceState({ usr: null, key: 'left-behind', idx: 3 }, '', '/')
+    const length = window.history.length
+    render(<MemoryRouter>{routes}</MemoryRouter>)
+    click('Open first')
+    expect(dialog()).toBeTruthy()
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(state()).toEqual({ usr: null, key: 'left-behind', idx: 3 })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(dialog()).toBeNull()
+    await ticks()
+    expect(window.history.length).toBe(length)
+  })
+
+  it('pushes nothing under a fresh MemoryRouter', async () => {
+    const length = window.history.length
+    render(<MemoryRouter>{routes}</MemoryRouter>)
+    click('Open first')
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(state()).toBeNull()
+  })
+
+  it('pushes nothing without a router', async () => {
+    window.history.replaceState({ usr: null, key: 'default', idx: 0 }, '', '/')
+    const length = window.history.length
+    function Bare() {
+      const panel = useDetailPanel()!
+      return <button type="button" onClick={() => panel.open({ id: 'bare', title: 'Bare dialog', content: <p>Body</p> })}>Open bare</button>
+    }
+    render(<DetailPanelProvider><Bare /></DetailPanelProvider>)
+    click('Open bare')
+    expect(dialog()).toBeTruthy()
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(isDialogEntry(state())).toBe(false)
+  })
+})
+
+describe('mounting', () => {
+  it('works for a provider mounted after the router, as the app mounts it behind its splash: the router listened first', async () => {
+    const routerSide = routerSideSpy()
+    function Splash() {
+      const [ready, setReady] = useState(false)
+      return ready ? routes : <button type="button" onClick={() => setReady(true)}>Sign in</button>
+    }
+    render(<BrowserRouter><Splash /></BrowserRouter>)
+    click('Sign in')
+    const base = idx()!
+    click('Open first')
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('arms once under StrictMode, whose rehearsal detaches and attaches again', async () => {
+    render(<StrictMode><BrowserRouter>{routes}</BrowserRouter></StrictMode>)
+    const length = window.history.length
+    const base = idx()!
+    click('Open first')
+    expect(window.history.length).toBe(length + 1)
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+  })
+
+  it('arms a <Dialog> open on mount, from its own layout effect before the provider has listened', async () => {
+    function OpenOnMount() {
+      const [open, setOpen] = useState(true)
+      return <Dialog id="arrival" open={open} title="Arrival dialog" onClose={() => setOpen(false)}><p>Arrived</p></Dialog>
+    }
+    window.history.replaceState(null, '', '/arrive')
+    render(<BrowserRouter><Routes><Route element={<Shell />}><Route path="/arrive" element={<OpenOnMount />} /></Route></Routes></BrowserRouter>)
+    const base = idx()! - 1
+    expect(screen.getByRole('dialog', { name: 'Arrival dialog' })).toBeTruthy()
+    expect(isDialogEntry(state())).toBe(true)
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(window.location.pathname).toBe('/arrive')
+  })
+
+  it('never steps back for a layer that emptied in the task its provider unmounted (a close, then a sign-out)', async () => {
+    const pops = watchPops()
+    function Page({ onSignOut }: { onSignOut: () => void }) {
+      const panel = useDetailPanel()!
+      return <button type="button" onClick={() => panel.open({ id: 'last', title: 'Last dialog', content:
+        <button type="button" onClick={() => { panel.close(); onSignOut() }}>Close and sign out</button> })}>Open last</button>
+    }
+    function Session() {
+      const [signedIn, setSignedIn] = useState(true)
+      return signedIn ? <DetailPanelProvider><Page onSignOut={() => setSignedIn(false)} /></DetailPanelProvider> : <p>Signed out</p>
+    }
+    render(<BrowserRouter><Session /></BrowserRouter>)
+    const base = idx()!
+    click('Open last')
+    expect(idx()).toBe(base + 1)
+
+    click('Close and sign out')
+    expect(screen.getByText('Signed out')).toBeTruthy()
+    await ticks()
+    expect(pops).toHaveLength(0)
+    expect(idx()).toBe(base + 1)
+  })
+
+  it('leaves history alone when the provider unmounts with a dialog open (a sign-out)', async () => {
+    const pops = watchPops()
+    const view = renderApp()
+    const base = idx()!
+    click('Open first')
+    view.unmount()
+    await ticks()
+    expect(pops).toHaveLength(0)
+    expect(idx()).toBe(base + 1)
+  })
+})
+
+describe('createDialogHistory, alone', () => {
+  // React Router's entry shape, written by hand: { usr, key, idx }.
+  const at = (index: number, key: string, url = '/') => window.history.replaceState({ usr: null, key, idx: index }, '', url)
+
+  function make(options: { dialogs?: () => boolean; busy?: () => boolean } = {}) {
+    const history = createDialogHistory()
+    const onBack = vi.fn()
+    const detach = history.attach({ onBack, hasDialogs: options.dialogs ?? (() => true), topBusy: options.busy ?? (() => false) })
+    undo.push(detach)
+    return { history, onBack, detach }
+  }
+
+  it('stays off until the router says its location is the entry: no key match, no entry', () => {
+    at(0, 'k-page')
+    const length = window.history.length
+    const { history } = make()
+    history.arm()
+    history.noteLocation('k-memory')
+    history.arm()
+    expect(window.history.length).toBe(length)
+    history.noteLocation('k-page')
+    history.arm()
+    expect(window.history.length).toBe(length + 1)
+    expect(idx()).toBe(1)
+  })
+
+  it('never pushes while its own step back is in flight: a dialog that opens then steps forward onto the entry once that pop lands', async () => {
+    at(4, 'k-page')
+    const pops = watchPops()
+    let dialogs = true
+    const { history } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    history.arm()
+    expect(idx()).toBe(5)
+    const length = window.history.length
+    dialogs = false
+    history.release()
+    // The release task has run history.back(); a dialog opens before that pop lands.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const pushes = watchPushes()
+    dialogs = true
+    history.arm()
+    expect(pops).toHaveLength(0)
+
+    // Our step back, then our step forward onto the same entry.
+    await waitFor(() => expect(pops).toHaveLength(2))
+    expect(pops.map(isDialogEntry)).toEqual([false, true])
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(5)
+    expect(window.history.length).toBe(length)
+    expect(pushes).not.toHaveBeenCalled()
+  })
+
+  it('lets a router push that lands before its step back win: nothing is consumed, and the entry is left behind, stale', async () => {
+    at(2, 'k-page')
+    let dialogs = true
+    const { history, onBack } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    history.arm()
+    dialogs = false
+    history.release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The router pushes in between (jsdom cancels the pending back; a browser may run it after).
+    window.history.pushState({ usr: null, key: 'k-next', idx: 4 }, '', '/next')
+    history.noteLocation('k-next')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(window.location.pathname).toBe('/next')
+    expect(idx()).toBe(4)
+
+    // Back from the new page skips the stale entry to the page below it.
+    window.history.back()
+    await waitFor(() => expect(idx()).toBe(2))
+    expect(window.location.pathname).toBe('/')
+    expect(onBack).not.toHaveBeenCalled()
+  })
+
+  it('drops its own step back once the router has moved on, so a dialog on the new page gets its entry at once', async () => {
+    at(2, 'k-page')
+    let dialogs = true
+    const { history } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    history.arm()
+    dialogs = false
+    history.release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    window.history.pushState({ usr: null, key: 'k-next', idx: 4 }, '', '/next')
+    history.noteLocation('k-next')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    dialogs = true
+    history.arm()
+    expect(idx()).toBe(5)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(window.location.pathname).toBe('/next')
+  })
+
+  it('takes the entry back after a detach that came between a Back and its step forward', async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    const { history, onBack, detach } = make()
+    // An effect run again in that task: the detach cancels the pending step, the attach schedules it anew.
+    onBack.mockImplementation(() => {
+      detach()
+      undo.push(history.attach({ onBack: () => {}, hasDialogs: () => true, topBusy: () => false }))
+    })
+    history.noteLocation('k-page')
+    history.arm()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    expect(idx()).toBe(1)
+    expect(isDialogEntry(state())).toBe(true)
+  })
+
+  it('swallows a Back while busy without asking, and steps forward onto the entry again', async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    const { history, onBack } = make({ busy: () => true })
+    history.noteLocation('k-page')
+    history.arm()
+    const pushes = watchPushes()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(1)
+    expect(onBack).not.toHaveBeenCalled()
+    expect(pushes).not.toHaveBeenCalled()
+  })
+
+  it("steps forward with the router's latest entry: a replace made as the top dialog closed is written into the entry stepped onto", async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    const { history, onBack } = make()
+    // As the provider's close of a stacked dialog does: the one below arms at once, and the closed
+    // dialog's onClose then replaces the page's entry. The router's own commit comes later.
+    onBack.mockImplementation(() => {
+      history.arm()
+      window.history.replaceState({ usr: null, key: 'k-month', idx: 0 }, '', '/?month=2026-11')
+    })
+    history.noteLocation('k-page')
+    history.arm()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    expect(idx()).toBe(1)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(state()?.key).toBe('k-month')
+  })
+
+  it("steps forward with the router's latest entry: a replace committed while the step is in flight is written in too", async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    const { history, onBack } = make()
+    onBack.mockImplementation(() => {
+      // A task later, after the step forward has started.
+      window.setTimeout(() => {
+        window.history.replaceState({ usr: null, key: 'k-month', idx: 0 }, '', '/?month=2026-11')
+        history.noteLocation('k-month')
+      }, 0)
+    })
+    history.noteLocation('k-page')
+    history.arm()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    expect(idx()).toBe(1)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(state()?.key).toBe('k-month')
+  })
+
+  it('steps back over the entry it stepped forward onto when the layer emptied while that step was in flight', async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    let dialogs = true
+    const { history, onBack } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    history.arm()
+    const forward = vi.spyOn(window.history, 'forward')
+    undo.push(() => forward.mockRestore())
+    // The last dialog closes right after the step forward starts.
+    forward.mockImplementation(function (this: History) {
+      History.prototype.forward.call(this)
+      dialogs = false
+      history.release()
+    })
+    window.history.back()
+    // The reader's Back, our step forward, and our step back again.
+    await waitFor(() => expect(pops).toHaveLength(3))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(pops.map(isDialogEntry)).toEqual([false, true, false])
+    expect(idx()).toBe(0)
+    expect(onBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('pushes again once the router has pushed from below the entry it left: that push discarded it', async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    let dialogs = true
+    const { history, onBack } = make({ dialogs: () => dialogs })
+    onBack.mockImplementation(() => { dialogs = false })
+    history.noteLocation('k-page')
+    history.arm()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    // The router's push takes the place of the entry left ahead; a dialog opens on the new page.
+    window.history.pushState({ usr: null, key: 'k-next', idx: 1 }, '', '/next')
+    dialogs = true
+    history.arm()
+    expect(idx()).toBe(2)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(window.location.pathname).toBe('/next')
+  })
+
+  it.each([
+    ['a key', () => fireEvent.keyDown(document, { key: 'Enter' })],
+    ['a mouse press', () => fireEvent.mouseDown(document.body)],
+    ["a touch's end", () => fireEvent.touchEnd(document.body)],
+    ['a click', () => fireEvent.click(document.body)],
+  ])('pushes after a back or forward only once %s activates the page again; Esc does not', async (_, activate) => {
+    stubActivation(true)
+    at(0, 'k-page')
+    const pops = watchPops()
+    let dialogs = false
+    const { history } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    // An activation, then a pop (the reader's Back between two pages): that activation no longer counts.
+    fireEvent.click(document.body)
+    window.history.pushState({ usr: null, key: 'k-next', idx: 1 }, '', '/next')
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(1))
+    history.noteLocation('k-page')
+    dialogs = true
+    history.arm()
+    expect(isDialogEntry(state())).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    history.arm()
+    expect(isDialogEntry(state())).toBe(false)
+
+    activate()
+    history.arm()
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(1)
+  })
+
+  it('pushes nothing on a document the reader never activated, whatever events a script sends', () => {
+    stubActivation(false)
+    at(0, 'k-page')
+    const { history } = make()
+    history.noteLocation('k-page')
+    fireEvent.click(document.body)
+    history.arm()
+    expect(isDialogEntry(state())).toBe(false)
+    expect(idx()).toBe(0)
+  })
+
+  it('stops hearing the reader once detached', () => {
+    stubActivation(true)
+    at(0, 'k-page')
+    const { history, detach } = make()
+    history.noteLocation('k-page')
+    detach()
+    fireEvent.click(document.body)
+    history.arm()
+    expect(isDialogEntry(state())).toBe(false)
+  })
+
+  it('asks onBack once per Back off the armed entry, and not when the layer is gone by then', async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    let dialogs = true
+    const { history, onBack } = make({ dialogs: () => dialogs })
+    onBack.mockImplementation(() => { dialogs = false })
+    history.noteLocation('k-page')
+    history.arm()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(onBack).toHaveBeenCalledTimes(1)
+    expect(idx()).toBe(0)
+    expect(isDialogEntry(state())).toBe(false)
+  })
+
+  it('keeps the armed entry across a detach and takes a release the detach cancelled', async () => {
+    at(0, 'k-page')
+    let dialogs = true
+    const { history, detach } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    history.arm()
+    detach()
+    dialogs = false
+    history.release()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(idx()).toBe(1)
+    undo.push(history.attach({ onBack: () => {}, hasDialogs: () => dialogs, topBusy: () => false }))
+    await waitFor(() => expect(idx()).toBe(0))
+    expect(isDialogEntry(state())).toBe(false)
+  })
+})
