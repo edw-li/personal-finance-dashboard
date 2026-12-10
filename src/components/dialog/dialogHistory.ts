@@ -224,6 +224,10 @@ export function createDialogHistory(): DialogHistory {
   // The `idx` of a dialog entry of ours right ahead of the reader: a swallowed pop just left it. Good
   // while the reader stays on the entry right below it.
   let ahead: number | null = null
+  // That entry's router key as it was left. A router push since put an entry of its own at that `idx`, with a fresh
+  // key: one whose commit is still pending (a route still loading) when the reader presses Back is never taken for
+  // ours, though the `idx` tracked before the pop still says the reader is right below it.
+  let aheadKey = 'default'
   let traversal: Traversal | null = null
   let releaseTimer: number | null = null
   let rearmTimer: number | null = null
@@ -324,7 +328,7 @@ export function createDialogHistory(): DialogHistory {
     currentIdx = idx
     // A Forward onto the entry a closed layer left right ahead: ours, mark or no mark. A replace made in its dialog
     // (a ‹ › month step) took the mark, and the router would show it as a copy of the page (step 6).
-    const ownAhead = ahead !== null && from === ahead - 1 && idx === ahead
+    const ownAhead = ahead !== null && from === ahead - 1 && idx === ahead && keyOf(state) === aheadKey
     // The reader moved: no entry of ours is right ahead, unless this pop leaves one there (below).
     ahead = null
 
@@ -336,6 +340,7 @@ export function createDialogHistory(): DialogHistory {
         rewriteCurrent(step.entry, false)
         routerEntry = currentEntry()
         ahead = step.idx
+        aheadKey = keyOf(step.entry.state)
         // A dialog that opened while the step was in flight takes the entry back on the next task.
         scheduleRearm()
         return
@@ -363,6 +368,7 @@ export function createDialogHistory(): DialogHistory {
         // A layer still open on the next task (a dialog below, a busy one, a question) steps forward onto
         // the entry again: never a new push, which Chromium would not honour after this pop.
         ahead = leaving.idx
+        aheadKey = keyOf(leaving.entry.state)
         scheduleRearm()
         if (!hooks.topBusy()) hooks.onBack()
         return

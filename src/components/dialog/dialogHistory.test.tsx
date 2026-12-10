@@ -1608,6 +1608,35 @@ describe('createDialogHistory, alone', () => {
     expect(isDialogEntry(state())).toBe(false)
   })
 
+  it("never takes an entry the router pushed where the entry left ahead was for it: a Back while two pushes are still loading is the router's", async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    const routerSide = routerSideSpy()
+    let dialogs = true
+    const { history, onBack } = make({ dialogs: () => dialogs })
+    history.noteLocation('k-page')
+    history.arm()
+    dialogs = false
+    history.release()
+    // The step back lands, swallowed: the dialog entry is left ahead, at idx 1.
+    await waitFor(() => expect(pops).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(idx()).toBe(0)
+    // Two router pushes whose routes are still loading: their commits are pending, so the history has heard of
+    // neither, and the idx it tracked is still the page's.
+    window.history.pushState({ usr: null, key: 'k-a', idx: 1 }, '', '/a')
+    window.history.pushState({ usr: null, key: 'k-b', idx: 2 }, '', '/b')
+    window.history.back()
+    await waitFor(() => expect(routerSide).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(idx()).toBe(1)
+    expect(window.location.pathname).toBe('/a')
+    expect(state()?.key).toBe('k-a')
+    expect(isDialogEntry(state())).toBe(false)
+    expect(pops).toHaveLength(2)
+    expect(onBack).not.toHaveBeenCalled()
+  })
+
   it('arms nothing between a detach and the next attach, which then takes the entry: no entry is pushed that nothing would release', async () => {
     at(0, 'k-page')
     const length = window.history.length
