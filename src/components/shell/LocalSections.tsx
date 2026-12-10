@@ -245,18 +245,31 @@ export function LocalSectionPanel<T extends string>({ state, section, children, 
   // so the first effect run IS the arrival — the initially active section does not animate; the
   // page body's own entrance already covers it — and every later activation, first visit or
   // revisit, does.
+  //
+  // It comes from the side of the tab that was chosen (2026-12-09 dialog polish spec §9.2, D47): 12px
+  // from the right when the new tab stands right of the one before it, from the left otherwise — a Back
+  // (POP) between sections by the same rule, the order being the tab list's. `shownRef` is the section
+  // shown as of this panel's last commit: every panel renders on every section change (an inactive one
+  // renders null), and the effect that records it is declared after the one that reads it.
   const arrivalRef = useRef(true)
+  const shownRef = useRef(state.section)
   useLayoutEffect(() => {
     const arrival = arrivalRef.current
     arrivalRef.current = false
     if (!active || arrival) return
     const el = ref.current
     if (el === null || prefersReducedMotion() || typeof el.animate !== 'function') return
+    const order = (id: T) => state.sections.findIndex((item) => item.id === id)
+    const side = order(section) > order(shownRef.current) ? '12px 0' : '-12px 0'
     el.animate(
-      [{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: 'none' }],
+      [{ opacity: 0, translate: side }, { opacity: 1, translate: 'none' }],
       { duration: MOTION_MS.xfade, easing: EASE_OUT, fill: 'backwards' },
     )
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on `active` alone: a page's tab list may be a new array every render (its badges), and only an activation fades
   }, [active])
+  useLayoutEffect(() => {
+    shownRef.current = state.section
+  }, [state.section])
   if (!active && (!keepMounted || !visited)) return null
   return <LocalSectionVisibility.Provider value={active}><section ref={ref} id={state.panelId(section)} role="tabpanel" aria-labelledby={state.tabId(section)} hidden={!active} className={`local-section-panel${className ? ` ${className}` : ''}`}>{children}</section></LocalSectionVisibility.Provider>
 }
