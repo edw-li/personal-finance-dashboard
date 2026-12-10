@@ -12,16 +12,18 @@ afterEach(cleanup)
 const settle = () => act(async () => {})
 
 describe('asksFirst — who asks before closing (2026-12-09 dialog polish spec D34, D35)', () => {
-  it('asks when one entry would lose typed input and none is busy', () => {
+  it('asks when an entry would lose typed input and is not busy itself', () => {
     expect(asksFirst([{ unsaved: true }])).toBe(true)
     expect(asksFirst([{}, { unsaved: true }])).toBe(true)
+    // A save in flight in another entry (one below) does not keep an unsaved one from asking.
+    expect(asksFirst([{ busy: true }, { unsaved: true }])).toBe(true)
   })
 
-  it('never for entries that lose nothing, nor while one is busy (spec §4.4)', () => {
+  it('never for entries that lose nothing, nor for one whose own save is in flight (spec §4.4)', () => {
     expect(asksFirst([])).toBe(false)
     expect(asksFirst([{}, { unsaved: false }])).toBe(false)
     expect(asksFirst([{ unsaved: true, busy: true }])).toBe(false)
-    expect(asksFirst([{ busy: true }, { unsaved: true }])).toBe(false)
+    expect(asksFirst([{ busy: true }, { unsaved: true, busy: true }])).toBe(false)
   })
 })
 
@@ -130,10 +132,10 @@ describe('closeAtReadersWord — the question (D35), with a stand-in confirm', (
     expect(document.activeElement).toBe(field)
   })
 
-  it('never asks while an entry it would put away is busy: the close runs as it does today', () => {
+  it('never asks for an entry whose own save is in flight: the close runs as it does today', () => {
     const { ask } = standIn()
     const proceed = vi.fn()
-    closeAtReadersWord({ current: false }, ask, layer().close, [{ unsaved: true }, { busy: true }], proceed)
+    closeAtReadersWord({ current: false }, ask, layer().close, [{}, { unsaved: true, busy: true }], proceed)
     expect(ask).not.toHaveBeenCalled()
     expect(proceed).toHaveBeenCalledTimes(1)
   })

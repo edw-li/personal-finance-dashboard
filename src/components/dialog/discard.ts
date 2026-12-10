@@ -20,10 +20,11 @@ export interface Closing {
   busy?: boolean
 }
 
-/** A reader's close of `entries` asks first: one of them would lose typed input, and none is busy. A
- *  busy dialog's close stays what it is today (spec §4.4): the question never stands in a save's way. */
+/** A reader's close of `entries` asks first when one of them would lose typed input and is not busy. A
+ *  busy dialog's close stays what it is today (spec §4.4): the question never stands in its own save's
+ *  way. A busy dialog below an unsaved one does not keep that one from asking. */
 export function asksFirst(entries: readonly Closing[]): boolean {
-  return entries.some((entry) => entry.unsaved === true) && !entries.some((entry) => entry.busy === true)
+  return entries.some((entry) => entry.unsaved === true && entry.busy !== true)
 }
 
 type Ask = (options: ConfirmOptions) => Promise<boolean>
