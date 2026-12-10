@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { useDetailPanel } from '../components/details/DetailPanelProvider'
+import { useDialogCompanion } from '../components/dialog/companion'
 import { chapterOf } from './anchors'
 import { GUIDE } from './content'
 import { useGuideSession } from './guideSession'
@@ -23,17 +24,20 @@ export default function GuideCompanion() {
       document.getElementById('guide-companion-task')?.focus({ preventScroll: true })
     }
   }, [taskId])
+  // Folds for the dock (the assistant) only (2026-12-09 dialog surfaces spec §10.1, I8). A dialog leaves it live
+  // (2026-12-09 dialog polish spec §8.2, D43, replacing D19): registered with the provider, it stays readable and
+  // clickable above the dim while everything beside it is inert, and guideCompanion.css keeps the dialogs clear of
+  // it. Folded, it is a page element again, under the dim with the page.
+  const dockId = inspector?.dockId ?? null
+  const suspended = dockId !== null
+  const companionRef = useDialogCompanion(!suspended)
   if (!session?.taskId) return null
   const card = GUIDE.flatMap((chapter) => chapter.cards).find((card) => [...card.tasks, ...(card.more ?? [])].some((task) => task.id === session.taskId))
   const tasks = card ? [...card.tasks, ...(card.more ?? [])] : []
   const index = tasks.findIndex((task) => task.id === session.taskId)
   const task = tasks[index]
-  // Folds for the dock (the assistant) only (2026-12-09 dialog surfaces spec §10.1, I8). A dialog stands over
-  // the page, and this companion sits in the page: dimmed and inert with it (D19), never folded.
-  const dockId = inspector?.dockId ?? null
-  const suspended = dockId !== null
   return (
-    <aside className={`guide-companion${suspended ? ' guide-companion-paused' : ''}`} aria-label="Guide instructions" onKeyDown={(event) => {
+    <aside ref={companionRef} className={`guide-companion${suspended ? ' guide-companion-paused' : ''}`} aria-label="Guide instructions" onKeyDown={(event) => {
       if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); session.close() }
     }}>
       <div className="guide-companion-head">

@@ -9,6 +9,8 @@ import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
 import BusyButton from '../feedback/BusyButton'
 import { tabbablesIn } from '../feedback/focusable'
+import { DialogCompanionContext, inertPage, NO_COMPANIONS } from '../dialog/companion'
+import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
@@ -313,6 +315,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // The same fallback panelGeometry applies, spelled out on primitives: the API's memo reads it, and the
   // compiler cannot see that a field of panelGeometry's object never changes after this line.
   const mode: DetailPanelMode = desiredMode === 'dock' && !canDock ? 'overlay' : desiredMode
+  // The live companions beside a dialog (D43, dialog/companion.ts), and what applyLayers holds inert around them.
+  const companions = useRef(new Set<HTMLElement>())
+  const heldInert = useRef<HTMLElement[]>([])
 
   /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,
    *  D7); under a modal dock overlay the page is inert. Imperative, never a React prop (plan decision
@@ -323,7 +328,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const dialogUp = next.some(isDialog)
     const dockTop = next.filter(isDock).at(-1)
     const dockModal = dockTop !== undefined && modeRef.current !== 'dock' && dockTop.modal !== false
-    contentRef.current?.toggleAttribute('inert', dialogUp || dockModal)
+    // D43: under a dialog, a live companion stays live — everything beside it is inert instead (dialog/companion.ts).
+    heldInert.current = inertPage(contentRef.current, dialogUp || dockModal, dialogUp ? companions.current : NO_COMPANIONS, heldInert.current)
     dockLayerRef.current?.toggleAttribute('inert', dialogUp)
     if (dialogUp && releaseScroll.current === null) releaseScroll.current = lockDocumentScroll()
     if (!dialogUp && releaseScroll.current !== null) {
@@ -331,6 +337,15 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       releaseScroll.current = null
     }
   }, [])
+  // A companion registers as it mounts live and unregisters as it goes or folds; either re-applies the layers.
+  const registerCompanion = useCallback<RegisterDialogCompanion>((element) => {
+    companions.current.add(element)
+    applyLayers(stackRef.current)
+    return () => {
+      companions.current.delete(element)
+      applyLayers(stackRef.current)
+    }
+  }, [applyLayers])
 
   const commit = useCallback((next: DetailPanelRequest[]) => {
     // A caret intent waits for ITS commit. A later change that leaves the dialogs as they were (an
@@ -723,7 +738,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     <DetailPanelContext.Provider value={api}>
       <DialogHolderContext.Provider value={holder}><DialogExitContext.Provider value={armExitCopy}>
         <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
-          {children}
+          <DialogCompanionContext.Provider value={registerCompanion}>{children}</DialogCompanionContext.Provider>
         </div>
         {active && createPortal(
           <div ref={dockLayerRef} className={`detail-panel-layer detail-panel-layer-${mode}${draggingClass}`}>

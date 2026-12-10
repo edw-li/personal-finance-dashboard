@@ -22,6 +22,15 @@
 .guide-companion a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .layout:has(> .guide-companion:not(.guide-companion-paused)) .assistant-launcher { right: calc(370px + 1.25rem); }
 .guide-companion-paused { position: fixed; top: auto; right: calc(var(--dock-width, 0px) + 1rem); bottom: 1rem; height: auto; max-height: 35dvh; width: 320px; border: 1px solid var(--border); border-radius: 10px; }
+/* Live above a dialog's dim (2026-12-09 dialog polish spec §8.2, D43, replacing D19). While a dialog layer stands in
+   <body> — its exit copy too, so the companion never drops under a fading scrim — the live companion stands over it:
+   18, above the layer's 17 and under the reward popover (19), the palette (20), confirms (25) and toasts (30). No
+   ancestor of it makes a stacking context (.layout, .detail-layout-content), so the two compete in the root one. The
+   provider leaves it out of the inert page (dialog/companion.ts). Folded for the dock, it stays under the dim. */
+body:has(> .dialog-layer) .guide-companion:not(.guide-companion-paused) { z-index: 18; }
+/* The dialogs keep clear of it (spec §1.3's band): the layer's content box ends at its column, and the dialog centers
+   in the rest of the window while the scrim still covers all of it. */
+body:has(.layout > .guide-companion:not(.guide-companion-paused)) > .dialog-layer { --dialog-band-right: 370px; }
 @media (max-width: 1250px) {
   .layout:has(> .guide-companion:not(.guide-companion-paused)) { padding-bottom: 37dvh; }
   .guide-companion { position: fixed; top: auto; bottom: 0; right: 0; width: calc(100% - 210px); height: 37dvh; border-top: 1px solid var(--border); }
@@ -30,6 +39,8 @@
   .guide-companion-head p { margin: 0; }
   .layout:has(> .guide-companion:not(.guide-companion-paused)) .assistant-launcher { bottom: calc(37dvh + 1rem); right: calc(var(--dock-width, 0px) + 1.25rem); }
   .guide-companion-paused { width: 290px; height: auto; }
+  /* Its bottom sheet here: the band is the sheet's height, below the dialogs. */
+  body:has(.layout > .guide-companion:not(.guide-companion-paused)) > .dialog-layer { --dialog-band-right: 0px; --dialog-band-bottom: 37dvh; }
 }
 @media (max-width: 700px) {
   .guide-companion { width: 100%; }
