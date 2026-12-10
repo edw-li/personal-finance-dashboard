@@ -607,23 +607,34 @@ Which buttons:
 An explain dialog's title opens with a small dot in the colour the chart draws the element in.
 
 - **The data.** `ChartSelection` gains `color?: string`. It is a plain CSS colour and carries no meaning: it is
-  never computed with, never exported, and never sent to the assistant. `explainSelection` drops it, as it drops
-  `explain`.
+  never computed with, never exported (CSV, image), never put in a URL, and never sent to the assistant.
+  `explainSelection` drops it, as it drops `explain`.
 - **Where it comes from.** It is the colour ECharts drew, never the option's colour: the option holds the dark
   theme's hex, and EChart swaps it under the light theme.
-  - **A click:** the click params' `color`. When that is not a plain colour, or is transparent (net worth's loss
-    bars are `color: 'transparent'` with the hue in `borderColor`), the params' `borderColor` is used instead.
-  - **‹ ›, Show details, a page-set selection:** the same params ECharts gives a click, read from the chart
-    instance for the selection's `seriesIndex` and `dataIndex`. This is wrapped against a model that is not ready
-    yet (the instance can be mid-rebuild after a theme change, or not yet drawn on arrival): any failure means no
-    dot.
+  - **A click on a generic card:** the card's own selection is the element clicked, so it takes the click params'
+    `color`. The params' `borderColor` is used instead when that colour is not a plain colour, is transparent (net
+    worth's loss bars are `color: 'transparent'` with the hue in `borderColor`), or is the chart's surface colour —
+    a hollow marker (ESPP's sold lots are filled with the surface and drawn by their border). The surface is the
+    `surface` token of either theme: EChart swaps the dark one for the light one, so a hollow fill is drawn in the
+    surface of whichever theme is on.
+  - **‹ ›, Show details:** for a pin the card placed itself, the same params ECharts gives a click, read from the
+    chart instance at the pin's `seriesIndex` and `dataIndex`. This is wrapped against a model that is not ready
+    yet (the instance can be mid-rebuild after a theme change): any failure means no dot.
+  - **A page's adapter, or a selection the page sets** (an aside row, a deep link such as `?month=`): a dot only
+    when the selection carries `color` itself. There is no read-back: `ChartSelection` holds no series or data
+    index to read at. And the page decides what its selection is: a month opened from one segment of a stacked
+    chart is not that segment's colour.
+    - The adapters whose selection IS the element clicked take its colour from the click
+      (`withColorOf(selection, params)`, charts/selection.ts): the Allocation donut's slice and the holdings heat
+      treemap's tile.
+    - Their aside rows and Table rows have no click to read, so they carry none.
   - **Accepted:** `#rgb`, `#rrggbb`, `#rrggbbaa` (alpha trimmed, as tooltip.ts's `swatch` does), `rgb(…)`,
     `rgba(…)` and `hsl(…)`.
   - **Rejected:** gradients, patterns, `transparent` and anything else. These mean no dot.
 - **No dot:**
   - a sankey link (its colour exists only while ECharts draws it);
   - a Table-twin row (no series or point);
-  - a page's `renderSelection` that does not set one;
+  - a page adapter's or a page-set selection that carries no `color` (above);
   - the metric inspector and the evidence dialogs.
 - **Rendering.** `DetailPanelRequest` gains `accent?: string`. The provider renders it inside the title as
   `<span class="dialog-title-dot" aria-hidden="true" style="--dot: …">` before the text:
@@ -896,7 +907,10 @@ No migration: alembic stays at `f12026120701`.
   quiet. Text closes stay neutral. Their tooltips name Escape where it does the same. On phones and coarse
   pointers they are 40px.
 - **D42.** The colour dot is the colour ECharts drew, from the click's params or the same params read back. Only
-  plain colours are accepted, otherwise there is no dot. It never reaches the assistant.
+  plain colours are accepted, otherwise there is no dot; a fill in the chart's surface colour (a hollow marker)
+  gives way to its border. A page's adapter or a page-set selection gets a dot only when it carries `color` (the
+  Allocation slice and the heat treemap tile take it from the click); nothing reads it back for them. It never
+  reaches the assistant, an export or a URL.
 - **D43.** The guide companion stays live above the dim: `inert` goes on its siblings, it stands at z 18, and the
   dialogs center in the rest of the window. Replaces D19.
 - **D44.** Stepping cross-fades a copy of the outgoing content against the incoming, 12px in the direction of
