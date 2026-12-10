@@ -338,9 +338,9 @@ Replaces D6 ("the backdrop closes info dialogs, never forms").
   | Comp review: create | false (its draft is kept, "· draft kept") |
   | Comp review: edit | the edit form's own dirty, reported up from `EditReviewForm` |
   | Calendar: add event | the form's dirty: its fields are re-seeded on every open, so closing loses them |
-  | EventDetails (a figure) | the typed figure differs from the one it opened with |
+  | EventDetails (a figure) | the typed figure or note differs from what the dialog opened with: both are re-seeded on every open, and what it opened with is kept at the open, not read off the live event (an Undo can change the event under the open dialog) |
   | Set price | the typed price is not empty |
-  | Allocation targets | the rows differ from the saved targets |
+  | Allocation targets | the rows differ from the rows the form opened with: the saved targets plus the zero rows seeded for the slices they leave out (seeded rows are no change). A successful save resets that to the rows it sent |
   | Household: rename | the typed name differs from the current name |
   | Budget editor | false (its editors are kept per category) |
   | New tax year | false (the year is kept by TaxesPage) |
