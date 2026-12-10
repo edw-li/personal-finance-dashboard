@@ -230,7 +230,14 @@ This fixes batch 3's §10.8 item "return focus can land on an off-screen trigger
   the page under the scrim too (reveal.ts's rule).
 - Smooth, or instant under reduced motion.
 - `block: 'nearest'` moves the page by the least distance. A target already in view does not move the page.
-- A page landing that runs later (a held row reveal, §6.1) still moves the caret and the page as it does today.
+- A page landing that runs later (a held row, §6.1) still moves the caret and the page as it does today, in two
+  parts (review C):
+  - the caret moves once, in the commit that closes the dialog layer. A held landing's focus runs in that commit's
+    layout effects, ahead of the provider's return, which then finds the caret settled on the page and leaves it
+    there. It waits on `dialogOpen`, the live dialog only;
+  - what the reader sees land, the row brought into view and its flash, waits until the closed dialog's exit copy
+    has gone too (`dialogShown`, §6.1), so it never plays under the copy's scrim or its beat.
+
   This rule only makes sure the first landing is visible.
 
 ## 3. Motion inside a dialog (item 4)
@@ -478,7 +485,8 @@ When a save succeeds and its page closes the dialog, the dialog says so for a mo
 2. its spinner gives way to a check that draws itself;
 3. its label reads "Saved" (or the button's own success word);
 4. after the `beat` hold the dialog fades out, as every dialog exit does;
-5. the page's own landing (the saved row's reveal and flash) plays once the dialog has gone.
+5. the page's own landing plays: the caret is on the saved row's Edit from the moment the dialog closes, and the
+   row's reveal and flash play once the dialog's copy has gone (§2.2).
 
 - **When it plays.** Only when a page sets its `<Dialog>`'s `open` to false in the commit right after one where
   the dialog was busy. In that commit the page's save resolved and the page let the dialog go. `ExitCopy`, which
@@ -497,12 +505,22 @@ When a save succeeds and its page closes the dialog, the dialog says so for a mo
   The lane audits all nineteen dialogs' close paths (batch 3's table). A page that closed its dialog while busy on
   a failed request, or before its request resolved (an optimistic close), would show a "Saved" the server never
   confirmed. If one does, it passes `beat={false}`. The audit result is written into the lane's report.
+
+  A page whose own way out stays live while its save runs (a Cancel or a Keep that is not held) passes `beat` for
+  the save's own close only, so a press on it mid-save plays no beat (review A): `beat={closedBySave}` on the
+  calendar's event form, `beat={!saving}` on Your figure and on Filing status.
 - **The copy is the stage (D38).** The beat plays on the exit copy, which is the exit ghost (`snapshot.ts`), never
   on the live dialog. The page, its state and every timing it has today are untouched: the dialog entry is gone
   at once, the page is live at once, and the provider returns the caret at once (§2.2). Only what the reader sees
   lingers.
+  - The beat's copy is the dialog as its save began (review B). `ExitCopy` copies the dialog in the commit its
+    `busy` turns true. A page that empties or reseeds its form while the save runs (the `useFormDialog` add's
+    reset, the tax year box moving on to the next year) still shows the form as the reader submitted it. The copy
+    keeps its fields' values (`snapshot.ts`), and takes the live dialog's `--dialog-top` (`placeLike`) when the
+    close arms it. A save that ends without a close drops it. A close that plays no beat copies the dialog as it
+    closes, as before.
   - In the copy, the beat's button is the first `.busy-button[aria-busy="true"]` inside `.dialog-body`. That is the
-    button whose save ran: the copy was taken before the commit that cleared it, so its spinner is still there.
+    button whose save ran: the copy was taken as it began, so its spinner is there.
   - With no such button, the exit is the plain fade.
 - **The morph (suggestion 2).** On the copy's button:
   - the spinner stops turning and shrinks and fades out (`--t-fast`);
@@ -514,15 +532,19 @@ When a save succeeds and its page closes the dialog, the dialog says so for a mo
 - **Hold, then fade.** After `MOTION_MS.beat` the copy takes `is-leaving` and fades out as today (`--t-fast`).
   - Its backdrop fades with it.
   - The fallback timer becomes `beat + fast + 50` for a beat copy.
-- **`dialogOpen` covers the copy.** `dialogOpen` (the provider API) is true while a dialog is open **or its exit
-  copy is still on screen**. Held landings (`useRecordFeedback`, `useAfterDialog`, the four inline copies) wait
-  for it. So the row's flash plays after the dialog has gone, visible rather than under the scrim. Every exit
-  now holds landings for its fade (`--t-fast`, 120ms); a beat holds them for about 0.6s.
+- **`dialogShown` covers the copy; `dialogOpen` does not (review C).** The provider API has two flags.
+  - `dialogOpen` is true while a dialog is open, and only then. What moves the caret waits for it
+    (`useAfterDialog`, the held landings' focus), so the caret lands once, in the commit that closes the layer
+    (§2.2). The command palette's Ctrl+K reads it too, so it opens over a fading copy.
+  - `dialogShown` is true while a dialog is open **or its exit copy is still on screen**. Only what the reader sees
+    waits for it: a held row's reveal and flash (`useRecordFeedback`, `useAfterDialogShown`, the four inline
+    copies, the price dialog's flash). So the row's flash plays after the dialog has gone, visible rather than
+    under the scrim. Every exit holds them for its fade (`--t-fast`, 120ms); a beat holds them for about 0.6s.
 - **Skipping the beat.** During the beat the copy's layer takes pointer events (`.is-leaving` is otherwise
   `pointer-events: none`):
   - a press anywhere ends the beat and starts the fade; the press does not reach the page under it;
   - Escape ends it too: the provider's keydown claims it with `preventDefault`, so it does not also close the
-    dock;
+    dock, or the Calendar's popover under the copy, whose listener skips a claimed key (review nit 2);
   - a navigation (a location change) ends it.
 - **Reduced motion.** Nothing moves:
   - the copy is still shown for the hold, with the check drawn, the fill green and the word;
@@ -914,9 +936,10 @@ No migration: alembic stays at `f12026120701`.
 - **D37.** The success beat plays only when a page closes its dialog in the commit after it was busy: the save
   resolved and the page let it go. The reader's closes, later closes, unmounts, refusals and returns to a dialog
   below never beat.
-- **D38.** The beat plays on the exit copy, so the page's logic and timing are untouched. `dialogOpen` covers the
-  copy, so held landings play after it. A press, Escape or a navigation cuts it short. Under reduced motion the
-  still copy shows the word for the hold.
+- **D38.** The beat plays on the exit copy, so the page's logic and timing are untouched. `dialogShown` covers the
+  copy, so a held row's reveal and flash play after it; the caret, on `dialogOpen`, lands once as the dialog
+  closes. A press, Escape or a navigation cuts it short. Under reduced motion the still copy shows the word for
+  the hold.
 - **D39.** Forms that stay open show the beat on their Save button (`SaveButton` `success`), for `beat`.
 - **D40.** A refusal slides in. The field a page already points the caret at pulses once (`refuseField`). No
   shake, no new words.
