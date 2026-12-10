@@ -1517,3 +1517,29 @@ describe('useReorder — reduced motion (spec §2.5)', () => {
     expect(lines()).toEqual([])
   })
 })
+
+describe('useReorder — row motion lets go as a drag lifts (2026-12-09 dialog polish spec §9.1)', () => {
+  it('cancels the row motion still running on the rows before it measures them, and nothing else', () => {
+    render(<Stateful initial={flat('A', 'B', 'C')} />)
+    layoutRows()
+    const growing = { id: 'row-motion', cancel: vi.fn() }
+    const gliding = { id: 'row-motion', cancel: vi.fn() }
+    const flashing = { id: 'flash', cancel: vi.fn() }
+    let cancelledBeforeMeasure: boolean | null = null
+    const measured = row('A').getBoundingClientRect
+    row('A').getBoundingClientRect = () => {
+      cancelledBeforeMeasure ??= growing.cancel.mock.calls.length > 0
+      return measured()
+    }
+    Object.assign(row('A'), { getAnimations: () => [growing] })
+    Object.assign(row('B'), { getAnimations: () => [gliding, flashing] })
+    grip('Alpha').focus()
+    fireEvent.keyDown(grip('Alpha'), { key: ' ' })
+    expect(row('A').getAttribute('data-reorder')).toBe('lifted')
+    expect(growing.cancel).toHaveBeenCalledTimes(1)
+    expect(gliding.cancel).toHaveBeenCalledTimes(1)
+    expect(flashing.cancel).not.toHaveBeenCalled()
+    expect(cancelledBeforeMeasure).toBe(true)
+    fireEvent.keyDown(grip('Alpha'), { key: 'Escape' })
+  })
+})
