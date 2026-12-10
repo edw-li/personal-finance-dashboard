@@ -9,16 +9,18 @@ import { useEffect, type RefObject } from 'react'
 // it regardless of mount order. The trigger is exempt from "outside" so a click on it while open
 // runs the caller's own toggle once, instead of a close here and a re-open there.
 
-// The popovers open right now, whoever opened them: up as one starts listening, down as it stops.
-let openPopovers = 0
+// The popovers open right now, by their triggers: one entry added as a popover starts listening, removed as it stops.
+const openPopovers = new Set<{ trigger: RefObject<HTMLElement | null> }>()
 
-/** Whether any popover that dismisses this way is open right now — read at the moment it matters, never
- *  rendered from. The dialog layer reads it as a press begins (2026-12-09 dialog polish spec §4.1): a press
- *  outside an open popover closes that popover, as Escape does, and nothing more — it is never also a press
- *  on the dim. It is still up when the layer reads it: React's handler on the portal's container (<body>)
- *  runs before this hook's listener on the document closes the popover. */
+/** Whether a popover that dismisses this way is open in a dialog right now — its trigger inside the dialog layer —
+ *  read at the moment it matters, never rendered from. The dialog layer reads it as a press begins (2026-12-09
+ *  dialog polish spec §4.1): a press outside such a popover closes that popover, as Escape does, and nothing more
+ *  — it is never also a press on the dim, nor on the dialog's ‹ or ×. A popover the page left open under the dim
+ *  does not count: the press closes it too, and still reaches the dialog. It is still open when the layer reads
+ *  it: React's handler on the portal's container (<body>) runs before this hook's listener on the document. */
 export function popoverOpen(): boolean {
-  return openPopovers > 0
+  for (const popover of openPopovers) if (popover.trigger.current?.closest('.dialog-layer')) return true
+  return false
 }
 
 export function usePopoverDismiss(
@@ -29,7 +31,8 @@ export function usePopoverDismiss(
 ): void {
   useEffect(() => {
     if (!open) return
-    openPopovers += 1
+    const popover = { trigger: triggerRef }
+    openPopovers.add(popover)
     const onPointerDown = (event: Event) => {
       const target = event.target
       if (!(target instanceof Node)) return
@@ -45,7 +48,7 @@ export function usePopoverDismiss(
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown, true)
     return () => {
-      openPopovers -= 1
+      openPopovers.delete(popover)
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown, true)
     }
