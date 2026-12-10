@@ -7,9 +7,10 @@ export function explainSelection(selection: ChartSelection, chartTitle: string):
   // The dialog's own words — About, a share, a sankey's flows, notes — stay in the dialog (2026-12-09
   // dialog surfaces, review P1-2, decision D20): the assistant's context and a saved finding keep the
   // shape they have always read. The values go as the dialog prints them: unit, precision, the signed
-  // figure.
+  // figure. Nor does the colour the chart drew it in (2026-12-09 dialog polish, D42): the title dot's paint, no fact.
   const captured: ChartSelection = { ...selection }
   delete captured.explain
+  delete captured.color
   // Copy before dispatch: the receiver owns a dated snapshot, even if a page later
   // mutates/replaces its scenario or changes owner while an answer is streaming.
   const request: ExplainSelectionRequest = JSON.parse(JSON.stringify({

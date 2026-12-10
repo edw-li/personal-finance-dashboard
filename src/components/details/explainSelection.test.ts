@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ExplainSelectionRequest, MetricEvidence } from '../../types/metrics'
-import { explainPrompt } from './explainSelection'
+import type { ChartSelection, ExplainSelectionRequest, MetricEvidence } from '../../types/metrics'
+import { explainPrompt, explainSelection, onExplainSelection } from './explainSelection'
 
 const evidence: MetricEvidence = {
   id: 'net_worth', definition_version: 'dashboard-v1', label: 'Net worth', definition: 'Sum of balances.',
@@ -44,5 +44,32 @@ describe('explainPrompt', () => {
       kind: 'period', id: 'aug', period: '2026-08-01', label: 'August', values: [{ label: 'Net worth', value: 200, unit: 'USD' }],
     } }
     expect(explainPrompt(request)).toBe('Explain August in Net worth. Use the captured selection and distinguish recorded facts from interpretation.')
+  })
+})
+
+// The dialog's own words (D20) and the colour its title dot is painted in (2026-12-09 dialog polish spec §8.1, D42)
+// stay in the dialog: the assistant receives the selection it has always read.
+describe('explainSelection', () => {
+  it('sends neither the explain words nor the drawn colour, and keeps every value', () => {
+    const selection: ChartSelection = {
+      kind: 'point', id: 'net-worth:Net worth:1:Aug', label: 'Aug', series: 'Net worth', index: 1, color: '#3b82c4',
+      values: [{ label: 'Net worth', value: 200, unit: 'USD', precision: 2 }],
+      explain: { about: 'What it shows.', aboutScope: 'chart' },
+    }
+    const received: ExplainSelectionRequest[] = []
+    const stop = onExplainSelection((request) => received.push(request))
+    try {
+      explainSelection(selection, 'Net worth')
+    } finally {
+      stop()
+    }
+    expect(received).toHaveLength(1)
+    expect('color' in received[0].selection).toBe(false)
+    expect('explain' in received[0].selection).toBe(false)
+    expect(received[0].selection).toEqual({ kind: 'point', id: 'net-worth:Net worth:1:Aug', label: 'Aug', series: 'Net worth', index: 1,
+      values: [{ label: 'Net worth', value: 200, unit: 'USD', precision: 2 }] })
+    expect(received[0].chartTitle).toBe('Net worth')
+    // The page's own selection is untouched.
+    expect(selection.color).toBe('#3b82c4')
   })
 })

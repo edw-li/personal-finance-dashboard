@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getPercentSeats } from 'echarts/lib/util/number.js'
-import { anchorFromEvent, explainNotes, initialZoomWindow, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
+import { anchorFromEvent, colorAt, colorOf, explainNotes, initialZoomWindow, plainColor, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
+import type { EChartsInstance } from '../components/EChart'
 import { isApplicationSource } from '../types/metrics'
 import type { ChartSelection } from '../types/metrics'
 import type { EChartsOption } from './echarts'
@@ -487,5 +488,101 @@ describe('explainNotes', () => {
   it('adds nothing when there is nothing to note', () => {
     expect(explainNotes()).toEqual({})
     expect(explainNotes(null, undefined, '')).toEqual({})
+  })
+})
+
+// 2026-12-09 dialog polish spec §8.1 (D42): the explain dialog's title dot is the colour echarts drew the element
+// in — only a plain colour, from a click's params or the same params read back from the instance.
+describe('the colour a selection is drawn in (D42)', () => {
+  describe('plainColor', () => {
+    it('accepts #rgb, #rrggbb, rgb(…), rgba(…) and hsl(…) as they are', () => {
+      for (const color of ['#4af', '#3b82c4', '#3B82C4', 'rgb(59, 130, 196)', 'rgb(59 130 196)', 'rgba(59,130,196,0.4)',
+        'rgb(59 130 196 / 40%)', 'hsl(208, 54%, 50%)', 'hsl(208deg 54% 50%)']) {
+        expect(plainColor(color)).toBe(color)
+      }
+      expect(plainColor('  #3b82c4 ')).toBe('#3b82c4')
+    })
+
+    it('trims the alpha of #rrggbbaa, as the tooltip swatch reads a token at an alpha as its token', () => {
+      expect(plainColor('#3b82c466')).toBe('#3b82c4')
+      expect(plainColor('#3b82c400')).toBe('#3b82c4')
+    })
+
+    it('rejects gradients, patterns, transparent and anything else', () => {
+      const gradient = { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#3b82c4' }, { offset: 1, color: '#0000' }] }
+      const pattern = { image: 'data:image/png;base64,AAAA', repeat: 'repeat' }
+      for (const value of [gradient, pattern, 'transparent', 'none', 'red', 'source', '', '#3b82', '#3b82c', 'hsla(208, 54%, 50%, 0.5)',
+        'rgb(59, 130)', 'rgb(59, 130, 196); background: url(x)', 'var(--accent)', null, undefined, 42]) {
+        expect(plainColor(value), String(value)).toBeUndefined()
+      }
+    })
+  })
+
+  describe('colorOf, a click', () => {
+    it("reads the params' colour", () => {
+      expect(colorOf({ color: '#3b82c4', borderColor: '#101010' })).toBe('#3b82c4')
+      expect(colorOf({ color: 'rgba(225, 87, 89, 0.8)' })).toBe('rgba(225, 87, 89, 0.8)')
+    })
+
+    it("falls back to the border where the fill is transparent — a loss bar — or no plain colour", () => {
+      expect(colorOf({ color: 'transparent', borderColor: '#e15759' })).toBe('#e15759')
+      expect(colorOf({ color: { type: 'linear', colorStops: [] }, borderColor: '#59a14f' })).toBe('#59a14f')
+      expect(colorOf({ color: 'transparent', borderColor: 'transparent' })).toBeUndefined()
+      expect(colorOf({ color: 'transparent' })).toBeUndefined()
+      expect(colorOf({})).toBeUndefined()
+    })
+
+    it('gives a sankey link none, and a sankey node its own', () => {
+      expect(colorOf({ dataType: 'edge', color: '#3b82c4', borderColor: '#3b82c4' })).toBeUndefined()
+      expect(colorOf({ dataType: 'node', color: '#76b7b2' })).toBe('#76b7b2')
+    })
+  })
+
+  describe('colorAt, read back from the instance', () => {
+    /** A drawn chart in miniature: a visual colour, and the params a click on the element would carry. */
+    function instance({ visual, params, inside = (raw: number) => raw }: {
+      visual: () => unknown
+      params?: (dataIndex: number, dataType?: string) => object
+      inside?: (raw: number) => number
+    }) {
+      const asked: unknown[] = []
+      const chart = {
+        getVisual: (finder: unknown, type: unknown) => { asked.push([finder, type]); return visual() },
+        getModel: () => ({
+          getSeriesByIndex: (index: number) => index !== 1 ? undefined : {
+            getData: () => ({ indexOfRawIndex: inside }),
+            getDataParams: (dataIndex: number, dataType?: string) => { asked.push(['params', dataIndex, dataType]); return params?.(dataIndex, dataType) ?? {} },
+          },
+        }),
+      }
+      return { chart: chart as unknown as EChartsInstance, asked }
+    }
+
+    it("reads the element's visual colour first", () => {
+      const { chart, asked } = instance({ visual: () => '#3b82c4' })
+      expect(colorAt(chart, { seriesIndex: 1, dataIndex: 4 })).toBe('#3b82c4')
+      expect(asked).toEqual([[{ seriesIndex: 1, dataIndex: 4 }, 'color']])
+    })
+
+    it('reads the params a click would carry for a transparent fill, by the index inside the drawn data', () => {
+      const { chart, asked } = instance({ visual: () => 'transparent', params: () => ({ color: 'transparent', borderColor: '#e15759' }), inside: (raw) => raw - 2 })
+      expect(colorAt(chart, { seriesIndex: 1, dataIndex: 4 })).toBe('#e15759')
+      expect(asked.at(-1)).toEqual(['params', 2, undefined])
+    })
+
+    it('is no colour where the element is not drawn, or the instance is not ready', () => {
+      expect(colorAt(instance({ visual: () => 'transparent', params: () => ({ color: '#3b82c4' }), inside: () => -1 }).chart, { seriesIndex: 1, dataIndex: 4 })).toBeUndefined()
+      expect(colorAt(instance({ visual: () => 'transparent' }).chart, { seriesIndex: 0, dataIndex: 4 })).toBeUndefined()
+      expect(colorAt(instance({ visual: () => { throw new TypeError("Cannot read properties of undefined (reading 'getData')") } }).chart, { seriesIndex: 1, dataIndex: 4 })).toBeUndefined()
+      const midRebuild = { getVisual: () => undefined, getModel: () => { throw new TypeError('disposed') } } as unknown as EChartsInstance
+      expect(colorAt(midRebuild, { seriesIndex: 1, dataIndex: 4 })).toBeUndefined()
+      expect(colorAt(null, { seriesIndex: 1, dataIndex: 4 })).toBeUndefined()
+    })
+
+    it('gives a sankey link none without asking the chart', () => {
+      const { chart, asked } = instance({ visual: () => '#3b82c4' })
+      expect(colorAt(chart, { seriesIndex: 1, dataIndex: 0, dataType: 'edge' })).toBeUndefined()
+      expect(asked).toEqual([])
+    })
   })
 })

@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
 import type { ZoomWindow } from '../charts/timeZoom'
-import { anchorFromEvent, initialZoomWindow, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from '../charts/selection'
+import { anchorFromEvent, colorAt, colorOf, initialZoomWindow, plainColor, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from '../charts/selection'
 import type { SelectionAnchor, SelectionUnits } from '../charts/selection'
 import type { ChartSelection } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
@@ -269,8 +269,11 @@ export default function ChartCard({
   const words = useCallback((current: ChartSelection) => ({
     title: current.label, subtitle: title, content: panelContent, contextKey: selectionScopeKey, anchor: anchorIfInView, size: 'm' as const,
   }), [title, panelContent, selectionScopeKey, anchorIfInView])
+  // The title's dot (2026-12-09 dialog polish spec §8.1, D42): the colour the selection carries, set with each open —
+  // a selection without one clears the last one's — and never with `words`, so an open dialog keeps the colour of the
+  // theme it opened in until the next selection.
   const request = useCallback((current: ChartSelection, returnTo?: HTMLElement | null): DetailPanelRequest => ({
-    id: panelId, ...words(current), ...(returnTo ? { returnTo } : {}),
+    id: panelId, ...words(current), accent: plainColor(current.color), ...(returnTo ? { returnTo } : {}),
   }), [panelId, words])
   // Decision D23: a closed explain dialog never reopens by itself. What this card has already shown, by
   // scope and selection id; the reader's own acts open the dialog themselves, whatever it has shown.
@@ -338,8 +341,16 @@ export default function ChartCard({
     : null
   const stepping = neighbours !== null && (neighbours.previous !== null || neighbours.next !== null)
   const step = (target: Neighbour | null) => {
-    if (target !== null) inspect(target.selection, target.anchor, 'step')
+    if (target === null) return
+    // The neighbour's dot (D42): the colour a click on it would carry, read back from the chart the reader sees.
+    const color = colorAt(chartRef.current, target.anchor)
+    inspect(color === undefined ? target.selection : { ...target.selection, color }, target.anchor, 'step')
   }
+  // Show details dots the pin in the colour its element is drawn in NOW (D42) — a theme switched since the click
+  // included — read back at the pin's own anchor, as a step reads its neighbour. A pin the card cannot place (a
+  // page's adapter, a Table row) keeps only a colour it carries itself.
+  const shownAgain = (current: ChartSelection): ChartSelection =>
+    stepAnchor === null ? current : { ...current, color: colorAt(chartRef.current, stepAnchor) }
   // The open dialog holds the ‹ › slot only while there is something to step (review P2 minor 2): a row
   // pin, a page adapter's pin or a one-point chart leaves no empty slot in its header. Before paint, so
   // the header never draws without the pair it is about to get.
@@ -392,7 +403,11 @@ export default function ChartCard({
       onClick(params)
     } else if (option) {
       const next = selectionFromOption(option, params, exportName, { unit: selectionUnit, shareOf })
-      if (next) inspect(next, anchorFromEvent(option, params), 'canvas')
+      // The dot (D42): the colour the clicked element was drawn in, for the generic pin IS that element. A page's
+      // adapter decides what its selection is — the month a stacked segment opens is no segment's colour — so it
+      // sets a colour of its own, or none.
+      const color = colorOf(params)
+      if (next) inspect(color === undefined ? next : { ...next, color }, anchorFromEvent(option, params), 'canvas')
     }
   }
   // A row of the Table twin: the generic card's units reach its numbers too (review minor 2).
@@ -500,7 +515,7 @@ export default function ChartCard({
       {selected && <div className="chart-selection-summary">
         {/* Live region on the TEXT only (audit D3): each pin announces "Pinned: …", never the buttons. */}
         <span role="status">Pinned: {selected.label}</span>
-        {panel && !expanded && <button ref={showDetailsRef} type="button" className="button" onClick={() => panel.open(request(selected, showDetailsRef.current))}>Show details</button>}
+        {panel && !expanded && <button ref={showDetailsRef} type="button" className="button" onClick={() => panel.open(request(shownAgain(selected), showDetailsRef.current))}>Show details</button>}
         <button type="button" className="button" onClick={clearSelection}>Clear selection</button>
       </div>}
       {/* Expanded, the card sits in a native modal dialog: a chart inside its selection is in one too. */}

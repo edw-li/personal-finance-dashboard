@@ -70,6 +70,11 @@ interface SelectionBase {
   evidence?: MetricEvidence[]
   context?: Record<string, SelectionContextValue>
   explain?: SelectionExplain
+  /** The colour the chart drew the element in (2026-12-09 dialog polish spec §8.1, D42): a plain CSS colour
+   *  (charts/selection.ts plainColor) for the explain dialog's title dot. Paint only — it carries no meaning, is
+   *  never computed with, never exported and never sent to the assistant: explainSelection drops it, as it drops
+   *  `explain`. */
+  color?: string
 }
 
 export type ChartSelection = SelectionBase & (
