@@ -92,6 +92,10 @@ export function FormInsetDiscard({ inset, draft, what, onDiscard }: FormInsetDis
     // The reset lands before the caret moves back in: the field takes it already emptied (an AmountInput
     // keeps the value it was focused on, for Escape to restore), and the reset has the last word.
     flushSync(onDiscard)
+    // A page's reset may put the caret in a field itself, before its own state lands (the credit cards'
+    // resetForm does): that field lets go of it here, its emptied value committing nothing, so the focus
+    // below arrives afresh, after the reset.
+    blurActiveInside(formRef)
     revealEditor(formRef.current, typeof field === 'string' ? field : undefined)
   }
   return (

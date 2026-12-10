@@ -29,12 +29,14 @@ interface CardProps {
   seenAtFocus?: string[]
   /** An add's save keeps the dialog open for the next entry (Vest exceptions). */
   stayOpenAfterAdd?: boolean
+  /** A field the page's reset puts the caret in before its own state lands (the credit cards' resetForm). */
+  resetFocuses?: string
 }
 
 /** A manage card in miniature (formDialog.test.tsx's), wired as the eight manage cards wire Discard draft:
  *  the slot says "draft kept" for the same draft the foot's Discard draft throws away. The name box is a
  *  plain field, the limit an AmountInput, which writes its text as it blurs. */
-function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus, stayOpenAfterAdd }: CardProps) {
+function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus, stayOpenAfterAdd, resetFocuses }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
@@ -56,6 +58,7 @@ function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus, stayOpenA
   // The page's own empty form: what its successful add ends on.
   const reset = () => {
     onDiscard?.()
+    if (resetFocuses !== undefined) document.querySelector<HTMLElement>(resetFocuses)?.focus()
     setName('')
     setLimit('')
   }
@@ -177,6 +180,31 @@ describe('FormInsetDiscard — "Discard draft" in an add form (2026-12-09 dialog
     seenAtFocus.length = 0
     press(discardButton()!)
     expect(seenAtFocus).toEqual([''])
+  })
+
+  it("seats the caret again once the reset has landed, when the page's own reset moved it early", () => {
+    const seenAtFocus: string[] = []
+    renderCard({ seenAtFocus, resetFocuses: 'input[aria-label="Card name"]' })
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+    seenAtFocus.length = 0
+    press(discardButton()!)
+    // The page's reset took the caret to the name box while it still held the draft; the caret then
+    // arrives again once the reset has landed, so the last focus finds the box empty.
+    expect(seenAtFocus).toEqual(['Travel card', ''])
+    expect(document.activeElement).toBe(nameBox())
+  })
+
+  it('so an AmountInput the reset focused early never restores the discarded figure on Escape', () => {
+    renderCard({ focusOnOpen: '#card-limit', resetFocuses: '#card-limit' })
+    fireEvent.click(slot())
+    fireEvent.change(limitBox(), { target: { value: '5000' } })
+    press(discardButton()!)
+    expect(limitBox().value).toBe('')
+    expect(document.activeElement).toBe(limitBox())
+    // Escape restores what the box held when it took the caret: nothing, never the "5000" thrown away.
+    fireEvent.keyDown(limitBox(), { key: 'Escape' })
+    expect(limitBox().value).toBe('')
   })
 
   it('leaves a box that still held the caret empty: its blur never writes the discarded figure back', () => {

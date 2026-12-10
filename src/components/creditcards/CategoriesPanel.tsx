@@ -723,7 +723,8 @@ export default function CategoriesPanel({
             )}
             <FormInsetClose inset={dialog} what="new category" />
             {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept, thrown
-                away with the reset an add's save runs — the empty category, its refusals cleared. */}
+                away with the reset an add's save runs — the empty category, its refusals cleared. That reset
+                puts the caret in Category name before it lands; Discard draft seats it there again once it has. */}
             <FormInsetDiscard inset={dialog} draft={editingId === null && dirty} what="new category" onDiscard={resetForm} />
             <FeedBanner error={error} />
             {error === null && <SaveStatus state={saveState} />}

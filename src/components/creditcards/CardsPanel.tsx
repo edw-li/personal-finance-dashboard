@@ -819,7 +819,8 @@ export default function CardsPanel({
             )}
             <FormInsetClose inset={dialog} what="new card" />
             {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept, thrown
-                away with the reset an add's save runs — the empty card, its refusals cleared. */}
+                away with the reset an add's save runs — the empty card, its refusals cleared. That reset puts
+                the caret in Card name before it lands; Discard draft seats it there again once it has. */}
             <FormInsetDiscard inset={dialog} draft={editingId === null && dirty} what="new card" onDiscard={resetForm} />
             <FeedBanner error={error} />
             {error === null && <SaveStatus state={saveState} />}
