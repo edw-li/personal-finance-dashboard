@@ -4,11 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dialog from '../dialog/Dialog'
 import DetailPanelProvider from '../details/DetailPanelProvider'
 import { installRealisticFocus } from '../../testing/realisticFocus'
+import { armGrowIn } from '../feedback/rowMotion'
 import { useRecordFeedback } from './useRecordFeedback'
+
+// The real row motion, watched: jsdom has no element.animate, so it arms and moves nothing.
+vi.mock('../feedback/rowMotion', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../feedback/rowMotion')>()
+  return { ...actual, armGrowIn: vi.fn(actual.armGrowIn) }
+})
 
 // Browser focus rules (review decision I7): the page under a dialog is inert, and refuses the caret.
 let restoreFocus: () => void = () => {}
-beforeEach(() => { restoreFocus = installRealisticFocus() })
+beforeEach(() => {
+  restoreFocus = installRealisticFocus()
+  vi.mocked(armGrowIn).mockClear()
+})
 afterEach(() => {
   cleanup()
   restoreFocus()
@@ -131,5 +141,24 @@ describe('useRecordFeedback — landings wait for the dialog (spec §10.1)', () 
     renderLedger([1, 2])
     act(() => api().focusRow(1))
     expect(document.activeElement).toBe(editOf(1))
+  })
+})
+
+describe('useRecordFeedback — an add grows in (2026-12-09 dialog polish spec §9.1, D46)', () => {
+  it('arms the grow for a saved row the list does not hold yet, before the reload renders it', () => {
+    const rerender = renderLedger([1, 2])
+    act(() => api().saved({ amount: '' }, 3, true))
+    expect(vi.mocked(armGrowIn)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(armGrowIn)).toHaveBeenCalledWith('[data-entry-id="3"]')
+    // The landing is the same as ever.
+    rerender([1, 2, 3])
+    expect(flashed(3)).toBe(true)
+  })
+
+  it('arms nothing for an edit (the row is already there) or a save that names no row', () => {
+    renderLedger([1, 2])
+    act(() => api().saved({ amount: '' }, 2, true))
+    act(() => api().saved({ amount: '' }, null, false))
+    expect(vi.mocked(armGrowIn)).not.toHaveBeenCalled()
   })
 })

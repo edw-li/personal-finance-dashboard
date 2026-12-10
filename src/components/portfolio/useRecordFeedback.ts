@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { armGrowIn } from '../feedback/rowMotion'
 import { useSaveState } from '../feedback/useSaveState'
 import { useLatest } from '../reorder/useLatest'
 
@@ -21,6 +22,12 @@ function landOn(attribute: string, saved: Landing): void {
   revealRow(element)
   flashElement(element)
   if (saved.focus) element.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
+}
+
+/** Whether the list as it stood at the save holds row `id`: one it holds was edited, one it does not
+ *  was added. */
+function holdsId(rows: readonly unknown[], id: number): boolean {
+  return rows.some((row) => typeof row === 'object' && row !== null && (row as { id?: unknown }).id === id)
 }
 
 /** Reveal row `id` and focus its Edit — or, with no such row, the form's submit. */
@@ -88,7 +95,12 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
   }
   const saved = (next: T, id: number | null, focus: boolean) => {
     setBaseline(next)
-    if (id !== null) pending.current = { id, focus, rows: current.current.rows, at: performance.now(), reloaded: false }
+    if (id === null) return
+    const { rows: known, attribute: name } = current.current
+    pending.current = { id, focus, rows: known, at: performance.now(), reloaded: false }
+    // An add grows in as the reload renders its row (2026-12-09 dialog polish spec §9.1, D46): held
+    // rolled up under a dialog until the layer goes, which is when its landing flashes it.
+    if (!holdsId(known, id)) armGrowIn(`[${name}="${id}"]`)
   }
   const reveal = (selector?: string) => queueMicrotask(() => {
     const formElement = formRef.current
