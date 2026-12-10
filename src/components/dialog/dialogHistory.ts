@@ -48,11 +48,11 @@
  *   since) steps forward onto it (history.forward()), and writes the router's latest URL and state into
  *   it if they changed. A push there would let the next Back — a stacked dialog's, a busy one's — skip
  *   the whole app.
- * - A push needs an activation since the last pop (an activation-triggering input event: a key other
- *   than Esc, a mouse press, a touch's end; or a click) on a document that has been activated
- *   (navigator.userActivation.hasBeenActive). Without one the layer goes without an entry, as before
- *   D36: a dialog that opens on a cold load, or on a page reached by Back. Where the API is missing
- *   (jsdom, an older engine) the push goes ahead.
+ * - A push needs the reader's activation since the last pop (an activation-triggering input event: a
+ *   key other than Esc, a mouse press, a touch's end; or a click; never a script's) on a document that
+ *   has been activated (navigator.userActivation.hasBeenActive). Without one the layer goes without an
+ *   entry, as before D36: a dialog that opens on a cold load, or on a page reached by Back. Where the API
+ *   is missing (jsdom, an older engine) the push goes ahead.
  *
  * Off unless the router's location IS the current history entry (the tracker says so, from inside a
  * <Router>): under a MemoryRouter, or with no router, nothing is ever pushed.
@@ -95,7 +95,12 @@ let attachedPop: ((event: PopStateEvent) => void) | null = null
 /** The reader's activation since the last pop: what a new entry needs (Chromium's intervention). */
 let activated = false
 
+/** Tests only (trustInputForTests): a script's events count as the reader's. */
+let trustScripts = false
+
 function onActivation(event: Event) {
+  // A script's synthetic click or key activates nothing: HTML's user activation counts trusted events only.
+  if (!event.isTrusted && !trustScripts) return
   if (event.type !== 'keydown' || (event as KeyboardEvent).key !== 'Escape') activated = true
 }
 
@@ -114,6 +119,13 @@ if (typeof window !== 'undefined') {
 // Run again by a hot update, the module would listen after the router: reload the page instead (Vite's
 // hot.decline() does nothing).
 if (import.meta.hot) import.meta.hot.accept(() => window.location.reload())
+
+/** Tests only: jsdom's every event is a script's (isTrusted false); `true` counts them as the reader's.
+ *  Either way the activations heard so far are forgotten, as after a pop. */
+export function trustInputForTests(trust: boolean): void {
+  trustScripts = trust
+  activated = false
+}
 
 function readState(): EntryState | null {
   const state: unknown = window.history.state

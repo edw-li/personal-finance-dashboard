@@ -5,7 +5,7 @@ import type { Location } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from './Dialog'
-import { createDialogHistory, isDialogEntry } from './dialogHistory'
+import { createDialogHistory, isDialogEntry, trustInputForTests } from './dialogHistory'
 
 // 2026-12-09 dialog polish spec §4.3 (D36): Back closes the top dialog. jsdom implements pushState,
 // replaceState, and an asynchronous history.back()/go() that fires popstate two tasks later — so every
@@ -159,12 +159,20 @@ function stubActivation(hasBeenActive: boolean) {
   undo.push(() => { delete (window.navigator as { userActivation?: unknown }).userActivation })
 }
 
+/** jsdom's events are all a script's (isTrusted false): from here on they count as the reader's input. */
+function trustInput() {
+  trustInputForTests(true)
+  undo.push(() => trustInputForTests(false))
+}
+
 beforeEach(() => {
   rendered = []
   // A push, not a replace: each test starts on the LAST entry (the entries an earlier test left ahead are
   // dropped, so history.length counts only this test's), with no router state yet. jsdom's push also
   // cancels any traversal still queued.
   window.history.pushState(null, '', '/')
+  // No activation heard yet: the module's, kept across tests.
+  trustInputForTests(false)
 })
 
 afterEach(async () => {
@@ -543,6 +551,7 @@ describe('taking the entry back: a step forward, never a new push (Chromium hist
 
   it('gives a dialog that opens on a page reached by Back or Forward no entry until the reader presses something', async () => {
     stubActivation(true)
+    trustInput()
     let reopen: (() => void) | null = null
     function Arrive() {
       const [open, setOpen] = useState(true)
@@ -1149,6 +1158,7 @@ describe('createDialogHistory, alone', () => {
     ['a click', () => fireEvent.click(document.body)],
   ])('pushes after a back or forward only once %s activates the page again; Esc does not', async (_, activate) => {
     stubActivation(true)
+    trustInput()
     at(0, 'k-page')
     const pops = watchPops()
     let dialogs = false
@@ -1173,8 +1183,25 @@ describe('createDialogHistory, alone', () => {
     expect(idx()).toBe(1)
   })
 
-  it('pushes nothing on a document the reader never activated, whatever events a script sends', () => {
+  it.each([
+    ['a key', () => fireEvent.keyDown(document, { key: 'Enter' })],
+    ['a mouse press', () => fireEvent.mouseDown(document.body)],
+    ["a touch's end", () => fireEvent.touchEnd(document.body)],
+    ['a click', () => fireEvent.click(document.body)],
+  ])("takes no script's event for the reader's: %s a script sends activates nothing", (_, activate) => {
+    stubActivation(true)
+    at(0, 'k-page')
+    const { history } = make()
+    history.noteLocation('k-page')
+    activate()
+    history.arm()
+    expect(isDialogEntry(state())).toBe(false)
+    expect(idx()).toBe(0)
+  })
+
+  it('pushes nothing on a document the reader never activated, whatever the input', () => {
     stubActivation(false)
+    trustInput()
     at(0, 'k-page')
     const { history } = make()
     history.noteLocation('k-page')
@@ -1186,6 +1213,7 @@ describe('createDialogHistory, alone', () => {
 
   it("counts a press made before any history attached: activation is the document's (the sign-in splash's press)", () => {
     stubActivation(true)
+    trustInput()
     at(0, 'k-page')
     fireEvent.click(document.body)
     const history = createDialogHistory()
@@ -1197,6 +1225,7 @@ describe('createDialogHistory, alone', () => {
 
   it('forgets the reader\'s activation at a pop even with no history attached', async () => {
     stubActivation(true)
+    trustInput()
     at(0, 'k-page')
     fireEvent.click(document.body)
     const pops = watchPops()
