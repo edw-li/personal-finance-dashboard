@@ -13,6 +13,9 @@ import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
+import { attachDialogGeometry } from '../dialog/geometry'
+import { bringIntoView } from '../dialog/intoView'
+import { wheelThrough } from '../dialog/wheelThrough'
 import { InDialogContext } from './inDialog'
 import './details.css'
 import '../dialog/dialog.css'
@@ -279,6 +282,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const modeRef = useRef<DetailPanelMode>('dock')
   const panelRef = useRef<HTMLElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
+  // The top dialog's body, and the one wrapper inside it that dialog/geometry.ts measures.
+  const dialogBodyRef = useRef<HTMLDivElement>(null)
+  const dialogContentRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const dockLayerRef = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<Exclude<ReturnTarget, undefined>>(null)
@@ -593,14 +599,31 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       // live outside the dialog layer (a page that moved it on in its onClose keeps it).
       if (caretSettledOutside()) return
       const target = intent.to.map(resolveReturn).find((candidate) => candidate !== null && canTakeCaret(candidate))
-      if (target) target.focus({ preventScroll: true })
-      else if (top !== undefined && element !== null) element.focus({ preventScroll: true })
+      if (target) {
+        target.focus({ preventScroll: true })
+        // The page may have scrolled under the dialog, or a save reflowed it: the caret's place is
+        // brought into view, by the least distance (2026-12-09 dialog polish D32).
+        bringIntoView(target)
+      } else if (top !== undefined && element !== null) element.focus({ preventScroll: true })
       return
     }
     // A dialog newly on top focuses itself (tabIndex -1) — unless its content already took the caret
     // on mount (spec §2.2 "Opening focus"; review decision 4a).
     if (fresh && element !== null && !element.contains(document.activeElement)) element.focus({ preventScroll: true })
   })
+
+  // The frame (2026-12-09 dialog polish §1): the dialog on top is placed, glides and shows its scroll
+  // shadows by script (dialog/geometry.ts) — attached afresh each time a different dialog reaches the top,
+  // before the first paint. The section is keyed by entry, so one that returns to the top is new again.
+  const topDialogId = dialog?.id
+  useLayoutEffect(() => {
+    const section = dialogRef.current
+    const content = dialogContentRef.current
+    const body = dialogBodyRef.current
+    const layer = section?.closest<HTMLElement>('.dialog-layer') ?? null
+    if (topDialogId === undefined || section === null || content === null || body === null || layer === null) return
+    return attachDialogGeometry({ section, content, body, layer })
+  }, [topDialogId])
 
   // Unmounted with a dialog open: the document scrolls again.
   useEffect(() => () => applyLayers([]), [applyLayers])
@@ -734,7 +757,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
               <div className="detail-panel-controls">
                 <Segmented variant="toggle" size="sm" ariaLabel="Detail panel layout" value={mode} onChange={chooseMode} options={modeOptions} />
                 {active.actions}
-                <button type="button" className="detail-panel-icon-button" aria-label={CLOSE_LABEL} title={CLOSE_LABEL} onClick={closeDock}>
+                {/* An icon-only close (2026-12-09 dialog polish D41): red on hover and focus; its tooltip names
+                    the key that does the same. */}
+                <button type="button" className="detail-panel-icon-button detail-panel-close" aria-label={CLOSE_LABEL} title={`${CLOSE_LABEL} · Esc`} aria-keyshortcuts="Escape" onClick={closeDock}>
                   <X size={14} aria-hidden="true" />
                 </button>
               </div>
@@ -808,7 +833,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 the dialog layer, so the next Escape reached whatever lies under the dialog too. Only the
                 mousedown: cancelling the pointerdown would suppress that very mousedown, the one event every
                 browser lets cancel the focus change. The click still comes (M13) and closes where it may. */}
-            <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} />
+            {/* A wheel over the dim scrolls the page, by script, under the kept lock (2026-12-09 dialog polish D31). */}
+            <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} onWheel={wheelThrough} />
             {/* The subtitle describes the dialog (round 3): a screen reader reads it on open — the calendar
                 day's "{n} events", a form's mode words. */}
             <section
@@ -828,7 +854,12 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                   </BusyButton>
                 )}
                 <div className="dialog-heading">
-                  <h2 id={dialogTitleId} className="dialog-title">{dialog.title}</h2>
+                  {/* The colour dot (2026-12-09 dialog polish D42): the colour the chart drew the element in. It
+                      is decoration — aria-hidden, and empty — so the dialog's name is the title alone. */}
+                  <h2 id={dialogTitleId} className="dialog-title">
+                    {dialog.accent ? <span className="dialog-title-dot" aria-hidden="true" style={{ '--dot': dialog.accent } as CSSProperties} /> : null}
+                    {dialog.title}
+                  </h2>
                   {dialog.subtitle && <p id={dialogSubtitleId} className="dialog-subtitle">{dialog.subtitle}</p>}
                 </div>
                 {dialog.actions && <div className="dialog-actions">{dialog.actions}</div>}
@@ -838,8 +869,11 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                   <X size={14} aria-hidden="true" />
                 </BusyButton>
               </header>
-              <div className="dialog-body">
-                <InDialogContext.Provider value={true}>{dialog.content}</InDialogContext.Provider>
+              {/* The body scrolls; its one wrapper is what the frame measures (2026-12-09 dialog polish D30). */}
+              <div ref={dialogBodyRef} className="dialog-body">
+                <div ref={dialogContentRef} className="dialog-content">
+                  <InDialogContext.Provider value={true}>{dialog.content}</InDialogContext.Provider>
+                </div>
               </div>
             </section>
           </div>, document.body,

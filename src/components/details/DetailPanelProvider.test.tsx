@@ -193,7 +193,11 @@ describe('coordinated detail panels', () => {
     expect(within(layout).getAllByRole('button').map((button) => button.getAttribute('title'))).toEqual(['Beside the page', 'Over the page', 'Reading mode'])
     expect(screen.getByRole('button', { name: 'Beside the page' }).getAttribute('aria-pressed')).toBe('true')
     const close = screen.getByRole('button', { name: 'Close details' })
-    expect(close.className).toBe('detail-panel-icon-button')
+    // An icon-only close (2026-12-09 dialog polish D41): its own class for the red look, and a tooltip that
+    // names Escape, which closes the dock too. The name is unchanged.
+    expect(close.className).toBe('detail-panel-icon-button detail-panel-close')
+    expect(close.getAttribute('title')).toBe('Close details · Esc')
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape')
     expect(close.textContent).toBe('') // an icon, not the word
     // DOM order IS focus order (audit F2 measured five chrome stops before the content).
     const stops = Array.from(dialog.querySelectorAll<HTMLElement>('button, [tabindex="0"]'))
@@ -1167,5 +1171,114 @@ describe('holding the drilled element while the dock reflows the page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Drill' }))
     fireEvent.click(closeOf(dialogOf('August')))
     expect(holdPosition).not.toHaveBeenCalled()
+  })
+})
+
+// 2026-12-09 dialog polish, lane G (the frame): §1 placement, §2 the page under a dialog, §7 the dock's ×,
+// §8.1 the title's colour dot. jsdom lays nothing out, scrolls nothing and observes no resizes: what a
+// test needs of those, it stubs.
+describe('the frame (2026-12-09 dialog polish §1, §2, §8.1)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    document.documentElement.style.overflow = ''
+  })
+
+  it('wraps the body in one .dialog-content, which holds the content — page-owned hosts included (D30)', () => {
+    const { host, content: hosted } = persistentContent('<label>Name <input></label>')
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth', { content: <p>Figure</p> })))
+    const body = dialogOf('Net worth').querySelector(':scope > .dialog-body') as HTMLElement
+    expect(Array.from(body.children).map((child) => child.className)).toEqual(['dialog-content'])
+    expect(body.querySelector(':scope > .dialog-content')?.textContent).toBe('Figure')
+    act(() => panel().open(request('card', 'New card', { content: hosted })))
+    expect(host.closest('.dialog-content')?.parentElement?.classList.contains('dialog-body')).toBe(true)
+  })
+
+  it('hands a wheel over the dim to the page: the document scrolls by script, under the kept lock (D31)', () => {
+    const scrollBy = vi.fn()
+    vi.stubGlobal('scrollBy', scrollBy)
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    fireEvent.wheel(backdrop(), { deltaY: 30 })
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 30, behavior: 'instant' })
+    // The page stays locked and the dialog stays open: only the wheel is handed on.
+    expect(document.documentElement.style.overflow).toBe('hidden')
+    expect(dialogOf('Net worth')).toBeTruthy()
+    // A wheel over the dialog itself is the dialog's own: it never reaches the page.
+    fireEvent.wheel(dialogOf('Net worth'), { deltaY: 30 })
+    expect(scrollBy).toHaveBeenCalledTimes(1)
+  })
+
+  it("opens the title with the request's colour as a dot: decoration only, the dialog's name unchanged (D42)", () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('slice', 'Groceries', { accent: '#3987e5' })))
+    const dialog = dialogOf('Groceries')
+    const title = dialog.querySelector('h2.dialog-title') as HTMLElement
+    const dot = title.firstElementChild as HTMLElement
+    expect(dot.className).toBe('dialog-title-dot')
+    expect(dot.getAttribute('aria-hidden')).toBe('true')
+    expect(dot.textContent).toBe('')
+    expect(dot.style.getPropertyValue('--dot')).toBe('#3987e5')
+    expect(title.textContent).toBe('Groceries')
+    // Stepping to another element updates the colour in place; a request without one shows no dot.
+    act(() => panel().update('slice', { title: 'Dining', accent: 'rgb(217, 89, 38)' }))
+    expect(dialogOf('Dining').querySelector('.dialog-title-dot')?.getAttribute('style')).toContain('--dot: rgb(217, 89, 38)')
+    act(() => panel().close())
+    act(() => panel().open(request('receipt', 'Net worth')))
+    expect(dialogOf('Net worth').querySelector('.dialog-title-dot')).toBeNull()
+  })
+
+  it('brings the return target into view as the caret lands on it, and leaves a target in view alone (D32)', () => {
+    render(<DetailPanelProvider><Capture /><button type="button">Opener</button></DetailPanelProvider>)
+    const opener = screen.getByRole('button', { name: 'Opener' })
+    const scrollIntoView = vi.fn()
+    opener.scrollIntoView = scrollIntoView
+    let box = { top: 300, bottom: 330 }
+    opener.getBoundingClientRect = () => ({ ...box, left: 0, right: 80, width: 80, height: 30, x: 0, y: box.top, toJSON: () => ({}) }) as DOMRect
+    opener.focus()
+    act(() => panel().open(request('receipt', 'Net worth')))
+    act(() => panel().close())
+    expect(document.activeElement).toBe(opener)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    // The page scrolled under the dialog: the opener now sits below the window.
+    opener.focus()
+    act(() => panel().open(request('receipt', 'Net worth')))
+    box = { top: 1400, bottom: 1430 }
+    act(() => panel().close())
+    expect(document.activeElement).toBe(opener)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
+  })
+
+  it('places the dialog on top by script, centered in the layer, and afresh when Back returns to the one below (D27)', () => {
+    // An 800px window; the first dialog is 300px tall, the second 500px. A ResizeObserver exists (a
+    // stub that never fires): without one the CSS fallback stands, by design.
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    const height = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('dialog-layer') ? 800 : 0
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const title = this.matches('section.dialog') ? this.querySelector('.dialog-title')?.textContent : null
+      const tall = title === 'First' ? 300 : title === 'Second' ? 500 : 0
+      return { top: 0, bottom: tall, left: 0, right: 0, width: 0, height: tall, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+    })
+    try {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      const top = (name: string) => dialogOf(name).style.getPropertyValue('--dialog-top')
+      expect(top('First')).toBe('250px')
+      act(() => panel().open(request('second', 'Second')))
+      expect(top('Second')).toBe('150px')
+      // Written by script, never through React: a provider re-render leaves it where it is.
+      act(() => panel().update('second', { busy: true }))
+      act(() => panel().update('second', { busy: false }))
+      expect(top('Second')).toBe('150px')
+      fireEvent.click(within(dialogOf('Second')).getByRole('button', { name: 'Back to First' }))
+      expect(top('First')).toBe('250px')
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { value: height, configurable: true })
+    }
   })
 })
