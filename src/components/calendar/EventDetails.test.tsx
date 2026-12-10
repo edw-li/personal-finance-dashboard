@@ -142,6 +142,26 @@ describe('EventDetails â€” Your figure in a dialog (2026-12-09 dialog surfaces Â
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  // The amount box's own Escape comes first (AmountInput: the first Escape on an edited box reverts it, and
+  // is consumed). Nothing typed is left to lose, so no question. The next Escape is the dialog's.
+  it("lets the amount box's reverting Escape go first: consumed before any question, the dialog kept (D35)", () => {
+    const handlers = mountInShell(q3)
+    press(trigger())
+    const amount = () => within(figureDialog()).getByLabelText('Amount you paid') as HTMLInputElement
+    expect(document.activeElement).toBe(amount())
+    fireEvent.change(amount(), { target: { value: '1250' } })
+    // Claimed by the box (defaultPrevented): the typing is undone, and nothing closes or asks.
+    expect(fireEvent.keyDown(amount(), { key: 'Escape' })).toBe(false)
+    expect(question()).toBeNull()
+    expect(figureDialog()).toBeTruthy()
+    expect(amount().value).toBe('')
+    fireEvent.keyDown(amount(), { key: 'Escape' })
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+    expect(handlers.onOverride).not.toHaveBeenCalled()
+  })
+
   it('asks nothing for a figure of your own left as it opened, though its box was focused and left (D34)', () => {
     mountInShell({ ...q3, amount_overridden: true, note: 'Paid early' })
     press(trigger())

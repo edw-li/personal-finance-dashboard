@@ -1034,6 +1034,19 @@ describe('the dialog layer', () => {
       expect(question()).toBeTruthy()
     })
 
+    // §4.2: "Explain selection" opens the dock from inside a dialog. Opening the dock puts the dialogs
+    // away, and never through the question, even over one its page calls unsaved.
+    it('asks nothing when the dock opens over an unsaved dialog: the dialog goes, its onClose running (§4.2)', () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      act(() => panel().open(assistant()))
+      expect(question()).toBeNull()
+      expect(screen.queryByRole('dialog', { name: 'Edit card' })).toBeNull()
+      expect(closed).toEqual(['form'])
+      expect(screen.getByRole('dialog', { name: 'Assistant' }).className).toContain('detail-panel')
+    })
+
     it('asks nothing for a programmatic close: back(), close() and a page closing its own dialog by id', () => {
       // Rendered bare: a question asked here would throw (no ConfirmProvider).
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
