@@ -17,7 +17,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from '../dialog/Dialog'
@@ -463,6 +463,18 @@ export default function CategoriesCard() {
                   </BusyButton>
                 )}
                 <FormInsetClose inset={formDialog} what="new category" />
+                {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                    add's own empty form, its refusals cleared. */}
+                <FormInsetDiscard
+                  inset={formDialog}
+                  draft={editingId === null && form.name !== ''}
+                  what="new category"
+                  onDiscard={() => {
+                    setForm(EMPTY_CATEGORY)
+                    setFormError(null)
+                    saveState.clearError()
+                  }}
+                />
                 {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
               </div>
             </form>

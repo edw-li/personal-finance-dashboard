@@ -8,7 +8,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { revealEditor } from '../feedback/reveal'
 import BusyButton from '../feedback/BusyButton'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { useFormDialog } from '../feedback/useFormDialog'
 import Dialog from '../dialog/Dialog'
 import { FeedBanner } from '../shell/Feed'
@@ -176,6 +176,17 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
             <div className="form-inset-foot">
               <SaveButton type="submit" className="button" state={addState}>Add member</SaveButton>
               <FormInsetClose inset={memberDialog} what="new member" />
+              {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                  add's own empty box, its refusal cleared. */}
+              <FormInsetDiscard
+                inset={memberDialog}
+                draft={newName.trim() !== ''}
+                what="new member"
+                onDiscard={() => {
+                  setNewName('')
+                  addState.clearError()
+                }}
+              />
               <SaveStatus state={addState} />
             </div>
           </form>
