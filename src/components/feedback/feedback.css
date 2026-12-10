@@ -99,6 +99,61 @@
   cursor: progress;
 }
 
+/* ── Saved (the success beat, 2026-12-09 dialog polish spec §6.1, §6.2) ── */
+/* A Save whose save has just landed — BusyButton's `success`, and the Save on a dialog's exit copy — fills
+   with --positive, a check drawn where its spinner was. Its ink is --on-accent, the ink each theme paints on
+   its saturated fills: dark on the dark theme's light green (white on it reads 2.5:1), white on the light
+   theme's deep one. Quiet, as a saved Save is, but never dimmed: it is saying something. `[aria-disabled]`
+   (always there: a saved button is quiet) lifts it over every quiet and busy rule above, the link-styled
+   button's included. */
+.busy-button.is-success[aria-disabled],
+.busy-button.is-success[aria-disabled]:hover {
+  background: var(--positive);
+  border-color: var(--positive);
+  color: var(--on-accent);
+  opacity: 1;
+  filter: none;
+  cursor: default;
+  justify-content: center;
+}
+
+/* The spinner and the check share the spinner's own 0.8em cell, so the swap never moves the label. */
+.busy-mark {
+  display: inline-grid;
+  flex: none;
+  width: 0.8em;
+  height: 0.8em;
+  vertical-align: -0.1em;
+}
+
+.busy-mark > * {
+  grid-area: 1 / 1;
+}
+
+/* Gone at rest: the motion block below plays it out. */
+.busy-mark > .busy-spinner {
+  opacity: 0;
+}
+
+/* One stroke in the button's ink, its length normalized to 1 (successMark.ts's pathLength): drawn at rest,
+   drawn IN by a dash offset from 1 in the motion block below. */
+.busy-check {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.busy-button:not(.button) > .busy-mark {
+  margin-inline-end: 0.4em;
+}
+
 /* ── The confirm popover (useConfirm) ──────────────────────────────── */
 /* Portaled to <body> and fixed: .page is a containing block for fixed descendants and a stacking
    context (panels.css's .page note), so a popover inside it could neither stand where its anchor is
@@ -282,6 +337,60 @@ tr[data-flash] > td.col-identity {
   @keyframes save-status-in {
     from {
       opacity: 0;
+    }
+  }
+
+  /* The success beat (2026-12-09 dialog polish spec §6.1): the spinner stops turning, shrinks and fades as the
+     check draws itself in its place. No fill mode: once they end, the rest rules above stand. */
+  .busy-mark > .busy-spinner {
+    animation: busy-spinner-out var(--t-fast) var(--ease-out);
+  }
+
+  @keyframes busy-spinner-out {
+    from {
+      opacity: 1;
+    }
+
+    to {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+  }
+
+  .busy-check {
+    animation: busy-check-draw var(--t-glide) var(--ease-out);
+  }
+
+  @keyframes busy-check-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+
+  /* A live Save crossfades into its saved fill through .button's own colour transitions (panels.css). A dialog's
+     exit copy arrives already saved (dialog/successBeat.ts marks it is-morphing), so its fill crossfades from the
+     face the busy button had: the accent of a primary Save, the house fill of any other. */
+  .busy-button.is-morphing {
+    animation: busy-fill-in var(--t-fast) var(--ease-out);
+  }
+
+  .button-primary.busy-button.is-morphing {
+    animation-name: busy-fill-in-primary;
+  }
+
+  @keyframes busy-fill-in {
+    from {
+      background-color: var(--fill);
+      border-color: var(--border);
+      color: var(--text);
+    }
+  }
+
+  @keyframes busy-fill-in-primary {
+    from {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
     }
   }
 }
