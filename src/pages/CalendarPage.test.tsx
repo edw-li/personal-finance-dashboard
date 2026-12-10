@@ -680,6 +680,30 @@ describe('CalendarPage — Your figure over the popover and over the day', () =>
     })
   })
 
+  // An Escape during the beat is the beat's (2026-12-09 dialog polish spec §6.1): the provider claims it and the fade
+  // begins. The popover under the copy, whose listener hears the key after the provider's, stays open (review nit 2).
+  it('an Escape that skips the "Saved" beat leaves the popover open; the next Escape closes it', async () => {
+    await withAnimate(async () => {
+      const figure = await openFromPopover()
+      fireEvent.change(within(figure).getByLabelText('Amount you paid'), { target: { value: '2350' } })
+      fireEvent.click(within(figure).getByRole('button', { name: 'Save figure' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })).toBeNull())
+      expect(beating()).not.toBeNull()
+      const trigger = within(popover() as HTMLElement).getByRole('button', { name: 'Your figure' })
+      await waitFor(() => expect(document.activeElement).toBe(trigger))
+      const fading = () => document.querySelector('.dialog-layer.is-leaving')
+      expect(fading()).toBeNull()
+      fireEvent.keyDown(trigger, { key: 'Escape' })
+      expect(fading()).not.toBeNull()
+      expect(popover()).not.toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      // The beat is over: Escape is the popover's again.
+      fireEvent.keyDown(trigger, { key: 'Escape' })
+      expect(popover()).toBeNull()
+      expect(document.activeElement).toBe(chipIn(DAY_15, 'Q3 est. tax'))
+    })
+  })
+
   // The dialog's content is portaled, but React events follow the React tree — and the popover's dialog
   // sits inside the grid there. A key typed in it is the dialog's: it edits the box, and never moves the
   // grid's day or month under the scrim (PageDown would have closed the popover, and the dialog with it).

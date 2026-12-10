@@ -321,12 +321,14 @@ export default function CalendarPage() {
 
   // Popover lifecycle (the v1 grammar): focus on open, Escape closes and refocuses the chip,
   // an outside mousedown closes. Your figure opens over it as a dialog and the popover stays: what
-  // happens inside the dialog layer is the dialog's (D17).
+  // happens inside the dialog layer is the dialog's (D17). An Escape something else has claimed is not
+  // the popover's either — the one that skips a closed dialog's success beat, which the provider's
+  // listener (added before this one) takes with preventDefault (2026-12-09 dialog polish spec §6.1).
   useEffect(() => {
     if (openKey === null) return
     popoverRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || fromDialogLayer(e)) return
+      if (e.defaultPrevented || e.key !== 'Escape' || fromDialogLayer(e)) return
       setOpenKey(null)
       anchorRef.current?.focus()
     }
