@@ -336,6 +336,42 @@ describe('the targets editor in its dialog (dialog surfaces spec #14)', () => {
   })
 })
 
+/** jsdom has no Web Animations, and without them the provider keeps no exit copy: stubbing `animate` opts in. */
+function withAnimations(run: () => Promise<void>): Promise<void> {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+  return run().finally(() => {
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+  })
+}
+
+describe('what the targets dialog says as it goes (2026-12-09 dialog polish spec §6.1)', () => {
+  it('an activation that closes it says "Activated" on the way out', () => withAnimations(async () => {
+    vi.mocked(saveAllocationTargets).mockResolvedValue({ data: {} as never, headers: new Headers() })
+    const onChanged = vi.fn()
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={onChanged} />))
+    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Activate targets' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    noDialog()
+    const copy = document.querySelector('.dialog-layer.is-beating') as HTMLElement
+    expect(copy.querySelector('.busy-button.is-success .busy-button-label')?.textContent).toBe('Activated')
+  }))
+
+  it('Classify while a save is on the wire puts it away with the plain fade: nothing says the save is done', () => withAnimations(async () => {
+    vi.mocked(saveAllocationTargets).mockReturnValueOnce(new Promise(() => {}))
+    render(inTheApp(<ClassifyLikeThePanel />))
+    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '40' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(within(targetsDialog()).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBe('true'))
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Classify these 1 holding' }))
+    noDialog()
+    expect(document.querySelector('.dialog-layer.is-leaving')).not.toBeNull()
+    expect(document.querySelector('.is-beating, .is-beat, .is-success')).toBeNull()
+  }))
+})
+
 it('spells the catch-all slice Unclassified in the donut and the export, and keeps missing prices blank', () => {
   const option = exposureOption(data) as unknown as { series: { data: { name: string; allocationKey: string; value: number }[] }[] }
   expect(option.series[0].data.map((row) => row.allocationKey)).toEqual(['equity', '__unknown__'])

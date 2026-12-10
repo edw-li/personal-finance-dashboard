@@ -132,7 +132,8 @@ export default function TaxYearMenu({
               value={newYear}
               onChange={(e) => onNewYearChange(e.target.value)}
             />
-            <BusyButton ref={createRef} type="submit" className="button button-primary" busy={creating}>
+            {/* What the dialog's exit copy says when the create closes it (2026-12-09 dialog polish spec §6.1). */}
+            <BusyButton ref={createRef} type="submit" className="button button-primary" busy={creating} successLabel="Created">
               Create year
             </BusyButton>
             <span className="drill-hint">{createHint}</span>
@@ -143,6 +144,8 @@ export default function TaxYearMenu({
             <BusyButton
               type="button"
               className="button"
+              // Its word, should it ever run busy (spec §6.1): today it is never busy, so it never says it.
+              successLabel="Deleted"
               inert={selectedYear === null || deleteDisabled}
               onClick={async (event) => {
                 const year = selectedYear

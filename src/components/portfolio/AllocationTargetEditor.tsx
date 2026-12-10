@@ -100,9 +100,11 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     <p className="hint">Targets are your planning choices. Drift uses {formatCurrency(data.total_market_value)} in priced holdings
       {data.as_of ? ` · quotes from ${formatDate(data.as_of)}` : ''}. Positive drift means above target.</p>
     {data.draft_target_set && <p className="hint">An unfinished draft is saved. Current drift still uses your active targets.</p>}
-    {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. */}
+    {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. A save's close says
+        it saved (2026-12-09 dialog polish spec §6.1) — never a close while the save is still on the wire: Classify
+        puts the dialog layer away whatever it holds, and an earlier save's Undo closes it too. */}
     <Dialog id="portfolio:allocation-targets" open={editing} title={`Allocation targets — ${dimension}`} size="m" keepMounted
-      unsaved={unsaved} busy={saving !== null} returnTo={trigger}
+      unsaved={unsaved} busy={saving !== null} beat={saving === null} returnTo={trigger}
       onClose={() => { if (classifying.current) setEditing(false); else cancel() }}>
       {formGeneration > 0 && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}:${formGeneration}`} formRoot={formRoot}
         data={data} owner={owner} saving={saving} setSaving={setSaving}
@@ -237,7 +239,7 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
         inline (spec D18); it holds while a save is on the wire, as × and Escape do. */}
     <div className="form-actions dialog-foot">
       <BusyButton className="button" busy={saving === 'draft'} inert={busy && saving !== 'draft'} disabled={!valid} onClick={() => void save('draft')}>Save draft</BusyButton>
-      <BusyButton className="button" busy={saving === 'active'} inert={busy && saving !== 'active'} disabled={!valid || totalUnits !== 1_000_000} onClick={() => void save('active')}>Activate targets</BusyButton>
+      <BusyButton className="button" busy={saving === 'active'} inert={busy && saving !== 'active'} disabled={!valid || totalUnits !== 1_000_000} successLabel="Activated" onClick={() => void save('active')}>Activate targets</BusyButton>
       <BusyButton className="button" inert={busy} onClick={onCancel}>Close editor</BusyButton>
       {/* SaveStatus's dirty line, beside Save (2026-12-09 dialog polish spec §5): this editor has no save state
           of its own to say it. It reads the editor's word, the one its dialog is given, so the two agree. */}

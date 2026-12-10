@@ -311,6 +311,8 @@ export default function FilingStatusMenu({
               // change is made with its consequences on screen — not while the page is busy, and
               // never onto a status the server says the year cannot use (its PATCH would 422).
               busy={saving}
+              // What the dialog's exit copy says when the change closes it (2026-12-09 dialog polish spec §6.1).
+              successLabel="Changed"
               inert={!chosen || loading || disabled || refused(selected)}
               onClick={(event) => {
                 // From this press, a new sentence from the page is its answer (D22).

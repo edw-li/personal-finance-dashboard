@@ -463,6 +463,9 @@ export default function CompReviewsPanel({
           onSavingChange={setSaving}
         />
       </Dialog>
+      {/* The edit's save closes it by ending the edit (editSaved), and says it saved (2026-12-09 dialog polish
+          spec §6.1). A review gone from a reloaded feed — an Undo from a toast — closes it with the edit still on,
+          maybe mid-save: no beat then. */}
       <Dialog
         id="comp:review-edit"
         open={editing !== undefined}
@@ -470,6 +473,7 @@ export default function CompReviewsPanel({
         size="l"
         busy={saving}
         unsaved={editing !== undefined && editDirty}
+        beat={editingId === null}
         returnTo={addRef}
         onClose={closeEdit}
       >

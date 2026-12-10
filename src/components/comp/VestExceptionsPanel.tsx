@@ -287,7 +287,9 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
           {/* Every form's foot order (spec §1.4): the submit, Close in add mode, then the status
               text and any refusal. Each element is today's, unchanged. */}
           <div className="form-inset-foot">
-            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+            {/* The form stays open after an add (stayOpenAfterAdd): its Save says it saved itself, for the beat
+                (2026-12-09 dialog polish spec §6.2). */}
+            <SaveButton type="submit" className="button button-primary" state={saveState} beat inert={busy && saveState.status !== 'saving'}>
               Add exception
             </SaveButton>
             {/* Add mode's Close (spec §1.2), named for the form it shuts — "Close the new exception

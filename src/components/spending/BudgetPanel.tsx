@@ -432,7 +432,9 @@ export default function BudgetPanel({
             />
           </label>
           {editorError?.field === 'month' && <span className="budget-field-error" role="alert">{editorError.text}</span>}
-          <SaveButton type="submit" className="button" aria-label={`Save ${category.name} budget`} state={saveState} aria-disabled={busy || undefined}>
+          {/* The editor stays open after a save: its Save says it saved itself, for the beat (2026-12-09 dialog
+              polish spec §6.2). */}
+          <SaveButton type="submit" className="button" aria-label={`Save ${category.name} budget`} state={saveState} beat aria-disabled={busy || undefined}>
             Save
           </SaveButton>
           <SaveStatus state={saveState} />

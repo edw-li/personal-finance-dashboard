@@ -649,6 +649,52 @@ describe('CompReviewsPanel — editing a review', () => {
   })
 })
 
+/** jsdom has no Web Animations, and without them the provider keeps no exit copy: stubbing `animate` opts in. */
+function withAnimations(run: () => Promise<void>): Promise<void> {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+  return run().finally(() => {
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+  })
+}
+
+describe('CompReviewsPanel — what the edit dialog says as it goes (2026-12-09 dialog polish spec §6.1)', () => {
+  const panel = (events: CompEventOut[]) => (
+    <MemoryRouter>
+      <ToastProvider>
+        <DetailPanelProvider>
+          <CompReviewsPanel events={events} grants={GRANTS} onChanged={reloads} />
+        </DetailPanelProvider>
+      </ToastProvider>
+    </MemoryRouter>
+  )
+
+  it('an edit its save ends says it saved on the way out', () => withAnimations(async () => {
+    renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('Review notes', 'promotion letter')
+    stored = [DECEMBER, { ...MARCH, notes: 'promotion letter' }]
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const copy = document.querySelector('.dialog-layer.is-beating') as HTMLElement
+    expect(copy).not.toBeNull()
+    expect(copy.querySelector('.busy-button.is-success .busy-button-label')?.textContent).toBe('Saved')
+  }))
+
+  it('a review gone from the feed mid-save closes its dialog with the plain fade: no "Saved" the server never sent', () => withAnimations(async () => {
+    vi.mocked(updateEvent).mockReturnValueOnce(new Promise(() => {}))
+    const view = render(panel([DECEMBER, MARCH]))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    type('Review notes', 'promotion letter')
+    fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
+    await waitFor(() => expect(closeX('Edit FY31 Focal').getAttribute('aria-disabled')).toBe('true'))
+    // Another tab's Undo took the review away, and the page's next feed lands while the save is out.
+    view.rerender(panel([DECEMBER]))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.querySelector('.dialog-layer.is-leaving')).not.toBeNull()
+    expect(document.querySelector('.is-beating, .is-beat, .is-success')).toBeNull()
+  }))
+})
+
 describe('CompReviewsPanel — deleting a review', () => {
   it('deletes at once — no confirm — and its toast says the grants stay', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm')
