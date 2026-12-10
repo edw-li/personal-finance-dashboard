@@ -338,3 +338,19 @@
 .dialog-layer.is-leaving, .dialog-layer.is-leaving * {
   pointer-events: none;
 }
+
+/* ── Copies: the success beat (2026-12-09 dialog polish spec §6.1; lane F) ────────────────────────────────────
+   Appended as one block, apart from the rules above. A ghost whose page's save closed it holds still for the beat
+   (its layer is-beating, its copy is-beat) while its Save says it saved, then fades as every exit does. Its layer
+   takes a press — the provider skips the beat on it — and keeps taking them until it goes, so the press never
+   reaches the page under it; the copy inside stays inert. */
+.dialog-layer.is-beating,
+.dialog-layer.is-beating .dialog-backdrop {
+  pointer-events: auto;
+}
+
+/* Held, the copy runs neither the exit nor a second entrance, and its scrim stays as it stood. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog.is-beat { animation: none; }
+  .dialog-layer.is-beating:not(.is-leaving) .dialog-backdrop { animation: none; }
+}

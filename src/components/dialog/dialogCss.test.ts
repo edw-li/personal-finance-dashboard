@@ -217,8 +217,20 @@ describe('dialog.css — motion (spec §2.1)', () => {
   const motion = () => inside('@media (prefers-reduced-motion: no-preference)')
 
   it('animates only for a reader who asked for no less motion', () => {
-    // Outside the gate there is no animation at all.
-    const ungated = css.replace(`@media (prefers-reduced-motion: no-preference) {${motion()}}`, '')
+    // Outside the gates — the frame's, and the copies' block appended at the end (lane F) — there is no
+    // animation at all.
+    const gate = '@media (prefers-reduced-motion: no-preference)'
+    let ungated = css
+    for (let start = ungated.indexOf(gate); start !== -1; start = ungated.indexOf(gate)) {
+      let depth = 0
+      let end = ungated.indexOf('{', start)
+      do {
+        if (ungated[end] === '{') depth += 1
+        else if (ungated[end] === '}') depth -= 1
+        end += 1
+      } while (depth > 0 && end < ungated.length)
+      ungated = ungated.slice(0, start) + ungated.slice(end)
+    }
     expect(ungated).not.toMatch(/animation\s*:/)
     expect(motion()).toContain('@keyframes dialog-in { from { opacity: 0; transform: translateY(8px); } }')
     expect(motion()).toContain('@keyframes dialog-out { to { opacity: 0; transform: translateY(8px); } }')

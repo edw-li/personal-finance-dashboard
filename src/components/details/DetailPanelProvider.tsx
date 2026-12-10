@@ -21,6 +21,9 @@ import type { DialogSnapshot } from '../dialog/snapshot'
 import { attachDialogGeometry } from '../dialog/geometry'
 import { bringIntoView } from '../dialog/intoView'
 import { wheelThrough } from '../dialog/wheelThrough'
+import type { DialogExitOptions } from '../dialog/dialogHolder'
+import { showGhostPhase, stageSuccess } from '../dialog/successBeat'
+import type { GhostPhase } from '../dialog/successBeat'
 import { InDialogContext } from './inDialog'
 import './details.css'
 import '../dialog/dialog.css'
@@ -97,7 +100,9 @@ function orElse(target: ReturnTarget, fallback: ReturnTarget): ReturnTarget {
 interface DetailPanelApi {
   /** The top dialog entry while one is open, else the dock's entry (spec §3.1). */
   activeId: string | null
-  /** A dialog is open: the page and the dock are inert under it. */
+  /** A dialog is open — the page and the dock are inert under it — or its exit copy is still on screen
+   *  (2026-12-09 dialog polish spec §6.1): a landing held for the dialog layer waits for the copy too, so a
+   *  saved row's flash plays once the dialog has gone, never under its fading scrim or its success beat. */
   dialogOpen: boolean
   /** The dock's entry — the assistant — whether or not a dialog stands over it. */
   dockId: string | null
@@ -269,6 +274,27 @@ function trapPanelTab(event: KeyboardEvent, panel: HTMLElement | null) {
   }
 }
 
+/** An exit copy armed for the commit about to change the dialog layer (armExitCopy): the still copy, and whether
+ *  its page's close was a save resolving (2026-12-09 dialog polish spec §6.1). */
+interface ArmedCopy extends DialogSnapshot {
+  beat: boolean
+}
+
+/** The dialog layer's exit copy on screen. `phase`: held still for the success beat, then the fade every exit has.
+ *  `held`: a copy that played the beat, whose layer takes a press for as long as it stands — the press skips the
+ *  beat, and never reaches the page under it. */
+interface DialogGhost extends DialogSnapshot {
+  phase: GhostPhase
+  held: boolean
+}
+
+/** The beat ended early — a press, Escape, a navigation (spec §6.1) — or on time: the fade starts now, or, under
+ *  reduced motion, where nothing fades, the copy goes. A ghost already fading is left as it is. */
+function endBeat(ghost: DialogGhost | null): DialogGhost | null {
+  if (ghost === null || ghost.phase !== 'beat') return ghost
+  return prefersReducedMotion() ? null : { ...ghost, phase: 'fade' }
+}
+
 export default function DetailPanelProvider({ children }: { children: ReactNode }) {
   const [stack, setStack] = useState<DetailPanelRequest[]>([])
   // The LIVE stack: every mutation writes it at once, before React renders (review decision 2).
@@ -281,8 +307,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // The dock's exit ghost (spec §2.2): the last dock request stays painted, inert, for one --t-fast
   // beat after the dock empties. Null in engines without Web Animations (jsdom), where the unmount is at once.
   const [leaving, setLeaving] = useState<{ request: DetailPanelRequest; mode: DetailPanelMode } | null>(null)
-  // The dialog layer's exit copy: a still snapshot of the dialog that closed (dialog/snapshot.ts).
-  const [dialogGhost, setDialogGhost] = useState<DialogSnapshot | null>(null)
+  // The dialog layer's exit copy: a still snapshot of the dialog that closed (dialog/snapshot.ts), holding its
+  // success beat first when its page's save closed it (dialog/successBeat.ts).
+  const [dialogGhost, setDialogGhost] = useState<DialogGhost | null>(null)
   // Where a closed keepMounted <Dialog> parks its content (dialog/dialogHolder.ts): one hidden div
   // under <body>, attached for the provider's lifetime.
   const [holder] = useState(() => {
@@ -305,7 +332,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const shownDialog = useRef<string | null>(null)
   // A copy of the dialog on screen, taken when the reader put the whole layer away but a page has
   // the last word on part of it (armExitCopy).
-  const exitCopy = useRef<DialogSnapshot | null>(null)
+  const exitCopy = useRef<ArmedCopy | null>(null)
+  // The ghost is holding its success beat: Escape ends it (the keydown listener reads this).
+  const beating = useRef(false)
   // The press began on the backdrop (M13): only a press that begins AND ends there closes.
   const backdropPress = useRef(false)
   // The press under way began while a question was open — ours, or any bubble over the dialog: it is that
@@ -404,11 +433,14 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
    *  answers (I5): copy the dialog on screen NOW, before the provider-owned entries go and uncover
    *  another one, so the exit fades what the reader closed. Good for the page's immediate answer
    *  only: a page that declines, or answers later, gets a copy of what is on screen then. A <Dialog>
-   *  its page closes asks for one too (DialogExitContext), before that commit changes the DOM (I-1). */
-  const armExitCopy = useCallback(() => {
+   *  its page closes asks for one too (DialogExitContext), before that commit changes the DOM (I-1) —
+   *  saying whether its save just resolved (`beat`, 2026-12-09 dialog polish spec §6.1). Under reduced
+   *  motion nothing fades, so only a beat's copy is kept: it is shown still for the beat. */
+  const armExitCopy = useCallback((options?: DialogExitOptions) => {
     const element = dialogRef.current
-    if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
-    const copy = snapshotDialog(element)
+    const beat = options?.beat === true
+    if (element === null || typeof element.animate !== 'function' || (prefersReducedMotion() && !beat)) return
+    const copy: ArmedCopy = { ...snapshotDialog(element), beat }
     exitCopy.current = copy
     window.setTimeout(() => {
       if (exitCopy.current === copy) exitCopy.current = null
@@ -417,17 +449,21 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
 
   /** The dialog layer empties: fade its copy (dialog/snapshot.ts), taken NOW — before the commit that
    *  removes the dialog — under the dock ghost's gates. Back never empties it: the dialog below takes
-   *  the closing one's place. */
+   *  the closing one's place. A copy armed by a save that closed its dialog holds its success beat first
+   *  (dialog/successBeat.ts) — unless it has no busy Save to say it, when it simply fades, or under
+   *  reduced motion is not shown at all. */
   const beginDialogExit = useCallback(() => {
     const armed = exitCopy.current
     exitCopy.current = null
     if (armed !== null) {
-      setDialogGhost(armed)
+      const held = armed.beat && stageSuccess(armed.node) !== null
+      if (!held && prefersReducedMotion()) return
+      setDialogGhost({ key: armed.key, node: armed.node, restoreScroll: armed.restoreScroll, phase: held ? 'beat' : 'fade', held })
       return
     }
     const element = dialogRef.current
     if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
-    setDialogGhost(snapshotDialog(element))
+    setDialogGhost({ ...snapshotDialog(element), phase: 'fade', held: false })
   }, [])
 
   /** Commit `next`, with everything the entries it drops set off — the dialog layer's caret return (I1)
@@ -732,6 +768,13 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
         }
         return
       }
+      // A closed dialog's success beat still on screen (2026-12-09 dialog polish spec §6.1): Escape ends it, and
+      // is claimed — it does not also close the dock.
+      if (event.key === 'Escape' && beating.current) {
+        event.preventDefault()
+        setDialogGhost(endBeat)
+        return
+      }
       const dockTop = current.at(-1)
       if (dockTop === undefined) return
       if (event.key === 'Escape') {
@@ -772,14 +815,31 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const timer = window.setTimeout(() => setLeaving(null), MOTION_MS.fast + 50)
     return () => window.clearTimeout(timer)
   }, [leaving])
+  // A ghost's success beat holds for MOTION_MS.beat, then fades like any exit (or, under reduced motion, goes):
+  // beat + fast + 50 in all, and a skip starts the fade's own timer at once.
   useEffect(() => {
     if (dialogGhost === null) return
-    const timer = window.setTimeout(() => setDialogGhost(null), MOTION_MS.fast + 50)
+    const timer = dialogGhost.phase === 'beat'
+      ? window.setTimeout(() => setDialogGhost(endBeat), MOTION_MS.beat)
+      : window.setTimeout(() => setDialogGhost(null), MOTION_MS.fast + 50)
     return () => window.clearTimeout(timer)
   }, [dialogGhost])
 
+  // The beat, as the keydown listener reads it; and a navigation (Back, Forward) ends it. Bubble phase on purpose:
+  // the dialog history's own pops (spec §4.3) are swallowed in the capture phase and never reach it.
+  const holdingBeat = dialogGhost?.phase === 'beat'
+  useLayoutEffect(() => {
+    beating.current = holdingBeat
+  }, [holdingBeat])
+  useEffect(() => {
+    if (!holdingBeat) return
+    const end = () => setDialogGhost(endBeat)
+    window.addEventListener('popstate', end)
+    return () => window.removeEventListener('popstate', end)
+  }, [holdingBeat])
+
   const activeId = dialog?.id ?? dockId
-  const dialogOpen = dialog !== undefined
+  const dialogOpen = dialog !== undefined || dialogGhost !== null
   // Memoized (plan decision 9): <Dialog> calls `update` from an effect on its prop changes, and a
   // fresh object per provider render would re-render every consumer each time.
   const api = useMemo<DetailPanelApi>(
@@ -978,17 +1038,24 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             </section>
           </div>, document.body,
         )}
+        {/* The exit copy. One that holds a success beat (2026-12-09 dialog polish spec §6.1) is no inert layer: it
+            takes a press — which skips the beat and never reaches the page — and never the caret, which the
+            provider has already returned (its mousedown is cancelled; the copy itself is inert). */}
         {dialog === undefined && dialogGhost !== null && createPortal(
           <div
             key={dialogGhost.key}
-            className="dialog-layer is-leaving"
+            className={`dialog-layer${dialogGhost.phase === 'fade' ? ' is-leaving' : ''}${dialogGhost.held ? ' is-beating' : ''}`}
             aria-hidden="true"
-            inert
+            inert={!dialogGhost.held}
             ref={(layer) => {
-              if (layer === null || dialogGhost.node.parentNode === layer) return
+              if (layer === null) return
+              showGhostPhase(dialogGhost.node, dialogGhost.phase)
+              if (dialogGhost.node.parentNode === layer) return
               layer.appendChild(dialogGhost.node)
               dialogGhost.restoreScroll()
             }}
+            onPointerDown={dialogGhost.phase === 'beat' ? () => setDialogGhost(endBeat) : undefined}
+            onMouseDown={(event) => event.preventDefault()}
             onAnimationEnd={(event) => { if (event.target === dialogGhost.node) setDialogGhost(null) }}
           >
             <div className="dialog-backdrop" />

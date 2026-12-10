@@ -9,11 +9,18 @@ export function useDialogHolder(): HTMLElement | null {
   return useContext(DialogHolderContext)
 }
 
+/** What a <Dialog> its page is closing says about the close (2026-12-09 dialog polish spec §6.1). */
+export interface DialogExitOptions {
+  /** The page closed it in the commit right after one where it was busy: its save resolved, and the exit
+   *  copy plays the success beat before it fades. */
+  beat?: boolean
+}
+
 /** Copy the dialog on screen for its exit fade, NOW (the provider's armExitCopy): a <Dialog> its page
  *  is closing asks before that commit changes the DOM, which hides or unmounts the content ahead of the
  *  entry's close (review I-1). Null outside a provider. */
-export const DialogExitContext = createContext<(() => void) | null>(null)
+export const DialogExitContext = createContext<((options?: DialogExitOptions) => void) | null>(null)
 
-export function useDialogExit(): (() => void) | null {
+export function useDialogExit(): ((options?: DialogExitOptions) => void) | null {
   return useContext(DialogExitContext)
 }
