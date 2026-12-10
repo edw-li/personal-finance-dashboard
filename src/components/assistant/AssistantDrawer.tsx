@@ -744,7 +744,7 @@ export default function AssistantDrawer() {
               <AssistantHeaderActions model={model} models={models} defaultModel={settings?.default_model} settingsFailed={settingsFailed} streaming={streaming} onModel={chooseModel} onNewChat={newChat} />
               <button
                 type="button"
-                className="assistant-icon-button"
+                className="assistant-icon-button assistant-close"
                 aria-label="Close assistant"
                 onClick={close}
               >

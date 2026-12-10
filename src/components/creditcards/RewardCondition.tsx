@@ -71,7 +71,9 @@ export default function RewardCondition({ text, card, category }: { text: string
         role="dialog" aria-label={`${card} — ${category} reward condition`} aria-describedby={`${id}-text`}
         aria-hidden={phase === 'closing' || undefined} inert={phase === 'closing'} tabIndex={-1}>
         <p id={`${id}-text`}>{text}</p>
+        {/* Escape does what the × does (usePopoverDismiss): the tooltip names it (2026-12-09 dialog polish §7.2). */}
         <button type="button" className="reward-condition-close" aria-label="Dismiss reward condition"
+          title="Dismiss reward condition · Esc" aria-keyshortcuts="Escape"
           onClick={() => { close(); triggerRef.current?.focus() }}><X size={14} aria-hidden="true" /></button>
       </div>, document.body,
     )}

@@ -237,6 +237,15 @@ describe('AssistantDrawer', () => {
     expect(document.activeElement).toBe(launcher)
   })
 
+  it("marks the standalone × as an icon close, for the close look; its name unchanged (2026-12-09 dialog polish D41)", async () => {
+    mount()
+    await openDrawer()
+    const close = screen.getByRole('button', { name: 'Close assistant' })
+    expect(close.className).toBe('assistant-icon-button assistant-close')
+    // The look is the stylesheet's (surfaceCss.test.ts pins it); the class is all the markup carries.
+    expect(close.textContent).toBe('')
+  })
+
   it('says what it is looking at in words — page and month, never a raw key', async () => {
     mount('/spending?month=2026-03')
     await openDrawer()

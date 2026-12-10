@@ -68,18 +68,27 @@
   border-color: var(--accent);
 }
 
+/* An icon-only close (2026-12-09 dialog polish D41), as the dialog's × is: full ink at rest, filled red with a
+   white × on hover and keyboard focus (the accent ring still draws), a shade darker pressed. The radius gives the
+   fill a shape; at rest it draws nothing. */
 .toast-close {
   border: none;
+  border-radius: 4px;
   background: none;
-  color: var(--muted);
+  color: var(--text);
   font-size: 1rem;
   line-height: 1;
   padding: 0.1rem 0.2rem;
   cursor: pointer;
 }
 
-.toast-close:hover {
-  color: var(--text);
+.toast-close:is(:hover, :focus-visible) {
+  color: #fff;
+  background: var(--negative);
+}
+
+.toast-close:active {
+  filter: brightness(0.9);
 }
 
 .toast-action:focus-visible,
@@ -93,8 +102,10 @@
   .toast-action,
   .toast-close {
     transition:
+      background-color var(--t-fast) ease,
       border-color var(--t-fast) ease,
-      color var(--t-fast) ease;
+      color var(--t-fast) ease,
+      filter var(--t-fast) ease;
   }
 }
 
