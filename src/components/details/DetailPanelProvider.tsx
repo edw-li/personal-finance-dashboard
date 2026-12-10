@@ -18,6 +18,7 @@ import { caretToKeep, closeAtReadersWord, noteBodyCaret } from '../dialog/discar
 import type { BodyCaret } from '../dialog/discard'
 import { createDialogHistory } from '../dialog/dialogHistory'
 import DialogHistoryTracker from '../dialog/DialogHistoryTracker'
+import PageChangeWatch from '../dialog/PageChangeWatch'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
@@ -941,6 +942,12 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
     window.addEventListener('popstate', end)
     return () => window.removeEventListener('popstate', end)
   }, [holdingBeat])
+  // So does a push or a replace to another page (§6.1, D38), which fires no popstate: a companion link, the palette,
+  // a page link reached by Tab. PageChangeWatch's layout effect runs before this provider's: a page change committed
+  // with the close itself finds no beat yet, and leaves it to play.
+  const endBeatOnPageChange = useCallback(() => {
+    if (beating.current) setDialogGhost(endBeat)
+  }, [])
 
   const activeId = dialog?.id ?? dockId
   const dialogOpen = dialog !== undefined
@@ -966,6 +973,7 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
     <DetailPanelContext.Provider value={api}>
       <DialogHolderContext.Provider value={holder}><DialogExitContext.Provider value={armExitCopy}>
         {backClosesDialogs && <DialogHistoryTracker onLocation={dialogHistory.noteLocation} />}
+        <PageChangeWatch onPageChange={endBeatOnPageChange} />
         <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
           <DialogCompanionContext.Provider value={registerCompanion}>{children}</DialogCompanionContext.Provider>
         </div>

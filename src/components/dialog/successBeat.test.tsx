@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dialog from './Dialog'
 import { snapshotDialog } from './snapshot'
@@ -266,6 +267,29 @@ describe('the success beat on the exit copy (provider + <Dialog>)', () => {
     withAnimations(() => {
       saveAndLand()
       fireEvent(window, new PopStateEvent('popstate'))
+      expect(copy()?.classList.contains('is-leaving')).toBe(true)
+    })
+  })
+
+  // A push or a replace fires no popstate (§6.1, D38): a companion link, the palette, a page link reached by Tab.
+  it('skips to the fade on a page change by push or replace — never on a search change on the same page', () => {
+    withAnimations(() => {
+      let go: (to: string, replace?: boolean) => void = () => {}
+      function Navigator() {
+        const navigate = useNavigate()
+        useLayoutEffect(() => {
+          go = (to, replace = false) => { void navigate(to, { replace }) }
+        })
+        return null
+      }
+      render(<MemoryRouter initialEntries={['/calendar']}><DetailPanelProvider><Capture /><Navigator /><NewException /></DetailPanelProvider></MemoryRouter>)
+      fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+      act(() => land())
+      expect(copy()?.classList.contains('is-beat')).toBe(true)
+      // A landing's own replace on the page (the calendar's ?month=): the beat plays on.
+      act(() => go('/calendar?month=2026-10', true))
+      expect(copy()?.classList.contains('is-beat')).toBe(true)
+      act(() => go('/guide'))
       expect(copy()?.classList.contains('is-leaving')).toBe(true)
     })
   })
