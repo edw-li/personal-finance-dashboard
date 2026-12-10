@@ -94,6 +94,23 @@ describe('EventDetails — "Unsaved changes" in Your figure', () => {
     expect(cue()).toBeNull()
   })
 
+  it('keeps measuring from the open when the event changes under the dialog: that is no typing', () => {
+    const { rerender } = mountInShell(paid)
+    openFigure()
+    expect(amountBox().value).toBe('615.25')
+    // The toast's Undo sits above the dim: it puts the estimate back under the open dialog.
+    rerender({ event: estimate })
+    expect(figureDialog()).toBeTruthy()
+    expect(amountBox().value).toBe('615.25')
+    expect(noteBox().value).toBe('paid early')
+    expect(cue()).toBeNull()
+    // What the reader types still counts, against what the dialog opened on.
+    fireEvent.change(amountBox(), { target: { value: '620' } })
+    expect(cue()).not.toBeNull()
+    fireEvent.change(amountBox(), { target: { value: '615.25' } })
+    expect(cue()).toBeNull()
+  })
+
   it('steps aside while the save is on the wire, and is back if it fails', () => {
     const { rerender } = mountInShell(estimate)
     openFigure()

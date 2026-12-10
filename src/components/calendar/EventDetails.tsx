@@ -29,6 +29,11 @@ function overlayOf(event: CalendarEvent): CalendarOverrideBody {
   }
 }
 
+/** What Your figure's boxes open on: the stored figure (none while the estimate stands) and the note. */
+function figureSeedOf(event: CalendarEvent): { figure: string; note: string } {
+  return { figure: event.amount_overridden ? (event.amount ?? '') : '', note: event.note ?? '' }
+}
+
 // The one details body (spec §7, §13), shared by the grid popover, the day dialog and the
 // list expansion: type · date, label, amount with its basis, items, detail, the series, the
 // note, then the verbs — Open, Edit/Delete for custom rows, Mark done / Hide / Your figure
@@ -57,14 +62,15 @@ export default function EventDetails({
   // unknown figure among known ones.
   const priced = event.items.some((item) => item.amount !== null)
   const figureValid = figureBox.trim() === '' || isAmount(figureBox, { expressions: false })
-  // What Your figure's boxes open on: the stored figure (none while the estimate stands) and the note. A close
-  // keeps nothing — the next open seeds them again — so what was typed over these is what a close loses.
-  const figureSeed = event.amount_overridden ? (event.amount ?? '') : ''
-  const noteSeed = event.note ?? ''
+  // What Your figure's boxes held as it opened, kept from that open. A close keeps nothing — the next open
+  // seeds them again — so what was typed over these is what a close loses. Kept, not read off the event: an
+  // event that changes under the open dialog (the toast's Undo sits above the dim and reloads it) is no
+  // typing of the reader's.
+  const [openedOn, setOpenedOn] = useState(() => figureSeedOf(event))
   /** Closing Your figure now would lose typed input (2026-12-09 dialog polish spec §4.2, §5): its figure or its
    *  note differs from what the dialog opened on. Never while its save is on the wire. Its foot says
    *  "Unsaved changes" while this holds, and the dialog's `unsaved` is this same word. */
-  const unsaved = figureOpen && !saving && (figureBox !== figureSeed || noteBox !== noteSeed)
+  const unsaved = figureOpen && !saving && (figureBox !== openedOn.figure || noteBox !== openedOn.note)
 
   const saveFigure = () => {
     if (!figureValid) return
@@ -175,8 +181,10 @@ export default function EventDetails({
             ref={figureButtonRef}
             aria-haspopup="dialog"
             onClick={() => {
-              setFigureBox(figureSeed)
-              setNoteBox(noteSeed)
+              const seed = figureSeedOf(event)
+              setFigureBox(seed.figure)
+              setNoteBox(seed.note)
+              setOpenedOn(seed)
               setFigureOpen(true)
             }}
           >
