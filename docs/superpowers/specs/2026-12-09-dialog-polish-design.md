@@ -408,13 +408,27 @@ dialog layer one history entry of its own, the **dialog entry**:
      same-document entry shares that state. After a back or forward, earlier activations stop counting for a new
      entry until a new one arrives. So the provider pushes only after a click, a press or a key other than Escape
      (`click`, `mousedown`, `touchend`, `keydown`) since the last Back or Forward, on a page that has been
-     activated (`navigator.userActivation.hasBeenActive`). A dialog that opens on a cold load, or after a Back with
-     no new press, gets no entry, and Back then acts as it did before D36. Where `navigator.userActivation` does
-     not exist (jsdom, older engines), the push goes ahead.
-2. **A pop on the dialog entry is the provider's alone.** The provider listens to `popstate` in the capture phase
-   on `window`. At the target, capture listeners run before React Router's bubble listener, whatever the order
-   they were added. Every pop it handles, it ends with `stopImmediatePropagation()`, so the router never sees it
-   and the page never re-renders for it.
+     activated (`navigator.userActivation.hasBeenActive`). Only the reader's own input counts: a script's
+     synthetic event (`isTrusted` false) activates nothing. A dialog that opens on a cold load, or after a Back
+     with no new press, gets no entry, and Back then acts as it did before D36. Where `navigator.userActivation`
+     does not exist (jsdom, older engines), the push goes ahead.
+2. **A pop on the dialog entry is the provider's alone.** `dialog/dialogHistory.ts` adds one `popstate` listener
+   on `window` as the module loads, before any router mounts: the provider's module loads with the app, and the
+   router listens from its first commit. On `window`, Chromium runs an event's listeners in the order they were
+   added, whatever their capture flag (verified in Edge 158), and React 19 renders the router's popstate
+   transition synchronously, inside the router's own listener. A listener added after the router's (the app
+   mounts the provider behind the sign-in splash, after the router has listened) would hear each pop only once
+   the router had rendered it and the tracked `idx` (step 7) had moved: too late to swallow it, and misread. So
+   the provider's `attach()` and its detach add and remove no listener: they point the module's listener at the
+   provider's dialog history, or away from it. The listener is a capture listener as well, so an engine that
+   runs capture listeners first at the target agrees.
+   - Every pop it handles, it ends with `stopImmediatePropagation()`, so the router never sees it and the page
+     never re-renders for it.
+   - Every other `popstate` listener on `window` is added after it and hears no swallowed pop either. §6.1's
+     beat skip is one: it hears every navigation, and none of the provider's own steps, which are not
+     navigations (the step back over the entry a save's close left, above all).
+   - A hot update of the module reloads the page (Vite's `hot.decline()` does nothing): run again, the module
+     would listen after the router.
 3. **The reader leaves the dialog entry.** A pop from the armed entry to the one just before it (the `idx`
    tracked before the pop was the armed one, the new `idx` is one less):
    - The provider swallows it.
@@ -449,16 +463,30 @@ dialog layer one history entry of its own, the **dialog entry**:
    made while a dialog was open stays a replace in history: no extra entry.
 6. **Stale dialog entries.** One a router push left behind (step 4), or one Forward reaches after a dialog
    closed, is skipped in the direction of travel. When a pop lands on an entry that carries this page load's mark
-   while no dialog entry is armed, the provider swallows it and steps on: `history.go(1)` when the new `idx` is
-   above the one tracked before the pop, `history.go(-1)` otherwise, an unknown one included. Where there is
-   nothing further (Forward at the end), it stays swallowed. That is harmless: a stale entry has its base's URL.
+   while no dialog entry is armed, the provider swallows it and first writes the router's location into it, with
+   the mark: the entry of the router's last commit, or the one a swallowed pop left the reader on. A stale entry
+   keeps the URL it was left with, and the page's entry may have been replaced since (a month step after ×). Then
+   it steps on: `history.go(1)` when the new `idx` is above the one tracked before the pop, `history.go(-1)`
+   otherwise, an unknown one included.
+   - **Forward at the end.** A one-step Forward onto a stale entry with nothing ahead of it
+     (`navigation.canGoForward === false`, the Navigation API) steps back instead: `history.back()`, swallowed and
+     carried down as in step 4. The reader stays on the page, no Back is wasted on the stale entry, and the entry
+     stays ahead for the next dialog to step onto (step 3).
+   - Where the Navigation API is missing, `history.go(1)` goes nowhere: the reader stays on the stale entry, whose
+     address is the router's location, and the next Back lands on the same page, one wasted press.
+   - A jump of more than one onto it always skips forward: the entry below it is not the one the reader left.
 7. **Tracking `idx`.** The `idx` before a pop is tracked by a tiny child of the provider: a `useLocation()` layout
    effect writes `history.state?.idx` to a ref on every router location change. The provider updates the same
    ref itself when it pushes, swallows or replaces. The child re-renders on navigation; the provider does not.
-   The child also turns the feature on: the provider arms only once the child has seen the router's location
-   `key` equal to the current entry's `key`, which holds only under a `BrowserRouter`. Under a `MemoryRouter`,
-   even one that finds a `BrowserRouter`'s `idx` left in `history.state`, or with no router, nothing is ever
-   pushed.
+   - **The app opts in.** `App.tsx` renders its provider, the `BrowserRouter`'s, as
+     `<DetailPanelProvider backClosesDialogs>`, and only then does the provider render the child. A provider that
+     a page test renders under a `MemoryRouter` has not opted in, and pushes nothing.
+   - **The router-key latch.** The child also turns the feature on: the provider arms only once the child has
+     seen the router's location `key` equal to the current entry's `key`, which holds under a `BrowserRouter`. It
+     stays as a second guard: under a `MemoryRouter` that finds another `BrowserRouter`'s keyed entry in
+     `history.state`, or with no router, an opted-in provider pushes nothing. Alone it would not do: a
+     `BrowserRouter`'s first entry (`{ idx: 0 }`, no key) reads as the key `"default"`, as a `MemoryRouter`'s
+     first location does.
 8. **What is not handled.**
    - A page loaded (reloaded) on a dialog entry. Its base is then another document, and stepping onto it would
      reload the page. The entry carries the previous page load's mark, which this load does not recognise, so the
@@ -468,15 +496,28 @@ dialog layer one history entry of its own, the **dialog entry**:
      entry is left ahead of the reader, where the router's next push discards it, and a later entry at its `idx`
      never passes for it. A dialog closes if its page unmounts, and otherwise stays open without an entry until
      the layer changes.
-   - The few milliseconds one of the provider's own steps is in flight: a router push then, or a router replace
-     whose commit lands after the step forward. No reader's action fits in them.
+   - Races of a few milliseconds. No reader's action fits in them:
+     - one of the provider's own steps in flight: a router push then, or a router replace whose commit lands
+       after the step forward;
+     - a Back within the render of a replace made in a dialog (the router writes the entry at once and commits its
+       location a render later): the entry below takes the URL from before the replace, while the router shows
+       the new one;
+     - Backs on stacked dialogs closer together than the step forward: two at once (0 ms apart) land on the
+       previous page with the lower dialog still open; 5 ms apart, the second Back is absorbed; from about 30 ms
+       apart, each Back closes one dialog.
+   - Another site's page right after a stale entry: the reader followed a link to it with a dialog open, came
+     back from the back/forward cache, and closed the dialog. The Navigation API counts only this origin's
+     entries, so the stale entry reads as the end of history: Forward onto it from the page steps back again
+     (step 6), and the other site's page is reached through the history menu.
 
 The logic lives in `dialog/dialogHistory.ts`: `createDialogHistory() → { arm(), release(), noteLocation(key),
-attach({ onBack, hasDialogs, topBusy }) }`, where `attach` returns its detach. The provider makes it in its first
-render (a `<Dialog>` open on mount arms before the provider's effects run) and attaches it from a layout effect,
-so StrictMode's rehearsal detaches and attaches again. It calls `arm()` and `release()` from `applyLayers` (where
-the layer's emptiness is already decided) and `onBack` from the handler of step 3, and renders the child of
-step 7 (`dialog/DialogHistoryTracker.tsx`).
+attach({ onBack, hasDialogs, topBusy }) }`, where `attach` returns its detach. The module adds its listeners as it
+loads: `popstate` (step 2), and the reader's input (step 1), which is the document's. `attach` points the
+`popstate` listener at the provider's history, and its detach points it away. The provider makes the history in
+its first render (a `<Dialog>` open on mount arms before the provider's effects run) and attaches it from a layout
+effect, so StrictMode's rehearsal detaches and attaches again. It calls `arm()` and `release()` from `applyLayers`
+(where the layer's emptiness is already decided) and `onBack` from the handler of step 3, and renders the child of
+step 7 (`dialog/DialogHistoryTracker.tsx`) when `backClosesDialogs` is set.
 
 ### 4.4 Busy, unchanged
 
@@ -975,13 +1016,17 @@ No migration: alembic stays at `f12026120701`.
   (Discard / Keep editing), anchored on the ×. The form's own Cancel and Close never ask. Keep editing returns
   the caret to the field being typed in: the last place it stood in the dialog's body (§4.2).
 - **D36.** Back closes the top dialog. The open layer owns one history entry with the page's URL, marked with a
-  token per page load. Pops on it are the provider's (capture phase, `stopImmediatePropagation`) and are never
-  seen by the router. The entry is consumed when the layer empties, the URL and the router's state are carried
-  down on every swallowed pop (a state-only replace included), and stale entries are skipped in the direction of
-  travel. A layer still open after a swallowed pop steps forward onto its entry and never pushes a second one. A
-  push needs a click or keypress since the last Back or Forward, on an activated page: otherwise Chromium's
-  history manipulation intervention would let Back skip the app. A dialog that opens on a cold load, or after a
-  Back with no new press, has no entry, and none exists outside a `BrowserRouter` (the router-key latch).
+  token per page load. Pops on it are the provider's and are never seen by the router: `dialogHistory.ts` adds its
+  one `popstate` listener as it loads, before the router's (Chromium runs `window`'s listeners in the order they
+  were added, whatever their phase), and ends them with `stopImmediatePropagation`. The entry is consumed when the
+  layer empties, the URL and the router's state are carried down on every swallowed pop (a state-only replace
+  included), and stale entries are skipped in the direction of travel, with the router's location written into
+  them first; a Forward onto one at the end of history steps back to the page. A layer still open after a
+  swallowed pop steps forward onto its entry and never pushes a second one. A push needs the reader's click or
+  keypress since the last Back or Forward, on an activated page: otherwise Chromium's history manipulation
+  intervention would let Back skip the app. A dialog that opens on a cold load, or after a Back with no new
+  press, has no entry. The app opts in (`backClosesDialogs` on its provider), and no entry exists outside a
+  `BrowserRouter` (the router-key latch).
 - **D37.** The success beat plays only when a page closes its dialog in the commit after it was busy: the save
   resolved and the page let it go. The reader's closes, later closes, unmounts, refusals and returns to a dialog
   below never beat.
