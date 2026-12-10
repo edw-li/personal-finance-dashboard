@@ -1284,6 +1284,30 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
     })
   })
 
+  // "Add event" stays live while a save is on the wire. A save whose form was cancelled, landing after another form
+  // opened, closes that other one as it always has — but never says "Saved" over a form it did not save (D37).
+  it('a save that lands after its form was cancelled and another opened closes that one without "Saved"', async () => {
+    await withAnimate(async () => {
+      let answer: (value: Awaited<ReturnType<typeof createCustomEvent>>) => void = () => {}
+      vi.mocked(createCustomEvent).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+      renderInShell()
+      await screen.findByRole('grid')
+      fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+      const first = await screen.findByRole('dialog', { name: 'Add event' })
+      fireEvent.change(within(first).getByLabelText('Title'), { target: { value: 'Trip' } })
+      fireEvent.click(within(first).getByRole('button', { name: 'Save event' }))
+      await waitFor(() => expect(within(first).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBe('true'))
+      fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+      await screen.findByRole('dialog', { name: 'Add event' })
+      await act(async () => answer(saved(todayIso())))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(beating()).toBeNull()
+      expect(successWord()).toBeNull()
+    })
+  })
+
   it('leaving the page takes the dialog and its form with it', async () => {
     renderInShell()
     await screen.findByRole('grid')

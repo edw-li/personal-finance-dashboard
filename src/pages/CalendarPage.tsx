@@ -156,6 +156,10 @@ export default function CalendarPage() {
   // Set with the close a save makes; cleared by Cancel — a plain button, live while the save is on the wire, whose
   // close commits while the dialog is still busy, as the save's own does — and by every open.
   const [closedBySave, setClosedBySave] = useState(false)
+  // Which opening of the form a save belongs to (2026-12-09 dialog polish D37). A save still on the wire when its
+  // form was cancelled and another opened closes that other one when it lands, as it always has; it never says
+  // "Saved" over it. Bumped as a form opens and as Cancel closes one.
+  const formSession = useRef(0)
   const [formError, setFormError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Set<string>>(new Set())
   const [overriding, setOverriding] = useState<Set<string>>(new Set())
@@ -399,6 +403,7 @@ export default function CalendarPage() {
   // Defaults to the active day, or the day handed in (polish §5.3). useCallback
   // over stable setters and a ref: the arrival effect depends on it.
   const openAddForm = useCallback((day?: string) => {
+    formSession.current += 1
     setForm({ mode: 'add', day })
     setClosedBySave(false)
     const initial = { ...EMPTY_FIELDS, date: day ?? cursorRef.current }
@@ -444,6 +449,7 @@ export default function CalendarPage() {
   const startEdit = (event: CalendarEvent) => {
     if (event.id === null) return
     const stored = storedBody(event)
+    formSession.current += 1
     setForm({ mode: 'edit', id: event.id })
     setClosedBySave(false)
     // Every field the PATCH will replace is stashed here, money and series included: the
@@ -503,11 +509,12 @@ export default function CalendarPage() {
       until: fields.recurrence === 'none' || fields.until === '' ? null : fields.until,
     }
     setFormError(null)
+    const session = formSession.current
     void saveState.run(async () => {
       const saved = await (form.mode === 'add' ? createCustomEvent(body) : updateCustomEvent(form.id, body))
       landingRef.current = { id: saved.id, day: body.date }
       setBaseline(fields)
-      setClosedBySave(true)
+      setClosedBySave(formSession.current === session)
       setForm(null)
       await landOn(body.date)
       setFocusTick((tick) => tick + 1)
@@ -521,6 +528,7 @@ export default function CalendarPage() {
   }
 
   const cancelForm = () => {
+    formSession.current += 1
     setClosedBySave(false)
     setForm(null)
     setFormError(null)
