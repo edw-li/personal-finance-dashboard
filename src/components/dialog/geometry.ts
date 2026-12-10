@@ -18,7 +18,10 @@
  *   transform is left on the dialog (spec §0). A change during a glide restarts it from what is on
  *   screen; a glide never queues.
  * - **Scroll shadows (§1.5).** `data-scroll-more` on the body names the edges it still hides ("top",
- *   "bottom"), as TableScroll's boxes do; dialog.css draws the shadows.
+ *   "bottom"), as TableScroll's boxes do; dialog.css draws the shadows. They are never read while a glide
+ *   runs: its start leaves them as they were, and its end reads them afresh. A box that a transient effect
+ *   puts in the body (an outgoing copy, out of the flow) carries `data-glide-ignore`; while one is there,
+ *   the content's own extent, not the body's scrollHeight, says whether more lies below.
  *
  * The top is a custom property on the section, `--dialog-top`, written here and never through React
  * props, so a provider re-render never resets it; dialog.css's fallback is the old top anchor. Nothing is
@@ -78,12 +81,30 @@ function rootFontPx(): number {
   return px(getComputedStyle(document.documentElement).fontSize) || 16
 }
 
-/** "More above" and "more below", as useScrollEdges writes them; removed outright when neither holds. */
-function writeEdges(body: HTMLElement): void {
+/** The mark of a box that a transient effect puts in a dialog's body while it plays (an outgoing copy
+ *  crossfading out, out of the flow): it is not content, so the scroll shadows never count it. */
+export const GLIDE_IGNORE = 'data-glide-ignore'
+
+/** Whether the body hides content below what it shows. Its scrollHeight says so, with a 1px tolerance
+ *  (fractional heights leave a fully scrolled body a hair short of it), unless a marked box sits in the
+ *  body and stretches it: then the content's own extent decides, which no out-of-flow box adds to. */
+function hidesBelow(body: HTMLElement, content: HTMLElement): boolean {
+  if (body.scrollTop + body.clientHeight >= body.scrollHeight - 1) return false
+  if (body.querySelector(`[${GLIDE_IGNORE}]`) === null) return true
+  const view = body.getBoundingClientRect()
+  return content.getBoundingClientRect().bottom > view.top + body.clientTop + body.clientHeight + 1
+}
+
+/** "More above" and "more below", as useScrollEdges names them. Reads only. */
+function readEdges(body: HTMLElement, content: HTMLElement): string[] {
   const edges: string[] = []
   if (body.scrollTop > 0) edges.push('top')
-  // A 1px tolerance: fractional heights leave a fully scrolled body a hair short of its scrollHeight.
-  if (body.scrollTop + body.clientHeight < body.scrollHeight - 1) edges.push('bottom')
+  if (hidesBelow(body, content)) edges.push('bottom')
+  return edges
+}
+
+/** As TableScroll's boxes carry them; removed outright when neither holds. */
+function writeEdges(body: HTMLElement, edges: string[]): void {
   if (edges.length === 0) body.removeAttribute('data-scroll-more')
   else body.setAttribute('data-scroll-more', edges.join(' '))
 }
@@ -117,7 +138,11 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
   let placedHeight: number | null = null
   let glide: Animation[] | null = null
 
-  const edges = () => writeEdges(body)
+  // Never mid-glide: the body is between two sizes, and what an effect put in it for the change may still
+  // be there. The glide's end reads them.
+  const edges = () => {
+    if (glide === null) writeEdges(body, readEdges(body, content))
+  }
 
   const stopGlide = () => {
     if (glide === null) return
@@ -134,8 +159,9 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
     placedHeight = null
   }
 
-  /** `fits`: the body does not scroll at the end of the glide (measured at the section's natural height). */
-  const startGlide = (from: { top: number; height: number }, to: { top: number; height: number }, fits: boolean) => {
+  /** `fits`: the body does not scroll at the end of the glide (measured at the section's natural height).
+   *  Whether a glide started: a change under half a pixel starts none. */
+  const startGlide = (from: { top: number; height: number }, to: { top: number; height: number }, fits: boolean): boolean => {
     const timing: KeyframeAnimationOptions = { duration: MOTION_MS.glide, easing: EASE_OUT }
     const animations: Animation[] = []
     if (Math.abs(from.height - to.height) >= STILL) {
@@ -147,7 +173,7 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
     if (Math.abs(from.top - to.top) >= STILL) {
       animations.push(section.animate([{ transform: `translateY(${from.top - to.top}px)` }, { transform: 'none' }], timing))
     }
-    if (animations.length === 0) return
+    if (animations.length === 0) return false
     glide = animations
     animations[0].onfinish = () => {
       if (glide !== animations) return
@@ -155,6 +181,7 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
       section.classList.remove('is-gliding')
       edges()
     }
+    return true
   }
 
   /** `center`: on open, on a resize, and through the settle window. Otherwise the hold rule, and a glide. */
@@ -181,14 +208,16 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
     const height = section.getBoundingClientRect().height
     const fits = body.scrollHeight <= body.clientHeight + 1
     const gutter = gutterPx(window.innerHeight, rootFontPx())
-    edges()
+    const seen = readEdges(body, content)
     const recenter = center || settling || placedTop === null
     const top = Math.round(recenter ? centeredTop(box.height, height, gutter) : heldTop(placedTop ?? 0, box.height, height, gutter))
     placedTop = top
     placedHeight = height
     section.style.setProperty('--dialog-top', `${top}px`)
-    if (recenter || from === null || prefersReducedMotion() || typeof section.animate !== 'function') return
-    startGlide(from, { top, height }, fits)
+    const glides = !recenter && from !== null && !prefersReducedMotion() && typeof section.animate === 'function' && startGlide(from, { top, height }, fits)
+    // A glide's start leaves the shadows as they were (its end reads them): the body is mid-change, and an
+    // outgoing copy stretching it would flash "more below" for the glide's length.
+    if (!glides) writeEdges(body, seen)
   }
 
   const onResize = () => reflow(true)

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MOTION_MS } from '../../theme/motion'
-import { attachDialogGeometry, centeredTop, gutterPx, heldTop, SHEET_QUERY } from './geometry'
+import { attachDialogGeometry, centeredTop, GLIDE_IGNORE, gutterPx, heldTop, SHEET_QUERY } from './geometry'
 
 // 2026-12-09 dialog polish spec §1 (D27–D30). jsdom lays nothing out, observes no resizes and runs no
 // animations: every measure below is the test's own (a stubbed box), the ResizeObserver is a stub the
@@ -520,6 +520,52 @@ describe('attachDialogGeometry — scroll shadows (§1.5)', () => {
     stage.scrollHeight = 1000
     stage.clientHeight = 400
     finish(animations[0])
+    expect(edges()).toBe('bottom')
+  })
+
+  it('leaves them as they were while a glide starts and runs: a step\'s outgoing copy never flashes "more below"', () => {
+    withAnimate()
+    attach()
+    settle()
+    expect(edges()).toBeNull()
+    // A step to a shorter selection: the content shrinks, while the outgoing copy, still fading out over
+    // it, holds the body's scrollHeight at the old content's extent.
+    stage.height = 200
+    stage.clientHeight = 140
+    stage.scrollHeight = 600
+    resized()
+    expect(live()).toHaveLength(1)
+    expect(edges()).toBeNull()
+    // A scroll during the glide waits for its end too.
+    parts.body.dispatchEvent(new Event('scroll'))
+    expect(edges()).toBeNull()
+    // By the end the copy is gone: the body hides nothing.
+    stage.scrollHeight = 140
+    finish(animations[0])
+    expect(edges()).toBeNull()
+  })
+
+  it(`counts no box marked ${GLIDE_IGNORE} as content: the content's own extent says whether more lies below`, () => {
+    // The body shows 100–340 of the window; its scrollHeight reaches 600, stretched by an outgoing copy
+    // out of the flow, while the content itself ends at 300.
+    stage.clientHeight = 240
+    stage.scrollHeight = 600
+    parts.body.getBoundingClientRect = () => rect(100, 240)
+    let contentBottom = 300
+    parts.content.getBoundingClientRect = () => rect(contentBottom - 200, 200)
+    const copy = document.createElement('div')
+    copy.setAttribute(GLIDE_IGNORE, '')
+    parts.content.append(copy)
+    attach()
+    expect(edges()).toBeNull()
+    // Content of its own past the body's bottom is still "more below".
+    contentBottom = 420
+    parts.body.dispatchEvent(new Event('scroll'))
+    expect(edges()).toBe('bottom')
+    // Unmarked, the same box is content like any other: the scrollHeight decides.
+    contentBottom = 300
+    copy.removeAttribute(GLIDE_IGNORE)
+    parts.body.dispatchEvent(new Event('scroll'))
     expect(edges()).toBe('bottom')
   })
 

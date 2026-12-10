@@ -162,6 +162,14 @@ along the body's bottom edge.
 
 - `.dialog-body` carries `data-scroll-more` with `top` and/or `bottom`, as TableScroll's boxes do. It is re-read on
   scroll, on the content observer of §1.4 and on window resize.
+  - **Never during a glide.** A glide's start leaves the attribute as it was, and its end reads it afresh. A
+    scroll during a glide waits for the end too. The body is between two sizes then, and what an effect put in
+    it for the change may still be there.
+  - **A transient box is not content.** A box that an effect puts in the body while it plays (an outgoing copy
+    crossfading out of the flow, such as §3.1's step copy) carries `data-glide-ignore`. While one is there, the
+    content's own extent says whether more lies below, not the body's `scrollHeight`, which the copy stretches.
+    Unmarked, a copy still in the body as the glide ends would leave "more below" over a body that hides
+    nothing, until the next scroll.
 - dialog.css:
   - the header: `.dialog:has(> .dialog-body[data-scroll-more~="top"]) > .dialog-header`;
   - the foot: `.dialog-body[data-scroll-more~="bottom"] :is(.form-inset-foot, .dialog-foot)`;
