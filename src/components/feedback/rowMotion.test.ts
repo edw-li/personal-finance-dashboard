@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EASE_OUT, MOTION_MS } from '../../theme/motion'
 import {
-  ROW_MOTION_ATTRIBUTE,
   ROW_MOTION_ID,
   armGrowIn,
   cancelRowMotion,
@@ -147,8 +146,6 @@ describe('collapseOut', () => {
       expect(move.frames).toEqual([{ translate: '0px 0px' }, { translate: '0px -40px' }])
       expect(move.options).toEqual({ ...GLIDE, fill: 'forwards', composite: 'add' })
     }
-    // feedback.css's own height fold stands aside while the row rolls up.
-    expect(rows[1].hasAttribute(ROW_MOTION_ATTRIBUTE)).toBe(true)
   })
 
   it('lets the rows below go in the microtask after the row leaves, and says so', async () => {
@@ -161,7 +158,6 @@ describe('collapseOut', () => {
     expect(live(rows[1])).toEqual([])
     expect(live(rows[2])).toEqual([])
     expect(live(rows[0])).toEqual([])
-    expect(rows[0].hasAttribute(ROW_MOTION_ATTRIBUTE)).toBe(false)
     await expect(collapse.done).resolves.toBe('left')
   })
 
@@ -186,11 +182,9 @@ describe('collapseOut', () => {
       expect(animation.reverse).toHaveBeenCalledTimes(1)
       expect(animation.cancel).not.toHaveBeenCalled()
     }
-    expect(rows[0].hasAttribute(ROW_MOTION_ATTRIBUTE)).toBe(true)
     for (const animation of made) animation.end()
     await expect(collapse.done).resolves.toBe('restored')
     for (const animation of made) expect(animation.cancel).toHaveBeenCalled()
-    expect(rows[0].hasAttribute(ROW_MOTION_ATTRIBUTE)).toBe(false)
     // Restored, the row no longer waits to leave: its removal later moves nothing.
     collapse.restore()
     expect(on(rows[0])[0].reverse).toHaveBeenCalledTimes(1)
@@ -219,7 +213,25 @@ describe('collapseOut', () => {
     expect(on(rows[0])[0].frames).toEqual(wipeFrames([40, 80], 0, 'out'))
     expect(on(detail)[0].frames).toEqual(wipeFrames([40, 80], 1, 'out'))
     expect(on(next)[0].frames).toEqual([{ translate: '0px 0px' }, { translate: '0px -120px' }])
-    expect(detail.hasAttribute(ROW_MOTION_ATTRIBUTE)).toBe(true)
+  })
+
+  it('leaves any other row to its fold in feedback.css: nothing clipped, held or marked', async () => {
+    // A calendar chip, a card credit, a budget history line: the fold carries what follows the row,
+    // past its list too, where a clip would hold the row's box open until the reload.
+    const list = document.createElement('ul')
+    const items = ['li', 'div'].map((tag, index) => {
+      const item = document.createElement(tag)
+      boxes.set(item, { top: 100 + index * 30, left: 20, height: 30 })
+      list.append(item)
+      return item
+    })
+    document.body.append(list)
+    for (const item of items) {
+      const collapse = collapseOut(item)
+      expect(made).toEqual([])
+      expect(item.getAttributeNames()).toEqual([])
+      await expect(collapse.done).resolves.toBe('none')
+    }
   })
 
   it('moves only the rows that can reach the window during the glide', () => {
@@ -243,7 +255,6 @@ describe('collapseOut', () => {
     const quiet = async (row: HTMLElement) => {
       const collapse = collapseOut(row)
       expect(made).toEqual([])
-      expect(row.hasAttribute(ROW_MOTION_ATTRIBUTE)).toBe(false)
       await expect(collapse.done).resolves.toBe('none')
       collapse.restore() // a no-op, never a throw
     }

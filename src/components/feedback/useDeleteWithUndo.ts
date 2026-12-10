@@ -15,8 +15,8 @@ export interface DeleteWithUndoOptions {
    *  "Deleted … — its grants stay". Not on the Restored toast: once the row is back there is
    *  nothing left behind to reassure about. */
   consequence?: string
-  /** Takes data-leaving (the fade) and rolls up (rowMotion's collapse, the rows below gliding up)
-   *  while the request runs. */
+  /** Takes data-leaving while the request runs: the fade, and any row but a table row folds its height
+   *  away (feedback.css); a table row rolls up instead (rowMotion's collapse, the rows below gliding up). */
   row?: HTMLElement | null
   request: () => Promise<{ batchId: string | null }>
   /** Reload the list; awaited before focus moves and the toast shows. */
@@ -138,10 +138,11 @@ function useAfterCommit(): () => Promise<boolean> {
  * the row back and toasts the server's sentence; so does a refused Undo, which then hands the caret back
  * to the list. A null batch (nothing recorded) offers no Undo. Resolves true when the row was deleted.
  *
- * Row motion (2026-12-09 dialog polish spec §9.1, D46): as it fades, the row rolls up and the rows below
- * glide into its place (collapseOut), held until the reload takes it away. A refused delete, or a reload
- * that kept the row, unrolls it back. An Undo grows the row back in as its reload brings it (armGrowIn).
- * None of it changes a request, a reload or a landing: only what moves on screen.
+ * Row motion (2026-12-09 dialog polish spec §9.1, D46): as it fades, a table row rolls up and the rows
+ * below glide into its place (collapseOut), held until the reload takes it away; any other row folds its
+ * height away (feedback.css), as before. A refused delete, or a reload that kept the row, unrolls it back.
+ * An Undo grows the row back in as its reload brings it (armGrowIn). None of it changes a request, a
+ * reload or a landing: only what moves on screen.
  *
  * Call it in the component that renders the LIST — not in a row, which unmounts with its own delete and
  * then cannot wait for the reload an Undo starts (it falls back to looking for the row over a few
@@ -176,7 +177,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
         if (named?.isConnected) named.focus()
         else focusIn(neighbour, asked)
       }
-      // Measured as it stands, before data-leaving fades it (and sets its fold aside: feedback.css).
+      // A table row rolls up, measured as it stands: before data-leaving fades it.
       const collapse = row === null ? null : collapseOut(row)
       if (row !== null) {
         leaving.add(row)

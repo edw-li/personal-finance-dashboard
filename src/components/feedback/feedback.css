@@ -157,7 +157,7 @@
 /* ── A row leaving (useDeleteWithUndo) ─────────────────────────────── */
 /* The row fades while its delete runs, and cannot be pressed again; it leaves the tree when the list
    reloads. A refused delete simply takes the attribute away — no transition back: the row is just
-   there again (rowMotion unrolls its clip back, 2026-12-09 dialog polish spec §9.1). `!important`
+   there again (a table row unrolls back: rowMotion, 2026-12-09 dialog polish spec §9.1). `!important`
    because a transient state must win over whatever the row's own rules (or an inline style) say about
    its opacity and box; the fade still runs — a transition outranks important declarations in the
    cascade. */
@@ -171,11 +171,11 @@
    away where the browser can interpolate to `auto` — declared in the same rule that sets the 0
    (measured in Edge: the after-change style's interpolate-size is the one the transition reads).
    Elsewhere it fades only. The box goes to 0 whatever set it: measured in Edge, a row whose padding
-   out-ranked this rule folded to a 21px sliver. Not while rowMotion rolls the row up (data-row-motion,
-   spec §9.1, D46): its clip and the rows below's glide stand in for the fold, which would move them a
-   second time. With motion reduced or no element.animate, rowMotion stands aside and the fold is back. */
+   out-ranked this rule folded to a 21px sliver. rowMotion rolls up table rows only and leaves every
+   other row to this fold (2026-12-09 dialog polish spec §9.1, D46): the fold carries what follows the
+   row, past its list too, where a clip would hold the row's box open until the reload. */
 @supports (interpolate-size: allow-keywords) {
-  :not(tr)[data-leaving]:not([data-row-motion]) {
+  :not(tr)[data-leaving] {
     interpolate-size: allow-keywords;
     block-size: 0 !important;
     min-block-size: 0 !important;

@@ -6,7 +6,9 @@ import { prefersReducedMotion } from '../useReducedMotion'
 // `clip-path` on the row, `translate` on the rows below, over --t-glide on the house curve. The rows below
 // compose with `add`: two holds stack, and useReorder's own `transform` is never written here. Nothing
 // moves under reduced motion, without element.animate (jsdom), on a row with no height, or while a drag
-// holds the list; the row then simply appears and vanishes, as before this batch.
+// holds the list; the row then simply appears and vanishes, as before this batch. Only a table row rolls
+// up: any other row folds its own height away as it leaves (feedback.css), which carries everything after
+// it, the content past its list included, where a clip would hold its box open until the reload.
 
 /** Every animation this module starts carries this id, so a drag can find and cancel them (useReorder). */
 export const ROW_MOTION_ID = 'row-motion'
@@ -17,10 +19,6 @@ const PAIR_ROW = 'tr.comp-review-detail'
 
 const SHOWN = 'inset(0 0 0 0)'
 const HIDDEN = 'inset(0 0 100% 0)'
-
-/** On a row this module is rolling up. feedback.css's own height fold for a leaving non-table row stands
- *  aside while it is there, so the rows below never move twice. */
-export const ROW_MOTION_ATTRIBUTE = 'data-row-motion'
 
 /** The dialog layer, live or its exit copy: both are portaled straight into <body>. */
 const DIALOG_LAYER = '.dialog-layer'
@@ -147,38 +145,21 @@ function unroll(geometry: Geometry, options: KeyframeAnimationOptions): Animatio
   ]
 }
 
-const marks = new WeakMap<Element, number>()
-
-function mark(element: Element): void {
-  marks.set(element, (marks.get(element) ?? 0) + 1)
-  element.setAttribute(ROW_MOTION_ATTRIBUTE, '')
-}
-
-function unmark(element: Element): void {
-  const left = (marks.get(element) ?? 1) - 1
-  if (left > 0) {
-    marks.set(element, left)
-    return
-  }
-  marks.delete(element)
-  element.removeAttribute(ROW_MOTION_ATTRIBUTE)
-}
-
 /**
- * Roll `row` up while the rows below move up by its height, and hold it there (`fill: 'forwards'`) until
- * it really leaves, whenever that is (the list reloads after the request). A MutationObserver sees it go:
- * in that microtask, after the commit and before paint, the rows below let go of their offset, and their
- * natural place is where they were drawn, so nothing jumps. It watches the row's list from one level up,
- * so a row group that empties and goes whole (a tbody) is seen too. Call it before `data-leaving` goes on,
- * so the row is measured as it stands.
+ * Roll a table `row` up while the rows below move up by its height, and hold it there (`fill: 'forwards'`)
+ * until it really leaves, whenever that is (the list reloads after the request). A MutationObserver sees it
+ * go: in that microtask, after the commit and before paint, the rows below let go of their offset, and
+ * their natural place is where they were drawn, so nothing jumps. It watches the row's list from one level
+ * up, so a row group that empties and goes whole (a tbody) is seen too. Call it before `data-leaving` goes
+ * on, so the row is measured as it stands. Any other row is left to its fold in feedback.css (the header
+ * above says why).
  */
 export function collapseOut(row: Element): RowCollapse {
-  if (!moves(row)) return STILL
+  if (!(row instanceof HTMLTableRowElement) || !moves(row)) return STILL
   const geometry = measure(row)
   if (geometry === null) return STILL
   const { unit, heights, shift, followers } = geometry
   const hold: KeyframeAnimationOptions = { ...GLIDE, fill: 'forwards' }
-  for (const part of unit) mark(part)
   const animations = [
     ...unit.map((part, index) => part.animate(wipeFrames(heights, index, 'out'), hold)),
     ...(shift === 0 ? [] : followers.map((next) => next.animate(slide(0, -shift), { ...hold, composite: 'add' }))),
@@ -193,7 +174,6 @@ export function collapseOut(row: Element): RowCollapse {
     if (over) return
     over = true
     observer?.disconnect()
-    for (const part of unit) unmark(part)
     settle(how)
   }
   const leave = () => {
