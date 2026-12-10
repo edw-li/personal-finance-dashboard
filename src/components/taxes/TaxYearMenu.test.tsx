@@ -232,6 +232,25 @@ describe('Delete {year}… asks its anchored question over the dialog', () => {
     expect(document.activeElement).toBe(trigger())
   })
 
+  it('a press on the dialog’s × while it asks answers Cancel too, and closes nothing more', async () => {
+    const { callbacks } = mount()
+    fireEvent.click(trigger())
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Delete 2026…' }))
+    await screen.findByRole('alertdialog')
+    const close = within(dialog()).getByRole('button', { name: 'Close' })
+    pressDown(close)
+    await act(async () => {})
+    pressUp(close)
+    await act(async () => {})
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(dialog()).toBeTruthy()
+    expect(callbacks.onDelete).not.toHaveBeenCalled()
+    // The next press on the × is the reader's word: the dialog closes, onto the trigger.
+    pressLikeABrowser(close)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
   it('deletes only after acceptance, then closes onto the trigger', async () => {
     const { callbacks } = mount()
     fireEvent.click(trigger())

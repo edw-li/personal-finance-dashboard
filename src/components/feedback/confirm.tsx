@@ -117,7 +117,7 @@ export function useConfirm(): Ask {
 
 /** Whether a question is open right now — any question, whoever asked it. The dialog layer reads it as a
  *  press begins (2026-12-09 dialog polish spec §4.1): a press outside an open bubble answers that
- *  question, and is never also a press on the dim. */
+ *  question, and is never also a press on the dim, nor on the dialog's ‹ or ×. */
 // eslint-disable-next-line react-refresh/only-export-components -- C3's one module, as useConfirm above
 export function useConfirmAsking(): () => boolean {
   return useContext(ConfirmAskingContext)

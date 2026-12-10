@@ -953,6 +953,33 @@ describe('the dialog layer', () => {
       expect(dialogOf('August 14')).toBeTruthy()
     })
 
+    it("the header's Back pressed while it asks is the answer and nothing more: no second question on its click", async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      const back = () => within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' })
+      pressLikeABrowser(back())
+      expect(question()).toBeTruthy()
+      // The press's halves as a browser runs them: its pointerdown answers Keep editing, the answer lands
+      // between, and its click must not ask again — the bubble would vanish and come straight back.
+      pressDown(back())
+      await answered()
+      expect(question()).toBeNull()
+      pressUp(back())
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      // The next press is the reader's word again, and so is a keyboard's click (Enter on the ‹).
+      pressLikeABrowser(back())
+      expect(question()).toBeTruthy()
+      keepEditing()
+      await answered()
+      fireEvent.click(back())
+      expect(question()).toBeTruthy()
+    })
+
     it('a press on the dim of an unsaved form asks first: the caret stays in its field until the question takes it', async () => {
       renderAsking()
       act(() => panel().open(form()))

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, Layers, Maximize2, Minimize2, PanelRight, X } from 'lucide-react'
 import { MOTION_MS } from '../../theme/motion'
@@ -308,6 +308,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const exitCopy = useRef<DialogSnapshot | null>(null)
   // The press began on the backdrop (M13): only a press that begins AND ends there closes.
   const backdropPress = useRef(false)
+  // The press under way began while a question was open — ours, or any bubble over the dialog: it is that
+  // question's answer, and its click is no press on the header's ‹ or × either.
+  const pressAnswered = useRef(false)
   // "Discard your changes?" is open (2026-12-09 dialog polish spec D35, dialog/discard.ts): a close asked
   // now does nothing more, and a press that begins now answers the question — it is no press on the dim.
   const questionOpen = useRef(false)
@@ -595,6 +598,11 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     if (!pressed || top === undefined || top.busy === true || top.closeOnBackdrop === false) return
     readerStepBack()
   }
+
+  /** A click on the header's ‹ or × that ends a press begun while a question was open: that press was
+   *  the question's answer and nothing more — the ‹ answered "Discard your changes?" on its pointerdown and
+   *  asked it again on its click, a flicker. A keyboard's click (detail 0) is always the reader's word. */
+  const pressWasAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => event.detail > 0 && pressAnswered.current
 
   /** Persisted on change, not on mount: a reader who never touched the control keeps following the
    *  default (and the viewport-derived width) on every visit. */
@@ -897,11 +905,16 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             className="dialog-layer"
             onPointerDown={(event) => {
               // While a question is open — "Discard your changes?", or any bubble the dialog's content asked
-              // ("Delete 2025…", a year's own discard) — the press answers it, and is never a press on the dim.
+              // ("Delete 2025…", a year's own discard) — the press answers it, and is never a press on the dim
+              // nor on the header's ‹ or × (pressWasAnswer).
               const answering = questionOpen.current || confirmAsking()
+              pressAnswered.current = answering
               backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !answering
             }}
-            onClick={() => { backdropPress.current = false }}
+            onClick={() => {
+              backdropPress.current = false
+              pressAnswered.current = false
+            }}
           >
             {/* A press on the scrim never moves the caret (round 3): a browser's mousedown on what cannot take
                 it puts it on <body> — out of the field that Keep editing hands back to (D35), and out of
@@ -924,7 +937,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             >
               <header className="dialog-header">
                 {dialogBelow !== undefined && (
-                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={readerStepBack}>
+                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={(event) => { if (!pressWasAnswer(event)) readerStepBack() }}>
                     <ChevronLeft size={14} aria-hidden="true" />
                   </BusyButton>
                 )}
@@ -942,7 +955,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                     and the press swallowed, never natively disabled — the caret it holds stays put. Its
                     tooltip names Escape (2026-12-09 dialog polish spec §7.2); "Discard your changes?"
                     stands beside it (D35). */}
-                <BusyButton ref={closeRef} type="button" className="dialog-icon-button dialog-close" aria-label={closeLabel} title={`${closeLabel} · Esc`} aria-keyshortcuts="Escape" inert={dialogBusy} onClick={readerClose}>
+                <BusyButton ref={closeRef} type="button" className="dialog-icon-button dialog-close" aria-label={closeLabel} title={`${closeLabel} · Esc`} aria-keyshortcuts="Escape" inert={dialogBusy} onClick={(event) => { if (!pressWasAnswer(event)) readerClose() }}>
                   <X size={14} aria-hidden="true" />
                 </BusyButton>
               </header>
