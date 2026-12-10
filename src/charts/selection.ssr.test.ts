@@ -7,10 +7,13 @@ import { describe, expect, it } from 'vitest'
 import { SVGRenderer } from 'echarts/renderers'
 import type { AllocationData } from '../api/allocation'
 import type { EChartsInstance } from '../components/EChart'
+import { esppPriceOption, PURCHASES } from '../components/espp/esppChartOptions'
 import { exposureOption, heatTreemapOption } from '../components/portfolio/allocationChartOptions'
-import type { HoldingOut } from '../types/api'
-import { echarts } from './echarts'
+import { DARK, LIGHT } from '../theme/tokens'
+import type { EsppLotOut, HoldingOut } from '../types/api'
+import { echarts, registerThemeVersion } from './echarts'
 import type { EChartsOption } from './echarts'
+import { lightFromDark, recolorOption } from './recolor'
 import { colorAt, colorOf } from './selection'
 import { OTHER_SERIES_COLOR, PALETTE, SURFACE } from './theme'
 
@@ -21,13 +24,13 @@ interface DrawnSeries {
   getDataParams(index: number): Record<string, unknown>
 }
 
-/** Draws `option` (dark, the registered 'finance' theme) and names, per element of `seriesIndex`, the colour a
- *  click on it carries and the one colorAt reads back for it. */
-function dots(option: EChartsOption | null, seriesIndex = 0): Map<string, { click?: string; readBack?: string }> {
+/** Draws `option` — dark, the registered 'finance' theme; or light, recoloured and themed as EChart does it — and
+ *  names, per element of `seriesIndex`, the colour a click on it carries and the one colorAt reads back for it. */
+function dots(option: EChartsOption | null, seriesIndex = 0, theme: 'dark' | 'light' = 'dark'): Map<string, { click?: string; readBack?: string }> {
   if (option === null) throw new Error('no option')
-  const chart = echarts.init(null, 'finance', { ssr: true, renderer: 'svg', width: 600, height: 400 })
+  const chart = echarts.init(null, theme === 'light' ? registerThemeVersion('light', 1) : 'finance', { ssr: true, renderer: 'svg', width: 600, height: 400 })
   try {
-    chart.setOption(option, { notMerge: true })
+    chart.setOption(theme === 'light' ? recolorOption(option, lightFromDark) as EChartsOption : option, { notMerge: true })
     const series = (chart as unknown as { getModel(): { getSeriesByIndex(index: number): DrawnSeries } }).getModel().getSeriesByIndex(seriesIndex)
     const data = series.getData()
     const out = new Map<string, { click?: string; readBack?: string }>()
@@ -85,5 +88,45 @@ describe('the colour a click carries, asked of the real engine (D42)', () => {
       expect(tile?.readBack).toBe(tile?.click)
     }
     expect(gain?.click).not.toBe(loss?.click)
+  })
+})
+
+/** An invented ESPP lot: bought on `purchase`, and sold or still held. */
+const lot = (id: number, purchase: string, sold: string | null): EsppLotOut => ({
+  id, purchase_date: purchase, qualifying_date: '2027-01-15', shares: '12.0000', subscription_price: '20.00000',
+  purchase_fmv: '24.00000', purchase_price: '17.00000', sold_date: sold, sold_price: sold === null ? null : '30.00000',
+  notes: null, cost_basis: '204.00', market_value: '360.00', gain_amount: '156.00', gain_pct: '0.764706',
+  qualified: false, days_until_qualified: sold === null ? 120 : null, is_sold: sold !== null, avg_paid_to_date: '17.00000',
+})
+
+describe("a hollow marker's dot, asked of the real engine (D42)", () => {
+  // ESPP's price chart draws a sold lot's purchase hollow: `color: SURFACE, borderColor: PALETTE[1]`. The dot is
+  // its border, in either theme — never the surface it is filled with.
+  const option = esppPriceOption({
+    points: [
+      { d: '2026-01-14', c: '22.0000' }, { d: '2026-01-15', c: '23.5000' }, { d: '2026-01-16', c: '24.0000' },
+      { d: '2026-07-15', c: '27.0000' }, { d: '2026-07-16', c: '28.5000' },
+    ],
+    offerings: [{ id: 1, offering_start: '2025-07-01', subscription_price: '20.00000', notes: null }],
+    lots: [lot(1, '2026-01-15', null), lot(2, '2026-07-15', '2026-07-16')],
+  })
+  const purchases = (option?.series as { name?: string }[] | undefined)?.findIndex((series) => series.name === PURCHASES) ?? -1
+
+  it('dots a sold purchase in its border and a held one in its fill, under the dark theme', () => {
+    expect(purchases).toBeGreaterThan(-1)
+    const markers = [...dots(option, purchases).values()]
+    expect(markers).toEqual([
+      { click: DARK.palette[1], readBack: DARK.palette[1] },
+      { click: DARK.palette[1], readBack: DARK.palette[1] },
+    ])
+  })
+
+  it('and under the light theme, where the hollow fill is the light surface', () => {
+    const markers = [...dots(option, purchases, 'light').values()]
+    expect(markers).toEqual([
+      { click: LIGHT.palette[1], readBack: LIGHT.palette[1] },
+      { click: LIGHT.palette[1], readBack: LIGHT.palette[1] },
+    ])
+    expect(markers.map((marker) => marker.click)).not.toContain(LIGHT.surface)
   })
 })

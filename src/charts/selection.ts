@@ -1,5 +1,6 @@
 import type { EChartsOption } from './echarts'
 import type { EChartEventParams, EChartsInstance } from '../components/EChart'
+import { DARK, LIGHT } from '../theme/tokens'
 import type { ChartSelection, SelectionExplain, SelectionValue } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import type { ZoomWindow } from './timeZoom'
@@ -424,12 +425,30 @@ export function plainColor(value: unknown): string | undefined {
   return FUNCTION_COLOR.test(color) ? color : undefined
 }
 
+/** `#rgb` spelled out as `#rrggbb`, in lower case: two hexes compare as colours, never as spellings. */
+function longHex(color: string): string {
+  const hex = color.toLowerCase()
+  return /^#[\da-f]{3}$/.test(hex) ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex
+}
+
+/** The chart's surface in either theme (tokens.ts `surface`; EChart swaps the dark one for the light one). A fill in
+ *  it is a HOLLOW marker's — ESPP's sold lots — drawn by its border; a border in it is the gap between elements (a
+ *  treemap's tiles, a donut's slices). Neither is the element's colour. */
+const SURFACES: ReadonlySet<string> = new Set([DARK.surface, LIGHT.surface].map(longHex))
+
+/** A plain colour (plainColor) that paints the element: never the chart's surface. */
+function drawnColor(value: unknown): string | undefined {
+  const color = plainColor(value)
+  return color === undefined || SURFACES.has(longHex(color)) ? undefined : color
+}
+
 /** The colour a click's element was drawn in: the params' `color`, else their `borderColor` where the fill is
- *  transparent or no plain colour (net worth's loss bars: the hue as a border round a transparent fill). A sankey
- *  link has none — its colour exists only while echarts draws it. */
+ *  transparent, no plain colour, or the chart's surface — net worth's loss bars are the hue as a border round a
+ *  transparent fill, and ESPP's sold lots are hollow, a border round a surface fill. A sankey link has none — its
+ *  colour exists only while echarts draws it. */
 export function colorOf(params: Pick<EChartEventParams, 'color' | 'borderColor' | 'dataType'>): string | undefined {
   if (params.dataType === 'edge') return undefined
-  return plainColor(params.color) ?? plainColor(params.borderColor)
+  return drawnColor(params.color) ?? drawnColor(params.borderColor)
 }
 
 /** `selection`, dotted in the colour its clicked element was drawn in (colorOf) — or as it is, where that is no plain
@@ -453,14 +472,15 @@ interface DrawnChart {
 }
 
 /** The colour the chart draws an anchored element in NOW, as a click on it would carry it — for a selection no
- *  click made (‹ ›, Show details). The data's visual colour first (`getVisual`); for a fill that is transparent or
- *  no plain colour, the params echarts would hand a click, its border included. The instance can be mid-rebuild (a
- *  theme change) or not drawn yet (an arrival): any failure is no colour. A sankey link has none (colorOf). */
+ *  click made (‹ ›, Show details). The data's visual colour first (`getVisual`); for a fill that is transparent, no
+ *  plain colour or the chart's surface (a hollow marker), the params echarts would hand a click, its border
+ *  included. The instance can be mid-rebuild (a theme change) or not drawn yet (an arrival): any failure is no
+ *  colour. A sankey link has none (colorOf). */
 export function colorAt(chart: EChartsInstance | null, anchor: SelectionAnchor): string | undefined {
   if (chart === null || anchor.dataType === 'edge') return undefined
   try {
     const drawn = chart as unknown as DrawnChart
-    const visual = plainColor(drawn.getVisual({ seriesIndex: anchor.seriesIndex, dataIndex: anchor.dataIndex }, 'color'))
+    const visual = drawnColor(drawn.getVisual({ seriesIndex: anchor.seriesIndex, dataIndex: anchor.dataIndex }, 'color'))
     if (visual !== undefined) return visual
     const series = drawn.getModel()?.getSeriesByIndex(anchor.seriesIndex)
     if (!series) return undefined

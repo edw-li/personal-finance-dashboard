@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { getPercentSeats } from 'echarts/lib/util/number.js'
 import { anchorFromEvent, colorAt, colorOf, explainNotes, initialZoomWindow, plainColor, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout, withColorOf } from './selection'
 import type { EChartsInstance } from '../components/EChart'
+import { DARK, LIGHT } from '../theme/tokens'
 import { isApplicationSource } from '../types/metrics'
 import type { ChartSelection } from '../types/metrics'
 import type { EChartsOption } from './echarts'
@@ -536,6 +537,18 @@ describe('the colour a selection is drawn in (D42)', () => {
       expect(colorOf({ dataType: 'edge', color: '#3b82c4', borderColor: '#3b82c4' })).toBeUndefined()
       expect(colorOf({ dataType: 'node', color: '#76b7b2' })).toBe('#76b7b2')
     })
+
+    // A hollow marker — ESPP's sold lots, `color: SURFACE, borderColor: PALETTE[1]` — is drawn by its border: its
+    // fill is the chart's surface in whichever theme is on, which is no colour of the element's.
+    it("reads a hollow marker's border: a fill in either theme's surface is no colour", () => {
+      expect(colorOf({ color: DARK.surface, borderColor: DARK.palette[1] })).toBe(DARK.palette[1])
+      expect(colorOf({ color: LIGHT.surface, borderColor: LIGHT.palette[1] })).toBe(LIGHT.palette[1])
+      expect(colorOf({ color: '#FFF', borderColor: LIGHT.palette[1] })).toBe(LIGHT.palette[1])
+      expect(colorOf({ color: `${DARK.surface.toUpperCase()}CC`, borderColor: DARK.palette[1] })).toBe(DARK.palette[1])
+      // A border in the surface is the gap between elements (a treemap's tiles), no dot either.
+      expect(colorOf({ color: 'transparent', borderColor: DARK.surface })).toBeUndefined()
+      expect(colorOf({ color: LIGHT.surface })).toBeUndefined()
+    })
   })
 
   // Spec §8.1 as amended: the generic pin, and a page adapter whose selection IS the element clicked (a donut slice,
@@ -586,6 +599,12 @@ describe('the colour a selection is drawn in (D42)', () => {
       const { chart, asked } = instance({ visual: () => 'transparent', params: () => ({ color: 'transparent', borderColor: '#e15759' }), inside: (raw) => raw - 2 })
       expect(colorAt(chart, { seriesIndex: 1, dataIndex: 4 })).toBe('#e15759')
       expect(asked.at(-1)).toEqual(['params', 2, undefined])
+    })
+
+    it("reads a hollow marker's params, its border, where its visual colour is the chart's surface", () => {
+      const { chart, asked } = instance({ visual: () => LIGHT.surface, params: () => ({ color: LIGHT.surface, borderColor: LIGHT.palette[1] }) })
+      expect(colorAt(chart, { seriesIndex: 1, dataIndex: 3 })).toBe(LIGHT.palette[1])
+      expect(asked.at(-1)).toEqual(['params', 3, undefined])
     })
 
     it('is no colour where the element is not drawn, or the instance is not ready', () => {
