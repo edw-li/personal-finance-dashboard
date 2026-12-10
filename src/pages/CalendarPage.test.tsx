@@ -958,7 +958,8 @@ describe('CalendarPage — snapshot cache', () => {
 })
 
 // The event form's surface (2026-12-09 dialog surfaces §4 #11): a centered dialog, calendar-add, size m, a
-// form dialog (a click outside is ignored; × and Escape are Cancel), mounted on open. It replaced the shell's
+// form dialog (×, Escape and a click outside are Cancel, asking first when the form was changed — 2026-12-09
+// dialog polish D33, D35), mounted on open. It replaced the shell's
 // detail panel (2026-09-13 spec §12): the panel-mock test now pins the dialog's request, and the two
 // real-provider tests ('hosts the form in a real provider…', 'saves from the panel…') run in the shell with
 // browser focus rules — the caret is in the date box at once, no frame later.
