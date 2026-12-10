@@ -116,3 +116,12 @@
   flex: none;
   gap: 0.25rem;
 }
+
+/* The stage a ‹ › step plays on (2026-12-09 dialog polish spec §3.1, dialog/stepMotion.ts): the outgoing content's
+   still copy is laid over it, absolute at its top-left. Positioned for that, and a formatting context of its own,
+   as the absolute copy is: the content's first and last margins stay inside both boxes, so the copy draws exactly
+   over the content it copies. Inside the dialog's scrolling body, itself a formatting context, nothing moves. */
+.explain-stage {
+  position: relative;
+  display: flow-root;
+}

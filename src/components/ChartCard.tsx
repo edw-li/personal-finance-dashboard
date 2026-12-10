@@ -19,6 +19,7 @@ import { useDetailPanel } from './details/DetailPanelProvider'
 import type { DetailPanelRequest } from './details/DetailPanelProvider'
 import { InDialogContext, useInDialog } from './details/inDialog'
 import SelectionDetail from './details/SelectionDetail'
+import { stepWithMotion } from './dialog/stepMotion'
 import BusyButton from './feedback/BusyButton'
 import { usePageFrame } from './shell/PageFrame'
 import { inputSince } from './shell/holdPosition'
@@ -185,9 +186,10 @@ export default function ChartCard({
   // Only a pin the generic adapter made can be stepped; a domain adapter or a legacy handler owns its own.
   const generic = selectionAdapter === undefined && onClick === undefined
   // Render live detail content from this tree. The panel receives a stable host, so
-  // parent renders can refresh its values without reopening a dismissed selection.
+  // parent renders can refresh its values without reopening a dismissed selection. The host's
+  // parent is the stage a ‹ › step lays its still copy on (dialog/stepMotion.ts, explain.css).
   const [detailHost] = useState(() => document.createElement('div'))
-  const panelContent = useMemo(() => <div ref={(node) => {
+  const panelContent = useMemo(() => <div className="explain-stage" ref={(node) => {
     if (node && detailHost.parentNode !== node) node.appendChild(detailHost)
     else if (!node) detailHost.parentNode?.removeChild(detailHost)
   }} />, [detailHost])
@@ -340,11 +342,14 @@ export default function ChartCard({
     ? { previous: stepFromOption(option, stepAnchor, -1, exportName, stepOptions), next: stepFromOption(option, stepAnchor, 1, exportName, stepOptions) }
     : null
   const stepping = neighbours !== null && (neighbours.previous !== null || neighbours.next !== null)
-  const step = (target: Neighbour | null) => {
+  // `direction` is the way of travel (spec §3.1, D44): 1 for ›, -1 for ‹. The outgoing content cross-fades out
+  // as the new one fades in, 12px toward the side it leaves by; a step during a step starts again from the screen.
+  const step = (target: Neighbour | null, direction: -1 | 1) => {
     if (target === null) return
     // The neighbour's dot (D42): the colour a click on it would carry, read back from the chart the reader sees.
     const color = colorAt(chartRef.current, target.anchor)
-    inspect(color === undefined ? target.selection : { ...target.selection, color }, target.anchor, 'step')
+    const next = color === undefined ? target.selection : { ...target.selection, color }
+    stepWithMotion(detailHost, direction, () => inspect(next, target.anchor, 'step'))
   }
   // Show details dots the pin in the colour its element is drawn in NOW (D42) — a theme switched since the click
   // included — read back at the pin's own anchor, as a step reads its neighbour. A pin the card cannot place (a
@@ -361,7 +366,7 @@ export default function ChartCard({
   // any other control, which keep their own arrow keys (plan E9). Read through a ref: the listener stays.
   const stepByKey = useRef<(direction: -1 | 1) => void>(() => {})
   useEffect(() => {
-    stepByKey.current = (direction) => step(direction === -1 ? neighbours?.previous ?? null : neighbours?.next ?? null)
+    stepByKey.current = (direction) => step(direction === -1 ? neighbours?.previous ?? null : neighbours?.next ?? null, direction)
   })
   useEffect(() => {
     if (!stepping) return
@@ -461,8 +466,8 @@ export default function ChartCard({
     {/* React context follows the React tree, not the portal: the content says itself that it is in a dialog. */}
     {selected && panel && !expanded && createPortal(<InDialogContext.Provider value={true}>{selectionContent}</InDialogContext.Provider>, detailHost)}
     {stepping && neighbours !== null && createPortal(<>
-      <StepButton name="Previous" target={neighbours.previous} onStep={step} icon={<ChevronLeft size={14} aria-hidden="true" />} />
-      <StepButton name="Next" target={neighbours.next} onStep={step} icon={<ChevronRight size={14} aria-hidden="true" />} />
+      <StepButton name="Previous" target={neighbours.previous} onStep={(target) => step(target, -1)} icon={<ChevronLeft size={14} aria-hidden="true" />} />
+      <StepButton name="Next" target={neighbours.next} onStep={(target) => step(target, 1)} icon={<ChevronRight size={14} aria-hidden="true" />} />
     </>, stepHost)}
     <ChartSurface title={title} expanded={expanded} onClose={() => setExpanded(false)} span={span}>
     <section

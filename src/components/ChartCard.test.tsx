@@ -957,6 +957,57 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Previous: Aug' }))
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
     })
+
+    // 2026-12-09 dialog polish spec §3.1 (D44): a step cross-fades the content — the outgoing selection's still copy
+    // leaves toward the side it goes by as the new one arrives from the other. jsdom has no Web Animations: stubbed.
+    describe('the step motion (dialog polish §3.1, D44)', () => {
+      const played: Array<{ target: Element; keyframes: Keyframe[]; animation: { cancel: () => void; onfinish: (() => void) | null } }> = []
+      beforeEach(() => {
+        played.length = 0
+        Object.defineProperty(HTMLElement.prototype, 'animate', {
+          configurable: true,
+          writable: true,
+          value(this: HTMLElement, keyframes: Keyframe[]) {
+            const animation = { cancel: vi.fn(), onfinish: null }
+            played.push({ target: this, keyframes, animation })
+            return animation
+          },
+        })
+      })
+      afterEach(() => {
+        delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+      })
+      const stage = () => screen.getByRole('dialog').querySelector('.explain-stage') as HTMLElement
+      const live = () => stage().firstElementChild as HTMLElement
+      const copies = () => Array.from(stage().querySelectorAll<HTMLElement>('.step-copy'))
+      const entrance = () => played.filter(({ target }) => target === live()).at(-1)?.keyframes[0]
+
+      it('lays the outgoing selection over the new one, still and hidden, and slides › forward and ‹ back', () => {
+        render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+        fireEvent.click(screen.getByTestId('echart'))
+        // The first open is the dialog's own entrance: no step.
+        expect(copies()).toEqual([])
+        fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
+        expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+        const [copy] = copies()
+        expect(figure(copy)).toBe('$200.00')
+        expect(copy.getAttribute('aria-hidden')).toBe('true')
+        expect(copy.hasAttribute('inert')).toBe(true)
+        expect(figure(live())).toBe('$300.00')
+        expect(live().querySelector('[aria-live="polite"]')?.textContent).toContain('Sep: ')
+        expect(entrance()).toEqual({ opacity: 0, translate: '12px 0' })
+        // By key, back: no queue — the first copy went with its step, and the new one holds September.
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowLeft' })
+        expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+        expect(copies()).toHaveLength(1)
+        expect(figure(copies()[0])).toBe('$300.00')
+        expect(figure(live())).toBe('$200.00')
+        expect(entrance()).toEqual({ opacity: 0, translate: '-12px 0' })
+        // The copy goes when its fade ends.
+        played.find(({ target }) => target === copies()[0])?.animation.onfinish?.()
+        expect(copies()).toEqual([])
+      })
+    })
   })
 
   // Decision D23 (2026-12-09 dialog surfaces): as a modal, a dialog the reader closed must never come back
