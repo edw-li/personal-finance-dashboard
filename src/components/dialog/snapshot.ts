@@ -15,6 +15,9 @@
  * - it looks like the dialog it replaces: typed values, choices and checks, canvas pixels (ECharts
  *   draws on canvas) and scroll offsets are carried over — `cloneNode` copies none of them reliably;
  * - it is no dialog: no role, no aria-modal, no tab stop, and `is-leaving` for dialog.css's exit;
+ * - it glides nowhere: `cloneNode` copies a mid-glide section's `is-gliding` (geometry.ts, D30) but none of the
+ *   glide's running animations, so a copy that kept it would stand at the glide's end size with its body's scrollbar
+ *   hidden. The copy drops it; the live dialog keeps its own;
  * - it shows the content a page has just hidden: a page that closes its own form dialog sets the form's
  *   `hidden={!shown}` (review C7) in the commit that closes it, so the <Dialog> host's own children are
  *   drawn whatever their `hidden` says (review I-1). A `hidden` deeper in is the page's own and stays.
@@ -87,6 +90,8 @@ export function snapshotDialog(source: HTMLElement): DialogSnapshot {
   node.removeAttribute('role')
   node.removeAttribute('aria-modal')
   node.removeAttribute('tabindex')
+  // Only the section itself ever carries it, and every dialog copy is taken of the section.
+  node.classList.remove('is-gliding')
   node.classList.add('is-leaving')
   count += 1
   return {
