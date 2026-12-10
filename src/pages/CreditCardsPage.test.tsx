@@ -2536,13 +2536,14 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
     expect(close.className).toBe('button busy-button')
     expect(close.getAttribute('type')).toBe('button')
-    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then the
-    // status text — "Unsaved changes", or a failure's sentence in its place.
+    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), Discard draft
+    // while the add holds a draft (2026-12-09 dialog polish spec §5), then the status text — "Unsaved
+    // changes", or a failure's sentence in its place.
     expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form'])
     fireEvent.change(screen.getByLabelText('Authorized users'), { target: { value: 'Pat' } })
-    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Unsaved changes'])
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Discard draft — new card', 'Unsaved changes'])
     fireEvent.click(within(foot).getByRole('button', { name: 'Add card' }))
-    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Card name is required'])
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Discard draft — new card', 'Card name is required'])
     // A row's Edit sits under the open add, in the inert page: the add is put away first.
     fireEvent.click(close)
     fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
@@ -2613,7 +2614,8 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     expect(form.hidden).toBe(false)
     expect(close.getAttribute('aria-disabled')).toBe('true')
     expect(dialogX('New card').getAttribute('aria-disabled')).toBe('true')
-    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Saving…'])
+    // The draft's Discard draft (2026-12-09 dialog polish spec §5) holds too, as Close does.
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Discard draft — new card', 'Saving…'])
     // The save's reload lists the new card. Once the save is done the dialog closes by itself (D15),
     // and the saved row — revealed, flashed, its Edit holding the caret — is the confirmation.
     vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, RH, BLUE_CASH])
@@ -2636,7 +2638,10 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     await waitFor(() =>
-      expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'the server had a problem (HTTP 500)']),
+      expect(footOrder(foot)).toEqual([
+        // The refused draft keeps its Discard draft (2026-12-09 dialog polish spec §5).
+        'Add card', 'Close the new card form', 'Discard draft — new card', 'the server had a problem (HTTP 500)',
+      ]),
     )
     expect(dialogOf('New card')).toBeTruthy()
     expect(form.hidden).toBe(false)
@@ -3114,13 +3119,18 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     const close = within(foot).getByRole('button', { name: 'Close the new category form' })
     // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
     expect([close.className, close.textContent]).toEqual(['button busy-button', 'Close'])
-    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then the
-    // status text — "Unsaved changes", or a failure's sentence in its place.
+    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), Discard draft
+    // while the add holds a draft (2026-12-09 dialog polish spec §5), then the status text — "Unsaved
+    // changes", or a failure's sentence in its place.
     expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form'])
     fireEvent.change(screen.getByLabelText('Pin to card'), { target: { value: String(SAVOR.id) } })
-    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Unsaved changes'])
+    expect(footOrder(foot)).toEqual([
+      'Add category', 'Close the new category form', 'Discard draft — new category', 'Unsaved changes',
+    ])
     fireEvent.click(within(foot).getByRole('button', { name: 'Add category' }))
-    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Category name is required'])
+    expect(footOrder(foot)).toEqual([
+      'Add category', 'Close the new category form', 'Discard draft — new category', 'Category name is required',
+    ])
     // A row's Edit sits under the open add, in the inert page: the add is put away first.
     fireEvent.click(close)
     fireEvent.click(screen.getByRole('button', { name: 'Edit Dining' }))
@@ -3191,7 +3201,8 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expect(form.hidden).toBe(false)
     expect(close.getAttribute('aria-disabled')).toBe('true')
     expect(dialogX('New category').getAttribute('aria-disabled')).toBe('true')
-    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Saving…'])
+    // The draft's Discard draft (2026-12-09 dialog polish spec §5) holds too, as Close does.
+    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Discard draft — new category', 'Saving…'])
     // The save's reload lists the new row. Once the save is done the dialog closes by itself (D15),
     // and the saved row — revealed, flashed, its Edit holding the caret — is the confirmation.
     vi.mocked(fetchRewardCategories).mockResolvedValue([...CATEGORIES, GAS])
@@ -3214,7 +3225,10 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     await waitFor(() =>
-      expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'the server had a problem (HTTP 500)']),
+      expect(footOrder(foot)).toEqual([
+        // The refused draft keeps its Discard draft (2026-12-09 dialog polish spec §5).
+        'Add category', 'Close the new category form', 'Discard draft — new category', 'the server had a problem (HTTP 500)',
+      ]),
     )
     expect(dialogOf('New category')).toBeTruthy()
     expect(form.hidden).toBe(false)

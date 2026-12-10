@@ -12,7 +12,7 @@ import { undoBatch } from '../../api/lifecycle'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useFormDialog } from '../feedback/useFormDialog'
@@ -722,6 +722,9 @@ export default function CategoriesPanel({
               </BusyButton>
             )}
             <FormInsetClose inset={dialog} what="new category" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept, thrown
+                away with the reset an add's save runs — the empty category, its refusals cleared. */}
+            <FormInsetDiscard inset={dialog} draft={editingId === null && dirty} what="new category" onDiscard={resetForm} />
             <FeedBanner error={error} />
             {error === null && <SaveStatus state={saveState} />}
           </div>
