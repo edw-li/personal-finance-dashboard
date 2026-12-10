@@ -13,7 +13,8 @@ import { useConfirm } from '../feedback/confirm'
 import { DialogCompanionContext, inertPage, keepCaretInDialog, NO_COMPANIONS } from '../dialog/companion'
 import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
-import { closeAtReadersWord } from '../dialog/discard'
+import { caretToKeep, closeAtReadersWord, noteBodyCaret } from '../dialog/discard'
+import type { BodyCaret } from '../dialog/discard'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
@@ -312,6 +313,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const questionOpen = useRef(false)
   // The dialog's ×: the question stands beside it.
   const closeRef = useRef<HTMLButtonElement>(null)
+  // Where the caret last stood in the top dialog's body: Keep editing hands it back there (D35), though
+  // a press on the × or the ‹ has moved it onto that button by then.
+  const bodyCaret = useRef<BodyCaret | null>(null)
   const confirm = useConfirm()
   const releaseScroll = useRef<(() => void) | null>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
@@ -567,12 +571,14 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
    *  stay as they are for programmatic callers, which never ask. The × puts the whole layer away, and
    *  asks once if any dialog in it is unsaved. */
   const readerClose = useCallback(() => {
-    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, stackRef.current.filter(isDialog), () => close())
+    const dialogsNow = stackRef.current.filter(isDialog)
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow, () => close(), caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
   }, [confirm, close])
   /** Escape, the dim, the header's Back and the browser's Back (§4.3): one level, as stepDialogBack does —
    *  asking first when the top dialog is unsaved. */
   const readerStepBack = useCallback(() => {
-    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, stackRef.current.filter(isDialog).slice(-1), stepDialogBack)
+    const dialogsNow = stackRef.current.filter(isDialog)
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow.slice(-1), stepDialogBack, caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
   }, [confirm, stepDialogBack])
 
   const closeFromBackdrop = () => {
@@ -729,6 +735,18 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
   }, [back, closeDock, readerStepBack])
+
+  // Where the caret comes to rest in the top dialog's body, for Keep editing (D35). Native, on the
+  // document: a page's dialog content is portaled in, so React's focus events bubble to the page, never
+  // through this provider.
+  useEffect(() => {
+    const noteCaret = (event: FocusEvent) => {
+      const top = stackRef.current.filter(isDialog).at(-1)
+      if (top !== undefined) noteBodyCaret(bodyCaret, event.target, top.id)
+    }
+    document.addEventListener('focusin', noteCaret, true)
+    return () => document.removeEventListener('focusin', noteCaret, true)
+  }, [])
 
   // The assistant launcher sits BESIDE a dock, not under it (spec §2.2): assistant.css reads this.
   useEffect(() => {

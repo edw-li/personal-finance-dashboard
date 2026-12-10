@@ -3,7 +3,8 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmProvider, useConfirm } from '../feedback/confirm'
 import type { ConfirmOptions } from '../feedback/confirm'
-import { asksFirst, closeAtReadersWord, DISCARD_QUESTION } from './discard'
+import { asksFirst, caretToKeep, closeAtReadersWord, DISCARD_QUESTION, noteBodyCaret } from './discard'
+import type { BodyCaret } from './discard'
 
 afterEach(cleanup)
 
@@ -118,6 +119,17 @@ describe('closeAtReadersWord — the question (D35), with a stand-in confirm', (
     expect(document.activeElement).toBe(close)
   })
 
+  it('hands the caret back to the one it is given — the body\'s last — over the × that holds it now', async () => {
+    const { ask, answer } = standIn()
+    const { field, close } = layer()
+    // A browser's press on the × has put the caret there before the question opens.
+    close.focus()
+    closeAtReadersWord({ current: false }, ask, close, [{ unsaved: true }], vi.fn(), field)
+    answer(false)
+    await settle()
+    expect(document.activeElement).toBe(field)
+  })
+
   it('never asks while an entry it would put away is busy: the close runs as it does today', () => {
     const { ask } = standIn()
     const proceed = vi.fn()
@@ -131,6 +143,46 @@ describe('closeAtReadersWord — the question (D35), with a stand-in confirm', (
     const unprovided = () => { throw new Error('useConfirm() asked outside a <ConfirmProvider>') }
     expect(() => closeAtReadersWord(question, unprovided, layer().close, [{ unsaved: true }], vi.fn())).toThrow('ConfirmProvider')
     expect(question.current).toBe(false)
+  })
+})
+
+describe('the caret Keep editing hands back — noteBodyCaret, caretToKeep (D35)', () => {
+  /** The live dialog layer as the provider draws it: the × in the header, the field in the body. */
+  function layer(className = 'dialog-layer') {
+    const root = document.createElement('div')
+    root.className = className
+    root.innerHTML =
+      '<section class="dialog"><header class="dialog-header"><button type="button" aria-label="Close">×</button></header>' +
+      '<div class="dialog-body"><input aria-label="Card name" /></div></section>'
+    document.body.appendChild(root)
+    return { field: root.querySelector('input') as HTMLInputElement, close: root.querySelector('button') as HTMLButtonElement }
+  }
+  afterEach(() => { document.body.innerHTML = '' })
+
+  it('notes a caret that comes to rest in the body — never one on the ×, nor in a leaving copy', () => {
+    const { field, close } = layer()
+    const memory: { current: BodyCaret | null } = { current: null }
+    noteBodyCaret(memory, close, 'form')
+    expect(memory.current).toBeNull()
+    noteBodyCaret(memory, field, 'form')
+    expect(memory.current).toEqual({ dialog: 'form', element: field })
+    noteBodyCaret(memory, close, 'form')
+    noteBodyCaret(memory, document.body, 'form')
+    noteBodyCaret(memory, layer('dialog-layer is-leaving').field, 'form')
+    expect(memory.current).toEqual({ dialog: 'form', element: field })
+  })
+
+  it('hands back the body\'s last caret though the × holds it now; else the caret where it stands', () => {
+    const { field, close } = layer()
+    close.focus()
+    expect(caretToKeep({ dialog: 'form', element: field }, 'form')).toBe(field)
+    // Nothing in the body ever took it.
+    expect(caretToKeep(null, 'form')).toBe(close)
+    // A caret noted in another dialog — the one below, before this one opened — is no caret of this one.
+    expect(caretToKeep({ dialog: 'receipt', element: field }, 'form')).toBe(close)
+    // Nor one that has left the dialog.
+    field.remove()
+    expect(caretToKeep({ dialog: 'form', element: field }, 'form')).toBe(close)
   })
 })
 

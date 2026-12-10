@@ -8,7 +8,7 @@ import { useInDialog } from './inDialog'
 import { useDialogHolder } from '../dialog/dialogHolder'
 import { ConfirmProvider } from '../feedback/confirm'
 import { MOTION_MS } from '../../theme/motion'
-import { installRealisticFocus } from '../../testing/realisticFocus'
+import { installRealisticFocus, pressDown, pressLikeABrowser, pressUp } from '../../testing/realisticFocus'
 
 // The anchoring loop is holdPosition's own unit (shell/holdPosition.test.ts); here only WHEN the
 // provider asks for it matters.
@@ -56,14 +56,6 @@ const backdrop = () => document.querySelector('.dialog-layer > .dialog-backdrop'
 function pressBackdrop() {
   fireEvent.pointerDown(backdrop())
   fireEvent.click(backdrop())
-}
-/** A whole press as a browser runs it — pointerdown, mousedown, mouseup, click — with the one default jsdom
- *  lacks: a mousedown on something that cannot take the caret puts it on <body>, unless it is cancelled. */
-function pressLikeABrowser(target: HTMLElement) {
-  fireEvent.pointerDown(target)
-  if (fireEvent.mouseDown(target)) (document.activeElement as HTMLElement | null)?.blur()
-  fireEvent.mouseUp(target)
-  fireEvent.click(target)
 }
 
 /** Page-owned content in miniature: one element that outlives the dialog's renders, as a <Dialog>'s
@@ -874,7 +866,9 @@ describe('the dialog layer', () => {
       renderAsking()
       act(() => panel().open(form({ onClose: () => closed.push('form') })))
       field().focus()
-      fireEvent.click(closeOf(dialogOf('Edit card')))
+      // A press on the ×, as a browser makes it: its mousedown puts the caret on the × — Keep editing still
+      // hands it back to the field, the last place it stood in the dialog's body.
+      pressLikeABrowser(closeOf(dialogOf('Edit card')))
       expect(question()).toBeTruthy()
       // The question claims Escape first: the dialog never hears it.
       fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
@@ -884,12 +878,12 @@ describe('the dialog layer', () => {
       expect(document.activeElement).toBe(field())
       // A press that begins and ends on the dim while it asks is the question's answer, never a press on the
       // dim — not even once the answer has landed, which a browser lets happen between the press's halves.
-      fireEvent.click(closeOf(dialogOf('Edit card')))
+      pressLikeABrowser(closeOf(dialogOf('Edit card')))
       expect(question()).toBeTruthy()
-      fireEvent.pointerDown(backdrop())
+      pressDown(backdrop())
       await answered()
       expect(question()).toBeNull()
-      fireEvent.click(backdrop())
+      pressUp(backdrop())
       await answered()
       expect(question()).toBeNull()
       expect(dialogOf('Edit card')).toBeTruthy()
@@ -898,6 +892,18 @@ describe('the dialog layer', () => {
       // The next press on the dim is the reader's again: it asks.
       pressBackdrop()
       expect(question()).toBeTruthy()
+    })
+
+    it('hands the caret back to the field for a keyboard reader too, who Tabbed to the × and pressed Enter', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      field().focus()
+      closeOf(dialogOf('Edit card')).focus()
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      keepEditing()
+      await answered()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(document.activeElement).toBe(field())
     })
 
     it('asks one question at a time: the × pressed while it asks does nothing more', async () => {

@@ -3,7 +3,7 @@ import { StrictMode, useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dialog from '../dialog/Dialog'
 import DetailPanelProvider from '../details/DetailPanelProvider'
-import { installRealisticFocus } from '../../testing/realisticFocus'
+import { installRealisticFocus, pressDown, pressLikeABrowser, pressUp } from '../../testing/realisticFocus'
 import { ConfirmProvider } from './confirm'
 import { FormAddSlot, FormInsetClose } from './FormAddSlot'
 import { useFormDialog } from './useFormDialog'
@@ -564,7 +564,10 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
       renderAsking({ loadsRow: true, tracksDirty: true })
       fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
       fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
-      fireEvent.click(headerClose('Edit card'))
+      expect(document.activeElement).toBe(nameBox())
+      // The ×, pressed as a browser presses it: its mousedown takes the caret out of the field. Keep editing
+      // hands it back to the field all the same — the last place it stood in the dialog's body.
+      pressLikeABrowser(headerClose('Edit card'))
       expect(question()).toBeTruthy()
       fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
       await answered()
@@ -574,13 +577,14 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
       pressBackdrop()
       expect(question()).toBeTruthy()
       // The press's two halves, with the answer landing between them as a browser lets it.
-      fireEvent.pointerDown(backdrop())
+      pressDown(backdrop())
       await answered()
-      fireEvent.click(backdrop())
+      pressUp(backdrop())
       await answered()
       expect(question()).toBeNull()
       expect(dialogOf('Edit card')).toBeTruthy()
       expect(nameBox().value).toBe('Visa Signature')
+      expect(document.activeElement).toBe(nameBox())
     })
 
     it('asks nothing while its save is in flight: ×, Escape and the dim all hold (§4.4)', () => {

@@ -28,14 +28,42 @@ export function asksFirst(entries: readonly Closing[]): boolean {
 
 type Ask = (options: ConfirmOptions) => Promise<boolean>
 
+/** Where the caret last stood in the body of the dialog on top, and which dialog that was. */
+export interface BodyCaret {
+  dialog: string
+  element: HTMLElement
+}
+
+/** The body of the dialog on screen: not its header (the ×, the ‹), not a leaving copy. */
+const LIVE_BODY = '.dialog-layer:not(.is-leaving) .dialog-body'
+
+/** Notes a caret that came to rest (a focusin's target) in the body of `dialog`, the one on top, as the
+ *  caret Keep editing hands back. Anywhere else — the ×, the ‹, outside the layer — notes nothing. */
+export function noteBodyCaret(memory: { current: BodyCaret | null }, target: EventTarget | null, dialog: string): void {
+  if (target instanceof HTMLElement && target.closest(LIVE_BODY) !== null) memory.current = { dialog, element: target }
+}
+
+/**
+ * The caret Keep editing hands back (D35): where it last stood in the body of `top`, the dialog on top —
+ * the field being typed in — while that element is still there. By the time the question opens a press
+ * on the × or the header's ‹ has moved the caret onto that button (a browser focuses a button on
+ * mousedown), and a keyboard reader reaches either by Tab. Only when nothing in that body ever took the
+ * caret, wherever it is now.
+ */
+export function caretToKeep(last: BodyCaret | null, top: string | undefined): Element | null {
+  if (last !== null && last.dialog === top && last.element.isConnected && last.element.closest(LIVE_BODY) !== null) return last.element
+  return document.activeElement
+}
+
 /**
  * The reader's close of `entries`, through the question. `proceed` is the close itself, exactly as it
  * runs without one; it runs at once when nothing typed would be lost. Otherwise confirm asks beside
  * `anchor` (the dialog's ×):
  * - **Discard:** `proceed`.
  * - **Keep editing** — its button, Escape, or a press outside the bubble: nothing closes, and the caret
- *   goes back to where it was when the question opened (the field being typed in), after confirm's own
- *   return to the anchor — when that element is still in the dialog layer.
+ *   goes back to `caret` (the field being typed in — the provider passes caretToKeep's; by default where
+ *   the caret is when the question opens), after confirm's own return to the anchor — when that element
+ *   is still in the dialog layer.
  *
  * `question.current` is true while the question is open: a close asked then does nothing more (one
  * question at a time), and the provider reads it to tell a press that answers the question from a press
@@ -48,6 +76,7 @@ export function closeAtReadersWord(
   anchor: HTMLElement | null,
   entries: readonly Closing[],
   proceed: () => void,
+  caret: Element | null = document.activeElement,
 ): void {
   if (question.current) return
   // No anchor means no dialog on screen to ask from, and nothing there to lose.
@@ -55,7 +84,6 @@ export function closeAtReadersWord(
     proceed()
     return
   }
-  const caret = document.activeElement
   const answer = ask({ anchor, ...DISCARD_QUESTION })
   question.current = true
   void answer.then((discard) => {
