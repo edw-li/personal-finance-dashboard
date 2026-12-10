@@ -2960,6 +2960,37 @@ describe('TaxesPage — scope row and year menu (2026-09-13 polish spec §11–1
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
   })
 
+  // The year exists once its request answers, and the box moves on to the next year then — while the year list
+  // still reloads and the dialog stays. Its exit copy says "Created" over the year that was created, as the
+  // reader submitted it (2026-12-09 dialog polish spec §6.1, review B). jsdom has no Element.animate, and without
+  // it the dialog layer keeps no exit copy: stubbed here.
+  it('says "Created" over the year that was created, never over the next one the box already offers', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      const years = deferred<TaxYearOut[]>()
+      vi.mocked(fetchTaxYears)
+        .mockResolvedValueOnce([year2023, year2024])
+        .mockReturnValueOnce(years.promise)
+      renderPage('/taxes?section=summary', { withDialogs: true })
+      await readyInputs()
+      fireEvent.click(screen.getByRole('button', { name: 'New tax year…' }))
+      const dialog = screen.getByRole('dialog', { name: 'New tax year' })
+      const box = within(dialog).getByLabelText('New year') as HTMLInputElement
+      expect(box.value).toBe('2025')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create year' }))
+      await waitFor(() => expect(box.value).toBe('2026'))
+      expect(screen.getByRole('dialog', { name: 'New tax year' })).toBe(dialog)
+
+      await act(async () => years.resolve([year2023, year2024, year2025]))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New tax year' })).toBeNull())
+      const copy = document.querySelector('.dialog-layer.is-beating > .dialog') as HTMLElement
+      expect((copy.querySelector('input') as HTMLInputElement).value).toBe('2025')
+      expect(copy.querySelector('.busy-button.is-success .busy-button-label')?.textContent).toBe('Created')
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
+  })
+
   it('lands the caret on New tax year… once Create has closed its dialog, with the new year loading behind it', async () => {
     // Browser focus rules (dialog surfaces, review decision I7): the inert page takes no caret
     // while the dialog is up, so the trigger can only take it once the dialog has gone.

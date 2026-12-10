@@ -22,7 +22,7 @@ import { attachDialogGeometry } from '../dialog/geometry'
 import { bringIntoView } from '../dialog/intoView'
 import { wheelThrough } from '../dialog/wheelThrough'
 import type { DialogExitOptions } from '../dialog/dialogHolder'
-import { showGhostPhase, stageSuccess } from '../dialog/successBeat'
+import { placeLike, showGhostPhase, stageSuccess } from '../dialog/successBeat'
 import type { GhostPhase } from '../dialog/successBeat'
 import { asStackCopy, placeOf } from '../dialog/stackCopy'
 import type { StackMove, StackPlace } from '../dialog/stackCopy'
@@ -278,10 +278,11 @@ function trapPanelTab(event: KeyboardEvent, panel: HTMLElement | null) {
 
 /** An exit copy armed for the commit about to change the dialog layer (armExitCopy): the still copy, where the
  *  dialog stood (a pop lays it there, §3.2), and whether its page's close was a save resolving (2026-12-09 dialog
- *  polish spec §6.1). */
+ *  polish spec §6.1) — with, for that beat, the dialog as the save began (`submitted`, review B). */
 interface ArmedCopy extends DialogSnapshot {
   place: StackPlace
   beat: boolean
+  submitted: DialogSnapshot | null
 }
 
 /** A stacked dialog's outgoing copy (spec §3.2), laid where it stood while it slides away. */
@@ -448,14 +449,17 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
    *  another one, so the exit fades what the reader closed. Good for the page's immediate answer
    *  only: a page that declines, or answers later, gets a copy of what is on screen then. A <Dialog>
    *  its page closes asks for one too (DialogExitContext), before that commit changes the DOM (I-1) —
-   *  saying whether its save just resolved (`beat`, 2026-12-09 dialog polish spec §6.1). Under reduced
-   *  motion nothing fades, so only a beat's copy is kept: it is shown still for the beat. */
+   *  saying whether its save just resolved (`beat`, 2026-12-09 dialog polish spec §6.1), and handing over the
+   *  copy it took as that save began (`submitted`, review B): the beat's stage, set where the dialog stands now.
+   *  Under reduced motion nothing fades, so only a beat's copy is kept: it is shown still for the beat. */
   const armExitCopy = useCallback((options?: DialogExitOptions) => {
     const element = dialogRef.current
     const beat = options?.beat === true
     if (element === null || typeof element.animate !== 'function' || (prefersReducedMotion() && !beat)) return
+    const submitted = beat ? options?.submitted ?? null : null
+    if (submitted !== null) placeLike(submitted.node, element)
     // Measured now too: by the time the entry closes, its page's content may already be gone from it.
-    const copy: ArmedCopy = { ...snapshotDialog(element), place: placeOf(element), beat }
+    const copy: ArmedCopy = { ...snapshotDialog(element), place: placeOf(element), beat, submitted }
     exitCopy.current = copy
     window.setTimeout(() => {
       if (exitCopy.current === copy) exitCopy.current = null
@@ -465,15 +469,18 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   /** The dialog layer empties: fade its copy (dialog/snapshot.ts), taken NOW — before the commit that
    *  removes the dialog — under the dock ghost's gates. Back never empties it: the dialog below takes
    *  the closing one's place. A copy armed by a save that closed its dialog holds its success beat first
-   *  (dialog/successBeat.ts) — unless it has no busy Save to say it, when it simply fades, or under
-   *  reduced motion is not shown at all. */
+   *  (dialog/successBeat.ts), on the form as the reader submitted it when its <Dialog> copied one as the save
+   *  began, else on the closing copy — unless it has no busy Save to say it, when the closing copy simply
+   *  fades, or under reduced motion is not shown at all. */
   const beginDialogExit = useCallback(() => {
     const armed = exitCopy.current
     exitCopy.current = null
     if (armed !== null) {
-      const held = armed.beat && stageSuccess(armed.node) !== null
+      const submitted = armed.beat && armed.submitted !== null && stageSuccess(armed.submitted.node) !== null ? armed.submitted : null
+      const held = submitted !== null || (armed.beat && stageSuccess(armed.node) !== null)
       if (!held && prefersReducedMotion()) return
-      setDialogGhost({ key: armed.key, node: armed.node, restoreScroll: armed.restoreScroll, phase: held ? 'beat' : 'fade', held })
+      const stage = submitted ?? armed
+      setDialogGhost({ key: stage.key, node: stage.node, restoreScroll: stage.restoreScroll, phase: held ? 'beat' : 'fade', held })
       return
     }
     const element = dialogRef.current

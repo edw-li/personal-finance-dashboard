@@ -6,6 +6,8 @@ import { InDialogContext } from '../details/inDialog'
 import { focusEditorField } from '../feedback/focusable'
 import { useLatest } from '../reorder/useLatest'
 import { useDialogExit, useDialogHolder } from './dialogHolder'
+import { snapshotDialog } from './snapshot'
+import type { DialogSnapshot } from './snapshot'
 
 export interface DialogProps {
   /** The provider entry's id. */
@@ -61,7 +63,9 @@ interface ExitCopyProps {
   open: boolean
   busy: boolean
   beat: boolean
-  onClosing: (beat: boolean) => void
+  /** A save starts: a copy of the dialog as it stands, or null — a covered dialog, or no copies at all. */
+  onSubmitting: () => DialogSnapshot | null
+  onClosing: (beat: boolean, submitted: DialogSnapshot | null) => void
 }
 
 /** Review I-1: a page that closes its own dialog hides, unmounts or resets the content in that same
@@ -73,15 +77,32 @@ interface ExitCopyProps {
  *
  *  The success beat's cue (2026-12-09 dialog polish spec §6.1): a close in the commit right after one where
  *  the dialog was busy is the page letting it go as its save resolved — the reader's closes are all held
- *  while busy. A close in any later commit, and an unmount, are no beat. */
+ *  while busy, and a page whose own way out stays live then passes `beat` false for it. A close in any later
+ *  commit, and an unmount, are no beat.
+ *
+ *  The beat's stage (review B): the dialog as its save began. A page may empty or reseed its form while the save
+ *  runs — an add that resets for the next entry, then reloads its list before it lets the dialog go — so the
+ *  closing commit's copy can be a blank form under "Saved". componentDidUpdate copies the dialog as `busy` turns
+ *  true, from the commit that began the save; it renders after the content, so the content's own layout effects
+ *  — the Save's width lock — have run by then. A save that ends without a close drops its copy, and the next
+ *  save takes a fresh one. */
 class ExitCopy extends Component<ExitCopyProps> {
+  private submitted: DialogSnapshot | null = null
+
   getSnapshotBeforeUpdate(previous: Readonly<ExitCopyProps>): null {
-    if (previous.open && !this.props.open) this.props.onClosing(previous.busy && this.props.beat)
+    if (previous.open && !this.props.open) {
+      const beat = previous.busy && this.props.beat
+      this.props.onClosing(beat, beat ? this.submitted : null)
+      this.submitted = null
+    }
     return null
   }
 
-  // React pairs getSnapshotBeforeUpdate with componentDidUpdate; there is nothing to do after.
-  componentDidUpdate(): void {}
+  componentDidUpdate(previous: Readonly<ExitCopyProps>): void {
+    const { open, busy } = this.props
+    if (!open || !busy) this.submitted = null
+    else if (!previous.busy) this.submitted = this.props.onSubmitting()
+  }
 
   render(): null {
     return null
@@ -150,10 +171,17 @@ export default function Dialog({
 
   // The page is closing it (I-1): copy the dialog for its exit while it still shows what the reader saw.
   // Only the dialog on screen — a covered one closing leaves the view as it is. `beat`: its save resolved
-  // (ExitCopy); an unmount passes none.
-  const copyForExit = useCallback((beat = false) => {
-    if (host.closest('.dialog-body') !== null) armExit?.({ beat })
+  // (ExitCopy), with the copy taken as that save began; an unmount passes neither.
+  const copyForExit = useCallback((beat = false, submitted: DialogSnapshot | null = null) => {
+    if (host.closest('.dialog-body') !== null) armExit?.({ beat, submitted })
   }, [host, armExit])
+  // A save starts (ExitCopy): the dialog on screen as its reader submitted it — the success beat's stage, should
+  // that save close it. Only the dialog on top, and only where exit copies are drawn at all (the provider's own
+  // gate: Web Animations); under reduced motion too, where a beat still shows, still.
+  const copyForSubmit = useCallback((): DialogSnapshot | null => {
+    const section = host.closest('.dialog-body')?.closest<HTMLElement>('.dialog') ?? null
+    return section === null || typeof section.animate !== 'function' ? null : snapshotDialog(section)
+  }, [host])
 
   // open → an entry; closed or unmounted → the entry goes (provider.close by id runs no onClose).
   useLayoutEffect(() => {
@@ -229,10 +257,11 @@ export default function Dialog({
   }
   return (
     <>
-      <ExitCopy open={open} busy={busy} beat={beat} onClosing={copyForExit} />
       {/* React context follows the React tree (review decision C6): the page's context reaches the
           children, and so must the dialog's own. */}
       {(keepMounted || session) && createPortal(<InDialogContext.Provider value={true}>{children}</InDialogContext.Provider>, host)}
+      {/* After the content: its layout effects run before ExitCopy's, so a save's copy shows them. */}
+      <ExitCopy open={open} busy={busy} beat={beat} onSubmitting={copyForSubmit} onClosing={copyForExit} />
     </>
   )
 }

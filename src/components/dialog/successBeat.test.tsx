@@ -1,12 +1,15 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dialog from './Dialog'
 import { snapshotDialog } from './snapshot'
-import { findBeatButton, showGhostPhase, stageSuccess } from './successBeat'
+import { findBeatButton, placeLike, showGhostPhase, stageSuccess } from './successBeat'
 import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
 import BusyButton from '../feedback/BusyButton'
+import { FormAddSlot } from '../feedback/FormAddSlot'
 import { SUCCESS_LABEL } from '../feedback/successMark'
+import { useFormDialog } from '../feedback/useFormDialog'
+import type { SaveStatusKind } from '../feedback/useSaveState'
 import { MOTION_MS } from '../../theme/motion'
 
 // The success beat (2026-12-09 dialog polish spec §6.1): a page that closes its dialog as its save resolves
@@ -79,6 +82,18 @@ describe('successBeat — staging the copy', () => {
     expect(copy.querySelector('.is-success')).toBeNull()
   })
 
+  it("stands a copy taken earlier where the live dialog stands now (its --dialog-top), or drops a place it no longer has", () => {
+    const live = document.createElement('section')
+    const earlier = document.createElement('section')
+    earlier.style.setProperty('--dialog-top', '96px')
+    live.style.setProperty('--dialog-top', '140px')
+    placeLike(earlier, live)
+    expect(earlier.style.getPropertyValue('--dialog-top')).toBe('140px')
+    live.style.removeProperty('--dialog-top')
+    placeLike(earlier, live)
+    expect(earlier.style.getPropertyValue('--dialog-top')).toBe('')
+  })
+
   it('shows the copy still for the beat, then fading — inert either way', () => {
     const copy = snapshotDialog(busyDialog()).node
     showGhostPhase(copy, 'beat')
@@ -95,9 +110,15 @@ describe('successBeat — staging the copy', () => {
 let land: () => void = () => {}
 let stopSaving: () => void = () => {}
 let closeLater: () => void = () => {}
-function NewException({ beat, plainSave = false, shown = true }: { beat?: boolean; plainSave?: boolean; shown?: boolean }) {
+function NewException({ beat, plainSave = false, shown = true, savingFromOpen = false }: {
+  beat?: boolean
+  plainSave?: boolean
+  shown?: boolean
+  /** Busy from the start, as a form held for a whole edit is: no save is seen to begin. */
+  savingFromOpen?: boolean
+}) {
   const [open, setOpen] = useState(true)
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState(savingFromOpen)
   useLayoutEffect(() => {
     // The save resolves and the page lets the dialog go in one continuation (useFormDialog's close).
     land = () => {
@@ -302,5 +323,120 @@ describe('the success beat on the exit copy (provider + <Dialog>)', () => {
       expect(document.querySelector('.is-beating')).toBeNull()
       expect(screen.getByRole('dialog', { name: 'Spending' })).toBeTruthy()
     })
+  })
+})
+
+/** A manage card's add, run the way the Settings and Comp cards run one through useFormDialog: Save goes 'saving';
+ *  the request answers and the page empties the form for the next entry; its list reloads; 'saved' closes the add. */
+let answerAdd: () => void = () => {}
+let refuseAdd: () => void = () => {}
+let reloaded: () => void = () => {}
+function NewAccount() {
+  const formRef = useRef<HTMLFormElement>(null)
+  const [name, setName] = useState('')
+  const [status, setStatus] = useState<SaveStatusKind>('clean')
+  const dialog = useFormDialog({ id: 'settings:account-form', formRef, editing: false, status, title: 'New account' })
+  useLayoutEffect(() => {
+    answerAdd = () => setName('')
+    refuseAdd = () => setStatus('error')
+    reloaded = () => setStatus('saved')
+  })
+  // Taken apart first, as the pages do: the hooks lint reads every member of a ref-carrying object as a ref.
+  const { shown, dialogProps } = dialog
+  return (
+    <>
+      <FormAddSlot inset={dialog} label="+ New account" />
+      <Dialog {...dialogProps}>
+        <form ref={formRef} hidden={!shown} onSubmit={(event) => { event.preventDefault(); setStatus('saving') }}>
+          <label>Account name <input value={name} onChange={(event) => setName(event.target.value)} /></label>
+          <BusyButton type="submit" className="button button-primary" busy={status === 'saving'}>Add account</BusyButton>
+        </form>
+      </Dialog>
+    </>
+  )
+}
+
+describe('the beat shows the form as it was submitted (review B)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  const nameBox = () => screen.getByLabelText('Account name') as HTMLInputElement
+  const copiedName = () => (copy()?.querySelector('input') as HTMLInputElement | null)?.value ?? null
+  const saidSaved = () => copy()?.querySelector('.busy-button.is-success .busy-button-label')?.textContent ?? null
+  function openCard() {
+    render(<DetailPanelProvider><Capture /><NewAccount /></DetailPanelProvider>)
+    fireEvent.click(screen.getByRole('button', { name: '+ New account' }))
+    return screen.getByRole('dialog', { name: 'New account' })
+  }
+  function typeAndSave(name: string) {
+    fireEvent.change(nameBox(), { target: { value: name } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+  }
+
+  it('an add its page empties before its list reloads says "Saved" over what was typed, never over the emptied form', () => {
+    withAnimations(() => {
+      openCard()
+      typeAndSave('Rainy-day fund')
+      act(() => answerAdd())
+      // The live dialog holds the emptied form while the list reloads.
+      expect(nameBox().value).toBe('')
+      expect(screen.getByRole('dialog', { name: 'New account' })).toBeTruthy()
+      act(() => reloaded())
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(layer()?.className).toBe('dialog-layer is-beating')
+      expect(copiedName()).toBe('Rainy-day fund')
+      expect(saidSaved()).toBe('Saved')
+    })
+  })
+
+  it("shows the form of the save that closed it: a refused save's copy is dropped, and the next save takes its own", () => {
+    withAnimations(() => {
+      openCard()
+      typeAndSave('Rainy')
+      act(() => refuseAdd())
+      typeAndSave('Rainy-day fund')
+      act(() => answerAdd())
+      act(() => reloaded())
+      expect(copiedName()).toBe('Rainy-day fund')
+      expect(saidSaved()).toBe('Saved')
+    })
+  })
+
+  it('stands where the dialog stands as it closes, not where it stood as the save began', () => {
+    withAnimations(() => {
+      const live = openCard()
+      // The frame's placement writes the section's top by script (2026-12-09 dialog polish spec §1.1).
+      live.style.setProperty('--dialog-top', '96px')
+      typeAndSave('Rainy-day fund')
+      act(() => answerAdd())
+      live.style.setProperty('--dialog-top', '140px')
+      act(() => reloaded())
+      expect(copy()?.style.getPropertyValue('--dialog-top')).toBe('140px')
+      expect(copiedName()).toBe('Rainy-day fund')
+    })
+  })
+
+  it('beats on the closing copy where no save was seen to begin — a dialog busy from its open', () => {
+    withAnimations(() => {
+      render(<DetailPanelProvider><Capture /><NewException savingFromOpen /></DetailPanelProvider>)
+      act(() => land())
+      expect(layer()?.className).toBe('dialog-layer is-beating')
+      expect(copy()?.querySelector('.busy-button.is-success .busy-button-label')?.textContent).toBe('Added')
+    })
+  })
+
+  it('copies nothing as a save begins where no exit copy is ever drawn (no Web Animations)', () => {
+    const snapshots = vi.spyOn(HTMLElement.prototype, 'cloneNode')
+    try {
+      openCard()
+      typeAndSave('Rainy-day fund')
+      expect(snapshots).not.toHaveBeenCalled()
+      act(() => answerAdd())
+      act(() => reloaded())
+      expect(layer()).toBeNull()
+    } finally {
+      snapshots.mockRestore()
+    }
   })
 })
