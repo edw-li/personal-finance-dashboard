@@ -96,6 +96,9 @@
   font-weight: 600;
   line-height: 1.4;
   color: var(--text);
+  /* A long word wraps instead of running under the header's buttons: on a phone a stacked explain dialog's ‹, its
+     ‹ › and its × (40px each, 2026-12-09 dialog polish spec §7.2) leave the title little room. */
+  overflow-wrap: anywhere;
 }
 
 /* The colour dot (2026-12-09 dialog polish D42): an explain dialog's title opens with the colour the chart drew the
