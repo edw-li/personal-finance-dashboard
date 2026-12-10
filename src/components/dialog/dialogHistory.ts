@@ -22,6 +22,8 @@
  *   direction of travel, with the router's location written into it first: should the skip go nowhere
  *   (Forward at the end of history), the address still matches the router. A Forward onto it at the end
  *   of history, as the Navigation API knows, steps back to the page instead: no Back is wasted on it.
+ *   The entry a closed layer left right ahead is one, marked or not, while the reader stays right below
+ *   it: a replace made in its dialog took its mark.
  * - Carrying the URL down: while a dialog was open the router may have REPLACED the dialog entry (a
  *   month step, an arrival param stripped). A replace keeps `idx` but drops the mark. Before a swallowed
  *   pop leaves the entry, the entry below takes its latest URL and router state, with its own `idx` and
@@ -207,6 +209,9 @@ export function createDialogHistory(): DialogHistory {
   // The router's location is the current history entry's: a BrowserRouter's. Latched by the tracker.
   let routed = false
   let attached = false
+  // Attached once, then detached: the provider has unmounted (or StrictMode rehearses). arm() waits for the next
+  // attach, which catches up (scheduleRearm), and never pushes an entry nothing would release.
+  let detachedAfterAttach = false
   // The `idx` of the entry the reader is on, as last seen: from the tracker after each router commit,
   // from every pop, and from every entry written here. The `idx` before a pop is read from it.
   let currentIdx: number | null = null
@@ -229,7 +234,7 @@ export function createDialogHistory(): DialogHistory {
   }
 
   function arm() {
-    if (!routed || armed !== null || traversal !== null) return
+    if (!routed || armed !== null || traversal !== null || detachedAfterAttach) return
     const state = readState()
     const base = idxOf(state)
     if (ahead !== null) {
@@ -317,6 +322,9 @@ export function createDialogHistory(): DialogHistory {
     const idx = idxOf(state)
     const from = currentIdx
     currentIdx = idx
+    // A Forward onto the entry a closed layer left right ahead: ours, mark or no mark. A replace made in its dialog
+    // (a ‹ › month step) took the mark, and the router would show it as a copy of the page (step 6).
+    const ownAhead = ahead !== null && from === ahead - 1 && idx === ahead
     // The reader moved: no entry of ours is right ahead, unless this pop leaves one there (below).
     ahead = null
 
@@ -365,9 +373,9 @@ export function createDialogHistory(): DialogHistory {
       return
     }
 
-    if (isDialogEntry(state)) {
+    if (isDialogEntry(state) || ownAhead) {
       // A stale dialog entry (§4.3 step 6). It keeps the URL it was left with, while the router may have
-      // moved on since (a month step after ×): it takes the router's location first, its mark kept.
+      // moved on since (a month step after ×): it takes the router's location first, with the mark.
       event.stopImmediatePropagation()
       if (routerEntry !== null) rewriteCurrent(routerEntry, true)
       const forward = from !== null && idx !== null && idx > from
@@ -410,12 +418,14 @@ export function createDialogHistory(): DialogHistory {
   function attach(options: DialogHistoryOptions) {
     hooks = options
     attached = true
+    detachedAfterAttach = false
     attachedPop = onPop
     // A decision a detach cancelled (StrictMode's rehearsal, an effect run again): take it now.
     if (armed !== null && !hasDialogs()) release()
     else if (armed === null && traversal === null && hasDialogs()) scheduleRearm()
     return () => {
       attached = false
+      detachedAfterAttach = true
       if (attachedPop === onPop) attachedPop = null
       clearTimers()
     }
