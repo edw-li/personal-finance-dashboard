@@ -567,7 +567,9 @@ describe('the dialog layer', () => {
     expect(content().hasAttribute('inert')).toBe(false)
   })
 
-  describe('the page scroll under a dialog (D7, C10)', () => {
+  // The lock stays (2026-12-09 dialog polish D31, which replaces D7's "the page holds still"): the keyboard and touch
+  // cannot scroll the page. A wheel over the dim scrolls it by script, under the lock (the frame's tests, below).
+  describe('the scroll lock under a dialog, which stays: the keyboard and touch never scroll the page (D7, D31, C10)', () => {
     const root = document.documentElement
     afterEach(() => {
       root.style.overflow = ''

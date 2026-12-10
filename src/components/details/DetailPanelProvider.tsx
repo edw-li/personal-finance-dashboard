@@ -399,10 +399,11 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const heldInert = useRef<HTMLElement[]>([])
 
   /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,
-   *  D7); under a modal dock overlay the page is inert. Imperative, never a React prop (plan decision
-   *  4, review decision 2): a close lets go of all of it in the same call that empties the layer —
-   *  before React re-renders, before any onClose runs — so a page that moves the caret in its onClose
-   *  lands it. Every re-assertion reads the live stack. */
+   *  D7) by the keyboard or touch: that lock stays, and only a wheel over the dim scrolls the page, by script
+   *  (2026-12-09 dialog polish D31, dialog/wheelThrough.ts). Under a modal dock overlay the page is inert.
+   *  Imperative, never a React prop (plan decision 4, review decision 2): a close lets go of all of it in the
+   *  same call that empties the layer — before React re-renders, before any onClose runs — so a page that
+   *  moves the caret in its onClose lands it. Every re-assertion reads the live stack. */
   const applyLayers = useCallback((next: DetailPanelRequest[]) => {
     const dialogUp = next.some(isDialog)
     const dockTop = next.filter(isDock).at(-1)
