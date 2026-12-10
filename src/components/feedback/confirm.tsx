@@ -34,6 +34,9 @@ interface Question {
 }
 
 const ConfirmContext = createContext<Ask | null>(null)
+// Whether a question is open, read at the moment it matters (never rendered from). Outside a provider
+// nothing ever asks.
+const ConfirmAskingContext = createContext<() => boolean>(() => false)
 
 /**
  * The one in-app confirm (2026-09-25 polish spec D2, §6.3; contract C3), mounted once in App.tsx inside
@@ -65,6 +68,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const asking = useCallback(() => live.current !== null, [])
+
   const settle = useCallback((settled: Question, yes: boolean) => {
     if (live.current !== settled) return
     live.current = null
@@ -86,7 +91,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
   return (
     <ConfirmContext.Provider value={ask}>
-      {children}
+      <ConfirmAskingContext.Provider value={asking}>{children}</ConfirmAskingContext.Provider>
       {question !== null &&
         createPortal(
           <ConfirmPopover key={question.id} question={question} anchorRef={anchorRef} onSettle={settle} />,
@@ -108,6 +113,14 @@ const unprovided: Ask = () => {
 // eslint-disable-next-line react-refresh/only-export-components -- C3 names ONE module for the provider and its hook (ToastProvider's shape); a hot edit here reloads the page instead
 export function useConfirm(): Ask {
   return useContext(ConfirmContext) ?? unprovided
+}
+
+/** Whether a question is open right now — any question, whoever asked it. The dialog layer reads it as a
+ *  press begins (2026-12-09 dialog polish spec §4.1): a press outside an open bubble answers that
+ *  question, and is never also a press on the dim. */
+// eslint-disable-next-line react-refresh/only-export-components -- C3's one module, as useConfirm above
+export function useConfirmAsking(): () => boolean {
+  return useContext(ConfirmAskingContext)
 }
 
 function ConfirmPopover({

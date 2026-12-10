@@ -9,7 +9,7 @@ import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
 import BusyButton from '../feedback/BusyButton'
 import { tabbablesIn } from '../feedback/focusable'
-import { useConfirm } from '../feedback/confirm'
+import { useConfirm, useConfirmAsking } from '../feedback/confirm'
 import { DialogCompanionContext, inertPage, keepCaretInDialog, NO_COMPANIONS } from '../dialog/companion'
 import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
@@ -317,6 +317,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // a press on the × or the ‹ has moved it onto that button by then.
   const bodyCaret = useRef<BodyCaret | null>(null)
   const confirm = useConfirm()
+  // Any question open over the dialog — ours, or one its content asked (a delete's, a year's discard).
+  const confirmAsking = useConfirmAsking()
   const releaseScroll = useRef<(() => void) | null>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
   const readingOrigin = useRef<DetailPanelMode>('dock')
@@ -586,7 +588,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     backdropPress.current = false
     const top = stackRef.current.filter(isDialog).at(-1)
     // Only a press that began on the backdrop counts (M13): a drag out of a field that ends on the scrim
-    // is no close, nor is a press that answered the question (D35). Forms close from it too (D33,
+    // is no close, nor is a press that answered a question — ours (D35) or any other bubble over the
+    // dialog, as a press outside it answers it. Forms close from it too (D33,
     // replacing D6), asking first when they would lose what was typed; a dialog that must never close
     // this way may still say so (closeOnBackdrop false), and none does.
     if (!pressed || top === undefined || top.busy === true || top.closeOnBackdrop === false) return
@@ -892,7 +895,12 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
         {dialog !== undefined && createPortal(
           <div
             className="dialog-layer"
-            onPointerDown={(event) => { backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !questionOpen.current }}
+            onPointerDown={(event) => {
+              // While a question is open — "Discard your changes?", or any bubble the dialog's content asked
+              // ("Delete 2025…", a year's own discard) — the press answers it, and is never a press on the dim.
+              const answering = questionOpen.current || confirmAsking()
+              backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !answering
+            }}
             onClick={() => { backdropPress.current = false }}
           >
             {/* A press on the scrim never moves the caret (round 3): a browser's mousedown on what cannot take

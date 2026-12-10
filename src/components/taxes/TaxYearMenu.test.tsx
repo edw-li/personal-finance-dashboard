@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider from '../details/DetailPanelProvider'
 import { ConfirmProvider } from '../feedback/confirm'
-import { installRealisticFocus } from '../../testing/realisticFocus'
+import { installRealisticFocus, pressDown, pressLikeABrowser, pressUp } from '../../testing/realisticFocus'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import TaxYearMenu from './TaxYearMenu'
 
@@ -206,6 +206,30 @@ describe('Delete {year}… asks its anchored question over the dialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(trigger())
     expect(callbacks.onDelete).not.toHaveBeenCalled()
+  })
+
+  // A press outside the bubble answers it (Cancel), and that is all it does: the dialog under it is no
+  // more pressed on than the page is (2026-12-09 dialog polish, lane review). Before the dim closed this
+  // dialog (D33) it never could; now the layer reads whether any question is open as the press begins.
+  it('a press on the dim while it asks answers Cancel and leaves the dialog open', async () => {
+    const { callbacks } = mount()
+    fireEvent.click(trigger())
+    const anchor = within(dialog()).getByRole('button', { name: 'Delete 2026…' })
+    fireEvent.click(anchor)
+    await screen.findByRole('alertdialog')
+    // The press's two halves as a browser runs them, the answer landing between them.
+    pressDown(backdrop())
+    await act(async () => {})
+    pressUp(backdrop())
+    await act(async () => {})
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(dialog()).toBeTruthy()
+    expect(document.activeElement).toBe(anchor)
+    expect(callbacks.onDelete).not.toHaveBeenCalled()
+    // The next press on the dim is the reader's again: the dialog closes, onto the trigger.
+    pressLikeABrowser(backdrop())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
   })
 
   it('deletes only after acceptance, then closes onto the trigger', async () => {
