@@ -36,7 +36,8 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
   const renaming = editingId === null ? undefined : people.find((person) => person.id === editingId)
   const addState = useSaveState({ dirty: newName.trim() !== '' })
   const dateState = useSaveState({ dirty: dateBox !== savedDate })
-  const renameState = useSaveState({ dirty: editName.trim() !== (renaming?.name ?? '') })
+  const renameDirty = editName.trim() !== (renaming?.name ?? '')
+  const renameState = useSaveState({ dirty: renameDirty })
   const renameBusy = renameState.status === 'saving'
   // The add form opens on demand, in a dialog, from its "+ New member" slot under the list (2026-12-08
   // manage tabs spec §3.4; 2026-12-09 dialog surfaces spec #8). Add-only — a rename has a dialog of its
@@ -144,14 +145,15 @@ export default function HouseholdCard({ onPeopleChange }: { onPeopleChange: (peo
           </li>)}
         </ul>
         {/* Rename opens a small dialog (2026-12-09 dialog surfaces spec #9), mounted on open; the member's
-            row stays in the list under it. Cancel, Escape and the × put the rename away (cancelRename) —
-            the three hold while it is on the wire — and a stray click on the scrim never does (D6). */}
+            row stays in the list under it. Cancel, Escape, the × and a click on the scrim (D33, replacing
+            D6) put the rename away (cancelRename) — they hold while it is on the wire, and a changed name
+            is asked about first (D35), its typing being all a close would lose. */}
         <Dialog
           id="settings:rename-member"
           open={renaming !== undefined}
           title={`Rename ${renaming?.name ?? ''}`}
           size="s"
-          closeOnBackdrop={false}
+          unsaved={renameDirty}
           busy={renameBusy}
           returnTo={renameFrom}
           onClose={cancelRename}

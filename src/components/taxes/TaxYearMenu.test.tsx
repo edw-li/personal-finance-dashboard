@@ -89,13 +89,20 @@ describe('New tax year… opens a dialog (2026-12-09 dialog surfaces spec §4 #1
     )
   })
 
-  it('ignores a click outside it, a form dialog (D6); Escape and × close it onto the trigger', () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click outside closes it as Escape does, asking nothing —
+  // the page keeps the year typed (D34).
+  it('closes on a click outside it, asking nothing, as Escape and × do, onto the trigger (D33)', () => {
     mount()
     fireEvent.click(trigger())
+    fireEvent.change(yearBox(), { target: { value: '2031' } })
     fireEvent.pointerDown(backdrop())
     fireEvent.click(backdrop())
-    expect(dialog()).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger())
 
+    fireEvent.click(trigger())
     fireEvent.keyDown(yearBox(), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(trigger().getAttribute('aria-expanded')).toBe('false')

@@ -3,7 +3,7 @@ import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { revealEditor } from '../feedback/reveal'
 import { useSaveState } from '../feedback/useSaveState'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
 import { ApiError, errorDetail } from '../../api/client'
@@ -282,6 +282,10 @@ interface EditProps {
   onCancel: () => void
   /** The panel's row actions stand still while a save is in flight. */
   onSavingChange?: (saving: boolean) => void
+  /** The form differs from the review it loaded — the dirty its save status reads — told to the panel,
+   *  whose dialog asks before a reader's close throws the changes away (2026-12-09 dialog polish §4.2,
+   *  D34). False again once the form is gone. */
+  onDirtyChange?: (dirty: boolean) => void
   /** The form element, for the panel (2026-12-09 dialog surfaces spec D16): a handler that ends the
    *  form by moving the caret to the page blurs the box inside it first. The form's own ref otherwise. */
   formRef?: RefObject<HTMLFormElement | null>
@@ -292,11 +296,17 @@ interface EditProps {
  * vesting truth. It owns its draft: the panel keys it by the review being edited, and a reload
  * that replaces the feed does not remount it, so a half-typed edit survives a refresh.
  */
-function EditReviewForm({ review, onSaved, onCancel, onSavingChange, formRef: panelRef }: EditProps) {
+function EditReviewForm({ review, onSaved, onCancel, onSavingChange, onDirtyChange, formRef: panelRef }: EditProps) {
   const [initial] = useState(() => draftFromReview(review))
   const [draft, setDraft] = useState<ReviewDraft>(initial)
   const [error, setError] = useState<string | null>(null)
-  const saveState = useSaveState({ dirty: JSON.stringify(draft) !== JSON.stringify(initial) })
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
+  const saveState = useSaveState({ dirty })
+  // Told in the commit that changes it, so the dialog's question never lags the fields (D34).
+  useLayoutEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
   const saving = saveState.status === 'saving'
   const ownRef = useRef<HTMLFormElement>(null)
   const formRef = panelRef ?? ownRef

@@ -62,9 +62,10 @@ function consequences(
  * choice to the page, which asks about unsaved work, PATCHes and offers the Undo.
  *
  * The dialog is the app's (2026-12-09 dialog surfaces spec §4 #17): "Filing status for {year}",
- * size m, mounted on open, held while the page saves (`busy`), and never closed by a click outside
- * it (D6). Escape and × ask it to close (`onClose`); Keep closes it; so does a change that went
- * through. Every close lands the caret back on Change…. A refused change is said inside it, in the
+ * size m, mounted on open, held while the page saves (`busy`). Escape, × and a click outside it
+ * (2026-12-09 dialog polish D33, replacing D6) ask it to close (`onClose`), asking nothing first: a
+ * choice is no typed input, and closing is how one declines it. Keep closes it; so does a change that
+ * went through. Every close lands the caret back on Change…. A refused change is said inside it, in the
  * page's own words (decision D22): the page's banner beside the year is under the dialog's scrim.
  */
 export default function FilingStatusMenu({
@@ -227,7 +228,6 @@ export default function FilingStatusMenu({
         open={open}
         title={`Filing status for ${year}`}
         size="m"
-        closeOnBackdrop={false}
         busy={saving}
         returnTo={triggerRef}
         initialFocus={checkedRef}

@@ -91,14 +91,14 @@ export default function TaxYearMenu({
       >
         New tax year…
       </BusyButton>
-      {/* Mount on open; a form, so a click outside never puts it away (spec D6). The year box
-          takes the caret once the dialog is up. */}
+      {/* Mount on open; a click outside puts it away as Escape does (2026-12-09 dialog polish D33,
+          replacing D6), asking nothing: TaxesPage keeps the year typed. The year box takes the caret
+          once the dialog is up. */}
       <Dialog
         id="taxes:new-tax-year"
         open={open}
         title="New tax year"
         size="s"
-        closeOnBackdrop={false}
         busy={creating}
         returnTo={triggerRef}
         initialFocus={inputRef}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import Dialog from '../dialog/Dialog'
@@ -45,6 +45,9 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   const classifying = useRef(false)
   // The form's own save, held here so the dialog can hold ×, Escape and Close editor while it is on the wire.
   const [saving, setSaving] = useState<Saving>(null)
+  // The form's rows differ from the ones it was seeded with, told by the form: × and Escape start the next
+  // press afresh, so the dialog asks before a reader's close throws them away (2026-12-09 polish §4.2, D34).
+  const [formUnsaved, setFormUnsaved] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   // The form's root element (a <div>, not a <form>): what its blur and its opening reveal look inside.
   const formRoot = useRef<HTMLDivElement>(null)
@@ -92,10 +95,10 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     {data.draft_target_set && <p className="hint">An unfinished draft is saved. Current drift still uses your active targets.</p>}
     {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. */}
     <Dialog id="portfolio:allocation-targets" open={editing} title={`Allocation targets — ${dimension}`} size="m" keepMounted
-      closeOnBackdrop={false} busy={saving !== null} returnTo={trigger}
+      unsaved={formUnsaved} busy={saving !== null} returnTo={trigger}
       onClose={() => { if (classifying.current) setEditing(false); else cancel() }}>
       {formGeneration > 0 && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}:${formGeneration}`} formRoot={formRoot}
-        data={data} owner={owner} saving={saving} setSaving={setSaving}
+        data={data} owner={owner} saving={saving} setSaving={setSaving} onUnsavedChange={setFormUnsaved}
         onSaved={() => { landOnTrigger(); onChanged(); setEditing(false) }} onCancel={cancel} onUndoFailed={focusTrigger}
         onClassify={classify} unclassifiedCount={unclassifiedCount} />}
     </Dialog>
@@ -114,10 +117,12 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   </section>
 }
 
-function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
+function TargetForm({ formRoot, data, owner, saving, setSaving, onUnsavedChange, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
   formRoot: RefObject<HTMLDivElement | null>
   data: AllocationData; owner: OwnerScope
   saving: Saving; setSaving: (saving: Saving) => void
+  /** The rows differ from the ones this form was seeded with (D34); false again once it is gone. */
+  onUnsavedChange: (unsaved: boolean) => void
   onSaved: () => void; onCancel: () => void; onUndoFailed: () => void
   onClassify?: () => void; unclassifiedCount: number
 }) {
@@ -131,7 +136,7 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
     revealEditor(root.querySelector('tbody input')?.closest('td') ?? root)
   }, [formRoot])
   const saved = data.draft_target_set ?? data.target_set
-  const [rows, setRows] = useState<AllocationTarget[]>(() => {
+  const [seeded] = useState<AllocationTarget[]>(() => {
     const initial = [...(saved?.targets ?? [])]
     // Unclassified is never SEEDED (spec §13): it is a gap to close, not a category to hold a
     // weight. A row a user saved earlier is theirs to keep or Remove.
@@ -140,6 +145,13 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
     }
     return initial
   })
+  const [rows, setRows] = useState<AllocationTarget[]>(seeded)
+  // Against the seeded rows, not the saved targets alone: the zero rows the seed adds are no change.
+  const unsaved = JSON.stringify(rows) !== JSON.stringify(seeded)
+  useLayoutEffect(() => {
+    onUnsavedChange(unsaved)
+    return () => onUnsavedChange(false)
+  }, [unsaved, onUnsavedChange])
   // The share of the priced book with no classification — from the coverage figures, so it is
   // right whether or not an Unclassified slice is in the list.
   // Asset class only (P2 review round 1): "classify them first" points at the Security

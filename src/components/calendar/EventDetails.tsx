@@ -57,6 +57,10 @@ export default function EventDetails({
   // unknown figure among known ones.
   const priced = event.items.some((item) => item.amount !== null)
   const figureValid = figureBox.trim() === '' || isAmount(figureBox, { expressions: false })
+  // What a close would throw away (2026-12-09 dialog polish §4.2, D34): both boxes are seeded afresh as
+  // the dialog opens, so a figure or a note typed and not saved is lost — ×, Escape and the dim ask first.
+  const figureUnsaved =
+    figureBox !== (event.amount_overridden ? (event.amount ?? '') : '') || noteBox !== (event.note ?? '')
 
   const saveFigure = () => {
     if (!figureValid) return
@@ -186,16 +190,17 @@ export default function EventDetails({
           </BusyButton>
         )}
       </div>
-      {/* Mounted on open, small, a form: a click outside never puts it away (D6). The event's override
-          in flight — this figure's save — holds it (busy). Its first field takes the caret (the amount
-          box selects its figure on focus). Generated events only. */}
+      {/* Mounted on open, small, a form: a click outside closes it as Escape does (D33, replacing D6),
+          asking first when a typed figure or note would be lost (D35). The event's override in flight —
+          this figure's save — holds it (busy). Its first field takes the caret (the amount box selects
+          its figure on focus). Generated events only. */}
       {generated && (
         <Dialog
           id={`calendar-figure:${event.key}`}
           open={figureOpen}
           title={`Your figure — ${event.label}`}
           size="s"
-          closeOnBackdrop={false}
+          unsaved={figureUnsaved}
           busy={saving}
           returnTo={figureButtonRef}
           initialFocus={FIELDS}

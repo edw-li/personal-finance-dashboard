@@ -7,6 +7,7 @@ import { compReview, rsuGrant } from '../../testing/compFixtures'
 import type { CompEventOut, ReviewPreviewOut, RsuGrantOut } from '../../types/api'
 import ToastProvider from '../ToastProvider'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import { hintLabel } from '../InfoHint'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 import CompReviewsPanel from './CompReviewsPanel'
@@ -187,13 +188,16 @@ function Harness({ grants }: { grants: RsuGrantOut[] | null }) {
 
 function renderPanel({ events = [DECEMBER, MARCH], grants = GRANTS }: { events?: CompEventOut[]; grants?: RsuGrantOut[] | null } = {}) {
   stored = events
-  // The app's order (App.tsx): the toasts outside the dialog layer's provider, the page inside it.
+  // The app's order (App.tsx): the toasts outside the dialog layer's provider, the page inside it, and
+  // the confirm provider between them — it asks before a changed edit is put away (2026-12-09 polish D35).
   return render(
     <MemoryRouter>
       <ToastProvider>
-        <DetailPanelProvider>
-          <Harness grants={grants} />
-        </DetailPanelProvider>
+        <ConfirmProvider>
+          <DetailPanelProvider>
+            <Harness grants={grants} />
+          </DetailPanelProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
   )
@@ -771,22 +775,44 @@ describe('CompReviewsPanel — recording a review from its statement', () => {
     expect(add().textContent).toBe('Record a comp review')
   })
 
-  it('ignores a click outside either dialog: a stray click never puts a form away (D6)', () => {
+  // 2026-12-09 dialog polish D33–D35, replacing D6: a click outside puts either form away as Escape does.
+  // The statement's draft is kept, so it asks nothing; an edit's changed fields would be lost, so it asks.
+  it('puts either dialog away on a click outside: the statement keeps its draft, a changed edit asks first (D33, D35)', async () => {
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    const clickOutside = () => {
+      fireEvent.pointerDown(backdrop())
+      fireEvent.click(backdrop())
+    }
     renderPanel()
     fireEvent.click(add())
     type('Review name', 'FY33 Focal')
-    fireEvent.pointerDown(backdrop())
-    fireEvent.click(backdrop())
-    expect(screen.getByRole('dialog', { name: 'Record a comp review' })).toBeTruthy()
+    clickOutside()
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(add().textContent).toBe('Record a comp review · draft kept')
+    fireEvent.click(add())
     expect(field('Review name').value).toBe('FY33 Focal')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the new comp review' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
     type('Review notes', 'promotion letter')
-    fireEvent.pointerDown(backdrop())
-    fireEvent.click(backdrop())
+    clickOutside()
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await act(async () => {})
     expect(screen.getByRole('dialog', { name: 'Edit FY31 Focal' })).toBeTruthy()
     expect(field('Review notes').value).toBe('promotion letter')
+    clickOutside()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(updateEvent).not.toHaveBeenCalled()
+    // The next edit starts from the stored review, and closes with nothing to ask.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }))
+    expect(field('Review notes').value).not.toBe('promotion letter')
+    clickOutside()
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('adds and removes a grant row inside the dialog, the caret following', async () => {

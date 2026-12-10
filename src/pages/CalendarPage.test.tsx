@@ -46,6 +46,7 @@ vi.mock('../components/details/DetailPanelProvider', async (importOriginal) => {
   }
 })
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { ConfirmProvider } from '../components/feedback/confirm'
 import {
   createCustomEvent,
   deleteCustomEvent,
@@ -127,19 +128,22 @@ function Leave() {
 }
 
 /** The page as the shell hosts it (App.tsx): the dialog layer's provider stands around the routes, so a
- *  route change unmounts the page and leaves the provider. Pair it with installRealisticFocus(): under
- *  a dialog the page is inert, and a caret sent there must go nowhere, as in a browser. */
+ *  route change unmounts the page and leaves the provider; the confirm provider stands above it, asking
+ *  before a changed form is put away (2026-12-09 dialog polish D35). Pair it with installRealisticFocus():
+ *  under a dialog the page is inert, and a caret sent there must go nowhere, as in a browser. */
 function renderInShell(events: CalendarEvent[] = fixtureEvents(), entry = '/calendar') {
   vi.mocked(fetchCalendar).mockResolvedValue(payload(events))
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
-        <DetailPanelProvider>
-          <Routes>
-            <Route path="/elsewhere" element={<p>Elsewhere</p>} />
-            <Route path="*" element={<CalendarPage />} />
-          </Routes>
-        </DetailPanelProvider>
+        <ConfirmProvider>
+          <DetailPanelProvider>
+            <Routes>
+              <Route path="/elsewhere" element={<p>Elsewhere</p>} />
+              <Route path="*" element={<CalendarPage />} />
+            </Routes>
+          </DetailPanelProvider>
+        </ConfirmProvider>
         <Url />
         <Leave />
       </ToastProvider>
@@ -981,9 +985,12 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
       id: 'calendar-add',
       title: `Add event on ${formatDate(DAY_16)}`,
       size: 'm',
-      closeOnBackdrop: false,
       busy: false,
+      // Seeded, untouched: nothing a close would lose (2026-12-09 dialog polish D34).
+      unsaved: false,
     })
+    // A click outside closes it as Escape does (D33, replacing D6): the form no longer opts out.
+    expect(open.mock.calls.at(-1)?.[0].closeOnBackdrop).toBeUndefined()
     // No card above the grid: the grid stays where it was (audit C-4 measured +206px).
     expect(document.querySelector('.card .cal-form')).toBeNull()
     expect((screen.getByRole('grid').closest('.card') as HTMLElement).previousElementSibling).toBeNull()
@@ -1014,10 +1021,18 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
     fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Dentist' } })
     expect(within(dialog).getByText('Unsaved changes')).toBeTruthy()
     expect(document.querySelector('.page-frame-actions .save-status')).toBeNull()
-    // A form dialog: a click outside puts nothing away (D6).
+    // A click outside closes it as Escape does (2026-12-09 dialog polish D33, replacing D6) — after the
+    // question, as the form is seeded afresh on every open and the typed title would be lost (D35).
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
     backdropClick()
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(question()).toBeNull())
     expect(screen.getByRole('dialog', { name: 'Add event' })).toBe(dialog)
+    expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe('Dentist')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(add))
     expect(createCustomEvent).not.toHaveBeenCalled()

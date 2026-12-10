@@ -208,6 +208,9 @@ export default function SecuritiesPanel({
   // The security the price dialog was opened for, kept once it closes: its ticker names the dialog, and its
   // form fills it.
   const priceSecurity = securities.find((s) => s.id === priceFor)
+  // What closing the price dialog would throw away (2026-12-09 dialog polish §4.2, D34): it opens empty,
+  // so a price typed and not saved is lost — ×, Escape and the dim ask first.
+  const priceUnsaved = price.trim() !== ''
 
   return (
     <section className="card">
@@ -360,14 +363,15 @@ export default function SecuritiesPanel({
         </table></TableScroll>
       )}
       {/* The manual-price form, in a small dialog (2026-12-09 dialog surfaces spec #15; it used to open in
-          the row's actions cell). The provider's Escape, the × and Cancel all close it through
-          closePrice; busy is the price's own save, so they hold while it is on the wire. */}
+          the row's actions cell). The provider's Escape, the ×, a click outside (D33) and Cancel all
+          close it through closePrice — the first three asking first when a typed price would be lost
+          (D35); busy is the price's own save, so they hold while it is on the wire. */}
       <Dialog
         id="portfolio:set-price"
         open={pricingId !== null}
         title={`Set price — ${priceSecurity?.ticker ?? ''}`}
         size="s"
-        closeOnBackdrop={false}
+        unsaved={priceUnsaved}
         busy={pricing}
         onClose={closePrice}
       >

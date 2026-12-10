@@ -6,12 +6,18 @@ import type { HouseholdOut, PersonOut } from '../../types/api'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import HouseholdCardOnPage from './HouseholdCard'
 
 /** The card as the app renders it: inside the detail panel provider (App.tsx), whose dialog layer
- *  holds its forms (2026-12-09 dialog surfaces spec #8, #9). */
+ *  holds its forms (2026-12-09 dialog surfaces spec #8, #9), under the confirm provider that asks before a
+ *  changed name is put away (2026-12-09 dialog polish D35). */
 function HouseholdCard({ onPeopleChange }: { onPeopleChange: (people: PersonOut[]) => void }) {
-  return <DetailPanelProvider><HouseholdCardOnPage onPeopleChange={onPeopleChange} /></DetailPanelProvider>
+  return (
+    <ConfirmProvider>
+      <DetailPanelProvider><HouseholdCardOnPage onPeopleChange={onPeopleChange} /></DetailPanelProvider>
+    </ConfirmProvider>
+  )
 }
 
 vi.mock('../../api/household', async (importOriginal) => ({
@@ -220,7 +226,11 @@ it('selects the name in a small Rename dialog; a refusal stays in it, and Escape
   // The server's sentence, in the dialog it answers, which stays open.
   expect(await within(dialog).findByText('Name is taken')).toBeTruthy()
   expect(dialogOf('Rename Me')).toBe(dialog)
+  // The typed name is unsaved: Escape asks first, and Discard puts the rename away (2026-12-09 polish D35).
   fireEvent.keyDown(box, { key: 'Escape' })
+  expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  await act(async () => {})
   noDialog()
   expect(document.activeElement).toBe(rename)
   expect(screen.queryByText('Name is taken')).toBeNull()
@@ -426,7 +436,7 @@ it('puts a rename away with ×, Escape or Cancel, the caret back on that member�
   expect((box() as HTMLInputElement).value).toBe('Partner')
 })
 
-it('refuses a blank name in the Rename dialog, which stays open; the backdrop never puts it away (dialog surfaces spec #9, D6)', async () => {
+it('refuses a blank name in the Rename dialog, which stays open; the backdrop asks before it puts the typing away (dialog surfaces spec #9; polish D33, D35)', async () => {
   render(<HouseholdCard onPeopleChange={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Rename Me' }))
   const dialog = dialogOf('Rename Me')
@@ -438,12 +448,25 @@ it('refuses a blank name in the Rename dialog, which stays open; the backdrop ne
   expect(alert.textContent).toBe('Enter a name.')
   expect(vi.mocked(updatePerson)).not.toHaveBeenCalled()
   expect(dialogOf('Rename Me')).toBe(dialog)
-  // A press that begins and ends on the scrim: a form dialog ignores it, the typed text kept.
-  const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
-  fireEvent.pointerDown(backdrop)
-  fireEvent.click(backdrop)
+  // A press that begins and ends on the scrim closes it as Escape does (2026-12-09 dialog polish D33,
+  // replacing D6) — after the question, as the box no longer holds the stored name (D35).
+  const pressScrim = () => {
+    const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
+    fireEvent.pointerDown(backdrop)
+    fireEvent.click(backdrop)
+  }
+  pressScrim()
+  expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+  await act(async () => {})
   expect(dialogOf('Rename Me')).toBe(dialog)
   expect(box.value).toBe('   ')
+  expect(document.activeElement).toBe(box)
+  pressScrim()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  await act(async () => {})
+  noDialog()
+  expect(vi.mocked(updatePerson)).not.toHaveBeenCalled()
 })
 
 it('holds ×, Escape and Cancel while a rename is on the wire, its box read-only; once saved the dialog has closed and the caret is on the renamed Rename (dialog surfaces spec #9)', async () => {

@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import { calendarEvent } from '../../testing/calendarFixtures'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 import type { CalendarEvent } from '../../types/api'
@@ -22,14 +23,17 @@ function mount(event: CalendarEvent) {
 
 type DetailsProps = ComponentProps<typeof EventDetails>
 
-/** EventDetails as the shell hosts it: under the dialog layer's provider. */
+/** EventDetails as the shell hosts it: under the dialog layer's provider, and the confirm provider above
+ *  it (App.tsx) that asks before a typed figure is thrown away (2026-12-09 dialog polish D35). */
 function mountInShell(event: CalendarEvent, over: Partial<DetailsProps> = {}) {
   const handlers = { onEdit: vi.fn(), onDelete: vi.fn(), onOverride: vi.fn() }
   const ui = (props: Partial<DetailsProps>) => (
     <MemoryRouter>
-      <DetailPanelProvider>
-        <EventDetails event={event} deleting={false} saving={false} {...handlers} {...over} {...props} />
-      </DetailPanelProvider>
+      <ConfirmProvider>
+        <DetailPanelProvider>
+          <EventDetails event={event} deleting={false} saving={false} {...handlers} {...over} {...props} />
+        </DetailPanelProvider>
+      </ConfirmProvider>
     </MemoryRouter>
   )
   const view = render(ui({}))
@@ -89,13 +93,66 @@ describe('EventDetails — Your figure in a dialog (2026-12-09 dialog surfaces �
     expect(document.activeElement).toBe(trigger())
   })
 
-  it('ignores a click outside: it holds a form (D6)', () => {
-    mountInShell(q3)
-    press(trigger())
+  const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+  const pressBackdrop = () => {
     const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
     fireEvent.pointerDown(backdrop)
     fireEvent.click(backdrop)
-    expect(figureDialog()).toBeTruthy()
+  }
+
+  // 2026-12-09 dialog polish D33, replacing D6: a click outside closes it as Escape does.
+  it('closes on a click outside, asking nothing when nothing was typed, the caret back on Your figure (D33)', () => {
+    mountInShell(q3)
+    press(trigger())
+    pressBackdrop()
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  // D34–D35: the boxes are seeded afresh on every open, so what was typed is what a close would lose.
+  it('asks before a click outside, Escape or × throws a typed figure or note away; its own Cancel never asks', async () => {
+    const handlers = mountInShell(q3)
+    press(trigger())
+    const amount = () => within(figureDialog()).getByLabelText('Amount you paid') as HTMLInputElement
+    fireEvent.change(amount(), { target: { value: '1250' } })
+    pressBackdrop()
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await act(async () => {})
+    expect(question()).toBeNull()
+    expect(amount().value).toBe('1250')
+    // Escape asks too; Discard closes it, sending nothing, and the next open starts afresh.
+    fireEvent.keyDown(amount(), { key: 'Escape' })
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(handlers.onOverride).not.toHaveBeenCalled()
+    press(trigger())
+    expect(amount().value).toBe('')
+    // A note counts as typing too; the form's own Cancel is explicit and asks nothing.
+    fireEvent.change(within(figureDialog()).getByLabelText('Note'), { target: { value: 'Paid from savings' } })
+    fireEvent.click(within(figureDialog()).getByRole('button', { name: 'Close' }))
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await act(async () => {})
+    fireEvent.click(within(figureDialog()).getByRole('button', { name: 'Cancel' }))
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('asks nothing for a figure of your own left as it opened, though its box was focused and left (D34)', () => {
+    mountInShell({ ...q3, amount_overridden: true, note: 'Paid early' })
+    press(trigger())
+    const amount = within(figureDialog()).getByLabelText('Amount you paid') as HTMLInputElement
+    expect(document.activeElement).toBe(amount)
+    // The box commits its canonical text on blur: the stored figure is already canonical.
+    fireEvent.blur(amount)
+    expect(amount.value).toBe('$1,200.00')
+    fireEvent.keyDown(within(figureDialog()).getByLabelText('Note'), { key: 'Escape' })
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('keeps Save figure quiet, and sends nothing, until the amount parses', () => {

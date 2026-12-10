@@ -258,14 +258,22 @@ describe('Change… opens a dialog (2026-12-09 dialog surfaces spec §4 #17)', (
     await rulesRead()
   })
 
-  it('ignores a click outside it (D6); Keep, Escape and × each close it onto Change…, sending nothing', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click outside closes it as Escape does. A choice is no
+  // typed input — closing is how one declines it — so nothing asks, even with another status picked
+  // (rendered without a ConfirmProvider: a question here would throw).
+  it('closes on a click outside it, as on Keep, Escape and ×, each onto Change…, sending nothing (D33)', async () => {
     const { onChange } = mount('married_joint')
     fireEvent.click(trigger())
     await rulesRead()
+    fireEvent.click(radio(/^Married filing separately/))
     fireEvent.pointerDown(backdrop())
     fireEvent.click(backdrop())
-    expect(dialog()).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger())
 
+    fireEvent.click(trigger())
+    await rulesRead()
     fireEvent.click(within(dialog()).getByRole('button', { name: 'Keep Married filing jointly' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(trigger().getAttribute('aria-expanded')).toBe('false')

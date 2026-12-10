@@ -682,14 +682,14 @@ export default function BudgetPanel({
         )
       })()}
       {/* The editor's dialog (2026-12-09 dialog surfaces spec #13): a row's Set/Edit budget opens it;
-          Escape and × put it away, the backdrop never does (D6); a save keeps it open to list the
-          history it wrote. It holds while the editor's own save runs — never the seed's. */}
+          Escape, × and the backdrop put it away (D33, replacing D6), asking nothing — each category's
+          editor is kept; a save keeps it open to list the history it wrote. It holds while the editor's
+          own save runs — never the seed's. */}
       <Dialog
         id="spending:budget-editor"
         open={openEditor !== null}
         title={`Budget — ${dialogRow?.category.name ?? ''}`}
         size="m"
-        closeOnBackdrop={false}
         busy={saveState.status === 'saving'}
         onClose={closeEditor}
       >

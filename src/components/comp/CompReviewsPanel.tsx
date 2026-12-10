@@ -310,6 +310,9 @@ export default function CompReviewsPanel({
   // while it is open or leaving.
   const [lastEdited, setLastEdited] = useState<CompEventOut | undefined>(undefined)
   if (editing !== undefined && editing !== lastEdited) setLastEdited(editing)
+  // The edit form's own dirty, reported up: its dialog asks before a reader's close throws the changed
+  // fields away (2026-12-09 dialog polish §4.2, D34). The statement form never asks — its draft is kept.
+  const [editDirty, setEditDirty] = useState(false)
   // A followed review that was deleted hands the strip back to the newest.
   const followed = reviews.find((r) => r.id === followUpId) ?? reviews[reviews.length - 1]
 
@@ -436,17 +439,17 @@ export default function CompReviewsPanel({
           sentences moved to the end of the title's hint (REVIEWS_HINT). */}
       <p className="drill-hint form-rules">One row per comp review — the employer&apos;s Total Pay statement for it.</p>
       {/* The two forms, each in its own dialog (2026-12-09 dialog surfaces spec §4 #3), mounted on
-          open: the statement's draft lives here in the panel, so closing keeps it. Escape and × run
-          the form's own Cancel, and hold while a save is in flight; a click outside never closes a
-          form (D6). The caret comes back to the button that opened the statement form — and, for an
-          edit, to the row's Edit, or to that button when the row has gone. */}
+          open: the statement's draft lives here in the panel, so closing keeps it. Escape, × and a
+          click outside (D33, replacing D6) run the form's own Cancel, and hold while a save is in
+          flight; an edit with changed fields asks first (D35). The caret comes back to the button that
+          opened the statement form — and, for an edit, to the row's Edit, or to that button when the
+          row has gone. */}
       <Dialog
         id="comp:review-create"
         open={creating}
         title="Record a comp review"
         size="l"
         busy={saving}
-        closeOnBackdrop={false}
         returnTo={addRef}
         onClose={closeCreate}
       >
@@ -466,7 +469,7 @@ export default function CompReviewsPanel({
         title={`Edit ${(editing ?? lastEdited)?.label ?? 'review'}`}
         size="l"
         busy={saving}
-        closeOnBackdrop={false}
+        unsaved={editing !== undefined && editDirty}
         returnTo={addRef}
         onClose={closeEdit}
       >
@@ -479,6 +482,7 @@ export default function CompReviewsPanel({
             onSaved={editSaved}
             onCancel={closeEdit}
             onSavingChange={setSaving}
+            onDirtyChange={setEditDirty}
           />
         )}
       </Dialog>

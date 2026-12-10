@@ -140,7 +140,10 @@ export default function CalendarPage() {
   // month, and folding it in would invalidate every cached month.
   const [people, setPeople] = useState<PersonOut[]>([])
   const [baseline, setBaseline] = useState<EventFields>(EMPTY_FIELDS)
-  const saveState = useSaveState({ dirty: form !== null && JSON.stringify(fields) !== JSON.stringify(baseline) })
+  // The open form differs from what it was seeded with. Its fields are seeded afresh on every open, so this
+  // is also what a close would throw away: the dialog asks first (2026-12-09 dialog polish §4.2, D34).
+  const formDirty = form !== null && JSON.stringify(fields) !== JSON.stringify(baseline)
+  const saveState = useSaveState({ dirty: formDirty })
   const clearSaveError = saveState.clearError
   const saving = saveState.status === 'saving'
   const [formError, setFormError] = useState<string | null>(null)
@@ -791,17 +794,18 @@ export default function CalendarPage() {
           </>
         )}
       </PageFrame>
-      {/* The event form's dialog (2026-12-09 dialog surfaces §4 #11): a form dialog — a click outside
-          is ignored, × and Escape are Cancel, the save in flight holds it. After the header (its
-          returnTo, the landmark that outlives every other opener); its content is never gated on
-          `open`, so the exit copy shows the form that closed. */}
+      {/* The event form's dialog (2026-12-09 dialog surfaces §4 #11): a form dialog — ×, Escape and a
+          click outside (D33, replacing D6) are Cancel, asked about first when the form holds changes
+          (D35); the save in flight holds it. After the header (its returnTo, the landmark that outlives
+          every other opener); its content is never gated on `open`, so the exit copy shows the form
+          that closed. */}
       {hasPanel && (
         <Dialog
           id={FORM_DIALOG_ID}
           open={form !== null}
           title={formTitle ?? ''}
           size="m"
-          closeOnBackdrop={false}
+          unsaved={formDirty}
           busy={saving}
           returnTo={addEventBtnRef}
           onClose={cancelForm}
