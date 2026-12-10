@@ -79,6 +79,8 @@ describe('stepWithMotion (spec §3.1, D44)', () => {
     expect(copy.getAttribute('aria-hidden')).toBe('true')
     expect(copy.hasAttribute('inert')).toBe(true)
     expect(copy.querySelector('[id]')).toBeNull()
+    // Nothing to scroll to: the dialog measures its scroll shadows without it (the glide's GLIDE_IGNORE).
+    expect(copy.getAttribute('data-glide-ignore')).toBe('')
     expect(copy.querySelector('[aria-live]')).toBeNull()
     expect(copy.classList.contains('is-leaving')).toBe(false)
     expect(copy.style.getPropertyValue('position')).toBe('absolute')

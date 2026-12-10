@@ -22,7 +22,8 @@ import { snapshotDialog } from './snapshot'
  *   height glides down with it, clipped, so the outgoing content never hangs below the dialog's edge and the body
  *   never scrolls for a copy.
  * - **The copy is still** (spec §0): dialog/snapshot.ts's copy — field values, canvas pixels and scroll offsets
- *   carried; ids and lookups stripped — and `aria-hidden`, inert, deaf to the pointer, with no live region of its own.
+ *   carried; ids and lookups stripped — and `aria-hidden`, inert, deaf to the pointer, with no live region of its own,
+ *   and out of the dialog's scroll-shadow measure (`data-glide-ignore`).
  *   At rest it is transparent: a copy of the dialog taken mid-step (an exit, a stacked slide) shows the new content
  *   alone. The live content, its polite figure included, is exactly what it would be without the effect.
  * - **No animation** under reduced motion or without `element.animate` (jsdom): the commit alone, as before.
@@ -65,6 +66,9 @@ function stillOf(host: HTMLElement, width: number): { copy: HTMLElement; restore
   // snapshot.ts marks a dialog's exit copy for dialog.css's exit; a step's copy has a motion of its own.
   node.classList.remove('is-leaving')
   node.classList.add('step-copy')
+  // A passing picture, never content to scroll to: the dialog measures its scroll shadows without it (the glide's
+  // GLIDE_IGNORE). Set after the snapshot, which strips the data-* attributes it does not paint with.
+  node.setAttribute('data-glide-ignore', '')
   node.setAttribute('aria-hidden', 'true')
   node.setAttribute('inert', '')
   // Its words were said as they arrived: the copy is no live region again.
