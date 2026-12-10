@@ -25,9 +25,14 @@ export interface FormDialogOptions {
    *  'saving' → 'saved' closes the dialog — the saved row's reveal, flash and focus are the
    *  confirmation; 'error' keeps it open with its refusal in the foot. */
   status: SaveStatusKind
-  /** The form's own save is in flight: ×, Escape and Close hold. Default `status === 'saving'` —
+  /** The form's own save is in flight: ×, Escape, the dim and Close hold. Default `status === 'saving'` —
    *  never a card-wide request count that deletes and reorders also raise. */
   busy?: boolean
+  /** The form differs from what is stored: the same boolean the page's useSaveState reads. Default
+   *  `status === 'dirty' || status === 'error'`. It counts during an edit only: a reader's close of an
+   *  edit throws its changes away, so ×, Escape, the dim and Back ask "Discard your changes?" first
+   *  (2026-12-09 dialog polish spec §4.2, D34, D35); an add's close keeps its draft (D9, "· draft kept"). */
+  dirty?: boolean
   /** An add's save keeps the dialog open for the next entry (Vest exceptions). */
   stayOpenAfterAdd?: boolean
   /** The page's current words: "New card" / "Edit card". */
@@ -35,9 +40,10 @@ export interface FormDialogOptions {
   /** The mode words the inset head showed. */
   subtitle?: string
   size?: 's' | 'm' | 'l'
-  /** × and Escape during an edit: the page's own Cancel, which ends the edit (and with it the dialog).
-   *  A page that declines keeps the dialog open (the entry is controlled, review decision I5). Without
-   *  one, × goes quiet and Escape holds during an edit (review M-2): only the page's Save or Cancel ends it. */
+  /** ×, Escape and the dim during an edit: the page's own Cancel, which ends the edit (and with it the
+   *  dialog) — once Discard answers the question, if the edit is unsaved. A page that declines keeps the
+   *  dialog open (the entry is controlled, review decision I5). Without one, × goes quiet and Escape and
+   *  the dim hold during an edit (review M-2): only the page's Save or Cancel ends it. */
   onCancelEdit?: () => void
   /** The field that takes the caret on open, '#card-name'; default the form's first field. Its text is
    *  selected, as revealEditor did inline (round 2, B): an Edit's loaded name, a kept draft. */
@@ -58,7 +64,8 @@ export interface FormDialog {
   /** The slot's button: the dialog returns the caret to it. */
   slotRef: RefObject<HTMLButtonElement | null>
   formRef: RefObject<HTMLFormElement | null>
-  /** Spread onto <Dialog> around the form (keepMounted, closeOnBackdrop false, returnTo the slot). */
+  /** Spread onto <Dialog> around the form (keepMounted, unsaved during a changed edit, returnTo the slot).
+   *  The dim closes it as Escape does (D33, replacing D6). */
   dialogProps: DialogProps
 }
 
@@ -69,6 +76,7 @@ export function useFormDialog({
   initiallyOpen = false,
   status,
   busy = status === 'saving',
+  dirty,
   stayOpenAfterAdd = false,
   title,
   subtitle,
@@ -99,8 +107,9 @@ export function useFormDialog({
     flushSync(() => setOpened(false))
     slotRef.current?.focus()
   }, [])
-  // The provider asked — ×, Escape, Back, or the assistant's dock opening. Not flushed: the ask can come
-  // from inside a commit, and the provider hands the caret to the slot once the dialog has left.
+  // The provider asked — ×, Escape, the dim, Back, or the assistant's dock opening; after Discard, when an
+  // edit was unsaved. Not flushed: the ask can come from inside a commit, and the provider hands the caret
+  // to the slot once the dialog has left.
   const latest = useLatest({ editing, busy, onCancelEdit })
   const onClose = useCallback(() => {
     const now = latest.current
@@ -111,6 +120,8 @@ export function useFormDialog({
   // An edit its page gives no cancel to (review M-2): × could only be ignored, so it goes quiet the house
   // way — aria-disabled, the press swallowed, Escape held — as it does while the save is in flight.
   const held = busy || (editing && onCancelEdit === undefined)
+  // What a reader's close would throw away (D34): an edit's changes. An add's draft waits in the holder.
+  const unsaved = editing && (dirty ?? (status === 'dirty' || status === 'error'))
   return {
     shown,
     closable,
@@ -127,7 +138,7 @@ export function useFormDialog({
       size,
       keepMounted: true,
       busy: held,
-      closeOnBackdrop: false,
+      unsaved,
       returnTo: slotRef,
       onClose,
       initialFocus: focusOnOpen ?? FIELDS,

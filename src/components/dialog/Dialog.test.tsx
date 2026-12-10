@@ -38,7 +38,7 @@ function CardPage({ keepMounted = false, initialFocus, children }: { keepMounted
       <button type="button" onClick={() => setOpen(true)}>Add card</button>
       <span>saved {saves}</span>
       <Dialog id="cards:card-form" open={open} title="New card" subtitle="A card of your own" size="l" keepMounted={keepMounted}
-        closeOnBackdrop={false} initialFocus={initialFocus} onClose={() => setOpen(false)}>
+        initialFocus={initialFocus} onClose={() => setOpen(false)}>
         <form onSubmit={(event) => { event.preventDefault(); setSaves((count) => count + 1); setOpen(false) }}>
           <label htmlFor="card-name">Name</label>
           <input id="card-name" />

@@ -229,6 +229,7 @@ export default function CardsPanel({
     formRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty,
     title: editingId !== null ? 'Edit card' : 'New card',
     subtitle: editedCard?.name,
     size: 'l',

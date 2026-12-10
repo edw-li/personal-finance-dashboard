@@ -219,6 +219,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     formRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty: formDirty,
     title: editingId !== null ? 'Edit account' : 'New account',
     subtitle: editingId !== null ? (storedAccount?.name ?? '') : 'lands at the end of its group',
     size: 'm',

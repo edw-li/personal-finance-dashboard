@@ -5,20 +5,24 @@ import type { AccountOut, ActivityBatch, PersonOut, PortfolioAccountOut } from '
 import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import NetWorthAccountsCard from './AccountsCard'
 import PortfolioAccountsCard from './PortfolioAccountsCard'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 
 /** The two cards as the Settings page renders them, inside the detail panel provider (App.tsx), whose
- *  dialog layer holds the roster's form (2026-12-09 dialog surfaces spec #6). Toasts stand outside it,
+ *  dialog layer holds the roster's form (2026-12-09 dialog surfaces spec #6), under the confirm provider
+ *  that asks before an unsaved edit is put away (2026-12-09 dialog polish D35). Toasts stand outside it,
  *  as in the app. */
 function AccountsCard({ people }: { people: PersonOut[] }) {
   return (
-    <DetailPanelProvider>
-      <NetWorthAccountsCard people={people} />
-      <PortfolioAccountsCard people={people} />
-    </DetailPanelProvider>
+    <ConfirmProvider>
+      <DetailPanelProvider>
+        <NetWorthAccountsCard people={people} />
+        <PortfolioAccountsCard people={people} />
+      </DetailPanelProvider>
+    </ConfirmProvider>
   )
 }
 
@@ -1600,9 +1604,14 @@ it('a refused edit stays in its dialog with the server’s sentence in the foot,
   expect(dialogOf('Edit account')).toBe(dialog)
   expect(form.hidden).toBe(false)
   expect(nameBox().value).toBe('Joint Checking')
-  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row.
+  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row — once
+  // Discard answers: the typed name is unsaved, so Escape asks first (2026-12-09 dialog polish D35).
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  expect(dialogOf('Edit account')).toBe(dialog)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  await act(async () => {})
   noDialog()
   expect(form.hidden).toBe(true)
   expect(document.activeElement).toBe(edit)

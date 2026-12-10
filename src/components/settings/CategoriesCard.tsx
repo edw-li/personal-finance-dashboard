@@ -119,7 +119,8 @@ export default function CategoriesCard() {
   const [lastCategories, setLastCategories] = useState(categories)
   const seqRef = useRef(0)
   const savedName = categories.find((row) => row.id === editingId)?.name ?? ''
-  const saveState = useSaveState({ dirty: form.name !== savedName })
+  const formDirty = form.name !== savedName
+  const saveState = useSaveState({ dirty: formDirty })
   const toast = useToast()
   const formRef = useRef<HTMLFormElement>(null)
   const landingId = useRef<number | null>(null)
@@ -212,6 +213,7 @@ export default function CategoriesCard() {
     formRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty: formDirty,
     title: editingId !== null ? 'Edit category' : 'New category',
     subtitle: editingId !== null ? savedName : 'lands at the end of the list',
     size: 's',

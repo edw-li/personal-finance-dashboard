@@ -17,6 +17,7 @@ import PaycheckPage from './PaycheckPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { readAssistantView } from '../components/assistant/viewState'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { ConfirmProvider } from '../components/feedback/confirm'
 import { installRealisticFocus } from '../testing/realisticFocus'
 
 // Every request is stubbed.
@@ -291,12 +292,16 @@ function LocationProbe() {
  * out, since its always-present live region would answer their "no alert on the page" checks.
  */
 function renderPage(entry = '/paycheck', { toasts = false }: { toasts?: boolean } = {}) {
+  // The confirm provider stands above the detail panel provider, as in App.tsx: it asks before an
+  // unsaved edit is put away (2026-12-09 dialog polish D35).
   const page = (
     <MemoryRouter initialEntries={[entry]}>
-      <DetailPanelProvider>
-        <PaycheckPage />
-        <LocationProbe />
-      </DetailPanelProvider>
+      <ConfirmProvider>
+        <DetailPanelProvider>
+          <PaycheckPage />
+          <LocationProbe />
+        </DetailPanelProvider>
+      </ConfirmProvider>
     </MemoryRouter>
   )
   return render(toasts ? <ToastProvider>{page}</ToastProvider> : page)
@@ -1624,8 +1629,9 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(document.activeElement).toBe(newProfileSlot())
   })
 
-  // A form dialog ignores a press outside it (spec D6): a half-typed profile is never lost to a stray click.
-  it('stays open, the draft in it, when the backdrop is pressed', async () => {
+  // A press outside closes a form as Escape does (2026-12-09 dialog polish D33, replacing D6). An add keeps
+  // its draft, so a half-typed profile is still never lost to a stray click, and nothing asks.
+  it('closes on a press on the backdrop, the way Close does, the draft kept', async () => {
     renderPage('/paycheck?section=profiles')
     await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
     await openNewProfile()
@@ -1633,7 +1639,10 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     const backdrop = document.querySelector('.dialog-backdrop')!
     fireEvent.pointerDown(backdrop)
     fireEvent.click(backdrop)
-    expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
+    expect(profileDialog()).toBeNull()
+    expect(profileForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(newProfileSlot())
+    expect(newProfileSlot().textContent).toBe('+ New profile · draft kept')
     expect(field('Notes').value).toBe('Half-typed raise')
   })
 
@@ -1682,12 +1691,17 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
     expect(document.activeElement).toBe(edit)
   })
 
-  it('cancels an edit on ×, the caret back on its row and the typing dropped', async () => {
+  it('cancels an edit on × once Discard answers, the caret back on its row and the typing dropped (D35)', async () => {
     renderPage('/paycheck?section=profiles')
     const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2025' })
     fireEvent.click(edit)
     type('Notes', 'Not kept')
     fireEvent.click(dialogX())
+    // The typing is unsaved: × asks first (2026-12-09 dialog polish D35).
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+    expect(profileDialog()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
     expect(profileDialog()).toBeNull()
     expect(edit.closest('tr')?.hasAttribute('aria-current')).toBe(false)
     expect(document.activeElement).toBe(edit)

@@ -633,6 +633,7 @@ function ProfilesPanel({
     // together (feedback.saved), so the prefilled next profile reads clean and the status reaches
     // saved — and while it runs, Close, × and Escape hold, so its status is never put away unseen.
     status: saveState.status,
+    dirty: feedback.dirty,
     title: editingId !== null ? 'Edit profile' : 'New profile',
     subtitle: mode ?? undefined,
     size: 'l',

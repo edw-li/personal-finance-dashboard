@@ -223,6 +223,7 @@ export default function CategoriesPanel({
     formRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty,
     title: editingId !== null ? 'Edit category' : 'New category',
     subtitle: editedCategory?.name,
     size: 'm',

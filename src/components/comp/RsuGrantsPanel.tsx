@@ -123,6 +123,7 @@ export default function RsuGrantsPanel({
     formRef: editorRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty: feedback.dirty,
     title: editingId !== null ? 'Edit grant' : 'New grant',
     subtitle: editingGrant?.label,
     size: 'l',

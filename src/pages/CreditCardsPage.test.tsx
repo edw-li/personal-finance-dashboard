@@ -101,6 +101,7 @@ import { fetchAccounts, fetchMonthBalances, fetchSummary } from '../api/netWorth
 import { fetchCategories, fetchMatrix } from '../api/spending'
 import ToastProvider from '../components/ToastProvider'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { ConfirmProvider } from '../components/feedback/confirm'
 import CardsPanel from '../components/creditcards/CardsPanel'
 import type { CardsPanelHandle } from '../components/creditcards/CardsPanel'
 import CategoriesPanel from '../components/creditcards/CategoriesPanel'
@@ -236,14 +237,17 @@ const STALE_CARDS = 'The cards changed since this list was loaded — nothing wa
 
 /** The page inside a ToastProvider, on Manage — the reorder toasts and their Undo live there. Nested
  *  as App.tsx nests them: the toasts outside the detail panel provider, so a toast stands over a
- *  dialog and stays live while the page under the dialog is inert. */
+ *  dialog and stays live while the page under the dialog is inert; the confirm provider between them,
+ *  which asks before an unsaved edit is put away (2026-12-09 dialog polish D35). */
 function renderManage(entry = '/credit-cards?section=manage') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
-        <DetailPanelProvider>
-          <CreditCardsPage />
-        </DetailPanelProvider>
+        <ConfirmProvider>
+          <DetailPanelProvider>
+            <CreditCardsPage />
+          </DetailPanelProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
   )
@@ -2578,14 +2582,16 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     expect(document.activeElement).toBe(slot('+ New card · draft kept'))
   })
 
-  it('ignores a click outside the dialog: a form never closes from its backdrop (D6)', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: the dim closes a form as Escape does; an add keeps its draft.
+  it('closes on a click outside while adding, the way Close does, the draft kept (D33)', async () => {
     renderManage()
     await screen.findByText('Card roster')
     openDialog('card')
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Draft card' } })
     pressBackdrop()
-    expect(dialogOf('New card')).toBeTruthy()
-    expect(rosterForm().hidden).toBe(false)
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card · draft kept'))
     expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Draft card')
   })
 
@@ -2723,8 +2729,12 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     await within(rosterForm()).findByRole('alert')
     expect(dialogOf('Edit card')).toBeTruthy()
     // The provider's Escape is bound for its whole life and reads the dialog's live busy flag: once the
-    // refusal has landed, one press ends the edit.
+    // refusal has landed, one press ends the edit — after Discard, as the typed notes are unsaved
+    // (2026-12-09 dialog polish D35).
     fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
     noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' }))
@@ -3150,14 +3160,16 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expect(document.activeElement).toBe(slot('+ New category · draft kept'))
   })
 
-  it('ignores a click outside the dialog: a form never closes from its backdrop (D6)', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: the dim closes a form as Escape does; an add keeps its draft.
+  it('closes on a click outside while adding, the way Close does, the draft kept (D33)', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
     openDialog('category')
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     pressBackdrop()
-    expect(dialogOf('New category')).toBeTruthy()
-    expect(categoriesForm().hidden).toBe(false)
+    noDialog()
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New category · draft kept'))
     expect((screen.getByLabelText('Category name') as HTMLInputElement).value).toBe('Gas')
   })
 
@@ -3295,8 +3307,12 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     await within(categoriesForm()).findByRole('alert')
     expect(dialogOf('Edit category')).toBeTruthy()
     // The provider's Escape is bound for its whole life and reads the dialog's live busy flag: once the
-    // refusal has landed, one press ends the edit.
+    // refusal has landed, one press ends the edit — after Discard, as the typed name is unsaved
+    // (2026-12-09 dialog polish D35).
     fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
     noDialog()
     expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' }))

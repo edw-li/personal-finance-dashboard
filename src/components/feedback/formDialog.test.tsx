@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { StrictMode, useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Dialog from '../dialog/Dialog'
 import DetailPanelProvider from '../details/DetailPanelProvider'
 import { installRealisticFocus } from '../../testing/realisticFocus'
+import { ConfirmProvider } from './confirm'
 import { FormAddSlot, FormInsetClose } from './FormAddSlot'
 import { useFormDialog } from './useFormDialog'
 import type { SaveStatusKind } from './useSaveState'
@@ -41,6 +42,9 @@ interface CardProps {
   /** The page resets its form in the commit that ends the add or the edit — its save's success, its
    *  Cancel — as the Settings forms do (review round 2, A). */
   resetsDraft?: boolean
+  /** The page passes its own dirty, as the manage cards do: the draft differs from what Edit loaded (or,
+   *  adding, from empty). Use with loadsRow. Without it the hook reads `status` (2026-12-09 polish §4.2). */
+  tracksDirty?: boolean
 }
 
 /** A manage card in miniature, wired the way Phase 2 wires one: the list, its "+ New card" slot, and
@@ -60,6 +64,7 @@ function Card({
   noCancel = false,
   loadsRow = false,
   resetsDraft = false,
+  tracksDirty = false,
 }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -92,6 +97,7 @@ function Card({
     editing: editing !== null,
     initiallyOpen,
     status,
+    dirty: tracksDirty ? draft !== (editing ?? '') : undefined,
     stayOpenAfterAdd,
     title: editing === null ? 'New card' : 'Edit card',
     subtitle: editing === null ? 'Lands at the end of the list' : undefined,
@@ -150,6 +156,13 @@ function renderCard(props: CardProps = {}) {
   return (next: CardProps) => view.rerender(<DetailPanelProvider><Card {...next} /></DetailPanelProvider>)
 }
 
+/** With the ConfirmProvider the app has above the provider (App.tsx): an unsaved close asks through it. */
+function renderAsking(props: CardProps = {}) {
+  const view = render(<ConfirmProvider><DetailPanelProvider><Card {...props} /></DetailPanelProvider></ConfirmProvider>)
+  return (next: CardProps) =>
+    view.rerender(<ConfirmProvider><DetailPanelProvider><Card {...next} /></DetailPanelProvider></ConfirmProvider>)
+}
+
 // No jest-dom: visibility is the `hidden` property, the holder is `.dialog-holder`, focus is
 // document.activeElement. The parked form is hidden, so its fields are found by selector.
 const form = () => document.querySelector<HTMLFormElement>('form[aria-label="Card form"]')!
@@ -159,11 +172,17 @@ const dialogOf = (name: string) => screen.getByRole('dialog', { name })
 const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
 const parked = () => form().closest('.dialog-holder') !== null
 const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+const backdrop = () => document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
 const pressBackdrop = () => {
-  const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
-  fireEvent.pointerDown(backdrop)
-  fireEvent.click(backdrop)
+  fireEvent.pointerDown(backdrop())
+  fireEvent.click(backdrop())
 }
+const headerClose = (name: string) => within(dialogOf(name)).getByRole('button', { name: 'Close' })
+const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+const keepEditing = () => fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+const discard = () => fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+/** The question's answer lands through a promise. */
+const answered = () => act(async () => {})
 /** jsdom has no Web Animations; the provider keeps an exit copy only where `animate` exists. */
 function withAnimations(run: () => void) {
   Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
@@ -306,7 +325,7 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     expect(document.activeElement).toBe(slot())
   })
 
-  it('quiets × in an edit its page gives no cancel to, the house way, and holds Escape (M-2)', () => {
+  it('quiets × in an edit its page gives no cancel to, the house way, and holds Escape and the dim (M-2)', () => {
     renderCard({ noCancel: true })
     // Adding needs no page cancel: × speaks.
     fireEvent.click(slot())
@@ -320,6 +339,7 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     expect((close as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(close)
     escape()
+    pressBackdrop()
     expect(dialogOf('Edit card')).toBe(dialog)
     // The page's own Save still ends it.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save card' }))
@@ -335,9 +355,11 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     expect(document.activeElement).toBe(slot())
   })
 
-  it('holds ×, Escape and Close while its own save is in flight, and the backdrop never closes it (D6)', () => {
+  // 2026-12-09 polish D33 (replacing D6): the dim closes a form as Escape does — never while its save runs.
+  it('holds ×, Escape, Close and the dim while its own save is in flight; refused, the dim puts the add away, its draft kept (D33)', () => {
     const rerender = renderCard()
     fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
     const footClose = () => screen.getByRole('button', { name: 'Close the new card form' })
     footClose().focus()
     rerender({ status: 'saving' })
@@ -349,15 +371,16 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
     escape()
     fireEvent.click(within(dialogOf('New card')).getByRole('button', { name: 'Close' }))
     fireEvent.click(footClose())
-    expect(dialogOf('New card')).toBeTruthy()
-    rerender({ status: 'error' })
     pressBackdrop()
     expect(dialogOf('New card')).toBeTruthy()
-    // The hold lets go with the save: Close speaks again, and Escape puts the form away onto the slot.
+    rerender({ status: 'error' })
+    // The hold lets go with the save: Close speaks again, and the dim puts the form away onto the slot —
+    // asking nothing, as an add keeps its draft (rendered bare: a question here would throw).
     expect(footClose().getAttribute('aria-disabled')).toBeNull()
-    escape()
+    pressBackdrop()
     noDialog()
     expect(document.activeElement).toBe(slot())
+    expect(slot().textContent).toBe('+ New card · draft kept')
   })
 
   it("closes on an add's successful save, the caret back on the slot (D15)", () => {
@@ -472,6 +495,132 @@ describe('useFormDialog — the batch-2 inset contract as a dialog (spec §3.3, 
         expect(slot().textContent).toBe('+ New card')
         expect((formInGhost().querySelector('input') as HTMLInputElement).value).toBe('Visa Signature')
       })
+    })
+  })
+
+  // 2026-12-09 dialog polish spec §4.1, §4.2 (D33–D35): the dim closes a form as Escape does, and a reader's
+  // close of an edit with changes asks "Discard your changes?" first. An add never asks: its draft is kept.
+  describe('closing from the dim, and the discard question (D33–D35)', () => {
+    it('closes an untouched form from the dim, asking nothing: an add, and an edit left as it loaded', () => {
+      renderAsking({ loadsRow: true, tracksDirty: true })
+      fireEvent.click(slot())
+      pressBackdrop()
+      noDialog()
+      expect(question()).toBeNull()
+      expect(parked()).toBe(true)
+      expect(document.activeElement).toBe(slot())
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      expect(dialogOf('Edit card')).toBeTruthy()
+      pressBackdrop()
+      noDialog()
+      expect(question()).toBeNull()
+    })
+
+    it('puts an add away from the dim with its draft kept, asking nothing though the page calls it dirty (D9)', () => {
+      renderAsking({ tracksDirty: true })
+      fireEvent.click(slot())
+      fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+      pressBackdrop()
+      noDialog()
+      expect(question()).toBeNull()
+      expect(slot().textContent).toBe('+ New card · draft kept')
+      expect(document.activeElement).toBe(slot())
+      fireEvent.click(slot())
+      expect(nameBox().value).toBe('Travel card')
+    })
+
+    it("asks before the dim throws an edit's changes away; Discard runs the page's Cancel, which resets the form", async () => {
+      renderAsking({ loadsRow: true, tracksDirty: true, resetsDraft: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
+      pressBackdrop()
+      expect(question()).toBeTruthy()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      discard()
+      await answered()
+      expect(question()).toBeNull()
+      noDialog()
+      expect(nameBox().value).toBe('')
+      expect(slot().textContent).toBe('+ New card')
+    })
+
+    it('Keep editing keeps the edit as typed, the caret back in the field it left', async () => {
+      renderAsking({ loadsRow: true, tracksDirty: true, resetsDraft: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
+      expect(document.activeElement).toBe(nameBox())
+      escape()
+      expect(question()).toBeTruthy()
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep editing' }))
+      keepEditing()
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(nameBox().value).toBe('Visa Signature')
+      expect(document.activeElement).toBe(nameBox())
+    })
+
+    it('Escape answers Keep editing; a press on the dim while it asks answers it too, and closes nothing', async () => {
+      renderAsking({ loadsRow: true, tracksDirty: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
+      fireEvent.click(headerClose('Edit card'))
+      expect(question()).toBeTruthy()
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(document.activeElement).toBe(nameBox())
+      pressBackdrop()
+      expect(question()).toBeTruthy()
+      // The press's two halves, with the answer landing between them as a browser lets it.
+      fireEvent.pointerDown(backdrop())
+      await answered()
+      fireEvent.click(backdrop())
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(nameBox().value).toBe('Visa Signature')
+    })
+
+    it('asks nothing while its save is in flight: ×, Escape and the dim all hold (§4.4)', () => {
+      const rerender = renderAsking({ loadsRow: true, tracksDirty: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
+      rerender({ loadsRow: true, tracksDirty: true, status: 'saving' })
+      escape()
+      fireEvent.click(headerClose('Edit card'))
+      pressBackdrop()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+    })
+
+    it("reads an edit's status without a dirty of the page's own: 'dirty' and a refusal ask, 'clean' does not", async () => {
+      const rerender = renderAsking()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      for (const status of ['dirty', 'error'] as const) {
+        rerender({ status })
+        escape()
+        expect(question(), status).toBeTruthy()
+        keepEditing()
+        await answered()
+        expect(dialogOf('Edit card')).toBeTruthy()
+      }
+      rerender({ status: 'clean' })
+      escape()
+      expect(question()).toBeNull()
+      noDialog()
+    })
+
+    it("takes the page's own dirty over its status: a refused save of an edit typed back to its loaded value asks nothing", () => {
+      const rerender = renderAsking({ loadsRow: true, tracksDirty: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Visa' }))
+      fireEvent.change(nameBox(), { target: { value: 'Visa Signature' } })
+      fireEvent.change(nameBox(), { target: { value: 'Visa' } })
+      rerender({ loadsRow: true, tracksDirty: true, status: 'error' })
+      escape()
+      expect(question()).toBeNull()
+      noDialog()
     })
   })
 
