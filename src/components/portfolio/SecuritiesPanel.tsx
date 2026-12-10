@@ -7,7 +7,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { blurActiveInside, flashElement, refuseField, revealEditor, useEscapeCancel } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
-import { useAfterDialog } from './useAfterDialog'
+import { useAfterDialog, useAfterDialogShown } from './useAfterDialog'
 import { useRecordFeedback } from './useRecordFeedback'
 import { createSecurity, deleteSecurity, updateSecurity } from '../../api/portfolio'
 import { putManualPrice } from '../../api/prices'
@@ -57,6 +57,7 @@ export default function SecuritiesPanel({
   const [priceFor, setPriceFor] = useState<number | null>(null)
   const priceForm = useRef<HTMLFormElement>(null)
   const afterDialog = useAfterDialog()
+  const afterShown = useAfterDialogShown()
   const [price, setPrice] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -196,7 +197,9 @@ export default function SecuritiesPanel({
       .then(() => {
         closePrice()
         setPrice('')
-        flashElement(feedback.row(security.id))
+        // The row's flash is for the reader to see: once the price dialog, and its exit copy, have gone
+        // (2026-12-09 dialog polish spec §2.2) — never under the dialog it closes.
+        afterShown(() => flashElement(feedback.row(security.id)))
         return latest.current.onChanged()
       })
       .catch((err: unknown) => {

@@ -336,6 +336,37 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(document.activeElement).toBe(setPrice())
   })
 
+  // The row's flash is for the reader to see (2026-12-09 dialog polish spec §2.2): it waits for the closed dialog's
+  // exit copy — its "Saved" beat, then its fade — to go. The caret does not wait: it is back on Set price as the
+  // dialog closes. jsdom has no Element.animate, and without it the dialog layer keeps no copy: stubbed here.
+  it('flashes the row only once the closed dialog’s exit copy has gone; the caret is back on Set price at once', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+      fireEvent.click(setPrice())
+      const dialog = dialogOf('Set price — HOUSE')
+      fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '123.4567' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+      await waitFor(noDialog)
+      expect(document.activeElement).toBe(setPrice())
+      const flashed = () => setPrice().closest('tr')?.hasAttribute('data-flash')
+      const copy = document.querySelector<HTMLElement>('.dialog-layer > .dialog') as HTMLElement
+      expect(copy).not.toBeNull()
+      const layer = copy.parentElement as HTMLElement
+      expect(layer.classList.contains('is-beating')).toBe(true)
+      expect(flashed()).toBe(false)
+      fireEvent.pointerDown(layer)
+      expect(layer.classList.contains('is-leaving')).toBe(true)
+      expect(flashed()).toBe(false)
+      fireEvent.animationEnd(copy)
+      expect(document.querySelector('.dialog-layer')).toBeNull()
+      expect(flashed()).toBe(true)
+      expect(document.activeElement).toBe(setPrice())
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
+  })
+
   it('holds ×, Escape and Cancel while the price is on the wire', async () => {
     let finish!: () => void
     vi.mocked(putManualPrice).mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({} as never) }))
