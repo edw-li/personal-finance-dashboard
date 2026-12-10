@@ -20,6 +20,7 @@ import { useFormDialog } from '../feedback/useFormDialog'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { armGrowIn } from '../feedback/rowMotion'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
 import DragHandle from '../reorder/DragHandle'
@@ -367,6 +368,8 @@ export default function CardsPanel({
     // explicit nulls — which on PATCH is what CLEARS them.
     void saveState.run(() => track(async () => {
       const saved = await (editingId !== null ? updateCreditCard(editingId, body) : createCreditCard(body))
+      // A new card grows into the roster as the reload renders it (2026-12-09 dialog polish spec §9.1).
+      if (editingId === null) armGrowIn(() => rowFor(saved.id))
       resetForm()
       await reload()
       requestAnimationFrame(() => focusRow(saved.id, true))

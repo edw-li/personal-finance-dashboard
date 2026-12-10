@@ -19,6 +19,7 @@ import { useFormDialog } from '../feedback/useFormDialog'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { armGrowIn } from '../feedback/rowMotion'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
 import { useScrollEdges } from '../useScrollEdges'
@@ -300,6 +301,8 @@ export default function CategoriesPanel({
     setError(null)
     void saveState.run(() => track(async () => {
       const saved = await (editingId !== null ? updateRewardCategory(editingId, body) : createRewardCategory(body))
+      // A new category grows into its table as the reload renders it (2026-12-09 dialog polish spec §9.1).
+      if (editingId === null) armGrowIn(() => rowFor(saved.id))
       resetForm()
       await reload()
       requestAnimationFrame(() => focusRow(saved.id, true))

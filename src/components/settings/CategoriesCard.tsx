@@ -17,7 +17,8 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
-import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { armGrowIn } from '../feedback/rowMotion'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from '../dialog/Dialog'
@@ -238,6 +239,8 @@ export default function CategoriesCard() {
     saveState.clearError()
     void saveState.run(() => track(async () => {
       const saved = await (editingId !== null ? updateCategory(editingId, body) : createCategory(body))
+      // A new category grows into the table as the reload renders it (2026-12-09 dialog polish spec §9.1).
+      if (editingId === null) armGrowIn(() => findRow(saved.id))
       landingId.current = saved.id
       setEditingId(null)
       setForm(EMPTY_CATEGORY)
