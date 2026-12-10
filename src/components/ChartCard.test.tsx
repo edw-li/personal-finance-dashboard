@@ -961,7 +961,10 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
     // 2026-12-09 dialog polish spec §3.1 (D44): a step cross-fades the content — the outgoing selection's still copy
     // leaves toward the side it goes by as the new one arrives from the other. jsdom has no Web Animations: stubbed.
     describe('the step motion (dialog polish §3.1, D44)', () => {
-      const played: Array<{ target: Element; keyframes: Keyframe[]; animation: { cancel: () => void; onfinish: (() => void) | null } }> = []
+      // `shown`: the figure the animated element holds AT THE CALL. The commit is synchronous (flushSync), so the
+      // entrance plays on the new selection, never on the old one a beat before React renders the new. (Inside act, a
+      // batched commit renders before any assertion after the click, so only the call itself can tell.)
+      const played: Array<{ target: Element; keyframes: Keyframe[]; shown: string | undefined; animation: { cancel: () => void; onfinish: (() => void) | null } }> = []
       beforeEach(() => {
         played.length = 0
         Object.defineProperty(HTMLElement.prototype, 'animate', {
@@ -969,7 +972,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
           writable: true,
           value(this: HTMLElement, keyframes: Keyframe[]) {
             const animation = { cancel: vi.fn(), onfinish: null }
-            played.push({ target: this, keyframes, animation })
+            played.push({ target: this, keyframes, shown: figure(this), animation })
             return animation
           },
         })
@@ -981,6 +984,11 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       const live = () => stage().firstElementChild as HTMLElement
       const copies = () => Array.from(stage().querySelectorAll<HTMLElement>('.step-copy'))
       const entrance = () => played.filter(({ target }) => target === live()).at(-1)?.keyframes[0]
+      /** What the content and the copy held when the latest step asked for their animations. */
+      const atTheCall = () => ({
+        live: played.filter(({ target }) => target === live()).at(-1)?.shown,
+        copy: played.filter(({ target }) => target.classList.contains('step-copy')).at(-1)?.shown,
+      })
 
       it('lays the outgoing selection over the new one, still and hidden, and slides › forward and ‹ back', () => {
         render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
@@ -996,6 +1004,8 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
         expect(figure(live())).toBe('$300.00')
         expect(live().querySelector('[aria-live="polite"]')?.textContent).toContain('Sep: ')
         expect(entrance()).toEqual({ opacity: 0, translate: '12px 0' })
+        // Committed before anything moved: the entrance is September's, the leaving copy August's.
+        expect(atTheCall()).toEqual({ live: '$300.00', copy: '$200.00' })
         // By key, back: no queue — the first copy went with its step, and the new one holds September.
         fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowLeft' })
         expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
@@ -1003,6 +1013,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
         expect(figure(copies()[0])).toBe('$300.00')
         expect(figure(live())).toBe('$200.00')
         expect(entrance()).toEqual({ opacity: 0, translate: '-12px 0' })
+        expect(atTheCall()).toEqual({ live: '$200.00', copy: '$300.00' })
         // The copy goes when its fade ends.
         played.find(({ target }) => target === copies()[0])?.animation.onfinish?.()
         expect(copies()).toEqual([])
