@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchSetupStatus } from '../api/guide'
 import DetailPanelProvider, { useDetailPanel } from '../components/details/DetailPanelProvider'
 import { resetPrefsStoreForTests } from '../prefs/prefsStore'
+import { installRealisticFocus } from '../testing/realisticFocus'
 import GuideCompanion from './GuideCompanion'
 import GuideSessionProvider from './GuideSessionProvider'
 
@@ -97,6 +98,37 @@ describe('GuideCompanion beside the dialog surfaces (review decision I8)', () =>
     act(() => api().close('metric:net-worth'))
     expect(main().hasAttribute('inert')).toBe(false)
     expect(companion().matches(OVER_THE_DIM)).toBe(false)
+  })
+
+  // Review nit (D43): closing the companion — its Close ×, or Escape inside it — while a dialog is open took the caret
+  // out of the document with it, to <body> behind the dim. It goes to the dialog, which stays.
+  describe('closed with the caret in it while a dialog is open', () => {
+    const closeWith = (press: (button: HTMLElement) => void) => {
+      const restoreFocus = installRealisticFocus()
+      try {
+        mount()
+        act(() => api().open({ id: 'metric:net-worth', title: 'Net worth', content: <p>Figure</p> }))
+        const close = within(companion()).getByRole('button', { name: 'Close guide instructions' })
+        close.focus()
+        expect(document.activeElement).toBe(close)
+        press(close)
+        expect(document.querySelector('.guide-companion')).toBeNull()
+        const dialog = screen.getByRole('dialog', { name: 'Net worth' })
+        expect(document.activeElement).toBe(dialog)
+        // The page is the dialog's again, inert as a whole.
+        expect(document.querySelector('.detail-layout-content')?.hasAttribute('inert')).toBe(true)
+      } finally {
+        restoreFocus()
+      }
+    }
+
+    it('hands the caret to the dialog from its Close ×', () => {
+      closeWith((button) => fireEvent.click(button))
+    })
+
+    it('hands the caret to the dialog from Escape, and the dialog stays', () => {
+      closeWith((button) => fireEvent.keyDown(button, { key: 'Escape' }))
+    })
   })
 
   it('stays under the dim, inert with the page, while it is folded for the dock (D43)', () => {

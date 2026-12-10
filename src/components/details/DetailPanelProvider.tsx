@@ -9,7 +9,7 @@ import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
 import BusyButton from '../feedback/BusyButton'
 import { tabbablesIn } from '../feedback/focusable'
-import { DialogCompanionContext, inertPage, NO_COMPANIONS } from '../dialog/companion'
+import { DialogCompanionContext, inertPage, keepCaretInDialog, NO_COMPANIONS } from '../dialog/companion'
 import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
 import { lockDocumentScroll } from '../dialog/scrollLock'
@@ -343,6 +343,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     applyLayers(stackRef.current)
     return () => {
       companions.current.delete(element)
+      // The caret in it goes to the top dialog, never to <body> behind the dim (D43, dialog/companion.ts).
+      if (stackRef.current.some(isDialog)) keepCaretInDialog(element, dialogRef.current)
       applyLayers(stackRef.current)
     }
   }, [applyLayers])

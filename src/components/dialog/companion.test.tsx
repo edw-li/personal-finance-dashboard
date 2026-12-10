@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
-import { inertOthers, inertPage, NO_COMPANIONS, useDialogCompanion } from './companion'
+import { inertOthers, inertPage, keepCaretInDialog, NO_COMPANIONS, useDialogCompanion } from './companion'
 
 // 2026-12-09 dialog polish spec §8.2 (D43, replacing D19): a live companion stays out of the inert page while a
 // dialog is open. jsdom keeps the `inert` attribute but gives it no behaviour, so these pin where it is set.
@@ -80,6 +80,30 @@ describe('inertOthers (D43)', () => {
     expect(inert(companion, sidebar, outside, content)).toEqual([false, false, false, false])
     expect(main.hasAttribute('inert')).toBe(true)
     expect(held).not.toContain(outside)
+  })
+})
+
+describe('keepCaretInDialog (D43)', () => {
+  it('moves the caret from a going companion to the dialog — and leaves a caret anywhere else where it is', () => {
+    const { companion, main } = page()
+    const dialog = document.body.appendChild(Object.assign(document.createElement('section'), { tabIndex: -1 }))
+    const step = companion.appendChild(document.createElement('button'))
+    step.focus()
+    keepCaretInDialog(companion, dialog)
+    expect(document.activeElement).toBe(dialog)
+    const field = main.appendChild(document.createElement('input'))
+    field.focus()
+    keepCaretInDialog(companion, dialog)
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('does nothing without a dialog on the page', () => {
+    const { companion } = page()
+    const step = companion.appendChild(document.createElement('button'))
+    step.focus()
+    keepCaretInDialog(companion, null)
+    keepCaretInDialog(companion, document.createElement('section'))
+    expect(document.activeElement).toBe(step)
   })
 })
 

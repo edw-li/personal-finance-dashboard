@@ -44,6 +44,17 @@ export function useDialogCompanion(active: boolean): RefCallback<HTMLElement> {
 }
 
 /**
+ * A companion going, or folding, with the caret in it while a dialog is open (D43): left alone, the caret would fall
+ * to <body> behind the dim, so it goes to the top dialog itself — as a dialog newly on top takes it. Asked as the
+ * companion unregisters, before the page is made inert again: React lets go of a ref before it takes the element out
+ * of the document, so the caret is still where the reader left it.
+ */
+export function keepCaretInDialog(companion: HTMLElement, dialog: HTMLElement | null): void {
+  if (dialog === null || !dialog.isConnected || !companion.contains(document.activeElement)) return
+  dialog.focus({ preventScroll: true })
+}
+
+/**
  * Makes inert everything in `root` beside the paths from it down to the `keep` elements; the kept elements, their
  * ancestors and `root` itself stay live. Returns what is inert by this layer's say: `held` — what the last call
  * returned — reconciled. An element of `held` no longer beside a path gets its `inert` back off; one still beside a
