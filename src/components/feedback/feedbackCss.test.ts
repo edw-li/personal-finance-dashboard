@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { ROW_MOTION_ATTRIBUTE } from './rowMotion'
 
 /** Comments first, over the WHOLE file (reorderCss.test.ts's rule). */
 function stripComments(css: string): string {
@@ -97,7 +98,10 @@ describe('feedback.css', () => {
 
   it('folds a non-table row away where the browser can interpolate to auto — never a table row', () => {
     const supports = inside(flat(feedback), '@supports (interpolate-size: allow-keywords) {')
-    const fold = declarationsFor(supports, ':not(tr)[data-leaving]')
+    // Never while rowMotion rolls the row up (2026-12-09 dialog polish spec §9.1, D46): its clip and the
+    // rows below's glide stand in for the fold, which would move them a second time.
+    expect(() => declarationsFor(supports, ':not(tr)[data-leaving]')).toThrow()
+    const fold = declarationsFor(supports, `:not(tr)[data-leaving]:not([${ROW_MOTION_ATTRIBUTE}])`)
     expect(fold).toContain('interpolate-size: allow-keywords;')
     // Important: a row's own box rules (a more specific padding, an inline style) must not leave a
     // sliver standing — measured in Edge, a 10px inline padding kept a folded row 21px tall.
