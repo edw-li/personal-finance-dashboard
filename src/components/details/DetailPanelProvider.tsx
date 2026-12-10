@@ -118,6 +118,12 @@ interface DetailPanelApi {
   close: (id?: string) => void
   /** One level back: among the dialogs while any is open, else in the dock. */
   back: () => void
+  /** The reader's close of the whole dialog layer from outside it — a link in the guide's companion, live above the
+   *  dim (2026-12-09 dialog polish spec §8.2) — made exactly as the dialog's × makes it: "Discard your changes?" first
+   *  when a dialog would lose typed input (D35). `then` runs once the close is made: the provider's entries have
+   *  gone and a page's have been asked to go, in the same batch. Keep editing closes nothing and never runs it. A
+   *  busy top dialog holds it, as it holds its × (§4.4). With no dialog open, `then` runs at once. */
+  closeDialogsForReader: (then: () => void) => void
   setMode: (mode: DetailPanelMode) => void
 }
 
@@ -689,6 +695,22 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
    *  asked it again on its click, a flicker. A keyboard's click (detail 0) is always the reader's word. */
   const pressWasAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => event.detail > 0 && pressAnswered.current
 
+  /** The ×'s close (readerClose), asked from outside the layer — a link in the guide's companion (§8.2) — and then
+   *  what it was asked for. */
+  const closeDialogsForReader = useCallback((then: () => void) => {
+    const dialogsNow = stackRef.current.filter(isDialog)
+    if (dialogsNow.length === 0) {
+      then()
+      return
+    }
+    // The × is quiet while the top dialog's work is in flight (§4.4): so is this.
+    if (dialogsNow.at(-1)?.busy === true) return
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow, () => {
+      close()
+      then()
+    }, caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
+  }, [confirm, close])
+
   /** Persisted on change, not on mount: a reader who never touched the control keeps following the
    *  default (and the viewport-derived width) on every visit. */
   const setMode = useCallback((next: DetailPanelMode) => {
@@ -899,8 +921,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // Memoized (plan decision 9): <Dialog> calls `update` from an effect on its prop changes, and a
   // fresh object per provider render would re-render every consumer each time.
   const api = useMemo<DetailPanelApi>(
-    () => ({ activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, setMode }),
-    [activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, setMode],
+    () => ({ activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, closeDialogsForReader, setMode }),
+    [activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, closeDialogsForReader, setMode],
   )
   const modeOptions: SegmentedOption<DetailPanelMode>[] = [
     iconOption('dock', MODE_TITLES.dock, <PanelRight size={14} aria-hidden="true" />, { disabled: !canDock, title: canDock ? MODE_TITLES.dock : DOCK_DISABLED_TITLE }),

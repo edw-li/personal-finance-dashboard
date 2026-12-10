@@ -5,6 +5,7 @@ import { prefersReducedMotion } from '../components/useReducedMotion'
 import { EASE_OUT, MOTION_MS } from '../theme/motion'
 import { chapterOf } from './anchors'
 import { guidedDestination } from './guideSession'
+import { useLinkOverDialogs } from './linkOverDialogs'
 import { renderSteps } from './renderSteps'
 import { SetupTaskProgress } from './SetupChecklist'
 import { rememberSetupTask } from './setupProgress'
@@ -26,6 +27,7 @@ export default function TaskDetail({ task, id, step, watch = [], companion = fal
   const ref = useRef<HTMLDivElement>(null)
   const firstRef = useRef(true)
   const [copied, setCopied] = useState<{ id: string; message: string } | null>(null)
+  const followOverDialogs = useLinkOverDialogs()
   useLayoutEffect(() => {
     const first = firstRef.current
     firstRef.current = false
@@ -47,6 +49,7 @@ export default function TaskDetail({ task, id, step, watch = [], companion = fal
   }
   const cautions = [...(task.watch ?? []), ...watch]
   const destination = NAV_ITEMS.find((item) => item.to === task.to?.split(/[?#]/)[0])?.label ?? task.where.split(' → ')[0]
+  const go = task.to ? guidedDestination(task.to, task.id) : null
   return (
     <div ref={ref} className="guide-detail" role={companion ? 'region' : 'tabpanel'} id={id}
       aria-labelledby={companion ? `${id}-title` : task.id} tabIndex={0}>
@@ -60,8 +63,12 @@ export default function TaskDetail({ task, id, step, watch = [], companion = fal
         {task.steps.map((line, index) => <li key={index}>{renderSteps(line)}</li>)}
       </ol>
       {task.example && <figure className="guide-example"><figcaption>{task.example.label}</figcaption><pre><code>{task.example.value}</code></pre>{task.example.note && <p>{task.example.note}</p>}</figure>}
-      {task.to && <div className="guide-action-row">
-        <Link className="button button-primary guide-go" to={guidedDestination(task.to, task.id)} onClick={() => rememberSetupTask(task.id)}>
+      {go !== null && <div className="guide-action-row">
+        <Link className="button button-primary guide-go" to={go} onClick={(event) => {
+          rememberSetupTask(task.id)
+          // In the companion, live above a dialog's dim, the dialogs close first, at the reader's word (§8.2).
+          if (companion) followOverDialogs(event, go)
+        }}>
           Open {destination} →
         </Link>
         {!companion && <span>Keep these instructions beside the page.</span>}

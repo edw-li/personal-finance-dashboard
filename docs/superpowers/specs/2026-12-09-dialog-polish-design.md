@@ -720,9 +720,17 @@ and clickable while a dialog is open. The reader can read step 3 while filling i
     as today. It stops propagation, so the dialog stays.
   - **Screen readers:** a screen reader may treat the companion as outside the modal (`aria-modal`). Its
     instructions were readable before the dialog opened, and the Guide page has them all.
-- **Links in the companion** navigate as they always do ("Back to this task in the Guide →", task links). A
-  navigation unmounts the page and its dialogs. An add form's draft goes with the page, as with any navigation.
-  This is the one new way to leave a page with a dialog open.
+- **Links in the companion** can be followed while a dialog is open. This is the one new way to leave a page with a
+  dialog open.
+  - **The task link** ("Open {destination} →") closes the dialogs first, at the reader's word, exactly as the
+    dialog's × does (the provider's `closeDialogsForReader`): it asks "Discard your changes?" when a dialog would
+    lose typed input (§4.2). Once the layer has closed, the link is followed as its `<Link>` follows it, so an
+    address already shown is replaced, not pushed again. Keep editing follows nothing, and a busy dialog holds the
+    link, as it holds its ×. A click that opens a new tab or window is the link's own. Why: followed at once, the
+    link to another page took an edit's typed input away with the page, and one to another section of the same
+    page left the form open over a hidden section, with no visible element for its caret to return to.
+  - "Back to this task in the Guide →" navigates as it always does. A navigation unmounts the page and its dialogs.
+    An add form's draft goes with the page, as with any navigation.
 - **Batch 3's test** "keeps its task in view under a dialog — dimmed with it (D19)" is replaced by one that pins
   the new behaviour:
   - the companion is not inert while a dialog is open;

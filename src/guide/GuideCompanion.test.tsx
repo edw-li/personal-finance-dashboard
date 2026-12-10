@@ -2,12 +2,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { useLayoutEffect } from 'react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchSetupStatus } from '../api/guide'
 import DetailPanelProvider, { useDetailPanel } from '../components/details/DetailPanelProvider'
+import type { DetailPanelRequest } from '../components/details/DetailPanelProvider'
+import { ConfirmProvider } from '../components/feedback/confirm'
 import { resetPrefsStoreForTests } from '../prefs/prefsStore'
-import { installRealisticFocus } from '../testing/realisticFocus'
+import { installRealisticFocus, pressLikeABrowser } from '../testing/realisticFocus'
 import GuideCompanion from './GuideCompanion'
 import GuideSessionProvider from './GuideSessionProvider'
 
@@ -154,5 +156,140 @@ describe('GuideCompanion beside the dialog surfaces (review decision I8)', () =>
     expect(api().dockId).toBeNull()
     expect(paused()).toBe(false)
     expect(within(companion()).getByRole('heading', { name: 'Add the accounts' })).toBeTruthy()
+  })
+
+  // 2026-12-09 dialog polish spec §8.2: live above the dim, the companion's task link can be followed with a dialog
+  // open. Followed at once, it took an edit's typed input away with its page. It closes the dialogs first, at the
+  // reader's word, as the dialog's × does — asking "Discard your changes?" where typed input would be lost.
+  describe('its task link, followed over a dialog', () => {
+    /** Where the router stands, and the navigation that put it there. */
+    let at = { address: '', key: '', type: '' }
+    function Where() {
+      const location = useLocation()
+      const type = useNavigationType()
+      useLayoutEffect(() => {
+        at = { address: `${location.pathname}${location.search}${location.hash}`, key: location.key, type }
+      })
+      return null
+    }
+    /** The app's nesting with its ConfirmProvider (App.tsx), at `entry`, the accounts task in hand. */
+    function mountAt(entry: string) {
+      return render(
+        <MemoryRouter initialEntries={[entry]}>
+          <ConfirmProvider>
+            <DetailPanelProvider>
+              <GuideSessionProvider>
+                <Capture />
+                <Where />
+                <div className="layout">
+                  <main id="main"><h1>Page</h1></main>
+                  <Routes>
+                    <Route path="*" element={<GuideCompanion />} />
+                  </Routes>
+                </div>
+              </GuideSessionProvider>
+            </DetailPanelProvider>
+          </ConfirmProvider>
+        </MemoryRouter>,
+      )
+    }
+    const SPENDING = '/spending?guideTask=setup-accounts'
+    const SETTINGS = '/settings?section=household&guideTask=setup-accounts#accounts'
+    const link = () => within(companion()).getByRole('link', { name: 'Open Settings →' })
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    const editCard = () => screen.queryByRole('dialog', { name: 'Edit card' })
+    /** An answer lands through a promise. */
+    const answered = () => act(async () => {})
+    /** A card's edit form; `unsaved`: closing it now would lose what was typed. */
+    const editForm = (rest: Partial<DetailPanelRequest> = {}): DetailPanelRequest =>
+      ({ id: 'cards:card-form', title: 'Edit card', content: <input aria-label="Card name" />, ...rest })
+    let restoreFocus: () => void = () => {}
+    beforeEach(() => {
+      restoreFocus = installRealisticFocus()
+    })
+    afterEach(() => restoreFocus())
+
+    it('follows it as it always has with no dialog open', () => {
+      mountAt(SPENDING)
+      pressLikeABrowser(link())
+      expect(at.address).toBe(SETTINGS)
+      expect(at.type).toBe('PUSH')
+    })
+
+    it('closes a dialog that would lose nothing, then follows it, asking nothing', () => {
+      const closed: string[] = []
+      mountAt(SPENDING)
+      act(() => api().open(editForm({ unsaved: false, onClose: () => closed.push('edit') })))
+      pressLikeABrowser(link())
+      expect(question()).toBeNull()
+      expect(editCard()).toBeNull()
+      expect(closed).toEqual(['edit'])
+      expect(at.address).toBe(SETTINGS)
+      expect(at.type).toBe('PUSH')
+    })
+
+    it('asks before typed input would be lost: Keep editing stays on the page, Discard closes and follows', async () => {
+      const closed: string[] = []
+      mountAt(SPENDING)
+      act(() => api().open(editForm({ unsaved: true, onClose: () => closed.push('edit') })))
+      const field = screen.getByRole('textbox', { name: 'Card name' })
+      field.focus()
+      pressLikeABrowser(link())
+      expect(question()).toBeTruthy()
+      expect(at.address).toBe(SPENDING)
+      fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+      await answered()
+      expect(question()).toBeNull()
+      expect(editCard()).toBeTruthy()
+      expect(closed).toEqual([])
+      expect(at.address).toBe(SPENDING)
+      // The caret goes back to the field being typed in, as the ×'s Keep editing hands it back.
+      expect(document.activeElement).toBe(field)
+      pressLikeABrowser(link())
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      await answered()
+      expect(editCard()).toBeNull()
+      expect(closed).toEqual(['edit'])
+      expect(at.address).toBe(SETTINGS)
+    })
+
+    it('does nothing while the dialog is busy, as its × does', () => {
+      mountAt(SPENDING)
+      act(() => api().open(editForm({ unsaved: true, busy: true })))
+      pressLikeABrowser(link())
+      expect(question()).toBeNull()
+      expect(editCard()).toBeTruthy()
+      expect(at.address).toBe(SPENDING)
+    })
+
+    it('replaces an address it already shows, as the link itself does', () => {
+      mountAt(SETTINGS)
+      pressLikeABrowser(link())
+      expect(at.address).toBe(SETTINGS)
+      expect(at.type).toBe('REPLACE')
+      act(() => api().open(editForm({ unsaved: false })))
+      const before = at.key
+      pressLikeABrowser(link())
+      expect(editCard()).toBeNull()
+      expect(at.key).not.toBe(before)
+      expect(at.address).toBe(SETTINGS)
+      expect(at.type).toBe('REPLACE')
+    })
+
+    it('leaves a click that opens a new tab to the browser: the dialog stays, and so does the page', () => {
+      mountAt(SPENDING)
+      act(() => api().open(editForm({ unsaved: true })))
+      // jsdom does not open tabs: the click's default is cancelled after React has seen it.
+      const noTab = (event: Event) => event.preventDefault()
+      window.addEventListener('click', noTab)
+      try {
+        fireEvent.click(link(), { ctrlKey: true, detail: 1 })
+      } finally {
+        window.removeEventListener('click', noTab)
+      }
+      expect(question()).toBeNull()
+      expect(editCard()).toBeTruthy()
+      expect(at.address).toBe(SPENDING)
+    })
   })
 })

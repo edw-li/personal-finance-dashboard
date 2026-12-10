@@ -1047,6 +1047,36 @@ describe('the dialog layer', () => {
       expect(screen.getByRole('dialog', { name: 'Assistant' }).className).toContain('detail-panel')
     })
 
+    // §8.2: a link in the guide's companion, live above the dim, closes the dialogs before it navigates — at the
+    // reader's word, as the × does — and navigates only once they have closed.
+    it('closes the layer for a reader outside it as the × does, then runs what it was for: never after Keep editing, never while busy (§8.2)', async () => {
+      const ran: string[] = []
+      renderAsking()
+      // No dialog open: at once.
+      act(() => panel().closeDialogsForReader(() => ran.push('no dialog')))
+      expect(ran).toEqual(['no dialog'])
+      // A busy dialog holds it, as it holds its ×: nothing asks, nothing closes, nothing runs.
+      act(() => panel().open(form({ busy: true, onClose: () => ran.push('form closed') })))
+      act(() => panel().closeDialogsForReader(() => ran.push('busy')))
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      // Its save done, it asks beside the × — for the whole layer, though the unsaved dialog is not on top.
+      act(() => panel().update('form', { busy: false }))
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => ran.push('receipt closed') })))
+      act(() => panel().closeDialogsForReader(() => ran.push('then')))
+      expect(question()).toBeTruthy()
+      keepEditing()
+      await answered()
+      expect(dialogOf('Receipt')).toBeTruthy()
+      expect(ran).toEqual(['no dialog'])
+      // Discard: every dialog goes, top first, and then what it was for runs.
+      act(() => panel().closeDialogsForReader(() => ran.push('then')))
+      discard()
+      await answered()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(ran).toEqual(['no dialog', 'receipt closed', 'form closed', 'then'])
+    })
+
     it('asks nothing for a programmatic close: back(), close() and a page closing its own dialog by id', () => {
       // Rendered bare: a question asked here would throw (no ConfirmProvider).
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
