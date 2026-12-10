@@ -27,12 +27,14 @@ interface CardProps {
   onDiscard?: () => void
   /** The value the name box holds each time it takes the caret. */
   seenAtFocus?: string[]
+  /** An add's save keeps the dialog open for the next entry (Vest exceptions). */
+  stayOpenAfterAdd?: boolean
 }
 
 /** A manage card in miniature (formDialog.test.tsx's), wired as the eight manage cards wire Discard draft:
  *  the slot says "draft kept" for the same draft the foot's Discard draft throws away. The name box is a
  *  plain field, the limit an AmountInput, which writes its text as it blurs. */
-function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus }: CardProps) {
+function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus, stayOpenAfterAdd }: CardProps) {
   const formRef = useRef<HTMLFormElement>(null)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
@@ -49,6 +51,7 @@ function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus }: CardPro
       setName('')
     },
     focusOnOpen,
+    stayOpenAfterAdd,
   })
   // The page's own empty form: what its successful add ends on.
   const reset = () => {
@@ -62,6 +65,9 @@ function Card({ status = 'clean', focusOnOpen, onDiscard, seenAtFocus }: CardPro
         Edit Visa
       </button>
       <FormAddSlot inset={dialog} label="+ New card" draftKept={draft} />
+      {/* The page's own add landing while its reload still runs (AccountsCard's): the form empties, and
+          the status — a prop here — stays saving. Pressed with fireEvent alone, it moves no caret. */}
+      <button type="button" onClick={() => { setName(''); setLimit('') }}>The add lands</button>
       <Dialog {...dialog.dialogProps}>
         <form ref={formRef} aria-label="Card form" className="form-inset" hidden={!dialog.shown} onSubmit={(e) => e.preventDefault()}>
           <input
@@ -200,5 +206,42 @@ describe('FormInsetDiscard — "Discard draft" in an add form (2026-12-09 dialog
     expect(onDiscard).not.toHaveBeenCalled()
     expect(nameBox().value).toBe('Travel card')
     expect(document.activeElement).toBe(discard)
+  })
+
+  it('stays, quiet, while an add that emptied the form still saves: a caret left on it never falls to <body>', () => {
+    const rerender = renderCard()
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+    rerender({ status: 'saving' })
+    const discard = discardButton()!
+    // Pressed (or Tabbed onto) while the add runs: the press is swallowed, the caret stays on it.
+    press(discard)
+    expect(document.activeElement).toBe(discard)
+
+    // The add lands and empties the form while the reload still runs: no draft now, and still saving.
+    fireEvent.click(screen.getByText('The add lands'))
+    expect(nameBox().value).toBe('')
+    expect(slot().textContent).toBe('+ New card')
+    expect(discardButton()).toBe(discard)
+    expect(discard.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(discard)
+
+    // The save done: its saving → saved closes the dialog, and the button goes with it, the caret on the slot.
+    rerender({ status: 'saved' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(slot())
+  })
+
+  it('goes once that save is done in a dialog that stays open for the next entry (Vest exceptions)', () => {
+    const rerender = renderCard({ stayOpenAfterAdd: true })
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Travel card' } })
+    rerender({ stayOpenAfterAdd: true, status: 'saving' })
+    fireEvent.click(screen.getByText('The add lands'))
+    expect(discardButton()).not.toBeNull()
+    // Saved, the dialog stays for the next entry: no draft and nothing in flight, so nothing to discard.
+    rerender({ stayOpenAfterAdd: true, status: 'saved' })
+    expect(newCard()).toBeTruthy()
+    expect(discardButton()).toBeNull()
   })
 })

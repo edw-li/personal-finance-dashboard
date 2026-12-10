@@ -78,10 +78,12 @@ interface FormInsetDiscardProps {
  *  only in add mode, and only while the form holds a draft its slot would call kept. A press throws the
  *  draft away with the page's own reset — no confirm, as it is an explicit button — keeps the dialog open,
  *  and puts the caret where the dialog opens it (its focusOnOpen, else the first field). While a save runs
- *  it goes quiet, as Close does. */
+ *  it goes quiet, as Close does, and stays put: an add that lands empties its form while the reload still
+ *  runs (Accounts, Settings categories, Household), and a button holding the caret must not take it to
+ *  <body> as it goes (BusyButton's rule). It leaves with the dialog's close, or once the save is done. */
 export function FormInsetDiscard({ inset, draft, what, onDiscard }: FormInsetDiscardProps) {
   const { closable, busy, formRef } = inset
-  if (!closable || !draft) return null
+  if (!closable || (!draft && !busy)) return null
   const discard = () => {
     const field = inset.dialogProps.initialFocus
     // The caret leaves first: a box holding it writes its text into the draft that is ending (an

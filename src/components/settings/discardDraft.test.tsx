@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { AccountOut, CategoryOut, PersonOut } from '../../types/api'
@@ -134,6 +134,31 @@ describe('AccountsCard — Discard draft', () => {
     expect(document.activeElement).toBe(nameBox())
   })
 
+  it('holds a caret left on it, quiet, while the add lands and the list reloads: never on <body>', async () => {
+    const RAINY: AccountOut = { ...SAVINGS, id: 31, name: 'Rainy-day fund', slug: 'rainy-day-fund', sort_order: 2 }
+    vi.mocked(createAccount).mockResolvedValue(RAINY)
+    renderAccounts()
+    await screen.findByRole('button', { name: 'Edit Harbor Savings' })
+    let reload!: () => void
+    vi.mocked(fetchAccounts).mockReturnValueOnce(new Promise((resolve) => { reload = () => resolve([SAVINGS, RAINY]) }))
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Rainy-day fund' } })
+    press(within(newAccount()).getByRole('button', { name: 'Add account' }))
+    // Pressed while the add runs: swallowed, the caret on it.
+    const button = discard()!
+    press(button)
+    // The add lands and empties the form; the reload has not answered yet.
+    await act(async () => {})
+    expect(nameBox().value).toBe('')
+    expect(discard()).toBe(button)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(button)
+    // The reload answers: the add's save is done, the dialog closes, and the caret lands on the new row.
+    await act(async () => { reload() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Rainy-day fund' }))
+  })
+
   it('never shows during an edit', async () => {
     renderAccounts()
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Harbor Savings' }))
@@ -254,5 +279,32 @@ describe('HouseholdCard — Discard draft', () => {
     expect(within(newMember()).queryByRole('alert')).toBeNull()
     expect(nameBox().value).toBe('')
     expect(document.activeElement).toBe(nameBox())
+  })
+
+  it('holds a caret left on it, quiet, while the add lands and the household reloads: never on <body>', async () => {
+    const AVERY: PersonOut = { id: 2, name: 'Avery', is_primary: false }
+    vi.mocked(createPerson).mockResolvedValue(AVERY)
+    renderHousehold()
+    await screen.findByText('Robin')
+    let reload!: () => void
+    vi.mocked(fetchHousehold).mockReturnValueOnce(new Promise((resolve) => {
+      reload = () => resolve({ people: [ROBIN, AVERY], marriage_date: null })
+    }))
+    fireEvent.click(slot())
+    fireEvent.change(nameBox(), { target: { value: 'Avery' } })
+    press(within(newMember()).getByRole('button', { name: 'Add member' }))
+    // Pressed while the add runs: swallowed, the caret on it.
+    const button = discard()!
+    press(button)
+    // The add lands and empties the box; the reload has not answered yet.
+    await act(async () => {})
+    expect(nameBox().value).toBe('')
+    expect(discard()).toBe(button)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(button)
+    // The reload answers: the add's save is done, the dialog closes, the caret back on the slot.
+    await act(async () => { reload() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(slot())
   })
 })
