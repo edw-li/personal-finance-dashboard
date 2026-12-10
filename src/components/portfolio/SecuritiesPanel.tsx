@@ -208,9 +208,10 @@ export default function SecuritiesPanel({
   // The security the price dialog was opened for, kept once it closes: its ticker names the dialog, and its
   // form fills it.
   const priceSecurity = securities.find((s) => s.id === priceFor)
-  // What closing the price dialog would throw away (2026-12-09 dialog polish §4.2, D34): it opens empty,
-  // so a price typed and not saved is lost — ×, Escape and the dim ask first.
-  const priceUnsaved = price.trim() !== ''
+  /** Closing the set-price dialog now would lose typed input (2026-12-09 dialog polish spec §4.2, §5): it is
+   *  open, its save is not on the wire, and the Price box holds something — every open starts it empty. Its
+   *  form says "Unsaved changes" while this holds, and the dialog's `unsaved` is this same word. */
+  const unsaved = pricingId !== null && !pricing && price.trim() !== ''
 
   return (
     <section className="card">
@@ -371,7 +372,7 @@ export default function SecuritiesPanel({
         open={pricingId !== null}
         title={`Set price — ${priceSecurity?.ticker ?? ''}`}
         size="s"
-        unsaved={priceUnsaved}
+        unsaved={unsaved}
         busy={pricing}
         onClose={closePrice}
       >
@@ -401,6 +402,9 @@ export default function SecuritiesPanel({
             </label>
             <BusyButton className="button" type="submit" busy={pricing} inert={busy && !pricing}>Save price</BusyButton>
             <BusyButton className="button" type="button" inert={busy} onClick={closePrice}>Cancel</BusyButton>
+            {/* SaveStatus's dirty line, beside Save (2026-12-09 dialog polish spec §5): this mini-form has no
+                save state of its own to say it. */}
+            {unsaved && <span className="save-status save-status-dirty">Unsaved changes</span>}
             <FeedBanner error={priceError} />
           </form>
         )}
