@@ -215,6 +215,19 @@ describe('collapseOut', () => {
     expect(on(next)[0].frames).toEqual([{ translate: '0px 0px' }, { translate: '0px -120px' }])
   })
 
+  it("moves the table's foot with the rows above it: ESPP's Held and Sold totals", () => {
+    const { element, rows } = table(3)
+    const foot = element.createTFoot()
+    const held = foot.insertRow()
+    boxes.set(held, { top: 220, left: 20, height: 34 })
+    const sold = foot.insertRow()
+    boxes.set(sold, { top: 254, left: 20, height: 34 })
+    collapseOut(rows[1])
+    for (const below of [rows[2], held, sold]) {
+      expect(on(below)[0].frames).toEqual([{ translate: '0px 0px' }, { translate: '0px -40px' }])
+    }
+  })
+
   it('leaves any other row to its fold in feedback.css: nothing clipped, held or marked', async () => {
     // A calendar chip, a card credit, a budget history line: the fold carries what follows the row,
     // past its list too, where a clip would hold the row's box open until the reload.

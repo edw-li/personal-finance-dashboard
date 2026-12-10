@@ -61,16 +61,17 @@ function unitOf(row: HTMLElement): HTMLElement[] {
 }
 
 /** What follows `last` in its list: its own later siblings, then, for a table row, the rows of the
- *  table's later row groups (Settings' accounts keep one <tbody> per group). */
+ *  table's later row groups: its later bodies (Settings' accounts keep one <tbody> per group) and its
+ *  foot (ESPP's lots end on their Held and Sold totals, which have no rule of their own above them). */
 function* rowsAfter(last: Element): Generator<HTMLElement> {
   for (let next = last.nextElementSibling; next !== null; next = next.nextElementSibling) {
     if (next instanceof HTMLElement) yield next
   }
   const group = last.parentElement
   if (group === null || group.tagName !== 'TBODY') return
-  for (let body = group.nextElementSibling; body !== null; body = body.nextElementSibling) {
-    if (body.tagName !== 'TBODY') continue
-    for (const next of Array.from(body.children)) if (next instanceof HTMLElement) yield next
+  for (let later = group.nextElementSibling; later !== null; later = later.nextElementSibling) {
+    if (later.tagName !== 'TBODY' && later.tagName !== 'TFOOT') continue
+    for (const next of Array.from(later.children)) if (next instanceof HTMLElement) yield next
   }
 }
 
