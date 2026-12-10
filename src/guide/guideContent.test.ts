@@ -413,21 +413,29 @@ describe('guide content — the details open in dialogs (2026-12-09 spec §3.6, 
   })
 })
 
-// Backing out of a dialog (2026-12-09 spec §2.2, §3.3, D2, D6). Escape closes the top dialog (the
-// day drawer it used to close is one now), and goes back one when two are stacked. A click outside
-// closes a dialog of details but never a form. Closing a form opened from a "+ New …" slot keeps
-// what was typed, and the slot then reads "· draft kept". The surfaces this batch retired may not
-// come back in any line: the side panel is gone, and the dock holds the assistant alone, the one
-// drawer left.
+// Backing out of a dialog (2026-12-09 spec §2.2, §3.3, D2; the dialog polish spec §10, D33, D35, D36).
+// Escape closes the top dialog (the day drawer it used to close is one now), and goes back one when two
+// are stacked. A click outside closes any dialog, a form too (D33, replacing D6); a form with changes
+// asks first (D35). The browser's Back closes the top dialog and stays on the page (D36). Closing a form
+// opened from a "+ New …" slot keeps what was typed, the slot then reads "· draft kept", and the form's
+// Discard draft throws it away. The surfaces this batch retired may not come back in any line: the side
+// panel is gone, and the dock holds the assistant alone, the one drawer left.
 describe('guide content — backing out of a dialog (2026-12-09 spec §2.2, §3.3)', () => {
   it('Escape closes a dialog, one level at a time', () => {
     expect(taskText('keys-escape')).toContain('Escape closes the palette, a hint bubble, a popover, a dialog and the assistant.')
     expect(taskText('keys-escape')).toContain('It steps out one level at a time.')
   })
 
-  it('a click outside never closes a form, and closing a + New form keeps its draft (D6, §3.3)', () => {
-    expect(taskText('keys-escape')).toContain('A click outside closes a dialog that shows details, but never a form.')
+  it('a click outside closes a form too, asking first when it was changed; Back closes the top dialog (D33, D35, D36)', () => {
+    expect(taskText('keys-escape')).toContain('A click outside closes a dialog too. A form you changed asks before it throws your changes away.')
+    expect(taskText('keys-escape')).toContain('Back closes the dialog on top and stays on the page.')
+    // The old fence, retired with D6: a form now closes from outside.
+    expect(taskText('keys-escape')).not.toContain('never a form')
+  })
+
+  it('closing a + New form keeps its draft, and Discard draft throws it away (§3.3; polish §10)', () => {
     expect(taskText('keys-escape')).toContain('Closing a form opened from a + New button keeps what you typed; the button then says draft kept.')
+    expect(taskText('keys-escape')).toContain('Discard draft, in the form, throws a kept draft away.')
   })
 
   it('no line names a side panel, or a drawer other than the assistant’s (D2)', () => {
