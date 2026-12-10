@@ -22,3 +22,16 @@ describe('card detail — the credits card beside the credit-line chart (carddet
     expect(CSS).toContain('.card-detail .card-grid > .card > .empty-note { margin: 0; }')
   })
 })
+
+// A deleted credit line rolls up and the lines below glide (2026-12-09 dialog polish spec §9.1, D46): a
+// collapsed border is painted by the table, so a moving row would leave its hairline behind. The resting
+// table is compared before and after in Edge at 1440px, both themes: it must not change.
+describe('card detail — the credit lines move (2026-12-09 dialog polish spec §9.1, D46)', () => {
+  it('gives every cell its own border, with no spacing, outranking .data-table’s collapse', () => {
+    expect(CSS).toContain('table.limit-table { border-collapse: separate; border-spacing: 0; }')
+  })
+
+  it('keeps the pinned actions header free of the hairline the collapsed table never painted', () => {
+    expect(CSS).toContain('table.limit-table:has(td.row-actions) th:last-child { box-shadow: -1px 0 0 transparent; }')
+  })
+})

@@ -128,6 +128,31 @@
   white-space: nowrap;
 }
 
+/* The rows grow in and roll up, and the rows below glide (2026-12-09 dialog polish spec §9.1, D46). A
+   collapsed border is painted by the TABLE, so a moving row would leave its hairline behind
+   (reorder.css's note): separate borders with zero spacing give every cell its own border-bottom,
+   and the resting table still shows one hairline per row boundary. */
+.paycheck-scroll .data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* Separate borders paint a pinned table cell's outer box-shadow, which the collapsed table never drew
+   (measured in Edge): the identity column and the actions header would grow hairlines they never
+   had. The actions cells are flex boxes (.paycheck-page .row-actions below), not table cells, so
+   their hairline was always drawn and still is. The two shadows stay, transparent: panels.css's
+   boxes, so the pinned cells render as they did. With `none` instead, Edge drew the identity
+   column's text with subpixel rather than grayscale antialiasing (measured at 1440px, both themes).
+   (0,3,1) and (0,4,2) outrank panels.css's (0,2,1) and (0,3,2). */
+.paycheck-scroll .data-table th.col-identity,
+.paycheck-scroll .data-table td.col-identity {
+  box-shadow: 1px 0 0 transparent;
+}
+
+.paycheck-scroll .data-table:has(td.row-actions) th:last-child {
+  box-shadow: -1px 0 0 transparent;
+}
+
 /* The cue that the columns run on under the pinned actions (2026-12-08 manage tabs redesign spec
    §3.1). panels.css masks a scroller's hidden edge, but not a side a pinned column holds — the
    pinned cells would cover the fade — so here the pinned cells draw it: a strip fading into their

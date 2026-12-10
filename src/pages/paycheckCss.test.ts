@@ -146,3 +146,30 @@ describe('PaycheckPage.css — the history’s right edge (2026-12-08 manage tab
     expect(() => declarationsFor('.paycheck-scroll[data-scroll-more~="right"] tr.is-editing td.row-actions::before')).toThrow()
   })
 })
+
+// Rows grow in and roll up, and the rows below glide (2026-12-09 dialog polish spec §9.1, D46): a collapsed
+// border is painted by the table, so a moving row would leave its hairline behind. The resting table is
+// compared before and after in Edge at 1440px, both themes (the lane's screenshots): it must not change.
+describe('PaycheckPage.css — the history’s rows move (2026-12-09 dialog polish spec §9.1, D46)', () => {
+  it('gives every cell its own border, with no spacing, so a moving row carries its hairline', () => {
+    const table = declarationsFor('.paycheck-scroll .data-table')
+    expect(table).toContain('border-collapse: separate;')
+    expect(table).toContain('border-spacing: 0;')
+    expect(table).toContain('white-space: nowrap;')
+  })
+
+  it('keeps the pinned cells free of the hairlines the collapsed table never painted', () => {
+    // panels.css's box-shadows, kept as boxes but transparent: separate borders would paint them, and
+    // `none` changed how Edge draws the identity column's text (measured).
+    for (const cell of ['th.col-identity', 'td.col-identity']) {
+      expect(declarationsFor(`.paycheck-scroll .data-table ${cell}`), cell).toContain('box-shadow: 1px 0 0 transparent;')
+    }
+    expect(declarationsFor('.paycheck-scroll .data-table:has(td.row-actions) th:last-child')).toContain(
+      'box-shadow: -1px 0 0 transparent;',
+    )
+    // The actions cells are flex boxes, not table cells: their own hairline (panels.css) was always
+    // drawn, and nothing here reaches it.
+    expect(declarationsFor('.paycheck-page .row-actions')).toContain('display: flex;')
+    expect(() => declarationsFor('.paycheck-scroll .data-table td.row-actions')).toThrow()
+  })
+})
