@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom'
 import { EASE_OUT, MOTION_MS } from '../../theme/motion'
 import { prefersReducedMotion } from '../useReducedMotion'
+import { GLIDE_IGNORE } from './geometry'
 import { snapshotDialog } from './snapshot'
 
 /**
@@ -66,9 +67,9 @@ function stillOf(host: HTMLElement, width: number): { copy: HTMLElement; restore
   // snapshot.ts marks a dialog's exit copy for dialog.css's exit; a step's copy has a motion of its own.
   node.classList.remove('is-leaving')
   node.classList.add('step-copy')
-  // A passing picture, never content to scroll to: the dialog measures its scroll shadows without it (the glide's
-  // GLIDE_IGNORE). Set after the snapshot, which strips the data-* attributes it does not paint with.
-  node.setAttribute('data-glide-ignore', '')
+  // A passing picture, never content to scroll to: the dialog measures its scroll shadows without it
+  // (geometry.ts). Set after the snapshot, which strips the data-* attributes it does not paint with.
+  node.setAttribute(GLIDE_IGNORE, '')
   node.setAttribute('aria-hidden', 'true')
   node.setAttribute('inert', '')
   // Its words were said as they arrived: the copy is no live region again.
