@@ -432,6 +432,29 @@ describe('armGrowIn', () => {
     expect(live(rows[0])[0].options).toEqual({ ...GLIDE, composite: 'add' })
   })
 
+  it('drops a hold whose row leaves during it: its add undone from the toast, the dialog still open', async () => {
+    const { body, rows } = table(1)
+    const layer = document.createElement('div')
+    layer.className = 'dialog-layer'
+    document.body.append(layer)
+    armGrowIn('#undone')
+    const row = document.createElement('tr')
+    row.id = 'undone'
+    boxes.set(row, { top: 100, left: 20, height: 40 })
+    boxes.set(rows[0], { top: 140, left: 20, height: 40 })
+    body.prepend(row)
+    await flush()
+    const held = [...on(row), ...on(rows[0])]
+    expect(held).toHaveLength(2)
+    row.remove()
+    await flush()
+    for (const animation of held) expect(animation.cancel).toHaveBeenCalled()
+    expect(live(rows[0])).toEqual([]) // the row below keeps no room for it
+    layer.remove()
+    await flush()
+    expect(made).toHaveLength(2) // and nothing grows once the dialog goes
+  })
+
   it('grows a row inside the dialog at once (the budget editor keeps its history there)', async () => {
     const layer = document.createElement('div')
     layer.className = 'dialog-layer'

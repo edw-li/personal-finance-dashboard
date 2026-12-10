@@ -250,7 +250,10 @@ function underDim(row: Element): boolean {
  * animations, paused at their start (`fill: 'both'`, so the first frame stands in any phase). Once no
  * dialog layer remains (the live one and its exit copy gone), they are dropped and the row grows in,
  * measured afresh. That is the moment the held landing (useRecordFeedback, the inline landings) flashes
- * the row, so it unrolls as its flash starts. Returns the hold's drop, or null when nothing was held.
+ * the row, so it unrolls as its flash starts. A row that leaves during the hold (its add undone from the
+ * toast while the dialog stays open) drops it at once: the rows below must not keep the room it would
+ * have taken. Its list is watched from one level up, as collapseOut's is. Returns the hold's drop, or
+ * null when nothing was held.
  */
 function holdUnderDim(row: Element): (() => void) | null {
   if (!moves(row)) return null
@@ -259,6 +262,10 @@ function holdUnderDim(row: Element): (() => void) | null {
   const held = unroll(geometry, { ...GLIDE, fill: 'both' })
   for (const animation of held) animation.pause()
   const lift = new MutationObserver(() => {
+    if (!row.isConnected) {
+      drop()
+      return
+    }
     if (document.querySelector(DIALOG_LAYER) !== null) return
     drop()
     growIn(row)
@@ -268,6 +275,8 @@ function holdUnderDim(row: Element): (() => void) | null {
     for (const animation of held) animation.cancel()
   }
   lift.observe(document.body, { childList: true })
+  const scope = row.parentElement?.parentElement ?? row.parentElement
+  if (scope !== null && scope !== document.body) lift.observe(scope, { childList: true, subtree: true })
   return drop
 }
 
