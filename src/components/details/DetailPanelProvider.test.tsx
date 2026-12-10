@@ -6,6 +6,7 @@ import DetailPanelProvider, { defaultPanelWidth, MODE_STORAGE_KEY, panelGeometry
 import type { DetailPanelRequest } from './DetailPanelProvider'
 import { useInDialog } from './inDialog'
 import { useDialogHolder } from '../dialog/dialogHolder'
+import { ConfirmProvider } from '../feedback/confirm'
 import { MOTION_MS } from '../../theme/motion'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 
@@ -415,10 +416,10 @@ describe('the dialog layer', () => {
     expect(dialog.getAttribute('aria-labelledby')).toBe(header.querySelector('h2')?.id)
     expect(header.querySelector('.dialog-subtitle')?.textContent).toBe('As of August')
     // Header order: the title, the request's own controls, then Close — named as the panel's Close
-    // always was (review decision M1), an icon with that name as its tooltip.
+    // always was (review decision M1), an icon whose tooltip adds the key that does the same (D41).
     expect(within(header).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent))
       .toEqual(['Previous', 'Close details'])
-    expect(closeOf(dialog).getAttribute('title')).toBe('Close details')
+    expect(closeOf(dialog).getAttribute('title')).toBe('Close details · Esc')
     expect(closeOf(dialog).textContent).toBe('')
     expect(dialog.querySelector(':scope > .dialog-body')?.textContent).toBe('Figure')
   })
@@ -451,7 +452,23 @@ describe('the dialog layer', () => {
     render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
     act(() => panel().open(request('day', 'August 14', { closeLabel: 'Close the day' })))
     const close = within(dialogOf('August 14')).getByRole('button', { name: 'Close the day' })
-    expect(close.getAttribute('title')).toBe('Close the day')
+    expect(close.getAttribute('title')).toBe('Close the day · Esc')
+  })
+
+  // 2026-12-09 dialog polish spec §7.1–§7.2, D41: the × wears the close look (dialog.css's .dialog-close),
+  // and its tooltip names Escape, which does the same. The accessible name stays the plain one.
+  it("marks its × as the dialog's close: the close look's class, Escape in the tooltip and as its key, the name unchanged (D41)", () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    const close = closeOf(dialogOf('Net worth'))
+    expect([...close.classList]).toEqual(['dialog-icon-button', 'dialog-close', 'busy-button'])
+    expect(close.getAttribute('title')).toBe('Close details · Esc')
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape')
+    expect(close.getAttribute('aria-label')).toBe('Close details')
+    // The header's Back navigates: it never takes the close look.
+    act(() => panel().open(request('evidence', 'Living spending')))
+    const back = within(dialogOf('Living spending')).getByRole('button', { name: 'Back to Net worth' })
+    expect(back.classList.contains('dialog-close')).toBe(false)
   })
 
   it('never narrows the page or shows the dock chrome: no margin, no --dock-width, no mode control, no resizer', () => {
@@ -651,23 +668,32 @@ describe('the dialog layer', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
-    it('never closes from the backdrop for a form (D6) or while busy', () => {
+    // 2026-12-09 dialog polish spec D33, replacing D6: the dim closes a form too, one level, as Escape does.
+    // Busy still holds it, and a dialog that says it must never close this way is still heard (none does).
+    it('closes a form from the backdrop like any dialog (D33); never while busy, nor one that says it must not', () => {
+      const closed: string[] = []
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
-      act(() => panel().open(request('form', 'New card', { closeOnBackdrop: false })))
+      act(() => panel().open(request('form', 'New card', { content: <input aria-label="Card name" />, onClose: () => closed.push('form') })))
       pressBackdrop()
-      expect(dialogOf('New card')).toBeTruthy()
-      act(() => panel().close())
-      act(() => panel().open(request('saving', 'Saving', { busy: true })))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['form'])
+      // Rendered without a ConfirmProvider: a question asked here would throw.
+      act(() => panel().open(request('saving', 'Saving', { busy: true, unsaved: true })))
       pressBackdrop()
       expect(dialogOf('Saving')).toBeTruthy()
+      act(() => panel().close())
+      act(() => panel().open(request('pinned', 'Pinned', { closeOnBackdrop: false })))
+      pressBackdrop()
+      expect(dialogOf('Pinned')).toBeTruthy()
     })
 
     // Round 3 (the Calendar review): a press on the scrim moves no caret. A browser's mousedown on what cannot
     // take the caret puts it on <body>: out of a form's field, and out of the dialog layer, so the next
-    // Escape reached a calendar popover under the dialog as well, and both closed.
-    it("keeps the caret where it was through a press on the backdrop: in a form's field, the form open (D6)", () => {
+    // Escape reached a calendar popover under the dialog as well, and both closed. The dim closes forms now
+    // (D33); a page that declines the close keeps its dialog, and the caret stays in its field.
+    it("keeps the caret where it was through a press on the backdrop: in the field of a dialog its page keeps open (D33)", () => {
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
-      act(() => panel().open(request('form', 'Your figure', { closeOnBackdrop: false, content: <input aria-label="Figure" /> })))
+      act(() => panel().open(request('form', 'Your figure', { controlled: true, onClose: () => {}, content: <input aria-label="Figure" /> })))
       const field = screen.getByRole('textbox', { name: 'Figure' })
       field.focus()
       pressLikeABrowser(backdrop())
@@ -772,6 +798,213 @@ describe('the dialog layer', () => {
       expect(dialogOf('First again')).toBeTruthy()
       expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
       expect(closed).toEqual(['receipt', 'form'])
+    })
+  })
+
+  // 2026-12-09 dialog polish spec §4.2, D34–D35: a reader's close — ×, Escape, the dim, the header's Back —
+  // of a dialog its page calls unsaved asks "Discard your changes?" beside the ×. The question is the app's
+  // confirm bubble, so these tests render the ConfirmProvider the app has above the provider (App.tsx).
+  describe('the discard question (D35)', () => {
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    const keepEditing = () => fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    const discard = () => fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    /** The answer lands through a promise. */
+    const answered = () => act(async () => {})
+    const renderAsking = () => render(<ConfirmProvider><DetailPanelProvider><Capture /></DetailPanelProvider></ConfirmProvider>)
+    const form = (rest: Partial<DetailPanelRequest> = {}) =>
+      request('form', 'Edit card', { unsaved: true, content: <input aria-label="Card name" />, ...rest })
+    const field = () => screen.getByRole('textbox', { name: 'Card name' })
+
+    it('closes at once, asking nothing, when nothing typed would be lost — ×, Escape and the dim alike', () => {
+      renderAsking()
+      const ways: Array<[string, () => void]> = [
+        ['×', () => fireEvent.click(closeOf(dialogOf('Edit card')))],
+        ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+        ['the dim', () => pressBackdrop()],
+      ]
+      for (const [way, close] of ways) {
+        act(() => panel().open(form({ unsaved: false })))
+        close()
+        expect(screen.queryByRole('dialog'), way).toBeNull()
+        expect(question(), way).toBeNull()
+      }
+    })
+
+    it('asks beside the × before Escape puts an unsaved dialog away; Discard closes it, its onClose running', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      // The × stands at (872, 40)–(900, 68); the bubble opens under it, right edges aligned (confirmPlacement).
+      closeOf(dialogOf('Edit card')).getBoundingClientRect = () =>
+        ({ top: 40, bottom: 68, left: 872, right: 900, width: 28, height: 28, x: 872, y: 40, toJSON: () => ({}) }) as DOMRect
+      field().focus()
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      const bubble = question() as HTMLElement
+      expect(bubble).toBeTruthy()
+      expect([bubble.style.top, bubble.style.left]).toEqual(['74px', '900px'])
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      // Keep editing is the safe answer, under the caret; Discard is the danger one.
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep editing' }))
+      expect(screen.getByRole('button', { name: 'Discard' }).classList.contains('danger-button')).toBe(true)
+      discard()
+      await answered()
+      expect(question()).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['form'])
+    })
+
+    it('Keep editing closes nothing and hands the caret back to the field it was in', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      const dialog = dialogOf('Edit card')
+      field().focus()
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      keepEditing()
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBe(dialog)
+      expect(closed).toEqual([])
+      expect(document.activeElement).toBe(field())
+    })
+
+    it('Escape answers Keep editing, and so does a press on the dim — which closes nothing', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      field().focus()
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      expect(question()).toBeTruthy()
+      // The question claims Escape first: the dialog never hears it.
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(document.activeElement).toBe(field())
+      // A press that begins and ends on the dim while it asks is the question's answer, never a press on the
+      // dim — not even once the answer has landed, which a browser lets happen between the press's halves.
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      expect(question()).toBeTruthy()
+      fireEvent.pointerDown(backdrop())
+      await answered()
+      expect(question()).toBeNull()
+      fireEvent.click(backdrop())
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      expect(document.activeElement).toBe(field())
+      // The next press on the dim is the reader's again: it asks.
+      pressBackdrop()
+      expect(question()).toBeTruthy()
+    })
+
+    it('asks one question at a time: the × pressed while it asks does nothing more', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+      discard()
+      await answered()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(question()).toBeNull()
+    })
+
+    it('× asks once for the whole layer when any dialog in it is unsaved; Escape heeds the top one only', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => closed.push('receipt') })))
+      // One level, off a dialog that loses nothing: no question, though the one below is unsaved.
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => closed.push('receipt') })))
+      fireEvent.click(closeOf(dialogOf('Receipt')))
+      expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+      expect(closed).toEqual(['receipt'])
+      discard()
+      await answered()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['receipt', 'receipt', 'form'])
+    })
+
+    it("asks before the header's Back steps off an unsaved dialog, as Escape does", async () => {
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form()))
+      const back = () => within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' })
+      fireEvent.click(back())
+      expect(question()).toBeTruthy()
+      keepEditing()
+      await answered()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      fireEvent.click(back())
+      discard()
+      await answered()
+      expect(dialogOf('August 14')).toBeTruthy()
+    })
+
+    it('a press on the dim of an unsaved form asks first: the caret stays in its field until the question takes it', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      field().focus()
+      fireEvent.pointerDown(backdrop())
+      // The browser's mousedown is cancelled: the field keeps the caret through the press.
+      expect(fireEvent.mouseDown(backdrop())).toBe(false)
+      expect(document.activeElement).toBe(field())
+      fireEvent.mouseUp(backdrop())
+      fireEvent.click(backdrop())
+      expect(question()).toBeTruthy()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      keepEditing()
+      await answered()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it('never asks while the dialog is busy: × and Back stay quiet, the dim does nothing, Escape is claimed (§4.4)', () => {
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form({ busy: true })))
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' }))
+      pressBackdrop()
+      expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      // Its save done, the reader's word asks again.
+      act(() => panel().update('form', { busy: false }))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(question()).toBeTruthy()
+    })
+
+    it('lets the question go with its dialog when the page closes it meanwhile, and the next close asks afresh', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      act(() => panel().close('form'))
+      await answered()
+      expect(question()).toBeNull()
+      act(() => panel().open(form()))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(question()).toBeTruthy()
+    })
+
+    it('asks nothing for a programmatic close: back(), close() and a page closing its own dialog by id', () => {
+      // Rendered bare: a question asked here would throw (no ConfirmProvider).
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form()))
+      act(() => panel().back())
+      expect(dialogOf('August 14')).toBeTruthy()
+      act(() => panel().open(form()))
+      act(() => panel().close('form'))
+      expect(dialogOf('August 14')).toBeTruthy()
+      act(() => panel().open(form()))
+      act(() => panel().close())
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 

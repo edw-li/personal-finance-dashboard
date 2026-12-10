@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Dialog from './Dialog'
 import DetailPanelProvider from '../details/DetailPanelProvider'
 import { useInDialog } from '../details/inDialog'
+import { ConfirmProvider } from '../feedback/confirm'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 
 // Browser focus rules (review decision I7): a parked or detached field cannot take the caret here either.
@@ -69,8 +70,8 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     expect(within(body).getByText('tone page')).toBeTruthy()
     // …and the form knows it sits in a dialog.
     expect(within(body).getByText('in a dialog')).toBeTruthy()
-    // The × of a <Dialog> is plain "Close" (M1).
-    expect(within(dialog).getByRole('button', { name: 'Close' }).getAttribute('title')).toBe('Close')
+    // The × of a <Dialog> is plain "Close" (M1); its tooltip adds the key that does the same (D41).
+    expect(within(dialog).getByRole('button', { name: 'Close' }).getAttribute('title')).toBe('Close · Esc')
   })
 
   it('names its × from closeLabel', () => {
@@ -159,6 +160,40 @@ describe('<Dialog> — page-owned content in the dialog layer (spec §3.2)', () 
     expect(screen.getByText('asked 3')).toBeTruthy()
     // Declined: the very same dialog, never closed and reopened.
     expect(dialogOf('New card')).toBe(dialog)
+  })
+
+  // 2026-12-09 dialog polish spec D34–D35: what a close would lose is the page's word, kept current on the
+  // entry while open. The reader's closes ask first while it is true; Discard asks the page, as × would.
+  it('tells its entry what a close would lose (unsaved): the reader’s closes ask first, and Discard asks the page (D35)', async () => {
+    let asked = 0
+    function Draft() {
+      const [open, setOpen] = useState(true)
+      const [name, setName] = useState('')
+      return <Dialog id="form" open={open} title="Edit card" unsaved={name !== ''} onClose={() => { asked += 1; setOpen(false) }}>
+        <input aria-label="Card name" value={name} onChange={(event) => setName(event.target.value)} />
+      </Dialog>
+    }
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    const view = render(<ConfirmProvider><DetailPanelProvider><Draft /></DetailPanelProvider></ConfirmProvider>)
+    const field = screen.getByRole('textbox', { name: 'Card name' })
+    fireEvent.change(field, { target: { value: 'Travel card' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(question()).toBeTruthy()
+    expect(asked).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
+    expect(asked).toBe(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // Typed back to nothing, it loses nothing: Escape closes it at once.
+    view.unmount()
+    render(<ConfirmProvider><DetailPanelProvider><Draft /></DetailPanelProvider></ConfirmProvider>)
+    const again = screen.getByRole('textbox', { name: 'Card name' })
+    fireEvent.change(again, { target: { value: 'Travel card' } })
+    fireEvent.change(again, { target: { value: '' } })
+    fireEvent.keyDown(again, { key: 'Escape' })
+    expect(question()).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(asked).toBe(2)
   })
 
   it('does not run onClose when its page closes it — a save — and the caret goes back to the trigger', () => {

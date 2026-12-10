@@ -9,9 +9,11 @@ import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
 import BusyButton from '../feedback/BusyButton'
 import { tabbablesIn } from '../feedback/focusable'
+import { useConfirm } from '../feedback/confirm'
 import { DialogCompanionContext, inertPage, keepCaretInDialog, NO_COMPANIONS } from '../dialog/companion'
 import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
+import { closeAtReadersWord } from '../dialog/discard'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
@@ -48,10 +50,17 @@ export interface DetailPanelRequest {
   surface?: 'dialog' | 'dock'
   /** A dialog's width (spec §2.1): s 30rem, m 42rem (the default), l 60rem. */
   size?: 's' | 'm' | 'l'
-  /** Default true. Form dialogs pass false: a stray click must not put a form away (spec D6). */
+  /** Default true: a press and its release on the dim close the dialog one level, forms included
+   *  (2026-12-09 dialog polish spec D33, replacing D6). False keeps a dialog that must never close this
+   *  way; none does. */
   closeOnBackdrop?: boolean
   /** The entry's own work is in flight: Escape, × and the backdrop hold (spec §2.2). */
   busy?: boolean
+  /** What a close would lose (2026-12-09 dialog polish spec D34): closing now would throw away input the
+   *  reader typed, which the dialog does not keep. The page's word, never inferred from DOM events; it
+   *  agrees with the foot's "Unsaved changes" and with "draft kept". The reader's closes — ×, Escape, the
+   *  dim, Back — ask "Discard your changes?" first (D35). */
+  unsaved?: boolean
   /** Page-owned (a <Dialog>; review decision I5): ×, Escape, the backdrop, Back and a dock opening only
    *  ASK — onClose runs and the entry stays until its page sets open false, which closes it by id
    *  without an onClose. A cancel the page declines therefore stays open, without a flicker. */
@@ -298,6 +307,12 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const exitCopy = useRef<DialogSnapshot | null>(null)
   // The press began on the backdrop (M13): only a press that begins AND ends there closes.
   const backdropPress = useRef(false)
+  // "Discard your changes?" is open (2026-12-09 dialog polish spec D35, dialog/discard.ts): a close asked
+  // now does nothing more, and a press that begins now answers the question — it is no press on the dim.
+  const questionOpen = useRef(false)
+  // The dialog's ×: the question stands beside it.
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const confirm = useConfirm()
   const releaseScroll = useRef<(() => void) | null>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
   const readingOrigin = useRef<DetailPanelMode>('dock')
@@ -539,21 +554,37 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     last.onClose?.()
   }, [dismissDialogs, settle])
 
-  /** Escape and the backdrop (spec §2.2): back one dialog if two are stacked, otherwise close the top one. */
+  /** Escape and the backdrop (spec §2.2): back one dialog if two are stacked, otherwise close the top one.
+   *  Asks nothing: the reader's word reaches it through readerStepBack. */
   const stepDialogBack = useCallback(() => {
     const dialogsNow = stackRef.current.filter(isDialog)
     if (dialogsNow.length > 1) back()
     else dismissDialogs(dialogsNow)
   }, [back, dismissDialogs])
 
+  /** The reader's closes (2026-12-09 dialog polish spec §4.2, D35): each asks "Discard your changes?"
+   *  first when what it would put away is unsaved (dialog/discard.ts). close(), back() and stepDialogBack()
+   *  stay as they are for programmatic callers, which never ask. The × puts the whole layer away, and
+   *  asks once if any dialog in it is unsaved. */
+  const readerClose = useCallback(() => {
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, stackRef.current.filter(isDialog), () => close())
+  }, [confirm, close])
+  /** Escape, the dim, the header's Back and the browser's Back (§4.3): one level, as stepDialogBack does —
+   *  asking first when the top dialog is unsaved. */
+  const readerStepBack = useCallback(() => {
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, stackRef.current.filter(isDialog).slice(-1), stepDialogBack)
+  }, [confirm, stepDialogBack])
+
   const closeFromBackdrop = () => {
     const pressed = backdropPress.current
     backdropPress.current = false
     const top = stackRef.current.filter(isDialog).at(-1)
-    // Form dialogs ignore it (D6): a stray click must not put a form away mid-entry. And only a press
-    // that began on the backdrop counts (M13): a drag out of a field that ends on the scrim is no close.
+    // Only a press that began on the backdrop counts (M13): a drag out of a field that ends on the scrim
+    // is no close, nor is a press that answered the question (D35). Forms close from it too (D33,
+    // replacing D6), asking first when they would lose what was typed; a dialog that must never close
+    // this way may still say so (closeOnBackdrop false), and none does.
     if (!pressed || top === undefined || top.busy === true || top.closeOnBackdrop === false) return
-    stepDialogBack()
+    readerStepBack()
   }
 
   /** Persisted on change, not on mount: a reader who never touched the control keeps following the
@@ -675,9 +706,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       const dialogsNow = current.filter(isDialog)
       if (dialogsNow.length > 0) {
         if (event.key === 'Escape') {
-          // The key is the dialog's even while its work holds it: claimed, and nothing closes.
+          // The key is the dialog's even while its work holds it: claimed, and nothing closes. Otherwise
+          // the reader's word, through the question when the top dialog is unsaved (D35).
           event.preventDefault()
-          if (dialogsNow[dialogsNow.length - 1].busy !== true) stepDialogBack()
+          if (dialogsNow[dialogsNow.length - 1].busy !== true) readerStepBack()
         } else if (event.key === 'Tab' && dialogRef.current !== null) {
           trapDialogTab(event, dialogRef.current)
         }
@@ -696,7 +728,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     }
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
-  }, [back, closeDock, stepDialogBack])
+  }, [back, closeDock, readerStepBack])
 
   // The assistant launcher sits BESIDE a dock, not under it (spec §2.2): assistant.css reads this.
   useEffect(() => {
@@ -842,11 +874,11 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
         {dialog !== undefined && createPortal(
           <div
             className="dialog-layer"
-            onPointerDown={(event) => { backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') }}
+            onPointerDown={(event) => { backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !questionOpen.current }}
             onClick={() => { backdropPress.current = false }}
           >
             {/* A press on the scrim never moves the caret (round 3): a browser's mousedown on what cannot take
-                it puts it on <body> — out of the field of a form that ignores the backdrop (D6), and out of
+                it puts it on <body> — out of the field that Keep editing hands back to (D35), and out of
                 the dialog layer, so the next Escape reached whatever lies under the dialog too. Only the
                 mousedown: cancelling the pointerdown would suppress that very mousedown, the one event every
                 browser lets cancel the focus change. The click still comes (M13) and closes where it may. */}
@@ -866,7 +898,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             >
               <header className="dialog-header">
                 {dialogBelow !== undefined && (
-                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={back}>
+                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={readerStepBack}>
                     <ChevronLeft size={14} aria-hidden="true" />
                   </BusyButton>
                 )}
@@ -881,8 +913,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 </div>
                 {dialog.actions && <div className="dialog-actions">{dialog.actions}</div>}
                 {/* Quiet while the entry's work is in flight, the house way (BusyButton): aria-disabled
-                    and the press swallowed, never natively disabled — the caret it holds stays put. */}
-                <BusyButton type="button" className="dialog-icon-button" aria-label={closeLabel} title={closeLabel} inert={dialogBusy} onClick={() => close()}>
+                    and the press swallowed, never natively disabled — the caret it holds stays put. Its
+                    tooltip names Escape (2026-12-09 dialog polish spec §7.2); "Discard your changes?"
+                    stands beside it (D35). */}
+                <BusyButton ref={closeRef} type="button" className="dialog-icon-button dialog-close" aria-label={closeLabel} title={`${closeLabel} · Esc`} aria-keyshortcuts="Escape" inert={dialogBusy} onClick={readerClose}>
                   <X size={14} aria-hidden="true" />
                 </BusyButton>
               </header>

@@ -20,8 +20,14 @@ export interface DialogProps {
   keepMounted?: boolean
   /** The dialog's own work is in flight: ×, Escape and the backdrop hold. */
   busy?: boolean
-  /** Form dialogs pass false (spec D6). */
+  /** Default true: a press on the dim closes it, forms included (2026-12-09 dialog polish spec D33,
+   *  replacing D6). False is for a dialog that must never close this way; none passes it. */
   closeOnBackdrop?: boolean
+  /** Closing now would throw away input the reader typed, which this dialog does not keep (2026-12-09
+   *  dialog polish spec D34): the reader's closes — ×, Escape, the dim, Back — ask "Discard your
+   *  changes?" first (D35). The page's word: it agrees with the foot's "Unsaved changes". Default false,
+   *  as for a dialog that keeps its draft. */
+  unsaved?: boolean
   /** Where the caret goes when the dialog closes; default the element focused when it opened. Read as
    *  it closes (review I-2), so a ref to a slot rendered after the dialog counts even when it opened on
    *  mount, before that ref was set. */
@@ -89,7 +95,7 @@ class ExitCopy extends Component<ExitCopyProps> {
  */
 export default function Dialog({
   id, open, title, subtitle, size, keepMounted = false, busy = false, closeOnBackdrop, returnTo, onClose, actions,
-  initialFocus, closeLabel = 'Close', children,
+  initialFocus, closeLabel = 'Close', unsaved = false, children,
 }: DialogProps) {
   const panel = useDetailPanel()
   const openPanel = panel?.open
@@ -111,7 +117,7 @@ export default function Dialog({
   if (!open && !live && session) setSession(false)
   const openNow = useLatest(open)
   const keepNow = useLatest(keepMounted)
-  const props = useLatest({ title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel, onClose, returnTo })
+  const props = useLatest({ title, subtitle, size, busy, closeOnBackdrop, unsaved, actions, closeLabel, onClose, returnTo })
   // The Dialog is mounted: a host leaving the body parks in the holder rather than dropping out.
   const alive = useRef(false)
   // initialFocus waits for the open it belongs to.
@@ -150,6 +156,7 @@ export default function Dialog({
       size: current.size,
       busy: current.busy,
       closeOnBackdrop: current.closeOnBackdrop,
+      unsaved: current.unsaved,
       actions: current.actions,
       closeLabel: current.closeLabel,
       returnTo: () => resolve(props.current.returnTo) ?? null,
@@ -163,8 +170,8 @@ export default function Dialog({
   // Prop changes while open reach the header.
   useLayoutEffect(() => {
     if (!open || updatePanel === undefined) return
-    updatePanel(id, { title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel })
-  }, [open, id, updatePanel, title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel])
+    updatePanel(id, { title, subtitle, size, busy, closeOnBackdrop, unsaved, actions, closeLabel })
+  }, [open, id, updatePanel, title, subtitle, size, busy, closeOnBackdrop, unsaved, actions, closeLabel])
 
   // keepMounted: closed, the host waits in the holder from the start (ids resolve, `closest('[hidden]')`).
   // Insertion effects keep the host's place in the document (review M-3): they run in the commit's
