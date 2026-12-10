@@ -223,12 +223,16 @@ export default function FilingStatusMenu({
         Change…
       </button>
       <InfoHint text="Which bracket tables the engine walks for this year, and whose inputs count on its return. A year you add starts as Married filing jointly when your marriage date (Settings → Household) is on or before its Dec 31, and as Single otherwise." />
+      {/* "Keep {label}" stays live while the change is on the wire, and a close made then is no change: only a
+          close that finds the page's PATCH settled says "Changed" — the change's own, which commits with
+          `saving` going false (2026-12-09 dialog polish spec §6.1). */}
       <Dialog
         id="taxes:filing-status"
         open={open}
         title={`Filing status for ${year}`}
         size="m"
         busy={saving}
+        beat={!saving}
         returnTo={triggerRef}
         initialFocus={checkedRef}
         onClose={close}

@@ -205,7 +205,10 @@ export default function EventDetails({
       {/* Mounted on open, small, a form: a click outside closes it as Escape does (D33, replacing D6),
           asking first when a typed figure or note would be lost (D35). The event's override in flight —
           this figure's save — holds it (busy). Its first field takes the caret (the amount box selects
-          its figure on focus). Generated events only. */}
+          its figure on focus). Generated events only. Its Cancel stays live while an override is on the
+          wire (this save, or a toast's Undo): a close made then is no save, so only a close that finds the
+          override settled says "Saved" — the save's own, which commits with the page's `saving` going
+          false (2026-12-09 dialog polish spec §6.1). */}
       {generated && (
         <Dialog
           id={`calendar-figure:${event.key}`}
@@ -214,6 +217,7 @@ export default function EventDetails({
           size="s"
           unsaved={unsaved}
           busy={saving}
+          beat={!saving}
           returnTo={figureButtonRef}
           initialFocus={FIELDS}
           onClose={closeFigure}

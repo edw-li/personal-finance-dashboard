@@ -173,6 +173,20 @@ const chipIn = (day: string, prefix: string) =>
   ) as HTMLElement
 const v2Body = { amount: null, direction: 'neutral', recurrence: 'none', until: null }
 
+/** jsdom has no Element.animate, and without it the dialog layer keeps no exit copy: stubbed for the tests about
+ *  what that copy says (2026-12-09 dialog polish spec §6.1), then taken away again. */
+async function withAnimate(run: () => Promise<void>): Promise<void> {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+  try {
+    await run()
+  } finally {
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+  }
+}
+/** The exit copy holding its success beat, and the word its Save says there. */
+const beating = () => document.querySelector('.dialog-layer.is-beating')
+const successWord = () => document.querySelector('.dialog-layer .busy-button.is-success .busy-button-label')?.textContent ?? null
+
 beforeEach(() => {
   vi.clearAllMocks()
   clearSnapshots()
@@ -634,6 +648,36 @@ describe('CalendarPage — Your figure over the popover and over the day', () =>
     await waitFor(() =>
       expect(document.activeElement).toBe(within(popover() as HTMLElement).getByRole('button', { name: 'Your figure' })),
     )
+  })
+
+  // Its Cancel stays live while an override is on the wire, and a close made then is no save: only the save's own
+  // close — which finds the override settled — says "Saved" (2026-12-09 dialog polish spec §6.1, review A2).
+  it('a Cancel pressed while the figure is on the wire plays no "Saved"; the save that closes it does', async () => {
+    await withAnimate(async () => {
+      let finish: (value: Awaited<ReturnType<typeof putCalendarOverride>>) => void = () => {}
+      vi.mocked(putCalendarOverride).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+      const figure = await openFromPopover()
+      fireEvent.change(within(figure).getByLabelText('Amount you paid'), { target: { value: '2350' } })
+      const save = within(figure).getByRole('button', { name: 'Save figure' })
+      fireEvent.click(save)
+      await waitFor(() => expect(save.getAttribute('aria-busy')).toBe('true'))
+      fireEvent.click(within(figure).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })).toBeNull())
+      expect(beating()).toBeNull()
+      expect(successWord()).toBeNull()
+      await act(async () => finish({ key: Q3_KEY, done: false, hidden: false, note: null, amount: '2350' }))
+      expect(successWord()).toBeNull()
+
+      const trigger = () => within(popover() as HTMLElement).getByRole('button', { name: 'Your figure' })
+      await waitFor(() => expect(trigger().getAttribute('aria-disabled')).toBeNull())
+      fireEvent.click(trigger())
+      const again = await screen.findByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })
+      fireEvent.change(within(again).getByLabelText('Amount you paid'), { target: { value: '2410' } })
+      fireEvent.click(within(again).getByRole('button', { name: 'Save figure' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: `Your figure — ${Q3_LABEL}` })).toBeNull())
+      expect(beating()).not.toBeNull()
+      expect(successWord()).toBe('Saved')
+    })
   })
 
   // The dialog's content is portaled, but React events follow the React tree — and the popover's dialog
@@ -1178,6 +1222,41 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
     expect(createCustomEvent).toHaveBeenCalledTimes(1)
     await act(async () => answer(saved(todayIso())))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  // Its Cancel is a plain button, live while the save is on the wire, and a close made then commits while the
+  // dialog is still busy — as the save's own close does. Only the save's says "Saved" (2026-12-09 dialog polish
+  // spec §6.1, review A1).
+  it('a Cancel pressed while the save is on the wire plays no "Saved"; the save that closes it does', async () => {
+    await withAnimate(async () => {
+      let answer: (value: Awaited<ReturnType<typeof createCustomEvent>>) => void = () => {}
+      vi.mocked(createCustomEvent).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+      renderInShell()
+      await screen.findByRole('grid')
+      fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+      const first = await screen.findByRole('dialog', { name: 'Add event' })
+      fireEvent.change(within(first).getByLabelText('Title'), { target: { value: 'Trip' } })
+      fireEvent.click(within(first).getByRole('button', { name: 'Save event' }))
+      await waitFor(() => expect(within(first).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBe('true'))
+      fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      // The plain fade of what closed.
+      expect(document.querySelector('.dialog-layer.is-leaving')).not.toBeNull()
+      expect(beating()).toBeNull()
+      expect(successWord()).toBeNull()
+      // The request answering later says nothing either: the form it would close is already gone.
+      await act(async () => answer(saved(todayIso())))
+      expect(successWord()).toBeNull()
+
+      vi.mocked(createCustomEvent).mockResolvedValueOnce(saved(todayIso(), 100))
+      fireEvent.click(screen.getByRole('button', { name: 'Add event' }))
+      const second = await screen.findByRole('dialog', { name: 'Add event' })
+      fireEvent.change(within(second).getByLabelText('Title'), { target: { value: 'Dentist' } })
+      fireEvent.click(within(second).getByRole('button', { name: 'Save event' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(beating()).not.toBeNull()
+      expect(successWord()).toBe('Saved')
+    })
   })
 
   it('leaving the page takes the dialog and its form with it', async () => {

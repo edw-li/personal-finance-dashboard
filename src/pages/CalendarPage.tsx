@@ -152,6 +152,10 @@ export default function CalendarPage() {
   const saveState = useSaveState({ dirty: formDirty })
   const clearSaveError = saveState.clearError
   const saving = saveState.status === 'saving'
+  // The form's close was its save's (2026-12-09 dialog polish spec §6.1): its dialog's exit copy may say "Saved".
+  // Set with the close a save makes; cleared by Cancel — a plain button, live while the save is on the wire, whose
+  // close commits while the dialog is still busy, as the save's own does — and by every open.
+  const [closedBySave, setClosedBySave] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Set<string>>(new Set())
   const [overriding, setOverriding] = useState<Set<string>>(new Set())
@@ -394,6 +398,7 @@ export default function CalendarPage() {
   // over stable setters and a ref: the arrival effect depends on it.
   const openAddForm = useCallback((day?: string) => {
     setForm({ mode: 'add', day })
+    setClosedBySave(false)
     const initial = { ...EMPTY_FIELDS, date: day ?? cursorRef.current }
     setFields(initial)
     setBaseline(initial)
@@ -438,6 +443,7 @@ export default function CalendarPage() {
     if (event.id === null) return
     const stored = storedBody(event)
     setForm({ mode: 'edit', id: event.id })
+    setClosedBySave(false)
     // Every field the PATCH will replace is stashed here, money and series included: the
     // form IS the body, so a field the form never showed would be sent as its empty value.
     const initial: EventFields = {
@@ -499,6 +505,7 @@ export default function CalendarPage() {
       const saved = await (form.mode === 'add' ? createCustomEvent(body) : updateCustomEvent(form.id, body))
       landingRef.current = { id: saved.id, day: body.date }
       setBaseline(fields)
+      setClosedBySave(true)
       setForm(null)
       await landOn(body.date)
       setFocusTick((tick) => tick + 1)
@@ -512,6 +519,7 @@ export default function CalendarPage() {
   }
 
   const cancelForm = () => {
+    setClosedBySave(false)
     setForm(null)
     setFormError(null)
     saveState.clearError()
@@ -804,7 +812,8 @@ export default function CalendarPage() {
           click outside (D33, replacing D6) are Cancel, asked about first when the form holds changes
           (D35); the save in flight holds it. After the header (its returnTo, the landmark that outlives
           every other opener); its content is never gated on `open`, so the exit copy shows the form
-          that closed. */}
+          that closed. Only the close its save makes says "Saved" on that copy (`closedBySave`): the
+          form's Cancel stays live while the save runs. */}
       {hasPanel && (
         <Dialog
           id={FORM_DIALOG_ID}
@@ -813,6 +822,7 @@ export default function CalendarPage() {
           size="m"
           unsaved={formDirty}
           busy={saving}
+          beat={closedBySave}
           returnTo={addEventBtnRef}
           onClose={cancelForm}
         >
