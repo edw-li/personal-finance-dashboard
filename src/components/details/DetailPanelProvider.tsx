@@ -402,7 +402,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
 
   // Back closes the top dialog (2026-12-09 dialog polish spec §4.3, D36): the open layer owns one history
   // entry. Made in the first render, because a <Dialog> open on mount arms it from its own layout effect,
-  // before any effect of the provider runs; it listens from the attach effect below stepDialogBack.
+  // before any effect of the provider runs; it hears pops from the attach effect below stepDialogBack.
   const [dialogHistory] = useState(createDialogHistory)
 
   /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,

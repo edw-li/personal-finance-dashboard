@@ -9,11 +9,11 @@
  * - arm(): the layer filled. Push the dialog entry, once per layer: a dialog stacked on another arms
  *   nothing new.
  * - A pop from the dialog entry to the entry just below it is the reader's Back. It is swallowed: the
- *   listener runs in the capture phase on window (at the target, capture listeners run before the
- *   router's bubble listener, whenever either was added) and ends with stopImmediatePropagation, so the
- *   router never sees it and the page never re-renders for it. The URL is carried down, and the top
- *   dialog is put away as Escape would (onBack), unless it is busy (§4.4). A layer still open then
- *   takes its entry back: each Back steps one level, and a dialog that declined to close keeps its entry.
+ *   module's popstate listener hears it before the router's (see below) and ends it with
+ *   stopImmediatePropagation, so the router never sees it and the page never re-renders for it. The URL
+ *   is carried down, and the top dialog is put away as Escape would (onBack), unless it is busy (§4.4). A
+ *   layer still open then takes its entry back: each Back steps one level, and a dialog that declined to
+ *   close keeps its entry.
  * - release(): the layer emptied another way (×, Escape, the dim, a save, a page's own close). On the
  *   next task, if it is still empty and the dialog entry is still the current one, step back over it,
  *   and swallow that pop too. If a router push moved on, the entry stays behind it, stale: stepping back
@@ -27,7 +27,17 @@
  *   no mark. The address bar then always matches the router's location, and a replace made while a
  *   dialog was open stays a replace: no extra entry.
  *
- * Two departures from §4.3, both for Chromium's history manipulation intervention (Chromium's
+ * One popstate listener, the module's, added as the module loads (§4.3 step 2). On window, Chromium runs
+ * an event's listeners in the order they were added, whatever their capture flag (verified in Edge 158),
+ * and React 19 renders the router's popstate transition synchronously, inside the router's own listener.
+ * A listener added after the router's (as attach() would add one: the provider mounts behind the
+ * sign-in splash, after the router has listened) hears each pop only once the router has rendered it and
+ * the `idx` the pop came from is overwritten: too late to swallow it, and misread. The provider's module
+ * loads with the app, before any router mounts; attach() and its detach only point that listener at a
+ * dialog history, or away. The reader's input is heard there too, for as long: activation is the
+ * document's, not a provider's.
+ *
+ * Two rules for Chromium's history manipulation intervention (§4.3 steps 1 and 3; Chromium's
  * docs/history_manipulation_intervention.md). When a document adds an entry without a user activation,
  * the browser's Back button skips the entry it left, and every same-document entry shares that state;
  * after a back or forward the document's earlier activations no longer count for a new entry, until a
@@ -36,13 +46,13 @@
  *   entry (the reader's Back, or our own step back), it is right ahead of the reader; while the reader
  *   stays right below it, a layer that is open on the next task (a dialog below, a busy one, one opened
  *   since) steps forward onto it (history.forward()), and writes the router's latest URL and state into
- *   it if they changed. §4.3's push there would let the next Back — a stacked dialog's, a busy one's —
- *   skip the whole app.
+ *   it if they changed. A push there would let the next Back — a stacked dialog's, a busy one's — skip
+ *   the whole app.
  * - A push needs an activation since the last pop (an activation-triggering input event: a key other
  *   than Esc, a mouse press, a touch's end; or a click) on a document that has been activated
  *   (navigator.userActivation.hasBeenActive). Without one the layer goes without an entry, as before
  *   D36: a dialog that opens on a cold load, or on a page reached by Back. Where the API is missing
- *   (jsdom, an older engine) the push goes ahead, as §4.3 has it.
+ *   (jsdom, an older engine) the push goes ahead.
  *
  * Off unless the router's location IS the current history entry (the tracker says so, from inside a
  * <Router>): under a MemoryRouter, or with no router, nothing is ever pushed.
@@ -50,9 +60,11 @@
  * Not handled (§4.3 step 8): a page reloaded on a dialog entry (its base is another document, so the
  * entry is left alone), and multi-step jumps through the browser's history menu (they go to the router:
  * a page's own dialog closes as its page unmounts, a provider-owned one stays open, without an entry).
- * Nor the races inside the few milliseconds one of our own traversals is in flight: a router push then
- * (jsdom cancels our traversal; a browser may still run it, from the new entry), or a router replace
- * whose commit comes after our step forward has landed (the dialog entry keeps the URL before it).
+ * Nor the races of a few milliseconds: a router push while one of our own traversals is in flight (jsdom
+ * cancels our traversal; a browser may still run it, from the new entry); a router replace whose commit
+ * comes after our step forward has landed (the dialog entry keeps the URL before it); a Back within the
+ * render of a replace made in a dialog (the entry below takes the URL before the replace); and Backs on
+ * stacked dialogs closer together than our step forward takes.
  */
 
 /** history.state as React Router writes it (`usr`, `key`, `idx`, and `masked` for a masked location),
@@ -76,6 +88,32 @@ const DOCUMENT_MARK = `dialog-${Math.random().toString(36).slice(2, 10)}`
  *  than Esc, a mouse press, a touch's end), and a click (an assistive technology's press may come as a
  *  click alone). Heard in the capture phase on window: before any handler of the page opens a dialog. */
 const ACTIVATION_EVENTS = ['keydown', 'mousedown', 'touchend', 'click'] as const
+
+/** The attached dialog history's popstate handler: what the module's listener calls. */
+let attachedPop: ((event: PopStateEvent) => void) | null = null
+
+/** The reader's activation since the last pop: what a new entry needs (Chromium's intervention). */
+let activated = false
+
+function onActivation(event: Event) {
+  if (event.type !== 'keydown' || (event as KeyboardEvent).key !== 'Escape') activated = true
+}
+
+function onPopstate(event: PopStateEvent) {
+  // Any back or forward: the activations before it no longer count for a new entry.
+  activated = false
+  attachedPop?.(event)
+}
+
+if (typeof window !== 'undefined') {
+  // A capture listener as well, so an engine that runs capture listeners first at the target agrees.
+  window.addEventListener('popstate', onPopstate, true)
+  for (const type of ACTIVATION_EVENTS) window.addEventListener(type, onActivation, { capture: true, passive: true })
+}
+
+// Run again by a hot update, the module would listen after the router: reload the page instead (Vite's
+// hot.decline() does nothing).
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload())
 
 function readState(): EntryState | null {
   const state: unknown = window.history.state
@@ -122,9 +160,9 @@ export interface DialogHistory {
    *  `idx`, and the dialog entry's latest URL and state while it is the current one. `routerKey` is the
    *  rendered location's key: equal to the entry's under a BrowserRouter, which turns the feature on. */
   noteLocation: (routerKey: string) => void
-  /** Listen to popstate and to the reader's input (capture, on window), with the provider's answers,
-   *  until the returned function is called. A layout effect's pair: StrictMode's rehearsal detaches and
-   *  attaches again, and the armed entry is kept across it. */
+  /** Point the module's popstate listener at this history, with the provider's answers, until the
+   *  returned function is called. Adds and removes no listener. A layout effect's pair: StrictMode's
+   *  rehearsal detaches and attaches again, and the armed entry is kept across it. */
   attach: (options: DialogHistoryOptions) => () => void
 }
 
@@ -140,8 +178,8 @@ interface Traversal {
 
 /** Pure, so the provider can make it during render (no listener, no history call until it is used). */
 export function createDialogHistory(): DialogHistory {
-  // The provider's answers, from attach() on. Only listeners and timers read them, and those exist only
-  // while attached.
+  // The provider's answers, from attach() on. Only the popstate handler and timers read them, and those
+  // run only while attached.
   let hooks: DialogHistoryOptions = { onBack: () => {}, hasDialogs: () => false, topBusy: () => false }
   const hasDialogs = () => hooks.hasDialogs()
   // The router's location is the current history entry's: a BrowserRouter's. Latched by the tracker.
@@ -156,8 +194,6 @@ export function createDialogHistory(): DialogHistory {
   // while the reader stays on the entry right below it.
   let ahead: number | null = null
   let traversal: Traversal | null = null
-  // An activation-triggering event since the last pop: what a new entry needs (Chromium's intervention).
-  let activated = false
   let releaseTimer: number | null = null
   let rearmTimer: number | null = null
 
@@ -248,17 +284,11 @@ export function createDialogHistory(): DialogHistory {
     }
   }
 
-  function onActivation(event: Event) {
-    if (event.type !== 'keydown' || (event as KeyboardEvent).key !== 'Escape') activated = true
-  }
-
   function onPop(event: PopStateEvent) {
     const state = readState()
     const idx = idxOf(state)
     const from = currentIdx
     currentIdx = idx
-    // Any back or forward: the activations before it no longer count for a new entry.
-    activated = false
     // The reader moved: no entry of ours is right ahead, unless this pop leaves one there (below).
     ahead = null
 
@@ -337,15 +367,13 @@ export function createDialogHistory(): DialogHistory {
   function attach(options: DialogHistoryOptions) {
     hooks = options
     attached = true
-    window.addEventListener('popstate', onPop, true)
-    for (const type of ACTIVATION_EVENTS) window.addEventListener(type, onActivation, { capture: true, passive: true })
+    attachedPop = onPop
     // A decision a detach cancelled (StrictMode's rehearsal, an effect run again): take it now.
     if (armed !== null && !hasDialogs()) release()
     else if (armed === null && traversal === null && hasDialogs()) scheduleRearm()
     return () => {
       attached = false
-      window.removeEventListener('popstate', onPop, true)
-      for (const type of ACTIVATION_EVENTS) window.removeEventListener(type, onActivation, { capture: true })
+      if (attachedPop === onPop) attachedPop = null
       clearTimers()
     }
   }

@@ -11,6 +11,45 @@ import { createDialogHistory, isDialogEntry } from './dialogHistory'
 // replaceState, and an asynchronous history.back()/go() that fires popstate two tasks later — so every
 // traversal below is awaited, and the router is a real BrowserRouter.
 
+interface Added {
+  type: string
+  listener: unknown
+  options: unknown
+}
+
+// In place before this file's imports load dialogHistory, whose popstate listener is added as it loads.
+const listening = vi.hoisted(() => {
+  // On window, Chromium runs an event's listeners in the order they were added, whatever their capture
+  // flag (verified in Edge 158); jsdom, as the DOM standard has it, runs the capture listeners first.
+  // Every popstate listener is made a capture listener here, so that jsdom too runs them in the order
+  // they were added: the router's, added as it mounts, after the module's. A listener added late (as a
+  // provider's own would be, behind the sign-in splash) cannot hide behind its capture flag.
+  const asCapture = <T extends boolean | EventListenerOptions | undefined>(type: string, options: T) =>
+    type !== 'popstate' ? options : typeof options === 'object' ? { ...options, capture: true } : true
+  const add = window.addEventListener.bind(window)
+  const remove = window.removeEventListener.bind(window)
+  const added: Added[] = []
+  const removed: Added[] = []
+  window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    added.push({ type, listener, options })
+    add(type, listener, asCapture(type, options))
+  }) as typeof window.addEventListener
+  window.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+    removed.push({ type, listener, options })
+    remove(type, listener, asCapture(type, options))
+  }) as typeof window.removeEventListener
+  // Every pop, heard first: added before the module's listener.
+  const pops = new Set<unknown[]>()
+  const recorder = (event: Event) => {
+    for (const sink of pops) sink.push((event as PopStateEvent).state)
+  }
+  window.addEventListener('popstate', recorder, true)
+  return { added, removed, pops, recorder }
+})
+
+/** Every listener added on window while this file's imports loaded (dialogHistory's among them). */
+const addedAtLoad = listening.added.slice()
+
 /** Every location the router rendered, in order. A pop the provider swallows adds none. */
 let rendered: Location[] = []
 const undo: (() => void)[] = []
@@ -83,21 +122,23 @@ const state = () => window.history.state as { idx?: number; key?: string; usr?: 
 const idx = () => state()?.idx
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const dialog = () => screen.queryByRole('dialog')
+const closeX = () => fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
 
 /** Real time passes inside act: timers fire, a traversal lands, and any React update it causes is
  *  flushed before the assertions that follow — so "nothing changed" is a real observation. */
 const ticks = (ms = 30) => act(() => new Promise<void>((resolve) => { window.setTimeout(resolve, ms) }))
 
-/** Every pop, seen first: a capture listener added before the provider's runs before it at the target. */
+/** Every pop from here on, the swallowed ones included: the recorder was added before the module's
+ *  listener. */
 function watchPops() {
   const pops: unknown[] = []
-  const listener = (event: PopStateEvent) => { pops.push(event.state) }
-  window.addEventListener('popstate', listener, true)
-  undo.push(() => window.removeEventListener('popstate', listener, true))
+  listening.pops.add(pops)
+  undo.push(() => listening.pops.delete(pops))
   return pops
 }
 
-/** A bubble listener on window, as React Router's own is: it must never hear a swallowed pop. */
+/** A listener on window added after the module's, as React Router's own is: it must never hear a
+ *  swallowed pop. */
 function routerSideSpy() {
   const spy = vi.fn()
   window.addEventListener('popstate', spy)
@@ -134,22 +175,25 @@ afterEach(async () => {
 })
 
 describe('the platform rules §4.3 relies on', () => {
-  it('runs a capture listener at the target before an earlier bubble listener, and stopImmediatePropagation keeps that one from running', () => {
+  it("runs window's popstate listeners in the order they were added, whatever their capture flag, as Chromium does (emulated here); stopImmediatePropagation keeps the later ones from running", () => {
     const order: string[] = []
-    const bubble = () => order.push('bubble')
+    const bubble = () => order.push('bubble, added first')
     const capture = (event: Event) => {
-      order.push('capture')
+      order.push('capture, added second')
       event.stopImmediatePropagation()
     }
+    const later = () => order.push('capture, added third')
     window.addEventListener('popstate', bubble)
     window.addEventListener('popstate', capture, true)
+    window.addEventListener('popstate', later, true)
     try {
       window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
     } finally {
       window.removeEventListener('popstate', bubble)
       window.removeEventListener('popstate', capture, true)
+      window.removeEventListener('popstate', later, true)
     }
-    expect(order).toEqual(['capture'])
+    expect(order).toEqual(['bubble, added first', 'capture, added second'])
   })
 
   it("numbers on from the dialog entry: the router's push reads idx from history.state, and its replace keeps idx but drops the mark", async () => {
@@ -167,6 +211,32 @@ describe('the platform rules §4.3 relies on', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Open source' }))
     await screen.findByRole('heading', { name: 'Other page' })
     expect(idx()).toBe(base + 2)
+  })
+})
+
+describe('listening: one popstate listener, the module\'s, added before any router (spec §4.3 step 2)', () => {
+  it('adds its popstate listener as the module loads, before anything renders: one, in the capture phase', () => {
+    const popstate = addedAtLoad.filter((entry) => entry.type === 'popstate' && entry.listener !== listening.recorder)
+    expect(popstate).toEqual([{ type: 'popstate', listener: expect.any(Function), options: true }])
+  })
+
+  it('attach and detach add and remove no listener: they point the module\'s at a history, or away', () => {
+    const added = listening.added.length
+    const removed = listening.removed.length
+    const history = createDialogHistory()
+    const detach = history.attach({ onBack: () => {}, hasDialogs: () => false, topBusy: () => false })
+    detach()
+    expect(listening.added.length).toBe(added)
+    expect(listening.removed.length).toBe(removed)
+  })
+
+  it('leaves the router as the only popstate listener a mount adds and an unmount removes', () => {
+    const added = listening.added.length
+    const removed = listening.removed.length
+    const view = renderApp()
+    view.unmount()
+    expect(listening.added.slice(added).filter((entry) => entry.type === 'popstate')).toHaveLength(1)
+    expect(listening.removed.slice(removed).filter((entry) => entry.type === 'popstate')).toHaveLength(1)
   })
 })
 
@@ -201,7 +271,7 @@ describe('Back closes the top dialog (spec §4.3, D36)', () => {
     click('Open first')
     const seen = rendered.length
 
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    closeX()
     expect(dialog()).toBeNull()
     await waitFor(() => expect(idx()).toBe(base))
     await ticks()
@@ -354,7 +424,7 @@ describe('carrying the URL down (spec §4.3 step 5)', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
     const routerKey = rendered.at(-1)?.key
 
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    closeX()
     await waitFor(() => expect(idx()).toBe(base))
     await ticks()
     expect(window.location.pathname + window.location.search).toBe('/?month=2026-10')
@@ -397,7 +467,7 @@ describe('carrying the URL down (spec §4.3 step 5)', () => {
     renderApp()
     const base = idx()!
     click('Open first')
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    closeX()
     // The release task has run history.back(); the page replaces its entry before that pop lands.
     await new Promise((resolve) => setTimeout(resolve, 0))
     click('Next month')
@@ -417,7 +487,7 @@ describe('taking the entry back: a step forward, never a new push (Chromium hist
     const length = window.history.length
     const base = idx()!
     click('Open first')
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    closeX()
     await waitFor(() => expect(idx()).toBe(base))
     await ticks()
     // The page's own replace, with the old dialog entry still ahead: a copy of the URL before it.
@@ -568,7 +638,7 @@ describe('stale dialog entries (spec §4.3 steps 4 and 6)', () => {
     const base = idx()!
     const href = window.location.href
     click('Open first')
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Close details' }))
+    closeX()
     await waitFor(() => expect(idx()).toBe(base))
     await ticks()
     const seen = rendered.length
@@ -676,15 +746,23 @@ describe('where the feature is off', () => {
   })
 })
 
-describe('mounting', () => {
-  it('works for a provider mounted after the router, as the app mounts it behind its splash: the router listened first', async () => {
-    const routerSide = routerSideSpy()
-    function Splash() {
-      const [ready, setReady] = useState(false)
-      return ready ? routes : <button type="button" onClick={() => setReady(true)}>Sign in</button>
-    }
-    render(<BrowserRouter><Splash /></BrowserRouter>)
-    click('Sign in')
+/** The app's order: the provider mounts behind the sign-in splash, after the router has listened. A
+ *  listener added in between, after the module's and before the provider attaches (as the router's own
+ *  is), must never hear a swallowed pop. */
+function renderBehindSplash() {
+  function Splash() {
+    const [ready, setReady] = useState(false)
+    return ready ? routes : <button type="button" onClick={() => setReady(true)}>Sign in</button>
+  }
+  render(<BrowserRouter><Splash /></BrowserRouter>)
+  const routerSide = routerSideSpy()
+  click('Sign in')
+  return routerSide
+}
+
+describe('a provider mounted after the router, as the app mounts it behind its splash (Chromium runs the listeners in the order added)', () => {
+  it('Back closes the dialog: the router, and a listener added before the provider attached, never hear it', async () => {
+    const routerSide = renderBehindSplash()
     const base = idx()!
     click('Open first')
     const seen = rendered.length
@@ -693,10 +771,99 @@ describe('mounting', () => {
     await waitFor(() => expect(dialog()).toBeNull())
     await ticks()
     expect(idx()).toBe(base)
+    expect(isDialogEntry(state())).toBe(false)
     expect(routerSide).not.toHaveBeenCalled()
     expect(rendered.length).toBe(seen)
   })
 
+  it('stacked: each Back closes one dialog, and the next one is the router\'s', async () => {
+    const routerSide = renderBehindSplash()
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Go home' }))
+    await screen.findByRole('heading', { name: 'Home page' })
+    const base = idx()!
+    click('Open first')
+    click('Open second')
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Second dialog' })).toBeNull())
+    await waitFor(() => expect(isDialogEntry(state())).toBe(true))
+    await ticks()
+    expect(screen.getByRole('dialog', { name: 'First dialog' })).toBeTruthy()
+    expect(idx()).toBe(base + 1)
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(routerSide).toHaveBeenCalledTimes(1)
+  })
+
+  it('busy: two Backs are swallowed, nothing closes, and nothing is pushed', async () => {
+    const routerSide = renderBehindSplash()
+    const pops = watchPops()
+    const base = idx()!
+    click('Open busy')
+    const pushes = watchPushes()
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    await ticks()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(4))
+    await ticks()
+    expect(screen.getByRole('dialog', { name: 'Busy dialog' })).toBeTruthy()
+    expect(idx()).toBe(base + 1)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(pushes).not.toHaveBeenCalled()
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('a replace made in the dialog stays once × closes it: the router never hears the step back', async () => {
+    const routerSide = renderBehindSplash()
+    const base = idx()!
+    click('Open first')
+    click('Step month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
+    const seen = rendered.length
+
+    closeX()
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    expect(window.location.search).toBe('?month=2026-10')
+    expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10')
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('a replace made in the dialog stays once Back closes it', async () => {
+    const routerSide = renderBehindSplash()
+    const base = idx()!
+    click('Open first')
+    click('Step month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10'))
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(dialog()).toBeNull())
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(window.location.search).toBe('?month=2026-10')
+    expect(screen.getByTestId('where').textContent).toBe('/?month=2026-10')
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
+  })
+})
+
+describe('mounting', () => {
   it('arms once under StrictMode, whose rehearsal detaches and attaches again', async () => {
     render(<StrictMode><BrowserRouter>{routes}</BrowserRouter></StrictMode>)
     const length = window.history.length
@@ -710,7 +877,7 @@ describe('mounting', () => {
     expect(idx()).toBe(base)
   })
 
-  it('arms a <Dialog> open on mount, from its own layout effect before the provider has listened', async () => {
+  it('arms a <Dialog> open on mount, from its own layout effect before the provider has attached', async () => {
     function OpenOnMount() {
       const [open, setOpen] = useState(true)
       return <Dialog id="arrival" open={open} title="Arrival dialog" onClose={() => setOpen(false)}><p>Arrived</p></Dialog>
@@ -1017,15 +1184,32 @@ describe('createDialogHistory, alone', () => {
     expect(idx()).toBe(0)
   })
 
-  it('stops hearing the reader once detached', () => {
+  it("counts a press made before any history attached: activation is the document's (the sign-in splash's press)", () => {
     stubActivation(true)
     at(0, 'k-page')
-    const { history, detach } = make()
-    history.noteLocation('k-page')
-    detach()
     fireEvent.click(document.body)
+    const history = createDialogHistory()
+    history.noteLocation('k-page')
+    history.arm()
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(1)
+  })
+
+  it('forgets the reader\'s activation at a pop even with no history attached', async () => {
+    stubActivation(true)
+    at(0, 'k-page')
+    fireEvent.click(document.body)
+    const pops = watchPops()
+    window.history.pushState({ usr: null, key: 'k-next', idx: 1 }, '', '/next')
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(1))
+    const history = createDialogHistory()
+    history.noteLocation('k-page')
     history.arm()
     expect(isDialogEntry(state())).toBe(false)
+    fireEvent.click(document.body)
+    history.arm()
+    expect(isDialogEntry(state())).toBe(true)
   })
 
   it('asks onBack once per Back off the armed entry, and not when the layer is gone by then', async () => {
@@ -1058,5 +1242,42 @@ describe('createDialogHistory, alone', () => {
     undo.push(history.attach({ onBack: () => {}, hasDialogs: () => dialogs, topBusy: () => false }))
     await waitFor(() => expect(idx()).toBe(0))
     expect(isDialogEntry(state())).toBe(false)
+  })
+
+  it('hears no pop once detached: the router has it', async () => {
+    at(0, 'k-page')
+    const routerSide = routerSideSpy()
+    const { history, onBack, detach } = make()
+    history.noteLocation('k-page')
+    history.arm()
+    detach()
+    window.history.back()
+    await waitFor(() => expect(routerSide).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(onBack).not.toHaveBeenCalled()
+    expect(idx()).toBe(0)
+  })
+
+  it('lets only the history attached last hear a pop, and an earlier one\'s late detach leaves it so', async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    // A first history with no dialog of its own: it arms nothing.
+    const first = make({ dialogs: () => false })
+    first.history.noteLocation('k-page')
+    let dialogs = true
+    const second = make({ dialogs: () => dialogs })
+    second.onBack.mockImplementation(() => { dialogs = false })
+    second.history.noteLocation('k-page')
+    second.history.arm()
+    expect(idx()).toBe(1)
+    // As a provider that unmounts after the next one has mounted.
+    first.detach()
+
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(second.onBack).toHaveBeenCalledTimes(1)
+    expect(first.onBack).not.toHaveBeenCalled()
+    expect(idx()).toBe(0)
   })
 })
