@@ -13,6 +13,7 @@ let scrollTo: ReturnType<typeof vi.fn>
 let reduce = false
 const root = document.documentElement
 const innerHeight = window.innerHeight
+const innerWidth = window.innerWidth
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -23,6 +24,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', scrollTo)
   vi.stubGlobal('matchMedia', (query: string) => ({ get matches() { return query.includes('reduce') && reduce } }))
   Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
+  Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true })
   Object.defineProperty(window, 'scrollY', { value: 1000, configurable: true })
   Object.defineProperty(window, 'scrollX', { value: 0, configurable: true })
   // A page 4000px tall in an 800px window: it scrolls from 0 to 3200.
@@ -35,17 +37,19 @@ beforeEach(() => {
 afterEach(() => {
   for (const name of ['scrollHeight', 'clientHeight', 'scrollWidth', 'clientWidth']) Reflect.deleteProperty(root, name)
   Object.defineProperty(window, 'innerHeight', { value: innerHeight, configurable: true })
+  Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true })
   Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
 describe('wheelDelta', () => {
-  it('reads pixels as they are, lines as 16px and pages as the window', () => {
+  it('reads pixels as they are, lines as 16px and pages as the window: its height down, its width across', () => {
     expect(wheelDelta(wheel(30))).toEqual({ left: 0, top: 30 })
     expect(wheelDelta(wheel(3, { deltaMode: 1 }))).toEqual({ left: 0, top: 48 })
     expect(wheelDelta(wheel(-1, { deltaMode: 2 }))).toEqual({ left: 0, top: -800 })
     expect(wheelDelta(wheel(0, { deltaX: 2, deltaMode: 1 }))).toEqual({ left: 32, top: 0 })
+    expect(wheelDelta(wheel(1, { deltaX: -1, deltaMode: 2 }))).toEqual({ left: -1280, top: 800 })
   })
 })
 
@@ -120,13 +124,34 @@ describe('wheelThrough', () => {
     expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 1600, behavior: 'smooth' })
   })
 
-  it('an instant scroll drops a smooth target: the page has moved under it', () => {
+  it('folds small deltas into a smooth scroll under way: an instant one would abort it and stop short', () => {
     const through = createWheelThrough()
     through(wheel(100))
+    // A wheel spinning free, or a touchpad, mixes sizes: each small delta joins the target, from the
+    // target — never from wherever the smooth scroll had got to (the page still reads 1000 here).
     through(wheel(20))
-    Object.defineProperty(window, 'scrollY', { value: 1020, configurable: true })
+    through(wheel(-12))
+    expect(scrollTo.mock.calls).toEqual([
+      [{ left: 0, top: 1100, behavior: 'smooth' }],
+      [{ left: 0, top: 1120, behavior: 'smooth' }],
+      [{ left: 0, top: 1108, behavior: 'smooth' }],
+    ])
+    expect(scrollBy).not.toHaveBeenCalled()
+    // Once the scroll ends, a small delta scrolls at once again, from where the page is.
+    document.dispatchEvent(new Event('scrollend'))
+    through(wheel(20))
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 20, behavior: 'instant' })
+    expect(scrollTo).toHaveBeenCalledTimes(3)
+  })
+
+  it('a small delta keeps the target alive: the 300ms without a wheel counts from the last one', () => {
+    const through = createWheelThrough()
     through(wheel(100))
-    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 1120, behavior: 'smooth' })
+    vi.advanceTimersByTime(250)
+    through(wheel(10))
+    vi.advanceTimersByTime(250)
+    through(wheel(100))
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 1210, behavior: 'smooth' })
   })
 
   it('scrolls every wheel at once under reduced motion', () => {
@@ -134,6 +159,18 @@ describe('wheelThrough', () => {
     createWheelThrough()(wheel(240))
     expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 240, behavior: 'instant' })
     expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('drops a smooth target left from before once motion is reduced: the next scroll counts from the page', () => {
+    const through = createWheelThrough()
+    through(wheel(100))
+    reduce = true
+    through(wheel(100))
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 100, behavior: 'instant' })
+    reduce = false
+    Object.defineProperty(window, 'scrollY', { value: 1300, configurable: true })
+    through(wheel(100))
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 1400, behavior: 'smooth' })
   })
 
   it('scrolls the page sideways where it can', () => {

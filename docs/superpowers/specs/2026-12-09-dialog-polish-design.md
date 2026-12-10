@@ -181,13 +181,16 @@ Replaces D7's "the page holds still".
 - **The dim hands its wheel to the page.** A wheel event on `.dialog-backdrop` scrolls the document by script.
   Programmatic scrolling works under `overflow: hidden`. The page stays `inert`: it scrolls but cannot be
   clicked, hovered or focused.
-  - **Normalized:** `deltaMode` lines × 16px, pages × the window's height.
+  - **Normalized:** `deltaMode` lines × 16px, pages × the window's height (`deltaX`: × its width).
   - **Skipped:** `ctrlKey` (that is a pinch or browser zoom). During a success beat (§6.1) there is no live
     dialog and no lock: a wheel there scrolls the page natively.
-  - **Small deltas** (< 50px, the stream a touchpad sends) scroll at once (`behavior: 'instant'`).
+  - **Small deltas** (< 50px, the stream a touchpad sends) scroll at once (`behavior: 'instant'`), while no
+    smooth scroll is under way.
   - **Large deltas** (a wheel notch) scroll smoothly toward an accumulated target. Each notch adds to the target
-    and calls `scrollTo` again. The target resets when the scroll ends (`scrollend`, or 300ms without a
-    wheel). Under reduced motion every wheel scrolls at once.
+    and calls `scrollTo` again. While the target stands, every delta joins it, small ones too: an instant
+    scroll would abort the smooth one and count from wherever it had got to, so a wheel spinning free, or a
+    touchpad mixing both sizes, would stop short. The target resets when the scroll ends (`scrollend`, or 300ms
+    without a wheel). Under reduced motion every wheel scrolls at once.
   - **Both axes:** `deltaX` scrolls the page sideways, if it can.
 - **What does not change:** the page stays dimmed and inert; the dialog keeps the caret and the Tab loop; the
   scrollbar gutter stays reserved (`scrollbar-gutter: stable`), so nothing shifts sideways when the lock lands.
