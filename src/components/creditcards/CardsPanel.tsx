@@ -33,6 +33,7 @@ import {
 } from '../reorder/orderCopy'
 import { ReorderInstructions, ReorderLiveRegion } from '../reorder/ReorderStatus'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialogShown } from '../portfolio/useAfterDialog'
 import { useReorder } from '../reorder/useReorder'
 import { useRequestCount } from '../reorder/useRequestCount'
 import { useToast } from '../ToastProvider'
@@ -130,18 +131,26 @@ export default function CardsPanel({
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
   const rowFor = (id: number) => document.getElementById(`card-row-${id}`)
+  // The row in view and its flash wait for anything of the dialog layer still on screen — the closed dialog's
+  // exit copy, fading or holding its success beat — where the caret does not (2026-12-09 dialog polish §2.2).
+  const afterShown = useAfterDialogShown()
   const landOnRow = (id: number, flash: boolean) => {
     const row = rowFor(id)
     if (!row) { formFallback()?.focus(); return }
-    revealRow(row)
-    if (flash) flashElement(row)
     row.querySelector<HTMLElement>('[data-row-edit]')?.focus({ preventScroll: true })
+    afterShown(() => {
+      const shown = rowFor(id)
+      if (shown === null) return
+      revealRow(shown)
+      if (flash) flashElement(shown)
+    })
   }
   // Landings wait for the dialog (2026-12-09 dialog surfaces spec §10.1; useRecordFeedback's idiom).
   // While a dialog is open the page under it is inert — a reveal there would move the page behind the
   // scrim — and the provider asks for an edit's Cancel (its ×, Escape) before it lets the page go. A
-  // row asked for then lands in the commit that closes the dialog layer, ahead of the provider's
-  // hand-back to the slot, which finds the caret settled on the row and leaves it there (I1).
+  // row asked for then takes the caret in the commit that closes the dialog layer, ahead of the provider's
+  // hand-back to the slot, which finds the caret settled on the row and leaves it there (I1): one move. Its
+  // reveal and flash wait on for the exit copy to go (landOnRow).
   const dialogOpen = useDetailPanel()?.dialogOpen ?? false
   const layer = useLatest(dialogOpen)
   const heldRow = useRef<{ id: number; flash: boolean } | null>(null)

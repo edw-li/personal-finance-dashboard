@@ -23,6 +23,7 @@ import { useFormDialog } from '../feedback/useFormDialog'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from '../dialog/Dialog'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialogShown } from '../portfolio/useAfterDialog'
 import DragHandle from '../reorder/DragHandle'
 import {
   ORDER_RESTORED,
@@ -131,21 +132,31 @@ export default function CategoriesCard() {
   const deleteWithUndo = useDeleteWithUndo()
   const findRow = (id: number) => document.querySelector<HTMLElement>(`#categories [data-settings-row="${id}"]`)
   // A dialog is open (2026-12-09 dialog surfaces spec §10.1): the page under it is inert, so the
-  // landings below wait for the dialog layer to let it go. Outside a provider: never.
+  // landings below take the caret once the dialog layer lets it go — in the commit that closes it, ahead
+  // of the provider's own hand-back to the slot, which then leaves the caret on the row: one move. What
+  // the reader sees land, the row in view and its flash, waits on until the closed dialog's exit copy has
+  // gone too (2026-12-09 dialog polish spec §2.2). Outside a provider: never.
   const dialogOpen = useDetailPanel()?.dialogOpen ?? false
+  const afterShown = useAfterDialogShown()
 
   useLayoutEffect(() => {
     if (busy || dialogOpen || landingId.current === null) return
-    const row = findRow(landingId.current)
+    const id = landingId.current
+    const row = findRow(id)
     if (row === null) return
     landingId.current = null
-    revealRow(row)
-    flashElement(row)
     // Single-add lists hand focus to the row; the page follows if its inner scroller is offscreen.
     row.querySelector<HTMLButtonElement>('[data-edit]')?.focus()
-  }, [categories, busy, dialogOpen])
-  // An edit put away (cancelEdit) lands on its row's Edit in the commit after the dialog let the page
-  // go — ahead of the provider's own hand-back to the slot, which then leaves the caret on the row.
+    afterShown(() => {
+      const shown = findRow(id)
+      if (shown === null) return
+      revealRow(shown)
+      flashElement(shown)
+    })
+  }, [categories, busy, dialogOpen, afterShown])
+  // An edit put away (cancelEdit) takes its row's Edit in the commit that closes the dialog layer — ahead
+  // of the provider's own hand-back to the slot, which then leaves the caret on the row. The caret only:
+  // nothing here is revealed or flashed, so nothing waits for the exit copy.
   useLayoutEffect(() => {
     if (dialogOpen || caretRow.current === null) return
     const id = caretRow.current

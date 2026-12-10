@@ -179,3 +179,59 @@ describe('useRecordFeedback — a refusal rings its field (2026-12-09 dialog pol
     expect(amount.hasAttribute('data-refused')).toBe(true)
   })
 })
+
+// The caret and the eye wait for different things (2026-12-09 dialog polish spec §2.2, review C). The caret lands
+// once, in the commit that closes the dialog layer — the provider's hand-back to "New entry" then finds it settled
+// and leaves it there. The row's reveal and flash wait on while the closed dialog's exit copy is still on screen.
+// jsdom has no Element.animate, and without it the dialog layer keeps no copy: stubbed here.
+describe('useRecordFeedback — one caret move; the reveal and the flash wait for the exit copy', () => {
+  const moves: Element[] = []
+  const record = (event: FocusEvent) => { moves.push(event.target as Element) }
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    moves.length = 0
+  })
+  afterEach(() => {
+    document.removeEventListener('focusin', record)
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView
+  })
+  const exitCopy = () => document.querySelector<HTMLElement>('.dialog-layer > .dialog')
+
+  it('a row saved and reloaded under the dialog takes the caret as the dialog closes, straight to its Edit, and flashes once the copy has gone', () => {
+    const rerender = renderLedger([1, 2])
+    openDialog()
+    act(() => api().saved({ amount: '' }, 3, true))
+    rerender([1, 2, 3])
+    document.addEventListener('focusin', record)
+    closeDialog()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(moves).toEqual([editOf(3)])
+    // The copy fades over the page: the row is not flashed under it.
+    const copy = exitCopy() as HTMLElement
+    expect(copy).not.toBeNull()
+    expect(flashed(3)).toBe(false)
+    fireEvent.animationEnd(copy)
+    expect(exitCopy()).toBeNull()
+    expect(flashed(3)).toBe(true)
+    expect(moves).toEqual([editOf(3)])
+  })
+
+  it('a focusRow asked under the dialog: the caret on the row as the dialog closes, the row brought into view once the copy has gone', () => {
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { value: scrollIntoView, configurable: true, writable: true })
+    renderLedger([1, 2])
+    openDialog()
+    act(() => api().focusRow(2))
+    document.addEventListener('focusin', record)
+    closeDialog()
+    expect(moves).toEqual([editOf(2)])
+    const revealed = () => scrollIntoView.mock.contexts.includes(rowOf(2))
+    expect(revealed()).toBe(false)
+    fireEvent.animationEnd(exitCopy() as HTMLElement)
+    expect(revealed()).toBe(true)
+    // A focusRow is no save: nothing flashes.
+    expect(flashed(2)).toBe(false)
+    expect(moves).toEqual([editOf(2)])
+  })
+})

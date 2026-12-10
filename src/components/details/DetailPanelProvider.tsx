@@ -102,10 +102,13 @@ function orElse(target: ReturnTarget, fallback: ReturnTarget): ReturnTarget {
 interface DetailPanelApi {
   /** The top dialog entry while one is open, else the dock's entry (spec §3.1). */
   activeId: string | null
-  /** A dialog is open — the page and the dock are inert under it — or its exit copy is still on screen
-   *  (2026-12-09 dialog polish spec §6.1): a landing held for the dialog layer waits for the copy too, so a
-   *  saved row's flash plays once the dialog has gone, never under its fading scrim or its success beat. */
+  /** A dialog is open: the page and the dock are inert under it. What moves the caret waits for this — a held
+   *  landing focuses in the commit that closes the dialog layer, ahead of the caret's return (I1). */
   dialogOpen: boolean
+  /** A dialog is open, or its exit copy is still on screen — fading, or holding its success beat (2026-12-09
+   *  dialog polish spec §2.2, §6.1). Only for what the reader should SEE land: a held row's reveal and its flash
+   *  wait for this, so they play once the dialog has gone, never under its scrim or its beat. Never the caret. */
+  dialogShown: boolean
   /** The dock's entry — the assistant — whether or not a dialog stands over it. */
   dockId: string | null
   mode: DetailPanelMode
@@ -891,12 +894,13 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   }, [holdingBeat])
 
   const activeId = dialog?.id ?? dockId
-  const dialogOpen = dialog !== undefined || dialogGhost !== null
+  const dialogOpen = dialog !== undefined
+  const dialogShown = dialogOpen || dialogGhost !== null
   // Memoized (plan decision 9): <Dialog> calls `update` from an effect on its prop changes, and a
   // fresh object per provider render would re-render every consumer each time.
   const api = useMemo<DetailPanelApi>(
-    () => ({ activeId, dialogOpen, dockId, mode, open, update, close, back, setMode }),
-    [activeId, dialogOpen, dockId, mode, open, update, close, back, setMode],
+    () => ({ activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, setMode }),
+    [activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, setMode],
   )
   const modeOptions: SegmentedOption<DetailPanelMode>[] = [
     iconOption('dock', MODE_TITLES.dock, <PanelRight size={14} aria-hidden="true" />, { disabled: !canDock, title: canDock ? MODE_TITLES.dock : DOCK_DISABLED_TITLE }),

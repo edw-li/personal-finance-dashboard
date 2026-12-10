@@ -193,8 +193,10 @@ describe('the success beat on the exit copy (provider + <Dialog>)', () => {
       expect(copy()?.classList.contains('is-leaving')).toBe(false)
       const button = copy()?.querySelector('.busy-button.is-success') as HTMLElement
       expect(button.querySelector('.busy-button-label')?.textContent).toBe('Added')
-      // dialogOpen covers the copy: landings held for the layer wait for it.
-      expect(api?.dialogOpen).toBe(true)
+      // No dialog is open — the caret has gone back — but one is still shown: the copy (spec §2.2). What the reader
+      // sees land, a held row's reveal and flash, waits for it.
+      expect(api?.dialogOpen).toBe(false)
+      expect(api?.dialogShown).toBe(true)
     })
   })
 
@@ -211,7 +213,7 @@ describe('the success beat on the exit copy (provider + <Dialog>)', () => {
       expect(layer()).not.toBeNull()
       act(() => { vi.advanceTimersByTime(1) })
       expect(layer()).toBeNull()
-      expect(api?.dialogOpen).toBe(false)
+      expect(api?.dialogShown).toBe(false)
     })
   })
 

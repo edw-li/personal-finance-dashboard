@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow } from '../feedback/reveal'
 import { armGrowIn } from '../feedback/rowMotion'
 import { useSaveState } from '../feedback/useSaveState'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialogShown } from './useAfterDialog'
 
 /** The row a successful save will land on once the list reloads. */
 interface Landing {
@@ -15,13 +16,13 @@ interface Landing {
   reloaded: boolean
 }
 
-/** Reveal, flash and (when asked) focus the saved row's Edit. */
-function landOn(attribute: string, saved: Landing): void {
-  const element = document.querySelector<HTMLElement>(`[${attribute}="${saved.id}"]`)
+/** Bring row `id` into view and, for a save, flash it — looked up as it runs, which may be once the dialog layer's
+ *  exit copy has gone (`show` below). */
+function showRow(attribute: string, id: number, flash: boolean): void {
+  const element = document.querySelector<HTMLElement>(`[${attribute}="${id}"]`)
   if (element === null) return
   revealRow(element)
-  flashElement(element)
-  if (saved.focus) element.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
+  if (flash) flashElement(element)
 }
 
 /** Whether the list as it stood at the save holds row `id`: one it holds was edited, one it does not
@@ -30,13 +31,21 @@ function holdsId(rows: readonly unknown[], id: number): boolean {
   return rows.some((row) => typeof row === 'object' && row !== null && (row as { id?: unknown }).id === id)
 }
 
-/** Reveal row `id` and focus its Edit — or, with no such row, the form's submit. */
-function focusRowIn(attribute: string, form: HTMLFormElement | null, id: number | null): void {
+/** The saved row's Edit focused when asked, now; the row revealed and flashed by `show`. */
+function landOn(attribute: string, saved: Landing, show: (id: number, flash: boolean) => void): void {
+  const element = document.querySelector<HTMLElement>(`[${attribute}="${saved.id}"]`)
+  if (element === null) return
+  if (saved.focus) element.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
+  show(saved.id, true)
+}
+
+/** Focus row `id`'s Edit — or, with no such row, the form's submit — now; the row revealed by `show`. */
+function focusRowIn(attribute: string, form: HTMLFormElement | null, id: number | null, show: (id: number, flash: boolean) => void): void {
   const element = id === null ? null : document.querySelector<HTMLElement>(`[${attribute}="${id}"]`)
-  if (element !== null) revealRow(element)
   const target = element?.querySelector<HTMLButtonElement>('[data-edit]')
     ?? form?.querySelector<HTMLButtonElement>('[type="submit"]')
   target?.focus({ preventScroll: true })
+  if (element !== null && id !== null) show(id, false)
 }
 
 /** Feedback shared by the money-entry forms. The list stays its owner's: this only remembers
@@ -44,9 +53,12 @@ function focusRowIn(attribute: string, form: HTMLFormElement | null, id: number 
  *
  *  Landings wait for the dialog (2026-12-09 dialog surfaces spec §10.1, review decision 3): while a
  *  dialog is open the page under it is inert, and a reveal there would move the page behind the
- *  scrim. A saved row whose list reloads under a dialog, and a focusRow asked for under one, land once
- *  the dialog layer has closed — in the commit that closes it, so the provider's hand-back to the
- *  dialog's returnTo finds the caret already on the row and leaves it there (I1). */
+ *  scrim. A saved row whose list reloads under a dialog, and a focusRow asked for under one, take the
+ *  caret once the dialog layer has closed — in the commit that closes it, so the provider's hand-back to
+ *  the dialog's returnTo finds the caret already on the row and leaves it there (I1): one caret move.
+ *  What the reader sees land — the row brought into view, its flash — waits on, until the dialog's exit
+ *  copy has gone too (2026-12-09 dialog polish spec §2.2): under that copy's fading scrim or its success
+ *  beat a flash would play unseen. */
 export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribute: string, cleanSeed: T = form) {
   const formRef = useRef<HTMLFormElement>(null)
   const [baseline, setBaseline] = useState(cleanSeed)
@@ -59,6 +71,12 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
   const current = useLatest({ rows, attribute, dialogOpen })
   const row = (id: number | null) => id === null ? null
     : document.querySelector<HTMLElement>(`[${attribute}="${id}"]`)
+  // The row in view and its flash, once nothing of the dialog layer is on screen.
+  const afterShown = useAfterDialogShown()
+  const show = useCallback(
+    (id: number, flash: boolean) => afterShown(() => showRow(current.current.attribute, id, flash)),
+    [afterShown, current],
+  )
 
   useEffect(() => {
     const saved = pending.current
@@ -73,20 +91,20 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
     // Reloaded under a dialog: the layout effect below lands it once the layer closes.
     if (dialogOpen) return
     pending.current = null
-    landOn(current.current.attribute, saved)
-  }, [rows, dialogOpen, current])
+    landOn(current.current.attribute, saved, show)
+  }, [rows, dialogOpen, current, show])
 
-  // The dialog layer closed: what waited for it lands now, ahead of the provider's own layout effect.
+  // The dialog layer closed: what waited for it takes the caret now, ahead of the provider's own layout effect.
   useLayoutEffect(() => {
     if (dialogOpen) return
     const held = heldRow.current
     heldRow.current = null
-    if (held !== null) focusRowIn(current.current.attribute, formRef.current, held.id)
+    if (held !== null) focusRowIn(current.current.attribute, formRef.current, held.id, show)
     const saved = pending.current
     if (saved === null || !saved.reloaded) return
     pending.current = null
-    landOn(current.current.attribute, saved)
-  }, [dialogOpen, current])
+    landOn(current.current.attribute, saved, show)
+  }, [dialogOpen, current, show])
 
   const begin = (next: T) => {
     pending.current = null
@@ -125,7 +143,7 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
       heldRow.current = { id }
       return
     }
-    focusRowIn(attribute, formRef.current, id)
+    focusRowIn(attribute, formRef.current, id, show)
   }
   const focusAfterDelete = (id: number) => {
     const ids = current.current.rows as readonly { id: number }[]

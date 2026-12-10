@@ -33,6 +33,7 @@ import {
 } from '../reorder/orderCopy'
 import { ReorderInstructions, ReorderLiveRegion } from '../reorder/ReorderStatus'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialogShown } from '../portfolio/useAfterDialog'
 import { useReorder } from '../reorder/useReorder'
 import { useRequestCount } from '../reorder/useRequestCount'
 import { useToast } from '../ToastProvider'
@@ -126,17 +127,25 @@ export default function CategoriesPanel({
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
   const rowFor = (id: number) => document.getElementById(`reward-category-row-${id}`)
+  // The row in view and its flash wait for anything of the dialog layer still on screen — the closed dialog's
+  // exit copy — where the caret does not (2026-12-09 dialog polish §2.2), as in CardsPanel.
+  const afterShown = useAfterDialogShown()
   const landOnRow = (id: number, flash: boolean) => {
     const row = rowFor(id)
     if (!row) { formFallback()?.focus(); return }
-    revealRow(row)
-    if (flash) flashElement(row)
     row.querySelector<HTMLElement>('[data-row-edit]')?.focus({ preventScroll: true })
+    afterShown(() => {
+      const shown = rowFor(id)
+      if (shown === null) return
+      revealRow(shown)
+      if (flash) flashElement(shown)
+    })
   }
   // Landings wait for the dialog (2026-12-09 dialog surfaces spec §10.1; useRecordFeedback's idiom),
   // as in CardsPanel: while a dialog is open the page under it is inert, and the provider asks for an
-  // edit's Cancel (its ×, Escape) before it lets the page go. A row asked for then lands in the commit
-  // that closes the dialog layer, ahead of the provider's hand-back to the slot (I1).
+  // edit's Cancel (its ×, Escape) before it lets the page go. A row asked for then takes the caret in the
+  // commit that closes the dialog layer, ahead of the provider's hand-back to the slot (I1); its reveal
+  // and flash wait on for the exit copy to go (landOnRow).
   const dialogOpen = useDetailPanel()?.dialogOpen ?? false
   const layer = useLatest(dialogOpen)
   const heldRow = useRef<{ id: number; flash: boolean } | null>(null)

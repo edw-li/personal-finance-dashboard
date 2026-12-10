@@ -1,6 +1,28 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 
+/** Hold each `land` while `up`, and run them in the layout effects of the commit in which it goes false — at once
+ *  when it is not up. */
+function useHeldWhile(up: boolean): (land: () => void) => void {
+  // The layer as of the last commit, for the handlers that ask.
+  const upNow = useRef(up)
+  const held = useRef<Array<() => void>>([])
+
+  // The layer let go: what waited for it lands now, ahead of the provider's own layout effect.
+  useLayoutEffect(() => {
+    upNow.current = up
+    if (up) return
+    const waiting = held.current
+    held.current = []
+    for (const land of waiting) land()
+  }, [up])
+
+  return useCallback((land: () => void) => {
+    if (upNow.current) held.current.push(land)
+    else land()
+  }, [])
+}
+
 /**
  * A landing on the page that waits for the dialog layer (2026-12-09 dialog surfaces spec §10.1, I1): the
  * caret back on a row's toggle, a row's Set price, a card's trigger. While a dialog is open the page
@@ -14,22 +36,17 @@ import { useDetailPanel } from '../details/DetailPanelProvider'
  * useRecordFeedback.focusRow keeps the same rule for a saved row's Edit; this is it for any element.
  */
 export function useAfterDialog(): (land: () => void) => void {
-  const dialogOpen = useDetailPanel()?.dialogOpen ?? false
-  // The layer as of the last commit, for the handlers that ask.
-  const openNow = useRef(dialogOpen)
-  const held = useRef<Array<() => void>>([])
+  return useHeldWhile(useDetailPanel()?.dialogOpen ?? false)
+}
 
-  // The dialog layer closed: what waited for it lands now, ahead of the provider's own layout effect.
-  useLayoutEffect(() => {
-    openNow.current = dialogOpen
-    if (dialogOpen) return
-    const waiting = held.current
-    held.current = []
-    for (const land of waiting) land()
-  }, [dialogOpen])
-
-  return useCallback((land: () => void) => {
-    if (openNow.current) held.current.push(land)
-    else land()
-  }, [])
+/**
+ * What the reader should SEE land — a row brought into view, its flash — waits longer than the caret (2026-12-09
+ * dialog polish spec §2.2): until nothing of the dialog layer is on screen, the closed dialog's exit copy included
+ * while it fades or holds its success beat (`dialogShown`). A flash under that copy would play unseen, and a
+ * reveal would move the page behind its scrim. The caret never waits for it: it lands on `dialogOpen`, once, in
+ * the commit that closes the layer (useAfterDialog). Run in the layout effects of the commit the copy goes in; at
+ * once when nothing of the layer is shown, or with no provider.
+ */
+export function useAfterDialogShown(): (show: () => void) => void {
+  return useHeldWhile(useDetailPanel()?.dialogShown ?? false)
 }
