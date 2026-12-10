@@ -1385,13 +1385,18 @@ describe('the dialog layer', () => {
       })
     })
 
-    it('keeps no copy for Back (the dialog below takes its place) or under reduced motion', () => {
+    it('fades no exit copy for Back — the dialog below takes its place as the closing one slides out — and keeps none under reduced motion', () => {
       withAnimations(() => {
         render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
         act(() => panel().open(request('first', 'First')))
         act(() => panel().open(request('second', 'Second')))
         act(() => panel().back())
+        // Back empties no layer, so nothing fades over the page: the closing dialog's only copy is the stacked
+        // slide's (2026-12-09 dialog polish spec §3.2), leaving to the right inside the live layer.
         expect(document.querySelector('.dialog.is-leaving')).toBeNull()
+        expect(document.querySelector('.dialog-layer.is-leaving')).toBeNull()
+        expect(document.querySelectorAll('.dialog-layer')).toHaveLength(1)
+        expect(document.querySelector('.dialog-layer > .dialog-stack-copy[data-leave="pop"]')).not.toBeNull()
       })
       cleanup()
       vi.stubGlobal('matchMedia', () => ({ matches: true }))

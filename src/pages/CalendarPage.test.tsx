@@ -29,6 +29,7 @@ vi.mock('../api/household', () => ({ fetchHousehold: vi.fn() }))
 type PanelApi = {
   activeId: string | null
   dialogOpen: boolean
+  dialogShown: boolean
   dockId: string | null
   mode: 'dock' | 'overlay' | 'expanded'
   open: ReturnType<typeof vi.fn>
@@ -1046,7 +1047,7 @@ describe('CalendarPage — the event form in a dialog (2026-12-09 dialog surface
   it('asks the dialog layer for the form — calendar-add, m, a form dialog — and mounts no inline card', async () => {
     const open = vi.fn()
     const close = vi.fn()
-    panelMock.api = { activeId: null, dialogOpen: false, dockId: null, mode: 'dock', open, update: vi.fn(), close, back: vi.fn(), setMode: vi.fn() }
+    panelMock.api = { activeId: null, dialogOpen: false, dialogShown: false, dockId: null, mode: 'dock', open, update: vi.fn(), close, back: vi.fn(), setMode: vi.fn() }
     const { unmount } = renderPage(fixtureEvents(), `/calendar?add=1&date=${DAY_16}`)
     await screen.findByRole('grid')
     await waitFor(() => expect(open).toHaveBeenCalled())
