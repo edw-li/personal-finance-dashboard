@@ -4,7 +4,7 @@ import { createVestException, deleteVestException, fetchVestExceptions } from '.
 import { undoBatch } from '../../api/lifecycle'
 import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { blurActiveInside } from '../feedback/reveal'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -293,6 +293,18 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
             {/* Add mode's Close (spec §1.2), named for the form it shuts — "Close the new exception
                 form". It puts the dialog away with the draft kept, the caret on the slot. */}
             <FormInsetClose inset={dialog} what="new exception" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                add's own empty form, its refusals cleared — a saved row's landing still waits for Close. */}
+            <FormInsetDiscard
+              inset={dialog}
+              draft={feedback.dirty}
+              what="new exception"
+              onDiscard={() => {
+                setForm(EMPTY)
+                setError(null)
+                saveState.clearError()
+              }}
+            />
             <SaveStatus state={saveState} />
             <FeedBanner error={error} />
           </div>

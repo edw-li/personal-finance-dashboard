@@ -3,7 +3,7 @@ import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
@@ -758,6 +758,18 @@ export default function RsuGrantsPanel({
             {/* Add mode's Close (spec §1.2): renders only while the dialog is closable, and is named
                 for the form it shuts — "Close the new grant form". */}
             <FormInsetClose inset={dialog} what="new grant" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                add's own empty form, its refusals cleared; in add mode the baseline is already empty. */}
+            <FormInsetDiscard
+              inset={dialog}
+              draft={editingId === null && feedback.dirty}
+              what="new grant"
+              onDiscard={() => {
+                setForm(EMPTY_GRANT)
+                setError(null)
+                saveState.clearError()
+              }}
+            />
             <SaveStatus state={saveState} />
             <FeedBanner error={error} />
           </div>
