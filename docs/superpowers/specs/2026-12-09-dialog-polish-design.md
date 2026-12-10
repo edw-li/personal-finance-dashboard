@@ -88,6 +88,9 @@ Replaces D3 ("top-anchored, so it never jumps as it grows").
 - **The settle window.** For `MOTION_MS.fast` (the entrance) after a dialog becomes the top one, every size change
   re-centers it instead. A `<Dialog>` without `keepMounted` renders its children one commit after the dialog
   itself, and content that lands with the entrance belongs to the opening. After the window, the hold applies.
+  The window is counted from the dialog's first frame: the observer's first delivery, or an animation frame,
+  whichever comes first. That later render can be a long synchronous one that runs before anything is drawn.
+  An engine with no animation frames counts it from the attach.
 - **A window resize** re-centers the dialog on top (no animation).
 - **A dialog that returns to the top** (Back from a stacked one) is placed as on open: it is re-mounted.
 - Taller than the layer allows: `top = gutter`, the dialog is capped at `H − 2·gutter`, and the body scrolls, as

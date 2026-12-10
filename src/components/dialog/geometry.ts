@@ -5,9 +5,10 @@
  *   box. While open its top holds: a dialog that grows grows downward, and slides up only by as much as
  *   keeps its bottom a gutter clear of the layer's. A shrinking dialog keeps its top. The header's
  *   controls (‹ ›, ×, Back) therefore never move under the pointer between two clicks.
- * - **The settle window (D28).** For `MOTION_MS.fast` (the entrance) after it reaches the top, every size
- *   change re-centers it instead: a <Dialog> without keepMounted renders its children a commit late, and
- *   content that lands with the entrance belongs to the opening.
+ * - **The settle window (D28).** For `MOTION_MS.fast` (the entrance) from the first frame it draws on top,
+ *   every size change re-centers it instead: a <Dialog> without keepMounted renders its children a commit
+ *   late, and content that lands with the entrance belongs to the opening. Counted from that frame, never
+ *   from the attach: the later render can be a long synchronous one that runs before anything is drawn.
  * - **A resize re-centers.** A window resize, or the layer's box changing (the guide companion's band
  *   variables, D29), places it as on open, without a glide.
  * - **Every height change glides (D30).** A ResizeObserver watches the body's `.dialog-content` wrapper
@@ -98,10 +99,19 @@ const STILL = 0.5
 export function attachDialogGeometry({ section, content, body, layer }: DialogGeometryParts): () => void {
   const sheet = typeof window.matchMedia === 'function' ? window.matchMedia(SHEET_QUERY) : null
   const Observer = typeof ResizeObserver === 'function' ? ResizeObserver : null
+  // The settle window opens at the dialog's first frame: the observer's first delivery, or an animation
+  // frame, whichever comes first (the frame callback runs before that frame's layout, the delivery after
+  // it). An engine with no animation frames opens it at once: the timer alone, as a fallback.
   let settling = true
-  const settleTimer = window.setTimeout(() => {
-    settling = false
-  }, MOTION_MS.fast)
+  let settleTimer: number | undefined
+  const openSettleWindow = () => {
+    if (settleTimer !== undefined) return
+    settleTimer = window.setTimeout(() => {
+      settling = false
+    }, MOTION_MS.fast)
+  }
+  const firstFrame = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(openSettleWindow) : null
+  if (firstFrame === null) openSettleWindow()
   // Where this script last put the dialog (its --dialog-top), and the section's natural height then.
   let placedTop: number | null = null
   let placedHeight: number | null = null
@@ -186,6 +196,7 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
   // The layer's own box changes with the window and with its band variables: either re-centers. The
   // content and the header are what a dialog's own changes move. (A test's stub may call back bare.)
   const observer = Observer === null ? null : new Observer((entries?: ResizeObserverEntry[]) => {
+    openSettleWindow()
     reflow(entries?.some((entry) => entry.target === layer) === true)
   })
   observer?.observe(content)
@@ -197,6 +208,7 @@ export function attachDialogGeometry({ section, content, body, layer }: DialogGe
   reflow(true)
 
   return () => {
+    if (firstFrame !== null) window.cancelAnimationFrame(firstFrame)
     window.clearTimeout(settleTimer)
     observer?.disconnect()
     window.removeEventListener('resize', onResize)

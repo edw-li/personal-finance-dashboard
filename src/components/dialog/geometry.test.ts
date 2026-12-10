@@ -116,8 +116,34 @@ function resized(target: Element = parts.content) {
     if (!observer.disconnected && observer.targets.includes(target)) observer.callback([{ target } as ResizeObserverEntry])
   }
 }
-const settle = () => vi.advanceTimersByTime(MOTION_MS.fast)
+/** Fake timers run animation frames on a 16ms beat. */
+const FRAME_MS = 16
+/** Past the settle window: it opens at the dialog's first frame and lasts MOTION_MS.fast (D28). */
+const settle = () => vi.advanceTimersByTime(FRAME_MS + MOTION_MS.fast)
 const live = () => animations.filter((animation) => animation.state === 'running')
+/** Animation frames held back: the test says when the first one comes. */
+function holdFrames(): { run: () => void; cancelled: number[] } {
+  const frames = new Map<number, FrameRequestCallback>()
+  const cancelled: number[] = []
+  let next = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    next += 1
+    frames.set(next, callback)
+    return next
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    cancelled.push(id)
+    frames.delete(id)
+  })
+  return {
+    run: () => {
+      const due = [...frames.values()]
+      frames.clear()
+      for (const frame of due) frame(0)
+    },
+    cancelled,
+  }
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -182,6 +208,66 @@ describe('attachDialogGeometry — where the dialog sits (D27, D28)', () => {
     expect(animations).toHaveLength(0)
   })
 
+  it('opens the window at the first frame, never at the attach: a long render before it spends none of it (D28)', () => {
+    const frames = holdFrames()
+    withAnimate()
+    attach()
+    // Half a second of synchronous rendering — a <Dialog>'s children mounting — and no frame yet.
+    vi.advanceTimersByTime(500)
+    stage.height = 500
+    // The first frame's delivery: the window opens with it, so the content that landed re-centers.
+    resized()
+    expect(top()).toBe('150px')
+    expect(animations).toHaveLength(0)
+    // The frame callback that comes after it changes nothing: the window is already counting.
+    frames.run()
+    vi.advanceTimersByTime(MOTION_MS.fast)
+    stage.height = 600
+    resized()
+    // 150 + 600 ≤ 800 − 48: held where it stands (re-centered it would be at 100), and glided.
+    expect(top()).toBe('150px')
+    expect(animations).toHaveLength(1)
+  })
+
+  it('…or at the first animation frame, when that comes before any delivery', () => {
+    const frames = holdFrames()
+    withAnimate()
+    attach()
+    vi.advanceTimersByTime(100)
+    frames.run()
+    vi.advanceTimersByTime(MOTION_MS.fast - 1)
+    stage.height = 400
+    resized()
+    // Still within the window: re-centered, no glide.
+    expect(top()).toBe('200px')
+    expect(animations).toHaveLength(0)
+    vi.advanceTimersByTime(1)
+    stage.height = 500
+    resized()
+    // Past it: 200 + 500 ≤ 752, held and glided.
+    expect(top()).toBe('200px')
+    expect(animations).toHaveLength(1)
+  })
+
+  it('without animation frames, opens the window at the attach: the timer alone', () => {
+    vi.stubGlobal('requestAnimationFrame', undefined)
+    withAnimate()
+    attach()
+    vi.advanceTimersByTime(MOTION_MS.fast)
+    stage.height = 400
+    resized()
+    expect(top()).toBe('250px')
+    expect(animations).toHaveLength(1)
+  })
+
+  it('cancels a first frame still pending on cleanup', () => {
+    const frames = holdFrames()
+    attach()
+    detach?.()
+    detach = null
+    expect(frames.cancelled).toEqual([1])
+  })
+
   it('after the window, holds the top and glides the height: growth goes downward', () => {
     withAnimate()
     attach()
@@ -206,6 +292,11 @@ describe('attachDialogGeometry — where the dialog sits (D27, D28)', () => {
       [{ height: '300px' }, { height: '600px' }],
       [{ transform: 'translateY(98px)' }, { transform: 'none' }],
     ])
+    // The FLIP rides the height's beat and ease, and keeps no fill: no transform outlives it (spec §0).
+    for (const animation of animations) {
+      expect(animation.options).toEqual({ duration: MOTION_MS.glide, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
+      expect(animation.options).not.toHaveProperty('fill')
+    }
   })
 
   it('keeps its top when it shrinks', () => {
