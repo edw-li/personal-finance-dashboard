@@ -1250,6 +1250,22 @@ describe('the frame (2026-12-09 dialog polish §1, §2, §8.1)', () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
   })
 
+  it('never scrolls the page under the scrim for a caret handed back inside a dialog: its body is its scroller (D32)', () => {
+    const page = persistentContent('<button type="button">Open receipt</button>')
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('form', 'New card', { content: page.content })))
+    const opener = page.host.querySelector('button') as HTMLElement
+    const scrollIntoView = vi.fn()
+    opener.scrollIntoView = scrollIntoView
+    // Below the window's edge, as a long form's last control can stand.
+    opener.getBoundingClientRect = () => ({ top: 1400, bottom: 1430, left: 0, right: 80, width: 80, height: 30, x: 0, y: 1400, toJSON: () => ({}) }) as DOMRect
+    opener.focus()
+    act(() => panel().open(request('receipt', 'Receipt')))
+    fireEvent.click(within(dialogOf('Receipt')).getByRole('button', { name: 'Back to New card' }))
+    expect(document.activeElement).toBe(opener)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
   it('places the dialog on top by script, centered in the layer, and afresh when Back returns to the one below (D27)', () => {
     // An 800px window; the first dialog is 300px tall, the second 500px. A ResizeObserver exists (a
     // stub that never fires): without one the CSS fallback stands, by design.

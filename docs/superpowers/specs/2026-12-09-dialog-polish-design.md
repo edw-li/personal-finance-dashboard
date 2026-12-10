@@ -205,8 +205,18 @@ may have scrolled under the dialog (§2.1), or have been reflowed by the save, s
 This fixes batch 3's §10.8 item "return focus can land on an off-screen trigger".
 
 - If the target's box is not fully inside the visible band, it is brought in with
-  `scrollIntoView({ block: 'nearest' })`. The visible band is the viewport less the sticky band that
-  `html { scroll-padding-top }` already describes.
+  `scrollIntoView({ block: 'nearest' })`. The visible band is the viewport less what stands over the page:
+  - **at the top,** the larger of `html { scroll-padding-top }` and the bottom of the sticky scope row
+    (`.page-frame-scope`) while it is pinned, measured as InfoHint measures it. The scroll padding is only the
+    scrim's 32px band (`--scrim-h`), and none under reduced motion. The scope row is opaque and
+    `--sticky-inset` tall, on most pages. A target in the row itself is on it, not under it;
+  - **at the bottom,** the top of the guide companion where it stands fixed over the target's column: its
+    bottom sheet at ≤ 1250px, or its paused card.
+- For that one call the target borrows reveal.ts's margins (`revealEditor`) when it states none of its own:
+  `scroll-margin-top: calc(var(--sticky-inset, 0px) + 0.75rem)`, and a bottom margin of the covered height plus
+  0.75rem. They are handed back at once: the scroll's end is fixed at the call.
+- A target inside a dialog is left alone. Its dialog's body is its scroller, and `scrollIntoView` would scroll
+  the page under the scrim too (reveal.ts's rule).
 - Smooth, or instant under reduced motion.
 - `block: 'nearest'` moves the page by the least distance. A target already in view does not move the page.
 - A page landing that runs later (a held row reveal, §6.1) still moves the caret and the page as it does today.
