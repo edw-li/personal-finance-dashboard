@@ -432,6 +432,15 @@ export function colorOf(params: Pick<EChartEventParams, 'color' | 'borderColor' 
   return plainColor(params.color) ?? plainColor(params.borderColor)
 }
 
+/** `selection`, dotted in the colour its clicked element was drawn in (colorOf) — or as it is, where that is no plain
+ *  colour. Only for a selection that IS the element clicked: the generic pin, and a page adapter whose selection is
+ *  that one element (the Allocation donut's slice, the holdings heat treemap's tile). An adapter whose selection is
+ *  something else passes none: the month one segment of a stacked chart opens is not that segment's colour. */
+export function withColorOf<T extends ChartSelection>(selection: T, params: Pick<EChartEventParams, 'color' | 'borderColor' | 'dataType'>): T {
+  const color = colorOf(params)
+  return color === undefined ? selection : { ...selection, color }
+}
+
 /** The few echarts internals the read-back needs (echarts 6.1 `ECharts#getModel`, a series model's `getData` and
  *  `getDataParams` — the very params a click carries), typed where they are read and nowhere else. */
 interface DrawnSeries {

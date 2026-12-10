@@ -5,7 +5,10 @@ import { fetchAllocationData, fetchClassifications, fetchEmployerExposure, saveC
 import type { AllocationData, AllocationMember, EmployerExposure, SecurityClassification } from '../../api/allocation'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import { installRealisticFocus } from '../../testing/realisticFocus'
+import type { ExplainSelectionRequest } from '../../types/metrics'
 import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
+import type { DetailPanelRequest } from '../details/DetailPanelProvider'
+import { onExplainSelection } from '../details/explainSelection'
 import AllocationPanel from './AllocationPanel'
 
 vi.mock('../details/DetailPanelProvider', async (original) => ({
@@ -16,12 +19,14 @@ vi.mock('../../api/allocation', async (original) => ({
   ...await original<typeof import('../../api/allocation')>(),
   fetchAllocationData: vi.fn(), fetchClassifications: vi.fn(), fetchEmployerExposure: vi.fn(), saveClassification: vi.fn(),
 }))
+// What the mock donut sends on a click: a test sets it (the click params echarts would hand the card).
+const click = vi.hoisted(() => ({ params: {} as Record<string, unknown> }))
 // echarts is never rendered in jsdom (house law); the marker exposes the slice NAMES the donut draws.
 vi.mock('../EChart', async () => {
   const { createElement } = await import('react')
   return {
-    default: ({ option, ariaLabel }: { option: { series?: { data?: { name: string }[] }[] }; ariaLabel?: string }) =>
-      createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, 'data-names': (option.series?.[0]?.data ?? []).map((d) => d.name).join('|') }),
+    default: ({ option, ariaLabel, onClick }: { option: { series?: { data?: { name: string }[] }[] }; ariaLabel?: string; onClick?: (params: Record<string, unknown>) => void }) =>
+      createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, 'data-names': (option.series?.[0]?.data ?? []).map((d) => d.name).join('|'), onClick: () => onClick?.({ ...click.params }) }),
   }
 })
 
@@ -239,6 +244,52 @@ describe('AllocationPanel — the targets dialog and Classify', () => {
       expect((within(reopened).getByLabelText('Equity target percent') as HTMLInputElement).value).toBe('55')
     } finally {
       restoreFocus()
+    }
+  })
+})
+
+// 2026-12-09 dialog polish spec §8.1 (D42, as amended): the donut's slice IS the selection, so its dialog's title dot
+// is the colour the donut drew it in. An aside row has no click to read and carries none. Paint only: the assistant
+// never hears of it.
+describe('AllocationPanel — the title dot (D42)', () => {
+  it("dots a slice's dialog in the colour the donut drew it, an aside row's in none, and tells the assistant neither", async () => {
+    const actual = await vi.importActual<typeof import('../details/DetailPanelProvider')>('../details/DetailPanelProvider')
+    // The real provider, every request it is handed recorded; one wrapper per real `open`, so the card's effects
+    // keep stable dependencies.
+    const requests: DetailPanelRequest[] = []
+    const wrapped = new WeakMap<object, (request: DetailPanelRequest) => void>()
+    vi.mocked(useDetailPanel).mockImplementation(() => {
+      const api = actual.useDetailPanel()
+      if (api === null) return null
+      let open = wrapped.get(api.open)
+      if (open === undefined) {
+        const real = api.open
+        open = (request: DetailPanelRequest) => { requests.push(request); real(request) }
+        wrapped.set(api.open, open)
+      }
+      return { ...api, open }
+    })
+    const asked: ExplainSelectionRequest[] = []
+    const stop = onExplainSelection((request) => { asked.push(request) })
+    try {
+      render(<MemoryRouter><DetailPanelProvider><AllocationPanel holdings={[]} onSelectTicker={vi.fn()} /></DetailPanelProvider></MemoryRouter>)
+      await screen.findByLabelText('Portfolio allocation by asset class')
+      click.params = { data: { allocationKey: 'equity' }, color: '#3b82c4', borderColor: '#2a2f3a' }
+      fireEvent.click(screen.getByTestId('echart'))
+      const dialog = screen.getByRole('dialog', { name: 'Equity' })
+      expect(requests.at(-1)).toMatchObject({ title: 'Equity', accent: '#3b82c4' })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Explain selection' }))
+      expect(asked).toHaveLength(1)
+      expect(asked[0].selection).not.toHaveProperty('color')
+      expect(JSON.stringify(asked[0])).not.toContain('#3b82c4')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close details' }))
+      fireEvent.click(within(document.querySelector('.allocation-aside') as HTMLElement).getByRole('button', { name: 'Unclassified' }))
+      expect(screen.getByRole('dialog', { name: 'Unclassified' })).toBeTruthy()
+      expect(requests.at(-1)?.title).toBe('Unclassified')
+      expect(requests.at(-1)?.accent).toBeUndefined()
+    } finally {
+      stop()
+      click.params = {}
     }
   })
 })

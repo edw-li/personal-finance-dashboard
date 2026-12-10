@@ -1,18 +1,32 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fetchClassifications } from '../../api/allocation'
 import type { HoldingOut } from '../../types/api'
+import type { ExplainSelectionRequest } from '../../types/metrics'
+import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
+import type { DetailPanelRequest } from '../details/DetailPanelProvider'
+import { onExplainSelection } from '../details/explainSelection'
 import HeatTreemapCard from './HeatTreemapCard'
 
 vi.mock('../../api/allocation', async (original) => ({
   ...await original<typeof import('../../api/allocation')>(),
   fetchClassifications: vi.fn(),
 }))
+// No panel unless a test hands one over: the card then shows its selection inline, as before.
+vi.mock('../details/DetailPanelProvider', async (original) => ({
+  ...await original<typeof import('../details/DetailPanelProvider')>(),
+  useDetailPanel: vi.fn(() => null),
+}))
+// What the mock treemap sends on a click: a test sets it (the click params echarts would hand the card).
+const click = vi.hoisted(() => ({ params: {} as Record<string, unknown> }))
 // echarts is never rendered in jsdom (house law); the option is pinned in allocationChartOptions.test.ts.
 vi.mock('../EChart', async () => {
   const { createElement } = await import('react')
-  return { default: ({ ariaLabel }: { ariaLabel?: string }) => createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel }) }
+  return {
+    default: ({ ariaLabel, onClick }: { ariaLabel?: string; onClick?: (params: Record<string, unknown>) => void }) =>
+      createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, onClick: () => onClick?.({ ...click.params }) }),
+  }
 })
 
 const VOO: HoldingOut = {
@@ -27,7 +41,11 @@ const VOO: HoldingOut = {
 // A BLOCK body, not an expression: vitest treats a function returned from a hook as that
 // hook's teardown, and `mockResolvedValue` returns the mock itself — which would then be
 // CALLED after each test, rejecting into nobody's hands in the failure case below.
-beforeEach(() => { vi.mocked(fetchClassifications).mockResolvedValue([]) })
+beforeEach(() => {
+  vi.mocked(fetchClassifications).mockResolvedValue([])
+  vi.mocked(useDetailPanel).mockReturnValue(null)
+  click.params = {}
+})
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 it('draws the treemap as a plain chart card with its colour key and metric toggle, no accordion', async () => {
@@ -53,4 +71,52 @@ it('says so on the card when the industry records cannot be fetched', async () =
   vi.mocked(fetchClassifications).mockRejectedValue(new Error('records down'))
   render(<MemoryRouter><HeatTreemapCard holdings={[VOO]} /></MemoryRouter>)
   expect((await screen.findByRole('status')).textContent).toContain('Industry records unavailable')
+})
+
+// 2026-12-09 dialog polish spec §8.1 (D42, as amended): the tile IS the holding, so its dialog's title dot is the
+// colour the treemap drew it in — its performance's. A Table row has no click to read and carries none, a group's
+// header selects nothing, and the assistant never hears of the colour.
+it("dots a tile's dialog in the colour the tile was drawn in, a Table row's in none, and tells the assistant neither", async () => {
+  const actual = await vi.importActual<typeof import('../details/DetailPanelProvider')>('../details/DetailPanelProvider')
+  // The real provider, every request it is handed recorded; one wrapper per real `open`, so the card's effects keep
+  // stable dependencies.
+  const requests: DetailPanelRequest[] = []
+  const wrapped = new WeakMap<object, (request: DetailPanelRequest) => void>()
+  vi.mocked(useDetailPanel).mockImplementation(() => {
+    const api = actual.useDetailPanel()
+    if (api === null) return null
+    let open = wrapped.get(api.open)
+    if (open === undefined) {
+      const real = api.open
+      open = (request: DetailPanelRequest) => { requests.push(request); real(request) }
+      wrapped.set(api.open, open)
+    }
+    return { ...api, open }
+  })
+  const asked: ExplainSelectionRequest[] = []
+  const stop = onExplainSelection((request) => { asked.push(request) })
+  try {
+    render(<MemoryRouter><DetailPanelProvider><HeatTreemapCard holdings={[VOO]} /></DetailPanelProvider></MemoryRouter>)
+    await screen.findByLabelText('Holdings grouped by known industry and unknown exposure')
+    // A group's header: no ticker, so no selection and no dialog.
+    click.params = { data: { name: 'Unknown industry' }, color: '#3987e5' }
+    fireEvent.click(screen.getByTestId('echart'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    click.params = { data: { ticker: 'VOO' }, color: 'rgba(47,107,184,1)', borderColor: '#171a21' }
+    fireEvent.click(screen.getByTestId('echart'))
+    const dialog = screen.getByRole('dialog', { name: 'VOO' })
+    expect(requests.at(-1)).toMatchObject({ title: 'VOO', accent: 'rgba(47,107,184,1)' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Explain selection' }))
+    expect(asked).toHaveLength(1)
+    expect(asked[0].selection).not.toHaveProperty('color')
+    expect(JSON.stringify(asked[0])).not.toContain('rgba(47,107,184,1)')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect VOO' }))
+    expect(screen.getByRole('dialog', { name: 'VOO' })).toBeTruthy()
+    expect(requests.at(-1)?.title).toBe('VOO')
+    expect(requests.at(-1)?.accent).toBeUndefined()
+  } finally {
+    stop()
+  }
 })

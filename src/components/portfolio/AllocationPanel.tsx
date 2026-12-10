@@ -5,6 +5,7 @@ import {
 import type { AllocationData, AllocationDimension, EmployerExposure, ExposureSlice, SecurityClassification } from '../../api/allocation'
 import type { OwnerScope } from '../../api/netWorth'
 import { errorDetail } from '../../api/client'
+import { withColorOf } from '../../charts/selection'
 import type { AllocationResponse, HoldingOut } from '../../types/api'
 import type { ChartSelection } from '../../types/metrics'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../../utils/format'
@@ -122,7 +123,9 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
       selectionAdapter={(event) => {
         const key = (event as unknown as { data?: { allocationKey?: string } }).data?.allocationKey
         const slice = data?.slices.find((s) => s.key === key)
-        return slice ? sliceSelection(slice) : null
+        // The slice IS the selection: its dialog's title dot is the colour the donut drew it in (D42). An aside row
+        // or a Table row has no click to read, and carries none.
+        return slice ? withColorOf(sliceSelection(slice), event) : null
       }} rowSelection={(_row, index) => data?.slices[index] ? sliceSelection(data.slices[index]) : null}
       renderSelection={(selected) => {
         const slice = data?.slices.find((s) => selected.kind === 'entity' && s.key === selected.entityId)

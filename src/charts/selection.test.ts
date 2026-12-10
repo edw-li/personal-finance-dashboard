@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getPercentSeats } from 'echarts/lib/util/number.js'
-import { anchorFromEvent, colorAt, colorOf, explainNotes, initialZoomWindow, plainColor, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from './selection'
+import { anchorFromEvent, colorAt, colorOf, explainNotes, initialZoomWindow, plainColor, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout, withColorOf } from './selection'
 import type { EChartsInstance } from '../components/EChart'
 import { isApplicationSource } from '../types/metrics'
 import type { ChartSelection } from '../types/metrics'
@@ -535,6 +535,24 @@ describe('the colour a selection is drawn in (D42)', () => {
     it('gives a sankey link none, and a sankey node its own', () => {
       expect(colorOf({ dataType: 'edge', color: '#3b82c4', borderColor: '#3b82c4' })).toBeUndefined()
       expect(colorOf({ dataType: 'node', color: '#76b7b2' })).toBe('#76b7b2')
+    })
+  })
+
+  // Spec §8.1 as amended: the generic pin, and a page adapter whose selection IS the element clicked (a donut slice,
+  // a treemap tile), dot the selection in the click's colour; nothing else is coloured for them.
+  describe('withColorOf, a selection that is the element clicked', () => {
+    const slice: ChartSelection = { kind: 'entity', id: 'household:bonds', label: 'Bonds', entityType: 'allocation', entityId: 'bonds', values: [{ label: 'Priced market value', value: 640, unit: 'USD' }] }
+
+    it("dots the selection in the click's colour, leaving the selection it was given as it was", () => {
+      const dotted = withColorOf(slice, { color: '#59a14f', borderColor: '#2a2f3a' })
+      expect(dotted).toEqual({ ...slice, color: '#59a14f' })
+      expect(slice).not.toHaveProperty('color')
+    })
+
+    it('hands the very selection back where the click carries no plain colour', () => {
+      expect(withColorOf(slice, { color: { type: 'radial', colorStops: [] } })).toBe(slice)
+      expect(withColorOf(slice, { dataType: 'edge', color: '#59a14f' })).toBe(slice)
+      expect(withColorOf(slice, {})).toBe(slice)
     })
   })
 

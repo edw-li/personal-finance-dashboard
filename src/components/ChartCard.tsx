@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
 import type { ZoomWindow } from '../charts/timeZoom'
-import { anchorFromEvent, colorAt, colorOf, initialZoomWindow, plainColor, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout } from '../charts/selection'
+import { anchorFromEvent, colorAt, initialZoomWindow, plainColor, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout, withColorOf } from '../charts/selection'
 import type { SelectionAnchor, SelectionUnits } from '../charts/selection'
 import type { ChartSelection } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
@@ -410,9 +410,8 @@ export default function ChartCard({
       const next = selectionFromOption(option, params, exportName, { unit: selectionUnit, shareOf })
       // The dot (D42): the colour the clicked element was drawn in, for the generic pin IS that element. A page's
       // adapter decides what its selection is — the month a stacked segment opens is no segment's colour — so it
-      // sets a colour of its own, or none.
-      const color = colorOf(params)
-      if (next) inspect(color === undefined ? next : { ...next, color }, anchorFromEvent(option, params), 'canvas')
+      // dots its own selection where that is the element clicked (withColorOf), or leaves it without one.
+      if (next) inspect(withColorOf(next, params), anchorFromEvent(option, params), 'canvas')
     }
   }
   // A row of the Table twin: the generic card's units reach its numbers too (review minor 2).

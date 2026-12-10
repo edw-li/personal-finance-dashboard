@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchClassifications } from '../../api/allocation'
+import { withColorOf } from '../../charts/selection'
 import type { SecurityClassification } from '../../api/allocation'
 import { errorDetail } from '../../api/client'
 import type { OwnerScope } from '../../api/netWorth'
@@ -66,7 +67,10 @@ export default function HeatTreemapCard({ holdings, owner = null, refreshKey = 0
     selectionScopeKey={String(owner ?? 'household')}
     selectionAdapter={(event) => {
       const ticker = (event as unknown as { data?: { ticker?: string } }).data?.ticker
-      return ticker ? holdingSelection(ticker) : null
+      const selection = ticker ? holdingSelection(ticker) : null
+      // The tile IS the holding: its dialog's title dot is the colour the tile was drawn in — its performance's (D42).
+      // A Table row has no click to read, and carries none.
+      return selection === null ? null : withColorOf(selection, event)
     }} rowSelection={(row) => holdingSelection(String(row[1]))}
     footer={heat !== null ? <p className="hint">Orange = loss, blue = gain, with color capped at ±50%. Unknown industries remain visible.</p> : undefined} />
 }
