@@ -3,7 +3,7 @@ import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
 import { blurActiveInside } from '../components/feedback/reveal'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
-import { FormAddSlot, FormInsetClose } from '../components/feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../components/feedback/FormAddSlot'
 import { useFormDialog } from '../components/feedback/useFormDialog'
 import Dialog from '../components/dialog/Dialog'
 import { useLatest } from '../components/reorder/useLatest'
@@ -1237,6 +1237,19 @@ function ProfilesPanel({
             {/* Add mode (spec §1.2): closes the dialog, keeps the draft and hands the caret to the slot;
                 named "Close the new profile form". Escape and the dialog's × do the same (useFormDialog). */}
             <FormInsetClose inset={dialog} what="new profile" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The new
+                profile an add's save leaves — a copy of the latest, its date and note blank — read clean
+                again (an Apply's scenario included), its refusals cleared. */}
+            <FormInsetDiscard
+              inset={dialog}
+              draft={feedback.dirty && editingId === null}
+              what="new profile"
+              onDiscard={() => {
+                stopEditing(latestOf(current.current.profiles))
+                setError(null)
+                saveState.clearError()
+              }}
+            />
             {/* Every inset's foot reads the same way (spec §1.4): its buttons first — the submit, then
                 Cancel or Close — then the status words, then a failed save's message on a line of its
                 own (the grammar's .form-inset-foot .error-banner, panels.css). */}
