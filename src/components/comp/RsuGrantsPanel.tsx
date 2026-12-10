@@ -3,7 +3,7 @@ import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from '../portfolio/useRecordFeedback'
@@ -123,6 +123,7 @@ export default function RsuGrantsPanel({
     formRef: editorRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty: feedback.dirty,
     title: editingId !== null ? 'Edit grant' : 'New grant',
     subtitle: editingGrant?.label,
     size: 'l',
@@ -223,7 +224,7 @@ export default function RsuGrantsPanel({
       // An empty string reaches the API as `""` and 422s as an opaque decimal-parse error
       // (TransactionsPanel's Task 14 review M2 lesson).
       setError('Label, shares, price and the first vest date are required')
-      feedback.reveal(!label ? '#grant-label' : !shares ? '#grant-shares' : !price ? '#grant-price' : '#grant-first-vest')
+      feedback.refuse(!label ? '#grant-label' : !shares ? '#grant-shares' : !price ? '#grant-price' : '#grant-first-vest')
       return
     }
     const yearText = form.focal_year.trim()
@@ -232,20 +233,20 @@ export default function RsuGrantsPanel({
       // The server's own sentence: a year is a year on both sides, so quoting it keeps one
       // wording for one rule.
       setError(`focal_year must be between ${YEAR_MIN} and ${YEAR_MAX}`)
-      feedback.reveal('#grant-focal-year')
+      feedback.refuse('#grant-focal-year')
       return
     }
     if (!/^\d+$/.test(shares)) {
       // The column is a whole-share int, and the box is not a decimal one: "480.6" would
       // reach the API as a float and 422 on a type the user never typed.
       setError('Shares must be a whole number')
-      feedback.reveal('#grant-shares')
+      feedback.refuse('#grant-shares')
       return
     }
     if (Number(shares) < 1 || Number(shares) > SHARES_MAX) {
       // The server's own sentence — a share count is a share count on both sides.
       setError(`shares must be between 1 and ${SHARES_MAX}`)
-      feedback.reveal('#grant-shares')
+      feedback.refuse('#grant-shares')
       return
     }
     // Canonicalized ONCE, above the gate, and used by both the positivity check and the
@@ -262,14 +263,14 @@ export default function RsuGrantsPanel({
       // store 0.13 for an eighth. Tolerant entry still applies — "$129.57" and a grouped
       // "1,205.50" are accepted and canonicalized; only "=" is refused.
       setError('Price at grant must be a number')
-      feedback.reveal('#grant-price')
+      feedback.refuse('#grant-price')
       return
     }
     if (Number(canonical) <= 0) {
       // The CANONICAL value, not the typed text: Number('$129.57') is NaN, and NaN <= 0 is
       // false — a tolerant entry would slip straight past a raw comparison.
       setError('grant_price must be positive')
-      feedback.reveal('#grant-price')
+      feedback.refuse('#grant-price')
       return
     }
     // The target value is money (Numeric(14,2), kind="money"), so "=" evaluates exactly as the
@@ -277,12 +278,12 @@ export default function RsuGrantsPanel({
     const value = money(form.grant_value)
     if (value !== null && !isAmount(form.grant_value)) {
       setError('Target value must be a number')
-      feedback.reveal('#comp-grant-value')
+      feedback.refuse('#comp-grant-value')
       return
     }
     if (value !== null && Number(value) < 0) {
       setError('grant_value must be >= 0')
-      feedback.reveal('#comp-grant-value')
+      feedback.refuse('#comp-grant-value')
       return
     }
     const vesting = vestingOf(form)
@@ -293,7 +294,7 @@ export default function RsuGrantsPanel({
       setError('Cliff and step must be plain percents, like 6.25')
       // The statement form's test (isPercentBox): a cliff typed "12.5%" is fine, so the step is
       // the box to fix.
-      feedback.reveal(isPercentBox(form.cliff) ? '#comp-grant-step' : '#comp-grant-cliff')
+      feedback.refuse(isPercentBox(form.cliff) ? '#comp-grant-step' : '#comp-grant-cliff')
       return
     }
     const quantumText = form.vest_quantum.trim()
@@ -304,7 +305,7 @@ export default function RsuGrantsPanel({
     ) {
       // The server's own sentence — a count is a count on both sides.
       setError(`vest_quantum must be between 1 and ${VEST_QUANTUM_MAX}`)
-      feedback.reveal('#grant-vest-quantum')
+      feedback.refuse('#grant-vest-quantum')
       return
     }
     setBusy(true)
@@ -757,6 +758,18 @@ export default function RsuGrantsPanel({
             {/* Add mode's Close (spec §1.2): renders only while the dialog is closable, and is named
                 for the form it shuts — "Close the new grant form". */}
             <FormInsetClose inset={dialog} what="new grant" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                add's own empty form, its refusals cleared; in add mode the baseline is already empty. */}
+            <FormInsetDiscard
+              inset={dialog}
+              draft={editingId === null && feedback.dirty}
+              what="new grant"
+              onDiscard={() => {
+                setForm(EMPTY_GRANT)
+                setError(null)
+                saveState.clearError()
+              }}
+            />
             <SaveStatus state={saveState} />
             <FeedBanner error={error} />
           </div>

@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePopoverDismiss } from '../usePopoverDismiss'
-import { ConfirmProvider, useConfirm } from './confirm'
+import { ConfirmProvider, useConfirm, useConfirmAsking } from './confirm'
 import type { ConfirmOptions } from './confirm'
 
 afterEach(() => {
@@ -203,6 +203,42 @@ describe('useConfirm', () => {
     const { result } = renderHook(() => useConfirm())
     const anchor = document.createElement('button')
     expect(() => result.current({ anchor, title: 'Delete?', confirmLabel: 'Delete' })).toThrow(/ConfirmProvider/)
+  })
+})
+
+describe('useConfirmAsking', () => {
+  /** The page, and a reader of whether anything asks, side by side under one provider. */
+  let asking: () => boolean = () => true
+  function Reader() {
+    const read = useConfirmAsking()
+    useLayoutEffect(() => {
+      asking = read
+    })
+    return null
+  }
+
+  it('says whether any question is open, read at the moment it is asked — whoever asked it', async () => {
+    answers = []
+    render(<ConfirmProvider><Page /><Reader /></ConfirmProvider>)
+    expect(asking()).toBe(false)
+    open()
+    expect(asking()).toBe(true)
+    // A newer question answers the older one "no": still asking.
+    open('Delete 2024…')
+    expect(asking()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await act(async () => {})
+    expect(asking()).toBe(false)
+    open()
+    // A press outside answers it too.
+    fireEvent.pointerDown(screen.getByText('Elsewhere'))
+    expect(asking()).toBe(false)
+    await expect(Promise.all(answers)).resolves.toEqual([false, false, false])
+  })
+
+  it('never asks outside a provider', () => {
+    const { result } = renderHook(() => useConfirmAsking())
+    expect(result.current()).toBe(false)
   })
 })
 

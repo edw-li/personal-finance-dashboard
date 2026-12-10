@@ -830,13 +830,21 @@ describe('the budget editor in its dialog (dialog surfaces spec #13)', () => {
     expect((within(dialogOf('Budget — Food')).getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('425.00')
   })
 
-  it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click on the backdrop puts the editor away as × does. It
+  // asks nothing (D34): each category's editor is kept, the typed figure committed into its draft (D16).
+  it('puts the editor away on a click on the backdrop, asking nothing, the typed figure kept in its draft (D33)', () => {
     renderPanel(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Food budget' }))
+    const toggle = screen.getByRole('button', { name: 'Edit Food budget' })
+    fireEvent.click(toggle)
+    fireEvent.change(within(dialogOf('Budget — Food')).getByLabelText('Food budget amount'), { target: { value: '=400+25' } })
     const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
     fireEvent.pointerDown(backdrop)
     fireEvent.click(backdrop)
-    expect(dialogOf('Budget — Food')).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    noDialog()
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.click(toggle)
+    expect((within(dialogOf('Budget — Food')).getByLabelText('Food budget amount') as HTMLInputElement).value).toBe('425.00')
   })
 
   it('holds × and Escape while its save is on the wire', async () => {

@@ -3,7 +3,7 @@ import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
 import { blurActiveInside } from '../components/feedback/reveal'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
-import { FormAddSlot, FormInsetClose } from '../components/feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../components/feedback/FormAddSlot'
 import { useFormDialog } from '../components/feedback/useFormDialog'
 import Dialog from '../components/dialog/Dialog'
 import { useLatest } from '../components/reorder/useLatest'
@@ -559,11 +559,11 @@ function ProfilesPanel({
 
   const fail = (field: keyof ProfileFormState, text: string) => {
     setError(text)
-    feedback.reveal(`[name="${field}"], #paycheck-${field}`)
+    feedback.refuse(`[name="${field}"], #paycheck-${field}`)
   }
   const focusNamedError = (text: string) => {
     const field = (Object.keys(form) as (keyof ProfileFormState)[]).find((key) => text.toLowerCase().includes(key))
-    if (field) feedback.reveal(`[name="${field}"], #paycheck-${field}`)
+    if (field) feedback.refuse(`[name="${field}"], #paycheck-${field}`)
   }
   // The history scroller's edge cue (data-scroll-more, 2026-09-13 polish spec §7) — the shared
   // hook; a null ref (no rows yet, no table) is a no-op.
@@ -633,6 +633,7 @@ function ProfilesPanel({
     // together (feedback.saved), so the prefilled next profile reads clean and the status reaches
     // saved — and while it runs, Close, × and Escape hold, so its status is never put away unseen.
     status: saveState.status,
+    dirty: feedback.dirty,
     title: editingId !== null ? 'Edit profile' : 'New profile',
     subtitle: mode ?? undefined,
     size: 'l',
@@ -1236,6 +1237,24 @@ function ProfilesPanel({
             {/* Add mode (spec §1.2): closes the dialog, keeps the draft and hands the caret to the slot;
                 named "Close the new profile form". Escape and the dialog's × do the same (useFormDialog). */}
             <FormInsetClose inset={dialog} what="new profile" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The new
+                profile an add's save leaves — a copy of the latest, its date and note blank — read clean
+                again (an Apply's scenario included), its refusals cleared. The clean seed moves with it, as
+                an add's save moves it (`saved` with no row, DividendsPanel's carry-forward): `begin` would
+                also drop a landing still pending — an edit saved a moment ago, its row held for this dialog. */}
+            <FormInsetDiscard
+              inset={dialog}
+              draft={feedback.dirty && editingId === null}
+              what="new profile"
+              onDiscard={() => {
+                const next = newProfileForm(latestOf(current.current.profiles))
+                setForm(next)
+                setFromApply(false)
+                feedback.saved(next, null, false)
+                setError(null)
+                saveState.clearError()
+              }}
+            />
             {/* Every inset's foot reads the same way (spec §1.4): its buttons first — the submit, then
                 Cancel or Close — then the status words, then a failed save's message on a line of its
                 own (the grammar's .form-inset-foot .error-banner, panels.css). */}

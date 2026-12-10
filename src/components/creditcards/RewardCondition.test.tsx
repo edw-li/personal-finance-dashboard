@@ -23,6 +23,19 @@ it('opens outside the table, supports Escape and restores focus while its exit f
   expect(bubble.isConnected).toBe(false)
 })
 
+it("names Escape in its ×'s tooltip, as Escape does what the × does; the × keeps its name (2026-12-09 dialog polish §7.2)", () => {
+  render(condition)
+  const trigger = screen.getByRole('button', { name: /Reward condition for/ })
+  fireEvent.click(trigger)
+  const close = screen.getByRole('button', { name: 'Dismiss reward condition' })
+  expect(close.getAttribute('title')).toBe('Dismiss reward condition · Esc')
+  expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape')
+  close.focus()
+  fireEvent.keyDown(close, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+})
+
 it('ignores inside clicks, dismisses outside, and survives a rapid reopen during its exit', () => {
   render(condition)
   const trigger = screen.getByRole('button', { name: /Reward condition for/ })

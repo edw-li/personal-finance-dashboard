@@ -30,6 +30,9 @@
    form — dialog.css's .dialog-body .form-inset rule, for this form. Two classes outrank the one above. */
 .dialog-body .allocation-target-form { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 .allocation-target-form .field-input { max-width: 15ch; }
+/* Its "Unsaved changes" (2026-12-09 dialog polish spec §5) centres on the foot's buttons, which the foot's flex
+   row would otherwise stretch it beside, its words at the top. */
+.allocation-target-form .form-actions > .save-status { align-self: center; }
 .allocation-add-target { display: flex; align-items: end; gap: 8px; margin-top: 12px; }
 .allocation-add-target label { display: flex; flex-direction: column; gap: 5px; font-size: 0.85rem; }
 .allocation-add-target .field-input { max-width: 32ch; }

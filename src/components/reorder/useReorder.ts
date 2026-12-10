@@ -26,6 +26,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { EASE_OUT, MOTION_MS } from '../../theme/motion'
+import { cancelRowMotion } from '../feedback/rowMotion'
 import { useReducedMotion } from '../useReducedMotion'
 import {
   announce,
@@ -491,6 +492,9 @@ export function useReorder<K extends ReorderKey>(options: UseReorderOptions<K>):
   }
 
   const lift = (drag: Drag<K>) => {
+    // A row still growing in or rolling up (2026-12-09 dialog polish spec §9.1) lets go first: from
+    // here the drag's own transforms rule, measured on rows at rest.
+    rows.current.forEach(cancelRowMotion)
     measure(drag)
     // Once, here: every frame and move after reads only these elements' rects (R7 review 7).
     const row = rows.current.get(drag.id) ?? null

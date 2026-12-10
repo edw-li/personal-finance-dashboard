@@ -29,6 +29,11 @@ function overlayOf(event: CalendarEvent): CalendarOverrideBody {
   }
 }
 
+/** What Your figure's boxes open on: the stored figure (none while the estimate stands) and the note. */
+function figureSeedOf(event: CalendarEvent): { figure: string; note: string } {
+  return { figure: event.amount_overridden ? (event.amount ?? '') : '', note: event.note ?? '' }
+}
+
 // The one details body (spec §7, §13), shared by the grid popover, the day dialog and the
 // list expansion: type · date, label, amount with its basis, items, detail, the series, the
 // note, then the verbs — Open, Edit/Delete for custom rows, Mark done / Hide / Your figure
@@ -57,6 +62,15 @@ export default function EventDetails({
   // unknown figure among known ones.
   const priced = event.items.some((item) => item.amount !== null)
   const figureValid = figureBox.trim() === '' || isAmount(figureBox, { expressions: false })
+  // What Your figure's boxes held as it opened, kept from that open. A close keeps nothing — the next open
+  // seeds them again — so what was typed over these is what a close loses. Kept, not read off the event: an
+  // event that changes under the open dialog (the toast's Undo sits above the dim and reloads it) is no
+  // typing of the reader's.
+  const [openedOn, setOpenedOn] = useState(() => figureSeedOf(event))
+  /** Closing Your figure now would lose typed input (2026-12-09 dialog polish spec §4.2, §5): its figure or its
+   *  note differs from what the dialog opened on. Never while its save is on the wire. Its foot says
+   *  "Unsaved changes" while this holds, and the dialog's `unsaved` is this same word. */
+  const unsaved = figureOpen && !saving && (figureBox !== openedOn.figure || noteBox !== openedOn.note)
 
   const saveFigure = () => {
     if (!figureValid) return
@@ -167,8 +181,10 @@ export default function EventDetails({
             ref={figureButtonRef}
             aria-haspopup="dialog"
             onClick={() => {
-              setFigureBox(event.amount_overridden ? (event.amount ?? '') : '')
-              setNoteBox(event.note ?? '')
+              const seed = figureSeedOf(event)
+              setFigureBox(seed.figure)
+              setNoteBox(seed.note)
+              setOpenedOn(seed)
               setFigureOpen(true)
             }}
           >
@@ -186,17 +202,22 @@ export default function EventDetails({
           </BusyButton>
         )}
       </div>
-      {/* Mounted on open, small, a form: a click outside never puts it away (D6). The event's override
-          in flight — this figure's save — holds it (busy). Its first field takes the caret (the amount
-          box selects its figure on focus). Generated events only. */}
+      {/* Mounted on open, small, a form: a click outside closes it as Escape does (D33, replacing D6),
+          asking first when a typed figure or note would be lost (D35). The event's override in flight —
+          this figure's save — holds it (busy). Its first field takes the caret (the amount box selects
+          its figure on focus). Generated events only. Its Cancel stays live while an override is on the
+          wire (this save, or a toast's Undo): a close made then is no save, so only a close that finds the
+          override settled says "Saved" — the save's own, which commits with the page's `saving` going
+          false (2026-12-09 dialog polish spec §6.1). */}
       {generated && (
         <Dialog
           id={`calendar-figure:${event.key}`}
           open={figureOpen}
           title={`Your figure — ${event.label}`}
           size="s"
-          closeOnBackdrop={false}
+          unsaved={unsaved}
           busy={saving}
+          beat={!saving}
           returnTo={figureButtonRef}
           initialFocus={FIELDS}
           onClose={closeFigure}
@@ -234,6 +255,9 @@ export default function EventDetails({
             <BusyButton type="button" className="button" onClick={closeFigure}>
               Cancel
             </BusyButton>
+            {/* SaveStatus's dirty line, beside Save (2026-12-09 dialog polish spec §5): this form has no save
+                state of its own to say it. */}
+            {unsaved && <span className="save-status save-status-dirty">Unsaved changes</span>}
           </form>
         </Dialog>
       )}

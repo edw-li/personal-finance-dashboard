@@ -5,14 +5,16 @@ import type { ActivityBatch, CategoryOut } from '../../types/api'
 import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import CategoriesCardOnPage from './CategoriesCard'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 
 /** The card as the app renders it: inside the detail panel provider (App.tsx), whose dialog layer
- *  holds its form (2026-12-09 dialog surfaces spec #7). Toasts stand outside it, as in the app. */
+ *  holds its form (2026-12-09 dialog surfaces spec #7), under the confirm provider that asks before an
+ *  unsaved edit is put away (2026-12-09 dialog polish D35). Toasts stand outside it, as in the app. */
 function CategoriesCard() {
-  return <DetailPanelProvider><CategoriesCardOnPage /></DetailPanelProvider>
+  return <ConfirmProvider><DetailPanelProvider><CategoriesCardOnPage /></DetailPanelProvider></ConfirmProvider>
 }
 
 vi.mock('../../api/spending', async (importOriginal) => ({
@@ -1174,9 +1176,14 @@ it('a refused edit stays in its dialog with the server’s sentence in the foot,
   expect(dialogOf('Edit category')).toBe(dialog)
   expect(form.hidden).toBe(false)
   expect(nameBox().value).toBe('Taxes')
-  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row.
+  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row — once
+  // Discard answers: the typed name is unsaved, so Escape asks first (2026-12-09 dialog polish D35).
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  expect(dialogOf('Edit category')).toBe(dialog)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  await act(async () => {})
   noDialog()
   expect(form.hidden).toBe(true)
   expect(document.activeElement).toBe(edit)

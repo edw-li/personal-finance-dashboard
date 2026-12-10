@@ -20,6 +20,11 @@ export interface EChartEventParams {
   seriesIndex?: number
   dataType?: string
   value?: unknown
+  /** The colour echarts drew the element in, and its border's: a plain colour, a gradient or pattern object, or
+   *  nothing. Read only for the explain dialog's title dot (2026-12-09 dialog polish spec §8.1; charts/selection.ts
+   *  colorOf), never computed with. */
+  color?: unknown
+  borderColor?: unknown
 }
 
 // An x-axis's label SET that follows the window it shows — the portfolio's weekly axis picks its

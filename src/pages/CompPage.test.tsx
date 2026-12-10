@@ -1422,7 +1422,9 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     expect(document.activeElement).toBe(grantSlot())
   })
 
-  it('ignores a click outside the dialog: a stray click never puts the form away (D6)', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click outside puts the form away as Close does — an
+  // add keeps its draft, so nothing typed is lost to it and nothing asks.
+  it('puts the form away on a click outside, the draft kept and the caret on the slot (D33)', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=manage']}><DetailPanelProvider><CompPage /></DetailPanelProvider></MemoryRouter>)
     await screen.findByText('RSU grants')
 
@@ -1431,8 +1433,9 @@ describe('CompPage — the grants card, the list first (2026-12-08 manage tabs r
     const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
     fireEvent.pointerDown(backdrop)
     fireEvent.click(backdrop)
-    expect(grantForm().hidden).toBe(false)
-    expect(screen.getByRole('dialog', { name: 'New grant' })).toBeTruthy()
+    expect(grantForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(grantSlot())
     expect(field('Label').value).toBe('FY33 Focal grant')
   })
 

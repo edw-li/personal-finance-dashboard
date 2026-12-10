@@ -44,6 +44,16 @@
 .detail-panel-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; background: none; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .detail-panel-icon-button:hover { color: var(--text); border-color: var(--muted); }
 .detail-panel-icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The dock's × (2026-12-09 dialog polish D41), an icon-only close as the dialog's is: full ink at rest, filled red
+   with a white × on hover and keyboard focus (the accent ring still draws), a shade darker pressed. Finger-sized
+   on a coarse pointer (§7.2): 40px, an 18px glyph. */
+.detail-panel-icon-button.detail-panel-close { color: var(--text); }
+.detail-panel-icon-button.detail-panel-close:is(:hover, :focus-visible) { color: #fff; background: var(--negative); border-color: var(--negative); }
+.detail-panel-icon-button.detail-panel-close:active { filter: brightness(0.9); }
+@media (pointer: coarse) {
+  .detail-panel-icon-button.detail-panel-close { width: 40px; height: 40px; }
+  .detail-panel-icon-button.detail-panel-close svg { width: 18px; height: 18px; }
+}
 .detail-panel-controls .segmented button { padding-inline: .45rem; }
 
 /* Resizer: DOM-last, CSS-first — a 10px strip on the panel's left edge with a visible grip (audit B6). */
@@ -97,6 +107,7 @@
   }
   .detail-panel.is-leaving { animation: detail-panel-out var(--t-fast) ease both; }
   .detail-panel-backdrop { animation: dp-backdrop-in var(--t-fast) ease both; }
+  .detail-panel-icon-button.detail-panel-close { transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease, filter var(--t-fast) ease; }
   /* Pointer capture: the width follows the hand, never 240ms behind it (spec §2.2). */
   .detail-layout-content.is-dragging, .is-dragging .detail-panel { transition: none; }
   @keyframes detail-panel-in { from { transform: translateX(24px); opacity: 0; } }

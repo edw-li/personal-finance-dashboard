@@ -6,7 +6,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useConfirm } from '../feedback/confirm'
-import { blurActiveInside, flashElement, revealEditor } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor } from '../feedback/reveal'
 import { useLatest } from '../reorder/useLatest'
 import Dialog from '../dialog/Dialog'
 import { useAfterDialog } from '../portfolio/useAfterDialog'
@@ -336,18 +336,18 @@ export default function BudgetPanel({
     const trimmed = editor.amount.trim()
     if (trimmed !== '' && !isAmount(trimmed)) {
       setEditorError({ field: 'amount', text: 'Enter a number, e.g. 80' })
-      revealEditor(editorRef.current)
+      refuseField(editorRef.current)
       return
     }
     const amount = trimmed === '' ? null : canonicalAmount(trimmed)
     if (amount !== null && Number(amount) < 0) {
       setEditorError({ field: 'amount', text: "Budgets can't be negative" })
-      revealEditor(editorRef.current)
+      refuseField(editorRef.current)
       return
     }
     if (!/^\d{4}-\d{2}$/.test(editor.effectiveFrom)) {
       setEditorError({ field: 'month', text: 'Pick an effective-from month' })
-      revealEditor(editorRef.current, '[type="month"]')
+      refuseField(editorRef.current, '[type="month"]')
       return
     }
     setEditorError(null)
@@ -432,7 +432,9 @@ export default function BudgetPanel({
             />
           </label>
           {editorError?.field === 'month' && <span className="budget-field-error" role="alert">{editorError.text}</span>}
-          <SaveButton type="submit" className="button" aria-label={`Save ${category.name} budget`} state={saveState} aria-disabled={busy || undefined}>
+          {/* The editor stays open after a save: its Save says it saved itself, for the beat (2026-12-09 dialog
+              polish spec §6.2). */}
+          <SaveButton type="submit" className="button" aria-label={`Save ${category.name} budget`} state={saveState} beat aria-disabled={busy || undefined}>
             Save
           </SaveButton>
           <SaveStatus state={saveState} />
@@ -682,14 +684,14 @@ export default function BudgetPanel({
         )
       })()}
       {/* The editor's dialog (2026-12-09 dialog surfaces spec #13): a row's Set/Edit budget opens it;
-          Escape and × put it away, the backdrop never does (D6); a save keeps it open to list the
-          history it wrote. It holds while the editor's own save runs — never the seed's. */}
+          Escape, × and the backdrop put it away (D33, replacing D6), asking nothing — each category's
+          editor is kept; a save keeps it open to list the history it wrote. It holds while the editor's
+          own save runs — never the seed's. */}
       <Dialog
         id="spending:budget-editor"
         open={openEditor !== null}
         title={`Budget — ${dialogRow?.category.name ?? ''}`}
         size="m"
-        closeOnBackdrop={false}
         busy={saveState.status === 'saving'}
         onClose={closeEditor}
       >

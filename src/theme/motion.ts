@@ -4,8 +4,10 @@
 // toggles, dims, overlay entrances; page = route content (was 180ms); enter = card
 // entrance; stagger = per-card offset; xfade = skeleton → content (lane M3); nav =
 // indicator slide; flash = pasted cell — the CSS animation AND the timer that clears it.
+// glide = a dialog's height and position, stacked dialogs, list rows; beat = the success
+// beat's hold before its exit (2026-12-09 dialog polish spec §0.1).
 export const MOTION_MS = {
-  fast: 120, page: 240, enter: 240, stagger: 40, xfade: 180, nav: 200, flash: 700,
+  fast: 120, page: 240, enter: 240, stagger: 40, xfade: 180, nav: 200, flash: 700, glide: 180, beat: 480,
 } as const
 
 export const EASE_OUT = 'cubic-bezier(0.2, 0, 0, 1)'

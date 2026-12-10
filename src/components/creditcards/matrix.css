@@ -80,13 +80,17 @@
   font-size: 0.85rem;
   outline: none;
 }
-.reward-condition-close { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
-.reward-condition-close:hover { background: var(--fill); color: var(--text); }
+/* An icon-only close (2026-12-09 dialog polish D41), as the dialog's × is: full ink at rest, filled red with a white
+   × on hover and keyboard focus (the accent ring still draws), a shade darker pressed. */
+.reward-condition-close { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
+.reward-condition-close:is(:hover, :focus-visible) { background: var(--negative); color: #fff; }
+.reward-condition-close:active { filter: brightness(0.9); }
 .reward-condition-popover p { flex: 1; min-width: 0; margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .reward-condition-popover.is-closing { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   .reward-condition-popover { animation: reward-condition-in var(--t-page) var(--ease-out) both; }
   .reward-condition-popover.is-closing { animation: reward-condition-out var(--t-xfade) ease both; }
+  .reward-condition-close { transition: background-color var(--t-fast) ease, color var(--t-fast) ease, filter var(--t-fast) ease; }
   @keyframes reward-condition-in { from { opacity: 0; transform: translateY(-4px) scale(0.96); } to { opacity: 1; transform: none; } }
   @keyframes reward-condition-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-2px) scale(0.98); } }
 }

@@ -55,6 +55,25 @@
   font-size: 0.78rem;
 }
 
+/* A deleted line rolls up and the lines below glide (2026-12-09 dialog polish spec §9.1, D46). A
+   collapsed border is painted by the TABLE, so a moving row would leave its hairline behind
+   (reorder.css's note): separate borders with zero spacing give every cell its own border-bottom.
+   `table.` (0,1,1) outranks .data-table's `border-collapse: collapse` (0,1,0) whichever sheet loads
+   last. */
+table.limit-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* Separate borders paint a pinned table cell's outer box-shadow, which the collapsed table never drew
+   (measured in Edge): the actions header would grow a hairline it never had. The shadow stays,
+   transparent, so the resting table looks as it did (transparent, not none: PaycheckPage.css says
+   why); the actions cells are flex boxes (above), whose hairline was always drawn. (0,3,3) outranks
+   panels.css's (0,3,2). */
+table.limit-table:has(td.row-actions) th:last-child {
+  box-shadow: -1px 0 0 transparent;
+}
+
 /* The credits card ends with the credit-line chart card beside it (2026-09-25 polish spec §3.1,
    PCC-28: 20–44px apart). The chart card fills its row (ChartCard `fill`); this non-chart partner is
    stretched by the grid's default, and as a column it pins its add-credit row — with the rewards line

@@ -5,20 +5,24 @@ import type { AccountOut, ActivityBatch, PersonOut, PortfolioAccountOut } from '
 import { REORDER_INSTRUCTIONS } from '../reorder/reorderMath'
 import ToastProvider from '../ToastProvider'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import NetWorthAccountsCard from './AccountsCard'
 import PortfolioAccountsCard from './PortfolioAccountsCard'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 
 /** The two cards as the Settings page renders them, inside the detail panel provider (App.tsx), whose
- *  dialog layer holds the roster's form (2026-12-09 dialog surfaces spec #6). Toasts stand outside it,
+ *  dialog layer holds the roster's form (2026-12-09 dialog surfaces spec #6), under the confirm provider
+ *  that asks before an unsaved edit is put away (2026-12-09 dialog polish D35). Toasts stand outside it,
  *  as in the app. */
 function AccountsCard({ people }: { people: PersonOut[] }) {
   return (
-    <DetailPanelProvider>
-      <NetWorthAccountsCard people={people} />
-      <PortfolioAccountsCard people={people} />
-    </DetailPanelProvider>
+    <ConfirmProvider>
+      <DetailPanelProvider>
+        <NetWorthAccountsCard people={people} />
+        <PortfolioAccountsCard people={people} />
+      </DetailPanelProvider>
+    </ConfirmProvider>
   )
 }
 
@@ -1416,6 +1420,49 @@ it('closes after an add — the new row revealed, flashed and its Edit given the
   expect(slot().textContent).toBe('+ New account')
 })
 
+// The caret and the eye wait for different things (2026-12-09 dialog polish spec §2.2, review C). The caret lands once,
+// in the commit that closes the dialog layer — the provider's hand-back to the slot then finds it settled on the row.
+// The row's reveal and flash wait on while the closed dialog's exit copy holds its "Added" beat and fades over the
+// page. jsdom has no Element.animate, and without it the dialog layer keeps no copy: stubbed here.
+it('an add moves the caret once, straight to the new row’s Edit as the dialog closes; the row flashes only once the exit copy has gone (dialog polish spec §2.2)', async () => {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+  const moves: Element[] = []
+  const record = (event: FocusEvent) => { moves.push(event.target as Element) }
+  try {
+    const SAVINGS: AccountOut = { ...CHECKING, id: 12, name: 'Savings', slug: 'savings', sort_order: 3 }
+    vi.mocked(createAccount).mockResolvedValue(SAVINGS)
+    render(<AccountsCard people={[ME]} />)
+    await screen.findByRole('table', { name: 'Net-worth accounts' })
+    openForm()
+    vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, SAVINGS, HSA])
+    fireEvent.change(nameBox(), { target: { value: 'Savings' } })
+    document.addEventListener('focusin', record)
+    fireEvent.click(within(dialogOf('New account')).getByRole('button', { name: 'Add account' }))
+    await waitFor(noDialog)
+    const edit = screen.getByRole('button', { name: 'Edit Savings' })
+    expect(moves).toEqual([edit])
+    expect(document.activeElement).toBe(edit)
+
+    // The copy holds its beat over the page, then fades: the row waits under it, unflashed.
+    const copy = document.querySelector<HTMLElement>('.dialog-layer > .dialog') as HTMLElement
+    expect(copy).not.toBeNull()
+    const layer = copy.parentElement as HTMLElement
+    expect(layer.classList.contains('is-beating')).toBe(true)
+    expect(row(12)?.hasAttribute('data-flash')).toBe(false)
+    fireEvent.pointerDown(layer)
+    expect(layer.classList.contains('is-leaving')).toBe(true)
+    expect(row(12)?.hasAttribute('data-flash')).toBe(false)
+    fireEvent.animationEnd(copy)
+    expect(document.querySelector('.dialog-layer')).toBeNull()
+    expect(row(12)?.hasAttribute('data-flash')).toBe(true)
+    // The flash moved no caret.
+    expect(moves).toEqual([edit])
+  } finally {
+    document.removeEventListener('focusin', record)
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+  }
+})
+
 it('a delete whose neighbour went too hands the caret to the slot while no dialog is open (manage tabs spec §1.2)', async () => {
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA, TRAD])
   render(<AccountsCard people={[ME]} />)
@@ -1600,9 +1647,14 @@ it('a refused edit stays in its dialog with the server’s sentence in the foot,
   expect(dialogOf('Edit account')).toBe(dialog)
   expect(form.hidden).toBe(false)
   expect(nameBox().value).toBe('Joint Checking')
-  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row.
+  // The hold ended with the save: Cancel is offered again, and Escape cancels — back to the row — once
+  // Discard answers: the typed name is unsaved, so Escape asks first (2026-12-09 dialog polish D35).
   expect(cancel().getAttribute('aria-disabled')).toBeNull()
   fireEvent.keyDown(nameBox(), { key: 'Escape' })
+  expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+  expect(dialogOf('Edit account')).toBe(dialog)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  await act(async () => {})
   noDialog()
   expect(form.hidden).toBe(true)
   expect(document.activeElement).toBe(edit)

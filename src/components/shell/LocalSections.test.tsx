@@ -386,11 +386,13 @@ describe('holding a deep link where it lands (2026-09-23 spec §C11)', () => {
   })
 })
 
-describe('LocalSectionPanel fade (2026-09-13 polish §2.4)', () => {
+describe('LocalSectionPanel fade (2026-09-13 polish §2.4; from the chosen tab’s side, 2026-12-09 dialog polish spec §9.2, D47)', () => {
   // jsdom has no Element.animate; the component guards on its presence, so the tests install one.
   const animate = vi.fn()
   beforeEach(() => { Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true, writable: true }) })
   afterEach(() => { Reflect.deleteProperty(HTMLElement.prototype, 'animate'); animate.mockClear(); vi.unstubAllGlobals() })
+  /** Where each fade so far started from (its first frame's translate). */
+  const sides = () => animate.mock.calls.map(([frames]) => (frames as Keyframe[])[0].translate)
 
   it('does not animate the section the page arrived on, fades every later activation and revisit', () => {
     render(<MemoryRouter><Harness /></MemoryRouter>)
@@ -398,12 +400,28 @@ describe('LocalSectionPanel fade (2026-09-13 polish §2.4)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Inputs' }))
     expect(animate).toHaveBeenCalledTimes(1)
     const [frames, options] = animate.mock.calls[0] as [Keyframe[], KeyframeAnimationOptions]
-    expect(frames).toEqual([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: 'none' }])
+    // Inputs stands right of Summary in the tab list: the view comes in from the right, 12px.
+    expect(frames).toEqual([{ opacity: 0, translate: '12px 0' }, { opacity: 1, translate: 'none' }])
     expect(options).toEqual({ duration: MOTION_MS.xfade, easing: EASE_OUT, fill: 'backwards' })
     // The panel that animated is the one that just became visible.
     expect((animate.mock.contexts[0] as HTMLElement).id).toBe(screen.getByRole('tabpanel').id)
     fireEvent.click(screen.getByRole('tab', { name: 'Summary' })) // a kept-mounted revisit fades too
     expect(animate).toHaveBeenCalledTimes(2)
+    // Back to the tab on the left: from the left.
+    expect(sides()).toEqual(['12px 0', '-12px 0'])
+  })
+
+  it('takes the side from the tab list for a keyboard sweep and for a Back between sections (POP)', async () => {
+    render(<MemoryRouter><Harness /></MemoryRouter>)
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Summary' }), { key: 'ArrowRight' })
+    expect(sides()).toEqual(['12px 0'])
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Inputs' }))
+    expect(sides()).toEqual(['12px 0', '-12px 0', '12px 0'])
+    // Back steps to Summary, the tab on the left: from the left, as a click on it would.
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Summary' }).getAttribute('aria-selected')).toBe('true'))
+    expect(sides()).toEqual(['12px 0', '-12px 0', '12px 0', '-12px 0'])
   })
 
   it('is skipped under prefers-reduced-motion', () => {

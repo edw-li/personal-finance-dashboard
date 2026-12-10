@@ -36,6 +36,39 @@
   white-space: nowrap;
 }
 
+/* The lots, the offerings and the modeler's periods move rows too: a delete rolls its row up, an add
+   or an Undo grows one in, a Reset swaps a period's row (2026-12-09 dialog polish spec §9.1, D46). A
+   collapsed border is painted by the TABLE, so a moving row would leave its hairline behind
+   (reorder.css's note): separate borders with zero spacing give every cell its own border-bottom,
+   and the resting table still shows one hairline per row boundary. */
+.espp-scroll .data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* Separate borders paint a pinned table cell's outer box-shadow, which the collapsed table never drew
+   (measured in Edge): the identity column and the actions header would grow hairlines they never
+   had. The actions cells are flex boxes (.espp-page .row-actions below), not table cells, so their
+   hairline was always drawn and still is. The two shadows stay, transparent: panels.css's boxes, so
+   the pinned cells render as they did. With `none` instead, Edge drew the identity column's text
+   with subpixel rather than grayscale antialiasing (measured at 1440px, both themes). (0,3,1) and
+   (0,4,2) outrank panels.css's (0,2,1) and (0,3,2). */
+.espp-scroll .data-table th.col-identity,
+.espp-scroll .data-table td.col-identity {
+  box-shadow: 1px 0 0 transparent;
+}
+
+.espp-scroll .data-table:has(td.row-actions) th:last-child {
+  box-shadow: -1px 0 0 transparent;
+}
+
+/* The lots' totals rows: espp.css rules a line over each, which the collapsed table merged with the
+   line under the row above. Separate, the two would stack into a 2px rule; the row above's own line
+   is the one. (0,3,2) outranks espp.css's (0,2,2). */
+.espp-scroll .data-table tfoot .espp-totals td {
+  border-top: 0;
+}
+
 /* ── Forms ─────────────────────────────────────────────────────────── */
 
 .espp-form {

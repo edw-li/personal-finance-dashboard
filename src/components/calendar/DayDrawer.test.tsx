@@ -69,8 +69,9 @@ describe('DayDrawer — the day dialog (2026-12-09 dialog surfaces §8 P5)', () 
     expect(add.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(add)
     expect(handlers.onAddOnDay).toHaveBeenCalledWith('2026-09-15')
-    // The page closes it (onClose): the provider's Escape, the × "Close the day", and — a dialog of
-    // details, not a form — a click outside.
+    // The page closes it (onClose): the provider's Escape, the × "Close the day", and a click outside,
+    // which closes every dialog now (2026-12-09 dialog polish D33). The day holds nothing typed, so
+    // "Discard your changes?" never comes first (D35).
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
     expect(handlers.onClose).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Close the day' }))

@@ -1,18 +1,35 @@
 import { createContext, useCallback, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, Layers, Maximize2, Minimize2, PanelRight, X } from 'lucide-react'
 import { MOTION_MS } from '../../theme/motion'
 import { prefersReducedMotion } from '../useReducedMotion'
+import { popoverOpen } from '../usePopoverDismiss'
 import { holdPosition } from '../shell/holdPosition'
 import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
 import BusyButton from '../feedback/BusyButton'
 import { tabbablesIn } from '../feedback/focusable'
+import { useConfirm, useConfirmAsking } from '../feedback/confirm'
+import { DialogCompanionContext, inertPage, keepCaretInDialog, NO_COMPANIONS } from '../dialog/companion'
+import type { RegisterDialogCompanion } from '../dialog/companion'
 import { DialogExitContext, DialogHolderContext } from '../dialog/dialogHolder'
+import { caretToKeep, closeAtReadersWord, noteBodyCaret } from '../dialog/discard'
+import type { BodyCaret } from '../dialog/discard'
+import { createDialogHistory } from '../dialog/dialogHistory'
+import DialogHistoryTracker from '../dialog/DialogHistoryTracker'
+import PageChangeWatch from '../dialog/PageChangeWatch'
 import { lockDocumentScroll } from '../dialog/scrollLock'
 import { snapshotDialog } from '../dialog/snapshot'
 import type { DialogSnapshot } from '../dialog/snapshot'
+import { attachDialogGeometry } from '../dialog/geometry'
+import { bringIntoView } from '../dialog/intoView'
+import { wheelThrough } from '../dialog/wheelThrough'
+import type { DialogExitOptions } from '../dialog/dialogHolder'
+import { placeLike, showGhostPhase, stageSuccess } from '../dialog/successBeat'
+import type { GhostPhase } from '../dialog/successBeat'
+import { asStackCopy, placeOf } from '../dialog/stackCopy'
+import type { StackMove, StackPlace } from '../dialog/stackCopy'
 import { InDialogContext } from './inDialog'
 import './details.css'
 import '../dialog/dialog.css'
@@ -43,10 +60,17 @@ export interface DetailPanelRequest {
   surface?: 'dialog' | 'dock'
   /** A dialog's width (spec §2.1): s 30rem, m 42rem (the default), l 60rem. */
   size?: 's' | 'm' | 'l'
-  /** Default true. Form dialogs pass false: a stray click must not put a form away (spec D6). */
+  /** Default true: a press and its release on the dim close the dialog one level, forms included
+   *  (2026-12-09 dialog polish spec D33, replacing D6). False keeps a dialog that must never close this
+   *  way; none does. */
   closeOnBackdrop?: boolean
   /** The entry's own work is in flight: Escape, × and the backdrop hold (spec §2.2). */
   busy?: boolean
+  /** What a close would lose (2026-12-09 dialog polish spec D34): closing now would throw away input the
+   *  reader typed, which the dialog does not keep. The page's word, never inferred from DOM events; it
+   *  agrees with the foot's "Unsaved changes" and with "draft kept". The reader's closes — ×, Escape, the
+   *  dim, Back — ask "Discard your changes?" first (D35). */
+  unsaved?: boolean
   /** Page-owned (a <Dialog>; review decision I5): ×, Escape, the backdrop, Back and a dock opening only
    *  ASK — onClose runs and the entry stays until its page sets open false, which closes it by id
    *  without an onClose. A cancel the page declines therefore stays open, without a flicker. */
@@ -54,6 +78,9 @@ export interface DetailPanelRequest {
   /** The dialog's × name and tooltip. Default "Close details", the name the panel's Close has always
    *  had (review decision M1); <Dialog> passes "Close". */
   closeLabel?: string
+  /** 2026-12-09 dialog polish spec §8.1: a plain CSS colour — the one the chart drew the element in —
+   *  shown as a dot before the title. Presentation only: never computed with. */
+  accent?: string
 }
 
 /** Holds the request's anchor if it names one NOW — measured before the commit that moves it. */
@@ -79,8 +106,13 @@ function orElse(target: ReturnTarget, fallback: ReturnTarget): ReturnTarget {
 interface DetailPanelApi {
   /** The top dialog entry while one is open, else the dock's entry (spec §3.1). */
   activeId: string | null
-  /** A dialog is open: the page and the dock are inert under it. */
+  /** A dialog is open: the page and the dock are inert under it. What moves the caret waits for this — a held
+   *  landing focuses in the commit that closes the dialog layer, ahead of the caret's return (I1). */
   dialogOpen: boolean
+  /** A dialog is open, or its exit copy is still on screen — fading, or holding its success beat (2026-12-09
+   *  dialog polish spec §2.2, §6.1). Only for what the reader should SEE land: a held row's reveal and its flash
+   *  wait for this, so they play once the dialog has gone, never under its scrim or its beat. Never the caret. */
+  dialogShown: boolean
   /** The dock's entry — the assistant — whether or not a dialog stands over it. */
   dockId: string | null
   mode: DetailPanelMode
@@ -90,6 +122,12 @@ interface DetailPanelApi {
   close: (id?: string) => void
   /** One level back: among the dialogs while any is open, else in the dock. */
   back: () => void
+  /** The reader's close of the whole dialog layer from outside it — a link in the guide's companion, live above the
+   *  dim (2026-12-09 dialog polish spec §8.2) — made exactly as the dialog's × makes it: "Discard your changes?" first
+   *  when a dialog would lose typed input (D35). `then` runs once the close is made: the provider's entries have
+   *  gone and a page's have been asked to go, in the same batch. Keep editing closes nothing and never runs it. A
+   *  busy top dialog holds it, as it holds its × (§4.4). With no dialog open, `then` runs at once. */
+  closeDialogsForReader: (then: () => void) => void
   setMode: (mode: DetailPanelMode) => void
 }
 
@@ -251,7 +289,40 @@ function trapPanelTab(event: KeyboardEvent, panel: HTMLElement | null) {
   }
 }
 
-export default function DetailPanelProvider({ children }: { children: ReactNode }) {
+/** An exit copy armed for the commit about to change the dialog layer (armExitCopy): the still copy, where the
+ *  dialog stood (a pop lays it there, §3.2), and whether its page's close was a save resolving (2026-12-09 dialog
+ *  polish spec §6.1) — with, for that beat, the dialog as the save began (`submitted`, review B). */
+interface ArmedCopy extends DialogSnapshot {
+  place: StackPlace
+  beat: boolean
+  submitted: DialogSnapshot | null
+}
+
+/** A stacked dialog's outgoing copy (spec §3.2), laid where it stood while it slides away. */
+interface StackCopy extends DialogSnapshot {
+  place: StackPlace
+  leave: StackMove
+}
+
+/** The dialog layer's exit copy on screen. `phase`: held still for the success beat, then the fade every exit has.
+ *  `held`: a copy that played the beat, whose layer takes a press for as long as it stands — the press skips the
+ *  beat, and never reaches the page under it. */
+interface DialogGhost extends DialogSnapshot {
+  phase: GhostPhase
+  held: boolean
+}
+
+/** The beat ended early — a press, Escape, a navigation (spec §6.1) — or on time: the fade starts now, or, under
+ *  reduced motion, where nothing fades, the copy goes. A ghost already fading is left as it is. */
+function endBeat(ghost: DialogGhost | null): DialogGhost | null {
+  if (ghost === null || ghost.phase !== 'beat') return ghost
+  return prefersReducedMotion() ? null : { ...ghost, phase: 'fade' }
+}
+
+/** `backClosesDialogs`: the browser's Back closes the top dialog (2026-12-09 dialog polish spec §4.3,
+ *  D36). The app's provider, inside its BrowserRouter, opts in; one a test renders under a MemoryRouter,
+ *  or with no router, leaves history alone. */
+export default function DetailPanelProvider({ children, backClosesDialogs = false }: { children: ReactNode; backClosesDialogs?: boolean }) {
   const [stack, setStack] = useState<DetailPanelRequest[]>([])
   // The LIVE stack: every mutation writes it at once, before React renders (review decision 2).
   const stackRef = useRef<DetailPanelRequest[]>([])
@@ -263,8 +334,13 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // The dock's exit ghost (spec §2.2): the last dock request stays painted, inert, for one --t-fast
   // beat after the dock empties. Null in engines without Web Animations (jsdom), where the unmount is at once.
   const [leaving, setLeaving] = useState<{ request: DetailPanelRequest; mode: DetailPanelMode } | null>(null)
-  // The dialog layer's exit copy: a still snapshot of the dialog that closed (dialog/snapshot.ts).
-  const [dialogGhost, setDialogGhost] = useState<DialogSnapshot | null>(null)
+  // The dialog layer's exit copy: a still snapshot of the dialog that closed (dialog/snapshot.ts), holding its
+  // success beat first when its page's save closed it (dialog/successBeat.ts).
+  const [dialogGhost, setDialogGhost] = useState<DialogGhost | null>(null)
+  // Stacked dialogs slide sideways (dialog/stackCopy.ts): the outgoing top's copy, and the dialog that came on
+  // top by that push or pop, whose section enters from the other side for as long as it stays on top.
+  const [stackCopy, setStackCopy] = useState<StackCopy | null>(null)
+  const [entered, setEntered] = useState<{ id: string; move: StackMove } | null>(null)
   // Where a closed keepMounted <Dialog> parks its content (dialog/dialogHolder.ts): one hidden div
   // under <body>, attached for the provider's lifetime.
   const [holder] = useState(() => {
@@ -276,6 +352,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const modeRef = useRef<DetailPanelMode>('dock')
   const panelRef = useRef<HTMLElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
+  // The top dialog's body, and the one wrapper inside it that dialog/geometry.ts measures.
+  const dialogBodyRef = useRef<HTMLDivElement>(null)
+  const dialogContentRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const dockLayerRef = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<Exclude<ReturnTarget, undefined>>(null)
@@ -284,9 +363,29 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const shownDialog = useRef<string | null>(null)
   // A copy of the dialog on screen, taken when the reader put the whole layer away but a page has
   // the last word on part of it (armExitCopy).
-  const exitCopy = useRef<DialogSnapshot | null>(null)
+  const exitCopy = useRef<ArmedCopy | null>(null)
+  // The ghost is holding its success beat: Escape ends it (the keydown listener reads this).
+  const beating = useRef(false)
   // The press began on the backdrop (M13): only a press that begins AND ends there closes.
   const backdropPress = useRef(false)
+  // The press under way began while a question was open — ours, or any bubble over the dialog — or a popover
+  // (usePopoverDismiss): it is that question's answer, or that popover's close, and its click is no press on the
+  // header's ‹ or × either.
+  const pressAnswered = useRef(false)
+  // Of those, the press that answered a question: the answer puts the caret somewhere (confirm's return to its
+  // anchor, Keep editing's to the field), and the press must not move it again. A popover's close moves no caret.
+  const pressAnsweredQuestion = useRef(false)
+  // "Discard your changes?" is open (2026-12-09 dialog polish spec D35, dialog/discard.ts): a close asked
+  // now does nothing more, and a press that begins now answers the question — it is no press on the dim.
+  const questionOpen = useRef(false)
+  // The dialog's ×: the question stands beside it.
+  const closeRef = useRef<HTMLButtonElement>(null)
+  // Where the caret last stood in the top dialog's body: Keep editing hands it back there (D35), though
+  // a press on the × or the ‹ has moved it onto that button by then.
+  const bodyCaret = useRef<BodyCaret | null>(null)
+  const confirm = useConfirm()
+  // Any question open over the dialog — ours, or one its content asked (a delete's, a year's discard).
+  const confirmAsking = useConfirmAsking()
   const releaseScroll = useRef<(() => void) | null>(null)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
   const readingOrigin = useRef<DetailPanelMode>('dock')
@@ -304,24 +403,50 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // The same fallback panelGeometry applies, spelled out on primitives: the API's memo reads it, and the
   // compiler cannot see that a field of panelGeometry's object never changes after this line.
   const mode: DetailPanelMode = desiredMode === 'dock' && !canDock ? 'overlay' : desiredMode
+  // The live companions beside a dialog (D43, dialog/companion.ts), and what applyLayers holds inert around them.
+  const companions = useRef(new Set<HTMLElement>())
+  const heldInert = useRef<HTMLElement[]>([])
+
+  // Back closes the top dialog (2026-12-09 dialog polish spec §4.3, D36): the open layer owns one history
+  // entry. Made in the first render, because a <Dialog> open on mount arms it from its own layout effect,
+  // before any effect of the provider runs; it hears pops from the attach effect below stepDialogBack,
+  // and is on only with backClosesDialogs, whose tracker (rendered below) tells it the router's location.
+  const [dialogHistory] = useState(createDialogHistory)
 
   /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,
-   *  D7); under a modal dock overlay the page is inert. Imperative, never a React prop (plan decision
-   *  4, review decision 2): a close lets go of all of it in the same call that empties the layer —
-   *  before React re-renders, before any onClose runs — so a page that moves the caret in its onClose
-   *  lands it. Every re-assertion reads the live stack. */
+   *  D7) by the keyboard or touch: that lock stays, and only a wheel over the dim scrolls the page, by script
+   *  (2026-12-09 dialog polish D31, dialog/wheelThrough.ts). Under a modal dock overlay the page is inert.
+   *  Imperative, never a React prop (plan decision 4, review decision 2): a close lets go of all of it in the
+   *  same call that empties the layer — before React re-renders, before any onClose runs — so a page that
+   *  moves the caret in its onClose lands it. Every re-assertion reads the live stack. */
   const applyLayers = useCallback((next: DetailPanelRequest[]) => {
     const dialogUp = next.some(isDialog)
     const dockTop = next.filter(isDock).at(-1)
     const dockModal = dockTop !== undefined && modeRef.current !== 'dock' && dockTop.modal !== false
-    contentRef.current?.toggleAttribute('inert', dialogUp || dockModal)
+    // D43: under a dialog, a live companion stays live — everything beside it is inert instead (dialog/companion.ts).
+    heldInert.current = inertPage(contentRef.current, dialogUp || dockModal, dialogUp ? companions.current : NO_COMPANIONS, heldInert.current)
     dockLayerRef.current?.toggleAttribute('inert', dialogUp)
     if (dialogUp && releaseScroll.current === null) releaseScroll.current = lockDocumentScroll()
     if (!dialogUp && releaseScroll.current !== null) {
       releaseScroll.current()
       releaseScroll.current = null
     }
-  }, [])
+
+    // The layer's history entry (§4.3): armed when it fills, stepped back over once it has emptied.
+    if (dialogUp) dialogHistory.arm()
+    else dialogHistory.release()
+  }, [dialogHistory])
+  // A companion registers as it mounts live and unregisters as it goes or folds; either re-applies the layers.
+  const registerCompanion = useCallback<RegisterDialogCompanion>((element) => {
+    companions.current.add(element)
+    applyLayers(stackRef.current)
+    return () => {
+      companions.current.delete(element)
+      // The caret in it goes to the top dialog, never to <body> behind the dim (D43, dialog/companion.ts).
+      if (stackRef.current.some(isDialog)) keepCaretInDialog(element, dialogRef.current)
+      applyLayers(stackRef.current)
+    }
+  }, [applyLayers])
 
   const commit = useCallback((next: DetailPanelRequest[]) => {
     // A caret intent waits for ITS commit. A later change that leaves the dialogs as they were (an
@@ -354,11 +479,18 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
    *  answers (I5): copy the dialog on screen NOW, before the provider-owned entries go and uncover
    *  another one, so the exit fades what the reader closed. Good for the page's immediate answer
    *  only: a page that declines, or answers later, gets a copy of what is on screen then. A <Dialog>
-   *  its page closes asks for one too (DialogExitContext), before that commit changes the DOM (I-1). */
-  const armExitCopy = useCallback(() => {
+   *  its page closes asks for one too (DialogExitContext), before that commit changes the DOM (I-1) —
+   *  saying whether its save just resolved (`beat`, 2026-12-09 dialog polish spec §6.1), and handing over the
+   *  copy it took as that save began (`submitted`, review B): the beat's stage, set where the dialog stands now.
+   *  Under reduced motion nothing fades, so only a beat's copy is kept: it is shown still for the beat. */
+  const armExitCopy = useCallback((options?: DialogExitOptions) => {
     const element = dialogRef.current
-    if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
-    const copy = snapshotDialog(element)
+    const beat = options?.beat === true
+    if (element === null || typeof element.animate !== 'function' || (prefersReducedMotion() && !beat)) return
+    const submitted = beat ? options?.submitted ?? null : null
+    if (submitted !== null) placeLike(submitted.node, element)
+    // Measured now too: by the time the entry closes, its page's content may already be gone from it.
+    const copy: ArmedCopy = { ...snapshotDialog(element), place: placeOf(element), beat, submitted }
     exitCopy.current = copy
     window.setTimeout(() => {
       if (exitCopy.current === copy) exitCopy.current = null
@@ -367,21 +499,43 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
 
   /** The dialog layer empties: fade its copy (dialog/snapshot.ts), taken NOW — before the commit that
    *  removes the dialog — under the dock ghost's gates. Back never empties it: the dialog below takes
-   *  the closing one's place. */
+   *  the closing one's place. A copy armed by a save that closed its dialog holds its success beat first
+   *  (dialog/successBeat.ts), on the form as the reader submitted it when its <Dialog> copied one as the save
+   *  began, else on the closing copy — unless it has no busy Save to say it, when the closing copy simply
+   *  fades, or under reduced motion is not shown at all. */
   const beginDialogExit = useCallback(() => {
     const armed = exitCopy.current
     exitCopy.current = null
     if (armed !== null) {
-      setDialogGhost(armed)
+      const submitted = armed.beat && armed.submitted !== null && stageSuccess(armed.submitted.node) !== null ? armed.submitted : null
+      const held = submitted !== null || (armed.beat && stageSuccess(armed.node) !== null)
+      if (!held && prefersReducedMotion()) return
+      const stage = submitted ?? armed
+      setDialogGhost({ key: stage.key, node: stage.node, restoreScroll: stage.restoreScroll, phase: held ? 'beat' : 'fade', held })
       return
     }
     const element = dialogRef.current
     if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
-    setDialogGhost(snapshotDialog(element))
+    setDialogGhost({ ...snapshotDialog(element), phase: 'fade', held: false })
+  }, [])
+
+  /** The top changes and dialogs remain (2026-12-09 dialog polish spec §3.2): the outgoing dialog's copy slides
+   *  out one way — left for a push, right for a pop — as `entering` comes in from the other. Copied NOW, before
+   *  the commit that changes the top; a pop its page made brings the copy its <Dialog> armed before that commit
+   *  touched the DOM (I-1), left armed — the same commit may yet empty the layer, and the exit fades it then. A
+   *  slide never plays a beat: a save that closes onto the dialog below slides back (§6.1). Under reduced motion,
+   *  or without Web Animations, the swap is instant, as it was. */
+  const beginStackSlide = useCallback((move: StackMove, entering: string) => {
+    const element = dialogRef.current
+    if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
+    const copy = (move === 'pop' ? exitCopy.current : null) ?? { ...snapshotDialog(element), place: placeOf(element) }
+    setStackCopy({ key: copy.key, node: copy.node, restoreScroll: copy.restoreScroll, place: copy.place, leave: move })
+    setEntered({ id: entering, move })
   }, [])
 
   /** Commit `next`, with everything the entries it drops set off — the dialog layer's caret return (I1)
-   *  and exit copy, the dock's ghost, focus return and hold — but no onClose: callers decide whose runs. */
+   *  and exit copy or stacked slide, the dock's ghost, focus return and hold — but no onClose: callers decide
+   *  whose runs. */
   const settle = useCallback((next: DetailPanelRequest[]) => {
     const current = stackRef.current
     const staying = new Set(next.map((entry) => entry.id))
@@ -390,7 +544,14 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     if (top !== undefined && !staying.has(top.id)) {
       const to = dialogsBefore.filter((entry) => !staying.has(entry.id)).map((entry) => entry.returnTo)
       dialogFocus.current = { to, stack: next }
-      if (!next.some(isDialog)) beginDialogExit()
+      const below = next.filter(isDialog).at(-1)
+      if (below !== undefined) beginStackSlide('pop', below.id)
+      else {
+        beginDialogExit()
+        // The layer empties: a slide still under way goes with it.
+        setStackCopy(null)
+        setEntered(null)
+      }
     }
     const docksBefore = current.filter(isDock)
     if (docksBefore.length > 0 && !next.some(isDock)) {
@@ -400,7 +561,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       if (modeRef.current === 'dock') holdAnchor(docksBefore.find((entry) => entry.anchor)?.anchor)
     }
     commit(next)
-  }, [beginDialogExit, beginExit, commit])
+  }, [beginDialogExit, beginExit, beginStackSlide, commit])
 
   /** Put these dialog entries away at the reader's word — ×, Escape, the backdrop, Back — or for
    *  close() with no id (I3, I5). A provider-owned entry leaves now; a page-owned one (`controlled`) is
@@ -463,8 +624,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       for (const closed of [...above].reverse()) closed.onClose?.()
       return
     }
+    // A dialog over another: the one it covers slides out as it comes in (spec §3.2).
+    if (current.some(isDialog)) beginStackSlide('push', request.id)
     commit([...current, { ...request, returnTo: orElse(request.returnTo, focused) }])
-  }, [armExitCopy, commit, settle])
+  }, [armExitCopy, beginStackSlide, commit, settle])
 
   const update = useCallback((id: string, request: Partial<Omit<DetailPanelRequest, 'id'>>) => {
     const current = stackRef.current
@@ -513,22 +676,82 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     last.onClose?.()
   }, [dismissDialogs, settle])
 
-  /** Escape and the backdrop (spec §2.2): back one dialog if two are stacked, otherwise close the top one. */
+  /** Escape and the backdrop (spec §2.2): back one dialog if two are stacked, otherwise close the top one.
+   *  Asks nothing: the reader's word reaches it through readerStepBack. */
   const stepDialogBack = useCallback(() => {
     const dialogsNow = stackRef.current.filter(isDialog)
     if (dialogsNow.length > 1) back()
     else dismissDialogs(dialogsNow)
   }, [back, dismissDialogs])
 
+  /** The reader's closes (2026-12-09 dialog polish spec §4.2, D35): each asks "Discard your changes?"
+   *  first when what it would put away is unsaved (dialog/discard.ts). close(), back() and stepDialogBack()
+   *  stay as they are for programmatic callers, which never ask. The × puts the whole layer away, and
+   *  asks once if any dialog in it is unsaved. */
+  const readerClose = useCallback(() => {
+    const dialogsNow = stackRef.current.filter(isDialog)
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow, () => close(), caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
+  }, [confirm, close])
+  /** Escape, the dim, the header's Back and the browser's Back (§4.3): one level, as stepDialogBack does —
+   *  asking first when the top dialog is unsaved. */
+  const readerStepBack = useCallback(() => {
+    const dialogsNow = stackRef.current.filter(isDialog)
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow.slice(-1), stepDialogBack, caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
+  }, [confirm, stepDialogBack])
+  // A browser Back off the dialog entry is the reader's word, as Escape is (§4.3 step 3): one level back, asking
+  // "Discard your changes?" first when the top dialog is unsaved (D35). The layer stays open while it asks, so the
+  // swallowed pop's entry is taken back; Discard closes it and the entry is released. While any question is open —
+  // ours, or one the dialog's content asked ("Delete 2025…") — a Back closes nothing: the question is answered in its
+  // bubble. A busy top dialog only swallows it (§4.4). A layout effect, so StrictMode's rehearsal detaches and
+  // attaches again.
+  useLayoutEffect(() => dialogHistory.attach({
+    onBack: () => {
+      if (!confirmAsking()) readerStepBack()
+    },
+    hasDialogs: () => stackRef.current.some(isDialog),
+    topBusy: () => stackRef.current.filter(isDialog).at(-1)?.busy === true,
+  }), [dialogHistory, confirmAsking, readerStepBack])
+
   const closeFromBackdrop = () => {
     const pressed = backdropPress.current
     backdropPress.current = false
     const top = stackRef.current.filter(isDialog).at(-1)
-    // Form dialogs ignore it (D6): a stray click must not put a form away mid-entry. And only a press
-    // that began on the backdrop counts (M13): a drag out of a field that ends on the scrim is no close.
+    // Only a press that began on the backdrop counts (M13): a drag out of a field that ends on the scrim
+    // is no close, nor is a press that answered a question — ours (D35) or any other bubble over the
+    // dialog, as a press outside it answers it. Forms close from it too (D33,
+    // replacing D6), asking first when they would lose what was typed; a dialog that must never close
+    // this way may still say so (closeOnBackdrop false), and none does.
     if (!pressed || top === undefined || top.busy === true || top.closeOnBackdrop === false) return
-    stepDialogBack()
+    readerStepBack()
   }
+
+  /** A click on the header's ‹ or × that ends a press begun while a question was open: that press was
+   *  the question's answer and nothing more — the ‹ answered "Discard your changes?" on its pointerdown and
+   *  asked it again on its click, a flicker. A keyboard's click (detail 0) is always the reader's word. */
+  const pressWasAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => event.detail > 0 && pressAnswered.current
+  /** A press that answered a question moves no caret either: its mousedown would take it off Keep editing (the
+   *  × is the question's anchor, so a press on it leaves the question open) or off the field Keep editing handed
+   *  it back to (the ‹). A press that only closed a popover keeps the browser's default: the popover moves no
+   *  caret as it closes, and the caret would fall to <body>, out of the dialog. */
+  const keepCaretOnAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (pressAnsweredQuestion.current) event.preventDefault()
+  }
+
+  /** The ×'s close (readerClose), asked from outside the layer — a link in the guide's companion (§8.2) — and then
+   *  what it was asked for. */
+  const closeDialogsForReader = useCallback((then: () => void) => {
+    const dialogsNow = stackRef.current.filter(isDialog)
+    if (dialogsNow.length === 0) {
+      then()
+      return
+    }
+    // The × is quiet while the top dialog's work is in flight (§4.4): so is this.
+    if (dialogsNow.at(-1)?.busy === true) return
+    closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow, () => {
+      close()
+      then()
+    }, caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
+  }, [confirm, close])
 
   /** Persisted on change, not on mount: a reader who never touched the control keeps following the
    *  default (and the viewport-derived width) on every visit. */
@@ -590,14 +813,31 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       // live outside the dialog layer (a page that moved it on in its onClose keeps it).
       if (caretSettledOutside()) return
       const target = intent.to.map(resolveReturn).find((candidate) => candidate !== null && canTakeCaret(candidate))
-      if (target) target.focus({ preventScroll: true })
-      else if (top !== undefined && element !== null) element.focus({ preventScroll: true })
+      if (target) {
+        target.focus({ preventScroll: true })
+        // The page may have scrolled under the dialog, or a save reflowed it: the caret's place is
+        // brought into view, by the least distance (2026-12-09 dialog polish D32).
+        bringIntoView(target)
+      } else if (top !== undefined && element !== null) element.focus({ preventScroll: true })
       return
     }
     // A dialog newly on top focuses itself (tabIndex -1) — unless its content already took the caret
     // on mount (spec §2.2 "Opening focus"; review decision 4a).
     if (fresh && element !== null && !element.contains(document.activeElement)) element.focus({ preventScroll: true })
   })
+
+  // The frame (2026-12-09 dialog polish §1): the dialog on top is placed, glides and shows its scroll
+  // shadows by script (dialog/geometry.ts) — attached afresh each time a different dialog reaches the top,
+  // before the first paint. The section is keyed by entry, so one that returns to the top is new again.
+  const topDialogId = dialog?.id
+  useLayoutEffect(() => {
+    const section = dialogRef.current
+    const content = dialogContentRef.current
+    const body = dialogBodyRef.current
+    const layer = section?.closest<HTMLElement>('.dialog-layer') ?? null
+    if (topDialogId === undefined || section === null || content === null || body === null || layer === null) return
+    return attachDialogGeometry({ section, content, body, layer })
+  }, [topDialogId])
 
   // Unmounted with a dialog open: the document scrolls again.
   useEffect(() => () => applyLayers([]), [applyLayers])
@@ -632,12 +872,20 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       const dialogsNow = current.filter(isDialog)
       if (dialogsNow.length > 0) {
         if (event.key === 'Escape') {
-          // The key is the dialog's even while its work holds it: claimed, and nothing closes.
+          // The key is the dialog's even while its work holds it: claimed, and nothing closes. Otherwise
+          // the reader's word, through the question when the top dialog is unsaved (D35).
           event.preventDefault()
-          if (dialogsNow[dialogsNow.length - 1].busy !== true) stepDialogBack()
+          if (dialogsNow[dialogsNow.length - 1].busy !== true) readerStepBack()
         } else if (event.key === 'Tab' && dialogRef.current !== null) {
           trapDialogTab(event, dialogRef.current)
         }
+        return
+      }
+      // A closed dialog's success beat still on screen (2026-12-09 dialog polish spec §6.1): Escape ends it, and
+      // is claimed — it does not also close the dock.
+      if (event.key === 'Escape' && beating.current) {
+        event.preventDefault()
+        setDialogGhost(endBeat)
         return
       }
       const dockTop = current.at(-1)
@@ -653,7 +901,19 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     }
     document.addEventListener('keydown', keyboard)
     return () => document.removeEventListener('keydown', keyboard)
-  }, [back, closeDock, stepDialogBack])
+  }, [back, closeDock, readerStepBack])
+
+  // Where the caret comes to rest in the top dialog's body, for Keep editing (D35). Native, on the
+  // document: a page's dialog content is portaled in, so React's focus events bubble to the page, never
+  // through this provider.
+  useEffect(() => {
+    const noteCaret = (event: FocusEvent) => {
+      const top = stackRef.current.filter(isDialog).at(-1)
+      if (top !== undefined) noteBodyCaret(bodyCaret, event.target, top.id)
+    }
+    document.addEventListener('focusin', noteCaret, true)
+    return () => document.removeEventListener('focusin', noteCaret, true)
+  }, [])
 
   // The assistant launcher sits BESIDE a dock, not under it (spec §2.2): assistant.css reads this.
   useEffect(() => {
@@ -668,19 +928,49 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const timer = window.setTimeout(() => setLeaving(null), MOTION_MS.fast + 50)
     return () => window.clearTimeout(timer)
   }, [leaving])
+  // A ghost's success beat holds for MOTION_MS.beat, then fades like any exit (or, under reduced motion, goes):
+  // beat + fast + 50 in all, and a skip starts the fade's own timer at once.
   useEffect(() => {
     if (dialogGhost === null) return
-    const timer = window.setTimeout(() => setDialogGhost(null), MOTION_MS.fast + 50)
+    const timer = dialogGhost.phase === 'beat'
+      ? window.setTimeout(() => setDialogGhost(endBeat), MOTION_MS.beat)
+      : window.setTimeout(() => setDialogGhost(null), MOTION_MS.fast + 50)
     return () => window.clearTimeout(timer)
   }, [dialogGhost])
+  // A stacked slide's copy goes on its animationend, or on this timer (the ghost's rule, spec §3.2).
+  useEffect(() => {
+    if (stackCopy === null) return
+    const timer = window.setTimeout(() => setStackCopy(null), MOTION_MS.glide + 50)
+    return () => window.clearTimeout(timer)
+  }, [stackCopy])
+
+  // The beat, as the keydown listener reads it; and a navigation (Back, Forward) ends it. Bubble phase on purpose:
+  // the dialog history's own pops (spec §4.3) are swallowed in the capture phase and never reach it.
+  const holdingBeat = dialogGhost?.phase === 'beat'
+  useLayoutEffect(() => {
+    beating.current = holdingBeat
+  }, [holdingBeat])
+  useEffect(() => {
+    if (!holdingBeat) return
+    const end = () => setDialogGhost(endBeat)
+    window.addEventListener('popstate', end)
+    return () => window.removeEventListener('popstate', end)
+  }, [holdingBeat])
+  // So does a push or a replace to another page (§6.1, D38), which fires no popstate: a companion link, the palette,
+  // a page link reached by Tab. The router commits a location in a transition, after the close that armed the beat:
+  // a save that navigated away (none does) would see its beat cut short as the new page commits.
+  const endBeatOnPageChange = useCallback(() => {
+    if (beating.current) setDialogGhost(endBeat)
+  }, [])
 
   const activeId = dialog?.id ?? dockId
   const dialogOpen = dialog !== undefined
+  const dialogShown = dialogOpen || dialogGhost !== null
   // Memoized (plan decision 9): <Dialog> calls `update` from an effect on its prop changes, and a
   // fresh object per provider render would re-render every consumer each time.
   const api = useMemo<DetailPanelApi>(
-    () => ({ activeId, dialogOpen, dockId, mode, open, update, close, back, setMode }),
-    [activeId, dialogOpen, dockId, mode, open, update, close, back, setMode],
+    () => ({ activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, closeDialogsForReader, setMode }),
+    [activeId, dialogOpen, dialogShown, dockId, mode, open, update, close, back, closeDialogsForReader, setMode],
   )
   const modeOptions: SegmentedOption<DetailPanelMode>[] = [
     iconOption('dock', MODE_TITLES.dock, <PanelRight size={14} aria-hidden="true" />, { disabled: !canDock, title: canDock ? MODE_TITLES.dock : DOCK_DISABLED_TITLE }),
@@ -696,8 +986,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   return (
     <DetailPanelContext.Provider value={api}>
       <DialogHolderContext.Provider value={holder}><DialogExitContext.Provider value={armExitCopy}>
+        {backClosesDialogs && <DialogHistoryTracker onLocation={dialogHistory.noteLocation} />}
+        <PageChangeWatch onPageChange={endBeatOnPageChange} />
         <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
-          {children}
+          <DialogCompanionContext.Provider value={registerCompanion}>{children}</DialogCompanionContext.Provider>
         </div>
         {active && createPortal(
           <div ref={dockLayerRef} className={`detail-panel-layer detail-panel-layer-${mode}${draggingClass}`}>
@@ -731,7 +1023,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
               <div className="detail-panel-controls">
                 <Segmented variant="toggle" size="sm" ariaLabel="Detail panel layout" value={mode} onChange={chooseMode} options={modeOptions} />
                 {active.actions}
-                <button type="button" className="detail-panel-icon-button" aria-label={CLOSE_LABEL} title={CLOSE_LABEL} onClick={closeDock}>
+                {/* An icon-only close (2026-12-09 dialog polish D41): red on hover and focus; its tooltip names
+                    Escape only while Escape does the same. With a level stacked, Escape steps back one. */}
+                <button type="button" className="detail-panel-icon-button detail-panel-close" aria-label={CLOSE_LABEL} title={previous === undefined ? `${CLOSE_LABEL} · Esc` : CLOSE_LABEL} aria-keyshortcuts={previous === undefined ? 'Escape' : undefined} onClick={closeDock}>
                   <X size={14} aria-hidden="true" />
                 </button>
               </div>
@@ -797,15 +1091,50 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
         {dialog !== undefined && createPortal(
           <div
             className="dialog-layer"
-            onPointerDown={(event) => { backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') }}
-            onClick={() => { backdropPress.current = false }}
+            onPointerDown={(event) => {
+              // While a question is open — "Discard your changes?", or any bubble the dialog's content asked
+              // ("Delete 2025…", a year's own discard) — the press answers it, and is never a press on the dim
+              // nor on the header's ‹ or × (pressWasAnswer). So with a popover open (a reward condition): the press
+              // closes it, as Escape does, and nothing more. Its own listener, on the document, runs after this one.
+              const asked = questionOpen.current || confirmAsking()
+              const answering = asked || popoverOpen()
+              pressAnswered.current = answering
+              pressAnsweredQuestion.current = asked
+              backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !answering
+            }}
+            onClick={() => {
+              backdropPress.current = false
+              pressAnswered.current = false
+              pressAnsweredQuestion.current = false
+            }}
           >
             {/* A press on the scrim never moves the caret (round 3): a browser's mousedown on what cannot take
-                it puts it on <body> — out of the field of a form that ignores the backdrop (D6), and out of
+                it puts it on <body> — out of the field that Keep editing hands back to (D35), and out of
                 the dialog layer, so the next Escape reached whatever lies under the dialog too. Only the
                 mousedown: cancelling the pointerdown would suppress that very mousedown, the one event every
                 browser lets cancel the focus change. The click still comes (M13) and closes where it may. */}
-            <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} />
+            {/* A wheel over the dim scrolls the page, by script, under the kept lock (2026-12-09 dialog polish D31). */}
+            <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} onWheel={wheelThrough} />
+            {/* Stacked dialogs slide sideways (2026-12-09 dialog polish spec §3.2): the outgoing top's still copy,
+                laid exactly where it stood, leaves to one side as the new top comes in from the other. Before the
+                section, so the section paints over it; inert, aria-hidden, and it takes no press (dialog.css). */}
+            {stackCopy !== null && (
+              <div
+                key={stackCopy.key}
+                className="dialog-stack-copy"
+                data-leave={stackCopy.leave}
+                style={{ top: stackCopy.place.top, left: stackCopy.place.left, width: stackCopy.place.width, height: stackCopy.place.height }}
+                aria-hidden="true"
+                inert
+                ref={(wrapper) => {
+                  if (wrapper === null || stackCopy.node.parentNode === wrapper) return
+                  asStackCopy(stackCopy.node)
+                  wrapper.appendChild(stackCopy.node)
+                  stackCopy.restoreScroll()
+                }}
+                onAnimationEnd={(event) => { if (event.target === event.currentTarget) setStackCopy(null) }}
+              />
+            )}
             {/* The subtitle describes the dialog (round 3): a screen reader reads it on open — the calendar
                 day's "{n} events", a form's mode words. */}
             <section
@@ -817,41 +1146,71 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
               aria-labelledby={dialogTitleId}
               aria-describedby={dialog.subtitle ? dialogSubtitleId : undefined}
               tabIndex={-1}
+              data-enter={entered !== null && entered.id === dialog.id ? entered.move : undefined}
             >
               <header className="dialog-header">
                 {dialogBelow !== undefined && (
-                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy} onClick={back}>
+                  <BusyButton type="button" className="dialog-icon-button" aria-label={`Back to ${dialogBelow.title}`} title={`Back to ${dialogBelow.title}`} inert={dialogBusy}
+                    onMouseDown={keepCaretOnAnswer} onClick={(event) => { if (!pressWasAnswer(event)) readerStepBack() }}>
                     <ChevronLeft size={14} aria-hidden="true" />
                   </BusyButton>
                 )}
                 <div className="dialog-heading">
-                  <h2 id={dialogTitleId} className="dialog-title">{dialog.title}</h2>
+                  {/* The colour dot (2026-12-09 dialog polish D42): the colour the chart drew the element in. It
+                      is decoration — aria-hidden, and empty — so the dialog's name is the title alone. */}
+                  <h2 id={dialogTitleId} className="dialog-title">
+                    {dialog.accent ? <span className="dialog-title-dot" aria-hidden="true" style={{ '--dot': dialog.accent } as CSSProperties} /> : null}
+                    {dialog.title}
+                  </h2>
                   {dialog.subtitle && <p id={dialogSubtitleId} className="dialog-subtitle">{dialog.subtitle}</p>}
                 </div>
                 {dialog.actions && <div className="dialog-actions">{dialog.actions}</div>}
                 {/* Quiet while the entry's work is in flight, the house way (BusyButton): aria-disabled
-                    and the press swallowed, never natively disabled — the caret it holds stays put. */}
-                <BusyButton type="button" className="dialog-icon-button" aria-label={closeLabel} title={closeLabel} inert={dialogBusy} onClick={() => close()}>
+                    and the press swallowed, never natively disabled — the caret it holds stays put. Its
+                    tooltip names Escape (2026-12-09 dialog polish spec §7.2) only where Escape does what it
+                    does: with a dialog below, Escape steps back to that one (§4.3) and the × still puts the
+                    whole layer away. "Discard your changes?" stands beside it (D35). */}
+                <BusyButton
+                  ref={closeRef}
+                  type="button"
+                  className="dialog-icon-button dialog-close"
+                  aria-label={closeLabel}
+                  title={dialogBelow === undefined ? `${closeLabel} · Esc` : closeLabel}
+                  aria-keyshortcuts={dialogBelow === undefined ? 'Escape' : undefined}
+                  inert={dialogBusy}
+                  onMouseDown={keepCaretOnAnswer}
+                  onClick={(event) => { if (!pressWasAnswer(event)) readerClose() }}
+                >
                   <X size={14} aria-hidden="true" />
                 </BusyButton>
               </header>
-              <div className="dialog-body">
-                <InDialogContext.Provider value={true}>{dialog.content}</InDialogContext.Provider>
+              {/* The body scrolls; its one wrapper is what the frame measures (2026-12-09 dialog polish D30). */}
+              <div ref={dialogBodyRef} className="dialog-body">
+                <div ref={dialogContentRef} className="dialog-content">
+                  <InDialogContext.Provider value={true}>{dialog.content}</InDialogContext.Provider>
+                </div>
               </div>
             </section>
           </div>, document.body,
         )}
+        {/* The exit copy. One that holds a success beat (2026-12-09 dialog polish spec §6.1) is no inert layer: it
+            takes a press — which skips the beat and never reaches the page — and never the caret, which the
+            provider has already returned (its mousedown is cancelled; the copy itself is inert). */}
         {dialog === undefined && dialogGhost !== null && createPortal(
           <div
             key={dialogGhost.key}
-            className="dialog-layer is-leaving"
+            className={`dialog-layer${dialogGhost.phase === 'fade' ? ' is-leaving' : ''}${dialogGhost.held ? ' is-beating' : ''}`}
             aria-hidden="true"
-            inert
+            inert={!dialogGhost.held}
             ref={(layer) => {
-              if (layer === null || dialogGhost.node.parentNode === layer) return
+              if (layer === null) return
+              showGhostPhase(dialogGhost.node, dialogGhost.phase)
+              if (dialogGhost.node.parentNode === layer) return
               layer.appendChild(dialogGhost.node)
               dialogGhost.restoreScroll()
             }}
+            onPointerDown={dialogGhost.phase === 'beat' ? () => setDialogGhost(endBeat) : undefined}
+            onMouseDown={(event) => event.preventDefault()}
             onAnimationEnd={(event) => { if (event.target === dialogGhost.node) setDialogGhost(null) }}
           >
             <div className="dialog-backdrop" />

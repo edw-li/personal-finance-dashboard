@@ -4,7 +4,7 @@ import { errorDetail } from '../api/client'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
 import { useSaveState } from '../components/feedback/useSaveState'
 import { SaveStatus } from '../components/feedback/SaveStatus'
-import { flashElement } from '../components/feedback/reveal'
+import { flashElement, refuseField } from '../components/feedback/reveal'
 import { useLatest } from '../components/reorder/useLatest'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -100,6 +100,12 @@ function fromDialogLayer(event: Event): boolean {
   return event.composedPath().some((node) => node instanceof Element && node.classList.contains('dialog-layer'))
 }
 
+/** A refusal about one of the event form's boxes (2026-12-09 dialog polish spec §6.3): the caret in it, and its
+ *  ring, once (refuseField). */
+function refuseEventField(id: string): void {
+  refuseField(document.getElementById(id)?.closest('form') ?? null, `#${id}`)
+}
+
 export default function CalendarPage() {
   // The visible month lives in the URL (2026-09-03 calendar spec §9): null = the current
   // month, never written. No ScopeBar ribbon — ‹ Today ›, the month input and Grid/List are
@@ -140,9 +146,20 @@ export default function CalendarPage() {
   // month, and folding it in would invalidate every cached month.
   const [people, setPeople] = useState<PersonOut[]>([])
   const [baseline, setBaseline] = useState<EventFields>(EMPTY_FIELDS)
-  const saveState = useSaveState({ dirty: form !== null && JSON.stringify(fields) !== JSON.stringify(baseline) })
+  // The open form differs from what it was seeded with. Its fields are seeded afresh on every open, so this
+  // is also what a close would throw away: the dialog asks first (2026-12-09 dialog polish §4.2, D34).
+  const formDirty = form !== null && JSON.stringify(fields) !== JSON.stringify(baseline)
+  const saveState = useSaveState({ dirty: formDirty })
   const clearSaveError = saveState.clearError
   const saving = saveState.status === 'saving'
+  // The form's close was its save's (2026-12-09 dialog polish spec §6.1): its dialog's exit copy may say "Saved".
+  // Set with the close a save makes; cleared by Cancel — a plain button, live while the save is on the wire, whose
+  // close commits while the dialog is still busy, as the save's own does — and by every open.
+  const [closedBySave, setClosedBySave] = useState(false)
+  // Which opening of the form a save belongs to (2026-12-09 dialog polish D37). A save still on the wire when its
+  // form was cancelled and another opened closes that other one when it lands, as it always has; it never says
+  // "Saved" over it. Bumped as a form opens and as Cancel closes one.
+  const formSession = useRef(0)
   const [formError, setFormError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Set<string>>(new Set())
   const [overriding, setOverriding] = useState<Set<string>>(new Set())
@@ -308,12 +325,14 @@ export default function CalendarPage() {
 
   // Popover lifecycle (the v1 grammar): focus on open, Escape closes and refocuses the chip,
   // an outside mousedown closes. Your figure opens over it as a dialog and the popover stays: what
-  // happens inside the dialog layer is the dialog's (D17).
+  // happens inside the dialog layer is the dialog's (D17). An Escape something else has claimed is not
+  // the popover's either — the one that skips a closed dialog's success beat, which the provider's
+  // listener (added before this one) takes with preventDefault (2026-12-09 dialog polish spec §6.1).
   useEffect(() => {
     if (openKey === null) return
     popoverRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || fromDialogLayer(e)) return
+      if (e.defaultPrevented || e.key !== 'Escape' || fromDialogLayer(e)) return
       setOpenKey(null)
       anchorRef.current?.focus()
     }
@@ -384,7 +403,9 @@ export default function CalendarPage() {
   // Defaults to the active day, or the day handed in (polish §5.3). useCallback
   // over stable setters and a ref: the arrival effect depends on it.
   const openAddForm = useCallback((day?: string) => {
+    formSession.current += 1
     setForm({ mode: 'add', day })
+    setClosedBySave(false)
     const initial = { ...EMPTY_FIELDS, date: day ?? cursorRef.current }
     setFields(initial)
     setBaseline(initial)
@@ -428,7 +449,9 @@ export default function CalendarPage() {
   const startEdit = (event: CalendarEvent) => {
     if (event.id === null) return
     const stored = storedBody(event)
+    formSession.current += 1
     setForm({ mode: 'edit', id: event.id })
+    setClosedBySave(false)
     // Every field the PATCH will replace is stashed here, money and series included: the
     // form IS the body, so a field the form never showed would be sent as its empty value.
     const initial: EventFields = {
@@ -465,12 +488,12 @@ export default function CalendarPage() {
     const amountText = fields.amount.trim()
     if (amountText !== '' && !isAmount(amountText, { expressions: false })) {
       setFormError('Amount must be a plain number.')
-      document.getElementById('cal-event-amount')?.focus()
+      refuseEventField('cal-event-amount')
       return
     }
     if (fields.recurrence !== 'none' && fields.until !== '' && fields.until < fields.date) {
       setFormError('Until must be on or after the date.')
-      document.getElementById('cal-event-until')?.focus()
+      refuseEventField('cal-event-until')
       return
     }
     const detail = fields.detail.trim()
@@ -486,10 +509,12 @@ export default function CalendarPage() {
       until: fields.recurrence === 'none' || fields.until === '' ? null : fields.until,
     }
     setFormError(null)
+    const session = formSession.current
     void saveState.run(async () => {
       const saved = await (form.mode === 'add' ? createCustomEvent(body) : updateCustomEvent(form.id, body))
       landingRef.current = { id: saved.id, day: body.date }
       setBaseline(fields)
+      setClosedBySave(formSession.current === session)
       setForm(null)
       await landOn(body.date)
       setFocusTick((tick) => tick + 1)
@@ -503,6 +528,8 @@ export default function CalendarPage() {
   }
 
   const cancelForm = () => {
+    formSession.current += 1
+    setClosedBySave(false)
     setForm(null)
     setFormError(null)
     saveState.clearError()
@@ -791,18 +818,21 @@ export default function CalendarPage() {
           </>
         )}
       </PageFrame>
-      {/* The event form's dialog (2026-12-09 dialog surfaces §4 #11): a form dialog — a click outside
-          is ignored, × and Escape are Cancel, the save in flight holds it. After the header (its
-          returnTo, the landmark that outlives every other opener); its content is never gated on
-          `open`, so the exit copy shows the form that closed. */}
+      {/* The event form's dialog (2026-12-09 dialog surfaces §4 #11): a form dialog — ×, Escape and a
+          click outside (D33, replacing D6) are Cancel, asked about first when the form holds changes
+          (D35); the save in flight holds it. After the header (its returnTo, the landmark that outlives
+          every other opener); its content is never gated on `open`, so the exit copy shows the form
+          that closed. Only the close its save makes says "Saved" on that copy (`closedBySave`): the
+          form's Cancel stays live while the save runs. */}
       {hasPanel && (
         <Dialog
           id={FORM_DIALOG_ID}
           open={form !== null}
           title={formTitle ?? ''}
           size="m"
-          closeOnBackdrop={false}
+          unsaved={formDirty}
           busy={saving}
+          beat={closedBySave}
           returnTo={addEventBtnRef}
           onClose={cancelForm}
         >

@@ -37,6 +37,25 @@
   white-space: nowrap;
 }
 
+/* The rows grow in and roll up, and the rows below glide (2026-12-09 dialog polish spec §9.1, D46). A
+   collapsed border is painted by the TABLE, so a moving row would leave its hairline behind
+   (reorder.css's note): separate borders with zero spacing give every cell its own border-bottom,
+   and the resting table still shows one hairline per row boundary. */
+.comp-scroll .data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+/* Separate borders paint a pinned table cell's outer box-shadow, which the collapsed table never drew
+   (measured in Edge): the reviews' identity column would grow a hairline it never had. The shadow
+   stays, transparent, so the resting table looks as it did (transparent, not none: PaycheckPage.css
+   says why). The actions column draws its edge inside its cells (below), the same in either model.
+   (0,3,1) outranks panels.css's (0,2,1). */
+.comp-scroll .data-table th.col-identity,
+.comp-scroll .data-table td.col-identity {
+  box-shadow: 1px 0 0 transparent;
+}
+
 /* The pinned actions column (panels.css pins td.row-actions, and the header's last cell with it, to
    the right edge). The cell stays a table cell, its buttons in their own flex row (.comp-row-actions
    below), so it is as tall as its row: a td set to flex is boxed into an anonymous cell only as tall

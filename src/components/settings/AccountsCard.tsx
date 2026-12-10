@@ -21,12 +21,14 @@ import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { flashElement, refuseField, revealRow } from '../feedback/reveal'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
+import { armGrowIn } from '../feedback/rowMotion'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from '../dialog/Dialog'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialogShown } from '../portfolio/useAfterDialog'
 import DragHandle from '../reorder/DragHandle'
 import {
   ORDER_RESTORED,
@@ -126,21 +128,32 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
   const deleteWithUndo = useDeleteWithUndo()
   const findRow = (id: number) => document.querySelector<HTMLElement>(`#accounts [data-settings-row="${id}"]`)
   // A dialog is open (2026-12-09 dialog surfaces spec §10.1): the page under it is inert, so the
-  // landings below wait for the dialog layer to let it go. Outside a provider: never.
+  // landings below take the caret once the dialog layer lets it go — in the commit that closes it, ahead
+  // of the provider's own hand-back to the slot, which then leaves the caret on the row: one move. What
+  // the reader sees land, the row in view and its flash, waits on until the closed dialog's exit copy has
+  // gone too (2026-12-09 dialog polish spec §2.2). Outside a provider: never.
   const dialogOpen = useDetailPanel()?.dialogOpen ?? false
+  const afterShown = useAfterDialogShown()
 
   useLayoutEffect(() => {
     if (busy || dialogOpen || landingId.current === null) return
-    const row = findRow(landingId.current)
+    const id = landingId.current
+    const row = findRow(id)
     if (row === null) return
     landingId.current = null
-    revealRow(row)
-    flashElement(row)
-    // Single-add lists hand focus to the row; the page follows if its inner scroller is offscreen.
-    row.querySelector<HTMLButtonElement>('[data-edit]')?.focus()
-  }, [accounts, busy, dialogOpen])
-  // An edit put away (cancelEdit) lands on its row's Edit in the commit after the dialog let the page
-  // go — ahead of the provider's own hand-back to the slot, which then leaves the caret on the row.
+    // Single-add lists hand focus to the row, without scrolling: the page would move under the closed dialog's
+    // fading copy (2026-12-09 dialog polish spec §2.2). The reveal below brings the row into view once it has gone.
+    row.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
+    afterShown(() => {
+      const shown = findRow(id)
+      if (shown === null) return
+      revealRow(shown)
+      flashElement(shown)
+    })
+  }, [accounts, busy, dialogOpen, afterShown])
+  // An edit put away (cancelEdit) takes its row's Edit in the commit that closes the dialog layer — ahead
+  // of the provider's own hand-back to the slot, which then leaves the caret on the row. The caret only:
+  // nothing here is revealed or flashed, so nothing waits for the exit copy.
   useLayoutEffect(() => {
     if (dialogOpen || caretRow.current === null) return
     const id = caretRow.current
@@ -219,6 +232,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     formRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty: formDirty,
     title: editingId !== null ? 'Edit account' : 'New account',
     subtitle: editingId !== null ? (storedAccount?.name ?? '') : 'lands at the end of its group',
     size: 'm',
@@ -233,17 +247,17 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     const name = form.name.trim()
     if (!name) {
       setFormError('Account name is required.')
-      revealEditor(formRef.current, 'input')
+      refuseField(formRef.current, 'input')
       return
     }
     if (form.is_component && form.parent_account_id === '') {
       setFormError(COMPONENT_NEEDS_PARENT)
-      revealEditor(formRef.current, 'select[name="parent_account_id"]')
+      refuseField(formRef.current, 'select[name="parent_account_id"]')
       return
     }
     if (!form.is_component && form.parent_account_id !== '') {
       setFormError(PARENT_NEEDS_COMPONENT)
-      revealEditor(formRef.current, 'input[type="checkbox"]')
+      refuseField(formRef.current, 'input[type="checkbox"]')
       return
     }
     // ALL FIVE keys, every time: a blank owner or parent must CLEAR the column, and PATCH
@@ -262,6 +276,9 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     saveState.clearError()
     void saveState.run(() => track(async () => {
       const saved = await (editingId !== null ? updateAccount(editingId, body) : createAccount(body))
+      // A new account grows in at the end of its group as the reload renders it (2026-12-09 dialog
+      // polish spec §9.1).
+      if (editingId === null) armGrowIn(() => findRow(saved.id))
       landingId.current = saved.id
       setEditingId(null)
       setForm(EMPTY_ACCOUNT)
@@ -719,6 +736,18 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                   </BusyButton>
                 )}
                 <FormInsetClose inset={formDialog} what="new account" />
+                {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                    add's own empty form, its refusals cleared. */}
+                <FormInsetDiscard
+                  inset={formDialog}
+                  draft={editingId === null && formDirty}
+                  what="new account"
+                  onDiscard={() => {
+                    setForm(EMPTY_ACCOUNT)
+                    setFormError(null)
+                    saveState.clearError()
+                  }}
+                />
                 {formError ? <span role="alert" className="save-status save-status-error">{formError}</span> : <SaveStatus state={saveState} />}
               </div>
             </form>

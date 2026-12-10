@@ -4,7 +4,7 @@ import { createVestException, deleteVestException, fetchVestExceptions } from '.
 import { undoBatch } from '../../api/lifecycle'
 import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { blurActiveInside } from '../feedback/reveal'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -116,7 +116,7 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
       // Whether the scheduled day is a company vest day, and the actual one near it, is the
       // server's to say — its sentences name the rule. Two blank dates would only 422 opaquely.
       setError('The scheduled and actual dates are both required')
-      feedback.reveal(form.scheduled_date === '' ? '#comp-exception-scheduled' : '#comp-exception-actual')
+      feedback.refuse(form.scheduled_date === '' ? '#comp-exception-scheduled' : '#comp-exception-actual')
       return
     }
     setBusy(true)
@@ -287,12 +287,26 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
           {/* Every form's foot order (spec §1.4): the submit, Close in add mode, then the status
               text and any refusal. Each element is today's, unchanged. */}
           <div className="form-inset-foot">
-            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+            {/* The form stays open after an add (stayOpenAfterAdd): its Save says it saved itself, for the beat
+                (2026-12-09 dialog polish spec §6.2). */}
+            <SaveButton type="submit" className="button button-primary" state={saveState} beat inert={busy && saveState.status !== 'saving'}>
               Add exception
             </SaveButton>
             {/* Add mode's Close (spec §1.2), named for the form it shuts — "Close the new exception
                 form". It puts the dialog away with the draft kept, the caret on the slot. */}
             <FormInsetClose inset={dialog} what="new exception" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The
+                add's own empty form, its refusals cleared — a saved row's landing still waits for Close. */}
+            <FormInsetDiscard
+              inset={dialog}
+              draft={feedback.dirty}
+              what="new exception"
+              onDiscard={() => {
+                setForm(EMPTY)
+                setError(null)
+                saveState.clearError()
+              }}
+            />
             <SaveStatus state={saveState} />
             <FeedBanner error={error} />
           </div>

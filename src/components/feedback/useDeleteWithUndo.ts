@@ -5,6 +5,7 @@ import { nextFrame } from '../reorder/reorderDom'
 import { useToast } from '../ToastProvider'
 import { FOCUSABLE, caretLost, focusablesIn } from './focusable'
 import { flashElement, revealRow } from './reveal'
+import { armGrowIn, collapseOut } from './rowMotion'
 import './feedback.css'
 
 export interface DeleteWithUndoOptions {
@@ -14,7 +15,8 @@ export interface DeleteWithUndoOptions {
    *  "Deleted … — its grants stay". Not on the Restored toast: once the row is back there is
    *  nothing left behind to reassure about. */
   consequence?: string
-  /** Takes data-leaving (fade/collapse) while the request runs. */
+  /** Takes data-leaving while the request runs: the fade, and any row but a table row folds its height
+   *  away (feedback.css); a table row rolls up instead (rowMotion's collapse, the rows below gliding up). */
   row?: HTMLElement | null
   request: () => Promise<{ batchId: string | null }>
   /** Reload the list; awaited before focus moves and the toast shows. */
@@ -46,6 +48,16 @@ function focusIn(root: Element | null, asked: number): void {
   const controls = focusablesIn(root)
   const target = controls[asked] ?? controls[0]
   target?.focus()
+}
+
+/** The row an Undo brings back, as restoredRow names it, but only one of the deleted row's own kind
+ *  (its tag): a fallback a caller hands back for the caret (the calendar's day cell, a button) never
+ *  grows in (2026-12-09 dialog polish spec §9.1). */
+function sameKind(find: () => HTMLElement | null, tag: string): () => HTMLElement | null {
+  return () => {
+    const found = find()
+    return found !== null && found.tagName === tag ? found : null
+  }
 }
 
 /** A reload the caller runs after a write. Its failure is the caller's to show (its load path's
@@ -126,6 +138,12 @@ function useAfterCommit(): () => Promise<boolean> {
  * the row back and toasts the server's sentence; so does a refused Undo, which then hands the caret back
  * to the list. A null batch (nothing recorded) offers no Undo. Resolves true when the row was deleted.
  *
+ * Row motion (2026-12-09 dialog polish spec §9.1, D46): as it fades, a table row rolls up and the rows
+ * below glide into its place (collapseOut), held until the reload takes it away; any other row folds its
+ * height away (feedback.css), as before. A refused delete, or a reload that kept the row, unrolls it back.
+ * An Undo grows the row back in as its reload brings it (armGrowIn). None of it changes a request, a
+ * reload or a landing: only what moves on screen.
+ *
  * Call it in the component that renders the LIST — not in a row, which unmounts with its own delete and
  * then cannot wait for the reload an Undo starts (it falls back to looking for the row over a few
  * frames) — and always pass restoredRow.
@@ -159,6 +177,8 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
         if (named?.isConnected) named.focus()
         else focusIn(neighbour, asked)
       }
+      // A table row rolls up, measured as it stands: before data-leaving fades it.
+      const collapse = row === null ? null : collapseOut(row)
       if (row !== null) {
         leaving.add(row)
         row.setAttribute('data-leaving', '')
@@ -171,6 +191,7 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
           leaving.delete(row)
           row.removeAttribute('data-leaving')
         }
+        collapse?.restore()
         toast.error(errorDetail(err))
         return false
       }
@@ -182,6 +203,9 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
         // Either way it must not stay faded.
         if (row.isConnected) row.removeAttribute('data-leaving')
       }
+      // A row still standing unrolls back. One the reload took away has let the rows below go already
+      // (or went with its whole list): restore only lets go of what is left.
+      collapse?.restore()
       // Only a caret that fell with the row moves to the neighbour: one the user put elsewhere stays.
       handBack(true)
       if (batchId === null) {
@@ -200,6 +224,8 @@ export function useDeleteWithUndo(): (options: DeleteWithUndoOptions) => Promise
           if (returnFocus()) handBack(false)
           return
         }
+        // Armed before the reload that renders it: the row grows back in as it appears.
+        if (row !== null && options.restoredRow !== undefined) armGrowIn(sameKind(options.restoredRow, row.tagName))
         await quietly(options.onRestored)
         const restored = await findRestored(options.restoredRow, await afterCommit())
         if (restored !== null) {

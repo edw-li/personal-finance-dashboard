@@ -4,10 +4,15 @@
    position this needs. Layers: dock 16, dialogs 17, reward popover 19, palette 20, confirms 25, toasts 30 — a
    confirm asked from a dialog and an Undo toast both stand over it. Motion lives in the no-preference block at
    the foot of this file. */
+/* The layer's box (2026-12-09 dialog polish D29): a dialog is placed and sized in the layer's CONTENT box, so a band
+   the layer keeps free — the guide companion's column or bottom sheet sets the two variables — leaves the dialog
+   centered in the rest of the window. Both are 0 otherwise. The backdrop still covers the padding box: the scrim
+   dims the whole window, band included. */
 .dialog-layer {
   position: fixed;
   inset: 0;
   z-index: 17;
+  padding: 0 var(--dialog-band-right, 0px) var(--dialog-band-bottom, 0px) 0;
 }
 
 /* The one modal scrim: --scrim is defined in both themes (index.css), so the fallback is only a guard. */
@@ -17,10 +22,15 @@
   background: var(--scrim, #0007);
 }
 
-/* Centered across and anchored near the top (D3): a dialog whose content grows — a validation error, a disclosure
-   opening — grows downward and never jumps. Its width is its size's (D4: s 30rem, m 42rem, l 60rem: two, three
-   and four of the form grammar's 11rem columns), never more than the window less a 1rem gutter each side. The
-   header stays; only the body scrolls. Positioned, so it paints over the backdrop, which is positioned too. */
+/* Centered across; centered down on open, then holding its top (D27, replacing D3's top anchor): a dialog whose
+   content grows — a validation error, a disclosure opening — grows downward, and slides up only as far as keeps it
+   on screen, so the header's controls never move under the pointer between two clicks. The top is --dialog-top,
+   which dialog/geometry.ts writes by script (never React); before it runs — a test's first paint, a browser
+   without a ResizeObserver — the fallback is the old top anchor, max(1rem, 6vh). Its width is its size's (D4:
+   s 30rem, m 42rem, l 60rem: two, three and four of the form grammar's 11rem columns), never more than the layer
+   less a 1rem gutter each side. Sized in % of the layer's content box (D29): 100% is the window less the
+   scrollbar gutter (100vw counted it) and less any band. The header stays; only the body scrolls. Positioned, so
+   it paints over the backdrop, which is positioned too. */
 .dialog {
   --dialog-w: 42rem;
   --dialog-pad-x: 1.25rem;
@@ -32,10 +42,9 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(var(--dialog-w), calc(100vw - 2rem));
-  max-height: calc(100vh - 2 * max(1rem, 6vh));
-  max-height: calc(100dvh - 2 * max(1rem, 6vh));
-  margin: max(1rem, 6vh) auto 0;
+  width: min(var(--dialog-w), 100% - 2rem);
+  max-height: calc(100% - 2 * max(1rem, 6vh));
+  margin: var(--dialog-top, max(1rem, 6vh)) auto 0;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -61,8 +70,11 @@
 }
 
 /* One row: Back (when a dialog is stacked under this one), the title over its subtitle, the request's own
-   controls, and Close. */
+   controls, and Close. Positioned over the body (z 1, the pinned foot's own level — the two never meet), so its
+   scroll shadow (below) paints over the content that scrolls under it rather than behind that content. */
 .dialog-header {
+  position: relative;
+  z-index: 1;
   flex: none;
   display: flex;
   align-items: flex-start;
@@ -84,6 +96,28 @@
   font-weight: 600;
   line-height: 1.4;
   color: var(--text);
+  /* A long word wraps instead of running under the header's buttons: on a phone a stacked explain dialog's ‹, its
+     ‹ › and its × (40px each, 2026-12-09 dialog polish spec §7.2) leave the title little room. */
+  overflow-wrap: anywhere;
+}
+
+/* The colour dot (2026-12-09 dialog polish D42): an explain dialog's title opens with the colour the chart drew the
+   element in (the request's `accent`, set inline as --dot). An 8px circle centred on the title's first line, with
+   a hairline ring that keeps a light colour visible on the light surface. A wrapped title hangs clear of it. */
+.dialog-title:has(> .dialog-title-dot) {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.dialog-title-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: calc((1lh - 8px) / 2);
+  border-radius: 50%;
+  background: var(--dot);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 /* The mode words or the chart's name, in secondary ink. Wrapped, never cut: it is how a reader tells "New card"
@@ -130,6 +164,24 @@
   outline-offset: 1px;
 }
 
+/* The ×, an icon-only close (2026-12-09 dialog polish D41): full ink at rest, the hairline kept; filled red with a
+   white × on hover and on keyboard focus — the window title bar's ×, never .danger-button's red outline, which is
+   the app's "yes, delete". The accent focus ring still draws around it. Quiet (busy) it keeps the house quiet
+   look and is never red. White on --negative is 3.8:1 in dark and 5.1:1 in light: over the 3:1 a glyph needs. */
+.dialog-icon-button.dialog-close {
+  color: var(--text);
+}
+
+.dialog-icon-button.dialog-close:not([aria-disabled='true']):is(:hover, :focus-visible) {
+  color: #fff;
+  background: var(--negative);
+  border-color: var(--negative);
+}
+
+.dialog-icon-button.dialog-close:not([aria-disabled='true']):active {
+  filter: brightness(0.9);
+}
+
 /* The one part that scrolls. A body that ends in a foot gives its bottom padding to the foot, which sits flush
    with the bottom edge while it is pinned there. */
 .dialog-body {
@@ -143,6 +195,20 @@
 
 .dialog-body:has(.form-inset-foot, .dialog-foot) {
   padding-bottom: 0;
+}
+
+/* What the frame measures (D30): the body's content, wrapped once by the provider, observed by
+   dialog/geometry.ts. Its height is the content's natural height, never the body's, so a glide of the dialog's
+   own height never feeds the observer. flow-root keeps its children's margins inside it, so a change of one of
+   those is a change of its height too; the body is a formatting root already, so nothing moves. */
+.dialog-content {
+  display: flow-root;
+}
+
+/* A glide into a size that does not scroll (D30): the body is shorter than its content for the glide's length,
+   and would show a scrollbar that the end state does not have. */
+.dialog.is-gliding > .dialog-body {
+  overflow: hidden;
 }
 
 /* What a <Dialog> renders keeps the page's line-height (D21): a page's form reads in its dialog as it did inline,
@@ -199,12 +265,31 @@
   display: none;
 }
 
+/* Scroll shadows (2026-12-09 dialog polish §1.5): a long body says there is more of it — under the header while
+   content is above the visible part, over the foot while content is below it, and along the body's own bottom
+   edge where it ends without a foot (explain dialogs, the day's list). dialog/geometry.ts writes the body's
+   data-scroll-more, as TableScroll's boxes carry it; the ink is the dialog's own shadow colour. Each shadow is
+   offset by its own size and spread inward by as much, so it shows past one edge only, never at the sides. */
+.dialog:has(> .dialog-body[data-scroll-more~="top"]) > .dialog-header {
+  box-shadow: 0 8px 8px -8px rgb(var(--shadow));
+}
+
+.dialog-body[data-scroll-more~="bottom"] :is(.form-inset-foot, .dialog-foot) {
+  box-shadow: 0 -8px 8px -8px rgb(var(--shadow));
+}
+
+.dialog-body[data-scroll-more~="bottom"]:not(:has(.form-inset-foot, .dialog-foot)) {
+  box-shadow: inset 0 -8px 8px -8px rgb(var(--shadow));
+}
+
 /* Narrow windows (D5): a sheet over the whole window. Inset inside the fixed layer rather than 100vw by 100dvh,
-   so it never runs under the scrollbar gutter html reserves (index.css, scrollbar-gutter: stable). */
+   so it never runs under the scrollbar gutter html reserves (index.css, scrollbar-gutter: stable). Its margin: 0
+   wins over --dialog-top, which geometry.ts does not write here anyway: a sheet has nothing to center. A bottom
+   band (D29) ends the sheet above the guide companion's own sheet. */
 @media (max-width: 640px) {
   .dialog {
     position: absolute;
-    inset: 0;
+    inset: 0 0 var(--dialog-band-bottom, 0px) 0;
     width: auto;
     max-height: none;
     margin: 0;
@@ -213,12 +298,32 @@
   }
 }
 
+/* Finger-sized on phones and coarse pointers (2026-12-09 dialog polish §7.2): the header's icon buttons — ×,
+   Back, ‹ › — grow from 28px to 40px, their glyphs to 18px. The heading moves down by half the growth, so its
+   first line keeps its place against the buttons. */
+@media (max-width: 640px), (pointer: coarse) {
+  .dialog-header .dialog-icon-button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .dialog-header .dialog-icon-button svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dialog-heading {
+    padding-top: calc(0.15rem + 6px);
+  }
+}
+
 /* ── Motion (spec §2.1) ────────────────────────────────────────────────────
    Tokens only (motion.test.ts). The backdrop fades in; the dialog fades in while rising 8px. The entrance carries
    NO fill mode: once it ends nothing of it applies, so no transform outlives it — a transformed ancestor would
    become the containing block of the fixed-position bubbles inside (InfoHint, chart tooltips). The exit is the
    provider's ghost (.is-leaving, a still copy of the closing dialog): it fades out while sinking 8px, and holds its
-   last frame until the provider removes it. */
+   last frame until the provider removes it. A height change glides by script (dialog/geometry.ts, --t-glide's
+   MOTION_MS twin); the scroll shadows fade, and the × fills, over --t-fast. */
 @media (prefers-reduced-motion: no-preference) {
   .dialog-backdrop { animation: dialog-backdrop-in var(--t-fast) ease; }
   .dialog { animation: dialog-in var(--t-fast) var(--ease-out); }
@@ -228,9 +333,66 @@
   @keyframes dialog-out { to { opacity: 0; transform: translateY(8px); } }
   @keyframes dialog-backdrop-in { from { opacity: 0; } }
   @keyframes dialog-backdrop-out { to { opacity: 0; } }
+  .dialog-header, .dialog-body, .dialog-body :is(.form-inset-foot, .dialog-foot) { transition: box-shadow var(--t-fast) ease; }
+  .dialog-icon-button.dialog-close { transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease, filter var(--t-fast) ease; }
 }
 
 /* Nothing in a ghost is reachable — by pointer, by Tab (inert) or by assistive tech (aria-hidden). */
 .dialog-layer.is-leaving, .dialog-layer.is-leaving * {
   pointer-events: none;
+}
+
+/* ── Copies: the success beat (2026-12-09 dialog polish spec §6.1; lane F) ────────────────────────────────────
+   Appended as one block, apart from the rules above. A ghost whose page's save closed it holds still for the beat
+   (its layer is-beating, its copy is-beat) while its Save says it saved, then fades as every exit does. Its layer
+   takes a press — the provider skips the beat on it — and keeps taking them until it goes, so the press never
+   reaches the page under it; the copy inside stays inert. */
+.dialog-layer.is-beating,
+.dialog-layer.is-beating .dialog-backdrop {
+  pointer-events: auto;
+}
+
+/* Held, the copy runs neither the exit nor a second entrance, and its scrim stays as it stood. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog.is-beat { animation: none; }
+  .dialog-layer.is-beating:not(.is-leaving) .dialog-backdrop { animation: none; }
+}
+
+/* ── Copies: stacked dialogs slide sideways (2026-12-09 dialog polish spec §3.2; lane F) ──────────────────────
+   Appended as one block, apart from the rules above. When a dialog opens over another (a push) or the one below
+   comes back (a pop), the outgoing dialog's still copy is laid in the live layer exactly where it stood — before
+   the live section, so the section paints over it — and leaves 16px to one side as it fades, while the new top
+   (data-enter) comes in from 16px on the other: a push leaves to the left, a pop to the right. Both over --t-glide.
+   The new top's entrance has no fill, so no transform outlives it (§0); the copy holds its last frame until the
+   provider removes it. The provider lays a copy only where motion is allowed; were one ever shown without its
+   animation, it would be invisible. */
+.dialog-stack-copy {
+  position: absolute;
+  margin: 0;
+  opacity: 0;
+}
+
+.dialog-stack-copy,
+.dialog-stack-copy * {
+  pointer-events: none;
+}
+
+/* The copy fills the box it was measured in, whatever the dialog's own width and height rules make of that box. */
+.dialog-stack-copy > .dialog {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-stack-copy > .dialog { animation: none; }
+  .dialog-stack-copy[data-leave='push'] { animation: dialog-push-out var(--t-glide) var(--ease-out) both; }
+  .dialog-stack-copy[data-leave='pop'] { animation: dialog-pop-out var(--t-glide) var(--ease-out) both; }
+  .dialog[data-enter='push'] { animation: dialog-push-in var(--t-glide) var(--ease-out); }
+  .dialog[data-enter='pop'] { animation: dialog-pop-in var(--t-glide) var(--ease-out); }
+  @keyframes dialog-push-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-16px); } }
+  @keyframes dialog-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(16px); } }
+  @keyframes dialog-push-in { from { opacity: 0; transform: translateX(16px); } }
+  @keyframes dialog-pop-in { from { opacity: 0; transform: translateX(-16px); } }
 }

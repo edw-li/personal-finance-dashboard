@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider from '../details/DetailPanelProvider'
 import { ConfirmProvider } from '../feedback/confirm'
-import { installRealisticFocus } from '../../testing/realisticFocus'
+import { installRealisticFocus, pressDown, pressLikeABrowser, pressUp } from '../../testing/realisticFocus'
 import { expectInDocumentOrder } from '../../testing/domOrder'
 import TaxYearMenu from './TaxYearMenu'
 
@@ -89,13 +89,20 @@ describe('New tax year… opens a dialog (2026-12-09 dialog surfaces spec §4 #1
     )
   })
 
-  it('ignores a click outside it, a form dialog (D6); Escape and × close it onto the trigger', () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click outside closes it as Escape does, asking nothing —
+  // the page keeps the year typed (D34).
+  it('closes on a click outside it, asking nothing, as Escape and × do, onto the trigger (D33)', () => {
     mount()
     fireEvent.click(trigger())
+    fireEvent.change(yearBox(), { target: { value: '2031' } })
     fireEvent.pointerDown(backdrop())
     fireEvent.click(backdrop())
-    expect(dialog()).toBeTruthy()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger())
 
+    fireEvent.click(trigger())
     fireEvent.keyDown(yearBox(), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(trigger().getAttribute('aria-expanded')).toBe('false')
@@ -199,6 +206,49 @@ describe('Delete {year}… asks its anchored question over the dialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(trigger())
     expect(callbacks.onDelete).not.toHaveBeenCalled()
+  })
+
+  // A press outside the bubble answers it (Cancel), and that is all it does: the dialog under it is no
+  // more pressed on than the page is (2026-12-09 dialog polish, lane review). Before the dim closed this
+  // dialog (D33) it never could; now the layer reads whether any question is open as the press begins.
+  it('a press on the dim while it asks answers Cancel and leaves the dialog open', async () => {
+    const { callbacks } = mount()
+    fireEvent.click(trigger())
+    const anchor = within(dialog()).getByRole('button', { name: 'Delete 2026…' })
+    fireEvent.click(anchor)
+    await screen.findByRole('alertdialog')
+    // The press's two halves as a browser runs them, the answer landing between them.
+    pressDown(backdrop())
+    await act(async () => {})
+    pressUp(backdrop())
+    await act(async () => {})
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(dialog()).toBeTruthy()
+    expect(document.activeElement).toBe(anchor)
+    expect(callbacks.onDelete).not.toHaveBeenCalled()
+    // The next press on the dim is the reader's again: the dialog closes, onto the trigger.
+    pressLikeABrowser(backdrop())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
+  })
+
+  it('a press on the dialog’s × while it asks answers Cancel too, and closes nothing more', async () => {
+    const { callbacks } = mount()
+    fireEvent.click(trigger())
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Delete 2026…' }))
+    await screen.findByRole('alertdialog')
+    const close = within(dialog()).getByRole('button', { name: 'Close' })
+    pressDown(close)
+    await act(async () => {})
+    pressUp(close)
+    await act(async () => {})
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(dialog()).toBeTruthy()
+    expect(callbacks.onDelete).not.toHaveBeenCalled()
+    // The next press on the × is the reader's word: the dialog closes, onto the trigger.
+    pressLikeABrowser(close)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger())
   })
 
   it('deletes only after acceptance, then closes onto the trigger', async () => {

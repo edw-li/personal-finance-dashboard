@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EChartsOption } from '../charts/echarts'
 import type { DetailPanelRequest } from './details/DetailPanelProvider'
+import type { EChartsInstance } from './EChart'
 import { hintLabel } from './InfoHint'
 
 // What the mock chart sends on a click: element 1 of series 0 unless a test says otherwise.
@@ -599,6 +600,87 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
     expect(requests.map((request) => request.size)).toEqual(requests.map(() => 'm'))
   })
 
+  // 2026-12-09 dialog polish spec §8.1 (D42): the request's accent — the dot lane G draws before the title — is the
+  // colour the chart drew the element in: a click's params, or the same params read back from the instance.
+  describe('the title dot (D42)', () => {
+    const accent = () => requests.at(-1)?.accent
+    /** The instance the card reads back from: the colour a click on each element of series 0 would carry. */
+    const drawnIn = (colors: string[]) => ({
+      current: { getVisual: ({ dataIndex }: { dataIndex: number }) => colors[dataIndex], getModel: () => ({ getSeriesByIndex: () => undefined }) },
+    }) as unknown as { current: EChartsInstance | null }
+
+    it("sets the accent from a click's colour, and from the border where the fill is transparent — a loss bar", () => {
+      click.params = { ...CLICK, color: '#3b82c4' }
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(accent()).toBe('#3b82c4')
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      click.params = { ...CLICK, color: 'transparent', borderColor: '#e15759' }
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(accent()).toBe('#e15759')
+    })
+
+    it('draws no dot for a colour that is no plain colour, or a sankey link', () => {
+      click.params = { ...CLICK, color: { type: 'linear', colorStops: [] } }
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(requests.at(-1)).toHaveProperty('accent', undefined)
+      cleanup()
+      const flow = { series: [{ type: 'sankey', name: 'Money flow', data: [{ name: 'Pay' }, { name: 'Savings' }], links: [{ source: 'Pay', target: 'Savings', value: 900 }] }] } as EChartsOption
+      click.params = { seriesIndex: 0, dataIndex: 0, dataType: 'edge', color: '#3b82c4' }
+      render(<DetailPanelProvider><ChartCard {...base} option={flow} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'Pay → Savings' })).toBeTruthy()
+      expect(requests.at(-1)).toHaveProperty('accent', undefined)
+    })
+
+    it("leaves a page adapter's selection to say its own colour, and a Table row without one", () => {
+      click.params = { ...CLICK, color: '#3b82c4' }
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionAdapter={() => august} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      expect(requests.at(-1)).toHaveProperty('accent', undefined)
+      cleanup()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionAdapter={() => ({ ...august, color: '#59a14f' })} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(accent()).toBe('#59a14f')
+      cleanup()
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Inspect Aug' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(requests.at(-1)).toHaveProperty('accent', undefined)
+    })
+
+    it("dots a step in its neighbour's colour, read back from the chart — and none when the chart cannot say", () => {
+      click.params = { ...CLICK, color: '#3b82c4' }
+      const instance = drawnIn(['#76b7b2', '#3b82c4', '#f28e2b'])
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} instanceRef={instance} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
+      expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+      expect(accent()).toBe('#f28e2b')
+      // Mid-rebuild after a theme change: the read-back fails, and the last dot goes with the selection it was for.
+      instance.current = { getVisual: () => { throw new TypeError('disposed') } } as unknown as EChartsInstance
+      fireEvent.click(screen.getByRole('button', { name: 'Previous: Aug' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(requests.at(-1)).toHaveProperty('accent', undefined)
+    })
+
+    it('reads the pin back again on Show details — the colour the chart draws it in now', () => {
+      click.params = { ...CLICK, color: '#3b82c4' }
+      const instance = drawnIn(['#76b7b2', '#3b82c4', '#f28e2b'])
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} instanceRef={instance} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
+      fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
+      instance.current = drawnIn(['#76b7b2', '#2f6fa8', '#f28e2b']).current // the light theme's twin
+      fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+      expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+      expect(accent()).toBe('#2f6fa8')
+    })
+  })
+
   describe('the way back (review M16)', () => {
     // Under browser focus rules (final review M5): plain jsdom would accept a focus into the inert page.
     let restoreFocusRules: () => void
@@ -874,6 +956,68 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
       fireEvent.click(screen.getByRole('button', { name: 'Previous: Aug' }))
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+    })
+
+    // 2026-12-09 dialog polish spec §3.1 (D44): a step cross-fades the content — the outgoing selection's still copy
+    // leaves toward the side it goes by as the new one arrives from the other. jsdom has no Web Animations: stubbed.
+    describe('the step motion (dialog polish §3.1, D44)', () => {
+      // `shown`: the figure the animated element holds AT THE CALL. The commit is synchronous (flushSync), so the
+      // entrance plays on the new selection, never on the old one a beat before React renders the new. (Inside act, a
+      // batched commit renders before any assertion after the click, so only the call itself can tell.)
+      const played: Array<{ target: Element; keyframes: Keyframe[]; shown: string | undefined; animation: { cancel: () => void; onfinish: (() => void) | null } }> = []
+      beforeEach(() => {
+        played.length = 0
+        Object.defineProperty(HTMLElement.prototype, 'animate', {
+          configurable: true,
+          writable: true,
+          value(this: HTMLElement, keyframes: Keyframe[]) {
+            const animation = { cancel: vi.fn(), onfinish: null }
+            played.push({ target: this, keyframes, shown: figure(this), animation })
+            return animation
+          },
+        })
+      })
+      afterEach(() => {
+        delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+      })
+      const stage = () => screen.getByRole('dialog').querySelector('.explain-stage') as HTMLElement
+      const live = () => stage().firstElementChild as HTMLElement
+      const copies = () => Array.from(stage().querySelectorAll<HTMLElement>('.step-copy'))
+      const entrance = () => played.filter(({ target }) => target === live()).at(-1)?.keyframes[0]
+      /** What the content and the copy held when the latest step asked for their animations. */
+      const atTheCall = () => ({
+        live: played.filter(({ target }) => target === live()).at(-1)?.shown,
+        copy: played.filter(({ target }) => target.classList.contains('step-copy')).at(-1)?.shown,
+      })
+
+      it('lays the outgoing selection over the new one, still and hidden, and slides › forward and ‹ back', () => {
+        render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+        fireEvent.click(screen.getByTestId('echart'))
+        // The first open is the dialog's own entrance: no step.
+        expect(copies()).toEqual([])
+        fireEvent.click(screen.getByRole('button', { name: 'Next: Sep' }))
+        expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
+        const [copy] = copies()
+        expect(figure(copy)).toBe('$200.00')
+        expect(copy.getAttribute('aria-hidden')).toBe('true')
+        expect(copy.hasAttribute('inert')).toBe(true)
+        expect(figure(live())).toBe('$300.00')
+        expect(live().querySelector('[aria-live="polite"]')?.textContent).toContain('Sep: ')
+        expect(entrance()).toEqual({ opacity: 0, translate: '12px 0' })
+        // Committed before anything moved: the entrance is September's, the leaving copy August's.
+        expect(atTheCall()).toEqual({ live: '$300.00', copy: '$200.00' })
+        // By key, back: no queue — the first copy went with its step, and the new one holds September.
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowLeft' })
+        expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
+        expect(copies()).toHaveLength(1)
+        expect(figure(copies()[0])).toBe('$300.00')
+        expect(figure(live())).toBe('$200.00')
+        expect(entrance()).toEqual({ opacity: 0, translate: '-12px 0' })
+        expect(atTheCall()).toEqual({ live: '$200.00', copy: '$300.00' })
+        // The copy goes when its fade ends.
+        played.find(({ target }) => target === copies()[0])?.animation.onfinish?.()
+        expect(copies()).toEqual([])
+      })
     })
   })
 

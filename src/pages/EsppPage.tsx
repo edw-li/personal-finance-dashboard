@@ -2,6 +2,7 @@ import BusyButton from '../components/feedback/BusyButton'
 import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
 import { flashElement, revealEditor, revealRow, useEscapeCancel } from '../components/feedback/reveal'
+import { armGrowIn, collapseOut } from '../components/feedback/rowMotion'
 import { undoBatch } from '../api/lifecycle'
 import { useToast } from '../components/ToastProvider'
 import { cancelFrame, nextFrame } from '../components/reorder/reorderDom'
@@ -1347,9 +1348,15 @@ function ModelerCard({
 
   // Un-store a row: deleting the stored period hands the slot back to the derived planner,
   // which is exactly what "reset to the derived values" means here.
+  //
+  // Row motion (2026-12-09 dialog polish spec §9.1, D46): the stored row rolls up as the request goes
+  // out, the rows below gliding up, and the derived row the reload puts in its slot grows in, the rows
+  // below gliding back down, so nothing jumps. A refused reset unrolls the row back. The Undo swaps
+  // the rows in place and keeps its flash: there is no gap there to close.
   const resetRow = (row: EsppModelerPeriod) => {
     if (row.id === null || busy || saving) return
     const element = periodElement(row.label)
+    const collapse = element === null ? null : collapseOut(element)
     element?.setAttribute('data-leaving', '')
     setAction(row.id)
     setError(null)
@@ -1359,7 +1366,10 @@ function ModelerCard({
         delete next[rowKey(row)]
         return next
       })
+      armGrowIn(() => periodElement(row.label))
       await reloadRows()
+      // Settles the collapse: a row the reload kept unrolls back; one it replaced has gone already.
+      collapse?.restore()
       const derived = periodElement(row.label)
       derived?.removeAttribute('data-leaving')
       ;(derived?.querySelector<HTMLInputElement>('input') ?? saveButton.current)?.focus()
@@ -1380,6 +1390,7 @@ function ModelerCard({
       })
     }).catch((err: unknown) => {
       element?.removeAttribute('data-leaving')
+      collapse?.restore()
       toast.error(errorDetail(err))
     }).finally(() => setAction(null))
   }

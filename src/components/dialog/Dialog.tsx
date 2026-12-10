@@ -6,6 +6,8 @@ import { InDialogContext } from '../details/inDialog'
 import { focusEditorField } from '../feedback/focusable'
 import { useLatest } from '../reorder/useLatest'
 import { useDialogExit, useDialogHolder } from './dialogHolder'
+import { snapshotDialog } from './snapshot'
+import type { DialogSnapshot } from './snapshot'
 
 export interface DialogProps {
   /** The provider entry's id. */
@@ -20,8 +22,14 @@ export interface DialogProps {
   keepMounted?: boolean
   /** The dialog's own work is in flight: ×, Escape and the backdrop hold. */
   busy?: boolean
-  /** Form dialogs pass false (spec D6). */
+  /** Default true: a press on the dim closes it, forms included (2026-12-09 dialog polish spec D33,
+   *  replacing D6). False is for a dialog that must never close this way; none passes it. */
   closeOnBackdrop?: boolean
+  /** Closing now would throw away input the reader typed, which this dialog does not keep (2026-12-09
+   *  dialog polish spec D34): the reader's closes — ×, Escape, the dim, Back — ask "Discard your
+   *  changes?" first (D35). The page's word: it agrees with the foot's "Unsaved changes". Default false,
+   *  as for a dialog that keeps its draft. */
+  unsaved?: boolean
   /** Where the caret goes when the dialog closes; default the element focused when it opened. Read as
    *  it closes (review I-2), so a ref to a slot rendered after the dialog counts even when it opened on
    *  mount, before that ref was set. */
@@ -39,6 +47,10 @@ export interface DialogProps {
   initialFocus?: string | RefObject<HTMLElement | null>
   /** The ×'s name and tooltip; default "Close" (review decision M1). */
   closeLabel?: string
+  /** Default true (2026-12-09 dialog polish spec §6.1): a page that closes this dialog in the commit right after
+   *  one where it was busy has had its save resolve, and the exit copy's Save says so before it fades. False
+   *  where such a close can be no success — a close while the save is still in flight, or after it failed. */
+  beat?: boolean
   children?: ReactNode
 }
 
@@ -49,7 +61,11 @@ function resolve(target: HTMLElement | null | RefObject<HTMLElement | null> | un
 
 interface ExitCopyProps {
   open: boolean
-  onClosing: () => void
+  busy: boolean
+  beat: boolean
+  /** A save starts: a copy of the dialog as it stands, or null — a covered dialog, or no copies at all. */
+  onSubmitting: () => DialogSnapshot | null
+  onClosing: (beat: boolean, submitted: DialogSnapshot | null) => void
 }
 
 /** Review I-1: a page that closes its own dialog hides, unmounts or resets the content in that same
@@ -57,15 +73,36 @@ interface ExitCopyProps {
  *  clears (round 2, A) — and React applies those changes before the entry's close runs (the mutation
  *  phase goes children first), so a copy taken there was a header over an empty body, or an emptied
  *  form. getSnapshotBeforeUpdate is the one hook that runs before ANY of a commit's DOM changes: the
- *  dialog is still as the reader saw it, typed values and all. Renders nothing. */
+ *  dialog is still as the reader saw it, typed values and all. Renders nothing.
+ *
+ *  The success beat's cue (2026-12-09 dialog polish spec §6.1): a close in the commit right after one where
+ *  the dialog was busy is the page letting it go as its save resolved — the reader's closes are all held
+ *  while busy, and a page whose own way out stays live then passes `beat` false for it. A close in any later
+ *  commit, and an unmount, are no beat.
+ *
+ *  The beat's stage (review B): the dialog as its save began. A page may empty or reseed its form while the save
+ *  runs — an add that resets for the next entry, then reloads its list before it lets the dialog go — so the
+ *  closing commit's copy can be a blank form under "Saved". componentDidUpdate copies the dialog as `busy` turns
+ *  true, from the commit that began the save; it renders after the content, so the content's own layout effects
+ *  — the Save's width lock — have run by then. A save that ends without a close drops its copy, and the next
+ *  save takes a fresh one. */
 class ExitCopy extends Component<ExitCopyProps> {
+  private submitted: DialogSnapshot | null = null
+
   getSnapshotBeforeUpdate(previous: Readonly<ExitCopyProps>): null {
-    if (previous.open && !this.props.open) this.props.onClosing()
+    if (previous.open && !this.props.open) {
+      const beat = previous.busy && this.props.beat
+      this.props.onClosing(beat, beat ? this.submitted : null)
+      this.submitted = null
+    }
     return null
   }
 
-  // React pairs getSnapshotBeforeUpdate with componentDidUpdate; there is nothing to do after.
-  componentDidUpdate(): void {}
+  componentDidUpdate(previous: Readonly<ExitCopyProps>): void {
+    const { open, busy } = this.props
+    if (!open || !busy) this.submitted = null
+    else if (!previous.busy) this.submitted = this.props.onSubmitting()
+  }
 
   render(): null {
     return null
@@ -89,7 +126,7 @@ class ExitCopy extends Component<ExitCopyProps> {
  */
 export default function Dialog({
   id, open, title, subtitle, size, keepMounted = false, busy = false, closeOnBackdrop, returnTo, onClose, actions,
-  initialFocus, closeLabel = 'Close', children,
+  initialFocus, closeLabel = 'Close', unsaved = false, beat = true, children,
 }: DialogProps) {
   const panel = useDetailPanel()
   const openPanel = panel?.open
@@ -111,7 +148,7 @@ export default function Dialog({
   if (!open && !live && session) setSession(false)
   const openNow = useLatest(open)
   const keepNow = useLatest(keepMounted)
-  const props = useLatest({ title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel, onClose, returnTo })
+  const props = useLatest({ title, subtitle, size, busy, closeOnBackdrop, unsaved, actions, closeLabel, onClose, returnTo })
   // The Dialog is mounted: a host leaving the body parks in the holder rather than dropping out.
   const alive = useRef(false)
   // initialFocus waits for the open it belongs to.
@@ -133,10 +170,18 @@ export default function Dialog({
   const content = useMemo(() => <div className="dialog-mount" ref={mount} />, [mount])
 
   // The page is closing it (I-1): copy the dialog for its exit while it still shows what the reader saw.
-  // Only the dialog on screen — a covered one closing leaves the view as it is.
-  const copyForExit = useCallback(() => {
-    if (host.closest('.dialog-body') !== null) armExit?.()
+  // Only the dialog on screen — a covered one closing leaves the view as it is. `beat`: its save resolved
+  // (ExitCopy), with the copy taken as that save began; an unmount passes neither.
+  const copyForExit = useCallback((beat = false, submitted: DialogSnapshot | null = null) => {
+    if (host.closest('.dialog-body') !== null) armExit?.({ beat, submitted })
   }, [host, armExit])
+  // A save starts (ExitCopy): the dialog on screen as its reader submitted it — the success beat's stage, should
+  // that save close it. Only the dialog on top, and only where exit copies are drawn at all (the provider's own
+  // gate: Web Animations); under reduced motion too, where a beat still shows, still.
+  const copyForSubmit = useCallback((): DialogSnapshot | null => {
+    const section = host.closest('.dialog-body')?.closest<HTMLElement>('.dialog') ?? null
+    return section === null || typeof section.animate !== 'function' ? null : snapshotDialog(section)
+  }, [host])
 
   // open → an entry; closed or unmounted → the entry goes (provider.close by id runs no onClose).
   useLayoutEffect(() => {
@@ -150,6 +195,7 @@ export default function Dialog({
       size: current.size,
       busy: current.busy,
       closeOnBackdrop: current.closeOnBackdrop,
+      unsaved: current.unsaved,
       actions: current.actions,
       closeLabel: current.closeLabel,
       returnTo: () => resolve(props.current.returnTo) ?? null,
@@ -163,8 +209,8 @@ export default function Dialog({
   // Prop changes while open reach the header.
   useLayoutEffect(() => {
     if (!open || updatePanel === undefined) return
-    updatePanel(id, { title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel })
-  }, [open, id, updatePanel, title, subtitle, size, busy, closeOnBackdrop, actions, closeLabel])
+    updatePanel(id, { title, subtitle, size, busy, closeOnBackdrop, unsaved, actions, closeLabel })
+  }, [open, id, updatePanel, title, subtitle, size, busy, closeOnBackdrop, unsaved, actions, closeLabel])
 
   // keepMounted: closed, the host waits in the holder from the start (ids resolve, `closest('[hidden]')`).
   // Insertion effects keep the host's place in the document (review M-3): they run in the commit's
@@ -211,10 +257,11 @@ export default function Dialog({
   }
   return (
     <>
-      <ExitCopy open={open} onClosing={copyForExit} />
       {/* React context follows the React tree (review decision C6): the page's context reaches the
           children, and so must the dialog's own. */}
       {(keepMounted || session) && createPortal(<InDialogContext.Provider value={true}>{children}</InDialogContext.Provider>, host)}
+      {/* After the content: its layout effects run before ExitCopy's, so a save's copy shows them. */}
+      <ExitCopy open={open} busy={busy} beat={beat} onSubmitting={copyForSubmit} onClosing={copyForExit} />
     </>
   )
 }

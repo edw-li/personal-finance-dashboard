@@ -1,5 +1,6 @@
 import type { EChartsOption } from './echarts'
-import type { EChartEventParams } from '../components/EChart'
+import type { EChartEventParams, EChartsInstance } from '../components/EChart'
+import { DARK, LIGHT } from '../theme/tokens'
 import type { ChartSelection, SelectionExplain, SelectionValue } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import type { ZoomWindow } from './timeZoom'
@@ -404,6 +405,91 @@ export function stepFromOption(
     if (selection !== null) return { selection, anchor: anchorFromEvent(option, click) ?? { seriesIndex: anchor.seriesIndex, dataIndex: i } }
   }
   return null
+}
+
+// The colour a selection's element is drawn in (2026-12-09 dialog polish spec §8.1, D42): the explain dialog's
+// title dot. It is the colour echarts DREW — never the option's, which holds the dark theme's hexes that EChart
+// swaps under the light theme — and it is paint only: never computed with, never exported, never sent on.
+
+const HEX_COLOR = /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i
+/** rgb(), rgba() and hsl(), comma- or space-separated, an alpha after a slash: numbers, percents and one angle unit. */
+const FUNCTION_COLOR = /^(?:rgba?|hsl)\(\s*[\d.+-]+(?:%|deg|rad|grad|turn)?(?:\s*[\s,/]\s*[\d.+-]+%?){2,3}\s*\)$/i
+
+/** A plain CSS colour the dot can paint: `#rgb`, `#rrggbb`, `#rrggbbaa` with its alpha trimmed (a token at an
+ *  alpha dots as its token, as tooltip.ts's swatch reads it), `rgb(…)`, `rgba(…)` or `hsl(…)`. Anything else — a
+ *  gradient or pattern object, `transparent`, a colour word — is no colour, and so no dot. */
+export function plainColor(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const color = value.trim()
+  if (HEX_COLOR.test(color)) return color.length === 9 ? color.slice(0, 7) : color
+  return FUNCTION_COLOR.test(color) ? color : undefined
+}
+
+/** `#rgb` spelled out as `#rrggbb`, in lower case: two hexes compare as colours, never as spellings. */
+function longHex(color: string): string {
+  const hex = color.toLowerCase()
+  return /^#[\da-f]{3}$/.test(hex) ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex
+}
+
+/** The chart's surface in either theme (tokens.ts `surface`; EChart swaps the dark one for the light one). A fill in
+ *  it is a HOLLOW marker's — ESPP's sold lots — drawn by its border; a border in it is the gap between elements (a
+ *  treemap's tiles, a donut's slices). Neither is the element's colour. */
+const SURFACES: ReadonlySet<string> = new Set([DARK.surface, LIGHT.surface].map(longHex))
+
+/** A plain colour (plainColor) that paints the element: never the chart's surface. */
+function drawnColor(value: unknown): string | undefined {
+  const color = plainColor(value)
+  return color === undefined || SURFACES.has(longHex(color)) ? undefined : color
+}
+
+/** The colour a click's element was drawn in: the params' `color`, else their `borderColor` where the fill is
+ *  transparent, no plain colour, or the chart's surface — net worth's loss bars are the hue as a border round a
+ *  transparent fill, and ESPP's sold lots are hollow, a border round a surface fill. A sankey link has none — its
+ *  colour exists only while echarts draws it. */
+export function colorOf(params: Pick<EChartEventParams, 'color' | 'borderColor' | 'dataType'>): string | undefined {
+  if (params.dataType === 'edge') return undefined
+  return drawnColor(params.color) ?? drawnColor(params.borderColor)
+}
+
+/** `selection`, dotted in the colour its clicked element was drawn in (colorOf) — or as it is, where that is no plain
+ *  colour. Only for a selection that IS the element clicked: the generic pin, and a page adapter whose selection is
+ *  that one element (the Allocation donut's slice, the holdings heat treemap's tile). An adapter whose selection is
+ *  something else passes none: the month one segment of a stacked chart opens is not that segment's colour. */
+export function withColorOf<T extends ChartSelection>(selection: T, params: Pick<EChartEventParams, 'color' | 'borderColor' | 'dataType'>): T {
+  const color = colorOf(params)
+  return color === undefined ? selection : { ...selection, color }
+}
+
+/** The few echarts internals the read-back needs (echarts 6.1 `ECharts#getModel`, a series model's `getData` and
+ *  `getDataParams` — the very params a click carries), typed where they are read and nowhere else. */
+interface DrawnSeries {
+  getData(dataType?: string): { indexOfRawIndex(rawIndex: number): number }
+  getDataParams(dataIndex: number, dataType?: string): Pick<EChartEventParams, 'color' | 'borderColor' | 'dataType'>
+}
+interface DrawnChart {
+  getVisual(finder: { seriesIndex: number; dataIndex: number }, visualType: 'color'): unknown
+  getModel(): { getSeriesByIndex(seriesIndex: number): DrawnSeries | null | undefined } | null | undefined
+}
+
+/** The colour the chart draws an anchored element in NOW, as a click on it would carry it — for a selection no
+ *  click made (‹ ›, Show details). The data's visual colour first (`getVisual`); for a fill that is transparent, no
+ *  plain colour or the chart's surface (a hollow marker), the params echarts would hand a click, its border
+ *  included. The instance can be mid-rebuild (a theme change) or not drawn yet (an arrival): any failure is no
+ *  colour. A sankey link has none (colorOf). */
+export function colorAt(chart: EChartsInstance | null, anchor: SelectionAnchor): string | undefined {
+  if (chart === null || anchor.dataType === 'edge') return undefined
+  try {
+    const drawn = chart as unknown as DrawnChart
+    const visual = drawnColor(drawn.getVisual({ seriesIndex: anchor.seriesIndex, dataIndex: anchor.dataIndex }, 'color'))
+    if (visual !== undefined) return visual
+    const series = drawn.getModel()?.getSeriesByIndex(anchor.seriesIndex)
+    if (!series) return undefined
+    // The anchor holds the raw index a click names; the params are asked by the index inside the drawn data.
+    const inside = series.getData(anchor.dataType).indexOfRawIndex(anchor.dataIndex)
+    return inside < 0 ? undefined : colorOf(series.getDataParams(inside, anchor.dataType))
+  } catch {
+    return undefined
+  }
 }
 
 /** A page adapter's notes (review round 3): what its chart's tooltip qualifies the element with, in the

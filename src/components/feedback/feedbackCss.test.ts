@@ -98,6 +98,9 @@ describe('feedback.css', () => {
   it('folds a non-table row away where the browser can interpolate to auto — never a table row', () => {
     const supports = inside(flat(feedback), '@supports (interpolate-size: allow-keywords) {')
     const fold = declarationsFor(supports, ':not(tr)[data-leaving]')
+    // Every leaving non-table row, with no way out: rowMotion rolls up table rows only (2026-12-09 dialog
+    // polish spec §9.1, D46), and this fold is what carries the content after such a row, past its list too.
+    expect(supports).not.toMatch(/\[data-leaving\]:not\(/)
     expect(fold).toContain('interpolate-size: allow-keywords;')
     // Important: a row's own box rules (a more specific padding, an inline style) must not leave a
     // sliver standing — measured in Edge, a 10px inline padding kept a folded row 21px tall.

@@ -12,13 +12,14 @@ import { undoBatch } from '../../api/lifecycle'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
-import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow } from '../feedback/reveal'
+import { armGrowIn } from '../feedback/rowMotion'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
 import { useScrollEdges } from '../useScrollEdges'
@@ -32,6 +33,7 @@ import {
 } from '../reorder/orderCopy'
 import { ReorderInstructions, ReorderLiveRegion } from '../reorder/ReorderStatus'
 import { useLatest } from '../reorder/useLatest'
+import { useAfterDialogShown } from '../portfolio/useAfterDialog'
 import { useReorder } from '../reorder/useReorder'
 import { useRequestCount } from '../reorder/useRequestCount'
 import { useToast } from '../ToastProvider'
@@ -125,17 +127,25 @@ export default function CategoriesPanel({
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set())
   const [activeOverrides, setActiveOverrides] = useState<Map<number, boolean>>(new Map())
   const rowFor = (id: number) => document.getElementById(`reward-category-row-${id}`)
+  // The row in view and its flash wait for anything of the dialog layer still on screen — the closed dialog's
+  // exit copy — where the caret does not (2026-12-09 dialog polish §2.2), as in CardsPanel.
+  const afterShown = useAfterDialogShown()
   const landOnRow = (id: number, flash: boolean) => {
     const row = rowFor(id)
     if (!row) { formFallback()?.focus(); return }
-    revealRow(row)
-    if (flash) flashElement(row)
     row.querySelector<HTMLElement>('[data-row-edit]')?.focus({ preventScroll: true })
+    afterShown(() => {
+      const shown = rowFor(id)
+      if (shown === null) return
+      revealRow(shown)
+      if (flash) flashElement(shown)
+    })
   }
   // Landings wait for the dialog (2026-12-09 dialog surfaces spec §10.1; useRecordFeedback's idiom),
   // as in CardsPanel: while a dialog is open the page under it is inert, and the provider asks for an
-  // edit's Cancel (its ×, Escape) before it lets the page go. A row asked for then lands in the commit
-  // that closes the dialog layer, ahead of the provider's hand-back to the slot (I1).
+  // edit's Cancel (its ×, Escape) before it lets the page go. A row asked for then takes the caret in the
+  // commit that closes the dialog layer, ahead of the provider's hand-back to the slot (I1); its reveal
+  // and flash wait on for the exit copy to go (landOnRow).
   const dialogOpen = useDetailPanel()?.dialogOpen ?? false
   const layer = useLatest(dialogOpen)
   const heldRow = useRef<{ id: number; flash: boolean } | null>(null)
@@ -223,6 +233,7 @@ export default function CategoriesPanel({
     formRef,
     editing: editingId !== null,
     status: saveState.status,
+    dirty,
     title: editingId !== null ? 'Edit category' : 'New category',
     subtitle: editedCategory?.name,
     size: 'm',
@@ -274,7 +285,7 @@ export default function CategoriesPanel({
     const name = form.name.trim()
     if (!name) {
       setError('Category name is required')
-      revealEditor(formRef.current, '#reward-category-name')
+      refuseField(formRef.current, '#reward-category-name')
       return
     }
     const spend = form.annual_spend.trim()
@@ -284,7 +295,7 @@ export default function CategoriesPanel({
         Number(canonicalAmount(spend, { expressions: false })) < 0)
     ) {
       setError('annual_spend must be non-negative')
-      revealEditor(formRef.current, '#reward-category-spend')
+      refuseField(formRef.current, '#reward-category-spend')
       return
     }
     // ALL FOUR keys, every time: a blank box must CLEAR the column, and PATCH treats an
@@ -299,6 +310,8 @@ export default function CategoriesPanel({
     setError(null)
     void saveState.run(() => track(async () => {
       const saved = await (editingId !== null ? updateRewardCategory(editingId, body) : createRewardCategory(body))
+      // A new category grows into its table as the reload renders it (2026-12-09 dialog polish spec §9.1).
+      if (editingId === null) armGrowIn(() => rowFor(saved.id))
       resetForm()
       await reload()
       requestAnimationFrame(() => focusRow(saved.id, true))
@@ -721,6 +734,10 @@ export default function CategoriesPanel({
               </BusyButton>
             )}
             <FormInsetClose inset={dialog} what="new category" />
+            {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept, thrown
+                away with the reset an add's save runs — the empty category, its refusals cleared. That reset
+                puts the caret in Category name before it lands; Discard draft seats it there again once it has. */}
+            <FormInsetDiscard inset={dialog} draft={editingId === null && dirty} what="new category" onDiscard={resetForm} />
             <FeedBanner error={error} />
             {error === null && <SaveStatus state={saveState} />}
           </div>

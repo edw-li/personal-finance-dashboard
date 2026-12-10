@@ -4,10 +4,10 @@ import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { blurActiveInside, flashElement, revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor, useEscapeCancel } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
-import { useAfterDialog } from './useAfterDialog'
+import { useAfterDialog, useAfterDialogShown } from './useAfterDialog'
 import { useRecordFeedback } from './useRecordFeedback'
 import { createSecurity, deleteSecurity, updateSecurity } from '../../api/portfolio'
 import { putManualPrice } from '../../api/prices'
@@ -57,6 +57,7 @@ export default function SecuritiesPanel({
   const [priceFor, setPriceFor] = useState<number | null>(null)
   const priceForm = useRef<HTMLFormElement>(null)
   const afterDialog = useAfterDialog()
+  const afterShown = useAfterDialogShown()
   const [price, setPrice] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -183,7 +184,7 @@ export default function SecuritiesPanel({
     if (busy) return
     if (!price.trim()) {
       setPriceError('Price is required')
-      queueMicrotask(() => revealEditor(priceForm.current))
+      queueMicrotask(() => refuseField(priceForm.current))
       return
     }
     setBusy(true)
@@ -196,7 +197,9 @@ export default function SecuritiesPanel({
       .then(() => {
         closePrice()
         setPrice('')
-        flashElement(feedback.row(security.id))
+        // The row's flash is for the reader to see: once the price dialog, and its exit copy, have gone
+        // (2026-12-09 dialog polish spec §2.2) — never under the dialog it closes.
+        afterShown(() => flashElement(feedback.row(security.id)))
         return latest.current.onChanged()
       })
       .catch((err: unknown) => {
@@ -208,6 +211,10 @@ export default function SecuritiesPanel({
   // The security the price dialog was opened for, kept once it closes: its ticker names the dialog, and its
   // form fills it.
   const priceSecurity = securities.find((s) => s.id === priceFor)
+  /** Closing the set-price dialog now would lose typed input (2026-12-09 dialog polish spec §4.2, §5): it is
+   *  open, its save is not on the wire, and the Price box holds something — every open starts it empty. Its
+   *  form says "Unsaved changes" while this holds, and the dialog's `unsaved` is this same word. */
+  const unsaved = pricingId !== null && !pricing && price.trim() !== ''
 
   return (
     <section className="card">
@@ -360,14 +367,15 @@ export default function SecuritiesPanel({
         </table></TableScroll>
       )}
       {/* The manual-price form, in a small dialog (2026-12-09 dialog surfaces spec #15; it used to open in
-          the row's actions cell). The provider's Escape, the × and Cancel all close it through
-          closePrice; busy is the price's own save, so they hold while it is on the wire. */}
+          the row's actions cell). The provider's Escape, the ×, a click outside (D33) and Cancel all
+          close it through closePrice — the first three asking first when a typed price would be lost
+          (D35); busy is the price's own save, so they hold while it is on the wire. */}
       <Dialog
         id="portfolio:set-price"
         open={pricingId !== null}
         title={`Set price — ${priceSecurity?.ticker ?? ''}`}
         size="s"
-        closeOnBackdrop={false}
+        unsaved={unsaved}
         busy={pricing}
         onClose={closePrice}
       >
@@ -397,6 +405,9 @@ export default function SecuritiesPanel({
             </label>
             <BusyButton className="button" type="submit" busy={pricing} inert={busy && !pricing}>Save price</BusyButton>
             <BusyButton className="button" type="button" inert={busy} onClick={closePrice}>Cancel</BusyButton>
+            {/* SaveStatus's dirty line, beside Save (2026-12-09 dialog polish spec §5): this mini-form has no
+                save state of its own to say it. */}
+            {unsaved && <span className="save-status save-status-dirty">Unsaved changes</span>}
             <FeedBanner error={priceError} />
           </form>
         )}

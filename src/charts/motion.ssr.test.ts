@@ -1,5 +1,6 @@
 // @vitest-environment node
-// The ONE place real echarts runs in this suite. House law keeps the engine out of jsdom
+// One of the two places real echarts runs in this suite (selection.ssr.test.ts, the colour a click
+// carries, is the other). House law keeps the engine out of jsdom
 // because it needs a canvas; SSR mode needs none — it builds its real models (theme merge
 // included) and draws to a string — so this is where the engine can be ASKED what it will
 // animate, instead of the test restating what we hope it does.

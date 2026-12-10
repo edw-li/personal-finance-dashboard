@@ -1,5 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, MouseEvent, Ref } from 'react'
+import { CHECK_PATH, CHECK_VIEW_BOX, SUCCESS_LABEL } from './successMark'
 import '../panels.css'
 import './feedback.css'
 
@@ -8,6 +9,14 @@ export type BusyButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   busy?: boolean
   /** The label while busy (the width stays locked to the idle width — see the lock below). */
   busyLabel?: string
+  /** Its save has just landed (2026-12-09 dialog polish spec §6.2): filled --positive, a check drawn where the
+   *  spinner was, and `successLabel` for words — and quiet, as a saved Save is. SaveButton's `beat` holds it for
+   *  MOTION_MS.beat. The accessible name stays the button's own (the word is hidden from assistive tech):
+   *  SaveStatus and the page's landing already say that the save landed. */
+  success?: boolean
+  /** The word the success look says; default "Saved". Rendered as `data-success-label` too, which is what a
+   *  dialog's exit copy says on this button when its save closes the dialog (dialog/successBeat.ts). */
+  successLabel?: string
   /** Another action is in flight: quiet, label unchanged. NOT the HTML `inert` attribute — that would
    *  take the button out of the focus order, the one thing this component exists to prevent. */
   inert?: boolean
@@ -32,6 +41,8 @@ const SPILL_FLOOR_PX = 2
 export default function BusyButton({
   busy = false,
   busyLabel,
+  success = false,
+  successLabel = SUCCESS_LABEL,
   inert = false,
   disabled = false,
   className,
@@ -46,33 +57,37 @@ export default function BusyButton({
   useImperativeHandle(ref, () => own.current as HTMLButtonElement, [])
 
   const asked = rest['aria-disabled']
-  const quiet = busy || inert || disabled || asked === true || asked === 'true'
+  const quiet = busy || success || inert || disabled || asked === true || asked === 'true'
+  // Busy and saved are one at a time; a save that has landed is no longer in flight.
+  const spinning = busy && !success
 
   // The idle width, measured at mount and whenever the idle button resizes (a label change, a density
   // switch, a late font). The observer's border box is the laid-out width, which the press transform
   // (.button:active's scale) never touches; without ResizeObserver (jsdom) the mount measure stands.
+  // Never while busy or saved: those faces are held to this width, not measured for it.
   useLayoutEffect(() => {
     const el = own.current
     if (el === null) return
-    if (el.getAttribute('aria-busy') !== 'true') idleWidth.current = el.getBoundingClientRect().width
+    const held = () => el.getAttribute('aria-busy') === 'true' || el.classList.contains('is-success')
+    if (!held()) idleWidth.current = el.getBoundingClientRect().width
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
-      if (el.getAttribute('aria-busy') === 'true') return
+      if (held()) return
       idleWidth.current = entry?.borderBoxSize?.[0]?.inlineSize ?? el.getBoundingClientRect().width
     })
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
 
-  // While busy, hold the idle width: min-width always (a shorter busy label never shrinks the button),
-  // and the max-width too wherever the button's own padding can take the extra content — the spinner —
-  // on a flex row, centred (feedback.css), so it spills evenly into both sides; a row that is not flex
-  // could only overflow one way. A busy label too long for the padding grows the button rather than
-  // clip. What was there before comes back when the work ends.
+  // While busy — and while saved, whose check takes the spinner's place — hold the idle width: min-width
+  // always (a shorter busy label never shrinks the button), and the max-width too wherever the button's own
+  // padding can take the extra content — the spinner — on a flex row, centred (feedback.css), so it spills
+  // evenly into both sides; a row that is not flex could only overflow one way. A busy label too long for
+  // the padding grows the button rather than clip. What was there before comes back when the work ends.
   useLayoutEffect(() => {
     const el = own.current
     const width = idleWidth.current
-    if (!busy || el === null || width <= 0) return
+    if ((!busy && !success) || el === null || width <= 0) return
     const before = { min: el.style.minWidth, max: el.style.maxWidth }
     el.style.minWidth = `${width}px`
     const spill = (el.getBoundingClientRect().width - width) / 2
@@ -85,7 +100,7 @@ export default function BusyButton({
       el.style.minWidth = before.min
       el.style.maxWidth = before.max
     }
-  }, [busy, busyLabel])
+  }, [busy, busyLabel, success])
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (quiet) {
@@ -98,17 +113,35 @@ export default function BusyButton({
     onClick?.(event)
   }
 
+  const classes = className === undefined ? 'busy-button' : `${className} busy-button`
   return (
     <button
       {...rest}
       ref={own}
-      className={className === undefined ? 'busy-button' : `${className} busy-button`}
-      aria-busy={busy ? true : undefined}
+      className={success ? `${classes} is-success` : classes}
+      aria-busy={spinning ? true : undefined}
       aria-disabled={quiet ? true : undefined}
+      data-success-label={successLabel}
       onClick={handleClick}
     >
-      {busy && <span className="busy-spinner" aria-hidden="true" />}
-      <span className="busy-button-label">{busy && busyLabel !== undefined ? busyLabel : children}</span>
+      {/* Saved: the check draws in the spinner's cell as the spinner goes (successMark.ts is the same markup as DOM,
+          for a dialog's exit copy). */}
+      {success ? (
+        <span className="busy-mark" aria-hidden="true">
+          <span className="busy-spinner" aria-hidden="true" />
+          <svg className="busy-check" viewBox={CHECK_VIEW_BOX} aria-hidden="true" focusable="false">
+            <path d={CHECK_PATH} pathLength={1} />
+          </svg>
+        </span>
+      ) : spinning && <span className="busy-spinner" aria-hidden="true" />}
+      <span className="busy-button-label">
+        {success ? (
+          <>
+            <span aria-hidden="true">{successLabel}</span>
+            <span className="visually-hidden">{children}</span>
+          </>
+        ) : spinning && busyLabel !== undefined ? busyLabel : children}
+      </span>
     </button>
   )
 }

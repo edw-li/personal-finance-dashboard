@@ -62,9 +62,10 @@ function consequences(
  * choice to the page, which asks about unsaved work, PATCHes and offers the Undo.
  *
  * The dialog is the app's (2026-12-09 dialog surfaces spec §4 #17): "Filing status for {year}",
- * size m, mounted on open, held while the page saves (`busy`), and never closed by a click outside
- * it (D6). Escape and × ask it to close (`onClose`); Keep closes it; so does a change that went
- * through. Every close lands the caret back on Change…. A refused change is said inside it, in the
+ * size m, mounted on open, held while the page saves (`busy`). Escape, × and a click outside it
+ * (2026-12-09 dialog polish D33, replacing D6) ask it to close (`onClose`), asking nothing first: a
+ * choice is no typed input, and closing is how one declines it. Keep closes it; so does a change that
+ * went through. Every close lands the caret back on Change…. A refused change is said inside it, in the
  * page's own words (decision D22): the page's banner beside the year is under the dialog's scrim.
  */
 export default function FilingStatusMenu({
@@ -222,13 +223,16 @@ export default function FilingStatusMenu({
         Change…
       </button>
       <InfoHint text="Which bracket tables the engine walks for this year, and whose inputs count on its return. A year you add starts as Married filing jointly when your marriage date (Settings → Household) is on or before its Dec 31, and as Single otherwise." />
+      {/* "Keep {label}" stays live while the change is on the wire, and a close made then is no change: only a
+          close that finds the page's PATCH settled says "Changed" — the change's own, which commits with
+          `saving` going false (2026-12-09 dialog polish spec §6.1). */}
       <Dialog
         id="taxes:filing-status"
         open={open}
         title={`Filing status for ${year}`}
         size="m"
-        closeOnBackdrop={false}
         busy={saving}
+        beat={!saving}
         returnTo={triggerRef}
         initialFocus={checkedRef}
         onClose={close}
@@ -311,6 +315,8 @@ export default function FilingStatusMenu({
               // change is made with its consequences on screen — not while the page is busy, and
               // never onto a status the server says the year cannot use (its PATCH would 422).
               busy={saving}
+              // What the dialog's exit copy says when the change closes it (2026-12-09 dialog polish spec §6.1).
+              successLabel="Changed"
               inert={!chosen || loading || disabled || refused(selected)}
               onClick={(event) => {
                 // From this press, a new sentence from the page is its answer (D22).

@@ -101,6 +101,7 @@ import { fetchAccounts, fetchMonthBalances, fetchSummary } from '../api/netWorth
 import { fetchCategories, fetchMatrix } from '../api/spending'
 import ToastProvider from '../components/ToastProvider'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { ConfirmProvider } from '../components/feedback/confirm'
 import CardsPanel from '../components/creditcards/CardsPanel'
 import type { CardsPanelHandle } from '../components/creditcards/CardsPanel'
 import CategoriesPanel from '../components/creditcards/CategoriesPanel'
@@ -236,14 +237,17 @@ const STALE_CARDS = 'The cards changed since this list was loaded — nothing wa
 
 /** The page inside a ToastProvider, on Manage — the reorder toasts and their Undo live there. Nested
  *  as App.tsx nests them: the toasts outside the detail panel provider, so a toast stands over a
- *  dialog and stays live while the page under the dialog is inert. */
+ *  dialog and stays live while the page under the dialog is inert; the confirm provider between them,
+ *  which asks before an unsaved edit is put away (2026-12-09 dialog polish D35). */
 function renderManage(entry = '/credit-cards?section=manage') {
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <ToastProvider>
-        <DetailPanelProvider>
-          <CreditCardsPage />
-        </DetailPanelProvider>
+        <ConfirmProvider>
+          <DetailPanelProvider>
+            <CreditCardsPage />
+          </DetailPanelProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
   )
@@ -2532,13 +2536,14 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
     expect(close.className).toBe('button busy-button')
     expect(close.getAttribute('type')).toBe('button')
-    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then the
-    // status text — "Unsaved changes", or a failure's sentence in its place.
+    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), Discard draft
+    // while the add holds a draft (2026-12-09 dialog polish spec §5), then the status text — "Unsaved
+    // changes", or a failure's sentence in its place.
     expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form'])
     fireEvent.change(screen.getByLabelText('Authorized users'), { target: { value: 'Pat' } })
-    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Unsaved changes'])
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Discard draft — new card', 'Unsaved changes'])
     fireEvent.click(within(foot).getByRole('button', { name: 'Add card' }))
-    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Card name is required'])
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Discard draft — new card', 'Card name is required'])
     // A row's Edit sits under the open add, in the inert page: the add is put away first.
     fireEvent.click(close)
     fireEvent.click(screen.getByRole('button', { name: 'Edit SavorOne' }))
@@ -2578,14 +2583,16 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     expect(document.activeElement).toBe(slot('+ New card · draft kept'))
   })
 
-  it('ignores a click outside the dialog: a form never closes from its backdrop (D6)', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: the dim closes a form as Escape does; an add keeps its draft.
+  it('closes on a click outside while adding, the way Close does, the draft kept (D33)', async () => {
     renderManage()
     await screen.findByText('Card roster')
     openDialog('card')
     fireEvent.change(screen.getByLabelText('Card name'), { target: { value: 'Draft card' } })
     pressBackdrop()
-    expect(dialogOf('New card')).toBeTruthy()
-    expect(rosterForm().hidden).toBe(false)
+    noDialog()
+    expect(rosterForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New card · draft kept'))
     expect((screen.getByLabelText('Card name') as HTMLInputElement).value).toBe('Draft card')
   })
 
@@ -2607,7 +2614,8 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     expect(form.hidden).toBe(false)
     expect(close.getAttribute('aria-disabled')).toBe('true')
     expect(dialogX('New card').getAttribute('aria-disabled')).toBe('true')
-    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Saving…'])
+    // The draft's Discard draft (2026-12-09 dialog polish spec §5) holds too, as Close does.
+    expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'Discard draft — new card', 'Saving…'])
     // The save's reload lists the new card. Once the save is done the dialog closes by itself (D15),
     // and the saved row — revealed, flashed, its Edit holding the caret — is the confirmation.
     vi.mocked(fetchCreditCards).mockResolvedValue([vx(), SAVOR, RH, BLUE_CASH])
@@ -2630,7 +2638,10 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     fireEvent.click(screen.getByRole('button', { name: 'Add card' }))
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     await waitFor(() =>
-      expect(footOrder(foot)).toEqual(['Add card', 'Close the new card form', 'the server had a problem (HTTP 500)']),
+      expect(footOrder(foot)).toEqual([
+        // The refused draft keeps its Discard draft (2026-12-09 dialog polish spec §5).
+        'Add card', 'Close the new card form', 'Discard draft — new card', 'the server had a problem (HTTP 500)',
+      ]),
     )
     expect(dialogOf('New card')).toBeTruthy()
     expect(form.hidden).toBe(false)
@@ -2723,8 +2734,12 @@ describe('CreditCardsPage — the card roster: the list first, the form in a dia
     await within(rosterForm()).findByRole('alert')
     expect(dialogOf('Edit card')).toBeTruthy()
     // The provider's Escape is bound for its whole life and reads the dialog's live busy flag: once the
-    // refusal has landed, one press ends the edit.
+    // refusal has landed, one press ends the edit — after Discard, as the typed notes are unsaved
+    // (2026-12-09 dialog polish D35).
     fireEvent.keyDown(screen.getByLabelText('Card notes'), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
     noDialog()
     expect(rosterForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit SavorOne' }))
@@ -3104,13 +3119,18 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     const close = within(foot).getByRole('button', { name: 'Close the new category form' })
     // The house button, quiet the BusyButton way while a save runs (the foundation, 63fc02fc).
     expect([close.className, close.textContent]).toEqual(['button busy-button', 'Close'])
-    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), then the
-    // status text — "Unsaved changes", or a failure's sentence in its place.
+    // The order in every form (spec §1.4): the submit, Cancel (edit mode), Close (add mode), Discard draft
+    // while the add holds a draft (2026-12-09 dialog polish spec §5), then the status text — "Unsaved
+    // changes", or a failure's sentence in its place.
     expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form'])
     fireEvent.change(screen.getByLabelText('Pin to card'), { target: { value: String(SAVOR.id) } })
-    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Unsaved changes'])
+    expect(footOrder(foot)).toEqual([
+      'Add category', 'Close the new category form', 'Discard draft — new category', 'Unsaved changes',
+    ])
     fireEvent.click(within(foot).getByRole('button', { name: 'Add category' }))
-    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Category name is required'])
+    expect(footOrder(foot)).toEqual([
+      'Add category', 'Close the new category form', 'Discard draft — new category', 'Category name is required',
+    ])
     // A row's Edit sits under the open add, in the inert page: the add is put away first.
     fireEvent.click(close)
     fireEvent.click(screen.getByRole('button', { name: 'Edit Dining' }))
@@ -3150,14 +3170,16 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expect(document.activeElement).toBe(slot('+ New category · draft kept'))
   })
 
-  it('ignores a click outside the dialog: a form never closes from its backdrop (D6)', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: the dim closes a form as Escape does; an add keeps its draft.
+  it('closes on a click outside while adding, the way Close does, the draft kept (D33)', async () => {
     renderManage()
     await screen.findByText('Categories & weights')
     openDialog('category')
     fireEvent.change(screen.getByLabelText('Category name'), { target: { value: 'Gas' } })
     pressBackdrop()
-    expect(dialogOf('New category')).toBeTruthy()
-    expect(categoriesForm().hidden).toBe(false)
+    noDialog()
+    expect(categoriesForm().hidden).toBe(true)
+    expect(document.activeElement).toBe(slot('+ New category · draft kept'))
     expect((screen.getByLabelText('Category name') as HTMLInputElement).value).toBe('Gas')
   })
 
@@ -3179,7 +3201,8 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     expect(form.hidden).toBe(false)
     expect(close.getAttribute('aria-disabled')).toBe('true')
     expect(dialogX('New category').getAttribute('aria-disabled')).toBe('true')
-    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Saving…'])
+    // The draft's Discard draft (2026-12-09 dialog polish spec §5) holds too, as Close does.
+    expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'Discard draft — new category', 'Saving…'])
     // The save's reload lists the new row. Once the save is done the dialog closes by itself (D15),
     // and the saved row — revealed, flashed, its Edit holding the caret — is the confirmation.
     vi.mocked(fetchRewardCategories).mockResolvedValue([...CATEGORIES, GAS])
@@ -3202,7 +3225,10 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
     const foot = form.querySelector(':scope > .form-inset-foot') as HTMLElement
     await waitFor(() =>
-      expect(footOrder(foot)).toEqual(['Add category', 'Close the new category form', 'the server had a problem (HTTP 500)']),
+      expect(footOrder(foot)).toEqual([
+        // The refused draft keeps its Discard draft (2026-12-09 dialog polish spec §5).
+        'Add category', 'Close the new category form', 'Discard draft — new category', 'the server had a problem (HTTP 500)',
+      ]),
     )
     expect(dialogOf('New category')).toBeTruthy()
     expect(form.hidden).toBe(false)
@@ -3295,8 +3321,12 @@ describe('CreditCardsPage — Categories & weights: the list first, the form in 
     await within(categoriesForm()).findByRole('alert')
     expect(dialogOf('Edit category')).toBeTruthy()
     // The provider's Escape is bound for its whole life and reads the dialog's live busy flag: once the
-    // refusal has landed, one press ends the edit.
+    // refusal has landed, one press ends the edit — after Discard, as the typed name is unsaved
+    // (2026-12-09 dialog polish D35).
     fireEvent.keyDown(screen.getByLabelText('Category name'), { key: 'Escape' })
+    expect(screen.getByRole('alertdialog', { name: 'Discard your changes?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
     noDialog()
     expect(categoriesForm().hidden).toBe(true)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Dining' }))

@@ -140,3 +140,25 @@ describe('CompPage.css — the forms in dialogs (2026-12-09 dialog surfaces spec
     expect(declarationsFor('.comp-review-form .comp-grant-row')).toContain('background: var(--surface);')
   })
 })
+
+// Rows grow in and roll up, and the rows below glide (2026-12-09 dialog polish spec §9.1, D46): a collapsed
+// border is painted by the table, so a moving row would leave its hairline behind. The resting table is
+// compared before and after in Edge at 1440px, both themes (the lane's screenshots): it must not change.
+describe('CompPage.css — rows that move (2026-12-09 dialog polish spec §9.1, D46)', () => {
+  it('gives every cell its own border, with no spacing, so a moving row carries its hairline', () => {
+    const table = declarationsFor('.comp-scroll .data-table')
+    expect(table).toContain('border-collapse: separate;')
+    expect(table).toContain('border-spacing: 0;')
+    // The table's earlier rule still holds beside it.
+    expect(table).toContain('white-space: nowrap;')
+  })
+
+  it('keeps the pinned identity column free of the hairline the collapsed table never painted', () => {
+    // panels.css's 1px box-shadow, kept as a box but transparent: separate borders would paint it.
+    for (const cell of ['th.col-identity', 'td.col-identity']) {
+      expect(declarationsFor(`.comp-scroll .data-table ${cell}`), cell).toContain('box-shadow: 1px 0 0 transparent;')
+    }
+    // The actions column's edge is drawn inside its cells (above), the same in either model.
+    expect(declarationsFor('.comp-page .data-table td.row-actions')).toContain('box-shadow: inset 1px 0 0 var(--border);')
+  })
+})

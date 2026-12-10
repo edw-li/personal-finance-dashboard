@@ -91,14 +91,14 @@ export default function TaxYearMenu({
       >
         New tax year…
       </BusyButton>
-      {/* Mount on open; a form, so a click outside never puts it away (spec D6). The year box
-          takes the caret once the dialog is up. */}
+      {/* Mount on open; a click outside puts it away as Escape does (2026-12-09 dialog polish D33,
+          replacing D6), asking nothing: TaxesPage keeps the year typed. The year box takes the caret
+          once the dialog is up. */}
       <Dialog
         id="taxes:new-tax-year"
         open={open}
         title="New tax year"
         size="s"
-        closeOnBackdrop={false}
         busy={creating}
         returnTo={triggerRef}
         initialFocus={inputRef}
@@ -132,7 +132,8 @@ export default function TaxYearMenu({
               value={newYear}
               onChange={(e) => onNewYearChange(e.target.value)}
             />
-            <BusyButton ref={createRef} type="submit" className="button button-primary" busy={creating}>
+            {/* What the dialog's exit copy says when the create closes it (2026-12-09 dialog polish spec §6.1). */}
+            <BusyButton ref={createRef} type="submit" className="button button-primary" busy={creating} successLabel="Created">
               Create year
             </BusyButton>
             <span className="drill-hint">{createHint}</span>
@@ -143,6 +144,8 @@ export default function TaxYearMenu({
             <BusyButton
               type="button"
               className="button"
+              // Its word, should it ever run busy (spec §6.1): today it is never busy, so it never says it.
+              successLabel="Deleted"
               inert={selectedYear === null || deleteDisabled}
               onClick={async (event) => {
                 const year = selectedYear

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import Dialog from '../dialog/Dialog'
@@ -23,6 +23,12 @@ function percentageUnits(raw: string): number | null {
   return units <= 1_000_000 ? units : null
 }
 
+/** The same targets, row for row, as typed: a close of the editor would lose nothing between them. */
+function sameTargets(a: AllocationTarget[], b: AllocationTarget[]): boolean {
+  return a.length === b.length && a.every((row, index) => row.key === b[index].key
+    && row.target_pct === b[index].target_pct && row.tolerance_pp === b[index].tolerance_pp)
+}
+
 export default function AllocationTargetEditor({ data, owner, onChanged, onClassify, unclassifiedCount = 0 }: {
   data: AllocationData; owner: OwnerScope; onChanged: () => void
   /** The Security classifications card's focusUnclassified(), when the page has one. */
@@ -45,6 +51,10 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   const classifying = useRef(false)
   // The form's own save, held here so the dialog can hold ×, Escape and Close editor while it is on the wire.
   const [saving, setSaving] = useState<Saving>(null)
+  /** Closing the editor now would lose typed targets (2026-12-09 dialog polish spec §4.2, §5): the form's rows
+   *  differ from the ones it opened on, and no save is on the wire. The form reports it up to here, where its
+   *  dialog is, and its foot's "Unsaved changes" reads it back: the dialog's `unsaved` is this same word. */
+  const [unsaved, setUnsaved] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   // The form's root element (a <div>, not a <form>): what its blur and its opening reveal look inside.
   const formRoot = useRef<HTMLDivElement>(null)
@@ -90,14 +100,16 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     <p className="hint">Targets are your planning choices. Drift uses {formatCurrency(data.total_market_value)} in priced holdings
       {data.as_of ? ` · quotes from ${formatDate(data.as_of)}` : ''}. Positive drift means above target.</p>
     {data.draft_target_set && <p className="hint">An unfinished draft is saved. Current drift still uses your active targets.</p>}
-    {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. */}
+    {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. A save's close says
+        it saved (2026-12-09 dialog polish spec §6.1) — never a close while the save is still on the wire: Classify
+        puts the dialog layer away whatever it holds, and an earlier save's Undo closes it too. */}
     <Dialog id="portfolio:allocation-targets" open={editing} title={`Allocation targets — ${dimension}`} size="m" keepMounted
-      closeOnBackdrop={false} busy={saving !== null} returnTo={trigger}
+      unsaved={unsaved} busy={saving !== null} beat={saving === null} returnTo={trigger}
       onClose={() => { if (classifying.current) setEditing(false); else cancel() }}>
       {formGeneration > 0 && <TargetForm key={`${data.by}:${data.scope_key}:${saved?.updated_at ?? ''}:${formGeneration}`} formRoot={formRoot}
         data={data} owner={owner} saving={saving} setSaving={setSaving}
         onSaved={() => { landOnTrigger(); onChanged(); setEditing(false) }} onCancel={cancel} onUndoFailed={focusTrigger}
-        onClassify={classify} unclassifiedCount={unclassifiedCount} />}
+        onClassify={classify} unclassifiedCount={unclassifiedCount} unsaved={unsaved} onUnsavedChange={setUnsaved} />}
     </Dialog>
     {data.target_set ? <div className="holdings-scroll"><table className="port-table">
       <thead><tr><th scope="col">Category</th><th scope="col" className="num">Current</th><th scope="col" className="num">Target</th>
@@ -114,12 +126,15 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   </section>
 }
 
-function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount }: {
+function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCancel, onUndoFailed, onClassify, unclassifiedCount, unsaved, onUnsavedChange }: {
   formRoot: RefObject<HTMLDivElement | null>
   data: AllocationData; owner: OwnerScope
   saving: Saving; setSaving: (saving: Saving) => void
   onSaved: () => void; onCancel: () => void; onUndoFailed: () => void
   onClassify?: () => void; unclassifiedCount: number
+  /** The editor's word for "closing now would lose typed targets", which this form reports (onUnsavedChange). */
+  unsaved: boolean
+  onUnsavedChange: (unsaved: boolean) => void
 }) {
   useEffect(() => {
     // Reveal the first target's cell even when the complete target table is taller than the viewport.
@@ -131,7 +146,7 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
     revealEditor(root.querySelector('tbody input')?.closest('td') ?? root)
   }, [formRoot])
   const saved = data.draft_target_set ?? data.target_set
-  const [rows, setRows] = useState<AllocationTarget[]>(() => {
+  const [seeded] = useState<AllocationTarget[]>(() => {
     const initial = [...(saved?.targets ?? [])]
     // Unclassified is never SEEDED (spec §13): it is a gap to close, not a category to hold a
     // weight. A row a user saved earlier is theirs to keep or Remove.
@@ -140,6 +155,7 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
     }
     return initial
   })
+  const [rows, setRows] = useState<AllocationTarget[]>(seeded)
   // The share of the priced book with no classification — from the coverage figures, so it is
   // right whether or not an Unclassified slice is in the list.
   // Asset class only (P2 review round 1): "classify them first" points at the Security
@@ -150,6 +166,18 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
     : null
   const [category, setCategory] = useState('')
   const busy = saving !== null
+  // What a close would lose is measured from the rows the form opened on — the saved targets and a zero row
+  // for each slice they leave out — which its first render's state holds: a close starts the next form from
+  // them again (2026-12-09 dialog polish spec §4.2, §5). The seeded zero rows are no change of the reader's.
+  // A save moves it to the rows it sent, so the dialog that save closes says nothing of changes just saved.
+  const [baseline, setBaseline] = useState(rows)
+  const changed = !busy && !sameTargets(rows, baseline)
+  // Up to the editor, before paint, so a close asked for after a keystroke reads that keystroke; false again
+  // once this form is gone.
+  useLayoutEffect(() => {
+    onUnsavedChange(changed)
+    return () => onUnsavedChange(false)
+  }, [onUnsavedChange, changed])
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
   const totalUnits = rows.reduce((sum, row) => sum + (percentageUnits(row.target_pct) ?? 0), 0)
@@ -165,6 +193,7 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
     setSaving(state); setError(null)
     try {
       const result = await saveAllocationTargets(data.by, owner, state, rows)
+      setBaseline(rows)
       const batchId = result.headers.get('X-Change-Batch')
       toast.success(state === 'active' ? 'Allocation targets activated' : 'Target draft saved', batchId ? {
         action: { label: 'Undo', onAction: () => undoBatch(batchId).then(onSaved).catch((err) => {
@@ -210,8 +239,11 @@ function TargetForm({ formRoot, data, owner, saving, setSaving, onSaved, onCance
         inline (spec D18); it holds while a save is on the wire, as × and Escape do. */}
     <div className="form-actions dialog-foot">
       <BusyButton className="button" busy={saving === 'draft'} inert={busy && saving !== 'draft'} disabled={!valid} onClick={() => void save('draft')}>Save draft</BusyButton>
-      <BusyButton className="button" busy={saving === 'active'} inert={busy && saving !== 'active'} disabled={!valid || totalUnits !== 1_000_000} onClick={() => void save('active')}>Activate targets</BusyButton>
+      <BusyButton className="button" busy={saving === 'active'} inert={busy && saving !== 'active'} disabled={!valid || totalUnits !== 1_000_000} successLabel="Activated" onClick={() => void save('active')}>Activate targets</BusyButton>
       <BusyButton className="button" inert={busy} onClick={onCancel}>Close editor</BusyButton>
+      {/* SaveStatus's dirty line, beside Save (2026-12-09 dialog polish spec §5): this editor has no save state
+          of its own to say it. It reads the editor's word, the one its dialog is given, so the two agree. */}
+      {unsaved && <span className="save-status save-status-dirty">Unsaved changes</span>}
     </div>
   </div>
 }

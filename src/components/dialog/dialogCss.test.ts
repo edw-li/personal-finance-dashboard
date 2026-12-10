@@ -51,13 +51,25 @@ describe('dialog.css — the layer and the frame (spec §2.1)', () => {
     expect(frame).toContain('position: relative;')
   })
 
-  it('is centered across and anchored near the top, so a growing dialog grows downward (D3)', () => {
+  // 2026-12-09 dialog polish D27 replaces D3's top anchor: the top is --dialog-top, which dialog/geometry.ts writes
+  // (centered on open, then held); the old anchor is only the fallback, before the script runs.
+  it('is centered across, and stands at the top the script gives it — the old top anchor until then (D27)', () => {
     const frame = rule('.dialog')
-    expect(frame).toContain('width: min(var(--dialog-w), calc(100vw - 2rem));')
-    expect(frame).toContain('margin: max(1rem, 6vh) auto 0;')
-    expect(frame).toContain('max-height: calc(100dvh - 2 * max(1rem, 6vh));')
+    expect(frame).toContain('margin: var(--dialog-top, max(1rem, 6vh)) auto 0;')
     expect(frame).toContain('display: flex;')
     expect(frame).toContain('flex-direction: column;')
+  })
+
+  // D29: sized in % of the layer's content box — the window less the scrollbar gutter and less any band the
+  // layer keeps free — where 100vw counted the gutter.
+  it("is sized in the layer's content box, which a band keeps clear of the guide companion (D29)", () => {
+    const frame = rule('.dialog')
+    expect(frame).toContain('width: min(var(--dialog-w), 100% - 2rem);')
+    expect(frame).toContain('max-height: calc(100% - 2 * max(1rem, 6vh));')
+    expect(frame).not.toMatch(/100d?vh|100vw/)
+    expect(rule('.dialog-layer')).toContain('padding: 0 var(--dialog-band-right, 0px) var(--dialog-band-bottom, 0px) 0;')
+    // The scrim still covers the padding box: the whole window, band included.
+    expect(rule('.dialog-backdrop')).toContain('inset: 0;')
   })
 
   it('offers three widths: s 30rem, m 42rem (the default), l 60rem (D4)', () => {
@@ -138,13 +150,66 @@ describe('dialog.css — a form inside the frame (spec §2.1)', () => {
 })
 
 describe('dialog.css — narrow windows (D5)', () => {
-  it('becomes a full-window sheet at 640px and under', () => {
+  it('becomes a full-window sheet at 640px and under — ending above a bottom band (D29)', () => {
     const narrow = inside('@media (max-width: 640px)')
     expect(narrow).toContain('.dialog {')
-    expect(narrow).toContain('inset: 0;')
+    expect(narrow).toContain('inset: 0 0 var(--dialog-band-bottom, 0px) 0;')
+    // margin: 0 wins over --dialog-top: a sheet has nothing to center.
     expect(narrow).toContain('margin: 0;')
     expect(narrow).toContain('border-radius: 0;')
     expect(narrow).toContain('max-height: none;')
+  })
+
+  it('grows the header\'s icon buttons to 40px, glyphs 18px, on phones and coarse pointers (2026-12-09 polish §7.2)', () => {
+    const fingers = inside('@media (max-width: 640px), (pointer: coarse)')
+    expect(fingers).toContain('.dialog-header .dialog-icon-button { width: 40px; height: 40px; }')
+    expect(fingers).toContain('.dialog-header .dialog-icon-button svg { width: 18px; height: 18px; }')
+  })
+})
+
+describe('dialog.css — the frame by script (2026-12-09 dialog polish §1)', () => {
+  it('wraps what it measures in a formatting root, so the content\'s margins are part of its height (D30)', () => {
+    expect(rule('.dialog-content')).toContain('display: flow-root;')
+  })
+
+  it('hides the body\'s scrollbar while a glide grows the dialog into a size that does not scroll (D30)', () => {
+    expect(rule('.dialog.is-gliding > .dialog-body')).toContain('overflow: hidden;')
+  })
+
+  it('shadows a long body under the header, over the foot, or along its own bottom edge without one (§1.5)', () => {
+    expect(rule('.dialog:has(> .dialog-body[data-scroll-more~="top"]) > .dialog-header'))
+      .toContain('box-shadow: 0 8px 8px -8px rgb(var(--shadow));')
+    expect(rule('.dialog-body[data-scroll-more~="bottom"] :is(.form-inset-foot, .dialog-foot)'))
+      .toContain('box-shadow: 0 -8px 8px -8px rgb(var(--shadow));')
+    expect(rule('.dialog-body[data-scroll-more~="bottom"]:not(:has(.form-inset-foot, .dialog-foot))'))
+      .toContain('box-shadow: inset 0 -8px 8px -8px rgb(var(--shadow));')
+    // The header paints over the content that scrolls under it, so its shadow is not drawn behind that content.
+    expect(rule('.dialog-header')).toContain('position: relative;')
+    expect(rule('.dialog-header')).toContain('z-index: 1;')
+  })
+})
+
+describe('dialog.css — the × and the title (2026-12-09 dialog polish D41, D42)', () => {
+  it('draws the × at full ink, filled red with a white × on hover and keyboard focus, never while quiet (D41)', () => {
+    expect(rule('.dialog-icon-button.dialog-close')).toContain('color: var(--text);')
+    const hot = rule(".dialog-icon-button.dialog-close:not([aria-disabled='true']):is(:hover, :focus-visible)")
+    expect(hot).toContain('background: var(--negative);')
+    expect(hot).toContain('border-color: var(--negative);')
+    expect(hot).toContain('color: #fff;')
+    expect(rule(".dialog-icon-button.dialog-close:not([aria-disabled='true']):active")).toContain('filter: brightness(0.9);')
+    // The accent focus ring still draws around it.
+    expect(rule('.dialog-icon-button:focus-visible')).toContain('outline: 2px solid var(--accent);')
+  })
+
+  it('opens a title with an 8px dot in the request\'s colour, ringed, centred on the first line (D42)', () => {
+    const dot = rule('.dialog-title-dot')
+    expect(dot).toContain('width: 8px;')
+    expect(dot).toContain('height: 8px;')
+    expect(dot).toContain('border-radius: 50%;')
+    expect(dot).toContain('background: var(--dot);')
+    expect(dot).toContain('box-shadow: 0 0 0 1px var(--border);')
+    expect(dot).toContain('margin-top: calc((1lh - 8px) / 2);')
+    expect(rule('.dialog-title:has(> .dialog-title-dot)')).toContain('display: flex;')
   })
 })
 
@@ -152,8 +217,20 @@ describe('dialog.css — motion (spec §2.1)', () => {
   const motion = () => inside('@media (prefers-reduced-motion: no-preference)')
 
   it('animates only for a reader who asked for no less motion', () => {
-    // Outside the gate there is no animation at all.
-    const ungated = css.replace(`@media (prefers-reduced-motion: no-preference) {${motion()}}`, '')
+    // Outside the gates — the frame's, and the copies' block appended at the end (lane F) — there is no
+    // animation at all.
+    const gate = '@media (prefers-reduced-motion: no-preference)'
+    let ungated = css
+    for (let start = ungated.indexOf(gate); start !== -1; start = ungated.indexOf(gate)) {
+      let depth = 0
+      let end = ungated.indexOf('{', start)
+      do {
+        if (ungated[end] === '{') depth += 1
+        else if (ungated[end] === '}') depth -= 1
+        end += 1
+      } while (depth > 0 && end < ungated.length)
+      ungated = ungated.slice(0, start) + ungated.slice(end)
+    }
     expect(ungated).not.toMatch(/animation\s*:/)
     expect(motion()).toContain('@keyframes dialog-in { from { opacity: 0; transform: translateY(8px); } }')
     expect(motion()).toContain('@keyframes dialog-out { to { opacity: 0; transform: translateY(8px); } }')
@@ -170,5 +247,10 @@ describe('dialog.css — motion (spec §2.1)', () => {
     expect(motion()).toContain('.dialog-layer.is-leaving .dialog-backdrop { animation: dialog-backdrop-out var(--t-fast) ease both; }')
     // Nothing in a ghost takes a pointer.
     expect(rule('.dialog-layer.is-leaving, .dialog-layer.is-leaving *')).toContain('pointer-events: none;')
+  })
+
+  it('fades the scroll shadows and fills the × over --t-fast, for a reader who asked for no less motion', () => {
+    expect(motion()).toContain('.dialog-header, .dialog-body, .dialog-body :is(.form-inset-foot, .dialog-foot) { transition: box-shadow var(--t-fast) ease; }')
+    expect(motion()).toContain('.dialog-icon-button.dialog-close { transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease, filter var(--t-fast) ease; }')
   })
 })

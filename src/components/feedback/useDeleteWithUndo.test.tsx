@@ -8,6 +8,14 @@ import { useDeleteWithUndo } from './useDeleteWithUndo'
 
 vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn() }))
 import { undoBatch } from '../../api/lifecycle'
+// Row motion's own logic is rowMotion.test.ts's; here only when the hook asks for it. Passed through,
+// so every other test runs the real module (inert in jsdom: no element.animate).
+vi.mock('./rowMotion', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./rowMotion')>()
+  return { ...actual, collapseOut: vi.fn(actual.collapseOut), armGrowIn: vi.fn(actual.armGrowIn) }
+})
+import { armGrowIn, collapseOut } from './rowMotion'
+import type { RowCollapse } from './rowMotion'
 
 interface Security {
   id: number
@@ -171,6 +179,8 @@ beforeEach(() => {
   reloadGate.mockReset()
   reloadGate.mockResolvedValue(undefined)
   vi.mocked(undoBatch).mockReset()
+  vi.mocked(collapseOut).mockClear()
+  vi.mocked(armGrowIn).mockClear()
   // jsdom has no scrollIntoView; revealRow reaches for it on a row with no scrolling ancestor.
   Element.prototype.scrollIntoView = vi.fn()
 })
@@ -312,6 +322,94 @@ describe('useDeleteWithUndo', () => {
     fireEvent.click(undo)
     await waitFor(() => expect(polite()).toContain('Restored security VOO'))
     expect(undoBatch).toHaveBeenCalledWith('b-1')
+  })
+})
+
+describe('row motion (2026-12-09 dialog polish spec §9.1, D46)', () => {
+  /** A collapse handle the test can watch; `fadedAtCall` says whether data-leaving was already on. */
+  function watchCollapse() {
+    const handle = { restore: vi.fn(), done: Promise.resolve('none' as const) } satisfies RowCollapse
+    const seen: { row: Element | null; fadedAtCall: boolean | null } = { row: null, fadedAtCall: null }
+    vi.mocked(collapseOut).mockImplementationOnce((element) => {
+      seen.row = element
+      seen.fadedAtCall = element.hasAttribute('data-leaving')
+      return handle
+    })
+    return { handle, seen }
+  }
+
+  it('rolls the row up as it stands, before the fade, and lets it go after the reload', async () => {
+    const { handle, seen } = watchCollapse()
+    const answer = deferred<{ batchId: string | null }>()
+    request.mockReturnValueOnce(answer.promise)
+    renderList()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete VOO' }))
+    expect(seen.row).toBe(row(1))
+    expect(seen.fadedAtCall).toBe(false)
+    expect(row(1)?.hasAttribute('data-leaving')).toBe(true)
+    expect(handle.restore).not.toHaveBeenCalled() // held while the request runs
+    stored = stored.filter((s) => s.id !== 1)
+    answer.resolve({ batchId: 'b-1' })
+    await waitFor(() => expect(polite()).toContain('Deleted security VOO'))
+    // After the reload: a row it took away has let go already; restore() lets go of what is left.
+    expect(handle.restore).toHaveBeenCalledTimes(1)
+  })
+
+  it('unrolls a refused delete back, as the fade lifts', async () => {
+    const { handle } = watchCollapse()
+    request.mockRejectedValueOnce(new ApiError('VOO has 12 transactions — delete them first', 409))
+    renderList()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete VOO' }))
+    await waitFor(() => expect(alerts()).toContain('VOO has 12 transactions'))
+    expect(handle.restore).toHaveBeenCalledTimes(1)
+    expect(row(1)?.hasAttribute('data-leaving')).toBe(false)
+  })
+
+  it('unrolls a row the reload kept', async () => {
+    const { handle } = watchCollapse()
+    request.mockImplementationOnce(async () => ({ batchId: 'b-1' }))
+    renderList({ keepRows: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete VOO' }))
+    await waitFor(() => expect(polite()).toContain('Deleted security VOO'))
+    expect(handle.restore).toHaveBeenCalledTimes(1)
+    expect(row(1)?.isConnected).toBe(true)
+  })
+
+  it("arms the grow for the row an Undo brings back — before its reload, and only the deleted row's kind", async () => {
+    request.mockImplementationOnce(deletes(1))
+    vi.mocked(undoBatch).mockImplementationOnce(async () => {
+      stored = [...ALL]
+      return BATCH
+    })
+    let reloadsWhenArmed = -1
+    vi.mocked(armGrowIn).mockImplementationOnce(() => {
+      reloadsWhenArmed = reloadGate.mock.calls.length
+      return () => {}
+    })
+    renderList()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete VOO' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(polite()).toContain('Restored security VOO'))
+    expect(armGrowIn).toHaveBeenCalledTimes(1)
+    expect(reloadsWhenArmed).toBe(1) // onDeleted's reload only: armed before onRestored's
+    const finder = vi.mocked(armGrowIn).mock.calls[0][0] as () => Element | null
+    expect(finder()).toBe(row(1))
+    // A restoredRow that answers with something else (a caller's fallback for the caret) never grows.
+    const back = row(1) as HTMLElement
+    const stand = document.createElement('div')
+    stand.dataset.row = '1'
+    back.replaceWith(stand)
+    expect(finder()).toBeNull()
+  })
+
+  it('arms no grow when the Undo is refused', async () => {
+    request.mockImplementationOnce(deletes(1))
+    vi.mocked(undoBatch).mockRejectedValueOnce(new ApiError('Later changes touched these rows — undo those first', 409))
+    renderList()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete VOO' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(alerts()).toContain('Later changes touched these rows'))
+    expect(armGrowIn).not.toHaveBeenCalled()
   })
 })
 

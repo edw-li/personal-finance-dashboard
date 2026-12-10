@@ -1,13 +1,15 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react'
-import { startTransition, useLayoutEffect, useRef } from 'react'
-import { flushSync } from 'react-dom'
+import { startTransition, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal, flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider, { defaultPanelWidth, MODE_STORAGE_KEY, panelGeometry, useDetailPanel, WIDTH_STORAGE_KEY } from './DetailPanelProvider'
 import type { DetailPanelRequest } from './DetailPanelProvider'
 import { useInDialog } from './inDialog'
 import { useDialogHolder } from '../dialog/dialogHolder'
+import { ConfirmProvider } from '../feedback/confirm'
+import { usePopoverDismiss } from '../usePopoverDismiss'
 import { MOTION_MS } from '../../theme/motion'
-import { installRealisticFocus } from '../../testing/realisticFocus'
+import { installRealisticFocus, pressDown, pressLikeABrowser, pressUp } from '../../testing/realisticFocus'
 
 // The anchoring loop is holdPosition's own unit (shell/holdPosition.test.ts); here only WHEN the
 // provider asks for it matters.
@@ -55,14 +57,6 @@ const backdrop = () => document.querySelector('.dialog-layer > .dialog-backdrop'
 function pressBackdrop() {
   fireEvent.pointerDown(backdrop())
   fireEvent.click(backdrop())
-}
-/** A whole press as a browser runs it — pointerdown, mousedown, mouseup, click — with the one default jsdom
- *  lacks: a mousedown on something that cannot take the caret puts it on <body>, unless it is cancelled. */
-function pressLikeABrowser(target: HTMLElement) {
-  fireEvent.pointerDown(target)
-  if (fireEvent.mouseDown(target)) (document.activeElement as HTMLElement | null)?.blur()
-  fireEvent.mouseUp(target)
-  fireEvent.click(target)
 }
 
 /** Page-owned content in miniature: one element that outlives the dialog's renders, as a <Dialog>'s
@@ -193,7 +187,11 @@ describe('coordinated detail panels', () => {
     expect(within(layout).getAllByRole('button').map((button) => button.getAttribute('title'))).toEqual(['Beside the page', 'Over the page', 'Reading mode'])
     expect(screen.getByRole('button', { name: 'Beside the page' }).getAttribute('aria-pressed')).toBe('true')
     const close = screen.getByRole('button', { name: 'Close details' })
-    expect(close.className).toBe('detail-panel-icon-button')
+    // An icon-only close (2026-12-09 dialog polish D41): its own class for the red look, and a tooltip that
+    // names Escape, which closes the dock too. The name is unchanged.
+    expect(close.className).toBe('detail-panel-icon-button detail-panel-close')
+    expect(close.getAttribute('title')).toBe('Close details · Esc')
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape')
     expect(close.textContent).toBe('') // an icon, not the word
     // DOM order IS focus order (audit F2 measured five chrome stops before the content).
     const stops = Array.from(dialog.querySelectorAll<HTMLElement>('button, [tabindex="0"]'))
@@ -204,6 +202,21 @@ describe('coordinated detail panels', () => {
     expect(back.className).toBe('detail-panel-icon-button')
     expect(back.getAttribute('title')).toBe('Back to August spending')
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+
+  it("names Escape on the dock's × only while Escape does the same: with a level stacked, Escape steps back one (D41)", () => {
+    render(<DetailPanelProvider><Harness surface="dock" /></DetailPanelProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect month' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open calculation' }))
+    const close = () => screen.getByRole('button', { name: 'Close details' })
+    // The × still closes the whole dock; Escape would only go back to August spending.
+    expect(close().getAttribute('title')).toBe('Close details')
+    expect(close().hasAttribute('aria-keyshortcuts')).toBe(false)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Back to August spending' })).toBeNull()
+    // One level left: Escape and the × agree again.
+    expect(close().getAttribute('title')).toBe('Close details · Esc')
+    expect(close().getAttribute('aria-keyshortcuts')).toBe('Escape')
   })
 
   it('a non-modal dock request leaves the page live: no backdrop, no aria-modal, no inert, no Tab trap; Escape still closes', () => {
@@ -396,10 +409,10 @@ describe('the dialog layer', () => {
     expect(dialog.getAttribute('aria-labelledby')).toBe(header.querySelector('h2')?.id)
     expect(header.querySelector('.dialog-subtitle')?.textContent).toBe('As of August')
     // Header order: the title, the request's own controls, then Close — named as the panel's Close
-    // always was (review decision M1), an icon with that name as its tooltip.
+    // always was (review decision M1), an icon whose tooltip adds the key that does the same (D41).
     expect(within(header).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent))
       .toEqual(['Previous', 'Close details'])
-    expect(closeOf(dialog).getAttribute('title')).toBe('Close details')
+    expect(closeOf(dialog).getAttribute('title')).toBe('Close details · Esc')
     expect(closeOf(dialog).textContent).toBe('')
     expect(dialog.querySelector(':scope > .dialog-body')?.textContent).toBe('Figure')
   })
@@ -432,7 +445,32 @@ describe('the dialog layer', () => {
     render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
     act(() => panel().open(request('day', 'August 14', { closeLabel: 'Close the day' })))
     const close = within(dialogOf('August 14')).getByRole('button', { name: 'Close the day' })
-    expect(close.getAttribute('title')).toBe('Close the day')
+    expect(close.getAttribute('title')).toBe('Close the day · Esc')
+  })
+
+  // 2026-12-09 dialog polish spec §7.1–§7.2, D41: the × wears the close look (dialog.css's .dialog-close),
+  // and its tooltip names Escape, which does the same. The accessible name stays the plain one.
+  it("marks its × as the dialog's close: the close look's class, Escape in the tooltip and as its key, the name unchanged (D41)", () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    const close = closeOf(dialogOf('Net worth'))
+    expect([...close.classList]).toEqual(['dialog-icon-button', 'dialog-close', 'busy-button'])
+    expect(close.getAttribute('title')).toBe('Close details · Esc')
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape')
+    expect(close.getAttribute('aria-label')).toBe('Close details')
+    // The header's Back navigates: it never takes the close look.
+    act(() => panel().open(request('evidence', 'Living spending')))
+    const back = within(dialogOf('Living spending')).getByRole('button', { name: 'Back to Net worth' })
+    expect(back.classList.contains('dialog-close')).toBe(false)
+    // With a dialog below, Escape steps back to it (§4.3) while the × puts the whole layer away: the
+    // tooltip names no key, and the × claims none. The dialog below, on top again, names Escape once more.
+    const stackedClose = closeOf(dialogOf('Living spending'))
+    expect(stackedClose.getAttribute('title')).toBe('Close details')
+    expect(stackedClose.hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(stackedClose.getAttribute('aria-label')).toBe('Close details')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(closeOf(dialogOf('Net worth')).getAttribute('title')).toBe('Close details · Esc')
+    expect(closeOf(dialogOf('Net worth')).getAttribute('aria-keyshortcuts')).toBe('Escape')
   })
 
   it('never narrows the page or shows the dock chrome: no margin, no --dock-width, no mode control, no resizer', () => {
@@ -529,7 +567,9 @@ describe('the dialog layer', () => {
     expect(content().hasAttribute('inert')).toBe(false)
   })
 
-  describe('the page scroll under a dialog (D7, C10)', () => {
+  // The lock stays (2026-12-09 dialog polish D31, which replaces D7's "the page holds still"): the keyboard and touch
+  // cannot scroll the page. A wheel over the dim scrolls it by script, under the lock (the frame's tests, below).
+  describe('the scroll lock under a dialog, which stays: the keyboard and touch never scroll the page (D7, D31, C10)', () => {
     const root = document.documentElement
     afterEach(() => {
       root.style.overflow = ''
@@ -632,23 +672,86 @@ describe('the dialog layer', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
-    it('never closes from the backdrop for a form (D6) or while busy', () => {
+    // 2026-12-09 dialog polish spec D33, replacing D6: the dim closes a form too, one level, as Escape does.
+    // Busy still holds it, and a dialog that says it must never close this way is still heard (none does).
+    it('closes a form from the backdrop like any dialog (D33); never while busy, nor one that says it must not', () => {
+      const closed: string[] = []
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
-      act(() => panel().open(request('form', 'New card', { closeOnBackdrop: false })))
+      act(() => panel().open(request('form', 'New card', { content: <input aria-label="Card name" />, onClose: () => closed.push('form') })))
       pressBackdrop()
-      expect(dialogOf('New card')).toBeTruthy()
-      act(() => panel().close())
-      act(() => panel().open(request('saving', 'Saving', { busy: true })))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['form'])
+      // Rendered without a ConfirmProvider: a question asked here would throw.
+      act(() => panel().open(request('saving', 'Saving', { busy: true, unsaved: true })))
       pressBackdrop()
       expect(dialogOf('Saving')).toBeTruthy()
+      act(() => panel().close())
+      act(() => panel().open(request('pinned', 'Pinned', { closeOnBackdrop: false })))
+      pressBackdrop()
+      expect(dialogOf('Pinned')).toBeTruthy()
+    })
+
+    // 2026-12-09 dialog polish spec §4.1: a press outside an anchored popover in a dialog — a reward condition,
+    // closed by usePopoverDismiss — closes the popover, as Escape does, and nothing more. The layer reads the open
+    // popover as the press begins: its handler on <body> runs before the popover's own, on the document.
+    /** RewardCondition's shape: a trigger in the dialog, its surface portaled to <body>. */
+    function RewardPopover() {
+      const [open, setOpen] = useState(false)
+      const triggerRef = useRef<HTMLButtonElement>(null)
+      const surfaceRef = useRef<HTMLDivElement>(null)
+      const close = useCallback(() => setOpen(false), [])
+      usePopoverDismiss(open, close, triggerRef, surfaceRef)
+      return <>
+        <button ref={triggerRef} type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)}>Reward condition</button>
+        {open && createPortal(<div ref={surfaceRef} className="reward-condition-popover">3% back on groceries</div>, document.body)}
+      </>
+    }
+
+    it('a press on the dim with a popover open in the dialog closes the popover only — and so does one on the ×', () => {
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('card', 'Edit card', { content: <RewardPopover />, onClose: () => closed.push('card') })))
+      const condition = () => screen.queryByText('3% back on groceries')
+      const openIt = () => fireEvent.click(screen.getByRole('button', { name: 'Reward condition' }))
+      openIt()
+      expect(condition()).toBeTruthy()
+      // pointerdown, mousedown, pointerup, mouseup, click: the browser's order.
+      pressLikeABrowser(backdrop())
+      expect(condition()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      openIt()
+      pressLikeABrowser(closeOf(dialogOf('Edit card')))
+      expect(condition()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      // The popover gone, a press on the dim is the reader's word again.
+      pressLikeABrowser(backdrop())
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['card'])
+    })
+
+    // The popover moves no caret as it closes: were the ×'s mousedown cancelled as an answer's is, the caret would
+    // fall to <body>, out of the dialog.
+    it("a press on the × that only closes a popover keeps its mousedown's default: the caret goes to the ×", () => {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('card', 'Edit card', { content: <RewardPopover /> })))
+      fireEvent.click(screen.getByRole('button', { name: 'Reward condition' }))
+      expect(screen.queryByText('3% back on groceries')).toBeTruthy()
+      const x = closeOf(dialogOf('Edit card'))
+      fireEvent.pointerDown(x)
+      expect(fireEvent.mouseDown(x)).toBe(true)
+      fireEvent.click(x, { detail: 1 })
+      expect(screen.queryByText('3% back on groceries')).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
     })
 
     // Round 3 (the Calendar review): a press on the scrim moves no caret. A browser's mousedown on what cannot
     // take the caret puts it on <body>: out of a form's field, and out of the dialog layer, so the next
-    // Escape reached a calendar popover under the dialog as well, and both closed.
-    it("keeps the caret where it was through a press on the backdrop: in a form's field, the form open (D6)", () => {
+    // Escape reached a calendar popover under the dialog as well, and both closed. The dim closes forms now
+    // (D33); a page that declines the close keeps its dialog, and the caret stays in its field.
+    it("keeps the caret where it was through a press on the backdrop: in the field of a dialog its page keeps open (D33)", () => {
       render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
-      act(() => panel().open(request('form', 'Your figure', { closeOnBackdrop: false, content: <input aria-label="Figure" /> })))
+      act(() => panel().open(request('form', 'Your figure', { controlled: true, onClose: () => {}, content: <input aria-label="Figure" /> })))
       const field = screen.getByRole('textbox', { name: 'Figure' })
       field.focus()
       pressLikeABrowser(backdrop())
@@ -753,6 +856,331 @@ describe('the dialog layer', () => {
       expect(dialogOf('First again')).toBeTruthy()
       expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
       expect(closed).toEqual(['receipt', 'form'])
+    })
+  })
+
+  // 2026-12-09 dialog polish spec §4.2, D34–D35: a reader's close — ×, Escape, the dim, the header's Back —
+  // of a dialog its page calls unsaved asks "Discard your changes?" beside the ×. The question is the app's
+  // confirm bubble, so these tests render the ConfirmProvider the app has above the provider (App.tsx).
+  describe('the discard question (D35)', () => {
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    const keepEditing = () => fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    const discard = () => fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    /** The answer lands through a promise. */
+    const answered = () => act(async () => {})
+    const renderAsking = () => render(<ConfirmProvider><DetailPanelProvider><Capture /></DetailPanelProvider></ConfirmProvider>)
+    const form = (rest: Partial<DetailPanelRequest> = {}) =>
+      request('form', 'Edit card', { unsaved: true, content: <input aria-label="Card name" />, ...rest })
+    const field = () => screen.getByRole('textbox', { name: 'Card name' })
+
+    it('closes at once, asking nothing, when nothing typed would be lost — ×, Escape and the dim alike', () => {
+      renderAsking()
+      const ways: Array<[string, () => void]> = [
+        ['×', () => fireEvent.click(closeOf(dialogOf('Edit card')))],
+        ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+        ['the dim', () => pressBackdrop()],
+      ]
+      for (const [way, close] of ways) {
+        act(() => panel().open(form({ unsaved: false })))
+        close()
+        expect(screen.queryByRole('dialog'), way).toBeNull()
+        expect(question(), way).toBeNull()
+      }
+    })
+
+    it('asks beside the × before Escape puts an unsaved dialog away; Discard closes it, its onClose running', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      // The × stands at (872, 40)–(900, 68); the bubble opens under it, right edges aligned (confirmPlacement).
+      closeOf(dialogOf('Edit card')).getBoundingClientRect = () =>
+        ({ top: 40, bottom: 68, left: 872, right: 900, width: 28, height: 28, x: 872, y: 40, toJSON: () => ({}) }) as DOMRect
+      field().focus()
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      const bubble = question() as HTMLElement
+      expect(bubble).toBeTruthy()
+      expect([bubble.style.top, bubble.style.left]).toEqual(['74px', '900px'])
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      // Keep editing is the safe answer, under the caret; Discard is the danger one.
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep editing' }))
+      expect(screen.getByRole('button', { name: 'Discard' }).classList.contains('danger-button')).toBe(true)
+      discard()
+      await answered()
+      expect(question()).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['form'])
+    })
+
+    it('Keep editing closes nothing and hands the caret back to the field it was in', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      const dialog = dialogOf('Edit card')
+      field().focus()
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      keepEditing()
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBe(dialog)
+      expect(closed).toEqual([])
+      expect(document.activeElement).toBe(field())
+    })
+
+    it('Escape answers Keep editing, and so does a press on the dim — which closes nothing', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      field().focus()
+      // A press on the ×, as a browser makes it: its mousedown puts the caret on the × — Keep editing still
+      // hands it back to the field, the last place it stood in the dialog's body.
+      pressLikeABrowser(closeOf(dialogOf('Edit card')))
+      expect(question()).toBeTruthy()
+      // The question claims Escape first: the dialog never hears it.
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(document.activeElement).toBe(field())
+      // A press that begins and ends on the dim while it asks is the question's answer, never a press on the
+      // dim — not even once the answer has landed, which a browser lets happen between the press's halves.
+      pressLikeABrowser(closeOf(dialogOf('Edit card')))
+      expect(question()).toBeTruthy()
+      pressDown(backdrop())
+      await answered()
+      expect(question()).toBeNull()
+      pressUp(backdrop())
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      expect(document.activeElement).toBe(field())
+      // The next press on the dim is the reader's again: it asks.
+      pressBackdrop()
+      expect(question()).toBeTruthy()
+    })
+
+    it('hands the caret back to the field for a keyboard reader too, who Tabbed to the × and pressed Enter', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      field().focus()
+      closeOf(dialogOf('Edit card')).focus()
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      keepEditing()
+      await answered()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it('asks one question at a time: the × pressed while it asks does nothing more', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+      discard()
+      await answered()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(question()).toBeNull()
+    })
+
+    it('× asks once for the whole layer when any dialog in it is unsaved; Escape heeds the top one only', async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => closed.push('receipt') })))
+      // One level, off a dialog that loses nothing: no question, though the one below is unsaved.
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => closed.push('receipt') })))
+      fireEvent.click(closeOf(dialogOf('Receipt')))
+      expect(screen.getAllByRole('alertdialog')).toHaveLength(1)
+      expect(closed).toEqual(['receipt'])
+      discard()
+      await answered()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['receipt', 'receipt', 'form'])
+    })
+
+    it("asks before the header's Back steps off an unsaved dialog, as Escape does", async () => {
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form()))
+      const back = () => within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' })
+      fireEvent.click(back())
+      expect(question()).toBeTruthy()
+      keepEditing()
+      await answered()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      fireEvent.click(back())
+      discard()
+      await answered()
+      expect(dialogOf('August 14')).toBeTruthy()
+    })
+
+    // The halves in a browser's order: the pointerdown answers, the answer's caret lands in a microtask, and only then
+    // the mousedown's default would move the caret onto the button pressed.
+    it('a press on the × or ‹ that answers the question moves no caret: it stays on Keep editing, or in the field', async () => {
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form()))
+      const x = () => closeOf(dialogOf('Edit card'))
+      const back = () => within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' })
+      const press = async (target: HTMLElement) => {
+        fireEvent.pointerDown(target)
+        await answered()
+        if (fireEvent.mouseDown(target)) target.focus()
+      }
+      // The × is the question's anchor: a press on it leaves the question open, its caret on Keep editing.
+      field().focus()
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      const keep = screen.getByRole('button', { name: 'Keep editing' })
+      expect(document.activeElement).toBe(keep)
+      await press(x())
+      expect(question()).toBeTruthy()
+      expect(document.activeElement).toBe(keep)
+      fireEvent.click(x(), { detail: 1 })
+      keepEditing()
+      await answered()
+      // The ‹ answers Keep editing on its pointerdown: the caret goes back to the field, and stays there.
+      fireEvent.keyDown(field(), { key: 'Escape' })
+      await press(back())
+      expect(question()).toBeNull()
+      expect(document.activeElement).toBe(field())
+      // A press that answers nothing moves the caret as ever.
+      fireEvent.pointerDown(x())
+      expect(fireEvent.mouseDown(x())).toBe(true)
+    })
+
+    it("the header's Back pressed while it asks is the answer and nothing more: no second question on its click", async () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      const back = () => within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' })
+      pressLikeABrowser(back())
+      expect(question()).toBeTruthy()
+      // The press's halves as a browser runs them: its pointerdown answers Keep editing, the answer lands
+      // between, and its click must not ask again — the bubble would vanish and come straight back.
+      pressDown(back())
+      await answered()
+      expect(question()).toBeNull()
+      pressUp(back())
+      await answered()
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      // The next press is the reader's word again, and so is a keyboard's click (Enter on the ‹).
+      pressLikeABrowser(back())
+      expect(question()).toBeTruthy()
+      keepEditing()
+      await answered()
+      fireEvent.click(back())
+      expect(question()).toBeTruthy()
+    })
+
+    it('a press on the dim of an unsaved form asks first: the caret stays in its field until the question takes it', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      field().focus()
+      fireEvent.pointerDown(backdrop())
+      // The browser's mousedown is cancelled: the field keeps the caret through the press.
+      expect(fireEvent.mouseDown(backdrop())).toBe(false)
+      expect(document.activeElement).toBe(field())
+      fireEvent.mouseUp(backdrop())
+      fireEvent.click(backdrop())
+      expect(question()).toBeTruthy()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      keepEditing()
+      await answered()
+      expect(document.activeElement).toBe(field())
+    })
+
+    it('never asks while the dialog is busy: × and Back stay quiet, the dim does nothing, Escape is claimed (§4.4)', () => {
+      renderAsking()
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form({ busy: true })))
+      fireEvent.click(closeOf(dialogOf('Edit card')))
+      fireEvent.click(within(dialogOf('Edit card')).getByRole('button', { name: 'Back to August 14' }))
+      pressBackdrop()
+      expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false)
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      // Its save done, the reader's word asks again.
+      act(() => panel().update('form', { busy: false }))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(question()).toBeTruthy()
+    })
+
+    it('lets the question go with its dialog when the page closes it meanwhile, and the next close asks afresh', async () => {
+      renderAsking()
+      act(() => panel().open(form()))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      act(() => panel().close('form'))
+      await answered()
+      expect(question()).toBeNull()
+      act(() => panel().open(form()))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(question()).toBeTruthy()
+    })
+
+    // §4.2: "Explain selection" opens the dock from inside a dialog. Opening the dock puts the dialogs
+    // away, and never through the question, even over one its page calls unsaved.
+    it('asks nothing when the dock opens over an unsaved dialog: the dialog goes, its onClose running (§4.2)', () => {
+      const closed: string[] = []
+      renderAsking()
+      act(() => panel().open(form({ onClose: () => closed.push('form') })))
+      act(() => panel().open(assistant()))
+      expect(question()).toBeNull()
+      expect(screen.queryByRole('dialog', { name: 'Edit card' })).toBeNull()
+      expect(closed).toEqual(['form'])
+      expect(screen.getByRole('dialog', { name: 'Assistant' }).className).toContain('detail-panel')
+    })
+
+    // §8.2: a link in the guide's companion, live above the dim, closes the dialogs before it navigates — at the
+    // reader's word, as the × does — and navigates only once they have closed.
+    it('closes the layer for a reader outside it as the × does, then runs what it was for: never after Keep editing, never while busy (§8.2)', async () => {
+      const ran: string[] = []
+      renderAsking()
+      // No dialog open: at once.
+      act(() => panel().closeDialogsForReader(() => ran.push('no dialog')))
+      expect(ran).toEqual(['no dialog'])
+      // A busy dialog holds it, as it holds its ×: nothing asks, nothing closes, nothing runs.
+      act(() => panel().open(form({ busy: true, onClose: () => ran.push('form closed') })))
+      act(() => panel().closeDialogsForReader(() => ran.push('busy')))
+      expect(question()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      // Its save done, it asks beside the × — for the whole layer, though the unsaved dialog is not on top.
+      act(() => panel().update('form', { busy: false }))
+      act(() => panel().open(request('receipt', 'Receipt', { onClose: () => ran.push('receipt closed') })))
+      act(() => panel().closeDialogsForReader(() => ran.push('then')))
+      expect(question()).toBeTruthy()
+      keepEditing()
+      await answered()
+      expect(dialogOf('Receipt')).toBeTruthy()
+      expect(ran).toEqual(['no dialog'])
+      // Discard: every dialog goes, top first, and then what it was for runs.
+      act(() => panel().closeDialogsForReader(() => ran.push('then')))
+      discard()
+      await answered()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(ran).toEqual(['no dialog', 'receipt closed', 'form closed', 'then'])
+    })
+
+    it('asks nothing for a programmatic close: back(), close() and a page closing its own dialog by id', () => {
+      // Rendered bare: a question asked here would throw (no ConfirmProvider).
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('day', 'August 14')))
+      act(() => panel().open(form()))
+      act(() => panel().back())
+      expect(dialogOf('August 14')).toBeTruthy()
+      act(() => panel().open(form()))
+      act(() => panel().close('form'))
+      expect(dialogOf('August 14')).toBeTruthy()
+      act(() => panel().open(form()))
+      act(() => panel().close())
+      expect(screen.queryByRole('dialog')).toBeNull()
     })
   })
 
@@ -1078,13 +1506,18 @@ describe('the dialog layer', () => {
       })
     })
 
-    it('keeps no copy for Back (the dialog below takes its place) or under reduced motion', () => {
+    it('fades no exit copy for Back — the dialog below takes its place as the closing one slides out — and keeps none under reduced motion', () => {
       withAnimations(() => {
         render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
         act(() => panel().open(request('first', 'First')))
         act(() => panel().open(request('second', 'Second')))
         act(() => panel().back())
+        // Back empties no layer, so nothing fades over the page: the closing dialog's only copy is the stacked
+        // slide's (2026-12-09 dialog polish spec §3.2), leaving to the right inside the live layer.
         expect(document.querySelector('.dialog.is-leaving')).toBeNull()
+        expect(document.querySelector('.dialog-layer.is-leaving')).toBeNull()
+        expect(document.querySelectorAll('.dialog-layer')).toHaveLength(1)
+        expect(document.querySelector('.dialog-layer > .dialog-stack-copy[data-leave="pop"]')).not.toBeNull()
       })
       cleanup()
       vi.stubGlobal('matchMedia', () => ({ matches: true }))
@@ -1167,5 +1600,155 @@ describe('holding the drilled element while the dock reflows the page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Drill' }))
     fireEvent.click(closeOf(dialogOf('August')))
     expect(holdPosition).not.toHaveBeenCalled()
+  })
+})
+
+// 2026-12-09 dialog polish, lane G (the frame): §1 placement, §2 the page under a dialog, §7 the dock's ×,
+// §8.1 the title's colour dot. jsdom lays nothing out, scrolls nothing and observes no resizes: what a
+// test needs of those, it stubs.
+describe('the frame (2026-12-09 dialog polish §1, §2, §8.1)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    document.documentElement.style.overflow = ''
+  })
+
+  it('wraps the body in one .dialog-content, which holds the content — page-owned hosts included (D30)', () => {
+    const { host, content: hosted } = persistentContent('<label>Name <input></label>')
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth', { content: <p>Figure</p> })))
+    const body = dialogOf('Net worth').querySelector(':scope > .dialog-body') as HTMLElement
+    expect(Array.from(body.children).map((child) => child.className)).toEqual(['dialog-content'])
+    expect(body.querySelector(':scope > .dialog-content')?.textContent).toBe('Figure')
+    act(() => panel().open(request('card', 'New card', { content: hosted })))
+    expect(host.closest('.dialog-content')?.parentElement?.classList.contains('dialog-body')).toBe(true)
+  })
+
+  it('hands a wheel over the dim to the page: the document scrolls by script, under the kept lock (D31)', () => {
+    const scrollBy = vi.fn()
+    vi.stubGlobal('scrollBy', scrollBy)
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('receipt', 'Net worth')))
+    fireEvent.wheel(backdrop(), { deltaY: 30 })
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 30, behavior: 'instant' })
+    // The page stays locked and the dialog stays open: only the wheel is handed on.
+    expect(document.documentElement.style.overflow).toBe('hidden')
+    expect(dialogOf('Net worth')).toBeTruthy()
+    // A wheel over the dialog itself is the dialog's own: it never reaches the page.
+    fireEvent.wheel(dialogOf('Net worth'), { deltaY: 30 })
+    expect(scrollBy).toHaveBeenCalledTimes(1)
+  })
+
+  it("opens the title with the request's colour as a dot: decoration only, the dialog's name unchanged (D42)", () => {
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('slice', 'Groceries', { accent: '#3987e5' })))
+    const dialog = dialogOf('Groceries')
+    const title = dialog.querySelector('h2.dialog-title') as HTMLElement
+    const dot = title.firstElementChild as HTMLElement
+    expect(dot.className).toBe('dialog-title-dot')
+    expect(dot.getAttribute('aria-hidden')).toBe('true')
+    expect(dot.textContent).toBe('')
+    expect(dot.style.getPropertyValue('--dot')).toBe('#3987e5')
+    expect(title.textContent).toBe('Groceries')
+    // Stepping to another element updates the colour in place; a request without one shows no dot.
+    act(() => panel().update('slice', { title: 'Dining', accent: 'rgb(217, 89, 38)' }))
+    expect(dialogOf('Dining').querySelector('.dialog-title-dot')?.getAttribute('style')).toContain('--dot: rgb(217, 89, 38)')
+    act(() => panel().close())
+    act(() => panel().open(request('receipt', 'Net worth')))
+    expect(dialogOf('Net worth').querySelector('.dialog-title-dot')).toBeNull()
+  })
+
+  it('brings the return target into view as the caret lands on it, and leaves a target in view alone (D32)', () => {
+    render(<DetailPanelProvider><Capture /><button type="button">Opener</button></DetailPanelProvider>)
+    const opener = screen.getByRole('button', { name: 'Opener' })
+    const scrollIntoView = vi.fn()
+    opener.scrollIntoView = scrollIntoView
+    let box = { top: 300, bottom: 330 }
+    opener.getBoundingClientRect = () => ({ ...box, left: 0, right: 80, width: 80, height: 30, x: 0, y: box.top, toJSON: () => ({}) }) as DOMRect
+    opener.focus()
+    act(() => panel().open(request('receipt', 'Net worth')))
+    act(() => panel().close())
+    expect(document.activeElement).toBe(opener)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    // The page scrolled under the dialog: the opener now sits below the window.
+    opener.focus()
+    act(() => panel().open(request('receipt', 'Net worth')))
+    box = { top: 1400, bottom: 1430 }
+    act(() => panel().close())
+    expect(document.activeElement).toBe(opener)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
+  })
+
+  it('never scrolls the page under the scrim for a caret handed back inside a dialog: its body is its scroller (D32)', () => {
+    const page = persistentContent('<button type="button">Open receipt</button>')
+    render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+    act(() => panel().open(request('form', 'New card', { content: page.content })))
+    const opener = page.host.querySelector('button') as HTMLElement
+    const scrollIntoView = vi.fn()
+    opener.scrollIntoView = scrollIntoView
+    // Below the window's edge, as a long form's last control can stand.
+    opener.getBoundingClientRect = () => ({ top: 1400, bottom: 1430, left: 0, right: 80, width: 80, height: 30, x: 0, y: 1400, toJSON: () => ({}) }) as DOMRect
+    opener.focus()
+    act(() => panel().open(request('receipt', 'Receipt')))
+    fireEvent.click(within(dialogOf('Receipt')).getByRole('button', { name: 'Back to New card' }))
+    expect(document.activeElement).toBe(opener)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('places the dialog on top by script: centered on open, held past the settle window, afresh when Back returns to the one below (D27, D28)', () => {
+    // An 800px window; the first dialog is 300px tall, the second 500px. Each ResizeObserver is recorded
+    // and fired by hand (without one the CSS fallback stands, by design): one per dialog on top.
+    vi.useFakeTimers()
+    type Observed = { fire: () => void; targets: Element[]; disconnected: boolean }
+    const observers: Observed[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly record: Observed
+      constructor(callback: () => void) {
+        this.record = { fire: () => callback(), targets: [], disconnected: false }
+        observers.push(this.record)
+      }
+      observe(target: Element) { this.record.targets.push(target) }
+      unobserve() {}
+      disconnect() { this.record.disconnected = true }
+    })
+    // The frame's own: the observers that watch a dialog's content (a BusyButton keeps one of its own).
+    const frames = () => observers.filter((observer) => observer.targets.some((target) => target.classList.contains('dialog-content')))
+    const heights: Record<string, number> = { First: 300, Second: 500 }
+    const height = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('dialog-layer') ? 800 : 0
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const title = this.matches('section.dialog') ? this.querySelector('.dialog-title')?.textContent ?? '' : ''
+      const tall = heights[title] ?? 0
+      return { top: 0, bottom: tall, left: 0, right: 0, width: 0, height: tall, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+    })
+    try {
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('first', 'First')))
+      const top = (name: string) => dialogOf(name).style.getPropertyValue('--dialog-top')
+      expect(top('First')).toBe('250px')
+      act(() => panel().open(request('second', 'Second')))
+      expect(top('Second')).toBe('150px')
+      expect(frames().map((observer) => observer.disconnected)).toEqual([true, false])
+      // Past the settle window (it opens at the first frame and lasts MOTION_MS.fast), a size change holds
+      // the top: 150 + 560 ≤ 800 − 48. Re-centered, the dialog would stand at 120.
+      act(() => vi.advanceTimersByTime(16 + MOTION_MS.fast))
+      heights.Second = 560
+      act(() => frames()[1].fire())
+      expect(top('Second')).toBe('150px')
+      // Written by script, never through React: a provider re-render neither resets it nor attaches afresh.
+      act(() => panel().update('second', { busy: true }))
+      act(() => panel().update('second', { busy: false }))
+      expect(top('Second')).toBe('150px')
+      expect(frames()).toHaveLength(2)
+      fireEvent.click(within(dialogOf('Second')).getByRole('button', { name: 'Back to First' }))
+      expect(top('First')).toBe('250px')
+      expect(frames().map((observer) => observer.disconnected)).toEqual([true, true, false])
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { value: height, configurable: true })
+      vi.useRealTimers()
+    }
   })
 })

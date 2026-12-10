@@ -7,6 +7,7 @@ import type { AllocationData } from '../../api/allocation'
 import AllocationTargetEditor from './AllocationTargetEditor'
 import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
 import ToastProvider from '../ToastProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 import { undoBatch } from '../../api/lifecycle'
 import { exposureCsv, exposureOption } from './allocationChartOptions'
@@ -43,8 +44,16 @@ afterEach(() => {
 })
 
 /** The editor as the app renders it: under the toast and detail panel providers, whose dialog layer holds
- *  the targets form (2026-12-09 dialog surfaces spec #14). */
-const inTheApp = (ui: ReactElement) => <ToastProvider><DetailPanelProvider>{ui}</DetailPanelProvider></ToastProvider>
+ *  the targets form (2026-12-09 dialog surfaces spec #14), and the confirm provider between them, which
+ *  asks before typed targets are put away (2026-12-09 dialog polish D35). */
+const inTheApp = (ui: ReactElement) =>
+  <ToastProvider><ConfirmProvider><DetailPanelProvider>{ui}</DetailPanelProvider></ConfirmProvider></ToastProvider>
+const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+/** The question's answer lands through a promise. */
+const answer = async (name: 'Discard' | 'Keep editing') => {
+  fireEvent.click(screen.getByRole('button', { name }))
+  await act(async () => {})
+}
 const targetsDialog = () => screen.getByRole('dialog', { name: 'Allocation targets — Asset class' })
 const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
 const box = (label: string) => within(targetsDialog()).getByLabelText(label) as HTMLInputElement
@@ -194,19 +203,32 @@ describe('the targets editor in its dialog (dialog surfaces spec #14)', () => {
     expect(document.activeElement).toBe(box('Equity target percent'))
   })
 
-  it('closes from Close editor, × and Escape, back on the trigger, the typing gone as main’s unmount took it', () => {
+  // × and Escape are the reader's closes: the typing is unsaved, so they ask first, and Discard closes
+  // (2026-12-09 dialog polish D35). Close editor is the form's own, explicit button: it never asks.
+  it('closes from Close editor, × and Escape, back on the trigger, the typing gone as main’s unmount took it', async () => {
     render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
     const trigger = screen.getByRole('button', { name: 'Set targets' })
-    const ways: Array<[string, () => void]> = [
-      ['Close editor', () => fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Close editor' }))],
-      ['×', () => fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Close' }))],
-      ['Escape', () => fireEvent.keyDown(box('Equity target percent'), { key: 'Escape' })],
+    const ways: Array<[string, () => Promise<void>]> = [
+      ['Close editor', async () => {
+        fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Close editor' }))
+        expect(question()).toBeNull()
+      }],
+      ['×', async () => {
+        fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Close' }))
+        expect(question()).toBeTruthy()
+        await answer('Discard')
+      }],
+      ['Escape', async () => {
+        fireEvent.keyDown(box('Equity target percent'), { key: 'Escape' })
+        expect(question()).toBeTruthy()
+        await answer('Discard')
+      }],
     ]
     for (const [way, close] of ways) {
       fireEvent.click(trigger)
       expect(box('Equity target percent').value, way).toBe('0')
       fireEvent.change(box('Equity target percent'), { target: { value: '55' } })
-      close()
+      await close()
       noDialog()
       expect(document.activeElement, way).toBe(trigger)
     }
@@ -214,13 +236,35 @@ describe('the targets editor in its dialog (dialog surfaces spec #14)', () => {
     expect(box('Equity target percent').value).toBe('0')
   })
 
-  it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click on the backdrop closes it as Escape does — at once
+  // when the rows are as seeded, after the question when typed targets would be lost (D34, D35).
+  it('closes on a click on the backdrop, asking first only when typed targets would be lost (D33, D35)', async () => {
     render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
-    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
-    const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
-    fireEvent.pointerDown(backdrop)
-    fireEvent.click(backdrop)
-    expect(targetsDialog()).toBeTruthy()
+    const trigger = screen.getByRole('button', { name: 'Set targets' })
+    const clickOutside = () => {
+      const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+      fireEvent.pointerDown(backdrop)
+      fireEvent.click(backdrop)
+    }
+    fireEvent.click(trigger)
+    clickOutside()
+    expect(question()).toBeNull()
+    noDialog()
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    fireEvent.change(box('Equity target percent'), { target: { value: '55' } })
+    const caret = document.activeElement
+    clickOutside()
+    expect(question()).toBeTruthy()
+    await answer('Keep editing')
+    expect(question()).toBeNull()
+    expect(box('Equity target percent').value).toBe('55')
+    expect(document.activeElement).toBe(caret)
+    // Typed back to the seeded rows: nothing would be lost, nothing asks.
+    fireEvent.change(box('Equity target percent'), { target: { value: '0' } })
+    clickOutside()
+    expect(question()).toBeNull()
+    noDialog()
   })
 
   it('keeps the typed targets when Classify puts the dialog away, the caret where Classify sends it (I10)', () => {
@@ -290,6 +334,42 @@ describe('the targets editor in its dialog (dialog surfaces spec #14)', () => {
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
+})
+
+/** jsdom has no Web Animations, and without them the provider keeps no exit copy: stubbing `animate` opts in. */
+function withAnimations(run: () => Promise<void>): Promise<void> {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+  return run().finally(() => {
+    delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+  })
+}
+
+describe('what the targets dialog says as it goes (2026-12-09 dialog polish spec §6.1)', () => {
+  it('an activation that closes it says "Activated" on the way out', () => withAnimations(async () => {
+    vi.mocked(saveAllocationTargets).mockResolvedValue({ data: {} as never, headers: new Headers() })
+    const onChanged = vi.fn()
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={onChanged} />))
+    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '100' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Activate targets' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    noDialog()
+    const copy = document.querySelector('.dialog-layer.is-beating') as HTMLElement
+    expect(copy.querySelector('.busy-button.is-success .busy-button-label')?.textContent).toBe('Activated')
+  }))
+
+  it('Classify while a save is on the wire puts it away with the plain fade: nothing says the save is done', () => withAnimations(async () => {
+    vi.mocked(saveAllocationTargets).mockReturnValueOnce(new Promise(() => {}))
+    render(inTheApp(<ClassifyLikeThePanel />))
+    fireEvent.click(screen.getByRole('button', { name: 'Set targets' }))
+    fireEvent.change(box('Equity target percent'), { target: { value: '40' } })
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(within(targetsDialog()).getByRole('button', { name: 'Close' }).getAttribute('aria-disabled')).toBe('true'))
+    fireEvent.click(within(targetsDialog()).getByRole('button', { name: 'Classify these 1 holding' }))
+    noDialog()
+    expect(document.querySelector('.dialog-layer.is-leaving')).not.toBeNull()
+    expect(document.querySelector('.is-beating, .is-beat, .is-success')).toBeNull()
+  }))
 })
 
 it('spells the catch-all slice Unclassified in the donut and the export, and keeps missing prices blank', () => {

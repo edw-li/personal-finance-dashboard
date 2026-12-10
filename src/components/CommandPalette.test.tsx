@@ -348,6 +348,43 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('combobox')).toBeTruthy()
   })
 
+  // Only a live dialog holds the palette (2026-12-09 dialog polish spec §6.1, review C): it reads `dialogOpen`, not
+  // `dialogShown`, so a closed dialog's exit copy still fading over the page holds nothing up. jsdom has no
+  // Element.animate, and without it the dialog layer keeps no copy: stubbed here.
+  it('opens over a closed dialog’s fading exit copy — by Ctrl+K and by the bus', () => {
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      function DialogOpener() {
+        const panel = useDetailPanel()
+        return <button onClick={() => panel?.open({ id: 'metric:net-worth', title: 'Net worth', content: <p>Figure</p> })}>Open a dialog</button>
+      }
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <ToastProvider>
+            <DetailPanelProvider>
+              <CommandPalette />
+              <DialogOpener />
+            </DetailPanelProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Open a dialog' }))
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: 'Net worth' })).toBeNull()
+      const copy = () => document.querySelector('.dialog-layer.is-leaving > .dialog')
+      expect(copy()).not.toBeNull()
+      expect(fireEvent.keyDown(window, { key: 'k', ctrlKey: true })).toBe(false)
+      expect(screen.getByRole('combobox')).toBeTruthy()
+      fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+      expect(screen.queryByRole('combobox')).toBeNull()
+      expect(copy()).not.toBeNull()
+      act(() => requestPaletteOpen())
+      expect(screen.getByRole('combobox')).toBeTruthy()
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
+  })
+
   it('floats recently-used entries to the top of their group, via localStorage', () => {
     renderPalette()
     openPalette()

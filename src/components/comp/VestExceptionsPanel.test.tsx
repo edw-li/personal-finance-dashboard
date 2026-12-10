@@ -324,7 +324,9 @@ describe('VestExceptionsPanel — the form in a dialog (2026-12-09 dialog surfac
     expect(field('Scheduled date').value).toBe('2031-06-18')
   })
 
-  it('ignores a click outside the dialog: a stray click never puts the form away (D6)', async () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click outside puts the form away as Close does — an
+  // add keeps its draft, so nothing typed is lost to it and nothing asks.
+  it('puts the form away on a click outside, the draft kept and the caret on the slot (D33)', async () => {
     renderPanel()
     await screen.findByText('moved for a holiday')
 
@@ -333,8 +335,10 @@ describe('VestExceptionsPanel — the form in a dialog (2026-12-09 dialog surfac
     const backdrop = document.querySelector('.dialog-layer > .dialog-backdrop') as HTMLElement
     fireEvent.pointerDown(backdrop)
     fireEvent.click(backdrop)
-    expect(exceptionForm().hidden).toBe(false)
-    expect(exceptionDialog()).toBeTruthy()
+    expect(exceptionForm().hidden).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(exceptionSlot())
+    expect(exceptionSlot().textContent).toBe('+ New exception · draft kept')
     expect(field('Scheduled date').value).toBe('2031-06-18')
   })
 

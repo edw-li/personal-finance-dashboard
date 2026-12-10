@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SecurityOut } from '../../types/api'
 import DetailPanelProvider from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import { installRealisticFocus } from '../../testing/realisticFocus'
 import SecuritiesPanel from './SecuritiesPanel'
 
@@ -37,7 +38,10 @@ beforeEach(() => {
 
 /** The panel as the app renders it: inside the detail panel provider, whose dialog layer holds the
  *  manual-price form (2026-12-09 dialog surfaces spec #15). */
-const renderWithDialogs = (ui: ReactElement) => render(<DetailPanelProvider>{ui}</DetailPanelProvider>)
+// With the confirm provider App.tsx has above the dialog layer: it asks before a typed price is thrown away
+// (2026-12-09 dialog polish D35).
+const renderWithDialogs = (ui: ReactElement) =>
+  render(<ConfirmProvider><DetailPanelProvider>{ui}</DetailPanelProvider></ConfirmProvider>)
 
 it('focuses the newly created security after its list reloads', async () => {
   vi.mocked(createSecurity).mockResolvedValueOnce(manualPriced)
@@ -265,13 +269,42 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(putManualPrice).not.toHaveBeenCalled()
   })
 
-  it('ignores a click on the backdrop: a stray click must not put a form away (spec D6)', () => {
+  // 2026-12-09 dialog polish D33, replacing D6: a click on the backdrop closes it as Escape does — at once
+  // with the box empty, after the question with a price typed (D34, D35).
+  it('closes on a click on the backdrop, asking first when a typed price would be lost (D33, D35)', async () => {
     renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
-    fireEvent.click(setPrice())
-    const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
-    fireEvent.pointerDown(backdrop)
-    fireEvent.click(backdrop)
-    expect(dialogOf('Set price — HOUSE')).toBeTruthy()
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    const clickOutside = () => {
+      const backdrop = document.querySelector('.dialog-backdrop') as HTMLElement
+      fireEvent.pointerDown(backdrop)
+      fireEvent.click(backdrop)
+    }
+    const openOnTheBox = async () => {
+      fireEvent.click(setPrice())
+      const dialog = dialogOf('Set price — HOUSE')
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Price')))
+      return dialog
+    }
+    await openOnTheBox()
+    clickOutside()
+    expect(question()).toBeNull()
+    noDialog()
+    expect(document.activeElement).toBe(setPrice())
+
+    const dialog = await openOnTheBox()
+    fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '98.25' } })
+    clickOutside()
+    expect(question()).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await act(async () => {})
+    expect(dialogOf('Set price — HOUSE')).toBe(dialog)
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Price'))
+    clickOutside()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await act(async () => {})
+    noDialog()
+    expect(document.activeElement).toBe(setPrice())
+    expect(putManualPrice).not.toHaveBeenCalled()
   })
 
   it('says "Price is required" inside the still-open dialog and puts the caret back in the box', async () => {
@@ -301,6 +334,37 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(onChanged).toHaveBeenCalled()
     expect(setPrice().closest('tr')?.hasAttribute('data-flash')).toBe(true)
     expect(document.activeElement).toBe(setPrice())
+  })
+
+  // The row's flash is for the reader to see (2026-12-09 dialog polish spec §2.2): it waits for the closed dialog's
+  // exit copy — its "Saved" beat, then its fade — to go. The caret does not wait: it is back on Set price as the
+  // dialog closes. jsdom has no Element.animate, and without it the dialog layer keeps no copy: stubbed here.
+  it('flashes the row only once the closed dialog’s exit copy has gone; the caret is back on Set price at once', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
+    try {
+      renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+      fireEvent.click(setPrice())
+      const dialog = dialogOf('Set price — HOUSE')
+      fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '123.4567' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
+      await waitFor(noDialog)
+      expect(document.activeElement).toBe(setPrice())
+      const flashed = () => setPrice().closest('tr')?.hasAttribute('data-flash')
+      const copy = document.querySelector<HTMLElement>('.dialog-layer > .dialog') as HTMLElement
+      expect(copy).not.toBeNull()
+      const layer = copy.parentElement as HTMLElement
+      expect(layer.classList.contains('is-beating')).toBe(true)
+      expect(flashed()).toBe(false)
+      fireEvent.pointerDown(layer)
+      expect(layer.classList.contains('is-leaving')).toBe(true)
+      expect(flashed()).toBe(false)
+      fireEvent.animationEnd(copy)
+      expect(document.querySelector('.dialog-layer')).toBeNull()
+      expect(flashed()).toBe(true)
+      expect(document.activeElement).toBe(setPrice())
+    } finally {
+      delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
+    }
   })
 
   it('holds ×, Escape and Cancel while the price is on the wire', async () => {

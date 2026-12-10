@@ -115,6 +115,23 @@
   color: var(--text);
 }
 
+/* The standalone drawer's × (2026-12-09 dialog polish D41), an icon-only close as the dialog's and the dock's are:
+   full ink at rest, filled red with a white × on hover and keyboard focus (the global accent ring still draws), a
+   shade darker pressed. panels.css's house transition already covers .assistant-icon-button. */
+.assistant-icon-button.assistant-close {
+  color: var(--text);
+}
+
+.assistant-icon-button.assistant-close:is(:hover, :focus-visible) {
+  color: #fff;
+  background: var(--negative);
+  border-color: var(--negative);
+}
+
+.assistant-icon-button.assistant-close:active {
+  filter: brightness(0.9);
+}
+
 /* At phone / narrow dock widths, an icon leaves room for the model name while keeping
    the layout toggle and model picker together. The full label stays in the tooltip. */
 .detail-panel:has(.assistant-dock-mount) { container: assistant-panel / inline-size; }

@@ -36,6 +36,18 @@ describe('snapshotDialog', () => {
     expect(copy.querySelector('.segmented-sliding')?.hasAttribute('data-indicator-ready')).toBe(true)
   })
 
+  // A dialog closed within MOTION_MS.glide of a size change (D30): cloneNode keeps the section's `is-gliding`, which
+  // hides the body's scrollbar, but none of the glide's running animations — the fading copy stood at its end size
+  // with its scrollbar hidden. Exit, beat and stack copies are all taken here.
+  it('takes no glide along: a copy of a section mid-glide has no is-gliding, and the live section keeps it', () => {
+    const live = dialogWith('<form aria-label="Card form"><input aria-label="Card name"></form>')
+    live.classList.add('is-gliding')
+    const copy = snapshotDialog(live).node
+    expect(copy.classList.contains('is-gliding')).toBe(false)
+    expect(copy.classList.contains('dialog')).toBe(true)
+    expect(live.classList.contains('is-gliding')).toBe(true)
+  })
+
   // D21: what a <Dialog> renders keeps the page's line-height through its host's class; so must its copy.
   it("keeps the host's class, so the fading form keeps the page's line-height as the live one did (D21)", () => {
     const copy = snapshotDialog(dialogWith('<form aria-label="Card form"><input aria-label="Card name"></form>')).node

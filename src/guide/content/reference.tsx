@@ -104,8 +104,10 @@ export const REFERENCE_CARDS: GuideCard[] = [
         steps: [
           'Escape closes the palette, a hint bubble, a popover, a dialog and the assistant.',
           'It steps out one level at a time.',
-          'A click outside closes a dialog that shows details, but never a form.',
+          'A click outside closes a dialog too. A form you changed asks before it throws your changes away.',
+          'Back closes the dialog on top and stays on the page.',
           'Closing a form opened from a + New button keeps what you typed; the button then says draft kept.',
+          'Discard draft, in the form, throws a kept draft away.',
         ],
       },
       {
