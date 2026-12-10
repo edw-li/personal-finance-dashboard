@@ -310,6 +310,12 @@ Replaces D6 ("the backdrop closes info dialogs, never forms").
   - a press that starts in the dialog and ends on the dim does nothing (M13);
   - the mousedown on the dim is cancelled, so the caret stays where it was;
   - a busy dialog ignores the dim (its save is in flight).
+- **A press that answers a question is nothing more.** While any confirm bubble is open over the dialog, a press
+  outside it answers it (Cancel). Such a press never also counts as a press on the dim or on the header's ‹ or ×.
+  The bubble can be "Discard your changes?", or one the dialog's content asked: "Delete 2025…", or the "Discard
+  unsaved changes for {year}?" that Create year and Change to {status} ask. The layer reads whether anything asks
+  (`useConfirmAsking`) as the press begins. A keyboard's click on the ‹ or × (detail 0) is always the reader's
+  word.
 - The question in §4.2 decides whether a form with unsaved input closes or asks first.
 - `useFormDialog` stops passing `closeOnBackdrop: false`. So do the page dialogs that pass it today:
   - EventDetails, the comp review dialogs, AllocationTargetEditor, the set-price dialog;
@@ -346,8 +352,11 @@ Replaces D6 ("the backdrop closes info dialogs, never forms").
   `confirm({ anchor: <the dialog's ×>, title: 'Discard your changes?', confirmLabel: 'Discard', cancelLabel: 'Keep editing', tone: 'danger' })`.
   - **Discard:** the close proceeds exactly as it would have without the question. The page's `onClose` runs
     (an edit's cancel resets the form).
-  - **Keep editing:** nothing closes. The caret goes back to where it was when the question opened (the field
-    being typed in), with `preventScroll`, after confirm's own return to the anchor.
+  - **Keep editing:** nothing closes. The caret goes back to the field being typed in, with `preventScroll`, after
+    confirm's own return to the anchor. That field is the last place the caret stood in the top dialog's body:
+    by the time the question opens, a press on the × or the ‹ has moved the caret onto that button (a browser
+    focuses a button on mousedown), and a keyboard reader reaches either by Tab. Only when nothing in the body
+    ever took the caret does it go back to where it was when the question opened.
   - **Escape** while the bubble is open answers Keep editing (confirm's own Escape). A press outside the bubble
     answers Keep editing too. That press is never also a press on the dim: a press that dismisses the question
     does not close the dialog.
@@ -434,6 +443,9 @@ While the top dialog is busy:
 - Escape is claimed and ignored;
 - the dim does nothing;
 - a browser Back is swallowed and re-armed (§4.3 step 3).
+
+Only a dialog's own save holds its question. When the × would put several dialogs away, a busy one among them
+keeps no other unsaved one from asking.
 
 ## 5. Drafts and the "Unsaved changes" cue (suggestion 4)
 
@@ -895,7 +907,7 @@ No migration: alembic stays at `f12026120701`.
   "Unsaved changes" and "draft kept".
 - **D35.** The reader's closes (×, Escape, the dim, Back) of an unsaved dialog ask "Discard your changes?"
   (Discard / Keep editing), anchored on the ×. The form's own Cancel and Close never ask. Keep editing returns
-  the caret to where it was.
+  the caret to the field being typed in: the last place it stood in the dialog's body (§4.2).
 - **D36.** Back closes the top dialog. The open layer owns one history entry with the page's URL. Pops on it are
   the provider's (capture phase, `stopImmediatePropagation`) and are never seen by the router. The entry is
   consumed when the layer empties, the URL is carried down on every swallowed pop, and stale entries are skipped.
