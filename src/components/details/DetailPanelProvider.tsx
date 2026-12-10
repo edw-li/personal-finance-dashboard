@@ -372,6 +372,9 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
   // (usePopoverDismiss): it is that question's answer, or that popover's close, and its click is no press on the
   // header's ‹ or × either.
   const pressAnswered = useRef(false)
+  // Of those, the press that answered a question: the answer puts the caret somewhere (confirm's return to its
+  // anchor, Keep editing's to the field), and the press must not move it again. A popover's close moves no caret.
+  const pressAnsweredQuestion = useRef(false)
   // "Discard your changes?" is open (2026-12-09 dialog polish spec D35, dialog/discard.ts): a close asked
   // now does nothing more, and a press that begins now answers the question — it is no press on the dim.
   const questionOpen = useRef(false)
@@ -726,10 +729,12 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
    *  the question's answer and nothing more — the ‹ answered "Discard your changes?" on its pointerdown and
    *  asked it again on its click, a flicker. A keyboard's click (detail 0) is always the reader's word. */
   const pressWasAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => event.detail > 0 && pressAnswered.current
-  /** Such a press moves no caret either: its mousedown would take it off Keep editing (the × is the question's
-   *  anchor, so a press on it leaves the question open) or off the field Keep editing handed it back to (the ‹). */
+  /** A press that answered a question moves no caret either: its mousedown would take it off Keep editing (the
+   *  × is the question's anchor, so a press on it leaves the question open) or off the field Keep editing handed
+   *  it back to (the ‹). A press that only closed a popover keeps the browser's default: the popover moves no
+   *  caret as it closes, and the caret would fall to <body>, out of the dialog. */
   const keepCaretOnAnswer = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (pressAnswered.current) event.preventDefault()
+    if (pressAnsweredQuestion.current) event.preventDefault()
   }
 
   /** The ×'s close (readerClose), asked from outside the layer — a link in the guide's companion (§8.2) — and then
@@ -952,8 +957,8 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
     return () => window.removeEventListener('popstate', end)
   }, [holdingBeat])
   // So does a push or a replace to another page (§6.1, D38), which fires no popstate: a companion link, the palette,
-  // a page link reached by Tab. PageChangeWatch's layout effect runs before this provider's: a page change committed
-  // with the close itself finds no beat yet, and leaves it to play.
+  // a page link reached by Tab. The router commits a location in a transition, after the close that armed the beat:
+  // a save that navigated away (none does) would see its beat cut short as the new page commits.
   const endBeatOnPageChange = useCallback(() => {
     if (beating.current) setDialogGhost(endBeat)
   }, [])
@@ -1091,13 +1096,16 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
               // ("Delete 2025…", a year's own discard) — the press answers it, and is never a press on the dim
               // nor on the header's ‹ or × (pressWasAnswer). So with a popover open (a reward condition): the press
               // closes it, as Escape does, and nothing more. Its own listener, on the document, runs after this one.
-              const answering = questionOpen.current || confirmAsking() || popoverOpen()
+              const asked = questionOpen.current || confirmAsking()
+              const answering = asked || popoverOpen()
               pressAnswered.current = answering
+              pressAnsweredQuestion.current = asked
               backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !answering
             }}
             onClick={() => {
               backdropPress.current = false
               pressAnswered.current = false
+              pressAnsweredQuestion.current = false
             }}
           >
             {/* A press on the scrim never moves the caret (round 3): a browser's mousedown on what cannot take
