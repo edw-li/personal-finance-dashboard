@@ -1,4 +1,6 @@
+import { flushSync } from 'react-dom'
 import BusyButton from './BusyButton'
+import { blurActiveInside, revealEditor } from './reveal'
 import type { FormDialog } from './useFormDialog'
 
 interface FormAddSlotProps {
@@ -56,6 +58,43 @@ export function FormInsetClose({ inset, what }: FormInsetCloseProps) {
   return (
     <BusyButton type="button" className="button" aria-label={`Close the ${what} form`} inert={busy} onClick={close}>
       Close
+    </BusyButton>
+  )
+}
+
+interface FormInsetDiscardProps {
+  inset: FormDialog
+  /** The add form holds a draft: the very condition the page passes its slot's `draftKept`. */
+  draft: boolean
+  /** What the form is, for its accessible name: "new card" → "Discard draft — new card" (BracketForm's
+   *  idiom). A page holds several forms, and the bare words would not say whose draft goes. */
+  what: string
+  /** The page's own empty-form reset — the one its successful add runs — which also clears the form's
+   *  refusal and its save state's. */
+  onDiscard: () => void
+}
+
+/** The comp review's "Discard draft", in an add form's foot after Close (2026-12-09 dialog polish spec §5):
+ *  only in add mode, and only while the form holds a draft its slot would call kept. A press throws the
+ *  draft away with the page's own reset — no confirm, as it is an explicit button — keeps the dialog open,
+ *  and puts the caret where the dialog opens it (its focusOnOpen, else the first field). While a save runs
+ *  it goes quiet, as Close does. */
+export function FormInsetDiscard({ inset, draft, what, onDiscard }: FormInsetDiscardProps) {
+  const { closable, busy, formRef } = inset
+  if (!closable || !draft) return null
+  const discard = () => {
+    const field = inset.dialogProps.initialFocus
+    // The caret leaves first: a box holding it writes its text into the draft that is ending (an
+    // AmountInput commits as it blurs, D16), and this button, gone with the draft, never holds it as it goes.
+    blurActiveInside(formRef)
+    // The reset lands before the caret moves back in: the field takes it already emptied (an AmountInput
+    // keeps the value it was focused on, for Escape to restore), and the reset has the last word.
+    flushSync(onDiscard)
+    revealEditor(formRef.current, typeof field === 'string' ? field : undefined)
+  }
+  return (
+    <BusyButton type="button" className="button" inert={busy} onClick={discard}>
+      Discard draft<span className="visually-hidden"> — {what}</span>
     </BusyButton>
   )
 }
