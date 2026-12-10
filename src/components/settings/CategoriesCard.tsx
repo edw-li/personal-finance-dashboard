@@ -145,8 +145,9 @@ export default function CategoriesCard() {
     const row = findRow(id)
     if (row === null) return
     landingId.current = null
-    // Single-add lists hand focus to the row; the page follows if its inner scroller is offscreen.
-    row.querySelector<HTMLButtonElement>('[data-edit]')?.focus()
+    // Single-add lists hand focus to the row, without scrolling: the page would move under the closed dialog's
+    // fading copy (2026-12-09 dialog polish spec §2.2). The reveal below brings the row into view once it has gone.
+    row.querySelector<HTMLButtonElement>('[data-edit]')?.focus({ preventScroll: true })
     afterShown(() => {
       const shown = findRow(id)
       if (shown === null) return

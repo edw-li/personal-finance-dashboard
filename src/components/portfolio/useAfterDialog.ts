@@ -2,11 +2,18 @@ import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useDetailPanel } from '../details/DetailPanelProvider'
 
 /** Hold each `land` while `up`, and run them in the layout effects of the commit in which it goes false — at once
- *  when it is not up. */
-function useHeldWhile(up: boolean): (land: () => void) => void {
+ *  when it is not up. `dropOn` going true drops what is held: the reader has moved on. */
+function useHeldWhile(up: boolean, dropOn = false): (land: () => void) => void {
   // The layer as of the last commit, for the handlers that ask.
   const upNow = useRef(up)
   const held = useRef<Array<() => void>>([])
+  const dropNow = useRef(dropOn)
+
+  // Declared first, so it runs first: a commit that drops never lands what it drops.
+  useLayoutEffect(() => {
+    if (dropOn && !dropNow.current) held.current = []
+    dropNow.current = dropOn
+  }, [dropOn])
 
   // The layer let go: what waited for it lands now, ahead of the provider's own layout effect.
   useLayoutEffect(() => {
@@ -48,5 +55,8 @@ export function useAfterDialog(): (land: () => void) => void {
  * once when nothing of the layer is shown, or with no provider.
  */
 export function useAfterDialogShown(): (show: () => void) => void {
-  return useHeldWhile(useDetailPanel()?.dialogShown ?? false)
+  const panel = useDetailPanel()
+  // A dialog that opens while a show waits — the reader pressed Enter on the row's Edit during the beat — drops it:
+  // a reveal or a flash played once that dialog has gone would belong to nothing the reader just did.
+  return useHeldWhile(panel?.dialogShown ?? false, panel?.dialogOpen ?? false)
 }
