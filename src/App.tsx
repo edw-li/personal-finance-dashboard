@@ -49,7 +49,9 @@ export default function App() {
                 <Route element={<ProtectedRoute />}>
                   {/* Detail history belongs to the signed-in shell. Unmount the whole
                       stack on logout, including evidence opened from another panel. */}
-                  <Route element={<DetailPanelProvider><Layout /></DetailPanelProvider>}>
+                  {/* backClosesDialogs: the browser's Back closes the top dialog (2026-12-09 dialog
+                      polish spec §4.3, D36). Only this provider, the BrowserRouter's, opts in. */}
+                  <Route element={<DetailPanelProvider backClosesDialogs><Layout /></DetailPanelProvider>}>
                     <Route
                       path="/"
                       element={

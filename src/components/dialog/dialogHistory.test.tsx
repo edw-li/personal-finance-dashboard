@@ -99,20 +99,25 @@ function FormPage() {
   </>
 }
 
-/** The provider as the app mounts it: a layout route's element, inside the BrowserRouter. */
-function Shell() {
-  return <DetailPanelProvider><Where /><Outlet /></DetailPanelProvider>
+/** The provider as the app mounts it: a layout route's element, inside the BrowserRouter, opted in. A
+ *  page test's provider does not opt in. */
+function Shell({ optIn }: { optIn: boolean }) {
+  return <DetailPanelProvider backClosesDialogs={optIn}><Where /><Outlet /></DetailPanelProvider>
 }
 
-const routes = (
-  <Routes>
-    <Route element={<Shell />}>
-      <Route path="/" element={<Home />} />
-      <Route path="/form" element={<FormPage />} />
-      <Route path="/other" element={<><h1>Other page</h1><Link to="/">Go home</Link></>} />
-    </Route>
-  </Routes>
-)
+function routesWith(optIn: boolean) {
+  return (
+    <Routes>
+      <Route element={<Shell optIn={optIn} />}>
+        <Route path="/" element={<Home />} />
+        <Route path="/form" element={<FormPage />} />
+        <Route path="/other" element={<><h1>Other page</h1><Link to="/">Go home</Link></>} />
+      </Route>
+    </Routes>
+  )
+}
+
+const routes = routesWith(true)
 
 function renderApp() {
   return render(<BrowserRouter>{routes}</BrowserRouter>)
@@ -570,7 +575,7 @@ describe('taking the entry back: a step forward, never a new push (Chromium hist
         <Dialog id="arrival" open={open} title="Arrival dialog" onClose={() => setOpen(false)}><p>Arrived</p></Dialog>
       </>
     }
-    render(<BrowserRouter><Routes><Route element={<Shell />}>
+    render(<BrowserRouter><Routes><Route element={<Shell optIn />}>
       <Route path="/" element={<Link to="/arrive">Go arrive</Link>} />
       <Route path="/arrive" element={<Arrive />} />
     </Route></Routes></BrowserRouter>)
@@ -794,7 +799,64 @@ describe('stale dialog entries (spec §4.3 steps 4 and 6)', () => {
 })
 
 describe('where the feature is off', () => {
-  it('pushes nothing under a MemoryRouter, even with a BrowserRouter entry left in history.state', async () => {
+  it("pushes nothing for a provider that has not opted in, as a page test renders it: under a MemoryRouter on a BrowserRouter's first entry ({ idx: 0 }, no key)", async () => {
+    // As BrowserRouter writes its first entry: an idx and no key. A MemoryRouter's first location has the
+    // key "default" too, so the router-key latch alone would take its location for the entry's.
+    window.history.replaceState({ idx: 0 }, '', '/')
+    const length = window.history.length
+    render(<MemoryRouter>{routesWith(false)}</MemoryRouter>)
+    click('Open first')
+    expect(dialog()).toBeTruthy()
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(state()).toEqual({ idx: 0 })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(dialog()).toBeNull()
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(state()).toEqual({ idx: 0 })
+  })
+
+  it('pushes nothing for a provider that has not opted in, even under a BrowserRouter', async () => {
+    renderBrowserWithoutOptIn()
+    const length = window.history.length
+    const before = state()
+    click('Open first')
+    expect(dialog()).toBeTruthy()
+    await ticks()
+    expect(window.history.length).toBe(length)
+    expect(state()).toEqual(before)
+  })
+
+  it('leaves every pop to the router when not opted in, even one onto an entry an earlier provider marked', async () => {
+    const routerSide = routerSideSpy()
+    function Opener() {
+      const panel = useDetailPanel()!
+      return <button type="button" onClick={() => panel.open({ id: 'opened', title: 'Opened dialog', content: <p>Body</p> })}>Open it</button>
+    }
+    function Session() {
+      const [first, setFirst] = useState(true)
+      return first
+        ? <DetailPanelProvider key="first" backClosesDialogs><Opener /><button type="button" onClick={() => setFirst(false)}>Next provider</button></DetailPanelProvider>
+        : <DetailPanelProvider key="second"><Where /></DetailPanelProvider>
+    }
+    render(<BrowserRouter><Session /></BrowserRouter>)
+    const base = idx()!
+    click('Open it')
+    expect(idx()).toBe(base + 1)
+    // The first provider goes with its dialog open, leaving its entry; the next one has not opted in.
+    click('Next provider')
+    await ticks()
+
+    window.history.back()
+    await waitFor(() => expect(routerSide).toHaveBeenCalledTimes(1))
+    window.history.forward()
+    await waitFor(() => expect(routerSide).toHaveBeenCalledTimes(2))
+    await ticks()
+    expect(idx()).toBe(base + 1)
+  })
+
+  it('pushes nothing under a MemoryRouter even opted in, with a BrowserRouter entry left in history.state: the router-key latch', async () => {
     window.history.replaceState({ usr: null, key: 'left-behind', idx: 3 }, '', '/')
     const length = window.history.length
     render(<MemoryRouter>{routes}</MemoryRouter>)
@@ -809,7 +871,7 @@ describe('where the feature is off', () => {
     expect(window.history.length).toBe(length)
   })
 
-  it('pushes nothing under a fresh MemoryRouter', async () => {
+  it('pushes nothing under a fresh MemoryRouter, opted in', async () => {
     const length = window.history.length
     render(<MemoryRouter>{routes}</MemoryRouter>)
     click('Open first')
@@ -818,14 +880,14 @@ describe('where the feature is off', () => {
     expect(state()).toBeNull()
   })
 
-  it('pushes nothing without a router', async () => {
+  it('pushes nothing without a router, opted in', async () => {
     window.history.replaceState({ usr: null, key: 'default', idx: 0 }, '', '/')
     const length = window.history.length
     function Bare() {
       const panel = useDetailPanel()!
       return <button type="button" onClick={() => panel.open({ id: 'bare', title: 'Bare dialog', content: <p>Body</p> })}>Open bare</button>
     }
-    render(<DetailPanelProvider><Bare /></DetailPanelProvider>)
+    render(<DetailPanelProvider backClosesDialogs><Bare /></DetailPanelProvider>)
     click('Open bare')
     expect(dialog()).toBeTruthy()
     await ticks()
@@ -833,6 +895,10 @@ describe('where the feature is off', () => {
     expect(isDialogEntry(state())).toBe(false)
   })
 })
+
+function renderBrowserWithoutOptIn() {
+  return render(<BrowserRouter>{routesWith(false)}</BrowserRouter>)
+}
 
 /** The app's order: the provider mounts behind the sign-in splash, after the router has listened. A
  *  listener added in between, after the module's and before the provider attaches (as the router's own
@@ -971,7 +1037,7 @@ describe('mounting', () => {
       return <Dialog id="arrival" open={open} title="Arrival dialog" onClose={() => setOpen(false)}><p>Arrived</p></Dialog>
     }
     window.history.replaceState(null, '', '/arrive')
-    render(<BrowserRouter><Routes><Route element={<Shell />}><Route path="/arrive" element={<OpenOnMount />} /></Route></Routes></BrowserRouter>)
+    render(<BrowserRouter><Routes><Route element={<Shell optIn />}><Route path="/arrive" element={<OpenOnMount />} /></Route></Routes></BrowserRouter>)
     const base = idx()! - 1
     expect(screen.getByRole('dialog', { name: 'Arrival dialog' })).toBeTruthy()
     expect(isDialogEntry(state())).toBe(true)
@@ -992,7 +1058,7 @@ describe('mounting', () => {
     }
     function Session() {
       const [signedIn, setSignedIn] = useState(true)
-      return signedIn ? <DetailPanelProvider><Page onSignOut={() => setSignedIn(false)} /></DetailPanelProvider> : <p>Signed out</p>
+      return signedIn ? <DetailPanelProvider backClosesDialogs><Page onSignOut={() => setSignedIn(false)} /></DetailPanelProvider> : <p>Signed out</p>
     }
     render(<BrowserRouter><Session /></BrowserRouter>)
     const base = idx()!

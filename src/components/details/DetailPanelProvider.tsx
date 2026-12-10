@@ -318,7 +318,10 @@ function endBeat(ghost: DialogGhost | null): DialogGhost | null {
   return prefersReducedMotion() ? null : { ...ghost, phase: 'fade' }
 }
 
-export default function DetailPanelProvider({ children }: { children: ReactNode }) {
+/** `backClosesDialogs`: the browser's Back closes the top dialog (2026-12-09 dialog polish spec §4.3,
+ *  D36). The app's provider, inside its BrowserRouter, opts in; one a test renders under a MemoryRouter,
+ *  or with no router, leaves history alone. */
+export default function DetailPanelProvider({ children, backClosesDialogs = false }: { children: ReactNode; backClosesDialogs?: boolean }) {
   const [stack, setStack] = useState<DetailPanelRequest[]>([])
   // The LIVE stack: every mutation writes it at once, before React renders (review decision 2).
   const stackRef = useRef<DetailPanelRequest[]>([])
@@ -402,7 +405,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
 
   // Back closes the top dialog (2026-12-09 dialog polish spec §4.3, D36): the open layer owns one history
   // entry. Made in the first render, because a <Dialog> open on mount arms it from its own layout effect,
-  // before any effect of the provider runs; it hears pops from the attach effect below stepDialogBack.
+  // before any effect of the provider runs; it hears pops from the attach effect below stepDialogBack,
+  // and is on only with backClosesDialogs, whose tracker (rendered below) tells it the router's location.
   const [dialogHistory] = useState(createDialogHistory)
 
   /** Under a dialog the page and the dock are inert and the document does not scroll (spec §2.2,
@@ -959,7 +963,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   return (
     <DetailPanelContext.Provider value={api}>
       <DialogHolderContext.Provider value={holder}><DialogExitContext.Provider value={armExitCopy}>
-        <DialogHistoryTracker onLocation={dialogHistory.noteLocation} />
+        {backClosesDialogs && <DialogHistoryTracker onLocation={dialogHistory.noteLocation} />}
         <div ref={contentRef} className={`detail-layout-content${draggingClass}`} style={{ marginInlineEnd: active && mode === 'dock' ? width : 0 }}>
           <DialogCompanionContext.Provider value={registerCompanion}>{children}</DialogCompanionContext.Provider>
         </div>

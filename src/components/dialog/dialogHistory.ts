@@ -55,8 +55,9 @@
  *   entry, as before D36: a dialog that opens on a cold load, or on a page reached by Back. Where the API
  *   is missing (jsdom, an older engine) the push goes ahead.
  *
- * Off unless the router's location IS the current history entry (the tracker says so, from inside a
- * <Router>): under a MemoryRouter, or with no router, nothing is ever pushed.
+ * Off unless the app opts in (the provider's `backClosesDialogs` renders the tracker) and the router's
+ * location IS the current history entry (the tracker says so, from inside a <Router>): under a
+ * MemoryRouter, or with no router, nothing is ever pushed.
  *
  * Not handled (§4.3 step 8): a page reloaded on a dialog entry (its base is another document, so the
  * entry is left alone), and multi-step jumps through the browser's history menu (they go to the router:
@@ -311,6 +312,7 @@ export function createDialogHistory(): DialogHistory {
   }
 
   function onPop(event: PopStateEvent) {
+    if (!routed) return
     const state = readState()
     const idx = idxOf(state)
     const from = currentIdx
