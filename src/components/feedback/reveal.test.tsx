@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MOTION_MS } from '../../theme/motion'
-import { blurActiveInside, flashElement, revealEditor, revealRow, useEscapeCancel } from './reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow, useEscapeCancel } from './reveal'
 
 afterEach(() => {
   cleanup()
@@ -293,6 +293,65 @@ describe('flashElement', () => {
 
   it('ignores a missing element', () => {
     expect(() => flashElement(null)).not.toThrow()
+  })
+})
+
+describe('refuseField (2026-12-09 dialog polish spec §6.3)', () => {
+  function Refused() {
+    return (
+      <form data-testid="form">
+        <input type="hidden" name="id" defaultValue="7" />
+        <label>Name <input name="name" defaultValue="Housing" /></label>
+        <label>Limit <input name="limit" defaultValue="-40" /></label>
+      </form>
+    )
+  }
+  const field = (name: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"]`)!
+
+  it('does what revealEditor does — the caret in the field at fault, its text selected — and rings that field once', () => {
+    vi.useFakeTimers()
+    render(<Refused />)
+    const select = vi.spyOn(field('limit'), 'select')
+    refuseField(screen.getByTestId('form'), 'input[name="limit"]')
+    expect(document.activeElement).toBe(field('limit'))
+    expect(select).toHaveBeenCalledTimes(1)
+    // The ring and its timer read one token, as the flash's do; nothing else is marked.
+    expect(field('limit').hasAttribute('data-refused')).toBe(true)
+    expect(document.querySelectorAll('[data-refused]')).toHaveLength(1)
+    vi.advanceTimersByTime(MOTION_MS.flash - 1)
+    expect(field('limit').hasAttribute('data-refused')).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(field('limit').hasAttribute('data-refused')).toBe(false)
+  })
+
+  it('rings the first field when it names none, as revealEditor focuses it — never a hidden input', () => {
+    render(<Refused />)
+    refuseField(screen.getByTestId('form'))
+    expect(document.activeElement).toBe(field('name'))
+    expect(field('name').hasAttribute('data-refused')).toBe(true)
+    expect(field('id').hasAttribute('data-refused')).toBe(false)
+  })
+
+  it('restarts on a second refusal of the same field, and keeps clear of the flash timer', () => {
+    vi.useFakeTimers()
+    render(<Refused />)
+    const form = screen.getByTestId('form')
+    refuseField(form, 'input[name="limit"]')
+    vi.advanceTimersByTime(MOTION_MS.flash - 100)
+    refuseField(form, 'input[name="limit"]')
+    // A flash of the same element ends on its own timer, never the ring's.
+    flashElement(field('limit'))
+    vi.advanceTimersByTime(100)
+    expect(field('limit').hasAttribute('data-refused')).toBe(true)
+    vi.advanceTimersByTime(MOTION_MS.flash - 100)
+    expect(field('limit').hasAttribute('data-refused')).toBe(false)
+  })
+
+  it('marks nothing without a form or a field to refuse', () => {
+    render(<Refused />)
+    expect(() => refuseField(null, 'input')).not.toThrow()
+    refuseField(screen.getByTestId('form'), 'input[name="missing"]')
+    expect(document.querySelector('[data-refused]')).toBeNull()
   })
 })
 

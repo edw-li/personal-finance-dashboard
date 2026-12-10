@@ -162,3 +162,20 @@ describe('useRecordFeedback — an add grows in (2026-12-09 dialog polish spec �
     expect(vi.mocked(armGrowIn)).not.toHaveBeenCalled()
   })
 })
+
+describe('useRecordFeedback — a refusal rings its field (2026-12-09 dialog polish spec §6.3)', () => {
+  it('refuse brings the form and its field as reveal does, and rings the field; reveal, an opening, rings nothing', async () => {
+    renderLedger([1, 2])
+    openDialog()
+    const amount = screen.getByRole('textbox', { name: 'Amount' })
+    act(() => api().reveal('input'))
+    await act(async () => { await Promise.resolve() })
+    expect(document.activeElement).toBe(amount)
+    expect(amount.hasAttribute('data-refused')).toBe(false)
+    screen.getByRole('button', { name: 'Add entry' }).focus()
+    act(() => api().refuse('input'))
+    await act(async () => { await Promise.resolve() })
+    expect(document.activeElement).toBe(amount)
+    expect(amount.hasAttribute('data-refused')).toBe(true)
+  })
+})

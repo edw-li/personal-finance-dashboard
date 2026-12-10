@@ -21,7 +21,7 @@ import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { flashElement, refuseField, revealRow } from '../feedback/reveal'
 import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
 import { armGrowIn } from '../feedback/rowMotion'
 import { useFormDialog } from '../feedback/useFormDialog'
@@ -235,17 +235,17 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
     const name = form.name.trim()
     if (!name) {
       setFormError('Account name is required.')
-      revealEditor(formRef.current, 'input')
+      refuseField(formRef.current, 'input')
       return
     }
     if (form.is_component && form.parent_account_id === '') {
       setFormError(COMPONENT_NEEDS_PARENT)
-      revealEditor(formRef.current, 'select[name="parent_account_id"]')
+      refuseField(formRef.current, 'select[name="parent_account_id"]')
       return
     }
     if (!form.is_component && form.parent_account_id !== '') {
       setFormError(PARENT_NEEDS_COMPONENT)
-      revealEditor(formRef.current, 'input[type="checkbox"]')
+      refuseField(formRef.current, 'input[type="checkbox"]')
       return
     }
     // ALL FIVE keys, every time: a blank owner or parent must CLEAR the column, and PATCH

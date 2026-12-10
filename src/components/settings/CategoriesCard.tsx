@@ -16,7 +16,7 @@ import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { flashElement, refuseField, revealRow } from '../feedback/reveal'
 import { FormAddSlot, FormInsetClose } from '../feedback/FormAddSlot'
 import { armGrowIn } from '../feedback/rowMotion'
 import { useFormDialog } from '../feedback/useFormDialog'
@@ -229,7 +229,7 @@ export default function CategoriesCard() {
     const name = form.name.trim()
     if (!name) {
       setFormError('Category name is required.')
-      revealEditor(formRef.current, 'input')
+      refuseField(formRef.current, 'input')
       return
     }
     // The name alone: the position is the table's now — a new category lands at the end and

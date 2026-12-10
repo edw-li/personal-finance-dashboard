@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useDetailPanel } from '../details/DetailPanelProvider'
-import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow } from '../feedback/reveal'
 import { armGrowIn } from '../feedback/rowMotion'
 import { useSaveState } from '../feedback/useSaveState'
 import { useLatest } from '../reorder/useLatest'
@@ -102,7 +102,9 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
     // rolled up under a dialog until the layer goes, which is when its landing flashes it.
     if (!holdsId(known, id)) armGrowIn(`[${name}="${id}"]`)
   }
-  const reveal = (selector?: string) => queueMicrotask(() => {
+  /** The form comes to the reader, the caret in `selector`'s field: as it opens (reveal), or as a refusal about
+   *  that field (refuse, 2026-12-09 dialog polish spec §6.3), which also rings the field once (refuseField). */
+  const bring = (selector: string | undefined, refused: boolean) => queueMicrotask(() => {
     const formElement = formRef.current
     if (formElement === null) return
     // A tall profile cannot fit in one viewport. Reveal the first field's label so its
@@ -110,8 +112,11 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
     const field = formElement.querySelector<HTMLElement>(selector ?? 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')
     const target = formElement.getBoundingClientRect().height > window.innerHeight / 2
       ? field?.closest<HTMLElement>('label') ?? formElement : formElement
-    revealEditor(target, selector)
+    if (refused) refuseField(target, selector)
+    else revealEditor(target, selector)
   })
+  const reveal = (selector?: string) => bring(selector, false)
+  const refuse = (selector?: string) => bring(selector, true)
   const focusRow = (id: number | null) => {
     if (current.current.dialogOpen) {
       // The move's blur still happens now — an AmountInput in the form commits into the old form,
@@ -129,5 +134,5 @@ export function useRecordFeedback<T>(form: T, rows: readonly unknown[], attribut
     return () => (neighbour ? row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
       ?? formRef.current?.querySelector<HTMLButtonElement>('[type="submit"]') ?? null
   }
-  return { state, dirty, formRef, row, begin, saved, reveal, focusRow, focusAfterDelete }
+  return { state, dirty, formRef, row, begin, saved, reveal, refuse, focusRow, focusAfterDelete }
 }

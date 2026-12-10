@@ -393,4 +393,41 @@ tr[data-flash] > td.col-identity {
       color: var(--on-accent);
     }
   }
+
+  /* A refusal in a dialog (2026-12-09 dialog polish spec §6.3) comes in once, as it mounts: fading in while it rises
+     4px. A second refusal that only changes a mounted banner's words does not replay it, and no fill mode is left
+     behind. The live dialog's only — an exit or stacked copy (a .dialog that is no child of a plain layer) shows
+     the banner as it stood, without a second entrance. */
+  .dialog-layer:not(.is-leaving, .is-beating) > .dialog .dialog-body :is(.error-banner, .save-status-error, [role='alert']) {
+    animation: refusal-in var(--t-fast) var(--ease-out);
+  }
+
+  @keyframes refusal-in {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+
+  /* The field a refusal is about (refuseField): one ring in --negative swells and fades, once, for --t-flash — the
+     timer that clears data-refused reads the same token. A field that holds the caret wears its focus outline
+     over the ring's first pixels, so the outline turns --negative for the swell too, and back. */
+  [data-refused] {
+    animation: field-refused var(--t-flash) var(--ease-out);
+  }
+
+  @keyframes field-refused {
+    from {
+      box-shadow: 0 0 0 0 var(--negative);
+    }
+
+    30% {
+      box-shadow: 0 0 0 3px var(--negative);
+      outline-color: var(--negative);
+    }
+
+    to {
+      box-shadow: 0 0 0 0 var(--negative);
+    }
+  }
 }

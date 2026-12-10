@@ -4,7 +4,7 @@ import { errorDetail } from '../api/client'
 import { useDeleteWithUndo } from '../components/feedback/useDeleteWithUndo'
 import { useSaveState } from '../components/feedback/useSaveState'
 import { SaveStatus } from '../components/feedback/SaveStatus'
-import { flashElement } from '../components/feedback/reveal'
+import { flashElement, refuseField } from '../components/feedback/reveal'
 import { useLatest } from '../components/reorder/useLatest'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -98,6 +98,12 @@ const VIEW_OPTIONS = [
  *  hears an Escape, the provider's has closed the dialog and its DOM has left the document. */
 function fromDialogLayer(event: Event): boolean {
   return event.composedPath().some((node) => node instanceof Element && node.classList.contains('dialog-layer'))
+}
+
+/** A refusal about one of the event form's boxes (2026-12-09 dialog polish spec §6.3): the caret in it, and its
+ *  ring, once (refuseField). */
+function refuseEventField(id: string): void {
+  refuseField(document.getElementById(id)?.closest('form') ?? null, `#${id}`)
 }
 
 export default function CalendarPage() {
@@ -468,12 +474,12 @@ export default function CalendarPage() {
     const amountText = fields.amount.trim()
     if (amountText !== '' && !isAmount(amountText, { expressions: false })) {
       setFormError('Amount must be a plain number.')
-      document.getElementById('cal-event-amount')?.focus()
+      refuseEventField('cal-event-amount')
       return
     }
     if (fields.recurrence !== 'none' && fields.until !== '' && fields.until < fields.date) {
       setFormError('Until must be on or after the date.')
-      document.getElementById('cal-event-until')?.focus()
+      refuseEventField('cal-event-until')
       return
     }
     const detail = fields.detail.trim()

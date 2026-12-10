@@ -6,7 +6,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useConfirm } from '../feedback/confirm'
-import { blurActiveInside, flashElement, revealEditor } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor } from '../feedback/reveal'
 import { useLatest } from '../reorder/useLatest'
 import Dialog from '../dialog/Dialog'
 import { useAfterDialog } from '../portfolio/useAfterDialog'
@@ -336,18 +336,18 @@ export default function BudgetPanel({
     const trimmed = editor.amount.trim()
     if (trimmed !== '' && !isAmount(trimmed)) {
       setEditorError({ field: 'amount', text: 'Enter a number, e.g. 80' })
-      revealEditor(editorRef.current)
+      refuseField(editorRef.current)
       return
     }
     const amount = trimmed === '' ? null : canonicalAmount(trimmed)
     if (amount !== null && Number(amount) < 0) {
       setEditorError({ field: 'amount', text: "Budgets can't be negative" })
-      revealEditor(editorRef.current)
+      refuseField(editorRef.current)
       return
     }
     if (!/^\d{4}-\d{2}$/.test(editor.effectiveFrom)) {
       setEditorError({ field: 'month', text: 'Pick an effective-from month' })
-      revealEditor(editorRef.current, '[type="month"]')
+      refuseField(editorRef.current, '[type="month"]')
       return
     }
     setEditorError(null)

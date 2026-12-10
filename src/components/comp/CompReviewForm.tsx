@@ -1,7 +1,7 @@
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { revealEditor } from '../feedback/reveal'
+import { refuseField, revealEditor } from '../feedback/reveal'
 import { useSaveState } from '../feedback/useSaveState'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
@@ -327,7 +327,7 @@ function EditReviewForm({ review, onSaved, onCancel, onSavingChange, onDirtyChan
     const problem = validateReview(draft)
     if (problem !== null) {
       setError(problem.message)
-      revealEditor(formRef.current, `#${problem.field}`)
+      refuseField(formRef.current, `#${problem.field}`)
       return
     }
     setError(null)
@@ -707,7 +707,7 @@ function CreateReviewForm({ draft, onDraftChange, onCreated, onCancel, onSavingC
     const problem = validateCreate(draft)
     if (problem !== null) {
       setError(problem.message)
-      revealEditor(formRef.current, `#${problem.field}`)
+      refuseField(formRef.current, `#${problem.field}`)
       return
     }
     // The quiet Save swallows a press (explainBlocked answers it); this is the belt.

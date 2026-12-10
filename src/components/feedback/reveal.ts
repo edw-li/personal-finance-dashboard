@@ -120,28 +120,48 @@ export function revealRow(row: HTMLElement | null): void {
   ensureVisible(scroller, top, height, stickyHeaderOf(row, scroller), ROW_MARGIN_PX)
 }
 
-/** The live flash timers: a second flash of one element restarts it. */
+/** The live flash timers, and the live refusal rings': a second mark of one element restarts it. */
 const flashes = new WeakMap<HTMLElement, number>()
+const refusals = new WeakMap<HTMLElement, number>()
+
+/** Mark `el` with the boolean `attribute` for MOTION_MS.flash — feedback.css's animation for it runs on --t-flash,
+ *  the same number, so the attribute leaves as it ends. A second mark while one runs restarts it. */
+function markForFlash(el: HTMLElement, attribute: string, timers: WeakMap<HTMLElement, number>): void {
+  const running = timers.get(el)
+  if (running !== undefined) {
+    window.clearTimeout(running)
+    el.removeAttribute(attribute)
+    // A style flush between the two writes, or the browser would see no change and not restart it.
+    el.getBoundingClientRect()
+  }
+  el.setAttribute(attribute, '')
+  timers.set(
+    el,
+    window.setTimeout(() => {
+      el.removeAttribute(attribute)
+      timers.delete(el)
+    }, MOTION_MS.flash),
+  )
+}
 
 /** The one "this changed" cue (spec §5.1): `data-flash` for MOTION_MS.flash — feedback.css's wash
  *  runs on --t-flash, the same number, so the attribute leaves as the wash ends. */
 export function flashElement(el: HTMLElement | null): void {
   if (el === null) return
-  const running = flashes.get(el)
-  if (running !== undefined) {
-    window.clearTimeout(running)
-    el.removeAttribute('data-flash')
-    // A style flush between the two writes, or the browser would see no change and not restart it.
-    el.getBoundingClientRect()
-  }
-  el.setAttribute('data-flash', '')
-  flashes.set(
-    el,
-    window.setTimeout(() => {
-      el.removeAttribute('data-flash')
-      flashes.delete(el)
-    }, MOTION_MS.flash),
-  )
+  markForFlash(el, 'data-flash', flashes)
+}
+
+/**
+ * A refusal about one field (2026-12-09 dialog polish spec §6.3): everything revealEditor does — the caret in the
+ * field at fault, its text selected, the field shown — and the field marked `data-refused` for MOTION_MS.flash, so
+ * feedback.css swells one ring in --negative around it, once. Under reduced motion there is no ring; the caret
+ * still lands. For a refusal only: an editor's opening focus stays revealEditor's, and a refusal that names no
+ * field moves nothing, as before.
+ */
+export function refuseField(form: HTMLElement | null, focusSelector?: string): void {
+  revealEditor(form, focusSelector)
+  const field = form?.querySelector<HTMLElement>(focusSelector ?? FIELDS) ?? null
+  if (field !== null) markForFlash(field, 'data-refused', refusals)
 }
 
 /**

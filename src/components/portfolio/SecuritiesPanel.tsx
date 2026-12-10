@@ -4,7 +4,7 @@ import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { blurActiveInside, flashElement, revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor, useEscapeCancel } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
 import { useAfterDialog } from './useAfterDialog'
@@ -183,7 +183,7 @@ export default function SecuritiesPanel({
     if (busy) return
     if (!price.trim()) {
       setPriceError('Price is required')
-      queueMicrotask(() => revealEditor(priceForm.current))
+      queueMicrotask(() => refuseField(priceForm.current))
       return
     }
     setBusy(true)

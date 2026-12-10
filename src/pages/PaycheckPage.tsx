@@ -559,11 +559,11 @@ function ProfilesPanel({
 
   const fail = (field: keyof ProfileFormState, text: string) => {
     setError(text)
-    feedback.reveal(`[name="${field}"], #paycheck-${field}`)
+    feedback.refuse(`[name="${field}"], #paycheck-${field}`)
   }
   const focusNamedError = (text: string) => {
     const field = (Object.keys(form) as (keyof ProfileFormState)[]).find((key) => text.toLowerCase().includes(key))
-    if (field) feedback.reveal(`[name="${field}"], #paycheck-${field}`)
+    if (field) feedback.refuse(`[name="${field}"], #paycheck-${field}`)
   }
   // The history scroller's edge cue (data-scroll-more, 2026-09-13 polish spec §7) — the shared
   // hook; a null ref (no rows yet, no table) is a no-op.

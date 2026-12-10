@@ -116,7 +116,7 @@ export default function VestExceptionsPanel({ onChanged }: { onChanged: () => vo
       // Whether the scheduled day is a company vest day, and the actual one near it, is the
       // server's to say — its sentences name the rule. Two blank dates would only 422 opaquely.
       setError('The scheduled and actual dates are both required')
-      feedback.reveal(form.scheduled_date === '' ? '#comp-exception-scheduled' : '#comp-exception-actual')
+      feedback.refuse(form.scheduled_date === '' ? '#comp-exception-scheduled' : '#comp-exception-actual')
       return
     }
     setBusy(true)

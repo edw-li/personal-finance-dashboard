@@ -18,7 +18,7 @@ import { SaveStatus } from '../feedback/SaveStatus'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { useSaveState } from '../feedback/useSaveState'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
-import { blurActiveInside, flashElement, revealEditor, revealRow } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow } from '../feedback/reveal'
 import { armGrowIn } from '../feedback/rowMotion'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
@@ -276,7 +276,7 @@ export default function CategoriesPanel({
     const name = form.name.trim()
     if (!name) {
       setError('Category name is required')
-      revealEditor(formRef.current, '#reward-category-name')
+      refuseField(formRef.current, '#reward-category-name')
       return
     }
     const spend = form.annual_spend.trim()
@@ -286,7 +286,7 @@ export default function CategoriesPanel({
         Number(canonicalAmount(spend, { expressions: false })) < 0)
     ) {
       setError('annual_spend must be non-negative')
-      revealEditor(formRef.current, '#reward-category-spend')
+      refuseField(formRef.current, '#reward-category-spend')
       return
     }
     // ALL FOUR keys, every time: a blank box must CLEAR the column, and PATCH treats an
