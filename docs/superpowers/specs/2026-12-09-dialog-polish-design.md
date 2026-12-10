@@ -234,9 +234,12 @@ This fixes batch 3's §10.8 item "return focus can land on an off-screen trigger
   parts (review C):
   - the caret moves once, in the commit that closes the dialog layer. A held landing's focus runs in that commit's
     layout effects, ahead of the provider's return, which then finds the caret settled on the page and leaves it
-    there. It waits on `dialogOpen`, the live dialog only;
+    there. It waits on `dialogOpen`, the live dialog only. That focus never scrolls (`preventScroll`): the page
+    would move under the closed dialog's fading copy. The single-add lists (Accounts, Categories) hand the caret
+    to the new row's Edit this way;
   - what the reader sees land, the row brought into view and its flash, waits until the closed dialog's exit copy
-    has gone too (`dialogShown`, §6.1), so it never plays under the copy's scrim or its beat.
+    has gone too (`dialogShown`, §6.1), so it never plays under the copy's scrim or its beat. A held landing that
+    a new dialog opens over before it has played is dropped: it would play under that dialog's scrim.
 
   This rule only makes sure the first landing is visible.
 
@@ -323,7 +326,11 @@ Replaces D6 ("the backdrop closes info dialogs, never forms").
   unsaved changes for {year}?" that Create year and Change to {status} ask. The layer reads whether anything asks
   (`useConfirmAsking`) as the press begins. An anchored popover open in the dialog (`usePopoverDismiss`: a card's
   reward condition) is the same: a press outside it closes it, as Escape does, and nothing more (`popoverOpen()`,
-  read as the press begins). A keyboard's click on the ‹ or × (detail 0) is always the reader's word.
+  read as the press begins). Only a popover whose trigger is inside the dialog layer counts: one the page left
+  open under the dim never turns a press on the dim into an answer. A keyboard's click on the ‹ or × (detail 0)
+  is always the reader's word.
+  - A press on the ‹ or × that answers moves no caret: its mousedown's default is cancelled, so the caret stays
+    where the answer put it (on Keep editing while the question stays, or back in the field being typed in).
 - The question in §4.2 decides whether a form with unsaved input closes or asks first.
 - `useFormDialog` stops passing `closeOnBackdrop: false`. So do the page dialogs that pass it today:
   - EventDetails, the comp review dialogs, AllocationTargetEditor, the set-price dialog;
@@ -425,7 +432,7 @@ dialog layer one history entry of its own, the **dialog entry**:
    - Every pop it handles, it ends with `stopImmediatePropagation()`, so the router never sees it and the page
      never re-renders for it.
    - Every other `popstate` listener on `window` is added after it and hears no swallowed pop either. §6.1's
-     beat skip is one: it hears every navigation, and none of the provider's own steps, which are not
+     beat skip is one: it hears every Back and Forward, and none of the provider's own steps, which are not
      navigations (the step back over the entry a save's close left, above all).
    - A hot update of the module reloads the page (Vite's `hot.decline()` does nothing): run again, the module
      would listen after the router.
@@ -433,7 +440,9 @@ dialog layer one history entry of its own, the **dialog entry**:
    tracked before the pop was the armed one, the new `idx` is one less):
    - The provider swallows it.
    - It carries the URL down (step 5).
-   - It closes the top dialog as Escape would, with the question (§4.2).
+   - It closes the top dialog as Escape would, with the question (§4.2). While a question is already open (ours,
+     or one the dialog's content asked: "Delete 2025…"), it closes nothing and asks nothing: the question stays,
+     and the entry is taken back as below.
    - On the next task, if a dialog is still open (stacked dialogs, a question left unanswered, Keep editing, or a
      busy dialog), it takes the entry back by **stepping forward** onto the entry just left, never by a second
      push. It calls `history.forward()`, swallows that pop too, and writes the router's latest URL and state into
@@ -475,6 +484,9 @@ dialog layer one history entry of its own, the **dialog entry**:
    - Where the Navigation API is missing, `history.go(1)` goes nowhere: the reader stays on the stale entry, whose
      address is the router's location, and the next Back lands on the same page, one wasted press.
    - A jump of more than one onto it always skips forward: the entry below it is not the one the reader left.
+   - **The entry a closed layer left ahead** (by ×, Back, or any close of step 4) is known by its `idx`, mark or
+     no mark, for as long as the reader stays on the entry right below it. A replace made in its dialog (a ‹ ›
+     month step) took its mark; a Forward onto it is still skipped as above, never shown as a copy of the page.
 7. **Tracking `idx`.** The `idx` before a pop is tracked by a tiny child of the provider: a `useLocation()` layout
    effect writes `history.state?.idx` to a ref on every router location change. The provider updates the same
    ref itself when it pushes, swallows or replaces. The child re-renders on navigation; the provider does not.
@@ -505,6 +517,12 @@ dialog layer one history entry of its own, the **dialog entry**:
      - Backs on stacked dialogs closer together than the step forward: two at once (0 ms apart) land on the
        previous page with the lower dialog still open; 5 ms apart, the second Back is absorbed; from about 30 ms
        apart, each Back closes one dialog.
+   - A replace made in a dialog, then a source link out of it. The replace took the dialog entry's mark, so the
+     entry the push leaves behind is a plain one: Back from the new page lands on it (the page as the reader left
+     it, the month stepped to), and the next Back on the page as it was before the dialog opened. Each Back shows
+     a page the reader saw. Marking the entry again would skip it, and land the first Back on the month before.
+   - The entry a closed layer left ahead, unmarked by a replace, once the reader has moved off the entry below it
+     (a Back, then two Forwards): the router shows it, a copy of the page.
    - Another site's page right after a stale entry: the reader followed a link to it with a dialog open, came
      back from the back/forward cache, and closed the dialog. The Navigation API counts only this origin's
      entries, so the stale entry reads as the end of history: Forward onto it from the page steps back again
@@ -515,7 +533,8 @@ attach({ onBack, hasDialogs, topBusy }) }`, where `attach` returns its detach. T
 loads: `popstate` (step 2), and the reader's input (step 1), which is the document's. `attach` points the
 `popstate` listener at the provider's history, and its detach points it away. The provider makes the history in
 its first render (a `<Dialog>` open on mount arms before the provider's effects run) and attaches it from a layout
-effect, so StrictMode's rehearsal detaches and attaches again. It calls `arm()` and `release()` from `applyLayers`
+effect, so StrictMode's rehearsal detaches and attaches again. Between a detach and the next attach, `arm()` pushes
+nothing (no entry that nothing would release); the attach catches up. It calls `arm()` and `release()` from `applyLayers`
 (where the layer's emptiness is already decided) and `onBack` — its `readerStepBack`, which asks first (§4.2) — from
 the handler of step 3, and renders the child of
 step 7 (`dialog/DialogHistoryTracker.tsx`) when `backClosesDialogs` is set.
@@ -586,7 +605,9 @@ When a save succeeds and its page closes the dialog, the dialog says so for a mo
 
   A page whose own way out stays live while its save runs (a Cancel or a Keep that is not held) passes `beat` for
   the save's own close only, so a press on it mid-save plays no beat (review A): `beat={closedBySave}` on the
-  calendar's event form, `beat={!saving}` on Your figure and on Filing status.
+  calendar's event form, `beat={!saving}` on Your figure and on Filing status. The calendar counts its form's
+  openings, so `closedBySave` holds only for the form whose save it was: a save that lands after its form was
+  cancelled and another opened closes that one without a beat.
 - **The copy is the stage (D38).** The beat plays on the exit copy, which is the exit ghost (`snapshot.ts`), never
   on the live dialog. The page, its state and every timing it has today are untouched: the dialog entry is gone
   at once, the page is live at once, and the provider returns the caret at once (§2.2). Only what the reader sees
@@ -623,7 +644,10 @@ When a save succeeds and its page closes the dialog, the dialog says so for a mo
   - a press anywhere ends the beat and starts the fade; the press does not reach the page under it;
   - Escape ends it too: the provider's keydown claims it with `preventDefault`, so it does not also close the
     dock, or the Calendar's popover under the copy, whose listener skips a claimed key (review nit 2);
-  - a navigation (a location change) ends it.
+  - a navigation to another page ends it: a Back or Forward (`popstate`), or a router push or replace that
+    changes the path (a companion link, the palette), which fires no `popstate`. A search change on the same page
+    (a ‹ › month step) does not. A page change committed with the close itself finds no beat yet, and leaves it
+    to play.
 - **Reduced motion.** Nothing moves:
   - the copy is still shown for the hold, with the check drawn, the fill green and the word;
   - then it is removed without a fade.
@@ -1027,14 +1051,16 @@ No migration: alembic stays at `f12026120701`.
   keypress since the last Back or Forward, on an activated page: otherwise Chromium's history manipulation
   intervention would let Back skip the app. A dialog that opens on a cold load, or after a Back with no new
   press, has no entry. The app opts in (`backClosesDialogs` on its provider), and no entry exists outside a
-  `BrowserRouter` (the router-key latch).
+  `BrowserRouter` (the router-key latch). A Back while a question is open closes nothing. The entry a closed
+  layer left ahead is skipped on Forward by its `idx` even when a replace took its mark; the entry is never
+  marked again at the replace, which would cost a source link's Back the month the reader stepped to.
 - **D37.** The success beat plays only when a page closes its dialog in the commit after it was busy: the save
   resolved and the page let it go. The reader's closes, later closes, unmounts, refusals and returns to a dialog
   below never beat.
 - **D38.** The beat plays on the exit copy, so the page's logic and timing are untouched. `dialogShown` covers the
   copy, so a held row's reveal and flash play after it; the caret, on `dialogOpen`, lands once as the dialog
-  closes. A press, Escape or a navigation cuts it short. Under reduced motion the still copy shows the word for
-  the hold.
+  closes. A press, Escape or a navigation to another page cuts it short (a same-page search change does not).
+  Under reduced motion the still copy shows the word for the hold.
 - **D39.** Forms that stay open show the beat on their Save button (`SaveButton` `success`), for `beat`.
 - **D40.** A refusal slides in. The field a page already points the caret at pulses once (`refuseField`). No
   shake, no new words.
