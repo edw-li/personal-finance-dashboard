@@ -953,9 +953,19 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 {dialog.actions && <div className="dialog-actions">{dialog.actions}</div>}
                 {/* Quiet while the entry's work is in flight, the house way (BusyButton): aria-disabled
                     and the press swallowed, never natively disabled — the caret it holds stays put. Its
-                    tooltip names Escape (2026-12-09 dialog polish spec §7.2); "Discard your changes?"
-                    stands beside it (D35). */}
-                <BusyButton ref={closeRef} type="button" className="dialog-icon-button dialog-close" aria-label={closeLabel} title={`${closeLabel} · Esc`} aria-keyshortcuts="Escape" inert={dialogBusy} onClick={(event) => { if (!pressWasAnswer(event)) readerClose() }}>
+                    tooltip names Escape (2026-12-09 dialog polish spec §7.2) only where Escape does what it
+                    does: with a dialog below, Escape steps back to that one (§4.3) and the × still puts the
+                    whole layer away. "Discard your changes?" stands beside it (D35). */}
+                <BusyButton
+                  ref={closeRef}
+                  type="button"
+                  className="dialog-icon-button dialog-close"
+                  aria-label={closeLabel}
+                  title={dialogBelow === undefined ? `${closeLabel} · Esc` : closeLabel}
+                  aria-keyshortcuts={dialogBelow === undefined ? 'Escape' : undefined}
+                  inert={dialogBusy}
+                  onClick={(event) => { if (!pressWasAnswer(event)) readerClose() }}
+                >
                   <X size={14} aria-hidden="true" />
                 </BusyButton>
               </header>

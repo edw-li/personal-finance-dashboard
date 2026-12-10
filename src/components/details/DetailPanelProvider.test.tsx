@@ -461,6 +461,15 @@ describe('the dialog layer', () => {
     act(() => panel().open(request('evidence', 'Living spending')))
     const back = within(dialogOf('Living spending')).getByRole('button', { name: 'Back to Net worth' })
     expect(back.classList.contains('dialog-close')).toBe(false)
+    // With a dialog below, Escape steps back to it (§4.3) while the × puts the whole layer away: the
+    // tooltip names no key, and the × claims none. The dialog below, on top again, names Escape once more.
+    const stackedClose = closeOf(dialogOf('Living spending'))
+    expect(stackedClose.getAttribute('title')).toBe('Close details')
+    expect(stackedClose.hasAttribute('aria-keyshortcuts')).toBe(false)
+    expect(stackedClose.getAttribute('aria-label')).toBe('Close details')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(closeOf(dialogOf('Net worth')).getAttribute('title')).toBe('Close details · Esc')
+    expect(closeOf(dialogOf('Net worth')).getAttribute('aria-keyshortcuts')).toBe('Escape')
   })
 
   it('never narrows the page or shows the dock chrome: no margin, no --dock-width, no mode control, no resizer', () => {
