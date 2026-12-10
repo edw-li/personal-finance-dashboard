@@ -24,7 +24,7 @@ vi.mock('../components/EChart', async () => {
   const { createElement } = await import('react')
   return { default: () => createElement('div', { 'data-testid': 'echart' }) }
 })
-import { createProfile, deleteProfile, fetchBreakdown, fetchProfiles, updateProfile } from '../api/paycheck'
+import { createProfile, deleteProfile, fetchBreakdown, fetchProfiles, previewPaycheck, updateProfile } from '../api/paycheck'
 import { fetchHousehold } from '../api/household'
 
 // "Discard draft" in the Paycheck page's New profile form (2026-12-09 dialog polish spec §5). Every figure is
@@ -74,10 +74,21 @@ function breakdownOf(profile: PaycheckProfileOut): PaycheckBreakdownOut {
   }
 }
 
-function renderPage() {
+// The Try it card's payload is the sandbox's own business (TryItPanel.test.tsx pins its figures): here its
+// lines only have to be present, so one flat block of zeros stands in for all of them.
+const ZERO_LINES = {
+  gross: '0.00', trad_401k: '0.00', dental_vision: '0.00', hsa: '0.00', taxable: '0.00', withholding: '0.00',
+  post_tax: '0.00', roth_401k: '0.00', after_tax_401k: '0.00', espp: '0.00', net_pay: '0.00', savings: '0.00',
+}
+function previewOf(profile: PaycheckProfileOut) {
+  const block = { baseline: ZERO_LINES, scenario: ZERO_LINES, delta: ZERO_LINES }
+  return { profile, per_check: block, monthly: block, annual: block, pace: { baseline: [], scenario: [] }, changed: [], warnings: [] }
+}
+
+function renderPage(entry = '/paycheck?section=profiles') {
   return render(
     <ToastProvider>
-      <MemoryRouter initialEntries={['/paycheck?section=profiles']}>
+      <MemoryRouter initialEntries={[entry]}>
         <DetailPanelProvider>
           <PaycheckPage />
         </DetailPanelProvider>
@@ -194,6 +205,67 @@ describe('PaycheckPage — Discard draft in the New profile form', () => {
     expect(box('Annual salary').value).toBe('$90,000.00')
     expect(discard()).toBeNull()
     expect(slot().textContent).toBe('+ New profile')
+  })
+
+  it("throws an Apply's scenario away: a copy of the latest again, and the dialog's words say so", async () => {
+    vi.mocked(previewPaycheck).mockResolvedValue(previewOf(SPRING))
+    renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
+    await screen.findByText('Payroll savings')
+    fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
+    const dialog = await screen.findByRole('dialog', { name: 'New profile' })
+    const subtitle = () => dialog.querySelector('.dialog-subtitle')?.textContent
+    // The Apply's form holds the scenario tried, its date the first of next month: a draft from the start.
+    expect(subtitle()).toBe('starts from the changes you tried')
+    expect(box('Traditional 401(k) %').value).toBe('20%')
+    expect(box('Effective date').value).toMatch(/^\d{4}-\d{2}-01$/)
+    expect(slot().textContent).toBe('+ New profile · draft kept')
+
+    press(discard()!)
+
+    // The latest row's 8% again, no date, and the words name the copy, not the changes tried.
+    expect(box('Traditional 401(k) %').value).toBe('8%')
+    expect(box('Effective date').value).toBe('')
+    expect(subtitle()).toBe('starts as a copy of the latest profile')
+    expect(newProfile()).toBe(dialog)
+    expect(document.activeElement).toBe(box('Effective date'))
+    expect(discard()).toBeNull()
+    expect(slot().textContent).toBe('+ New profile')
+    expect(createProfile).not.toHaveBeenCalled()
+  })
+
+  it('leaves alone a landing held for the dialog: the edited row still lands on Close after a Discard', async () => {
+    const CORRECTED: PaycheckProfileListItem = { ...WINTER, notes: 'winter row, corrected' }
+    let reload!: () => void
+    vi.mocked(fetchProfiles)
+      .mockResolvedValueOnce([SPRING, WINTER])
+      .mockReturnValueOnce(new Promise((resolve) => { reload = () => resolve([SPRING, CORRECTED]) }))
+    vi.mocked(updateProfile).mockResolvedValue(CORRECTED)
+    renderPage()
+    press(await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2030' }))
+    const edit = screen.getByRole('dialog', { name: 'Edit profile' })
+    fireEvent.change(within(edit).getByLabelText('Notes'), { target: { value: 'winter row, corrected' } })
+    press(within(edit).getByRole('button', { name: 'Save profile' }))
+    // The edit is in and its dialog gone; the list's reload is still out.
+    await act(async () => {})
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // New profile, opened during the reload and typed in. The reload lands under it: the edited row's landing
+    // is held for the dialog, which stays open over the typing (the save ends dirty, not saved).
+    await openNewProfile()
+    type('Effective date', '2031-09-01')
+    await act(async () => { reload() })
+    const winterRow = () => document.querySelector('[data-profile-id="22"]')!
+    expect(newProfile()).toBeTruthy()
+    expect(winterRow().hasAttribute('data-flash')).toBe(false)
+
+    press(discard()!)
+    expect(box('Effective date').value).toBe('')
+    expect(discard()).toBeNull()
+    fireEvent.click(within(newProfile()).getByRole('button', { name: 'Close the new profile form' }))
+
+    // On Close the held landing plays, the Discard between: the edited row flashes.
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(winterRow().hasAttribute('data-flash')).toBe(true)
   })
 
   it('never shows during an edit', async () => {

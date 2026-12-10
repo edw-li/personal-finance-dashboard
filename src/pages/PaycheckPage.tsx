@@ -1239,13 +1239,18 @@ function ProfilesPanel({
             <FormInsetClose inset={dialog} what="new profile" />
             {/* Discard draft (2026-12-09 dialog polish spec §5): for the draft the slot calls kept. The new
                 profile an add's save leaves — a copy of the latest, its date and note blank — read clean
-                again (an Apply's scenario included), its refusals cleared. */}
+                again (an Apply's scenario included), its refusals cleared. The clean seed moves with it, as
+                an add's save moves it (`saved` with no row, DividendsPanel's carry-forward): `begin` would
+                also drop a landing still pending — an edit saved a moment ago, its row held for this dialog. */}
             <FormInsetDiscard
               inset={dialog}
               draft={feedback.dirty && editingId === null}
               what="new profile"
               onDiscard={() => {
-                stopEditing(latestOf(current.current.profiles))
+                const next = newProfileForm(latestOf(current.current.profiles))
+                setForm(next)
+                setFromApply(false)
+                feedback.saved(next, null, false)
                 setError(null)
                 saveState.clearError()
               }}
