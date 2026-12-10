@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { ChevronLeft, Layers, Maximize2, Minimize2, PanelRight, X } from 'lucide-react'
 import { MOTION_MS } from '../../theme/motion'
 import { prefersReducedMotion } from '../useReducedMotion'
+import { popoverOpen } from '../usePopoverDismiss'
 import { holdPosition } from '../shell/holdPosition'
 import Segmented from '../shell/Segmented'
 import type { SegmentedOption } from '../shell/Segmented'
@@ -361,8 +362,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   const beating = useRef(false)
   // The press began on the backdrop (M13): only a press that begins AND ends there closes.
   const backdropPress = useRef(false)
-  // The press under way began while a question was open — ours, or any bubble over the dialog: it is that
-  // question's answer, and its click is no press on the header's ‹ or × either.
+  // The press under way began while a question was open — ours, or any bubble over the dialog — or a popover
+  // (usePopoverDismiss): it is that question's answer, or that popover's close, and its click is no press on the
+  // header's ‹ or × either.
   const pressAnswered = useRef(false)
   // "Discard your changes?" is open (2026-12-09 dialog polish spec D35, dialog/discard.ts): a close asked
   // now does nothing more, and a press that begins now answers the question — it is no press on the dim.
@@ -1044,8 +1046,9 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
             onPointerDown={(event) => {
               // While a question is open — "Discard your changes?", or any bubble the dialog's content asked
               // ("Delete 2025…", a year's own discard) — the press answers it, and is never a press on the dim
-              // nor on the header's ‹ or × (pressWasAnswer).
-              const answering = questionOpen.current || confirmAsking()
+              // nor on the header's ‹ or × (pressWasAnswer). So with a popover open (a reward condition): the press
+              // closes it, as Escape does, and nothing more. Its own listener, on the document, runs after this one.
+              const answering = questionOpen.current || confirmAsking() || popoverOpen()
               pressAnswered.current = answering
               backdropPress.current = (event.target as Element).classList.contains('dialog-backdrop') && !answering
             }}

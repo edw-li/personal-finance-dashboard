@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { usePopoverDismiss } from './usePopoverDismiss'
+import { popoverOpen, usePopoverDismiss } from './usePopoverDismiss'
 
 const onClose = vi.fn()
 afterEach(() => { cleanup(); onClose.mockClear() })
@@ -67,5 +67,30 @@ describe('usePopoverDismiss', () => {
     fireEvent.pointerDown(screen.getByText('elsewhere'))
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+// The dialog layer reads it as a press begins (2026-12-09 dialog polish spec §4.1): a press that closes a popover
+// is never also a press on the dim.
+describe('popoverOpen', () => {
+  it('is up while any popover is open: it opens and closes, two are open at once, one unmounts open', () => {
+    const toggle = (view: ReturnType<typeof render>) => fireEvent.click(within(view.container).getByRole('button', { name: 'Customize' }))
+    expect(popoverOpen()).toBe(false)
+    const first = render(createElement(Harness, { initiallyOpen: false }))
+    expect(popoverOpen()).toBe(false)
+    toggle(first)
+    expect(popoverOpen()).toBe(true)
+    // A render that subscribes it afresh (a new onClose each time) still counts it once.
+    first.rerender(createElement(Harness, { initiallyOpen: false }))
+    toggle(first)
+    expect(popoverOpen()).toBe(false)
+    // Two at once: closing one leaves the other open.
+    toggle(first)
+    const second = render(createElement(Harness))
+    toggle(first)
+    expect(popoverOpen()).toBe(true)
+    // Unmounted while open, it is open no more.
+    second.unmount()
+    expect(popoverOpen()).toBe(false)
   })
 })

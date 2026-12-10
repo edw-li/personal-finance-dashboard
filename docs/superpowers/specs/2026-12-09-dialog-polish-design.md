@@ -321,8 +321,9 @@ Replaces D6 ("the backdrop closes info dialogs, never forms").
   outside it answers it (Cancel). Such a press never also counts as a press on the dim or on the header's ‹ or ×.
   The bubble can be "Discard your changes?", or one the dialog's content asked: "Delete 2025…", or the "Discard
   unsaved changes for {year}?" that Create year and Change to {status} ask. The layer reads whether anything asks
-  (`useConfirmAsking`) as the press begins. A keyboard's click on the ‹ or × (detail 0) is always the reader's
-  word.
+  (`useConfirmAsking`) as the press begins. An anchored popover open in the dialog (`usePopoverDismiss`: a card's
+  reward condition) is the same: a press outside it closes it, as Escape does, and nothing more (`popoverOpen()`,
+  read as the press begins). A keyboard's click on the ‹ or × (detail 0) is always the reader's word.
 - The question in §4.2 decides whether a form with unsaved input closes or asks first.
 - `useFormDialog` stops passing `closeOnBackdrop: false`. So do the page dialogs that pass it today:
   - EventDetails, the comp review dialogs, AllocationTargetEditor, the set-price dialog;

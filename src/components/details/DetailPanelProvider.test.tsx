@@ -1,12 +1,13 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react'
-import { startTransition, useLayoutEffect, useRef } from 'react'
-import { flushSync } from 'react-dom'
+import { startTransition, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal, flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider, { defaultPanelWidth, MODE_STORAGE_KEY, panelGeometry, useDetailPanel, WIDTH_STORAGE_KEY } from './DetailPanelProvider'
 import type { DetailPanelRequest } from './DetailPanelProvider'
 import { useInDialog } from './inDialog'
 import { useDialogHolder } from '../dialog/dialogHolder'
 import { ConfirmProvider } from '../feedback/confirm'
+import { usePopoverDismiss } from '../usePopoverDismiss'
 import { MOTION_MS } from '../../theme/motion'
 import { installRealisticFocus, pressDown, pressLikeABrowser, pressUp } from '../../testing/realisticFocus'
 
@@ -686,6 +687,44 @@ describe('the dialog layer', () => {
       act(() => panel().open(request('pinned', 'Pinned', { closeOnBackdrop: false })))
       pressBackdrop()
       expect(dialogOf('Pinned')).toBeTruthy()
+    })
+
+    // 2026-12-09 dialog polish spec §4.1: a press outside an anchored popover in a dialog — a reward condition,
+    // closed by usePopoverDismiss — closes the popover, as Escape does, and nothing more. The layer reads the open
+    // popover as the press begins: its handler on <body> runs before the popover's own, on the document.
+    it('a press on the dim with a popover open in the dialog closes the popover only — and so does one on the ×', () => {
+      /** RewardCondition's shape: a trigger in the dialog, its surface portaled to <body>. */
+      function RewardPopover() {
+        const [open, setOpen] = useState(false)
+        const triggerRef = useRef<HTMLButtonElement>(null)
+        const surfaceRef = useRef<HTMLDivElement>(null)
+        const close = useCallback(() => setOpen(false), [])
+        usePopoverDismiss(open, close, triggerRef, surfaceRef)
+        return <>
+          <button ref={triggerRef} type="button" aria-expanded={open} onClick={() => setOpen((was) => !was)}>Reward condition</button>
+          {open && createPortal(<div ref={surfaceRef} className="reward-condition-popover">3% back on groceries</div>, document.body)}
+        </>
+      }
+      const closed: string[] = []
+      render(<DetailPanelProvider><Capture /></DetailPanelProvider>)
+      act(() => panel().open(request('card', 'Edit card', { content: <RewardPopover />, onClose: () => closed.push('card') })))
+      const condition = () => screen.queryByText('3% back on groceries')
+      const openIt = () => fireEvent.click(screen.getByRole('button', { name: 'Reward condition' }))
+      openIt()
+      expect(condition()).toBeTruthy()
+      // pointerdown, mousedown, pointerup, mouseup, click: the browser's order.
+      pressLikeABrowser(backdrop())
+      expect(condition()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      openIt()
+      pressLikeABrowser(closeOf(dialogOf('Edit card')))
+      expect(condition()).toBeNull()
+      expect(dialogOf('Edit card')).toBeTruthy()
+      expect(closed).toEqual([])
+      // The popover gone, a press on the dim is the reader's word again.
+      pressLikeABrowser(backdrop())
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(closed).toEqual(['card'])
     })
 
     // Round 3 (the Calendar review): a press on the scrim moves no caret. A browser's mousedown on what cannot
