@@ -694,13 +694,15 @@ export default function DetailPanelProvider({ children, backClosesDialogs = fals
     const dialogsNow = stackRef.current.filter(isDialog)
     closeAtReadersWord(questionOpen, confirm, closeRef.current ?? dialogRef.current, dialogsNow.slice(-1), stepDialogBack, caretToKeep(bodyCaret.current, dialogsNow.at(-1)?.id))
   }, [confirm, stepDialogBack])
-  // A browser Back off the dialog entry is the reader's word, as Escape is (§4.3 step 3); a busy top
-  // dialog only swallows it (§4.4). A layout effect, so StrictMode's rehearsal detaches and attaches again.
+  // A browser Back off the dialog entry is the reader's word, as Escape is (§4.3 step 3): one level back, asking
+  // "Discard your changes?" first when the top dialog is unsaved (D35). The layer stays open while it asks, so the
+  // swallowed pop's entry is taken back; Discard closes it and the entry is released. A busy top dialog only
+  // swallows it (§4.4). A layout effect, so StrictMode's rehearsal detaches and attaches again.
   useLayoutEffect(() => dialogHistory.attach({
-    onBack: () => stepDialogBack(),
+    onBack: () => readerStepBack(),
     hasDialogs: () => stackRef.current.some(isDialog),
     topBusy: () => stackRef.current.filter(isDialog).at(-1)?.busy === true,
-  }), [dialogHistory, stepDialogBack])
+  }), [dialogHistory, readerStepBack])
 
   const closeFromBackdrop = () => {
     const pressed = backdropPress.current

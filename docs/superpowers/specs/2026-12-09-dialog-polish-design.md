@@ -516,7 +516,8 @@ loads: `popstate` (step 2), and the reader's input (step 1), which is the docume
 `popstate` listener at the provider's history, and its detach points it away. The provider makes the history in
 its first render (a `<Dialog>` open on mount arms before the provider's effects run) and attaches it from a layout
 effect, so StrictMode's rehearsal detaches and attaches again. It calls `arm()` and `release()` from `applyLayers`
-(where the layer's emptiness is already decided) and `onBack` from the handler of step 3, and renders the child of
+(where the layer's emptiness is already decided) and `onBack` — its `readerStepBack`, which asks first (§4.2) — from
+the handler of step 3, and renders the child of
 step 7 (`dialog/DialogHistoryTracker.tsx`) when `backClosesDialogs` is set.
 
 ### 4.4 Busy, unchanged

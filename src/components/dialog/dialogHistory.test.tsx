@@ -4,6 +4,7 @@ import { BrowserRouter, Link, MemoryRouter, Outlet, Route, Routes, useLocation, 
 import type { Location } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DetailPanelProvider, { useDetailPanel } from '../details/DetailPanelProvider'
+import { ConfirmProvider } from '../feedback/confirm'
 import Dialog from './Dialog'
 import { createDialogHistory, isDialogEntry, trustInputForTests } from './dialogHistory'
 
@@ -99,6 +100,19 @@ function FormPage() {
   </>
 }
 
+/** A page-owned form with typed input (2026-12-09 dialog polish spec D35): the reader's closes, the browser's
+ *  Back among them, ask "Discard your changes?" first. */
+function UnsavedPage() {
+  const [open, setOpen] = useState(false)
+  return <>
+    <h1>Unsaved page</h1>
+    <button type="button" onClick={() => setOpen(true)}>Edit record</button>
+    <Dialog id="edit-record" open={open} title="Edit record" unsaved onClose={() => setOpen(false)}>
+      <input aria-label="Record name" defaultValue="Typed" />
+    </Dialog>
+  </>
+}
+
 /** The provider as the app mounts it: a layout route's element, inside the BrowserRouter, opted in. A
  *  page test's provider does not opt in. */
 function Shell({ optIn }: { optIn: boolean }) {
@@ -111,6 +125,7 @@ function routesWith(optIn: boolean) {
       <Route element={<Shell optIn={optIn} />}>
         <Route path="/" element={<Home />} />
         <Route path="/form" element={<FormPage />} />
+        <Route path="/unsaved" element={<UnsavedPage />} />
         <Route path="/other" element={<><h1>Other page</h1><Link to="/">Go home</Link></>} />
       </Route>
     </Routes>
@@ -430,6 +445,51 @@ describe('Back closes the top dialog (spec §4.3, D36)', () => {
     expect(isDialogEntry(state())).toBe(false)
     expect(window.location.pathname).toBe('/form')
     expect(routerSide).not.toHaveBeenCalled()
+  })
+
+  it('asks "Discard your changes?" before a Back throws typed input away (D35): the dialog stays on its entry, taken back by a step forward; Keep editing keeps it armed; Discard closes it and steps back over the entry', async () => {
+    window.history.replaceState(null, '', '/unsaved')
+    const pops = watchPops()
+    const routerSide = routerSideSpy()
+    render(<ConfirmProvider><BrowserRouter>{routes}</BrowserRouter></ConfirmProvider>)
+    const length = window.history.length
+    const base = idx()!
+    const question = () => screen.queryByRole('alertdialog', { name: 'Discard your changes?' })
+    click('Edit record')
+    expect(idx()).toBe(base + 1)
+    const pushes = watchPushes()
+    const seen = rendered.length
+
+    window.history.back()
+    await waitFor(() => expect(question()).toBeTruthy())
+    await waitFor(() => expect(pops).toHaveLength(2))
+    await ticks()
+    expect(screen.getByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+    expect(isDialogEntry(state())).toBe(true)
+    expect(idx()).toBe(base + 1)
+
+    // Keep editing closes nothing, and the entry is still the layer's: the next Back asks again.
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await act(async () => {})
+    expect(question()).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+    window.history.back()
+    await waitFor(() => expect(question()).toBeTruthy())
+    await waitFor(() => expect(pops).toHaveLength(4))
+    await ticks()
+    expect(isDialogEntry(state())).toBe(true)
+
+    // Discard: the page lets its dialog go, and the layer steps back over its entry, the address as it was.
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(dialog()).toBeNull())
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    expect(isDialogEntry(state())).toBe(false)
+    expect(window.location.pathname).toBe('/unsaved')
+    expect(window.history.length).toBe(length + 1)
+    expect(pushes).not.toHaveBeenCalled()
+    expect(routerSide).not.toHaveBeenCalled()
+    expect(rendered.length).toBe(seen)
   })
 })
 
