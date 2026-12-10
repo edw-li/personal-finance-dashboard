@@ -1281,18 +1281,33 @@ describe('the frame (2026-12-09 dialog polish §1, §2, §8.1)', () => {
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
 
-  it('places the dialog on top by script, centered in the layer, and afresh when Back returns to the one below (D27)', () => {
-    // An 800px window; the first dialog is 300px tall, the second 500px. A ResizeObserver exists (a
-    // stub that never fires): without one the CSS fallback stands, by design.
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  it('places the dialog on top by script: centered on open, held past the settle window, afresh when Back returns to the one below (D27, D28)', () => {
+    // An 800px window; the first dialog is 300px tall, the second 500px. Each ResizeObserver is recorded
+    // and fired by hand (without one the CSS fallback stands, by design): one per dialog on top.
+    vi.useFakeTimers()
+    type Observed = { fire: () => void; targets: Element[]; disconnected: boolean }
+    const observers: Observed[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly record: Observed
+      constructor(callback: () => void) {
+        this.record = { fire: () => callback(), targets: [], disconnected: false }
+        observers.push(this.record)
+      }
+      observe(target: Element) { this.record.targets.push(target) }
+      unobserve() {}
+      disconnect() { this.record.disconnected = true }
+    })
+    // The frame's own: the observers that watch a dialog's content (a BusyButton keeps one of its own).
+    const frames = () => observers.filter((observer) => observer.targets.some((target) => target.classList.contains('dialog-content')))
+    const heights: Record<string, number> = { First: 300, Second: 500 }
     const height = window.innerHeight
     Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true })
     vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
       return this.classList.contains('dialog-layer') ? 800 : 0
     })
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const title = this.matches('section.dialog') ? this.querySelector('.dialog-title')?.textContent : null
-      const tall = title === 'First' ? 300 : title === 'Second' ? 500 : 0
+      const title = this.matches('section.dialog') ? this.querySelector('.dialog-title')?.textContent ?? '' : ''
+      const tall = heights[title] ?? 0
       return { top: 0, bottom: tall, left: 0, right: 0, width: 0, height: tall, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
     })
     try {
@@ -1302,14 +1317,24 @@ describe('the frame (2026-12-09 dialog polish §1, §2, §8.1)', () => {
       expect(top('First')).toBe('250px')
       act(() => panel().open(request('second', 'Second')))
       expect(top('Second')).toBe('150px')
-      // Written by script, never through React: a provider re-render leaves it where it is.
+      expect(frames().map((observer) => observer.disconnected)).toEqual([true, false])
+      // Past the settle window (it opens at the first frame and lasts MOTION_MS.fast), a size change holds
+      // the top: 150 + 560 ≤ 800 − 48. Re-centered, the dialog would stand at 120.
+      act(() => vi.advanceTimersByTime(16 + MOTION_MS.fast))
+      heights.Second = 560
+      act(() => frames()[1].fire())
+      expect(top('Second')).toBe('150px')
+      // Written by script, never through React: a provider re-render neither resets it nor attaches afresh.
       act(() => panel().update('second', { busy: true }))
       act(() => panel().update('second', { busy: false }))
       expect(top('Second')).toBe('150px')
+      expect(frames()).toHaveLength(2)
       fireEvent.click(within(dialogOf('Second')).getByRole('button', { name: 'Back to First' }))
       expect(top('First')).toBe('250px')
+      expect(frames().map((observer) => observer.disconnected)).toEqual([true, true, false])
     } finally {
       Object.defineProperty(window, 'innerHeight', { value: height, configurable: true })
+      vi.useRealTimers()
     }
   })
 })
