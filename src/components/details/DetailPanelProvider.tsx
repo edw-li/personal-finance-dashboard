@@ -24,6 +24,8 @@ import { wheelThrough } from '../dialog/wheelThrough'
 import type { DialogExitOptions } from '../dialog/dialogHolder'
 import { showGhostPhase, stageSuccess } from '../dialog/successBeat'
 import type { GhostPhase } from '../dialog/successBeat'
+import { asStackCopy, placeOf } from '../dialog/stackCopy'
+import type { StackMove, StackPlace } from '../dialog/stackCopy'
 import { InDialogContext } from './inDialog'
 import './details.css'
 import '../dialog/dialog.css'
@@ -274,10 +276,18 @@ function trapPanelTab(event: KeyboardEvent, panel: HTMLElement | null) {
   }
 }
 
-/** An exit copy armed for the commit about to change the dialog layer (armExitCopy): the still copy, and whether
- *  its page's close was a save resolving (2026-12-09 dialog polish spec §6.1). */
+/** An exit copy armed for the commit about to change the dialog layer (armExitCopy): the still copy, where the
+ *  dialog stood (a pop lays it there, §3.2), and whether its page's close was a save resolving (2026-12-09 dialog
+ *  polish spec §6.1). */
 interface ArmedCopy extends DialogSnapshot {
+  place: StackPlace
   beat: boolean
+}
+
+/** A stacked dialog's outgoing copy (spec §3.2), laid where it stood while it slides away. */
+interface StackCopy extends DialogSnapshot {
+  place: StackPlace
+  leave: StackMove
 }
 
 /** The dialog layer's exit copy on screen. `phase`: held still for the success beat, then the fade every exit has.
@@ -310,6 +320,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
   // The dialog layer's exit copy: a still snapshot of the dialog that closed (dialog/snapshot.ts), holding its
   // success beat first when its page's save closed it (dialog/successBeat.ts).
   const [dialogGhost, setDialogGhost] = useState<DialogGhost | null>(null)
+  // Stacked dialogs slide sideways (dialog/stackCopy.ts): the outgoing top's copy, and the dialog that came on
+  // top by that push or pop, whose section enters from the other side for as long as it stays on top.
+  const [stackCopy, setStackCopy] = useState<StackCopy | null>(null)
+  const [entered, setEntered] = useState<{ id: string; move: StackMove } | null>(null)
   // Where a closed keepMounted <Dialog> parks its content (dialog/dialogHolder.ts): one hidden div
   // under <body>, attached for the provider's lifetime.
   const [holder] = useState(() => {
@@ -440,7 +454,8 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     const element = dialogRef.current
     const beat = options?.beat === true
     if (element === null || typeof element.animate !== 'function' || (prefersReducedMotion() && !beat)) return
-    const copy: ArmedCopy = { ...snapshotDialog(element), beat }
+    // Measured now too: by the time the entry closes, its page's content may already be gone from it.
+    const copy: ArmedCopy = { ...snapshotDialog(element), place: placeOf(element), beat }
     exitCopy.current = copy
     window.setTimeout(() => {
       if (exitCopy.current === copy) exitCopy.current = null
@@ -466,8 +481,23 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     setDialogGhost({ ...snapshotDialog(element), phase: 'fade', held: false })
   }, [])
 
+  /** The top changes and dialogs remain (2026-12-09 dialog polish spec §3.2): the outgoing dialog's copy slides
+   *  out one way — left for a push, right for a pop — as `entering` comes in from the other. Copied NOW, before
+   *  the commit that changes the top; a pop its page made brings the copy its <Dialog> armed before that commit
+   *  touched the DOM (I-1), left armed — the same commit may yet empty the layer, and the exit fades it then. A
+   *  slide never plays a beat: a save that closes onto the dialog below slides back (§6.1). Under reduced motion,
+   *  or without Web Animations, the swap is instant, as it was. */
+  const beginStackSlide = useCallback((move: StackMove, entering: string) => {
+    const element = dialogRef.current
+    if (element === null || typeof element.animate !== 'function' || prefersReducedMotion()) return
+    const copy = (move === 'pop' ? exitCopy.current : null) ?? { ...snapshotDialog(element), place: placeOf(element) }
+    setStackCopy({ key: copy.key, node: copy.node, restoreScroll: copy.restoreScroll, place: copy.place, leave: move })
+    setEntered({ id: entering, move })
+  }, [])
+
   /** Commit `next`, with everything the entries it drops set off — the dialog layer's caret return (I1)
-   *  and exit copy, the dock's ghost, focus return and hold — but no onClose: callers decide whose runs. */
+   *  and exit copy or stacked slide, the dock's ghost, focus return and hold — but no onClose: callers decide
+   *  whose runs. */
   const settle = useCallback((next: DetailPanelRequest[]) => {
     const current = stackRef.current
     const staying = new Set(next.map((entry) => entry.id))
@@ -476,7 +506,14 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
     if (top !== undefined && !staying.has(top.id)) {
       const to = dialogsBefore.filter((entry) => !staying.has(entry.id)).map((entry) => entry.returnTo)
       dialogFocus.current = { to, stack: next }
-      if (!next.some(isDialog)) beginDialogExit()
+      const below = next.filter(isDialog).at(-1)
+      if (below !== undefined) beginStackSlide('pop', below.id)
+      else {
+        beginDialogExit()
+        // The layer empties: a slide still under way goes with it.
+        setStackCopy(null)
+        setEntered(null)
+      }
     }
     const docksBefore = current.filter(isDock)
     if (docksBefore.length > 0 && !next.some(isDock)) {
@@ -486,7 +523,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       if (modeRef.current === 'dock') holdAnchor(docksBefore.find((entry) => entry.anchor)?.anchor)
     }
     commit(next)
-  }, [beginDialogExit, beginExit, commit])
+  }, [beginDialogExit, beginExit, beginStackSlide, commit])
 
   /** Put these dialog entries away at the reader's word — ×, Escape, the backdrop, Back — or for
    *  close() with no id (I3, I5). A provider-owned entry leaves now; a page-owned one (`controlled`) is
@@ -549,8 +586,10 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       for (const closed of [...above].reverse()) closed.onClose?.()
       return
     }
+    // A dialog over another: the one it covers slides out as it comes in (spec §3.2).
+    if (current.some(isDialog)) beginStackSlide('push', request.id)
     commit([...current, { ...request, returnTo: orElse(request.returnTo, focused) }])
-  }, [armExitCopy, commit, settle])
+  }, [armExitCopy, beginStackSlide, commit, settle])
 
   const update = useCallback((id: string, request: Partial<Omit<DetailPanelRequest, 'id'>>) => {
     const current = stackRef.current
@@ -824,6 +863,12 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
       : window.setTimeout(() => setDialogGhost(null), MOTION_MS.fast + 50)
     return () => window.clearTimeout(timer)
   }, [dialogGhost])
+  // A stacked slide's copy goes on its animationend, or on this timer (the ghost's rule, spec §3.2).
+  useEffect(() => {
+    if (stackCopy === null) return
+    const timer = window.setTimeout(() => setStackCopy(null), MOTION_MS.glide + 50)
+    return () => window.clearTimeout(timer)
+  }, [stackCopy])
 
   // The beat, as the keydown listener reads it; and a navigation (Back, Forward) ends it. Bubble phase on purpose:
   // the dialog history's own pops (spec §4.3) are swallowed in the capture phase and never reach it.
@@ -983,6 +1028,26 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
                 browser lets cancel the focus change. The click still comes (M13) and closes where it may. */}
             {/* A wheel over the dim scrolls the page, by script, under the kept lock (2026-12-09 dialog polish D31). */}
             <div className="dialog-backdrop" aria-hidden="true" onMouseDown={(event) => event.preventDefault()} onClick={closeFromBackdrop} onWheel={wheelThrough} />
+            {/* Stacked dialogs slide sideways (2026-12-09 dialog polish spec §3.2): the outgoing top's still copy,
+                laid exactly where it stood, leaves to one side as the new top comes in from the other. Before the
+                section, so the section paints over it; inert, aria-hidden, and it takes no press (dialog.css). */}
+            {stackCopy !== null && (
+              <div
+                key={stackCopy.key}
+                className="dialog-stack-copy"
+                data-leave={stackCopy.leave}
+                style={{ top: stackCopy.place.top, left: stackCopy.place.left, width: stackCopy.place.width, height: stackCopy.place.height }}
+                aria-hidden="true"
+                inert
+                ref={(wrapper) => {
+                  if (wrapper === null || stackCopy.node.parentNode === wrapper) return
+                  asStackCopy(stackCopy.node)
+                  wrapper.appendChild(stackCopy.node)
+                  stackCopy.restoreScroll()
+                }}
+                onAnimationEnd={(event) => { if (event.target === event.currentTarget) setStackCopy(null) }}
+              />
+            )}
             {/* The subtitle describes the dialog (round 3): a screen reader reads it on open — the calendar
                 day's "{n} events", a form's mode words. */}
             <section
@@ -994,6 +1059,7 @@ export default function DetailPanelProvider({ children }: { children: ReactNode 
               aria-labelledby={dialogTitleId}
               aria-describedby={dialog.subtitle ? dialogSubtitleId : undefined}
               tabIndex={-1}
+              data-enter={entered !== null && entered.id === dialog.id ? entered.move : undefined}
             >
               <header className="dialog-header">
                 {dialogBelow !== undefined && (

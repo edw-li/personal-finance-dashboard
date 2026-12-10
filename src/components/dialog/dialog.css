@@ -354,3 +354,42 @@
   .dialog.is-beat { animation: none; }
   .dialog-layer.is-beating:not(.is-leaving) .dialog-backdrop { animation: none; }
 }
+
+/* ── Copies: stacked dialogs slide sideways (2026-12-09 dialog polish spec §3.2; lane F) ──────────────────────
+   Appended as one block, apart from the rules above. When a dialog opens over another (a push) or the one below
+   comes back (a pop), the outgoing dialog's still copy is laid in the live layer exactly where it stood — before
+   the live section, so the section paints over it — and leaves 16px to one side as it fades, while the new top
+   (data-enter) comes in from 16px on the other: a push leaves to the left, a pop to the right. Both over --t-glide.
+   The new top's entrance has no fill, so no transform outlives it (§0); the copy holds its last frame until the
+   provider removes it. The provider lays a copy only where motion is allowed; were one ever shown without its
+   animation, it would be invisible. */
+.dialog-stack-copy {
+  position: absolute;
+  margin: 0;
+  opacity: 0;
+}
+
+.dialog-stack-copy,
+.dialog-stack-copy * {
+  pointer-events: none;
+}
+
+/* The copy fills the box it was measured in, whatever the dialog's own width and height rules make of that box. */
+.dialog-stack-copy > .dialog {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-stack-copy > .dialog { animation: none; }
+  .dialog-stack-copy[data-leave='push'] { animation: dialog-push-out var(--t-glide) var(--ease-out) both; }
+  .dialog-stack-copy[data-leave='pop'] { animation: dialog-pop-out var(--t-glide) var(--ease-out) both; }
+  .dialog[data-enter='push'] { animation: dialog-push-in var(--t-glide) var(--ease-out); }
+  .dialog[data-enter='pop'] { animation: dialog-pop-in var(--t-glide) var(--ease-out); }
+  @keyframes dialog-push-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-16px); } }
+  @keyframes dialog-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(16px); } }
+  @keyframes dialog-push-in { from { opacity: 0; transform: translateX(16px); } }
+  @keyframes dialog-pop-in { from { opacity: 0; transform: translateX(-16px); } }
+}
