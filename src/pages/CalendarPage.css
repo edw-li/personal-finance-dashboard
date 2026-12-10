@@ -545,6 +545,12 @@
   color: var(--muted);
 }
 
+/* Its "Unsaved changes" (2026-12-09 dialog polish spec §5) centres on the buttons' line, as the budget editor's
+   status does in its own end-aligned row (budgets.css). */
+.cal-figure-form .save-status {
+  align-self: center;
+}
+
 /* The day dialog (2026-12-09 dialog surfaces §8 P5): the day drawer's rows in a dialog body, which brings the
    surface, the header, the padding and the one scroll (dialog.css). The cash line is a plain muted line under
    the header. The rows run edge to edge as they did in the drawer: they bleed through the body's side padding

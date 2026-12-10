@@ -57,10 +57,14 @@ export default function EventDetails({
   // unknown figure among known ones.
   const priced = event.items.some((item) => item.amount !== null)
   const figureValid = figureBox.trim() === '' || isAmount(figureBox, { expressions: false })
-  // What a close would throw away (2026-12-09 dialog polish §4.2, D34): both boxes are seeded afresh as
-  // the dialog opens, so a figure or a note typed and not saved is lost — ×, Escape and the dim ask first.
-  const figureUnsaved =
-    figureBox !== (event.amount_overridden ? (event.amount ?? '') : '') || noteBox !== (event.note ?? '')
+  // What Your figure's boxes open on: the stored figure (none while the estimate stands) and the note. A close
+  // keeps nothing — the next open seeds them again — so what was typed over these is what a close loses.
+  const figureSeed = event.amount_overridden ? (event.amount ?? '') : ''
+  const noteSeed = event.note ?? ''
+  /** Closing Your figure now would lose typed input (2026-12-09 dialog polish spec §4.2, §5): its figure or its
+   *  note differs from what the dialog opened on. Never while its save is on the wire. Its foot says
+   *  "Unsaved changes" while this holds, and the dialog's `unsaved` is this same word. */
+  const unsaved = figureOpen && !saving && (figureBox !== figureSeed || noteBox !== noteSeed)
 
   const saveFigure = () => {
     if (!figureValid) return
@@ -171,8 +175,8 @@ export default function EventDetails({
             ref={figureButtonRef}
             aria-haspopup="dialog"
             onClick={() => {
-              setFigureBox(event.amount_overridden ? (event.amount ?? '') : '')
-              setNoteBox(event.note ?? '')
+              setFigureBox(figureSeed)
+              setNoteBox(noteSeed)
               setFigureOpen(true)
             }}
           >
@@ -200,7 +204,7 @@ export default function EventDetails({
           open={figureOpen}
           title={`Your figure — ${event.label}`}
           size="s"
-          unsaved={figureUnsaved}
+          unsaved={unsaved}
           busy={saving}
           returnTo={figureButtonRef}
           initialFocus={FIELDS}
@@ -239,6 +243,9 @@ export default function EventDetails({
             <BusyButton type="button" className="button" onClick={closeFigure}>
               Cancel
             </BusyButton>
+            {/* SaveStatus's dirty line, beside Save (2026-12-09 dialog polish spec §5): this form has no save
+                state of its own to say it. */}
+            {unsaved && <span className="save-status save-status-dirty">Unsaved changes</span>}
           </form>
         </Dialog>
       )}
