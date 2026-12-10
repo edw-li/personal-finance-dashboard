@@ -159,6 +159,12 @@ function stubActivation(hasBeenActive: boolean) {
   undo.push(() => { delete (window.navigator as { userActivation?: unknown }).userActivation })
 }
 
+/** The Navigation API's canGoForward, as Chromium answers it; jsdom has no Navigation API. */
+function stubNavigation(canGoForward: boolean) {
+  Object.defineProperty(window, 'navigation', { configurable: true, value: { canGoForward } })
+  undo.push(() => { delete (window as { navigation?: unknown }).navigation })
+}
+
 /** jsdom's events are all a script's (isTrusted false): from here on they count as the reader's input. */
 function trustInput() {
   trustInputForTests(true)
@@ -641,21 +647,27 @@ describe('stale dialog entries (spec §4.3 steps 4 and 6)', () => {
     expect(idx()).toBe(base + 2)
   })
 
-  it('Forward onto a stale entry at the end of history stays swallowed: same page, same address', async () => {
+  it("Forward onto a stale entry at the end of history takes the router's location: where the skip goes nowhere, the address still matches the page", async () => {
     const routerSide = routerSideSpy()
     renderApp()
     const base = idx()!
-    const href = window.location.href
     click('Open first')
     closeX()
     await waitFor(() => expect(idx()).toBe(base))
     await ticks()
+    // The page's own month step replaces its entry; the old dialog entry, ahead, keeps the month before.
+    click('Next month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-11'))
+    const routerKey = rendered.at(-1)?.key
     const seen = rendered.length
 
+    // jsdom has no Navigation API: the skip forward goes nowhere, and the reader stays on the stale entry.
     window.history.forward()
     await waitFor(() => expect(idx()).toBe(base + 1))
     await ticks()
-    expect(window.location.href).toBe(href)
+    expect(window.location.pathname + window.location.search).toBe('/?month=2026-11')
+    expect(state()?.key).toBe(routerKey)
+    expect(isDialogEntry(state())).toBe(true)
     expect(rendered.length).toBe(seen)
     expect(routerSide).not.toHaveBeenCalled()
 
@@ -666,6 +678,73 @@ describe('stale dialog entries (spec §4.3 steps 4 and 6)', () => {
     await waitFor(() => expect(dialog()).toBeNull())
     await ticks()
     expect(idx()).toBe(base + 1)
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(rendered.length).toBe(seen)
+  })
+
+  it('Forward onto a stale entry at the end of history steps back to the page where the Navigation API knows nothing is ahead: no Back is wasted on it', async () => {
+    stubNavigation(false)
+    const routerSide = routerSideSpy()
+    renderApp()
+    // A page before this one, for the Back at the end.
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Go home' }))
+    await screen.findByRole('heading', { name: 'Home page' })
+    const base = idx()!
+    const length = window.history.length
+    click('Open first')
+    closeX()
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+    click('Next month')
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/?month=2026-11'))
+    const routerKey = rendered.at(-1)?.key
+    const seen = rendered.length
+    const pops = watchPops()
+
+    window.history.forward()
+    // The reader's Forward onto the stale entry, and the step back off it: both swallowed.
+    await waitFor(() => expect(pops).toHaveLength(2))
+    await ticks()
+    expect(idx()).toBe(base)
+    expect(window.location.pathname + window.location.search).toBe('/?month=2026-11')
+    expect(state()?.key).toBe(routerKey)
+    expect(isDialogEntry(state())).toBe(false)
+    expect(window.history.length).toBe(length + 1)
+    expect(rendered.length).toBe(seen)
+    expect(routerSide).not.toHaveBeenCalled()
+
+    // The next Back is the router's, to the page before.
+    window.history.back()
+    await screen.findByRole('heading', { name: 'Other page' })
+    expect(idx()).toBe(base - 1)
+  })
+
+  it('skips forward, never steps back from, a stale entry at the end of history that a jump of more than one reached: the entry below it is not where the reader was', async () => {
+    stubNavigation(false)
+    renderApp()
+    const start = idx()!
+    const startKey = state()?.key
+    fireEvent.click(screen.getByRole('link', { name: 'Go to other' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Go home' }))
+    await screen.findByRole('heading', { name: 'Home page' })
+    const base = idx()!
+    click('Open first')
+    closeX()
+    await waitFor(() => expect(idx()).toBe(base))
+    await ticks()
+
+    // The history menu's jump back to the first page, then its jump forward onto the stale entry.
+    window.history.go(-2)
+    await waitFor(() => expect(idx()).toBe(start))
+    await ticks()
+    const seen = rendered.length
+    window.history.go(3)
+    await waitFor(() => expect(isDialogEntry(state())).toBe(true))
+    await ticks()
+    // The skip goes nowhere, and the reader stays on it, with the router's location (the first page's).
+    expect(idx()).toBe(base + 1)
+    expect(state()?.key).toBe(startKey)
     expect(rendered.length).toBe(seen)
   })
 
@@ -1149,6 +1228,30 @@ describe('createDialogHistory, alone', () => {
     expect(idx()).toBe(2)
     expect(isDialogEntry(state())).toBe(true)
     expect(window.location.pathname).toBe('/next')
+  })
+
+  it("writes the router's latest location into a stale entry before skipping it, mark kept", async () => {
+    at(0, 'k-page')
+    const pops = watchPops()
+    let dialogs = true
+    const { history, onBack } = make({ dialogs: () => dialogs })
+    onBack.mockImplementation(() => { dialogs = false })
+    history.noteLocation('k-page')
+    history.arm()
+    window.history.back()
+    await waitFor(() => expect(pops).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    // The router replaces the page's entry; the dialog entry ahead keeps the URL before.
+    window.history.replaceState({ usr: null, key: 'k-month', idx: 0 }, '', '/?month=2026-11')
+    history.noteLocation('k-month')
+
+    window.history.forward()
+    await waitFor(() => expect(pops).toHaveLength(2))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(idx()).toBe(1)
+    expect(isDialogEntry(state())).toBe(true)
+    expect(window.location.search).toBe('?month=2026-11')
+    expect(state()?.key).toBe('k-month')
   })
 
   it.each([

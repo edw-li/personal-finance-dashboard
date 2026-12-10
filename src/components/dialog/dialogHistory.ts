@@ -19,8 +19,9 @@
  *   and swallow that pop too. If a router push moved on, the entry stays behind it, stale: stepping back
  *   would undo the navigation. A layer that empties and fills again within the task keeps its entry.
  * - A pop that lands on a stale dialog entry while none is armed is swallowed and skipped in the
- *   direction of travel. At either end of history it simply stays swallowed: a stale entry has its
- *   base's URL.
+ *   direction of travel, with the router's location written into it first: should the skip go nowhere
+ *   (Forward at the end of history), the address still matches the router. A Forward onto it at the end
+ *   of history, as the Navigation API knows, steps back to the page instead: no Back is wasted on it.
  * - Carrying the URL down: while a dialog was open the router may have REPLACED the dialog entry (a
  *   month step, an arrival param stripped). A replace keeps `idx` but drops the mark. Before a swallowed
  *   pop leaves the entry, the entry below takes its latest URL and router state, with its own `idx` and
@@ -147,6 +148,13 @@ function currentEntry(): Entry {
   return { href: window.location.href, state: readState() }
 }
 
+/** The Navigation API's word that no entry lies ahead of the current one. Where the API is missing
+ *  (jsdom, an older engine), nothing is known. */
+function nothingAhead(): boolean {
+  const navigation = (window as Window & { navigation?: { canGoForward?: unknown } }).navigation
+  return navigation?.canGoForward === false
+}
+
 /** A dialog entry this document pushed: what a stale entry is recognised by. */
 export function isDialogEntry(state: unknown): boolean {
   return typeof state === 'object' && state !== null && (state as EntryState)[MARK] === DOCUMENT_MARK
@@ -169,8 +177,8 @@ export interface DialogHistory {
    *  Idempotent. Ignored while detached: an unmount never steps history. */
   release: () => void
   /** The router committed a location (the tracker's layout effect, §4.3 step 7): the current entry's
-   *  `idx`, and the dialog entry's latest URL and state while it is the current one. `routerKey` is the
-   *  rendered location's key: equal to the entry's under a BrowserRouter, which turns the feature on. */
+   *  `idx`, and its URL and state as the router's latest. `routerKey` is the rendered location's key:
+   *  equal to the entry's under a BrowserRouter, which turns the feature on. */
   noteLocation: (routerKey: string) => void
   /** Point the module's popstate listener at this history, with the provider's answers, until the
    *  returned function is called. Adds and removes no listener. A layout effect's pair: StrictMode's
@@ -178,9 +186,10 @@ export interface DialogHistory {
   attach: (options: DialogHistoryOptions) => () => void
 }
 
-/** One of our own traversals in flight: the step back over a released dialog entry ('consume'), or the
- *  step forward onto the dialog entry right ahead ('return'). `entry` is the entry it starts from, kept
- *  up to date by the router's commits: what the landing writes over the entry it lands on. */
+/** One of our own traversals in flight: the step back over a released dialog entry, or over a stale one
+ *  Forward reached at the end of history ('consume'), or the step forward onto the dialog entry right
+ *  ahead ('return'). `entry` is the entry it starts from, kept up to date by the router's commits: what
+ *  the landing writes over the entry it lands on. */
 interface Traversal {
   kind: 'consume' | 'return'
   /** The dialog entry's `idx`. */
@@ -200,6 +209,10 @@ export function createDialogHistory(): DialogHistory {
   // The `idx` of the entry the reader is on, as last seen: from the tracker after each router commit,
   // from every pop, and from every entry written here. The `idx` before a pop is read from it.
   let currentIdx: number | null = null
+  // The entry holding the router's location, as last seen: the one of the router's last commit, or the
+  // one a pop swallowed here left the reader on (it took the router's location). What a stale entry is
+  // given before it is skipped.
+  let routerEntry: Entry | null = null
   // The dialog entry this layer owns, with its latest URL and router state.
   let armed: { idx: number; entry: Entry } | null = null
   // The `idx` of a dialog entry of ours right ahead of the reader: a swallowed pop just left it. Good
@@ -278,8 +291,9 @@ export function createDialogHistory(): DialogHistory {
   }
 
   /** The entry the reader is on takes `entry`'s URL and router state, keeping its own `idx`; with the
-   *  mark (a dialog entry taken back) or without it (carried down). An untouched dialog entry is its
-   *  base's copy: then there is nothing to write, unless it is the mark that is missing. */
+   *  mark (a dialog entry taken back, a stale one skipped) or without it (carried down). An untouched
+   *  dialog entry is its base's copy: then there is nothing to write, unless it is the mark that is
+   *  missing. */
   function rewriteCurrent(entry: Entry, marked: boolean) {
     const current = readState()
     const idx = idxOf(current)
@@ -310,6 +324,7 @@ export function createDialogHistory(): DialogHistory {
       if (step.kind === 'consume' && from === step.idx && idx === step.idx - 1) {
         event.stopImmediatePropagation()
         rewriteCurrent(step.entry, false)
+        routerEntry = currentEntry()
         ahead = step.idx
         // A dialog that opened while the step was in flight takes the entry back on the next task.
         scheduleRearm()
@@ -318,7 +333,8 @@ export function createDialogHistory(): DialogHistory {
       if (step.kind === 'return' && from === step.idx - 1 && idx === step.idx) {
         event.stopImmediatePropagation()
         rewriteCurrent(step.entry, true)
-        armed = { idx: step.idx, entry: currentEntry() }
+        routerEntry = currentEntry()
+        armed = { idx: step.idx, entry: routerEntry }
         // The layer emptied while the step was in flight: the entry is consumed after all.
         if (!hasDialogs()) release()
         return
@@ -333,6 +349,7 @@ export function createDialogHistory(): DialogHistory {
         armed = null
         event.stopImmediatePropagation()
         rewriteCurrent(leaving.entry, false)
+        routerEntry = currentEntry()
         // A layer still open on the next task (a dialog below, a busy one, a question) steps forward onto
         // the entry again: never a new push, which Chromium would not honour after this pop.
         ahead = leaving.idx
@@ -347,9 +364,20 @@ export function createDialogHistory(): DialogHistory {
     }
 
     if (isDialogEntry(state)) {
-      // A stale dialog entry (§4.3 step 6): skip it in the direction of travel.
+      // A stale dialog entry (§4.3 step 6). It keeps the URL it was left with, while the router may have
+      // moved on since (a month step after ×): it takes the router's location first, its mark kept.
       event.stopImmediatePropagation()
+      if (routerEntry !== null) rewriteCurrent(routerEntry, true)
       const forward = from !== null && idx !== null && idx > from
+      if (forward && idx === from + 1 && nothingAhead()) {
+        // The reader's Forward, at the end of history: back to the page, as a release steps (swallowed,
+        // carried down). Left on it, the reader's next Back would only land on the same page. It stays
+        // ahead, ours: a dialog that opens on the page steps forward onto it.
+        traversal = { kind: 'consume', idx, entry: currentEntry() }
+        window.history.back()
+        return
+      }
+      // Skipped in the direction of travel.
       window.history.go(forward ? 1 : -1)
     }
   }
@@ -359,11 +387,12 @@ export function createDialogHistory(): DialogHistory {
     const idx = idxOf(state)
     if (!routed && idx !== null && routerKey === keyOf(state)) routed = true
     currentIdx = idx
-    if (armed !== null && idx === armed.idx) armed.entry = currentEntry()
+    routerEntry = currentEntry()
+    if (armed !== null && idx === armed.idx) armed.entry = routerEntry
     if (traversal !== null) {
       // The traversal still starts from here: the entry it lands with is the router's latest.
       const from = traversal.kind === 'consume' ? traversal.idx : traversal.idx - 1
-      if (idx === from) traversal.entry = currentEntry()
+      if (idx === from) traversal.entry = routerEntry
       // The router moved on before it landed (a push in between cancels or outruns it): nothing to do.
       else traversal = null
     }
