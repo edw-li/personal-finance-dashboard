@@ -1,0 +1,200 @@
+/* Opt-in so route chunk load order cannot restyle a page outside the pilot.
+   Derive ink and lines from the active palette. Keep the shared chart series,
+   keyboard focus, compact density, reduced motion and dimming conventions. */
+.refined-page {
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-amount: 'Cascadia Mono', ui-monospace, Menlo, Consolas, monospace;
+  --ink-secondary: color-mix(in srgb, var(--muted) 76%, var(--text));
+  --rule: color-mix(in srgb, var(--border) 93%, var(--muted));
+  --link-ink: color-mix(in srgb, var(--accent) 77%, var(--text));
+  --accent-wash: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  --panel-radius: 10px;
+  --section-gap: var(--density-grid-gap);
+  --inset: clamp(.9rem, 1.6cqi, 1.35rem);
+  font-family: var(--font-ui);
+}
+
+.refined-page .page-frame-header { margin-bottom: .5rem; }
+.refined-page .page-frame-header h1 {
+  font: 600 1.8rem/1.2 var(--font-display);
+  letter-spacing: -.025em;
+}
+.refined-page .page-frame-scope { margin-bottom: .7rem; }
+.refined-page .page-frame-scope-row { padding-block: .45rem; }
+.refined-page .scope-bar-group { flex-wrap: wrap; min-width: 0; }
+.refined-page .scope-bar .segmented { flex-wrap: wrap; }
+.refined-page .eyebrow,
+.refined-page .stat-label,
+.refined-page .data-table th {
+  color: var(--ink-secondary);
+  letter-spacing: normal;
+  font: 600 .825rem/1.35 var(--font-ui);
+  text-transform: none;
+}
+.refined-page :is(h2, h3).eyebrow {
+  font: 600 1.05rem/1.3 var(--font-display);
+  letter-spacing: -.012em;
+  color: var(--text);
+}
+.refined-page .card {
+  border-radius: var(--panel-radius);
+  border-color: var(--rule);
+}
+.refined-page .button:not(.button-primary, :disabled) {
+  background: var(--surface-2);
+  border-color: var(--rule);
+}
+.refined-page .button:not(.button-primary, :disabled):hover {
+  background: var(--fill);
+  border-color: var(--muted);
+}
+.refined-page .button[aria-pressed="true"]:not(.button-primary, :disabled),
+.refined-page .button[aria-expanded="true"]:not(.button-primary, :disabled) {
+  background: var(--accent-wash);
+  color: var(--link-ink);
+  border-color: var(--accent);
+}
+.refined-page .button,
+.refined-page .segmented button { font-weight: 500; }
+.refined-page .segmented:is(.segmented-toggle, .segmented-tabs) {
+  background: var(--bg);
+  border-color: var(--rule);
+  padding: 2px;
+}
+.refined-page .segmented:is(.segmented-toggle, .segmented-tabs) .segmented-indicator {
+  background: var(--accent-wash);
+}
+.refined-page .segmented:is(.segmented-toggle, .segmented-tabs) button.active {
+  color: var(--link-ink);
+  font-weight: 600;
+}
+.refined-page .chart-card-header { align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .4rem; }
+.refined-page .chart-card-controls { max-width: 100%; }
+.refined-page .chart-card-controls .segmented { flex-wrap: wrap; }
+.refined-page .chart-card-utility .chart-export { margin-left: 0; }
+.refined-page .chart-card-utility { justify-content: flex-end; }
+.refined-page .chart-card-utility .button { border-radius: 6px; }
+.refined-page .chart-lede { margin: .15rem 0 .6rem; color: var(--ink-secondary); }
+.refined-page .info-hint-bubble { font: 400 .82rem/1.5 var(--font-ui); }
+.refined-page .drill-hint { color: var(--muted); font-size: .8rem; line-height: 1.45; }
+.refined-page a.drill-hint { color: var(--link-ink); font-weight: 500; }
+.refined-page a.drill-hint:hover { text-decoration: underline; }
+.refined-page :is(.hint, p) a {
+  color: var(--link-ink);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.refined-page .data-table .num { font-family: var(--font-amount); }
+.refined-page .data-table th.num { font-family: var(--font-ui); }
+
+/* Keep the existing three-track subgrid and its loading twins. Dividers are
+   inside each track so they can never push the last amount onto another row. */
+.refined-page .metric-strip {
+  column-gap: 0;
+  margin-bottom: var(--section-gap);
+}
+.refined-page .metric-strip > .stat-tile {
+  position: relative;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: .9rem var(--inset);
+  background: transparent;
+}
+.refined-page .metric-strip > .stat-tile + .stat-tile::before {
+  content: '';
+  position: absolute;
+  inset: .95rem auto .95rem 0;
+  width: 1px;
+  background: var(--rule);
+}
+.refined-page .metric-strip .stat-header { margin-bottom: .35rem; }
+.refined-page .stat-header:has(.stat-badge) .stat-label { letter-spacing: normal; }
+.refined-page .metric-strip .stat-value {
+  font: 400 1rem/1.18 var(--font-amount);
+  font-variant-numeric: tabular-nums;
+}
+.refined-page .metric-strip .stat-value-figure {
+  font-size: min(1.65rem, 10.4cqi);
+}
+.refined-page .metric-strip .stat-delta { margin-top: .45rem; }
+.refined-page .metric-strip .stat-delta-neutral { color: var(--ink-secondary); }
+.refined-page .stat-delta-negative { color: color-mix(in srgb, var(--negative) 82%, var(--text)); }
+.refined-page .stat-delta-positive { color: color-mix(in srgb, var(--positive) 86%, var(--text)); }
+
+@container page (max-width: 980px) {
+  .refined-page .metric-strip > .stat-tile:nth-child(odd)::before { display: none; }
+  .refined-page .metric-strip > .stat-tile:nth-child(n+3) { border-top: 1px solid var(--rule); }
+}
+
+@container page (width < 510px) {
+  .refined-page .metric-strip > .stat-tile { padding: .75rem .6rem; }
+  .refined-page .metric-strip .stat-header { flex-wrap: wrap; }
+  .refined-page .metric-strip .stat-label { min-width: min(100%, 7rem); }
+  .refined-page .metric-strip .stat-label-text { text-wrap: pretty; }
+  .refined-page .metric-strip .stat-delta { font-size: .765rem; line-height: 1.45; }
+}
+
+@container page (width < 334px) {
+  .refined-page .metric-strip:not(.kpi-row-5, .kpi-row-dense) { grid-template-columns: minmax(0, 1fr); }
+  .refined-page .metric-strip > .stat-tile + .stat-tile::before { display: none; }
+  .refined-page .metric-strip > .stat-tile + .stat-tile { border-top: 1px solid var(--rule); }
+  .refined-page .metric-strip .stat-label { min-height: 0; }
+  .refined-page .metric-strip > .stat-tile { padding-block: .65rem; }
+}
+
+@media (max-width: 960px) {
+  .refined-page { padding: 1rem; --density-card-pad: .9rem; }
+}
+
+/* On small screens the same navigation and account controls fit above the
+   pilot pages. The primary navigation scrolls independently of the content. */
+@media (max-width: 760px) {
+  .layout:has(.refined-page) { display: block; }
+  .layout:has(.refined-page) .sidebar {
+    position: static;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    gap: .55rem;
+    height: auto;
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    padding: .6rem 1rem;
+  }
+  .layout:has(.refined-page) .sidebar-title { font-size: .95rem; padding: 0; }
+  .layout:has(.refined-page) .sidebar-search { margin: 0; }
+  .layout:has(.refined-page) .sidebar nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    flex-direction: row;
+    overflow-x: auto;
+    padding-block: 3px;
+    scrollbar-width: thin;
+  }
+  .layout:has(.refined-page) .nav-section { flex-direction: row; white-space: nowrap; }
+  .layout:has(.refined-page) .nav-link { font-size: .85rem; padding: .5rem .7rem; }
+  .layout:has(.refined-page) .nav-section-tail { border: 0; margin: 0; padding: 0; }
+  .layout:has(.refined-page) :is(.nav-heading, .nav-indicator, .sidebar-search kbd) { display: none; }
+  .layout:has(.refined-page) .sidebar-footer { grid-area: 1 / 3; padding: 0; margin: 0; border: none; }
+  .layout:has(.refined-page) .sidebar-footer-email {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: right;
+  }
+  .refined-page .page-frame-header { gap: .55rem; }
+  .refined-page .page-frame-header h1 { font-size: 1.55rem; }
+  .refined-page .page-frame-actions .button { padding: .45rem .65rem; }
+  .refined-page .page-frame-scope { position: static; }
+}
+@media (max-width: 540px) {
+  .layout:has(.refined-page) .sidebar-footer { display: contents; }
+  .layout:has(.refined-page) .sidebar-footer-email { grid-area: 3 / 1 / 4 / 5; text-align: left; }
+  .layout:has(.refined-page) .sidebar { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .layout:has(.refined-page) .sidebar-title { grid-area: 1 / 1; }
+  .layout:has(.refined-page) .sidebar-search { grid-area: 1 / 2; }
+  .layout:has(.refined-page) .sidebar-footer-icon { grid-row: 1; }
+}

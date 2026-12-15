@@ -53,7 +53,7 @@ export const SURFACE_2 = DARK.surface2
 export const POSITIVE = DARK.positive
 export const NEGATIVE = DARK.negative
 
-const FONT_FAMILY = "system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+const FONT_FAMILY = "'Segoe UI Variable Text', 'Segoe UI', system-ui, Roboto, Helvetica, Arial, sans-serif"
 
 /** The ECharts theme object for a token set — registered per resolved theme by
  *  charts/echarts.ts (`registerThemeVersion`). */

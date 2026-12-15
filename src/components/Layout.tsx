@@ -136,6 +136,14 @@ function LayoutContent() {
         bar.style.opacity = '0'
         return
       }
+      // On small screens the pilot navigation runs horizontally. Only scroll
+      // the nav, leaving the page's own back/forward position untouched.
+      if (nav.scrollWidth > nav.clientWidth) {
+        const offset = active.getBoundingClientRect().left - nav.getBoundingClientRect().left
+        if (offset < 0 || offset + active.offsetWidth > nav.clientWidth) {
+          nav.scrollLeft += offset - (nav.clientWidth - active.offsetWidth) / 2
+        }
+      }
       // data-placed goes on BEFORE the style writes below and only from the second
       // placement onwards: Layout.css hangs the transition on that attribute, so the
       // opening measurement lands instantly and every later one — a route change, a

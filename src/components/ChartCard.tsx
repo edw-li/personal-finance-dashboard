@@ -107,6 +107,8 @@ export interface ChartCardProps {
   selectionScopeKey?: string
   independentRangeLabel?: string
   allowExpand?: boolean
+  /** Let controls wrap alongside the title on cards with a short header. */
+  inlineTools?: boolean
 }
 
 /** A pin's neighbour, as stepFromOption finds it. */
@@ -155,7 +157,7 @@ class LetGo extends Component<LetGoProps> {
 
 export default function ChartCard({
   title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
-  zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false,
+  zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false,
   onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
 }: ChartCardProps) {
@@ -459,6 +461,27 @@ export default function ChartCard({
     )
   }
 
+  // Keep the toolbar slot in every state so loading a chart never moves the plot.
+  const tools = (
+    <div className="chart-card-row chart-card-row-export">
+      {option !== null && (
+        <div className="chart-card-utility">
+          {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
+          {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={() => setExpanded((value) => !value)}>{expanded ? 'Close expanded chart' : 'Expand'}</button>}
+          {zoomable && zoom.manual && <button type="button" className="button" onClick={resetZoom}>Reset zoom</button>}
+          {inDialog
+            ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}>Table</button>
+            : <ChartExportMenu
+              config={{ name: exportName, csv, title, caption }}
+              getChart={() => chartRef.current}
+              tableShown={showTable}
+              onToggleTable={csv === undefined ? undefined : toggleTable}
+            />}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <>
     <LetGo held={selected !== null} onLetGo={letGo} />
@@ -476,7 +499,7 @@ export default function ChartCard({
       // the Allocation aside's cap (allocation.css) read it.
       style={{ '--chart-h': `${height}px` } as CSSProperties}
     >
-      <div className="chart-card-header">
+      <div className={inlineTools ? 'chart-card-header chart-card-header-inline' : 'chart-card-header'}>
         <h2 className="eyebrow">
           {title}
           <InfoHint text={hint} />
@@ -487,29 +510,10 @@ export default function ChartCard({
             {actions}
           </div>
         )}
+        {inlineTools && tools}
       </div>
       {lede !== undefined && <div className="chart-lede">{lede}</div>}
-      {/* Rows the card reserves in EVERY state (spec §7). The export row and the zoom caption used
-          to mount WITH the option, so the card grew the instant data landed and shoved the next
-          card down the page; the twin is the same element with nothing in it, and panels.css
-          gives both their height. */}
-      <div className="chart-card-row chart-card-row-export">
-        {option !== null && (
-          <div className="chart-card-utility">
-          {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
-          {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={() => setExpanded((value) => !value)}>{expanded ? 'Close expanded chart' : 'Expand'}</button>}
-          {zoomable && zoom.manual && <button type="button" className="button" onClick={resetZoom}>Reset zoom</button>}
-          {inDialog
-            ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}>Table</button>
-            : <ChartExportMenu
-              config={{ name: exportName, csv, title, caption }}
-              getChart={() => chartRef.current}
-              tableShown={showTable}
-              onToggleTable={csv === undefined ? undefined : toggleTable}
-            />}
-          </div>
-        )}
-      </div>
+      {!inlineTools && tools}
       {option !== null && error !== null && (
         <p className="chart-card-error" role="status">{error}</p>
       )}

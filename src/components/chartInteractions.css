@@ -28,6 +28,8 @@
 .chart-expanded-dialog .loading-dim { flex: 1; min-height: 0; }
 .chart-expanded-dialog .chart-card-header { position: sticky; top: 0; z-index: 1; background: var(--surface); padding-bottom: .5rem; }
 .chart-card-utility { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; width: 100%; }
+.chart-card-header.chart-card-header-inline { align-items: center; flex-wrap: wrap; gap: .45rem; }
+.chart-card-header-inline .chart-card-row-export { margin-left: auto; display: flex; align-items: center; }
 .chart-card-utility .button { padding: .25rem .55rem; font-size: .75rem; }
 .chart-card-utility .chart-export { margin-left: auto; }
 .chart-independent-range { color: var(--muted); font-size: .75rem; }
