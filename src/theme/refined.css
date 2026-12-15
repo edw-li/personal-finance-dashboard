@@ -149,7 +149,11 @@
   .refined-page .metric-strip .stat-header { flex-wrap: wrap; }
   .refined-page .metric-strip .stat-label { min-width: min(100%, 7rem); }
   .refined-page .metric-strip .stat-label-text { text-wrap: pretty; }
-  :is(.networth-page, .portfolio-page, .spending-page) .metric-strip .stat-label-text { text-wrap: balance; }
+  /* A block gives the browser a wrapping width for dates beside the info button. */
+  :is(.networth-page, .portfolio-page, .spending-page) .metric-strip .stat-label-text {
+    display: block;
+    text-wrap: balance;
+  }
   .refined-page .metric-strip .stat-delta { font-size: .765rem; line-height: 1.45; }
   .refined-page .local-section-nav [role=tab] { padding-inline: .55rem; }
 }
