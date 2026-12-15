@@ -9,7 +9,7 @@ import type { AllocationData, AllocationTarget } from '../../api/allocation'
 import type { OwnerScope } from '../../api/netWorth'
 import { errorDetail } from '../../api/client'
 import { undoBatch } from '../../api/lifecycle'
-import { formatCurrency, formatDate, formatPct } from '../../utils/format'
+import { formatCurrency, formatDate, formatPct, formatPoints } from '../../utils/format'
 import { useToast } from '../ToastProvider'
 import ClassifyButton from './ClassifyButton'
 import { useAfterDialog } from './useAfterDialog'
@@ -117,7 +117,7 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
       <tbody>{data.drift.map((row) => <tr key={row.key}>
         <th scope="row">{displayLabel(row.key, row.label, data.by)}</th><td className="num">{formatPct(row.weight_pct, { signed: false })}</td>
         <td className="num">{Number(row.target_pct).toLocaleString()}%</td><td className="num">±{Number(row.tolerance_pp).toLocaleString()}</td>
-        <td className="num">{row.drift_pp === null ? '—' : `${Number(row.drift_pp) > 0 ? '+' : ''}${Number(row.drift_pp).toFixed(2)}`}</td>
+        <td className="num">{row.drift_pp === null ? '—' : formatPoints(Number(row.drift_pp), { signed: true, decimals: 2, unit: false })}</td>
         <td className="num">{formatCurrency(row.drift_amount)}</td>
         <td>{row.has_unpriced ? 'Missing quote' : row.outside_tolerance === null ? 'Unavailable' : row.outside_tolerance ? 'Outside tolerance' : 'Within tolerance'}</td>
       </tr>)}</tbody>

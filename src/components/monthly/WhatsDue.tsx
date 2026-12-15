@@ -79,7 +79,7 @@ export default function WhatsDue({
               current={part.month === current.month && part.step === current.step}
             >
               <span className="due-chip-name">{part.name}</span> · {part.detail}
-              {part.overdue && <span className="due-chip-tag"> · overdue</span>}
+              {part.overdue && <> · <span className="due-chip-tag" data-status="overdue">overdue</span></>}
             </DuePartLink>
           </li>
         ))}

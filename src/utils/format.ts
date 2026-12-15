@@ -69,6 +69,13 @@ export function formatPct(
   return pct < 0 ? `-${body}` : `+${body}`
 }
 
+/** A change expressed in percentage points already, including drift in allocation tables. */
+export function formatPoints(points: number, { decimals = 1, signed = false, unit = true } = {}): string {
+  const magnitude = Math.abs(points).toFixed(decimals)
+  const sign = Number(magnitude) === 0 ? '' : points < 0 ? '-' : signed ? '+' : ''
+  return `${sign}${magnitude}${unit ? ' pts' : ''}`
+}
+
 export function formatShares(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === '') return '—'
   return Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 })

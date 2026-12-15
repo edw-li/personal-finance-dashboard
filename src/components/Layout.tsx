@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { markLanded } from '../prefs/LandingRedirect'
 import AssistantDrawer from './assistant/AssistantDrawer'
@@ -39,6 +39,7 @@ export default function Layout() {
 }
 
 function LayoutContent() {
+  const [assistantHost, setAssistantHost] = useState<HTMLDivElement | null>(null)
   const { pathname, key: locationKey } = useLocation()
   const guide = useGuideSession()
   const navigationType = useNavigationType()
@@ -197,6 +198,7 @@ function LayoutContent() {
             <span>Search…</span>
             <kbd aria-label={isMac ? 'Command K' : 'Control K'}>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
+          <div className="sidebar-assistant" ref={setAssistantHost} />
           <nav aria-label="Primary" ref={navRef}>
             {/* Decorative: aria-current already announces the current page, and a second
                 announcement would read the same fact twice. */}
@@ -266,7 +268,7 @@ function LayoutContent() {
             every route (including one whose own chunk is still loading, or has failed), and
             lazy would put a network fetch — plus a second chunk-failure mode — between the
             keypress and the drawer taking focus. The bill is ~6.3 kB gz on the entry chunk. */}
-        <AssistantDrawer />
+        <AssistantDrawer launcherHost={assistantHost} />
       </div>
   )
 }

@@ -36,11 +36,20 @@ export default function OverviewChanges({
 }) {
   const index = data === undefined ? -1 : currentColumn(data.months, current)
   const movers = recordedBalanceMovers(data, index)
+  const largest = Math.max(0, ...movers.map(item => Math.abs(item.change)))
   return <section className="card overview-changes">
     <h2 className="eyebrow">Changes worth understanding</h2>
     {data === undefined ? <p className="drill-hint">Balance changes are waiting for the wealth feed.</p> : movers.length === 0 ? <p className="drill-hint">No recorded balance changes to compare yet.</p> : <>
       <p className="drill-hint">Largest account movements {movementsSince(data, index)}</p>
-      <ul className="overview-movers">{movers.map(item => <li key={item.id}><Link to={`/net-worth?section=accounts&month=${data.months[index]}`}>{item.label}</Link><span>{item.change > 0 ? '+' : '−'}{formatCurrency(Math.abs(item.change))}</span></li>)}</ul>
+      <ul className="overview-movers">{movers.map(item => (
+        <li key={item.id}>
+          <Link to={`/net-worth?section=accounts&month=${data.months[index]}`}>{item.label}</Link>
+          <span>{item.change > 0 ? '+' : '−'}{formatCurrency(Math.abs(item.change))}</span>
+          <div className="movement-track" aria-hidden="true">
+            <div style={{ width: `${Math.abs(item.change) / largest * 100}%`, background: item.change > 0 ? 'var(--positive)' : 'var(--negative)' }} />
+          </div>
+        </li>
+      ))}</ul>
       <p className="drill-hint">Recorded balance movements include deposits, withdrawals, and valuation changes.</p>
     </>}
   </section>

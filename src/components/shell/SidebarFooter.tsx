@@ -1,5 +1,7 @@
-import { LogOut, Moon, Sun } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ChevronDown, CircleUserRound, LogOut, Moon, Settings, Sun } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { usePopoverDismiss } from '../usePopoverDismiss'
 import { getSnapshot, setSnapshot } from '../../api/snapshotCache'
 import { fetchSystemStatus } from '../../api/system'
 import { useAuth } from '../../contexts/AuthContext'
@@ -25,14 +27,16 @@ export function getLastSystemStatus(): SystemStatus | null {
   return last
 }
 
-// Identity at the bottom of the sidebar (2026-09-03 shell spec §12) — who is signed in, which
-// deployment and which build, so two tabs (dev vs prod) can never be confused — plus a one-click
-// theme toggle and Log out. The full address shares one compact row with the icon buttons;
-// longer identities wrap within their available space (2026-09-26 request). The environment
-// and build ride its tooltip; Settings › Data › System states them too.
+// Keep deployment and build on the signed-in address as well as Settings › Data › System.
 export default function SidebarFooter({ buildHash }: { buildHash: string }) {
   const { email, logout } = useAuth()
-  const { theme, resolved, setTheme } = useTheme()
+  const { theme, resolved, setTheme, density, setDensity } = useTheme()
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const close = useCallback(() => setOpen(false), [])
+  usePopoverDismiss(open, close, trigger, menu)
   const toast = useToast()
   // Seeded from the cache so a remount WITHIN a session (a StrictMode double-mount, a shell
   // re-render) names the environment at once instead of dropping it for a beat. Not after a
@@ -87,19 +91,32 @@ export default function SidebarFooter({ buildHash }: { buildHash: string }) {
   const identity = [email, environment, `build ${buildHash}`].filter(Boolean).join(' · ')
   const themeLabel = `Switch to ${next} theme`
   return (
-    <div className="sidebar-footer">
-      {email && (
-        <span className={`sidebar-footer-email${nonProd ? ' is-nonprod' : ''}`} title={identity}>
-          {email}
-        </span>
-      )}
-      {/* Icons, each named for a screen reader and titled for a pointer. */}
-      <button type="button" className="sidebar-footer-icon" onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel}>
-        {resolved === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+    <div className="sidebar-footer" onBlur={e => {
+      if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) close()
+    }}>
+      <button type="button" ref={trigger} className="account-trigger" aria-label="Account menu"
+        title="Account menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+        <CircleUserRound size={18} aria-hidden="true" />
+        {email ? <span className={`sidebar-footer-email${nonProd ? ' is-nonprod' : ''}`} title={identity}>{email}</span> : <span>Account</span>}
+        <ChevronDown size={14} aria-hidden="true" />
       </button>
-      <button type="button" className="sidebar-footer-icon sidebar-footer-logout" onClick={logout} aria-label="Log out" title="Log out">
-        <LogOut size={16} aria-hidden="true" />
-      </button>
+      {open && <div className="account-options" role="group" aria-label="Account preferences" id={id} ref={menu}>
+        {email && <span className="account-mobile-identity">{identity}</span>}
+        <button type="button" onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel}>
+          {resolved === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+          {next === 'light' ? 'Light theme' : 'Dark theme'}
+        </button>
+        <button type="button" aria-pressed={density === 'compact'}
+          onClick={() => setDensity(density === 'compact' ? 'comfortable' : 'compact')}>
+          Compact layout <span className="density-switch" aria-hidden="true" />
+        </button>
+        <Link to="/settings?section=account#appearance" onClick={close}>
+          <Settings size={16} aria-hidden="true" />Account settings
+        </Link>
+        <button type="button" className="account-signout" onClick={logout}>
+          <LogOut size={16} aria-hidden="true" />Log out
+        </button>
+      </div>}
     </div>
   )
 }

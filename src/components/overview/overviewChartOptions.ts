@@ -64,6 +64,15 @@ export function netWorthTrendOption(
         },
         lineStyle: { width: 2.5 },
         color: PALETTE[0],
+        // A provisional close already has a distinct patterned marker.
+        markPoint: !ts.months.length || provisional[ts.months.length - 1] ? undefined : {
+          silent: true,
+          symbol: 'circle',
+          symbolSize: 10,
+          label: { show: false },
+          itemStyle: { color: PALETTE[0], borderWidth: 2, borderColor: SURFACE },
+          data: [{ name: 'Latest net worth', coord: [ts.months.length - 1, Number(ts.net_worth.at(-1))] }],
+        },
         // The provisional point is this line's one symbol: echarts' default ('auto') culls per-point
         // symbols once the month axis thins its labels (about 51 points on the 1280 card) — never
         // this one (code review I1).

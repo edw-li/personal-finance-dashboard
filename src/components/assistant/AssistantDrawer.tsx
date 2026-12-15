@@ -201,7 +201,7 @@ function AssistantHeaderActions({ model, models, defaultModel, settingsFailed, s
   )
 }
 
-export default function AssistantDrawer() {
+export default function AssistantDrawer({ launcherHost }: { launcherHost?: HTMLElement | null }) {
   const location = useLocation()
   const panel = useDetailPanel()
   const openPanel = panel?.open
@@ -291,6 +291,7 @@ export default function AssistantDrawer() {
   // settings), so it is published as a custom property here and added back to the bottom
   // inset in assistant.css. Re-measured on resize because zoom changes it mid-session.
   useEffect(() => {
+    if (launcherHost !== undefined) return
     const measure = () => {
       // The ROOT BOX's rendered width, not clientWidth: under scrollbar-gutter: stable Chrome
       // reports documentElement.clientWidth === innerWidth even with a live scrollbar
@@ -304,7 +305,7 @@ export default function AssistantDrawer() {
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [])
+  }, [launcherHost])
 
   const adoptSettings = useCallback((next: AssistantSettingsOut) => {
     settingsRef.current = next
@@ -956,12 +957,17 @@ export default function AssistantDrawer() {
           )}
         </div>
   )
+  const launcher = (
+    <button ref={launcherRef} type="button" className="assistant-launcher" aria-label="Open assistant"
+      title="Ask assistant" aria-expanded={visible} hidden={panel !== null && panel.dockId === 'assistant'}
+      onClick={() => (visible ? close() : requestOpen())}>
+      <Sparkles size={17} aria-hidden="true" />
+      {launcherHost && <span>Ask assistant</span>}
+    </button>
+  )
   return (
     <>
-      <button ref={launcherRef} type="button" className="assistant-launcher" aria-label="Open assistant" aria-expanded={visible}
-        // Hidden while the conversation IS the active panel (spec §2.2): the panel's Close is the exit.
-        hidden={panel !== null && panel.dockId === 'assistant'}
-        onClick={() => (visible ? close() : requestOpen())}><Sparkles size={18} aria-hidden="true" /></button>
+      {launcherHost ? createPortal(launcher, launcherHost) : launcherHost === undefined && launcher}
       {panel && drawer ? createPortal(drawer, portalHost) : drawer}
     </>
   )

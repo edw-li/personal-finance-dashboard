@@ -102,7 +102,7 @@ import type {
 } from '../types/api'
 import { nestComponents } from '../utils/accounts'
 import { canonicalAmount, isAmount } from '../utils/amount'
-import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct, outflowsLine } from '../utils/format'
+import { formatCurrency, formatCurrencyWhole, formatInstantDate, formatMonth, formatPct, outflowsLine } from '../utils/format'
 import { addMonths, currentMonthIso } from '../utils/months'
 import { useProductToday } from '../utils/productToday'
 import { classifyPaste, matchLabel } from '../utils/paste'
@@ -2392,7 +2392,7 @@ function MonthlyUpdateWizard() {
                 Review & save
                 <InfoHint text="Review the entered figures, then save progress or close a completed month. Your entries stay in this browser until saved." />
               </h2>
-              {review && <p className={`month-review-status month-review-status-${review.state}`}>{REVIEW_LABELS[review.state]}{review.closed_at ? ` · Last closed ${new Date(review.closed_at).toLocaleDateString()}` : ''}</p>}
+              {review && <p data-status={review.state === 'closed' ? 'reviewed' : 'pending'} className={`month-review-status month-review-status-${review.state}`}>{REVIEW_LABELS[review.state]}{review.closed_at ? ` · Last closed ${formatInstantDate(review.closed_at)}` : ''}</p>}
             </div>
             {/* W5 (2026-09-13 audit): the four figures of the approved receipt (design §4.3) as
                 real tiles — the app's tile vocabulary, not three label/value pairs 375px apart.

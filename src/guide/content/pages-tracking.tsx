@@ -148,7 +148,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         steps: [
           'Click a month chip in the ribbon — the table and the tiles swap to that month.',
           'The card heading names the month it shows; each chip carries that month’s net worth.',
-          'The ribbon’s **Edit ↗** link opens the selected month in the monthly update.',
+          'The ribbon’s **Edit** link names the month it opens in the monthly update.',
         ],
         to: '/net-worth?section=accounts',
         keywords: ['history', 'past month', 'balances table'],

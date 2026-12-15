@@ -1,4 +1,4 @@
-import { Info } from 'lucide-react'
+import { ReceiptText } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
@@ -38,7 +38,7 @@ export default function MetricInspector({ evidence }: { evidence: MetricEvidence
       <p className="metric-inspector-definition explain-about" title={`Metric ${evidence.id}, definition ${evidence.definition_version}`}>{evidence.definition || evidence.description}</p>
       <dl className="metric-receipt-list">
         <div><dt>Scope</dt><dd>{formatMetricScope(evidence.scope)}</dd></div>
-        <div><dt>Data status</dt><dd>{formatCompleteness(evidence.completeness)}</dd></div>
+        <div><dt>Data status</dt><dd><span data-status={evidence.completeness}>{formatCompleteness(evidence.completeness)}</span></dd></div>
         {period && <div><dt>Period</dt><dd>{period.from} to {period.to}</dd></div>}
         {period && (period.included.length > 0 || period.excluded.length > 0) && <div><dt>Months included</dt><dd>{period.included.length}</dd></div>}
         {evidence.as_of && <div><dt>As of</dt><dd>{evidence.as_of}</dd></div>}
@@ -96,7 +96,7 @@ export function MetricInfoButton({ evidence }: { evidence: MetricEvidence }) {
     <button type="button" className="metric-info-button" aria-label={`About this number: ${evidence.label}`} aria-expanded={panel ? panel.activeId === id : inline} onClick={() => {
       if (panel) panel.open({ id, title: evidence.label, content: <MetricInspector evidence={evidence} />, size: 'm' })
       else setInline((value) => !value)
-    }}><Info size={15} aria-hidden="true" /></button>
+    }}><ReceiptText size={15} aria-hidden="true" /></button>
     {!panel && inline && <div className="metric-inline-inspector"><MetricInspector evidence={evidence} /></div>}
   </>
 }

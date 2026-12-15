@@ -54,7 +54,7 @@ import { partialFootnote, partlyEnteredMonths } from '../charts/partlyEntered'
 import { resolvedWindow } from '../charts/timeZoom'
 import type { RangeState, ZoomWindow } from '../charts/timeZoom'
 import type { SpendingMatrix, SpendingYearly } from '../types/api'
-import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct, outflowsLine } from '../utils/format'
+import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct, formatPoints, outflowsLine } from '../utils/format'
 import { addMonths, todayIso } from '../utils/months'
 import { hasVsBudget, monthMovers } from '../utils/spending'
 import '../components/panels.css'
@@ -517,7 +517,7 @@ export default function SpendingPage() {
   // The two tiles' second lines against the month before (spec §4.4): points for the rate, whole
   // dollars for the pay. The rate has no figure of its own on a month with no take-home — or on an
   // ENTERED $0, which is a figure, so it is not called missing.
-  const savingsLine = kpis && versusMonthBefore(kpis.savings, kpis.previousSavings, kpis.previousMonth, (d) => `${(d * 100).toFixed(1)} pts`, 0.0005,
+  const savingsLine = kpis && versusMonthBefore(kpis.savings, kpis.previousSavings, kpis.previousMonth, (d) => formatPoints(d * 100), 0.0005,
     kpis.netPay === null ? 'no take-home entered' : '$0 take-home')
   const netPayLine = kpis && versusMonthBefore(kpis.netPay, kpis.previousNetPay, kpis.previousMonth, formatCurrencyWhole, 0.005, 'no take-home entered')
   // The compared month's review state — the tile's badge when it is not closed (T3).

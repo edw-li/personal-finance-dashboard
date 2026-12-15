@@ -439,7 +439,7 @@ export default function RsuGrantsPanel({
                     {/* The server's own flag, judged against its day: the statement commits the
                         grant and the schedule counts it already, but the broker has nothing yet. */}
                     {grant.pending && (
-                      <span className="badge" title={`The grant date, ${formatDate(grant.grant_date)}, is still ahead`}>
+                      <span className="badge" data-status="pending" title={`The grant date, ${formatDate(grant.grant_date)}, is still ahead`}>
                         Pending
                       </span>
                     )}

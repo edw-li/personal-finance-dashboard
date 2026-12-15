@@ -143,6 +143,30 @@
 }
 
 /* ── Profiles ──────────────────────────────────────────────────────── */
+.profile-jumps { display: none; }
+.profile-jumps:has(+ .paycheck-scroll[data-scroll-more]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  margin-block: .6rem;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.profile-jumps button {
+  font: inherit;
+  font-weight: 550;
+  padding: .32rem .55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+}
+.profile-jumps button:hover, .profile-jumps button:focus-visible {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+}
 
 /* Fifteen columns, eleven of them numeric: scroll the table, never the page. */
 .paycheck-scroll {

@@ -2426,6 +2426,22 @@ describe('OverviewPage independent groups and preferences', () => {
     expect(await screen.findByRole('heading', { name: new RegExp(`Money flow.*${CURRENT_YEAR}`) })).toBeTruthy()
   })
 
+  it('remembers a starting chart in this browser without overwriting the household layout', async () => {
+    serve()
+    renderPage()
+    await screen.findByText(HERO)
+    const layout = getLocal('overview_layout')
+    fireEvent.click(screen.getByText('Customize'))
+    fireEvent.change(screen.getByLabelText('Starting chart on this browser'), { target: { value: 'spending' } })
+    expect(localStorage.getItem('finance.overview.start')).toBe('spending')
+    expect(getLocal('overview_layout')).toEqual(layout)
+    cleanup()
+    renderPage()
+    await screen.findByText(HERO)
+    fireEvent.click(screen.getByText('Customize'))
+    expect((screen.getByLabelText('Starting chart on this browser') as HTMLSelectElement).value).toBe('spending')
+  })
+
   it('falls back from an invalid saved layout and keeps at least one headline tile visible', async () => {
     localStorage.setItem(STORAGE_KEYS.overview_layout, JSON.stringify({ tiles: [], cards: ['not-a-card'] }))
     serve()

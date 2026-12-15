@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
@@ -12,6 +13,8 @@ import ThemeProvider from './ThemeProvider'
 import SidebarFooter, { getLastSystemStatus, SYSTEM_SNAPSHOT } from './SidebarFooter'
 
 const logout = vi.fn()
+const render = (child: React.ReactElement) => renderComponent(child, { wrapper: MemoryRouter })
+const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
 beforeEach(() => {
   localStorage.clear()
   // The snapshot cache is module state that outlives a render: without this, the third
@@ -23,23 +26,23 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('SidebarFooter', () => {
-  it('shows the full identity before the theme and danger log-out buttons, and logs out', () => {
+  it('keeps the identity visible and groups theme, density, account settings and log out', () => {
     vi.mocked(useAuth).mockReturnValue({ email: 'person2000@example.com', isAuthenticated: true, isLoading: false, login: vi.fn(), logout, authError: null, retry: vi.fn() })
     render(<ThemeProvider><SidebarFooter buildHash="abc123" /></ThemeProvider>)
-    const footer = document.querySelector('.sidebar-footer') as HTMLElement
-    expect(Array.from(footer.children).map((child) => child.className)).toEqual([
-      'sidebar-footer-email',
-      'sidebar-footer-icon',
-      'sidebar-footer-icon sidebar-footer-logout',
-    ])
     expect(screen.getByText('person2000@example.com')).toBeTruthy()
-    // Icons only: the name is for a screen reader, the title for a pointer.
+    expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull()
+    openMenu()
     const theme = screen.getByRole('button', { name: 'Switch to light theme' })
-    expect(theme.textContent).toBe('')
+    expect(theme.textContent).toBe('Light theme')
     expect(theme.getAttribute('title')).toBe('Switch to light theme')
+    const density = screen.getByRole('button', { name: 'Compact layout' })
+    fireEvent.click(density)
+    expect(density.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('link', { name: 'Account settings' }).getAttribute('href')).toBe('/settings?section=account#appearance')
+    fireEvent.keyDown(density, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Account menu' }))
+    openMenu()
     const logOut = screen.getByRole('button', { name: 'Log out' })
-    expect(logOut.textContent).toBe('')
-    expect(logOut.getAttribute('title')).toBe('Log out')
     fireEvent.click(logOut)
     expect(logout).toHaveBeenCalled()
   })
@@ -66,6 +69,7 @@ describe('SidebarFooter', () => {
 
   it('toggles the theme explicitly', async () => {
     render(<ThemeProvider><SidebarFooter buildHash="abc123" /></ThemeProvider>)
+    openMenu()
     fireEvent.click(screen.getByRole('button', { name: /switch to light theme/i }))
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
     expect(localStorage.getItem('finance.theme')).toBe('light')
@@ -85,6 +89,7 @@ describe('SidebarFooter', () => {
         </ThemeProvider>
       </ToastProvider>,
     )
+    openMenu()
     fireEvent.click(screen.getByRole('button', { name: /switch to light theme/i }))
     await waitFor(() => expect(localStorage.getItem('finance.theme')).toBe('light'))
     expect(
@@ -106,6 +111,7 @@ describe('SidebarFooter', () => {
         </ThemeProvider>
       </ToastProvider>,
     )
+    openMenu()
     fireEvent.click(screen.getByRole('button', { name: /switch to light theme/i }))
     await waitFor(() => expect(localStorage.getItem('finance.theme')).toBe('light'))
     // Nothing was abandoned, so nothing is announced — every toggle would otherwise toast.
@@ -121,14 +127,12 @@ describe('SidebarFooter', () => {
     expect(screen.getByText('me@example.com').classList.contains('is-nonprod')).toBe(false)
   })
 
-  it('keeps both buttons, and only them, while there is no email yet', () => {
+  it('keeps the account menu available while there is no email yet', () => {
     vi.mocked(useAuth).mockReturnValue({ email: null, isAuthenticated: true, isLoading: false, login: vi.fn(), logout, authError: null, retry: vi.fn() } as never)
     render(<ThemeProvider><SidebarFooter buildHash="abc123" /></ThemeProvider>)
     expect(document.querySelector('.sidebar-footer-email')).toBeNull()
-    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
-      'Switch to light theme',
-      'Log out',
-    ])
+    openMenu()
+    expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy()
   })
 
   it('keeps the diagnostics status where a mutation cannot wipe it', async () => {

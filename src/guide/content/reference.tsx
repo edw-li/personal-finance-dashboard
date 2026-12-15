@@ -296,7 +296,7 @@ export const REFERENCE_CARDS: GuideCard[] = [
         title: 'Open the assistant',
         where: 'Any page',
         steps: [
-          'Press the ✦ button at the bottom right, or run **Ask assistant** from the command palette.',
+          'Choose **Ask assistant** in the sidebar or run it from the command palette.',
           'Escape closes it and hands focus back to where you were.',
         ],
         keywords: ['open assistant', 'chat', 'ai'],

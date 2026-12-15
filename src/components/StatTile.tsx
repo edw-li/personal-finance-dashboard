@@ -137,7 +137,7 @@ export default function StatTile({
             )}
           </span>
         </div>
-        {badge !== undefined && <span className="stat-badge">{badge}</span>}
+        {badge !== undefined && <span className="stat-badge" data-status={evidence?.completeness}>{badge}</span>}
       </div>
       <div className="stat-value">
         {/* The figure is what .stat-value's container width sizes (panels.css). */}

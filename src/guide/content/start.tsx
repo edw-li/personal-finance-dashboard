@@ -87,7 +87,7 @@ export const START_CARDS: GuideCard[] = [
         <div className="guide-fact">
           <h4>The assistant</h4>
           <p>
-            The sparkle button at the bottom right (<b className="guide-label">Open assistant</b>) needs a key
+            <b className="guide-label">Ask assistant</b> in the sidebar needs a key
             saved in{' '}
             <Link to="/settings?section=integrations#assistant">Settings → Integrations → Assistant</Link>.
             Nothing is sent until you ask a question.
@@ -104,8 +104,8 @@ export const START_CARDS: GuideCard[] = [
         <div className="guide-fact">
           <h4>The footer</h4>
           <p>
-            The sidebar footer is one row: who is signed in (hover the address for the deployment and the
-            build), then the theme toggle and <b className="guide-label">Log out</b>.
+            Hover your address in the sidebar to see the deployment and build. Open the account menu
+            to change theme or density, open account settings, or <b className="guide-label">Log out</b>.
           </p>
         </div>
       </div>

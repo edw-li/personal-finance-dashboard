@@ -443,7 +443,20 @@ export default function OverviewPage() {
   // a card that is not there must not keep the two charts apart. Its skeleton, while those feeds are
   // out, is a card, so it counts.
   const ytdDraws = showYtd || (ytd === null && (wealth.busy || investments.busy || spending.busy))
-  const [selected, setSelected] = useState<OverviewChart>('net_worth')
+  // This device-only preference is separate from the server's saved layout schema.
+  const [start, setStart] = useState<OverviewChart>(() => {
+    try {
+      const saved = localStorage.getItem('finance.overview.start')
+      if (saved === 'performance' || saved === 'spending' || saved === 'money_flow') return saved
+    } catch { /* Browser storage may be disabled. */ }
+    return 'net_worth'
+  })
+  const [selected, setSelected] = useState<OverviewChart>(start)
+  const changeStart = (chart: OverviewChart) => {
+    setStart(chart)
+    setSelected(chart)
+    try { localStorage.setItem('finance.overview.start', chart) } catch { /* Still works for this visit. */ }
+  }
   const [showAll, setShowAll] = useState(false)
   const charts: OverviewChart[] = ['net_worth', ...layout.cards.filter(id => id !== 'ytd')]
   // A second tab can change Customize. A removed chart can never stay in focus.
@@ -587,7 +600,7 @@ export default function OverviewPage() {
                 label="Living spending"
                 badge={reviewState !== undefined && reviewState !== 'closed' ? REVIEW_LABELS[reviewState] : undefined}
                 value={cashflowOnly ? '—' : formatCurrency(stats?.total)}
-                delta={spendDelta?.text}
+                delta={owner === null ? spendDelta?.text : [spendDelta?.text, 'Household'].filter(Boolean).join(' · ')}
                 tone={spendDelta?.tone}
                 direction={spendDelta?.direction}
                 hint={spendingHint}
@@ -872,11 +885,12 @@ export default function OverviewPage() {
              button stays live while a load is in flight: an impatient second click is
              harmless, the body dims to show the work, and seqRef decides which answer
              lands. */
-          <><OverviewCustomize value={layout} onChange={applyLayout} /><button type="button" className="button" onClick={reload}>
+          <><ScopeBar owner />
+            <OverviewCustomize value={layout} onChange={applyLayout} start={charts.includes(start) ? start : 'net_worth'} onStart={changeStart} />
+            <button type="button" className="button" onClick={reload}>
             <RefreshCw size={14} aria-hidden="true" />Refresh
           </button></>
         }
-        scopeRow={<ScopeBar owner />}
         resource={{ status: 'ready', fromCache }}
         skeleton={{
           tiles: { count: 4, hero: true, steady: true },
@@ -938,64 +952,6 @@ export default function OverviewPage() {
                     </p>
                   </section>
                 )}
-            <div className="card up-next overview-agenda">
-              <h2 className="eyebrow">
-                Up next
-                <InfoHint text="The next few dated events — vests, ESPP dates, ex-dividends, paydays, deadlines — from the calendar." />
-              </h2>
-              {upNextFailed && (
-                <p className="drill-hint" role="status">
-                  {upNext === null ? "Couldn't load upcoming events." : "Couldn't refresh upcoming events. Showing the last loaded schedule."}{' '}
-                  <button type="button" className="button" onClick={loadUpNext}>Retry upcoming events</button>
-                </p>
-              )}
-              {upNext === null ? !upNextFailed && <p className="drill-hint">Loading upcoming events...</p> : rankUpNext(upNext.events, todayIso()).length === 0 ? (
-                <>
-                  <p className="drill-hint">
-                    {upNextFailed
-                      ? `The last loaded schedule had no events in the next ${UP_NEXT_WINDOW_DAYS} days.`
-                      : `Nothing scheduled in the next ${UP_NEXT_WINDOW_DAYS} days.`}
-                  </p>
-                  {/* Nothing dated, but the days still cost money: the line stands on its own
-                      whenever there is a living estimate to show (lane B1 review, M5). */}
-                  {upNextMoneyNow !== null && upNextMoneyNow.living && (
-                    <UpNextMoneyLine money={upNextMoneyNow} />
-                  )}
-                </>
-              ) : (
-                <>
-                  <ul className="up-next-list">
-                    {rankUpNext(upNext.events, todayIso()).map((event) => {
-                      const amount = chipAmount(event)
-                      const row = (
-                        <>
-                          <span className="up-next-date">{formatDate(event.date)}</span>{' '}
-                          {event.label}
-                          {amount !== null && <span className="up-next-amount num">{amount}</span>}
-                        </>
-                      )
-                      return (
-                        <li key={eventKey(event)}>
-                          {event.href !== null ? (
-                            <NavLink to={event.href} className="up-next-link">
-                              {row}
-                            </NavLink>
-                          ) : (
-                            // Custom events are informational — no page to open (spec §9.2).
-                            <span className="up-next-link up-next-plain">{row}</span>
-                          )}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                  {upNextMoneyNow !== null && <UpNextMoneyLine money={upNextMoneyNow} />}
-                </>
-              )}
-              <NavLink className="drill-hint" to="/calendar">
-                Open calendar →
-              </NavLink>
-            </div>
-
                 <section className="card overview-attention"><h2 className="eyebrow">Needs attention</h2>
             {/* The dashboard's to-do list: each line is a condition the snapshot itself
                 proves and a link to where it gets fixed. The card always renders: with an
@@ -1016,6 +972,63 @@ export default function OverviewPage() {
 
                   {attention.length === 0 && <p className="drill-hint">{wealth.data && investments.data && spending.data && planning.data ? 'No outstanding data checks.' : 'Additional checks are waiting for their data feeds.'}</p>}
                 </section>
+                <div className="card up-next overview-agenda">
+                  <h2 className="eyebrow">
+                    Up next
+                    <InfoHint text="The next few dated events — vests, ESPP dates, ex-dividends, paydays, deadlines — from the calendar." />
+                  </h2>
+                  {upNextFailed && (
+                    <p className="drill-hint" role="status">
+                      {upNext === null ? "Couldn't load upcoming events." : "Couldn't refresh upcoming events. Showing the last loaded schedule."}{' '}
+                      <button type="button" className="button" onClick={loadUpNext}>Retry upcoming events</button>
+                    </p>
+                  )}
+                  {upNext === null ? !upNextFailed && <p className="drill-hint">Loading upcoming events...</p> : rankUpNext(upNext.events, todayIso()).length === 0 ? (
+                    <>
+                      <p className="drill-hint">
+                        {upNextFailed
+                          ? `The last loaded schedule had no events in the next ${UP_NEXT_WINDOW_DAYS} days.`
+                          : `Nothing scheduled in the next ${UP_NEXT_WINDOW_DAYS} days.`}
+                      </p>
+                      {/* Nothing dated, but the days still cost money: the line stands on its own
+                          whenever there is a living estimate to show (lane B1 review, M5). */}
+                      {upNextMoneyNow !== null && upNextMoneyNow.living && (
+                        <UpNextMoneyLine money={upNextMoneyNow} />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <ul className="up-next-list">
+                        {rankUpNext(upNext.events, todayIso()).map((event) => {
+                          const amount = chipAmount(event)
+                          const row = (
+                            <>
+                              <span className="up-next-date">{formatDate(event.date)}</span>{' '}
+                              {event.label}
+                              {amount !== null && <span className="up-next-amount num">{amount}</span>}
+                            </>
+                          )
+                          return (
+                            <li key={eventKey(event)}>
+                              {event.href !== null ? (
+                                <NavLink to={event.href} className="up-next-link">
+                                  {row}
+                                </NavLink>
+                              ) : (
+                                // Custom events are informational — no page to open (spec §9.2).
+                                <span className="up-next-link up-next-plain">{row}</span>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                      {upNextMoneyNow !== null && <UpNextMoneyLine money={upNextMoneyNow} />}
+                    </>
+                  )}
+                  <NavLink className="drill-hint" to="/calendar">
+                    Open calendar →
+                  </NavLink>
+                </div>
                 <DataStatusCard
                   asOf={asOf}
                   coverage={data.coverage}

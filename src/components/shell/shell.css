@@ -448,7 +448,23 @@
 
 .month-chip2.selected {
   border-color: var(--accent);
-  color: var(--text);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+
+/* Keep the split coverage dot legible on the filled selection. */
+.month-chip2.selected .month-chip2-dot {
+  background-color: var(--surface);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.month-chip2.selected.is-today .month-chip2-dot {
+  outline-color: var(--on-accent);
+  outline-offset: 2px;
+}
+.month-chip2.is-today .month-chip2-label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .ribbon-edit {

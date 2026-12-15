@@ -195,6 +195,7 @@ export default function SummaryPanel({
           />
           <StatTile
             label="Total tax"
+            badge={totals ? 'Estimated' : undefined}
             value={formatCurrency(totals?.total_tax)}
             evidence={receipt('total_tax', 'Total tax', 'Sum of the tax engine’s federal, state, payroll, capital-gains and NIIT lines where applicable, using the stored brackets and inputs for this year. This is estimated liability, not tax payments.')}
             hint="Every tax line summed: federal, state, Medicare, Social Security, SDI, capital gains — and NIIT when it applies."

@@ -126,6 +126,8 @@ describe('MonthRibbon 2.0', () => {
     mount({ editHref: (m) => `/update?month=${m}&step=spending`, defaultMonth: '2026-07-01' })
     const edit = screen.getByRole('link', { name: 'Edit Jul 2026 in the wizard' })
     expect(edit.getAttribute('href')).toBe('/update?month=2026-07-01&step=spending')
+    expect(edit.textContent).toBe('Edit Jul 2026 ↗')
+    expect(screen.getByRole('button', { name: /^Jul 2026/ }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('edit mode has no Edit link — the wizard already is the editor', () => {

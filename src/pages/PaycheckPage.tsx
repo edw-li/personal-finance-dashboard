@@ -28,6 +28,7 @@ import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import Disclosure from '../components/Disclosure'
 import { useScrollEdges } from '../components/useScrollEdges'
+import { prefersReducedMotion } from '../components/useReducedMotion'
 import PacePanel from '../components/paycheck/PacePanel'
 import type { ApplySeed } from '../components/paycheck/paycheckScenario'
 import {
@@ -576,6 +577,18 @@ function ProfilesPanel({
   // hook; a null ref (no rows yet, no table) is a no-op.
   const scrollRef = useRef<HTMLDivElement>(null)
   useScrollEdges(scrollRef)
+  function jumpToColumns(group: string) {
+    const viewport = scrollRef.current
+    const column = viewport?.querySelector(`th[data-group="${group}"]`)
+    const first = viewport?.querySelector('th.col-identity')
+    if (!viewport || !column || !first) return
+    const left = column.getBoundingClientRect().left - viewport.getBoundingClientRect().left
+    const pinned = getComputedStyle(first).position === 'sticky' ? first.getBoundingClientRect().width : 0
+    viewport.scrollTo({
+      left: group === 'Pay' ? 0 : viewport.scrollLeft + left - pinned,
+      behavior: prefersReducedMotion() ? 'instant' : 'smooth',
+    })
+  }
 
   const set = (field: keyof ProfileFormState) => (value: string) =>
     setForm((f) => ({ ...f, [field]: value }))
@@ -924,7 +937,14 @@ function ProfilesPanel({
       {/* The scroller renders before its first row: useScrollEdges reads the ref ONCE, at
           mount, so a wrapper that only appears with the first row would never arm (lead note,
           2026-09-13). Empty, it is a zero-height `overflow-x: auto` box. */}
-      <div className="paycheck-scroll" ref={scrollRef}>
+      {profiles.length > 0 && <div className="profile-jumps" role="group" aria-label="Jump to profile columns">
+        <span>Jump to</span>
+        {['Pay', 'Contributions', 'Withholding', 'Benefits', 'Notes'].map(group => (
+          <button key={group} type="button" onClick={() => jumpToColumns(group)}>{group}</button>
+        ))}
+      </div>}
+      <div className="paycheck-scroll" ref={scrollRef} tabIndex={profiles.length ? 0 : undefined}
+        role="region" aria-label="Profile history columns">
         {profiles.length > 0 && (
           <table className="data-table">
             <thead>
@@ -932,19 +952,19 @@ function ProfilesPanel({
                 {/* Sticky left, the actions sticky right (panels.css, spec §7): the identity and
                     the row's controls frame a scrollable middle at every width. */}
                 <th className="col-identity">Effective</th>
-                <th className="num">Salary</th>
+                <th data-group="Pay" className="num">Salary</th>
                 <th className="num">Periods</th>
-                <th className="num">Traditional</th>
+                <th data-group="Contributions" className="num">Traditional</th>
                 <th className="num">Roth</th>
                 <th className="num">After-tax</th>
                 <th className="num">ESPP</th>
-                <th className="num">Withholding</th>
+                <th data-group="Withholding" className="num">Withholding</th>
                 <th className="num">Withholding (fed)</th>
                 <th className="num">Withholding (state)</th>
-                <th className="num">Dental &amp; vision</th>
+                <th data-group="Benefits" className="num">Dental &amp; vision</th>
                 <th className="num">HSA</th>
                 <th>HSA coverage</th>
-                <th>Notes</th>
+                <th data-group="Notes">Notes</th>
                 <th />
               </tr>
             </thead>

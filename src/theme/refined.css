@@ -204,6 +204,29 @@
 }
 .refined-page .metric-strip .stat-header { margin-bottom: .35rem; }
 .refined-page .stat-header:has(.stat-badge) .stat-label { letter-spacing: normal; }
+
+/* The text names the status. The tint separates estimates from action needed. */
+[data-status="reviewed"] { --status-ink: var(--positive); }
+[data-status="estimate"], [data-status="provisional"] { --status-ink: var(--accent); }
+[data-status="pending"], [data-status="overdue"] { --status-ink: var(--warn); }
+:is(.refined-page, .dialog) [data-status]:is([data-status="reviewed"], [data-status="estimate"],
+    [data-status="provisional"], [data-status="pending"], [data-status="overdue"]) {
+  display: inline-block;
+  padding: .12rem .45rem;
+  font-size: .72rem;
+  font-weight: 550;
+  line-height: 1.35;
+  letter-spacing: normal;
+  text-transform: none;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--status-ink) 25%, transparent);
+  background: color-mix(in srgb, var(--status-ink) 9%, var(--surface));
+  color: color-mix(in srgb, var(--status-ink) 73%, var(--text));
+}
+.due-chip-tag[data-status] { margin-inline-start: .35rem; }
+:is(.refined-page, .dialog) :is(.stat-value, .stat-delta, .num, .paycheck-line, .tax-breakdown, .overview-movers, time) {
+  font-variant-numeric: lining-nums tabular-nums;
+}
 .refined-page .metric-strip .stat-value {
   font: 400 1rem/1.18 var(--font-amount);
   font-variant-numeric: tabular-nums;
@@ -253,15 +276,12 @@
   .refined-page .ribbon {
     width: 100%;
     display: grid;
-    grid-template-columns: 24px repeat(6, minmax(0, 1fr)) 24px auto;
+    grid-template-columns: 24px repeat(6, minmax(0, 1fr)) 24px;
     gap: 2px;
   }
   .refined-page .ribbon-page { grid-area: 1 / 1 / 3 / 2; }
-  .refined-page .ribbon:not(:has(.ribbon-edit)) {
-    grid-template-columns: 24px repeat(6, minmax(0, 1fr)) 24px;
-  }
   .refined-page .ribbon-slot + .ribbon-page { grid-column: 8; }
-  .refined-page .ribbon-edit { grid-area: 1 / 9 / 3 / 10; margin-left: .25rem; }
+  .refined-page .ribbon-edit { grid-column: 1 / -1; justify-self: end; padding: .35rem .25rem; }
   .refined-page .month-chip2 { width: 100%; padding-inline: 0; }
 }
 
@@ -286,7 +306,7 @@
   .layout:has(.refined-page) .sidebar {
     position: static;
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto auto auto minmax(0, 1fr);
     align-items: center;
     gap: .55rem;
     height: auto;
@@ -309,7 +329,10 @@
   .layout:has(.refined-page) .nav-link { font-size: .85rem; padding: .5rem .7rem; }
   .layout:has(.refined-page) .nav-section-tail { border: 0; margin: 0; padding: 0; }
   .layout:has(.refined-page) :is(.nav-heading, .nav-indicator, .sidebar-search kbd) { display: none; }
-  .layout:has(.refined-page) .sidebar-footer { grid-area: 1 / 3; padding: 0; margin: 0; border: none; }
+  .layout:has(.refined-page) .sidebar { overflow: visible; }
+  .layout:has(.refined-page) .sidebar-assistant { grid-area: 1 / 3; margin: 0; }
+  .layout:has(.refined-page) .sidebar-footer { grid-area: 1 / 4; padding: 0; margin: 0; border: none; min-width: 0; }
+  .layout:has(.refined-page) .account-options { inset: 100% 0 auto auto; width: 13.5rem; }
   .layout:has(.refined-page) .sidebar-footer-email {
     white-space: nowrap;
     overflow: hidden;
@@ -322,10 +345,24 @@
   .refined-page .page-frame-scope { position: static; }
 }
 @media (max-width: 540px) {
-  .layout:has(.refined-page) .sidebar-footer { display: contents; }
-  .layout:has(.refined-page) .sidebar-footer-email { grid-area: 3 / 1 / 4 / 5; text-align: left; }
-  .layout:has(.refined-page) .sidebar { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .layout:has(.refined-page) .sidebar { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: .35rem; padding-inline: .65rem; }
+  .layout:has(.refined-page) :is(.account-trigger span, .account-trigger svg:last-child, .assistant-launcher span) { display: none; }
+  .layout:has(.refined-page) .account-mobile-identity {
+    display: block;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    padding: .5rem;
+    font-size: .77rem;
+  }
   .layout:has(.refined-page) .sidebar-title { grid-area: 1 / 1; }
   .layout:has(.refined-page) .sidebar-search { grid-area: 1 / 2; }
-  .layout:has(.refined-page) .sidebar-footer-icon { grid-row: 1; }
+}
+
+/* On phones, pin only the effective date so each data column can be read in full. */
+@container page (max-width: 520px) {
+  .refined-page .paycheck-scroll .data-table:has(td.row-actions) :is(td.row-actions, th:last-child) {
+    right: auto;
+    box-shadow: none;
+  }
+  .refined-page .paycheck-scroll[data-scroll-more] :is(td.row-actions, th:last-child)::before { content: none; }
 }

@@ -101,7 +101,8 @@ export default function MonthRibbon({
   // Edit opens the month ON SCREEN (2026-09-23 spec §T8): the selection, else the month the page
   // shows by default (Spending's last complete month, Net worth's current snapshot), else the
   // anchor — never simply today's month.
-  const editTarget = selected ?? defaultMonth ?? anchor
+  const viewedMonth = selected ?? defaultMonth
+  const editTarget = viewedMonth ?? anchor
 
   return (
     <div className="ribbon" role="group" aria-label="Month coverage">
@@ -131,7 +132,7 @@ export default function MonthRibbon({
           chip?.due === 'due' ? 'is-due' : '',
           chip?.due === 'overdue' ? 'is-overdue' : '',
           month === todayMonth ? 'is-today' : '',
-          month === selected ? 'selected' : '',
+          month === viewedMonth ? 'selected' : '',
           reviewState ? `review-${reviewState}` : '',
         ]
           .filter(Boolean)
@@ -150,7 +151,8 @@ export default function MonthRibbon({
               className={classes}
               title={label}
               aria-label={label}
-              aria-pressed={selected === undefined ? undefined : month === selected}
+                aria-current={month === todayMonth ? 'date' : undefined}
+              aria-pressed={viewedMonth == null ? undefined : month === viewedMonth}
               onClick={() => onSelect(month)}
             >
               <span className="month-chip2-dot" aria-hidden="true" />
@@ -176,7 +178,7 @@ export default function MonthRibbon({
           to={editHref(editTarget)}
           aria-label={`Edit ${formatMonth(editTarget)} in the wizard`}
         >
-          Edit ↗
+          Edit {formatMonth(editTarget)} ↗
         </Link>
       )}
     </div>

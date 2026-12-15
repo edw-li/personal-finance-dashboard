@@ -232,6 +232,7 @@ describe('Layout — sidebar v2', () => {
     // The footer closes the sidebar — it carries the old separator's border, the identity
     // block and Log out.
     expect(document.querySelector('.sidebar-footer')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
     expect(screen.getByRole('button', { name: /log out/i })).toBeTruthy()
   })
 

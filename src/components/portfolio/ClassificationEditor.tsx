@@ -244,7 +244,7 @@ function ClassificationRow({ row, onChanged }: { row: SecurityClassification; on
       onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); saveText('note') } }} /></td>
     {/* The raw server source rides the title; the cell says the one thing that matters (§14). */}
     <td className="classification-source" title={row.source}>
-      {row.reviewed_at ? `Reviewed ${formatDate(row.reviewed_at)}` : 'Import · not reviewed'}
+      <span data-status={row.reviewed_at ? 'reviewed' : 'pending'}>{row.reviewed_at ? `Reviewed ${formatDate(row.reviewed_at)}` : 'Import · not reviewed'}</span>
     </td>
   </tr>
 }

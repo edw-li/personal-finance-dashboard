@@ -35,7 +35,7 @@ import type {
   TaxSummaryOut,
   WhatIfOut,
 } from '../../types/api'
-import { formatCurrency, formatCurrencyWhole, formatDate, formatPct, formatShares } from '../../utils/format'
+import { formatCurrency, formatCurrencyWhole, formatDate, formatPct, formatPoints, formatShares } from '../../utils/format'
 import { useProductToday } from '../../utils/productToday'
 import { toneOf } from '../../utils/tone'
 import type { Tone } from '../../utils/tone'
@@ -636,7 +636,7 @@ export default function WhatIfPanel({
                       ? undefined
                       : Math.abs(rateMove) < 0.05
                         ? 'no change'
-                        : `${Math.abs(rateMove).toFixed(1)} pts ${rateMove > 0 ? 'higher' : 'lower'}`
+                        : `${formatPoints(Math.abs(rateMove))} ${rateMove > 0 ? 'higher' : 'lower'}`
                   }
                   tone="neutral"
                   hint="Overall effective rate, baseline → scenario."

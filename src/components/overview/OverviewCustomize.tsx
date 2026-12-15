@@ -7,6 +7,7 @@ import DragHandle from '../reorder/DragHandle'
 import { ReorderInstructions, ReorderLiveRegion } from '../reorder/ReorderStatus'
 import { useReorder } from '../reorder/useReorder'
 import { usePopoverDismiss } from '../usePopoverDismiss'
+import type { OverviewChart } from './OverviewFocus'
 
 type View = OverviewTile | OverviewCard
 
@@ -109,7 +110,12 @@ function CustomizeGroup<K extends View>({
 // the button, and it wears the shared .popover-surface (F2's tokens and pop-in motion). An Escape
 // pressed while a row is lifted never reaches usePopoverDismiss: useReorder takes it on window in
 // the capture phase and cancels only the drag (2026-09-23 drag spec §2.3).
-export default function OverviewCustomize({ value, onChange }: { value: OverviewLayout; onChange: (value: OverviewLayout) => void }) {
+export default function OverviewCustomize({ value, onChange, start, onStart }: {
+  value: OverviewLayout
+  onChange: (value: OverviewLayout) => void
+  start?: OverviewChart
+  onStart?: (chart: OverviewChart) => void
+}) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -130,9 +136,21 @@ export default function OverviewCustomize({ value, onChange }: { value: Overview
     {open && <div ref={surfaceRef} className="popover-surface overview-customize-menu" role="dialog" aria-label="Customize overview">
       <CustomizeGroup legend="Summary tiles" all={OVERVIEW_TILES} visible={value.tiles} keepOne onChange={(tiles) => onChange({ ...value, tiles })} />
       <p className="drill-hint">Choose which charts appear as tabs and set the order for Show all. Net worth is always available.</p>
+      {onStart && (
+        <label className="overview-starting-chart">
+          Starting chart on this browser
+          <select className="field-input" value={start} onChange={e => onStart(e.target.value as OverviewChart)}>
+            <option value="net_worth">Net worth</option>
+            {value.cards.filter(id => id !== 'ytd').map(id => <option key={id} value={id}>{LABELS[id]}</option>)}
+          </select>
+        </label>
+      )}
       <CustomizeGroup legend="Deeper views" all={OVERVIEW_CARDS} visible={value.cards} keepOne={false} onChange={(cards) => onChange({ ...value, cards })} />
       <div className="overview-customize-actions">
-        <button type="button" className="button" onClick={() => onChange(DEFAULT_OVERVIEW_LAYOUT)}>Reset to defaults</button>
+      <button type="button" className="button" onClick={() => {
+        onStart?.('net_worth')
+        onChange(DEFAULT_OVERVIEW_LAYOUT)
+      }}>Reset to defaults</button>
         <button type="button" className="button button-primary" onClick={done}>Done</button>
       </div>
     </div>}
