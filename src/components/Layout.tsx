@@ -191,7 +191,7 @@ function LayoutContent() {
               <path d="M9 20V10h4v10z" opacity=".68" />
               <path d="M16 20V3h4v17z" />
             </svg>
-            Personal finance
+            Personal Finance
           </div>
           {/* The palette's only visible affordance (2026-09-03 shell spec §9): Ctrl/Cmd+K was
               undiscoverable, so the sidebar says it out loud. A button, not an input — the
