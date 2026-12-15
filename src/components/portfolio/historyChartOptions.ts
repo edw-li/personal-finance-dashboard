@@ -139,10 +139,18 @@ function weeklyAxis(categories: string[], isoDates: string[], window: ZoomWindow
 // ECharts measures the formatted HTML before positioning it. Only shorten the
 // preview when it would extend the page. The marker's detail keeps every event.
 function fitEventPreview(tip: HTMLElement, available: number) {
+  // Within one week ECharts reuses the same DOM as the pointer moves. Restore
+  // rows when moving up makes room for more events.
+  const prior = tip.querySelector('.portfolio-event-hint')
+  if (prior) {
+    prior.remove()
+    for (const note of tip.querySelectorAll<HTMLElement>('.chart-tip-note[hidden]')) note.hidden = false
+    if (tip.offsetHeight <= available) return
+  }
   const notes = Array.from(tip.querySelectorAll<HTMLElement>('.chart-tip-note'))
   if (notes.length === 0) return
   const hint = document.createElement('div')
-  hint.className = 'chart-tip-foot'
+  hint.className = 'chart-tip-foot portfolio-event-hint'
   hint.textContent = 'Select an event marker for the full list.'
   tip.append(hint)
   // Reserve the hint and bottom padding, then hide only complete rows. Measure
@@ -159,8 +167,7 @@ export function portfolioHistoryOption(
   { selected, startingBalance = 'legend-off', range, labels = MOST_LABELS }: HistoryOptionSettings = {},
 ): EChartsOption | null {
   if (history.dates.length < 2) return null
-  // Keep the date and values still as a week's trades and dividends grow below
-  // them. On wider charts, change sides only when the cursor approaches the box.
+  // Retain the side until the pointer runs out of space on it.
   let tipOnRight: boolean | undefined
   const lastDate = history.dates[history.dates.length - 1]
   const lastValue = Number(history.market_value[history.market_value.length - 1])
@@ -292,17 +299,28 @@ export function portfolioHistoryOption(
       }),
       className: 'chart-tip portfolio-history-tip',
       transitionDuration: 0,
-      position: ([x], _params, element, _rect, { viewSize: [width, height], contentSize: [box, boxHeight] }) => {
+      position: ([x, y], _params, element, _rect, { viewSize: [width, height], contentSize: [box, boxHeight] }) => {
         const inset = 8
-        const top = MONEY_GRID.top + inset
+        const gap = 16
+        // Follow the pointer using a constant anchor in the value rows. Anchoring
+        // on the varying height of a week's event list makes the date jump.
+        const anchor = 88
+        const top = Math.max(inset, Math.min(y - anchor, height - inset - 2 * anchor))
         const available = height - top - inset
-        if (boxHeight > available && element instanceof HTMLElement) fitEventPreview(element, available)
-        const edge = box + inset + 16
-        if (width <= edge * 2) return [Math.max(0, (width - box) / 2), top]
+        if (element instanceof HTMLElement && (boxHeight > available || element.querySelector('.portfolio-event-hint'))) {
+          fitEventPreview(element, available)
+        }
+
+        const edge = box + inset + gap
+        if (width <= 2 * edge) {
+          // With no room on either side, track the pointer within the chart.
+          const left = Math.max(inset, Math.min(x - box / 2, width - box - inset))
+          return [left, top]
+        }
         if (x < edge) tipOnRight = true
         else if (x > width - edge) tipOnRight = false
         else tipOnRight ??= x < width / 2
-        return [tipOnRight ? width - box - inset : inset, top]
+        return [tipOnRight ? x + gap : x - box - gap, top]
       },
     },
     series,
