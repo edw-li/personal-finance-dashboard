@@ -101,11 +101,11 @@ export const ROUTINE_CARDS: GuideCard[] = [
       {
         id: 'update-close',
         title: 'Review and close the month',
-        where: 'Monthly update → Review → Confirm this month is complete',
+        where: 'Monthly update → Review',
         steps: [
-          'Read the month’s story: its spending and take-home, and the change from its 1st to the next 1st.',
-          'Tick the three boxes under **Confirm this month is complete** — balances, spending, take-home.',
-          'On the current month, tick the fourth box saying the figures are final.',
+          'Review the month’s spending and take-home. Compare balances from the first of the month to the first of the next.',
+          'Check the boxes for balances, spending and household take-home. The progress bar shows how many you’ve checked.',
+          'For the current month, check the fourth box once the figures are final.',
           'Press **Save and close <Month>** — or **Save progress**, which writes only the parts you changed.',
           'Change a figure afterwards and its tick clears — the month reads **Changed since review**.',
         ],
