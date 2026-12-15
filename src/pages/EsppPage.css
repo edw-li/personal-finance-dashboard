@@ -247,3 +247,60 @@
     box-shadow: none;
   }
 }
+
+.espp-group-heading { font-size: .94rem; font-weight: 600; margin: .65rem 0; }
+.espp-group-heading small { margin-left: .4rem; color: var(--ink-secondary); font-weight: 400; }
+.espp-period-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  justify-content: space-between; margin-block: .9rem .6rem; font-size: .86rem;
+}
+.espp-period-tabs { display: none; margin-block-end: .75rem; }
+.espp-period-tabs .segmented { flex-wrap: wrap; }
+.period-cards .data-table { display: block; width: 100%; min-width: 0; white-space: normal; }
+.period-cards thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.period-cards tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem,100%), 1fr)); gap: .85rem; }
+.period-cards tbody tr {
+  display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--rule);
+  border-radius: 9px; padding: .75rem; background: var(--surface);
+}
+.period-cards .data-table tbody td {
+  border: none; background: transparent; position: static; box-shadow: none;
+  padding: .35rem .15rem; overflow-wrap: anywhere; white-space: normal;
+}
+.period-cards .data-table td.col-identity { order: -5; font-size: 1rem; max-width: none; font-weight: 600; }
+.period-cards .espp-period-dates { font: 400 .79rem var(--font-ui); }
+.period-cards .data-table td[data-caption] {
+  display: grid; align-items: center; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr); gap: .25rem;
+}
+.period-cards .data-table td[data-caption]::before {
+  content: attr(data-caption); text-align: left; color: var(--ink-secondary);
+  font: 400 .83rem var(--font-ui);
+}
+.period-cards .data-table td[data-caption] .espp-period-dates { grid-column: 1 / -1; }
+.period-cards td[data-caption="Shares"] { order: -4; color: var(--link-ink); font-size: 1.2rem; font-weight: 600; }
+.period-cards td[data-caption="Price per share"] { order: -3; }
+.period-cards td[data-caption="Purchase cost"] { order: -2; font-weight: 600; }
+.period-cards td[data-caption="Available"] { font-weight: 600; }
+.period-cards td.espp-cell .field-input { justify-self: end; max-width: 100%; }
+.period-cards .data-table td[data-period-field="base"], .period-cards .data-table td[data-caption="Contribution"] {
+  border-top: 1px solid var(--rule); margin-top: .35rem; padding-top: .7rem;
+}
+.period-cards td.period-allocation { display: grid; gap: .7rem; font-size: .84rem; color: var(--ink-secondary); }
+.period-cards .data-table td:is([data-caption="Subscription price"],[data-caption="Purchase FMV"]) { order: 2; }
+.period-cards .data-table tr:not([data-sources]) td:is([data-caption="Subscription price"],[data-caption="Purchase FMV"]) { display: none; }
+.period-cards .data-table td.row-actions { order: 3; justify-content: end; }
+.period-cards .data-table td.row-actions:empty { display: none; }
+.period-cards .allocation-strip { display: flex; height: .56rem; border-radius: 4px; overflow: hidden; }
+.period-cards td[data-caption="Purchase cost"]::after, .period-cards td[data-caption="Refund"]::after,
+.period-cards td[data-caption="Carry forward"]::after {
+  content: ''; grid-area: 1 / 1; width: .48rem; height: .48rem; border-radius: 50%; background: var(--chart-1);
+}
+.period-cards td[data-caption="Refund"]::after { background: var(--chart-2); }
+.period-cards td[data-caption="Carry forward"]::after { background: var(--chart-3); }
+.period-cards td:is([data-caption="Purchase cost"],[data-caption="Refund"],[data-caption="Carry forward"])::before {
+  grid-area: 1 / 1; padding-left: .8rem;
+}
+@container page (max-width: 830px) {
+  .espp-period-tabs { display: block; }
+  .period-cards tbody tr:not([data-current]) { display: none; }
+}

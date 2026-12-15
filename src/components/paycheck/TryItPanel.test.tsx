@@ -181,6 +181,11 @@ describe('TryItPanel', () => {
     expect(screen.getByRole('region', { name: 'Contribution pace' })).toBeTruthy()
     // The knob shows its distance from actual.
     expect(screen.getByText('+2.0 pp')).toBeTruthy()
+    const impact = document.querySelector('.pay-impact')!
+    expect(impact.textContent).toContain('+$83.33')
+    expect(impact.textContent).toContain('$1,875.42 → $1,958.75')
+    fireEvent.click(screen.getByRole('button', { name: 'Changed rows only' }))
+    expect(screen.getByRole('button', { name: 'Show all rows' })).toBeTruthy()
   })
 
   it('a drag debounces; release writes the URL replace-style and previews once', async () => {

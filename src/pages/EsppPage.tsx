@@ -1130,6 +1130,22 @@ function provenanceBadge(row: EsppModelerPeriod): string | null {
   return row.stored ? null : 'derived'
 }
 
+function PeriodAllocation({ row }: { row: EsppModelerPeriod }) {
+  if (row.contribution_known === false || row.available === null ||
+    row.cost === null || row.refund === null || row.carry_forward_out === null) {
+    return <p className="drill-hint">Contribution history unavailable</p>
+  }
+  const cash = [row.cost, row.refund, row.carry_forward_out].map(Number)
+  const carry = row.contribution === null ? null : Math.round((Number(row.available) - Number(row.contribution)) * 100) / 100
+  const total = Number(row.available)
+  const allocation = total > 0 && cash.every(n => n >= 0) && Math.abs(total - cash.reduce((a, b) => a + b)) < .015
+  return <>
+    {carry !== null && <span className="period-carry">Prior carry · {formatCurrency(carry)}</span>}
+    {allocation && <div className="allocation-strip" aria-hidden="true">{cash.map((v, i) =>
+      <span key={i} style={{ flexGrow: v, background: `var(--chart-${i + 1})` }} />)}</div>}
+  </>
+}
+
 // What the blank knobs resolved to — the provenance line under the form. Blank is the
 // smart default here, so the user needs telling which default answered.
 function sourceLine(data: EsppModelerOut): string {
@@ -1170,6 +1186,7 @@ function sourceLine(data: EsppModelerOut): string {
  */
 function ModelerCard({
   data,
+  assumptionsDirty,
   knobs,
   onKnobChange,
   onRun,
@@ -1182,6 +1199,7 @@ function ModelerCard({
   busy,
 }: {
   data: EsppModelerOut | null
+  assumptionsDirty: boolean
   knobs: Knobs
   onKnobChange: (update: (current: Knobs) => Knobs) => void
   onRun: () => void | Promise<void>
@@ -1197,6 +1215,10 @@ function ModelerCard({
   busy: boolean
 }) {
   const [edits, setEdits] = useState<RowEdits>({})
+  const [layout, setLayout] = useState<'cards' | 'table'>('cards')
+  const [period, setPeriod] = useState('')
+  const currentPeriod = data?.periods.find(r => r.label === period)?.label ?? data?.periods[0]?.label
+  const [sources, setSources] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [action, setAction] = useState<'save' | number | null>(null)
   const saving = action !== null
@@ -1213,10 +1235,13 @@ function ModelerCard({
   const saveButton = useRef<HTMLButtonElement>(null)
   const periodElement = (label: string) => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-period-label]') ?? [])
     .find((element) => element.dataset.periodLabel === label) ?? null
-  const focusPeriodField = (label: string, field: 'base' | 'additional' | 'pct') => queueMicrotask(() => {
-    const cell = periodElement(label)?.querySelector<HTMLElement>(`[data-period-field="${field}"]`)
-    revealEditor(cell ?? null)
-  })
+  const focusPeriodField = (label: string, field: 'base' | 'additional' | 'pct') => {
+    setPeriod(label)
+    nextFrame(() => {
+      const cell = periodElement(label)?.querySelector<HTMLElement>(`[data-period-field="${field}"]`)
+      revealEditor(cell ?? null)
+    })
+  }
   const reloadRows = async () => {
     await current.current.onRowsSaved()
     // The refreshed rows must commit before a replaced stored/derived slot takes focus.
@@ -1420,6 +1445,7 @@ function ModelerCard({
         <Segmented variant="toggle" ariaLabel="Modeled year" value={String(data.year)} onChange={value => onYearSelect(Number(value))}
           options={data.available_years.map(value => ({ value: String(value), label: value }))} />
       )}
+      <h3 className="espp-group-heading">Annual assumptions <small>Preview only</small></h3>
       <p className="drill-hint">
         Leave the knobs blank and the model prices each purchase from the offering covering its
         purchase date, and takes its FMV from the recorded lot, the purchase-day close or — for
@@ -1486,6 +1512,7 @@ function ModelerCard({
         purchases of the year from a new offering at that FMV. Whether a reset happens is your
         plan&apos;s rule — the plan documents only link to it.
       </p>
+      {assumptionsDirty && !busy && <p className="espp-warning" role="status">Assumptions changed. Recalculate to update the results.</p>}
       {dirtyRows.length > 0 && (
         <p className="drill-hint" role="status">
           {`${dirtyRows.length} ${
@@ -1565,8 +1592,19 @@ function ModelerCard({
               Out of pocket and Refunded count only the periods whose contributions are known.
             </p>
           )}
-          <div className="espp-scroll" ref={scrollRef}>
-            <table className="data-table">
+          <div className="espp-period-tools">
+            <h3 className="espp-group-heading">Purchase periods</h3>
+            <Segmented ariaLabel="Period layout" size="sm" variant="toggle"
+              options={[{ value: 'cards', label: 'Periods' }, { value: 'table', label: 'Full table' }]}
+              value={layout} onChange={setLayout} />
+          </div>
+          {layout === 'cards' && data.periods.length > 1 && <div className="espp-period-tabs">
+            <Segmented ariaLabel="Purchase period" variant="toggle" size="sm" value={currentPeriod ?? ''}
+              options={data.periods.map(r => ({ value: r.label, label: r.label + (rowIsDirty(r) ? ' •' : '') }))}
+              onChange={setPeriod} />
+          </div>}
+          <div className={`espp-scroll${layout === 'cards' ? ' period-cards' : ''}`} ref={scrollRef}>
+            <table className="data-table" aria-label="Purchase periods">
               <thead>
                 <tr>
                   <th className="col-identity">Period</th>
@@ -1590,17 +1628,21 @@ function ModelerCard({
                 </tr>
               </thead>
               <tbody>
-                {data.periods.map((row) => (
-                  <tr key={rowKey(row)} data-period-id={row.id ?? undefined} data-period-label={row.label}>
+                {data.periods.map((row, index) => (
+                  <tr key={rowKey(row)} data-current={currentPeriod === row.label || undefined}
+                    data-sources={sources.includes(rowKey(row)) || undefined}
+                    data-period-id={row.id ?? undefined} data-period-label={row.label}>
                     <td className="col-identity">
                       {row.label}
                       {provenanceBadge(row) !== null && <span className="badge">{provenanceBadge(row)}</span>}
                       {row.over_limit && <span className="badge">Over limit</span>}
+                      {rowIsDirty(row) && <span className="badge">Edited</span>}
+                      {(assumptionsDirty || dirtyRows.some(r => data.periods.indexOf(r) <= index)) && <span className="badge">Awaiting recalculation</span>}
                       <span className="drill-hint espp-period-dates">
                         {`${formatDate(row.period_start)} – ${formatDate(row.period_end)}`}
                       </span>
                     </td>
-                    <td className="num">
+                    <td data-caption="Subscription price" className="num">
                       {/* 5dp column — verbatim. Provenance under it. */}
                       {row.subscription_price}
                       <span className="drill-hint espp-period-dates">
@@ -1618,7 +1660,7 @@ function ModelerCard({
                                 : 'latest quote'}
                       </span>
                     </td>
-                    <td className="num">
+                    <td data-caption="Purchase FMV" className="num">
                       {/* Verbatim, like the subscription beside it (a lot's FMV is 5dp). Per
                           purchase since 2026-12-06 spec §6; a pre-batch row has only the year's
                           FMV, and no provenance to print. */}
@@ -1627,21 +1669,21 @@ function ModelerCard({
                         <span className="drill-hint espp-period-dates">{FMV_ROW_WORDS[row.fmv_source]}</span>
                       )}
                     </td>
-                    <td className="num espp-cell" data-period-field="base">
+                    <td data-caption="Base pay" className="num espp-cell" data-period-field="base">
                       <AmountInput
                         value={cellValue(row, 'base')}
                         onValueChange={editCell(rowKey(row), 'base')}
                         aria-label={`${row.label} semi-annual base`}
                       />
                     </td>
-                    <td className="num espp-cell" data-period-field="additional">
+                    <td data-caption="Additional pay" className="num espp-cell" data-period-field="additional">
                       <AmountInput
                         value={cellValue(row, 'additional')}
                         onValueChange={editCell(rowKey(row), 'additional')}
                         aria-label={`${row.label} additional payments`}
                       />
                     </td>
-                    <td className="num espp-cell" data-period-field="pct">
+                    <td data-caption="Contribution %" className="num espp-cell" data-period-field="pct">
                       {/* Human scale in the box ("14" = 14%, echoed "14%"); the shift to the
                           stored 9dp fraction happens at the wire, in saveAndRecalculate. */}
                       <AmountInput
@@ -1651,14 +1693,21 @@ function ModelerCard({
                         aria-label={`${row.label} contribution percent`}
                       />
                     </td>
-                    <td className="num">{formatCurrency(row.contribution)}</td>
-                    <td className="num">{formatCurrency(row.available)}</td>
-                    <td className="num">{formatCurrency(row.purchase_price)}</td>
-                    <td className="num">{formatShares(row.shares)}</td>
-                    <td className="num">{formatCurrency(row.cost)}</td>
-                    <td className="num">{formatCurrency(row.refund)}</td>
-                    <td className="num">{formatCurrency(row.carry_forward_out)}</td>
-                    <td className="num">{formatCurrency(row.value_25k)}</td>
+                    <td data-caption="Contribution" className="num">{formatCurrency(row.contribution)}</td>
+                    <td data-caption="Available" className="num">{formatCurrency(row.available)}</td>
+                    <td data-caption="Price per share" className="num">{formatCurrency(row.purchase_price)}</td>
+                    <td data-caption="Shares" className="num">{formatShares(row.shares)}</td>
+                    <td data-caption="Purchase cost" className="num">{formatCurrency(row.cost)}</td>
+                    <td data-caption="Refund" className="num">{formatCurrency(row.refund)}</td>
+                    <td data-caption="Carry forward" className="num">{formatCurrency(row.carry_forward_out)}</td>
+                    <td data-caption="25k value" className="num">{formatCurrency(row.value_25k)}</td>
+                    {layout === 'cards' && <td className="period-allocation">
+                      <PeriodAllocation row={row} />
+                      <button type="button" className="button" aria-expanded={sources.includes(rowKey(row))}
+                        onClick={() => setSources(list => list.includes(rowKey(row)) ? list.filter(key => key !== rowKey(row)) : [...list, rowKey(row)])}>
+                        {sources.includes(rowKey(row)) ? 'Hide' : 'Show'} price sources
+                      </button>
+                    </td>}
                     <td className="row-actions">
                       {row.stored && (
                         <BusyButton data-reset
@@ -1677,6 +1726,11 @@ function ModelerCard({
               </tbody>
             </table>
           </div>
+          {(dirty || assumptionsDirty) && <div className="espp-period-tools">
+            <span role="status">{dirty ? 'Later periods may change with these inputs.' : 'Annual preview changed.'}</span>
+            <BusyButton type="button" className="button button-primary" busy={saving} inert={busy}
+              onClick={saveAndRecalculate}>{dirty ? 'Save period changes' : 'Recalculate preview'}</BusyButton>
+          </div>}
           {data.periods.some((row) => row.contribution_known === false) && (
             <p className="drill-hint">
               — marks a recorded purchase whose contributions were never stored: its shares, price
@@ -1734,6 +1788,8 @@ export default function EsppPage() {
   // says what blank resolved to. They live here so a failed recalculate keeps them.
   const [knobs, setKnobs] = useState<Knobs>({ subscription: '', fmv: '', carry: '' })
   // null = the server's default (the current calendar year).
+  const [applied, setApplied] = useState(knobs)
+  const assumptionsDirty = applied.subscription !== knobs.subscription || applied.fmv !== knobs.fmv || applied.carry !== knobs.carry
   const [year, setYear] = useState<number | null>(null)
   // The "Assume a price reset" what-if (2026-12-06 spec §5): run-time state like the knobs and the
   // year — off on arrival, never saved.
@@ -1901,6 +1957,7 @@ export default function EsppPage() {
     // The toggle's value travels with ITS run, like the year chip's: setAssumeReset only lands on
     // the next render. Omitted when off, so an unticked run asks exactly what it asked before.
     const reset = resetOverride ?? assumeReset
+    setApplied(knobs)
     setModelerBusy(true)
     setModelerError(null)
     return loadModeler({
@@ -1967,7 +2024,7 @@ export default function EsppPage() {
           lotsBusy={lotsBusy}
           modeler={modeler}
           modelerBusy={modelerBusy}
-          modelerDirty={modelerDirty}
+          modelerDirty={modelerDirty || assumptionsDirty}
         />
         <LocalSectionPanel state={views} section="summary">
           {lots !== null && resetWatch !== null && (
@@ -2024,6 +2081,7 @@ export default function EsppPage() {
             <ModelerCard
               data={modeler}
               knobs={knobs}
+              assumptionsDirty={assumptionsDirty}
               // The setter itself: the card hands back an updater, so a keystroke cannot
               // spread a stale sibling over its neighbour.
               onKnobChange={setKnobs}

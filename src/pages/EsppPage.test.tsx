@@ -2246,3 +2246,15 @@ describe('EsppPage — purchase cost (2026-12-06 spec §11)', () => {
     expect(screen.queryByRole('columnheader', { name: 'Cost basis' })).toBeNull()
   })
 })
+
+it('keeps pending edits when switching layouts and marks both affected periods', async () => {
+  renderPage('/espp?section=purchase')
+  await screen.findByRole('heading', { name: /Purchase model — 2024/ })
+  const input = screen.getByLabelText('1H24 semi-annual base') as HTMLInputElement
+  fireEvent.change(input, { target: { value: '55000' } })
+  expect(screen.getAllByText('Awaiting recalculation')).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Full table' }))
+  expect(screen.getByLabelText('1H24 semi-annual base')).toBe(input)
+  expect(input.value).toBe('$55,000.00')
+  expect(updatePeriod).not.toHaveBeenCalled()
+})

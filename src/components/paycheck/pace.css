@@ -259,3 +259,39 @@
 .tryit-disclosure {
   grid-column: 1 / -1;
 }
+
+.pay-controls { display: contents; }
+.pay-impact, .pay-knob-group, .pay-compare-actions {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: .5rem; font-size: .9rem; margin: 0;
+}
+.pay-knob-group { border-bottom: 1px solid var(--rule); padding-block: .35rem; }
+.pay-knob-group small { font-weight: 500; color: var(--link-ink); }
+.pay-impact {
+  background: var(--surface-2); border: 1px solid var(--rule); border-radius: 9px;
+  padding: .65rem .85rem; position: sticky; top: calc(var(--sticky-inset, 0px) + .3rem);
+  z-index: 5; align-self: start; color: var(--ink-secondary); font-size: .8rem;
+}
+.pay-impact-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; min-height: 1.65rem; }
+.pay-impact-value span { font: .82rem var(--font-amount); }
+.pay-impact-value strong { font: 600 1.16rem var(--font-amount); color: var(--text); }
+.pay-controls :is(input,button) { scroll-margin-block: calc(var(--sticky-inset, 0px) + 9rem) 2rem; }
+.pay-compare-actions { margin-bottom: .6rem; }
+.pay-effects { padding-block: .35rem; color: var(--ink-secondary); font-size: .82rem; }
+.pay-effects > div {
+  display: grid; grid-template-columns: minmax(0,27%) 1fr minmax(5rem,auto);
+  align-items: center; gap: .45rem; margin-block: .25rem;
+}
+.pay-impact-axis { position: relative; height: 1.35rem; }
+.pay-impact-axis::before { content: ''; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
+.pay-impact-axis i { position: absolute; top: .3rem; height: .75rem; background: var(--chart-1); border-radius: 2px; }
+.pay-effects .num { font: .8rem var(--font-amount); text-align: right; color: var(--text); }
+.sandbox-card .compare-table tr[data-changed] td { background: var(--accent-wash); }
+.pay-controls .slider-box:has(.delta-chip) .slider-box-actual { color: var(--link-ink); }
+@media (max-height: 560px) { .pay-impact { position: static; } }
+@container page (max-width: 520px) {
+  .sandbox-card:has(.pay-impact) .sandbox-controls { grid-template-columns: minmax(0,1fr); }
+  .pay-impact { padding: .4rem; gap: .3rem; }
+  .pay-impact .segmented { flex-wrap: wrap; }
+  .pay-controls .sandbox-disclosure-grid { grid-template-columns: minmax(0,1fr); }
+}

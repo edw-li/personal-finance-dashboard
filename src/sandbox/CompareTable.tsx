@@ -35,6 +35,7 @@ export interface CompareTableProps<R> {
   delta?: (key: string) => string | null
   pins: ComparePin<R>[]
   onUnpin: (id: string) => void
+  highlight?: (key: string) => boolean
   caption?: string
 }
 
@@ -62,6 +63,7 @@ export default function CompareTable<R>({
   pins,
   onUnpin,
   caption,
+  highlight,
 }: CompareTableProps<R>) {
   const read = (result: R | null, key: string) => (result === null ? null : valueOf(result, key))
   return (
@@ -93,7 +95,7 @@ export default function CompareTable<R>({
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={row.key}>
+            <tr key={row.key} data-changed={highlight?.(row.key) || undefined}>
               <td className="col-identity">{row.label}</td>
               <td className="num">{cell(read(baseline, row.key), row.kind)}</td>
               <td className="num">{cell(read(scenario, row.key), row.kind)}</td>

@@ -140,6 +140,8 @@ export default function TryItPanel({
     setArrivedAt(entriesKey)
     if (entriesKey !== '') setOpen(true)
   }
+  const [changesOnly, setChangesOnly] = useState(false)
+  const [typing, setTyping] = useState(false)
   const [unit, setUnit] = useState<Unit>('per_check')
   const profile = breakdown.profile
 
@@ -259,7 +261,9 @@ export default function TryItPanel({
     (patch) => sandbox.set(patch, { immediate: true }),
   )
 
-  const block = wire?.[unit] ?? null
+  const current = wire?.[unit]
+  const block = current && [current.baseline, current.scenario, current.delta].every(lines =>
+    lines && typeof lines.net_pay === 'string' && lines.net_pay !== '' && Number.isFinite(Number(lines.net_pay))) ? current : null
   // A payload that came back without this card's two halves: the compare slot says so instead of
   // drawing half a table.
   const previewUnusable = result !== null && (block === null || pace?.scenario === undefined)
@@ -269,6 +273,29 @@ export default function TryItPanel({
     // be drawn is exactly what CompareTable's error face is for.
     return (r as Partial<PaycheckPreviewOut>)[unit]?.scenario ?? { error: 'Preview unavailable' }
   }
+  const pending = sandbox.busy || typing
+  const failed = sandbox.stale || sandbox.error || previewUnusable
+  const ready = block && !pending && !failed
+  const changed = (key: string) => {
+    if (!block || !ready) return false
+    const k = key as keyof PaycheckPreviewLines
+    return Number(block.delta[k] ?? 0) !== 0 || sandbox.pins.some(pin => {
+      const p = pinSide(sandbox.pinResults[pin.id])
+      return p !== 'pending' && !('error' in p) && Number(p[k]) !== Number(block.baseline[k])
+    })
+  }
+  const changedRows = ROWS.filter(row => changed(row.key))
+  const effects = block && ready ? ROWS.flatMap(({ key, label }) => {
+    // Only mutually exclusive inputs to take-home. Taxable, post-tax and savings are subtotals.
+    if (['taxable', 'post_tax', 'net_pay', 'savings'].includes(key)) return []
+    const amount = Number(block.delta[key as keyof PaycheckPreviewLines]) * (key === 'gross' ? 1 : -1)
+    return Number.isFinite(amount) && amount !== 0 ? [{ label, amount }] : []
+  }) : []
+  const scale = Math.max(...effects.map(e => Math.abs(e.amount)), .01)
+  const count = (...keys: PaycheckKnob[]) => keys.filter(key => scenario[key] !== undefined).length
+  const group = (label: string, ...keys: PaycheckKnob[]) => <h3 className="pay-knob-group">
+    {label}{count(...keys) > 0 && <small>{count(...keys)} changed</small>}
+  </h3>
   const nextMonth = applySeedFor(profile, scenario, currentMonthIso()).effective_date
 
   return (
@@ -306,16 +333,25 @@ export default function TryItPanel({
           </p>
         ) : block !== null && result !== null ? (
           <>
-            <Segmented
-              variant="toggle"
-              size="sm"
-              ariaLabel="Compare unit"
-              options={UNITS}
-              value={unit}
-              onChange={setUnit}
-            />
+            <div className="pay-compare-actions">
+              <strong>Actual and preview · {UNITS.find(u => u.value === unit)?.label}</strong>
+              {changedRows.length > 0 && <button className="button" type="button" aria-pressed={changesOnly}
+                onClick={() => setChangesOnly(!changesOnly)}>{changesOnly ? 'Show all rows' : 'Changed rows only'}</button>}
+            </div>
+            {effects.length > 0 && <div className="pay-effects" aria-label="Contributions to take-home change">
+              <span>Effect on take-home</span>
+              {effects.map(({ label, amount }) => <div key={label}>
+                <span>{label}</span>
+                <span className="pay-impact-axis" aria-hidden="true"><i style={{
+                  width: `${49 * Math.abs(amount) / scale}%`,
+                  ...(amount < 0 ? { right: '50%', background: 'var(--chart-2)' } : { left: '50%' }),
+                }} /></span>
+                <span className="num">{amount > 0 ? '+' : ''}{formatCurrency(amount)}</span>
+              </div>)}
+            </div>}
             <CompareTable<PaycheckPreviewLines>
-              rows={ROWS}
+              rows={changesOnly && changedRows.length ? changedRows : ROWS}
+              highlight={changed}
               baseline={block.baseline}
               scenario={block.scenario}
               valueOf={(side, key) => side[key as keyof PaycheckPreviewLines]}
@@ -348,11 +384,32 @@ export default function TryItPanel({
         </button>
       }
     >
+      <div className="pay-impact">
+        <div role="status" aria-live="polite">
+          <span>Take-home · Preview only</span>
+          <div className="pay-impact-value">
+            {pending ? 'Updating preview…' : failed || !block ? 'No current preview' : <>
+              <strong>{Number(block.delta.net_pay) > 0 ? '+' : ''}{formatCurrency(block.delta.net_pay)}</strong>
+              <span>{formatCurrency(block.baseline.net_pay)} → {formatCurrency(block.scenario.net_pay)}</span>
+            </>}
+          </div>
+        </div>
+        <Segmented variant="toggle" size="sm" ariaLabel="Compare unit" options={UNITS} value={unit} onChange={setUnit} />
+      </div>
+      <div className="pay-controls"
+        onInputCapture={e => { if (e.target instanceof HTMLInputElement) setTyping(true) }}
+        onKeyDownCapture={e => { if (e.key === 'Enter' || e.key === 'Escape') setTyping(false) }}
+        onBlurCapture={() => setTyping(false)} onKeyUpCapture={e => {
+          if (e.target instanceof HTMLInputElement && e.target.type === 'range') setTyping(false)
+        }}
+        onMouseUpCapture={() => setTyping(false)} onTouchEndCapture={() => setTyping(false)}>
+      {group('Retirement', 'trad_401k_pct', 'roth_401k_pct', 'after_tax_401k_pct')}
       {/* Every ceiling is KNOB_MAX's — the same number the presets clamp to, so a chip can
           never park a thumb off its own track. */}
       <SliderBox id="tryit-trad" label="Traditional 401(k)" kind="percent" value={scenario.trad_401k_pct ?? ''} actual={profile.trad_401k_pct} min="0" max={KNOB_MAX.trad_401k_pct} step="0.005" onChange={knob('trad_401k_pct')} />
       <SliderBox id="tryit-roth" label="Roth 401(k)" kind="percent" value={scenario.roth_401k_pct ?? ''} actual={profile.roth_401k_pct} min="0" max={KNOB_MAX.roth_401k_pct} step="0.005" onChange={knob('roth_401k_pct')} />
       <SliderBox id="tryit-after" label="After-tax 401(k)" kind="percent" value={scenario.after_tax_401k_pct ?? ''} actual={profile.after_tax_401k_pct} min="0" max={KNOB_MAX.after_tax_401k_pct} step="0.005" onChange={knob('after_tax_401k_pct')} />
+      {group('Other contributions', 'espp_pct', 'hsa_per_check', 'hsa_coverage')}
       <SliderBox id="tryit-espp" label="ESPP" kind="percent" hint="Plan range: 1–25% of eligible pay" value={scenario.espp_pct ?? ''} actual={profile.espp_pct} min="0" max={ESPP_MAX_PCT} step="0.01" onChange={knob('espp_pct')} />
       <SliderBox id="tryit-hsa" label="HSA per check" kind="money" value={scenario.hsa_per_check ?? ''} actual={profile.hsa_per_check} min="0" max={KNOB_MAX.hsa_per_check} step="5" onChange={knob('hsa_per_check')} />
       <div className="slider-box">
@@ -379,7 +436,12 @@ export default function TryItPanel({
             )
           }
         />
+        {coverage !== profile.hsa_coverage && <button type="button" className="slider-box-actual"
+          onClick={() => sandbox.set(current => { const draft = { ...current }; delete draft.hsa_coverage; return draft }, { immediate: true })}>
+          Reset to {COVERAGE_OPTIONS.find(o => o.value === profile.hsa_coverage)?.label}
+        </button>}
       </div>
+      {group('Pay and withholding', 'withholding_pct', 'annual_salary', 'pay_periods_per_year')}
       <SliderBox
         id="tryit-withholding"
         label="Withholding"
@@ -438,6 +500,7 @@ export default function TryItPanel({
         <Link to="/taxes">the Taxes withholding card</Link> says what a rate change does to the
         year. Coverage tiers: {HSA_TIERS.join(' · ')}.
       </p>
+      </div>
     </SandboxPanel>
   )
 }
