@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, describeError, errorDetail } from '../../api/client'
 import { undoBatch } from '../../api/lifecycle'
+import { useScrollEdges } from '../useScrollEdges'
 import {
   createAccount,
   deleteAccount,
@@ -407,6 +408,8 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
   // rows every render (./accountsRoster.ts).
   const shown = (pendingOrder ?? accounts).map((row) => ({ ...row, ...rowUpdates[row.id] }))
   const groups = rosterGroups(shown)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useScrollEdges(scrollRef, loaded && accounts.length > 0)
   const items = rosterItems(groups)
 
   // The reorder route logs its batch (spec §3.2), so Undo is the change log's: the server
@@ -514,7 +517,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
         <td className="reorder-grip-cell">
           <DragHandle name={account.name} {...reorder.handleProps(account.id)} />
         </td>
-        <td className="accounts-name-cell">
+        <td className="accounts-name-cell col-identity">
           {account.name}
           {account.is_component && <span className="badge">Component</span>}
         </td>
@@ -586,7 +589,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                 The Monthly update lists accounts in this order within each person and group — a
                 spreadsheet column pasted there fills them in this order too.
               </p>
-              <div className="settings-scroll">
+              <div ref={scrollRef} className="settings-scroll" role="region" aria-label="Account details" tabIndex={0}>
                 {/* Named because the card now carries TWO tables (screen readers and the
                     role queries both need to tell them apart). Grouped (reorder spec §4.2):
                     the heading row carries what the Group column used to say, and
@@ -599,7 +602,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                   <thead>
                     <tr>
                       <th className="reorder-grip-cell" aria-hidden="true" />
-                      <th>Account</th>
+                      <th className="col-identity">Account</th>
                       <th>Owner</th>
                       <th>Roll-up</th>
                       <th>Status</th>

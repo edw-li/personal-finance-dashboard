@@ -163,6 +163,12 @@
   justify-content: flex-start;
 }
 
+@container page (width < 380px) {
+  .espp-form.espp-lot-form { grid-template-columns: minmax(0, 1fr); }
+  .espp-form.espp-lot-form :is(.span-2, .espp-sold-pair) { grid-column: 1 / -1; }
+  .espp-form.espp-lot-form .espp-sold-pair { grid-template-columns: minmax(0, 1fr); }
+}
+
 .espp-form .espp-field-note {
   grid-column: 1 / -1;
   display: block;

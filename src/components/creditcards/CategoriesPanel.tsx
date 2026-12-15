@@ -549,12 +549,12 @@ export default function CategoriesPanel({
               niche MCC category, and the rest of the page must stay reachable (wherever this
               panel sits — the 2026-08-31 reorder moved it below the matrix). A drag near its
               edge scrolls the box; a keyboard move keeps the landing row in view (lane R0). */}
-          <div className="categories-scroll" ref={scrollRef}>
+          <div className="categories-scroll" ref={scrollRef} role="region" aria-label="Reward category details" tabIndex={0}>
             <table className="data-table categories-table reorder-table">
               <thead>
                 <tr>
                   <th className="reorder-grip-cell" aria-hidden="true" />
-                  <th>Category</th>
+                  <th className="col-identity">Category</th>
                   <th className="num">Weight ($/yr est.)</th>
                   <th>Mapped spending category</th>
                   <th>Pinned card</th>
@@ -575,7 +575,7 @@ export default function CategoriesPanel({
                     <td className="reorder-grip-cell">
                       <DragHandle name={category.name} {...reorder.handleProps(category.id)} />
                     </td>
-                    <td>{category.name}</td>
+                    <td className="col-identity">{category.name}</td>
                     <td className="num">{weightCell(category)}</td>
                     <td>
                       {category.spending_category_id === null

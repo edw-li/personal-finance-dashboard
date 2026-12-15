@@ -5,6 +5,7 @@ import { formatDate, formatMonth } from '../../utils/format'
 import { addDays, addMonths, isoWeekday, monthGrid } from '../../utils/months'
 import {
   CHIP_CAP,
+  SHORT_SOURCE,
   SOURCE_COLORS,
   chipParts,
   chipText,
@@ -233,6 +234,7 @@ export default function CalendarGrid({
                         }}
                       >
                         <span className="cal-chip-label">{chip.label}</span>
+                        <span className="cal-chip-short" aria-hidden="true">{SHORT_SOURCE[event.source]}</span>
                         {chip.amount !== null && (
                           <span className="cal-chip-amount num">{chip.amount}</span>
                         )}

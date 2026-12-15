@@ -1,4 +1,5 @@
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { ArrowRight, BookOpen, CalendarCheck, ListChecks } from 'lucide-react'
 import PageFrame from '../components/shell/PageFrame'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { chapterOf, hashTarget } from '../guide/anchors'
@@ -9,6 +10,7 @@ import GuideSearch from '../guide/GuideSearch'
 import SetupProgressProvider from '../guide/SetupProgressProvider'
 import type { GuideChapter, GuideChapterId } from '../guide/types'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './GuidePage.css'
 
 // Through PageFrame like every other page (2026-09-03 shell spec §5), permanently ready: the
@@ -35,6 +37,26 @@ function SelectorChapter({ chapter }: { chapter: GuideChapter }) {
   )
 }
 
+const shortcuts = [
+  { to: '?section=start#start-setup', label: 'Open setup checklist', Icon: ListChecks },
+  { to: '?section=routines#routine-monthly', label: 'Walk through a monthly update', Icon: CalendarCheck },
+  { to: '?section=reference#ref-glossary', label: 'Look up a term', Icon: BookOpen },
+]
+
+function GuideShortcuts() {
+  return (
+    <nav className="guide-shortcuts" aria-label="Guide shortcuts">
+      {shortcuts.map(({ to, label, Icon }) => (
+        <Link to={to} key={to}>
+          <Icon size={19} aria-hidden="true" />
+          {label}
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
 export default function GuidePage() {
   return <SetupProgressProvider><GuideContent /></SetupProgressProvider>
 }
@@ -51,7 +73,7 @@ function GuideContent() {
     },
   })
   return (
-    <div className="page guide-page">
+    <div className="page guide-page refined-page">
       <PageFrame
         title="Guide"
         subheader={<GuideSearch />}
@@ -63,7 +85,12 @@ function GuideContent() {
             {chapter.selector ? (
               <SelectorChapter chapter={chapter} />
             ) : (
-              chapter.cards.map((card) => <GuideCard key={card.id} card={card} />)
+              chapter.cards.map((card) => card.id === 'start-what' ? (
+                <div key={card.id} className="span-12 guide-intro">
+                  <GuideCard card={card} />
+                  <GuideShortcuts />
+                </div>
+              ) : <GuideCard key={card.id} card={card} />)
             )}
           </LocalSectionPanel>
         ))}

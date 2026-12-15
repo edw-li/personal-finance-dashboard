@@ -22,6 +22,11 @@ export const SOURCE_COLORS: Record<CalendarSource, string> = {
   custom: 'var(--muted)', // entered, not derived
 }
 
+export const SHORT_SOURCE: Record<CalendarSource, string> = {
+  rsu: 'RSU', espp: 'ESPP', dividend: 'Div', payroll: 'Pay',
+  tax: 'Tax', card: 'Card', ritual: 'Upd', custom: 'Own',
+}
+
 export const SOURCE_LABELS: Record<CalendarSource, string> = {
   rsu: 'RSU vests',
   espp: 'ESPP',

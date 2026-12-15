@@ -1,6 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { flushSync } from 'react-dom'
+import TableScroll from '../TableScroll'
 import { ApiError, errorDetail } from '../../api/client'
 import {
   createCreditCard,
@@ -561,99 +562,101 @@ export default function CardsPanel({
               R0 consumer rule 6). Every grip points its aria-describedby at the instructions. */}
           <ReorderInstructions id={reorder.instructionsId} />
           <ReorderLiveRegion text={reorder.announcement} />
-          <table className="data-table roster-table reorder-table">
-            <thead>
-              <tr>
-                <th className="reorder-grip-cell" aria-hidden="true" />
-                <th>Card</th>
-                <th>Owner</th>
-                <th>Auth. users</th>
-                <th>Opened</th>
-                <th className="num">Limit</th>
-                <th>Linked account</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {visibleCards.map((card) => (
-                <tr
-                  key={card.id}
-                  id={`card-row-${card.id}`}
-                  aria-current={card.id === editingId ? true : undefined}
-                  {...reorder.itemProps(card.id)}
-                  className={card.id === editingId ? 'is-editing' : undefined}
-                >
-                  {/* Every card, archived ones included, keeps its place and moves (spec §9). */}
-                  <td className="reorder-grip-cell">
-                    <DragHandle name={card.name} {...reorder.handleProps(card.id)} />
-                  </td>
-                  <td>
-                    {card.name}
-                    {/* The card's economics ride the name cell rather than owning two more
-                        columns. A 1¢ point value is the cash identity and says nothing. */}
-                    <span className="sub">
-                      {formatCurrency(card.annual_fee)} · {card.rewards_currency}
-                      {Number(card.point_value_cents) !== 1 && ` ${Number(card.point_value_cents)}¢`}
-                    </span>
-                  </td>
-                  {/* NULL is JOINT, never "unknown": the migration backfilled every
-                      pre-existing card to the primary person. */}
-                  <td>
-                    {card.person_id === null ? 'Joint' : (ownerName.get(card.person_id) ?? '—')}
-                  </td>
-                  <td>{card.authorized_users ?? '—'}</td>
-                  <td>{card.opened_on ? formatDate(card.opened_on) : '—'}</td>
-                  {/* The SERVER's latest limit event, never re-derived here (global rule 9). */}
-                  <td className="num">
-                    {card.current_limit === null ? '—' : formatCurrency(card.current_limit)}
-                  </td>
-                  <td>{card.account_id === null ? '—' : (accountName.get(card.account_id) ?? '—')}</td>
-                  <td>
-                    <span className="badge">{card.is_active ? 'Active' : 'Archived'}</span>
-                  </td>
-                  <td className="row-actions">
-                    <div className="roster-actions">
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        data-row-edit
-                        aria-label={`Edit ${card.name}`}
-                        aria-haspopup="dialog"
-                        // Shut mid-flight like every other button here: this fills the form from
-                        // the row, and a save landing a moment later resets it out from under
-                        // the click. Shut while a row is lifted too (lane R0 consumer rule 5): a
-                        // click mid-drag would act on a row that is about to move.
-                        inert={busy || rowBusy.has(card.id) || reorder.active}
-                        onClick={() => startEdit(card)}
-                      >
-                        Edit
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={card.is_active ? `Archive ${card.name}` : `Unarchive ${card.name}`}
-                        busy={rowBusy.has(card.id)}
-                        inert={busy || reorder.active}
-                        onClick={() => toggleArchive(card)}
-                      >
-                        {card.is_active ? 'Archive' : 'Unarchive'}
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={`Delete ${card.name}`}
-                        inert={busy || rowBusy.has(card.id) || reorder.active}
-                        onClick={() => remove(card)}
-                      >
-                        Delete
-                      </BusyButton>
-                    </div>
-                  </td>
+          <TableScroll label="Card roster details">
+            <table className="data-table roster-table reorder-table">
+              <thead>
+                <tr>
+                  <th className="reorder-grip-cell" aria-hidden="true" />
+                  <th className="col-identity">Card</th>
+                  <th>Owner</th>
+                  <th>Auth. users</th>
+                  <th>Opened</th>
+                  <th className="num">Limit</th>
+                  <th>Linked account</th>
+                  <th>Status</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {visibleCards.map((card) => (
+                  <tr
+                    key={card.id}
+                    id={`card-row-${card.id}`}
+                    aria-current={card.id === editingId ? true : undefined}
+                    {...reorder.itemProps(card.id)}
+                    className={card.id === editingId ? 'is-editing' : undefined}
+                  >
+                    {/* Every card, archived ones included, keeps its place and moves (spec §9). */}
+                    <td className="reorder-grip-cell">
+                      <DragHandle name={card.name} {...reorder.handleProps(card.id)} />
+                    </td>
+                    <td className="col-identity">
+                      {card.name}
+                      {/* The card's economics ride the name cell rather than owning two more
+                          columns. A 1¢ point value is the cash identity and says nothing. */}
+                      <span className="sub">
+                        {formatCurrency(card.annual_fee)} · {card.rewards_currency}
+                        {Number(card.point_value_cents) !== 1 && ` ${Number(card.point_value_cents)}¢`}
+                      </span>
+                    </td>
+                    {/* NULL is JOINT, never "unknown": the migration backfilled every
+                        pre-existing card to the primary person. */}
+                    <td>
+                      {card.person_id === null ? 'Joint' : (ownerName.get(card.person_id) ?? '—')}
+                    </td>
+                    <td>{card.authorized_users ?? '—'}</td>
+                    <td>{card.opened_on ? formatDate(card.opened_on) : '—'}</td>
+                    {/* The SERVER's latest limit event, never re-derived here (global rule 9). */}
+                    <td className="num">
+                      {card.current_limit === null ? '—' : formatCurrency(card.current_limit)}
+                    </td>
+                    <td>{card.account_id === null ? '—' : (accountName.get(card.account_id) ?? '—')}</td>
+                    <td>
+                      <span className="badge">{card.is_active ? 'Active' : 'Archived'}</span>
+                    </td>
+                    <td className="row-actions">
+                      <div className="roster-actions">
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          data-row-edit
+                          aria-label={`Edit ${card.name}`}
+                          aria-haspopup="dialog"
+                          // Shut mid-flight like every other button here: this fills the form from
+                          // the row, and a save landing a moment later resets it out from under
+                          // the click. Shut while a row is lifted too (lane R0 consumer rule 5): a
+                          // click mid-drag would act on a row that is about to move.
+                          inert={busy || rowBusy.has(card.id) || reorder.active}
+                          onClick={() => startEdit(card)}
+                        >
+                          Edit
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={card.is_active ? `Archive ${card.name}` : `Unarchive ${card.name}`}
+                          busy={rowBusy.has(card.id)}
+                          inert={busy || reorder.active}
+                          onClick={() => toggleArchive(card)}
+                        >
+                          {card.is_active ? 'Archive' : 'Unarchive'}
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete ${card.name}`}
+                          inert={busy || rowBusy.has(card.id) || reorder.active}
+                          onClick={() => remove(card)}
+                        >
+                          Delete
+                        </BusyButton>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
         </>
       )}
       {/* Sibling of the ternary, not inside it: `undated` derives from `cards`, so it is

@@ -25,6 +25,10 @@ import DayDrawer from '../components/calendar/DayDrawer'
 import EventDetails from '../components/calendar/EventDetails'
 import SourceHealth from '../components/calendar/SourceHealth'
 import {
+  SHORT_SOURCE,
+  SOURCE_COLORS,
+  SOURCE_LABELS,
+  SOURCE_ORDER,
   chipAmount,
   eventKey,
   groupByDate,
@@ -50,6 +54,7 @@ import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate } from '../utils/format'
 import { addDays, addMonths, currentMonthIso, todayIso } from '../utils/months'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './CalendarPage.css'
 
 // The fetched window: the shown month plus one either side, so ‹/› already have their
@@ -643,9 +648,10 @@ export default function CalendarPage() {
   // The list shows the SHOWN month only, hidden rows included (dimmed) so Unhide is reachable.
   const monthEvents = (shown?.events ?? []).filter((e) => e.date.slice(0, 7) === month.slice(0, 7))
   const listGroups = [...groupByDate(monthEvents).entries()]
+  const sources = new Set((view === 'grid' ? visible : monthEvents).map(event => event.source))
 
   return (
-    <div className="page calendar-page">
+    <div className="page calendar-page refined-page">
       <PageFrame
         title="Calendar"
         actions={
@@ -722,7 +728,7 @@ export default function CalendarPage() {
           busy,
           retry: () => revalidate(month),
         }}
-        skeleton={{ tiles: { count: 5, row: 'five', className: 'cal-strip' }, cards: [{ span: 12, height: 420 }] }}
+        skeleton={{ tiles: { count: 5, row: 'five', className: 'cal-strip metric-strip' }, cards: [{ span: 12, height: 420 }] }}
       >
         {shown !== null && (
           <>
@@ -740,6 +746,19 @@ export default function CalendarPage() {
                 </section>
               )}
               <section className="card span-12">
+                {sources.size > 0 && (
+                  <ul className="cal-source-key" aria-label="Event sources">
+                    {SOURCE_ORDER.filter(source => sources.has(source)).map(source => (
+                      <li key={source}>
+                        <span aria-hidden="true" className="metric-key" style={{ background: SOURCE_COLORS[source] }} />
+                        {view === 'grid' && SHORT_SOURCE[source] !== SOURCE_LABELS[source] && (
+                          <span className="cal-chip-short" aria-hidden="true">{SHORT_SOURCE[source]} · </span>
+                        )}
+                        {SOURCE_LABELS[source]}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {view === 'grid' ? (
                   <CalendarGrid
                     month={month}
@@ -774,6 +793,7 @@ export default function CalendarPage() {
                                   data-event-key={event.key}
                                   data-custom-event-id={event.id ?? undefined}
                                   className={`row-toggle cal-list-item${event.hidden ? ' is-hidden' : ''}${event.done ? ' is-done' : ''}`}
+                                  style={{ borderLeftColor: SOURCE_COLORS[event.source] }}
                                   aria-expanded={isOpen}
                                   onClick={() => setOpenListKey(isOpen ? null : key)}
                                 >

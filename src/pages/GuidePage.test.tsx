@@ -40,6 +40,16 @@ describe('GuidePage', () => {
     expect(document.getElementById('start-what')).toBeTruthy()
   })
 
+  it('links directly to setup, the monthly routine, and the glossary from Start here', () => {
+    renderAt('/guide')
+    const links = within(screen.getByRole('navigation', { name: 'Guide shortcuts' })).getAllByRole('link')
+    expect(links.map(link => link.getAttribute('href'))).toEqual([
+      '/guide?section=start#start-setup',
+      '/guide?section=routines#routine-monthly',
+      '/guide?section=reference#ref-glossary',
+    ])
+  })
+
   it('opens the chapter named by ?section= and focuses the card named by the hash', async () => {
     renderAt('/guide?section=pages#page-taxes')
     expect(screen.getByRole('tab', { name: 'Pages' }).getAttribute('aria-selected')).toBe('true')

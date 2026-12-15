@@ -648,3 +648,114 @@
   grid-column: 1 / -1;
 }
 .cal-form-actions .error-banner { margin: 0; flex-basis: 100%; }
+
+/* This page fits five metrics at 880px, earlier than the shared strip. */
+@container page (880px <= width < 1000px) {
+  .refined-page .cal-strip.metric-strip > :nth-child(n+4) { border-top: none; }
+  .refined-page .cal-strip.metric-strip > :nth-child(4)::before { display: block; }
+}
+.cal-source-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+  list-style: none;
+  padding: 0 0 .75rem;
+  margin: 0 0 .8rem;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-secondary);
+  font-size: .8rem;
+}
+.cal-chip-short { display: none; }
+.refined-page :is(.cal-dow, .cal-list-date) {
+  font: 600 .81rem/1.4 var(--font-ui);
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--ink-secondary);
+}
+.refined-page .cal-gutter { background: var(--surface-2); border-color: var(--rule); font-size: .75rem; }
+.refined-page .cal-day-outside { background: color-mix(in srgb, var(--bg) 65%, var(--surface)); }
+.refined-page .cal-day-number {
+  min-width: 1.55rem;
+  min-height: 1.55rem;
+  color: var(--ink-secondary);
+  font-size: .82rem;
+  border-radius: 50%;
+  font-variant-numeric: tabular-nums;
+}
+.cal-day:not(.cal-day-outside) .cal-day-number:hover { background: var(--fill); }
+.refined-page .cal-day-today .cal-day-number {
+  background: var(--link-ink);
+  color: var(--surface);
+  font-weight: 600;
+}
+.refined-page .cal-chip { padding-block: .25rem; font-size: .745rem; }
+.refined-page .cal-chip:is(:hover, [aria-expanded="true"]) { background: var(--accent-wash); filter: none; }
+.refined-page .cal-list > li {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: .35rem;
+  padding-block: .65rem;
+}
+.refined-page .cal-list > li:last-child { border-bottom: 0; }
+.refined-page .cal-list-item {
+  width: 100%;
+  border-left: 3px solid;
+  border-radius: 5px;
+  padding: .55rem .7rem;
+  margin-block: .12rem;
+  background: var(--surface-2);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.refined-page .cal-list-item:is([aria-expanded="true"], :hover) { background: var(--accent-wash); text-decoration: none; }
+.refined-page .cal-list-amount { font-family: var(--font-amount); font-weight: 600; }
+@container page (width < 820px) {
+  .refined-page .cal-list > li { grid-template-columns: minmax(0, 1fr); }
+  .refined-page .cal-chip-short { display: inline; }
+  .refined-page .cal-chip :is(.cal-chip-label, .cal-chip-amount) { display: none; }
+  .refined-page .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  .refined-page .cal-dow { text-align: center; padding-inline: 0; font-size: .74rem; }
+  .refined-page .cal-day { padding: 3px 1px; text-align: center; min-height: 64px; }
+  .refined-page .cal-chip {
+    font-size: clamp(.58rem, 2.7cqi, .74rem);
+    justify-content: center;
+    padding-inline: 0;
+    min-height: 24px;
+    align-items: center;
+  }
+  .refined-page .cal-more { font-size: .68rem; padding-inline: 0; min-height: 24px; }
+  /* Anchor an event to its week so the details fit even on Friday or Saturday. */
+  .refined-page .cal-grid-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    position: relative;
+  }
+  .refined-page .cal-chip-slot { position: static; }
+  .refined-page .cal-popover {
+    left: 50%;
+    right: auto;
+    translate: -50% 0;
+    max-width: 100%;
+    text-align: left;
+  }
+}
+@container page (width < 680px) {
+  .refined-page :is(.cal-gutter, .cal-gutter-head) { display: none; }
+}
+@container page (680px <= width < 820px) {
+  .refined-page .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)) 84px; }
+  .refined-page .cal-gutter { display: flex; }
+  .refined-page .cal-gutter-head { display: block; }
+}
+@container page (540px <= width < 820px) {
+  .refined-page .cal-chip { flex-direction: column; gap: 1px; }
+  .refined-page .cal-chip .cal-chip-amount { display: inline; font-size: .68rem; }
+}
+@container page (width < 470px) {
+  .refined-page .cal-controls { gap: .35rem; }
+  .refined-page .cal-controls > .button { padding-inline: .6rem; }
+  .refined-page .cal-controls .segmented { margin-left: 0; }
+  .refined-page .cal-source-key { gap: .4rem .75rem; font-size: .75rem; }
+}

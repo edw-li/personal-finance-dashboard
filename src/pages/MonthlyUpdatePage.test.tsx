@@ -3952,12 +3952,26 @@ describe("the month's story (2026-09-23 spec §M5)", () => {
     expect((await screen.findAllByText("September's change needs Sep 1 balances")).length).toBe(2)
   })
 
+  it('tracks the extra confirmation for a month that is still in progress', async () => {
+    setServerToday('2026-09-24')
+    renderPage('/update?month=2026-09-01&step=review')
+    const progress = await screen.findByRole('progressbar', { name: 'Review confirmations' }) as HTMLProgressElement
+    expect(progress.max).toBe(4)
+    expect(progress.value).toBe(0)
+    fireEvent.click(screen.getByLabelText('I checked every Sep 1 account balance.'))
+    fireEvent.click(screen.getByLabelText(/These figures are final/))
+    expect(progress.value).toBe(2)
+    fireEvent.click(screen.getByLabelText(/These figures are final/))
+    expect(progress.value).toBe(1)
+  })
+
   it('names the three confirmations for the month', async () => {
     septemberStory('final')
     renderPage('/update?month=2026-09-01&step=review')
     expect(await screen.findByLabelText('I checked every Sep 1 account balance.')).toBeTruthy()
     expect(screen.getByLabelText('I checked September spending, tax and transfers.')).toBeTruthy()
     expect(screen.getByLabelText('I checked September household take-home.')).toBeTruthy()
+    expect(screen.getByRole('progressbar', { name: 'Review confirmations' }).getAttribute('max')).toBe('3')
   })
 
   it('re-reads the story after a balances save', async () => {

@@ -536,12 +536,12 @@ function CategoriesTable({
   // (spec §2.3) — an Edit or a Delete must not land on a row that is in the air.
   const locked = busy || reorder.active
   return (
-    <div className="settings-scroll" ref={scrollRef}>
+    <div className="settings-scroll" ref={scrollRef} role="region" aria-label="Spending category details" tabIndex={0}>
       <table className="data-table category-table reorder-table">
         <thead>
           <tr>
             <th className="reorder-grip-cell" aria-hidden="true" />
-            <th>Category</th>
+            <th className="col-identity">Category</th>
             <th>Kind</th>
             <th>Status</th>
             <th />
@@ -561,7 +561,7 @@ function CategoriesTable({
               <td className="reorder-grip-cell">
                 <DragHandle name={category.name} {...reorder.handleProps(category.id)} />
               </td>
-              <td>{category.name}</td>
+              <td className="col-identity">{category.name}</td>
               <td>
                 <Segmented
                   variant="toggle"

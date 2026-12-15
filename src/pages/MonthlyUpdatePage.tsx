@@ -109,6 +109,7 @@ import { classifyPaste, matchLabel } from '../utils/paste'
 import { MOTION_MS } from '../theme/motion'
 import { typicalSpend } from '../utils/spending'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './MonthlyUpdatePage.css'
 
 
@@ -368,7 +369,7 @@ function UpdateLanding() {
     }
   }, [requested, setParams])
   return (
-    <div className="page monthly-update-page">
+    <div className="page monthly-update-page refined-page">
       <PageFrame
         title="Monthly update"
         resource={{ status: 'loading' }}
@@ -1027,6 +1028,9 @@ function MonthlyUpdateWizard() {
     spending: reviewConfirmations.spending === confirmationInputs.spending,
     take_home: reviewConfirmations.take_home === confirmationInputs.take_home,
   }
+  const needsFinalCheck = month === currentMonthIso()
+  const checks = needsFinalCheck ? [...Object.values(reviewed), finalCurrentMonth] : Object.values(reviewed)
+  const checkedCount = checks.filter(Boolean).length
   const canRequestClose = reviewed.balances && reviewed.spending && reviewed.take_home
     && spendingPresent && netPay.trim() !== '' && month <= currentMonthIso()
     && (month !== currentMonthIso() || finalCurrentMonth)
@@ -1644,7 +1648,7 @@ function MonthlyUpdateWizard() {
   }
 
   return (
-    <div className="page monthly-update-page">
+    <div className="page monthly-update-page refined-page">
       <PageFrame
         title={`Monthly update — ${formatMonth(month)}`}
         subheader={
@@ -2397,7 +2401,7 @@ function MonthlyUpdateWizard() {
                 typed, and the change from that 1st to the next one, from saved figures. The glyph
                 sits inside the sentence ("September's change: ▲ $X (…)"), so the tile is neutral
                 and the row's data-story-tone colours its delta (MonthlyUpdatePage.css). */}
-            <div className="kpi-row review-kpis" data-story-tone={story.tone ?? undefined}>
+            <div className="kpi-row review-kpis metric-strip" data-story-tone={story.tone ?? undefined}>
               <StatTile
                 label={balancesPartName(month)}
                 value={formatCurrency(preview.netWorth)}
@@ -2454,12 +2458,16 @@ function MonthlyUpdateWizard() {
               month={month} matrix={matrix} recordedCategories={recordedCategoryIds} />
             <fieldset className="review-confirmations" disabled={saving}>
               <legend>Confirm this month is complete</legend>
+              <div className="review-check-progress">
+                <progress value={checkedCount} max={checks.length} aria-label="Review confirmations" />
+                <span>{checkedCount} of {checks.length} checked</span>
+              </div>
               {(['balances', 'spending', 'take_home'] as const).map(feed => <label key={feed}>
                 <input type="checkbox" checked={reviewed[feed]} onChange={e => setReviewConfirmations(current => ({ ...current, [feed]: e.target.checked ? confirmationInputs[feed] : undefined }))} />
                 {/* The three confirmations name what they certify (2026-09-23 spec §M5): this 1st's balances, the month's flows. */}
                 {feed === 'balances' ? `I checked every ${dayOf(month)} account balance.` : feed === 'spending' ? `I checked ${monthNameOf(month)} spending, tax and transfers.` : `I checked ${monthNameOf(month)} household take-home.`}
               </label>)}
-              {month === currentMonthIso() && <label><input type="checkbox" checked={finalCurrentMonth} onChange={e => setFinalCurrentMonth(e.target.checked)} />These figures are final even though this month is still in progress.</label>}
+              {needsFinalCheck && <label><input type="checkbox" checked={finalCurrentMonth} onChange={e => setFinalCurrentMonth(e.target.checked)} />These figures are final even though this month is still in progress.</label>}
             </fieldset>
             {/* A month that has not begun (spec §M3): next month's balances may be recorded early,
                 nothing further ahead saves at all, and neither can close before its month. */}
@@ -2482,7 +2490,7 @@ function MonthlyUpdateWizard() {
               {closeBlocker !== null ? (
                 <p id={closeReasonId} className="drill-hint wizard-footer-note" role="status">{closeBlocker}</p>
               ) : !canRequestClose ? (
-                <p id={closeReasonId} className="drill-hint wizard-footer-note">Save progress at any time. To close, complete all three confirmations and enter spending and household take-home, including explicit zeros where appropriate.</p>
+                <p id={closeReasonId} className="drill-hint wizard-footer-note">Save progress at any time. To close, complete all confirmations and enter spending and household take-home, including explicit zeros where appropriate.</p>
               ) : null}
               <button className="button" onClick={() => setStep('spending')}>
                 Back

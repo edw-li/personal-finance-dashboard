@@ -17,6 +17,48 @@
   margin-bottom: 0.5rem;
 }
 
+.guide-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--section-gap);
+}
+.guide-shortcuts {
+  display: grid;
+  gap: .65rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.guide-shortcuts a {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: .75rem;
+  padding: .9rem var(--inset);
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  border-radius: var(--panel-radius);
+  text-decoration: none;
+  font-size: .925rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.guide-shortcuts a:hover { background: var(--accent-wash); border-color: var(--accent); }
+.guide-shortcuts svg { color: var(--link-ink); }
+.refined-page .guide-setup-summary,
+.guide-intro .guide-card { background: linear-gradient(115deg, var(--accent-wash), var(--surface) 78%); }
+.refined-page .guide-card-head { flex-wrap: wrap; gap: .25rem 1rem; }
+.refined-page .guide-card :is(.guide-purpose, .guide-body) { line-height: 1.55; text-wrap: pretty; }
+.refined-page .guide-body { color: var(--ink-secondary); font-size: .9rem; }
+.refined-page .guide-rail-row[aria-selected="true"] { background: var(--accent-wash); color: var(--link-ink); }
+.refined-page .guide-search { max-width: none; padding-bottom: .35rem; }
+.guide-search-input { position: relative; align-items: center; }
+.guide-search-input > svg { position: absolute; left: .85rem; color: var(--muted); pointer-events: none; }
+.refined-page .guide-search-input input { padding-left: 2.45rem; border-color: var(--rule); }
+.refined-page .guide-search-input input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@container page (min-width: 890px) {
+  .guide-intro { grid-template-columns: minmax(0, 1fr) minmax(18rem, 30%); }
+  .guide-shortcuts { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Reading measure: the detail panel's reading mode caps prose at 72ch (details.css); the
    guide's prose does the same so a 1920px viewport never stretches a sentence across it. */
 .guide-purpose,

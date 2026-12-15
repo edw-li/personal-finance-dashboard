@@ -219,6 +219,8 @@ describe('CalendarPage — month, views, grid', () => {
     await screen.findByRole('grid')
     expect(fetchCalendar).toHaveBeenCalledWith(...windowFor(MONTH))
     const vest = chipIn(DAY_16, 'RSU vest')
+    expect(vest.querySelector('.cal-chip-short')?.textContent).toBe('RSU')
+    expect(screen.getByRole('list', { name: 'Event sources' }).textContent).toContain('RSU vests')
     expect(vest.querySelector('.cal-chip-label')?.textContent).toBe('RSU vest · 4 grants')
     expect(vest.querySelector('.cal-chip-amount')?.textContent).toBe('~+$41.2k')
     expect(cell(DAY_15).querySelectorAll('button.cal-chip')).toHaveLength(2)

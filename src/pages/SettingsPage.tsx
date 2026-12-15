@@ -1,6 +1,6 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { changePassword } from '../api/auth'
 import { ApiError, describeError } from '../api/client'
 import { importXlsx } from '../api/importer'
@@ -35,6 +35,7 @@ import PageFrame from '../components/shell/PageFrame'
 import { useToast } from '../components/ToastProvider'
 import type { ImportReport, PersonOut } from '../types/api'
 import '../components/panels.css'
+import '../theme/refined.css'
 // The settings family sheet, not only the component's: this page renders .settings-note
 // itself, under half its controls.
 import '../components/settings/settings.css'
@@ -42,8 +43,32 @@ import './SettingsPage.css'
 
 const PAGE_SECTIONS = [{"id":"household","label":"Household"},{"id":"planning","label":"Planning"},{"id":"account","label":"Account"},{"id":"integrations","label":"Integrations"},{"id":"data","label":"Data"}] as const
 
+const SETTINGS_TARGETS: Record<SettingsSection, [id: string, label: string][]> = {
+  household: [
+    ['household', 'People'], ['portfolio-accounts', 'Portfolio accounts'],
+    ['categories', 'Spending categories'], ['accounts', 'Accounts'],
+  ],
+  planning: [['limits', 'Contribution limits'], ['plan-assumptions', 'Plan assumptions']],
+  account: [['appearance', 'Appearance'], ['password', 'Password']],
+  integrations: [['price-refresh', 'Price refresh'], ['assistant', 'Assistant'], ['calendar', 'Calendar feed']],
+  data: [
+    ['import', 'Import workbook'], ['backups', 'Backups'], ['restore', 'Restore'],
+    ['health', 'Data health'], ['system', 'System'], ['activity', 'Activity'],
+  ],
+}
+
 export default function SettingsPage() {
-  const views = useLocalSections(PAGE_SECTIONS, 'household', { resolveLegacy: ({ hash, searchParams }) => { const target = hash.slice(1); if (searchParams.has('restore')) return { section: 'data', targetId: 'restore' }; if (['limits', 'plan-assumptions', 'sec-planning'].includes(target)) return { section: 'planning', targetId: target }; if (['appearance', 'password', 'sec-account'].includes(target)) return { section: 'account', targetId: target }; if (['price-refresh', 'assistant', 'calendar', 'sec-integrations'].includes(target)) return { section: 'integrations', targetId: target }; if (['import', 'backups', 'restore', 'health', 'system', 'activity', 'sec-data'].includes(target)) return { section: 'data', targetId: target }; return target ? { section: 'household', targetId: target } : null } })
+  const views = useLocalSections(PAGE_SECTIONS, 'household', {
+    resolveLegacy: ({ hash, searchParams }) => {
+      if (searchParams.has('restore')) return { section: 'data', targetId: 'restore' }
+      const targetId = hash.slice(1)
+      if (!targetId) return null
+      const owner = PAGE_SECTIONS.find(({ id }) =>
+        targetId === `sec-${id}` || SETTINGS_TARGETS[id].some(([target]) => target === targetId),
+      )
+      return { section: owner?.id ?? 'household', targetId }
+    },
+  })
   // Load state (the house recipe: plain function, inline chain, seqRef).
   const [loading, setLoading] = useState(true)
   // A FIRST load that failed must not also offer a form seeded with blanks — it would
@@ -291,7 +316,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="page settings-page" ref={pageRef}>
+    <div className="page settings-page refined-page" ref={pageRef}>
       <PageFrame
         title="Settings"
         sections={<LocalSectionNav state={views} label="Settings views" />}
@@ -329,6 +354,17 @@ export default function SettingsPage() {
           retry={retryLoad}
           retryLabel="Retry loading settings"
         />
+        {loadedOnce && (
+          <nav className="settings-jumps" aria-label="Jump to settings">
+            <span>Jump to</span>
+            {SETTINGS_TARGETS[views.section].map(([id, label]) => (
+              <Link key={id} to={`?section=${views.section}#${id}`} preventScrollReset
+                aria-current={hash === `#${id}` ? 'location' : undefined}>
+                {label}
+              </Link>
+            ))}
+          </nav>
+        )}
         <div className="card-grid">
 <LocalSectionPanel state={views} section="household" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-household">Household</h2>

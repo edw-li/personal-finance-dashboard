@@ -17,6 +17,48 @@
   text-align: left;
 }
 
+.settings-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3rem .55rem;
+  margin-bottom: var(--section-gap);
+  font-size: .85rem;
+  color: var(--ink-secondary);
+}
+.settings-jumps a {
+  color: var(--link-ink);
+  font-weight: 500;
+  text-decoration: none;
+  padding: .35rem .55rem;
+  border-radius: 6px;
+}
+.settings-jumps a:is(:hover, [aria-current]) { background: var(--accent-wash); }
+.settings-jumps a:hover { text-decoration: underline; text-underline-offset: .2rem; }
+.refined-page.settings-page .card > h2.eyebrow { margin-bottom: .8rem; }
+.refined-page.settings-page .settings-note { line-height: 1.5; max-width: 80ch; }
+.refined-page.settings-page .settings-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.refined-page.settings-page .settings-form label {
+  min-width: 0;
+  font-size: .825rem;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--ink-secondary);
+}
+.refined-page.settings-page .settings-form input[type="file"] { max-width: 100%; }
+.refined-page.settings-page .settings-scroll { scrollbar-width: thin; }
+@container page (max-width: 915px) {
+  .settings-page .card-grid > :is(#household, #portfolio-accounts) { grid-column: 1 / -1; }
+}
+@container page (max-width: 560px) {
+  .settings-page .local-section-nav [role="tablist"] { gap: 0; justify-content: space-between; }
+  .settings-page .local-section-nav [role="tab"] { padding-inline: .25rem; font-size: .82rem; }
+}
+@container page (max-width: 309px) {
+  .settings-page .local-section-nav [role="tablist"] { justify-content: flex-start; }
+  .settings-page .local-section-nav [role="tab"] { padding-inline: .55rem; }
+}
+
 /* No 420px cap (2026-09-06 spec §3.4): in the twelve-column Import card that single column
    left two thirds of the card empty. Fields flow into as many 240px tracks as the card can
    hold — one in the six-column Password card, several in the wide one. */

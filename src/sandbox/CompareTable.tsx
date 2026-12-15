@@ -1,6 +1,7 @@
 import { quantize } from '../utils/amount'
 import { formatCurrency, formatMonth, formatPct } from '../utils/format'
 import { shiftPoint } from '../utils/percent'
+import TableScroll from '../components/TableScroll'
 import DeltaChip from './DeltaChip'
 import type { PinResult } from './useSandbox'
 import './sandbox.css'
@@ -64,76 +65,78 @@ export default function CompareTable<R>({
 }: CompareTableProps<R>) {
   const read = (result: R | null, key: string) => (result === null ? null : valueOf(result, key))
   return (
-    <table className="data-table compare-table">
-      {caption !== undefined && <caption>{caption}</caption>}
-      <thead>
-        <tr>
-          <th />
-          <th className="num">Baseline</th>
-          <th className="num">Scenario</th>
-          {delta !== undefined && <th className="num">Δ</th>}
-          {pins.map((pin) => (
-            <th key={pin.id} className="num">
-              <span className="compare-pin-head">
-                {pin.label}
-                <button
-                  type="button"
-                  className="button"
-                  aria-label={`Unpin ${pin.label}`}
-                  onClick={() => onUnpin(pin.id)}
-                >
-                  Unpin
-                </button>
-              </span>
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row, index) => (
-          <tr key={row.key}>
-            <td>{row.label}</td>
-            <td className="num">{cell(read(baseline, row.key), row.kind)}</td>
-            <td className="num">{cell(read(scenario, row.key), row.kind)}</td>
-            {delta !== undefined && (
-              <td className="num">
-                {row.kind === 'month' ? (
-                  '—'
-                ) : (
-                  <DeltaChip
-                    value={row.kind === 'percent' ? points(delta(row.key)) : delta(row.key)}
-                    kind={row.kind === 'money' ? 'money' : row.kind === 'percent' ? 'points' : 'plain'}
-                    invert={row.invert}
-                  />
-                )}
-              </td>
-            )}
-            {pins.map((pin) => {
-              // A column with no figures in it — still running, or refused — says so ONCE,
-              // spanning its own column; later rows skip the cell entirely.
-              if (pin.result === 'pending') {
-                return index === 0 ? (
-                  <td key={pin.id} className="num" rowSpan={rows.length}>
-                    …
-                  </td>
-                ) : null
-              }
-              if (typeof pin.result === 'object' && pin.result !== null && 'error' in pin.result) {
-                return index === 0 ? (
-                  <td key={pin.id} className="compare-pin-error" rowSpan={rows.length}>
-                    {(pin.result as { error: string }).error}
-                  </td>
-                ) : null
-              }
-              return (
-                <td key={pin.id} className="num">
-                  {cell(valueOf(pin.result as R, row.key), row.kind)}
-                </td>
-              )
-            })}
+    <TableScroll label="Baseline and scenario values">
+      <table className="data-table compare-table">
+        {caption !== undefined && <caption>{caption}</caption>}
+        <thead>
+          <tr>
+            <th className="col-identity" />
+            <th className="num">Baseline</th>
+            <th className="num">Scenario</th>
+            {delta !== undefined && <th className="num">Δ</th>}
+            {pins.map((pin) => (
+              <th key={pin.id} className="num">
+                <span className="compare-pin-head">
+                  {pin.label}
+                  <button
+                    type="button"
+                    className="button"
+                    aria-label={`Unpin ${pin.label}`}
+                    onClick={() => onUnpin(pin.id)}
+                  >
+                    Unpin
+                  </button>
+                </span>
+              </th>
+            ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={row.key}>
+              <td className="col-identity">{row.label}</td>
+              <td className="num">{cell(read(baseline, row.key), row.kind)}</td>
+              <td className="num">{cell(read(scenario, row.key), row.kind)}</td>
+              {delta !== undefined && (
+                <td className="num">
+                  {row.kind === 'month' ? (
+                    '—'
+                  ) : (
+                    <DeltaChip
+                      value={row.kind === 'percent' ? points(delta(row.key)) : delta(row.key)}
+                      kind={row.kind === 'money' ? 'money' : row.kind === 'percent' ? 'points' : 'plain'}
+                      invert={row.invert}
+                    />
+                  )}
+                </td>
+              )}
+              {pins.map((pin) => {
+                // A column with no figures in it — still running, or refused — says so ONCE,
+                // spanning its own column; later rows skip the cell entirely.
+                if (pin.result === 'pending') {
+                  return index === 0 ? (
+                    <td key={pin.id} className="num" rowSpan={rows.length}>
+                      …
+                    </td>
+                  ) : null
+                }
+                if (typeof pin.result === 'object' && pin.result !== null && 'error' in pin.result) {
+                  return index === 0 ? (
+                    <td key={pin.id} className="compare-pin-error" rowSpan={rows.length}>
+                      {(pin.result as { error: string }).error}
+                    </td>
+                  ) : null
+                }
+                return (
+                  <td key={pin.id} className="num">
+                    {cell(valueOf(pin.result as R, row.key), row.kind)}
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </TableScroll>
   )
 }

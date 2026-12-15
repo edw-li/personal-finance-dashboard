@@ -121,7 +121,7 @@ export default function CashflowStrip({
       ...extra,
     })
   return (
-    <div className="kpi-row kpi-row-5 cal-strip" aria-label={`Cash flow for ${formatMonth(month)}`}>
+    <div className="kpi-row kpi-row-5 cal-strip metric-strip" aria-label={`Cash flow for ${formatMonth(month)}`}>
       <div className="stat-tile-slot" role="group" aria-label="Scheduled in">
         <StatTile
           label="Scheduled in"

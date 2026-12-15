@@ -1,7 +1,8 @@
 /* Opt-in so route chunk load order cannot restyle unrelated pages.
    Derive ink and lines from the active palette. Keep the shared chart series,
    keyboard focus, compact density, reduced motion and dimming conventions. */
-.refined-page {
+.refined-page,
+.dialog {
   --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
   --font-amount: 'Cascadia Mono', ui-monospace, Menlo, Consolas, monospace;
@@ -15,7 +16,66 @@
   font-family: var(--font-ui);
 }
 
+/* Dialogs are mounted outside the page. Keep their fields and actions consistent
+   while leaving geometry, dismissal, and scroll handling to the dialog shell. */
+.dialog .dialog-header {
+  background: linear-gradient(105deg, var(--accent-wash), var(--surface) 70%);
+  border-radius: 11px 11px 0 0;
+  border-color: var(--rule);
+}
+.dialog .dialog-title {
+  color: var(--text);
+  font: 600 1.05rem/1.3 var(--font-display);
+  letter-spacing: -.012em;
+}
+:is(.refined-page, .dialog) .field-input {
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+:is(.refined-page, .dialog) :is(select, textarea, input[type="date"], input[type="month"], input[type="password"]).field-input {
+  font-family: var(--font-ui);
+}
+:is(.refined-page, .dialog) .field-input:not(:disabled, [readonly], .invalid, [aria-invalid="true"]):hover {
+  border-color: var(--muted);
+}
+:is(.refined-page, .dialog) .field-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:is(.refined-page, .dialog) :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); }
+:is(.refined-page, .dialog) :is(.button, .row-toggle, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:is(.refined-page, .dialog) .data-table tbody > tr:not(.is-editing, [aria-selected="true"]):focus-within {
+  background-color: var(--accent-wash);
+}
+:is(.refined-page, .dialog) :is(.card, .dialog-body) > p.empty-note {
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+  border: 1px dashed var(--rule);
+  border-radius: 8px;
+  padding: 1.25rem .9rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
 .refined-page .page-frame-header { margin-bottom: .5rem; }
+.refined-page .card-grid > * { min-width: 0; }
+.refined-page :is(.compare-table, .reorder-table, .review-change-group) .col-identity {
+  min-width: min(7.25rem, 36cqi);
+  max-width: min(14rem, 40cqi);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.refined-page :is(.compare-table, .reorder-table) thead th.col-identity { z-index: 3; }
+@container page (max-width: 560px) {
+  /* Pin just the identity on small screens so actions cannot obscure the values. */
+  .refined-page .data-table.reorder-table :is(td.row-actions, th:last-child) { right: auto; box-shadow: none; }
+  .refined-page .reorder-table td:not(.reorder-grip-cell) { vertical-align: middle; }
+  .refined-page [data-scroll-more~="right"]:has(> .reorder-table) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+}
 .refined-page .page-frame-header h1 {
   font: 600 1.8rem/1.2 var(--font-display);
   letter-spacing: -.025em;
@@ -24,15 +84,15 @@
 .refined-page .page-frame-scope-row { padding-block: .45rem; }
 .refined-page .scope-bar-group { flex-wrap: wrap; min-width: 0; }
 .refined-page .scope-bar .segmented { flex-wrap: wrap; }
-.refined-page .eyebrow,
+:is(.refined-page, .dialog) .eyebrow,
 .refined-page .stat-label,
-.refined-page .data-table th {
+:is(.refined-page, .dialog) .data-table th {
   color: var(--ink-secondary);
   letter-spacing: normal;
   font: 600 .825rem/1.35 var(--font-ui);
   text-transform: none;
 }
-.refined-page :is(h2, h3).eyebrow {
+:is(.refined-page, .dialog) :is(h2, h3).eyebrow {
   font: 600 1.05rem/1.3 var(--font-display);
   letter-spacing: -.012em;
   color: var(--text);
@@ -41,31 +101,31 @@
   border-radius: var(--panel-radius);
   border-color: var(--rule);
 }
-.refined-page .button:not(.button-primary, :disabled) {
+:is(.refined-page, .dialog) .button:not(.button-primary, .danger-button, :disabled, [aria-disabled="true"]) {
   background: var(--surface-2);
   border-color: var(--rule);
 }
-.refined-page .button:not(.button-primary, :disabled):hover {
+:is(.refined-page, .dialog) .button:not(.button-primary, .danger-button, :disabled, [aria-disabled="true"]):hover {
   background: var(--fill);
   border-color: var(--muted);
 }
-.refined-page .button[aria-pressed="true"]:not(.button-primary, :disabled),
-.refined-page .button[aria-expanded="true"]:not(.button-primary, :disabled) {
+:is(.refined-page, .dialog) .button[aria-pressed="true"]:not(.button-primary, .danger-button, :disabled, [aria-disabled="true"]),
+:is(.refined-page, .dialog) .button[aria-expanded="true"]:not(.button-primary, .danger-button, :disabled, [aria-disabled="true"]) {
   background: var(--accent-wash);
   color: var(--link-ink);
   border-color: var(--accent);
 }
-.refined-page .button,
-.refined-page .segmented button { font-weight: 500; }
-.refined-page .segmented:is(.segmented-toggle, .segmented-tabs) {
+:is(.refined-page, .dialog) .button,
+:is(.refined-page, .dialog) .segmented button { font-weight: 500; }
+:is(.refined-page, .dialog) .segmented:is(.segmented-toggle, .segmented-tabs) {
   background: var(--bg);
   border-color: var(--rule);
   padding: 2px;
 }
-.refined-page .segmented:is(.segmented-toggle, .segmented-tabs) .segmented-indicator {
+:is(.refined-page, .dialog) .segmented:is(.segmented-toggle, .segmented-tabs) .segmented-indicator {
   background: var(--accent-wash);
 }
-.refined-page .segmented:is(.segmented-toggle, .segmented-tabs) button.active {
+:is(.refined-page, .dialog) .segmented:is(.segmented-toggle, .segmented-tabs) button.active {
   color: var(--link-ink);
   font-weight: 600;
 }
@@ -76,8 +136,8 @@
 .refined-page .chart-card-utility { justify-content: flex-end; }
 .refined-page .chart-card-utility .button { border-radius: 6px; }
 .refined-page .chart-lede { margin: .15rem 0 .6rem; color: var(--ink-secondary); }
-.refined-page .info-hint-bubble { font: 400 .82rem/1.5 var(--font-ui); }
-.refined-page .drill-hint { color: var(--muted); font-size: .8rem; line-height: 1.45; }
+:is(.refined-page, .dialog) .info-hint-bubble { font: 400 .82rem/1.5 var(--font-ui); }
+:is(.refined-page, .dialog) .drill-hint { color: var(--muted); font-size: .8rem; line-height: 1.45; }
 .refined-page a.drill-hint { color: var(--link-ink); font-weight: 500; }
 .refined-page a.drill-hint:hover { text-decoration: underline; }
 .refined-page :is(.hint, p) a {
@@ -85,8 +145,8 @@
   text-decoration: underline;
   text-underline-offset: .18em;
 }
-.refined-page .data-table .num { font-family: var(--font-amount); }
-.refined-page .data-table th.num { font-family: var(--font-ui); }
+:is(.refined-page, .dialog) .data-table .num { font-family: var(--font-amount); }
+:is(.refined-page, .dialog) .data-table th.num { font-family: var(--font-ui); }
 
 .metric-key {
   display: inline-block;
@@ -122,7 +182,7 @@
   border: 1px solid var(--rule);
   border-radius: var(--panel-radius);
 }
-.refined-page .metric-strip > .stat-tile {
+.refined-page .metric-strip > :is(.stat-tile, .stat-tile-slot) {
   position: relative;
   border: none;
   border-radius: 0;
@@ -130,7 +190,12 @@
   padding: .9rem var(--inset);
   background: transparent;
 }
-.refined-page .metric-strip > .stat-tile + .stat-tile::before {
+.refined-page .metric-strip > .stat-tile-slot > .stat-tile {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.refined-page .metric-strip > :is(.stat-tile, .stat-tile-slot) + :is(.stat-tile, .stat-tile-slot)::before {
   content: '';
   position: absolute;
   inset: .95rem auto .95rem 0;
@@ -167,7 +232,7 @@
 }
 
 @container page (width < 510px) {
-  .refined-page .metric-strip > .stat-tile { padding: .75rem .6rem; }
+  .refined-page .metric-strip > :is(.stat-tile, .stat-tile-slot) { padding: .75rem .6rem; }
   .refined-page .metric-strip .stat-header { flex-wrap: wrap; }
   .refined-page .metric-strip .stat-label { min-width: min(100%, 7rem); }
   .refined-page .metric-strip .stat-label-text { text-wrap: pretty; }
@@ -192,6 +257,9 @@
     gap: 2px;
   }
   .refined-page .ribbon-page { grid-area: 1 / 1 / 3 / 2; }
+  .refined-page .ribbon:not(:has(.ribbon-edit)) {
+    grid-template-columns: 24px repeat(6, minmax(0, 1fr)) 24px;
+  }
   .refined-page .ribbon-slot + .ribbon-page { grid-column: 8; }
   .refined-page .ribbon-edit { grid-area: 1 / 9 / 3 / 10; margin-left: .25rem; }
   .refined-page .month-chip2 { width: 100%; padding-inline: 0; }
@@ -201,10 +269,10 @@
   .refined-page .scope-bar-group:has(.eyebrow) { gap: .25rem; }
   .refined-page .scope-bar-group:has(.eyebrow) .segmented button { padding-inline: .5rem; }
   .refined-page .kpi-row.metric-strip { grid-template-columns: minmax(0, 1fr); }
-  .refined-page .metric-strip > .stat-tile + .stat-tile::before { display: none; }
-  .refined-page .metric-strip > .stat-tile + .stat-tile { border-top: 1px solid var(--rule); }
+  .refined-page .metric-strip > :is(.stat-tile, .stat-tile-slot) + :is(.stat-tile, .stat-tile-slot)::before { display: none; }
+  .refined-page .metric-strip > :is(.stat-tile, .stat-tile-slot) + :is(.stat-tile, .stat-tile-slot) { border-top: 1px solid var(--rule); }
   .refined-page .metric-strip .stat-label { min-height: 0; }
-  .refined-page .metric-strip > .stat-tile { padding-block: .65rem; }
+  .refined-page .metric-strip > :is(.stat-tile, .stat-tile-slot) { padding-block: .65rem; }
 }
 
 @media (max-width: 960px) {

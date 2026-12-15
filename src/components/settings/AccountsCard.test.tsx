@@ -807,7 +807,7 @@ it('nests each component under its parent, indented in the Account cell', async 
     expect(row(id)?.classList.contains('component-row')).toBe(true)
     // The grip stays first; the name cell is the one the indent moves to (settings.css).
     expect(row(id)?.querySelector('td')?.className).toBe('reorder-grip-cell')
-    expect(row(id)?.querySelector('td:nth-child(2)')?.className).toBe('accounts-name-cell')
+    expect(row(id)?.querySelector('td:nth-child(2)')?.className).toBe('accounts-name-cell col-identity')
   }
   expect(row(20)?.classList.contains('component-row')).toBe(false)
   expect(row(11)?.classList.contains('component-row')).toBe(false)

@@ -4,6 +4,7 @@ import { committed } from './parts'
 import { formatCurrency } from '../../utils/format'
 import { typicalSpend } from '../../utils/spending'
 import PendingChanges, { type PendingChangesProps } from './PendingChanges'
+import TableScroll from '../TableScroll'
 
 interface Change { id: number; label: string; before: number; after: number }
 const entered = (value: string | undefined) => {
@@ -16,14 +17,16 @@ const largest = (rows: Change[]) => rows.filter(row => Math.round((row.after - r
 function ChangeTable({ title, rows, empty, columns }: { title: string; rows: Change[]; empty: string; columns: [string, string] }) {
   return <section className="review-change-group">
     <h4 className="eyebrow">{title}</h4>
-    {rows.length === 0 ? <p className="drill-hint">{empty}</p> : <table className="data-table">
-      <thead><tr><th>Item</th><th>{columns[0]}</th><th>{columns[1]}</th><th>Change</th></tr></thead>
-      <tbody>{rows.map(row => <tr key={row.id}>
-        <th scope="row">{row.label}</th><td className="numeric">{formatCurrency(row.before)}</td>
-        <td className="numeric">{formatCurrency(row.after)}</td>
-        <td className="numeric">{row.after >= row.before ? '+' : '−'}{formatCurrency(Math.abs(row.after - row.before))}</td>
-      </tr>)}</tbody>
-    </table>}
+    {rows.length === 0 ? <p className="drill-hint">{empty}</p> : <TableScroll label={title}>
+      <table className="data-table">
+        <thead><tr><th className="col-identity">Item</th><th>{columns[0]}</th><th>{columns[1]}</th><th>Change</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.id}>
+          <th scope="row" className="col-identity">{row.label}</th><td className="numeric">{formatCurrency(row.before)}</td>
+          <td className="numeric">{formatCurrency(row.after)}</td>
+          <td className="numeric">{row.after >= row.before ? '+' : '−'}{formatCurrency(Math.abs(row.after - row.before))}</td>
+        </tr>)}</tbody>
+      </table>
+    </TableScroll>}
   </section>
 }
 

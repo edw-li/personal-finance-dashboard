@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Search } from 'lucide-react'
 import { buildGuideIndex, searchExcerpt, searchGuide } from './search'
 
 export default function GuideSearch() {
@@ -9,6 +10,7 @@ export default function GuideSearch() {
   return <div className="guide-search" role="search" aria-label="Guide">
     <label htmlFor="guide-search">Find instructions or a definition</label>
     <div className="guide-search-input">
+      <Search size={17} aria-hidden="true" />
       <input id="guide-search" type="search" value={query} placeholder="Try ‘add a card’, ‘blank’, or ‘FI target’" aria-describedby="guide-search-status"
         onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setQuery('') } }} />
       {query && <button type="button" className="button" onClick={() => { setQuery(''); document.getElementById('guide-search')?.focus() }}>Clear</button>}

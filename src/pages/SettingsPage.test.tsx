@@ -1069,6 +1069,11 @@ describe('SettingsPage — task views', () => {
     const row = document.querySelector('.page-frame-scope') as HTMLElement
     expect(row).not.toBeNull()
     expect(within(row).getByRole('tablist', { name: 'Settings views' })).toBeTruthy()
+    const jumps = within(screen.getByRole('navigation', { name: 'Jump to settings' }))
+    expect(jumps.getByRole('link', { name: 'Spending categories' }).getAttribute('href')).toBe('/settings?section=household#categories')
+    for (const link of jumps.getAllByRole('link')) {
+      expect(document.getElementById((link as HTMLAnchorElement).hash.slice(1))).toBeTruthy()
+    }
   })
 
   it('keeps the Account band and Appearance outside the loadedOnce gates', async () => {
