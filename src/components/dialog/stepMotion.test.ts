@@ -59,6 +59,9 @@ beforeEach(() => {
   mountStage()
 })
 afterEach(() => {
+  // The stub never finishes on its own. Release each step and its fallback timer
+  // before jsdom tears down the window that owns it.
+  for (const animation of recorded) animation.onfinish?.()
   delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
   vi.restoreAllMocks()
   vi.unstubAllGlobals()

@@ -218,7 +218,7 @@ describe('chart mount audits (spec §6)', () => {
       // Credit-line events and small multiples take clicks directly but still have numeric
       // selection fallbacks. Keep both in the original coverage when checking their units.
       .filter(({ own, tag }) => (!/\bselectionAdapter=/.test(own) && !/\bonClick=/.test(own))
-        || /exportName="(credit-lines|category-trends)"/.test(tag)))
+        || /exportName="(credit-lines|all-categories)"/.test(tag)))
     // 22 at the 2026-12-09 dialogs batch (spec §3.5's list): a floor, so a walk that stopped seeing them fails.
     expect(generic.length).toBeGreaterThanOrEqual(22)
     expect(generic.filter(({ own }) => !/\bselectionUnit=/.test(own)).map(({ file, tag }) => `${file}: ${tag.slice(0, 80)}`)).toEqual([])

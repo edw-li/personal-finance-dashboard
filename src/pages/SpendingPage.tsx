@@ -4,7 +4,7 @@ import { PencilLine } from 'lucide-react'
 import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
-import ChartCard from '../components/ChartCard'
+import ChartCard, { type ChartCardHandle } from '../components/ChartCard'
 import { useChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS, SHARE_OF } from '../charts/selectionUnits'
 import ComparisonPicker from '../components/ComparisonPicker'
@@ -65,11 +65,6 @@ import '../theme/refined.css'
 import './SpendingPage.css'
 
 const MAX_TREND = 3
-// The Trends pair's one plot height (2026-09-25 polish spec §3.1, NWSP-08): 260 and 220 put the two
-// plots 14px apart and ended the cards 36–84px apart. Held, not a floor: the pair's footers differ (a
-// two-line hint vs the chip row), and a filling Savings plot soaked that difference up, putting the
-// linked month axes 62–110px apart. So neither card fills; the shorter one pins its caption to its foot
-// (chartInteractions.css) and the two still end together.
 const TREND_HEIGHT = 260
 const MOVERS_TOP = 5
 const SECTIONS = [{ id: 'overview', label: 'Overview' }, { id: 'trends', label: 'Trends' }, { id: 'budgets', label: 'Budgets' }, { id: 'history', label: 'History' }] as const
@@ -149,7 +144,9 @@ export default function SpendingPage() {
   // this, never the cache, so a feed that failed cannot be stranded by an identical payload
   // (NetWorthPage's `shown` precedent).
   const shown = useRef<SpendingSnapshot | null>(cached ?? null)
-  const [trendView, setTrendView] = useState<'compare' | 'all' | 'changes'>('compare')
+  const comparisonCard = useRef<ChartCardHandle>(null)
+  const categoryGrid = useRef<ChartCardHandle>(null)
+  const revealComparison = useRef(false)
   const [trend, setTrend] = useState<{ categoryId: number }[]>(() =>
     cached ? defaultTrend(cached.matrix) : [],
   )
@@ -162,12 +159,25 @@ export default function SpendingPage() {
       // the matrix lands (useArrivalValue's "not yet" contract).
       if (!matrix) return false
       const category = matrix.categories.find((c) => c.slug === slug)
-      if (category) { setTrend([{ categoryId: category.id }]); setTrendView('compare') }
+      if (category) {
+        revealComparison.current = true
+        setTrend([{ categoryId: category.id }])
+      }
       return true
     },
     [matrix],
   )
   useArrivalValue('trend', arriveOnTrend)
+  // Wait for the destination tab to be visible and its scroll restoration to finish.
+  // Editing the comparison itself should never move focus away from the picker.
+  useEffect(() => {
+    if (!revealComparison.current || views.section !== 'trends') return
+    const frame = requestAnimationFrame(() => {
+      revealComparison.current = false
+      comparisonCard.current?.reveal()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [trend, views.section])
   // false once a revalidation actually CHANGES the data — charts may animate again.
   const [fromCache, setFromCache] = useState(cached !== undefined)
   // Month drill-in and time window both live in the shared scope now (2026-09-03 shell
@@ -493,12 +503,12 @@ export default function SpendingPage() {
   }, [matrix, miniOrder, fold, nameById, monthLabels, plotWidth, details])
 
   const compareCategory = (categoryId: number) => {
+    categoryGrid.current?.collapse()
+    revealComparison.current = true
     setTrend([{ categoryId }])
-    setTrendView('compare')
     const name = nameById.get(categoryId)
     if (name) onLegendChange({ [name]: true, [`${name} budget`]: true })
     if (views.section !== 'trends') views.setSection('trends')
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('.spending-trends .comparison-finder input')?.focus({ preventScroll: true }))
   }
   // The picked lines' colours — the chips' borders read the SAME map the chart does.
   const trendColors = useMemo(() => pickColors(trend.map((t) => t.categoryId), fold), [trend, fold])
@@ -566,9 +576,6 @@ export default function SpendingPage() {
       const state = matrix?.review_state?.[i]
       return state && state !== 'closed' ? `${monthLabels[i]} · ${REVIEW_LABELS[state]}` : null
     })
-  const trendSwitch = <Segmented variant="toggle" size="sm" ariaLabel="Trend view" options={[
-    { value: 'changes', label: 'Changes' }, { value: 'compare', label: 'Compare' }, { value: 'all', label: 'All categories' },
-  ]} value={trendView} onChange={setTrendView} />
   const entries = focusMonth && <Link to={`/update?month=${focusMonth}&step=spending`} target="_blank" rel="noopener">
     Open {formatMonth(focusMonth)} entries ↗<span className="visually-hidden"> in a new tab</span>
   </Link>
@@ -848,12 +855,8 @@ export default function SpendingPage() {
         </LocalSectionPanel>
         <LocalSectionPanel state={views} section="trends" className="card-grid spending-trends">
 
-          {/* Long-run half, summary before detail (2026-08-31 audit): the range-windowed
-              pair reads right after the budgets that feed the trends chart's step lines;
-              the never-windowed full-history pair (heatmap, yearly) closes the page. */}
           <ChartCard
             inlineTools
-            span={trendView === 'all' ? 12 : 6}
             title="Savings rate"
             hint="Two readings of the same month. Total counts the payroll deductions — 401(k), ESPP, HSA — that never reach your take-home; Cash is what was left of the paycheck: (net pay − living spend − tax paid) ÷ net pay. Above the zero line you saved, below it you overspent."
             ariaLabel="Line chart of the monthly total and cash savings rates around a zero baseline"
@@ -862,10 +865,6 @@ export default function SpendingPage() {
             exportName="savings-rate"
             csv={matrix === null ? undefined : () => savingsRateCsv(matrix)}
             height={TREND_HEIGHT}
-            // Its partner's header carries the Compare / All categories toggle; the empty row keeps
-            // the two plots starting on one line, and holding the height (above) ends them on one.
-            reserveControls={trendView === 'compare'}
-            fill={false}
             zoomable
             group="spending"
             onDataZoom={onZoomWindow}
@@ -880,79 +879,71 @@ export default function SpendingPage() {
             }
           />
 
-          {trendView === 'changes' ? <section className="card span-6 category-changes">
-            <div className="change-tools"><h2 className="eyebrow">Category trends</h2>{trendSwitch}</div>
+          <section className="card span-6 category-changes">
+            <h2 className="eyebrow">Category changes</h2>
             <CategoryChanges rows={deltas} names={nameById} month={monthLabels[focusIndex] ?? 'No month selected'}
               prior={priorName} status={comparisonStatus} onPick={compareCategory} />
             {entries}
-          </section> : <ChartCard
+          </section>
+
+          <ChartCard
+            ref={comparisonCard}
             inlineTools
-            // All categories spans the row (NWSP-08/10): the small multiples need the width, and the
-            // Savings rate card above takes the full row with it rather than sit beside a hole.
-            span={trendView === 'all' ? 12 : 6}
-            title="Category trends"
+            span={6}
+            title="Compare categories"
             scrollLegend
-            hint="Single-category history — pick up to 3 to compare; a picked category's budget rides along as a dashed step. All categories draws every one as its own tiny line, each on its own scale: the reading is shape, not size."
-            ariaLabel={
-              trendView === 'all'
-                ? 'Small multiples: every spending category’s monthly history as its own tiny line'
-                : 'Line chart of the selected categories’ monthly spend with their budgets'
-            }
-            option={trendView === 'all' ? smallMultiples : trendOpt}
-            empty={
-              trendView === 'all' ? 'No months entered yet.' : `Pick up to ${MAX_TREND} categories.`
-            }
+            hint="Compare up to three categories on the same scale. A dashed step line shows the budget for each category that has one."
+            ariaLabel="Line chart of the selected categories’ monthly spend with their budgets"
+            option={trendOpt}
+            empty={`Pick up to ${MAX_TREND} categories.`}
             exportName="category-trends"
             selectionUnit={SELECTION_UNITS.spendingTrends}
-            csv={
-              matrix === null
-                ? undefined
-                : trendView === 'all'
-                  ? () =>
-                      categoryTrendCsv(
-                        matrix,
-                        miniOrder.map((categoryId) => ({ categoryId })),
-                        nameById,
-                      )
-                  : () => categoryTrendCsv(matrix, trend, nameById)
-            }
-            height={trendView === 'all' ? smallMultiplesHeight(miniOrder.length, plotWidth) : TREND_HEIGHT}
+            csv={matrix === null ? undefined : () => categoryTrendCsv(matrix, trend, nameById)}
+            height={TREND_HEIGHT}
+            zoomable
+            group="spending"
+            onLegendChange={onLegendChange}
+            onDataZoom={onZoomWindow}
+            zoomWindow={zoomWindow}
+            lede={<ComparisonPicker noun="category" limit={MAX_TREND}
+              options={(matrix?.categories ?? []).map(c => ({
+                id: c.id, name: c.name, color: entityCssVar(trendColors.get(c.id) ?? foldColor(fold, c.id)),
+              }))} selected={trend.map(t => t.categoryId)}
+              onChange={ids => setTrend(ids.map(categoryId => ({ categoryId })))} />}
+          />
+
+          {/* This grid always covers the full history. Only the comparison above shares the savings chart's zoom. */}
+          <ChartCard
+            ref={categoryGrid}
+            inlineTools
+            title="All categories"
+            hint="Each category has its own scale. Compare the shapes over time, or select a category to see its history in Compare categories."
+            ariaLabel="Small multiples: every spending category’s monthly history as its own tiny line"
+            option={smallMultiples}
+            empty="No months entered yet."
+            exportName="all-categories"
+            selectionUnit={SELECTION_UNITS.spendingTrends}
+            csv={matrix === null ? undefined : () => categoryTrendCsv(matrix, miniOrder.map(categoryId => ({ categoryId })), nameById)}
+            height={smallMultiplesHeight(miniOrder.length, plotWidth)}
             onWidth={setPlotWidth}
-            onClick={trendView === 'all' ? p => {
+            onClick={p => {
               const i = p.seriesIndex ?? (p as { componentIndex?: number }).componentIndex
               if (i !== undefined && miniOrder[i] !== undefined) compareCategory(miniOrder[i])
-            } : undefined}
-            // The pair's month axes share a line only while both plots hold their height (above).
-            fill={false}
-            // Small multiples carry no dataZoom and no shared axis: the window controls and
-            // the sibling group belong to the single-axis reading only.
-            zoomable={trendView === 'compare'}
-            group={trendView === 'compare' ? 'spending' : undefined}
-            onLegendChange={onLegendChange}
-            onDataZoom={trendView === 'compare' ? onZoomWindow : undefined}
-            zoomWindow={trendView === 'compare' ? zoomWindow : undefined}
-            controls={<>
-              {trendSwitch}
-              {trendView === 'compare' ? <ComparisonPicker noun="category" limit={MAX_TREND}
-                options={(matrix?.categories ?? []).map(c => ({
-                  id: c.id, name: c.name, color: entityCssVar(trendColors.get(c.id) ?? foldColor(fold, c.id)),
-                }))} selected={trend.map(t => t.categoryId)}
-                onChange={ids => setTrend(ids.map(categoryId => ({ categoryId })))} /> :
-                <div className="change-tools">
-                  <select className="field-input" aria-label="Order category charts" value={trendOrder} onChange={e => setTrendOrder(e.target.value)}>
-                    <option value="increase">Largest increase</option><option value="decrease">Largest decrease</option>
-                    <option value="amount">Highest spending</option><option value="name">Alphabetical</option>
-                  </select>
-                  <select className="field-input" aria-label="Open category history" value="" onChange={e => compareCategory(Number(e.target.value))}>
-                    <option disabled value="">Open a category…</option>
-                    {miniOrder.map(id => <option key={id} value={id}>{nameById.get(id)}</option>)}
-                  </select>
-                </div>}
-            </>}
-            lede={trendView === 'all' ? `${monthLabels[focusIndex] ?? 'No entries'} · amount and change vs ${priorName}. Each chart has its own scale.` : undefined}
-            footer={<div className="change-tools">{entries}</div>}
-          />}
-
+            }}
+            controls={
+              <div className="change-tools category-grid-tools">
+                <select className="field-input" aria-label="Order category charts" value={trendOrder} onChange={e => setTrendOrder(e.target.value)}>
+                  <option value="increase">Largest increase</option><option value="decrease">Largest decrease</option>
+                  <option value="amount">Highest spending</option><option value="name">Alphabetical</option>
+                </select>
+                <select className="field-input" aria-label="Open category history" value="" onChange={e => compareCategory(Number(e.target.value))}>
+                  <option disabled value="">Open a category…</option>
+                  {miniOrder.map(id => <option key={id} value={id}>{nameById.get(id)}</option>)}
+                </select>
+              </div>
+            }
+            lede={`${monthLabels[focusIndex] ?? 'No entries'} · amount and change vs ${priorName}. Each chart has its own scale.`}
+          />
         </LocalSectionPanel>
         <LocalSectionPanel state={views} section="history" className="card-grid">
           <ChartCard

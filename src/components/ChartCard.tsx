@@ -1,5 +1,5 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import { Component, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode, Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCcw, Table2 } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
@@ -32,7 +32,14 @@ import './panels.css'
 // everything data-shaped; this carries chrome and lifecycle. `animateEntrance` comes from the
 // frame's context, so no page passes it. The shell `Segmented` renders every control a caller
 // hands in; scope controls (range, owner, month) belong to the ScopeBar, never here.
+/** A drill from one chart to another can leave the modal surface and land on the destination. */
+export interface ChartCardHandle {
+  collapse: () => void
+  reveal: () => void
+}
+
 export interface ChartCardProps {
+  ref?: Ref<ChartCardHandle>
   /** Eyebrow, sentence case. */
   title: string
   /** InfoHint copy — required. */
@@ -77,8 +84,7 @@ export interface ChartCardProps {
    *  every half-width card has a partner — and passed explicitly by the Overview's Net worth trend.
    *  Never with an `aside`: that plot sits inside the aside wrapper, which does not grow. */
   fill?: boolean
-  /** Reserve the header's controls row with nothing in it, so this card's plot starts on the same
-   *  line as a paired card whose header carries controls (Spending › Trends, spec §3.1). */
+  /** Reserve the controls row to align plots in a pair of charts. */
   reserveControls?: boolean
   // Pass-through to EChart.
   onClick?: (params: EChartEventParams) => void
@@ -160,7 +166,7 @@ class LetGo extends Component<LetGoProps> {
 }
 
 export default function ChartCard({
-  title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
+  ref, title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false, scrollLegend = false,
   onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, onDetailClose, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
@@ -402,6 +408,22 @@ export default function ChartCard({
     setExpanded(false)
     releaseDetail()
   }
+  useImperativeHandle(ref, () => ({
+    collapse() {
+      if (expanded) closeExpanded()
+    },
+    reveal() {
+      const card = cardRef.current
+      if (!card || !activeView) return
+      headingRef.current?.focus({ preventScroll: true })
+      const { top, bottom } = card.getBoundingClientRect()
+      const inset = parseFloat(getComputedStyle(card).scrollMarginTop) || 0
+      if (top >= inset && bottom <= window.innerHeight) return
+      // Jump over long grids rather than scrolling past every row on the way back.
+      const jump = prefersReducedMotion() || Math.abs(top - inset) > window.innerHeight
+      card.scrollIntoView?.({ block: 'start', behavior: jump ? 'instant' : 'smooth' })
+    },
+  }))
   const handleClick = (params: EChartEventParams) => {
     if (selectionAdapter) {
       const next = selectionAdapter(params)

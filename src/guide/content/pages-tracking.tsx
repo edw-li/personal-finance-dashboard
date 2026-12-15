@@ -479,12 +479,12 @@ export const TRACKING_CARDS: GuideCard[] = [
       {
         id: 'spending-trends',
         title: 'Compare categories over time',
-        where: 'Spending → Trends → Category trends',
+        where: 'Spending → Trends',
         steps: [
-          'Use **Compare** to search for up to three categories. If all three places are taken, choose which category to replace.',
-          'Use **Changes** to compare spending with the previous month, the 12-month average or the budget. Select a category to see its history.',
+          'In **Category changes**, compare with the previous month, the 12-month average or the budget. Select a row to see its history.',
+          'Search for up to three categories in **Compare categories**. If all three places are taken, choose which category to replace.',
           'A category that has a budget also gets a dashed reference line.',
-          '**All categories** swaps in one small chart per category, each with its own vertical scale.',
+          '**All categories** gives each chart its own scale. Select a chart or use **Open a category** to see it in **Compare categories**.',
         ],
         to: '/spending?section=trends',
         keywords: ['trend', 'category over time'],

@@ -54,7 +54,7 @@ vi.mock('../components/EChart', async () => {
           max?: number | ((extent: { min: number; max: number }) => number)
         }
       }
-      onClick?: (params: { dataIndex?: number }) => void
+      onClick?: (params: { dataIndex?: number; seriesIndex?: number }) => void
       ariaLabel?: string
       onLegendChange?: (selected: Record<string, boolean>) => void
       onDataZoom?: (window: { startValue: number; endValue: number }) => void
@@ -88,7 +88,7 @@ vi.mock('../components/EChart', async () => {
           typeof option.yAxis?.max === 'function'
             ? String(option.yAxis.max({ min: -1.8, max: 0.6 }))
             : typeof option.yAxis?.max === 'number' ? String(option.yAxis.max) : '',
-        onClick: () => onClick?.({ dataIndex: 0 }),
+        onClick: () => onClick?.({ dataIndex: 0, seriesIndex: 0 }),
         onMouseEnter: () => onLegendChange?.({ 'Net pay': false, 'Sustainable spend': true }),
         // A SECOND legendselectchanged shape, carrying a map disjoint from mouseEnter's:
         // echarts hands each chart its OWN full name→shown map, so this is what a toggle
@@ -408,7 +408,7 @@ describe('SpendingPage — the grammar mounts (charts C3)', () => {
     expect(screen.queryByLabelText(/Heatmap of spend per category per month/)).toBeNull()
     expect(fetchBudgetSuggestions).not.toHaveBeenCalled()
     await openView('Trends')
-    expect(screen.getAllByRole('group', { name: /Export/ })).toHaveLength(2)
+    expect(screen.getAllByRole('group', { name: /Export/ })).toHaveLength(3)
     expect(screen.getByLabelText(/Line chart of the selected categories/)).toBeTruthy()
     await openView('History')
     expect(screen.getAllByRole('group', { name: /Export/ })).toHaveLength(1)
@@ -452,53 +452,62 @@ describe('SpendingPage — the grammar mounts (charts C3)', () => {
     expect(screen.getByRole('button', { name: /Hide 1 dormant/ })).toBeTruthy()
   })
 
-  it('§18: the trends card swaps to small multiples on All categories', async () => {
+  it('keeps all three category views visible with separate charts and export controls', async () => {
     renderPage()
     await openView('Trends')
-    await screen.findByText(/Category trends/)
-    expect(screen.getByLabelText(/Line chart of the selected categories/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'All categories' }))
+    await screen.findByRole('heading', { name: 'Category changes' })
+    const card = (name: string) => screen.getByRole('heading', { name }).closest('section.card') as HTMLElement
+    const savings = card('Savings rate')
+    const changes = card('Category changes')
+    const compare = card('Compare categories')
+    const all = card('All categories')
+    expect(screen.queryByRole('group', { name: 'Trend view' })).toBeNull()
+    for (const c of [savings, all]) expect(c.closest('.chart-card-slot')?.classList.contains('span-12')).toBe(true)
+    expect(savings.querySelector('.chart-card-controls')).toBeNull()
+    expect(changes.classList.contains('span-6')).toBe(true)
+    expect(compare.closest('.chart-card-slot')?.classList.contains('span-6')).toBe(true)
+    expect(within(changes).getByRole('button', { name: 'vs budget' })).toBeTruthy()
+    expect(within(compare).getByLabelText(/Line chart of the selected categories/)).toBeTruthy()
+    expect(within(compare).getByRole('group', { name: 'Export category-trends' })).toBeTruthy()
+    expect(within(all).getByRole('group', { name: 'Export all-categories' })).toBeTruthy()
+    expect(within(all).getByLabelText(/Small multiples/)).toBeTruthy()
+    expect(within(all).queryByText(/ctrl\+scroll/)).toBeNull()
+    expect(within(compare).getByText(/ctrl\+scroll/)).toBeTruthy()
+  })
+
+  it('orders small charts independently, then lands on Compare without resetting the baseline or sort', async () => {
+    renderPage()
+    await openView('Trends')
+    const grid = await screen.findByLabelText(/Small multiples/)
+    const order = screen.getByLabelText('Order category charts') as HTMLSelectElement
+    const average = screen.getByRole('button', { name: 'vs 12-mo avg' })
+    fireEvent.click(average)
+    fireEvent.change(order, { target: { value: 'name' } })
+    fireEvent.click(grid) // the first series in alphabetical order is Fun
+    expect(screen.getByRole('button', { name: 'Fun', pressed: true })).toBeTruthy()
+    const compare = screen.getByRole('heading', { name: 'Compare categories' })
+    await waitFor(() => expect(document.activeElement).toBe(compare))
+    expect(screen.getByLabelText(/Small multiples/)).toBe(grid)
+    expect(average.getAttribute('aria-pressed')).toBe('true')
+    expect(order.value).toBe('name')
+    fireEvent.change(screen.getByLabelText('Open category history'), { target: { value: '2' } })
+    expect(screen.getByRole('button', { name: 'Groceries', pressed: true })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Fun', pressed: true })).toBeNull()
+    expect(screen.getByLabelText(/Small multiples/)).toBe(grid)
+  })
+
+  it('closes the expanded grid when opening a category, including with an empty comparison', async () => {
+    renderPage()
+    await openView('Trends')
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear selection' }))
+    expect(screen.queryByLabelText(/Line chart of the selected categories/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All categories' }))
+    const expanded = screen.getByRole('dialog', { name: 'All categories expanded chart' })
+    fireEvent.change(within(expanded).getByLabelText('Open category history'), { target: { value: '3' } })
+    expect(screen.queryByRole('dialog', { name: 'All categories expanded chart' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Compare categories' })))
+    expect(screen.getByRole('button', { name: 'Fun', pressed: true })).toBeTruthy()
     expect(screen.getByLabelText(/Small multiples/)).toBeTruthy()
-    // The picker and the zoom caption belong to the single-axis reading only.
-    expect(screen.queryByRole('button', { name: 'Fun', pressed: false })).toBeNull()
-    expect(screen.getAllByText('ctrl+scroll to zoom · drag to pan')).toHaveLength(2)
-  })
-
-  // 2026-09-25 polish spec §3.1 (NWSP-08): one configured height for the pair, and the card without
-  // controls reserves the controls row, so the two plots start on one line. Neither fills: the two
-  // footers differ (a two-line hint vs the chip row), and a filling Savings plot soaked that up, putting
-  // the linked month axes 62–110px apart — so both hold 260px and the captions pin to the cards' feet.
-  it('pairs the two Trends charts at one height, the card without controls reserving that row', async () => {
-    renderPage()
-    await openView('Trends')
-    await screen.findByText(/Category trends/)
-    const card = (name: RegExp) => screen.getByRole('heading', { name }).closest('section.chart-card') as HTMLElement
-    const savings = card(/^Savings rate$/)
-    const trends = card(/Category trends/)
-    for (const section of [savings, trends]) {
-      expect(section.classList.contains('span-6')).toBe(true)
-      expect(section.classList.contains('chart-card-fill')).toBe(false)
-      expect(section.style.getPropertyValue('--chart-h')).toBe('260px')
-      expect(section.querySelector('.chart-card-header .chart-card-row-export')).not.toBeNull()
-    }
-    expect(savings.querySelector('.chart-card-header .chart-card-controls')?.childElementCount).toBe(0)
-    expect(trends.querySelector('.chart-card-header .chart-card-controls')).not.toBeNull()
-  })
-
-  // NWSP-08/10: "All categories" leaves no half-row hole — the small multiples take the full row, and
-  // the Savings rate card, which would otherwise sit alone beside ~570px of nothing, does too.
-  it('spans both Trends cards across the row in All categories', async () => {
-    renderPage()
-    await openView('Trends')
-    await screen.findByText(/Category trends/)
-    fireEvent.click(screen.getByRole('button', { name: 'All categories' }))
-    const card = (name: RegExp) => screen.getByRole('heading', { name }).closest('section.chart-card') as HTMLElement
-    expect(card(/^Savings rate$/).classList.contains('span-12')).toBe(true)
-    expect(card(/Category trends/).classList.contains('span-12')).toBe(true)
-    expect(card(/Category trends/).classList.contains('chart-card-fill')).toBe(false)
-    for (const section of [card(/^Savings rate$/), card(/Category trends/)]) {
-      expect(section.querySelector('.chart-card-header .chart-card-row-export')).not.toBeNull()
-    }
   })
 
   it('the hero tiles follow the VIEWED month, not the latest one', async () => {
@@ -831,8 +840,12 @@ describe('SpendingPage — task views', () => {
     expect(screen.queryByRole('heading', { name: /Budgets — / })).toBeNull()
     await openView('Trends')
     const savings = screen.getByRole('heading', { name: /^Savings rate$/ })
-    const trends = screen.getByRole('heading', { name: /Category trends/ })
-    expectInDocumentOrder(savings, trends)
+    const changes = screen.getByRole('heading', { name: 'Category changes' })
+    const compare = screen.getByRole('heading', { name: 'Compare categories' })
+    const all = screen.getByRole('heading', { name: 'All categories' })
+    expectInDocumentOrder(savings, changes)
+    expectInDocumentOrder(changes, compare)
+    expectInDocumentOrder(compare, all)
     expect(screen.queryByRole('heading', { name: /Yearly rollups/ })).toBeNull()
     await openView('Budgets')
     expect(screen.getByRole('heading', { name: /Budgets — / })).toBeTruthy()
@@ -1363,7 +1376,7 @@ it('ranks even a flat category against its budget and opens the selected history
   vi.mocked(fetchMatrix).mockResolvedValue(m)
   renderPage()
   await openView('Trends')
-  fireEvent.click(await screen.findByRole('button', { name: 'Changes' }))
+  await screen.findByRole('heading', { name: 'Category changes' })
   expect(document.querySelector('button.change-row')?.textContent).toContain('Fun')
   fireEvent.click(screen.getByRole('button', { name: 'vs budget' }))
   expect(document.querySelectorAll('button.change-row')).toHaveLength(1)

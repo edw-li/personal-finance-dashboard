@@ -4,19 +4,36 @@
   overflow-x: auto;
 }
 
-/* The linked plots must start at the same height. When the category switch
-   crowds the tools, wrap BOTH toolbars. Stacked and expanded charts flow freely. */
-.spending-trends > .span-6 .chart-card-controls .segmented button { padding-inline: .36rem; }
-@container page (67rem <= width < 78rem) {
-  .spending-trends > .span-6 .chart-card-utility .button > svg { display: none; }
-  .spending-trends > .span-6 .chart-card-utility .button { padding-inline: .4rem; }
+/* Keep the comparison near the selected row as the list expands. */
+.spending-trends .chart-card:has(.comparison-picker) {
+  scroll-margin-top: calc(var(--sticky-inset, 0px) + 1rem);
 }
-@container page (880px <= width < 67rem) {
-  .spending-trends > .span-6 .chart-card-row-export { flex-basis: 100%; }
+@container page (width > 950px) {
+  .spending-trends:has(.category-changes > button[aria-expanded=true]) > .chart-card-slot.span-6 {
+    align-self: start;
+    position: sticky;
+    top: calc(var(--sticky-inset, 0px) + 1rem);
+  }
+  /* Outside the stretched row, give the canvas a definite height to resize against. */
+  .spending-trends:has(.category-changes > button[aria-expanded=true]) .chart-card-fill > .loading-dim {
+    height: clamp(var(--chart-h), 42vh, 420px);
+  }
 }
-@container page (880px <= width < 91rem) {
-  .spending-trends:has(.chart-reset-zoom) > .span-6 .chart-card-row-export { flex-basis: 100%; }
+
+/* An expanded grid still needs every row. The dialog scrolls beneath its sticky header. */
+.chart-expanded-dialog .chart-card:has(.category-grid-tools) {
+  height: auto;
+  min-height: 100%;
 }
+.chart-expanded-dialog .chart-card:has(.category-grid-tools) > .loading-dim {
+  flex: none;
+  height: var(--chart-h);
+}
+.chart-card-controls .category-grid-tools { margin-block: 0; justify-content: flex-start; }
+.category-changes .segmented { max-width: 100%; flex-wrap: wrap; }
+.category-changes .segmented button { flex: auto; justify-content: center; }
+.category-changes > .eyebrow { display: flex; align-items: center; min-height: 34px; margin: 0; }
+.category-changes > .drill-hint { margin-block: .65rem; }
 
 .spending-category-key {
   display: inline-block;
@@ -71,7 +88,7 @@
 }
 .change-tools > .field-input { width: auto; max-width: 100%; }
 .change-tools a, .category-changes > a { color: var(--link-ink); font-size: .84rem; }
-.spending-trends .chart-card-controls { flex-wrap: wrap; max-width: 100%; }
+.chart-card-controls:has(.category-grid-tools) { max-width: 100%; }
 .change-row {
   display: grid; width: 100%; grid-template-columns: minmax(0, 27%) minmax(0, 1fr) clamp(5.9rem, 26%, 8.5rem);
   gap: .5rem; padding: .48rem .2rem; align-items: center;
@@ -90,6 +107,5 @@ button.change-row:hover, button.change-row:focus-visible { background: var(--acc
 .change-axis::before { content: ''; position: absolute; inset: -.3rem auto -.3rem 50%; width: 1px; background: var(--muted); }
 .change-axis i { position: absolute; top: .18rem; height: .94rem; border-radius: 2px; background: var(--chart-1); }
 @container page (max-width: 950px) {
-  .spending-trends > :last-child { order: -1; }
   .spending-trends > .span-6 { grid-column: 1 / -1; }
 }

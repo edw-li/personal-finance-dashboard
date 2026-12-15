@@ -132,19 +132,19 @@ const CASES: Case[] = [
   { card: 'Paycheck flow (a node)', file: 'pages/PaycheckPage.tsx', mark: 'exportName="paycheck-flow"', unit: 'paycheckSankey', fixture: 'paycheckSankey', series: 0, index: 0, dataType: 'node' },
   { card: 'Portfolio › Performance (the live ping)', file: 'pages/PortfolioPage.tsx', mark: 'exportName="portfolio-performance"', unit: 'portfolioHistory', fixture: 'portfolioHistory', series: 7, index: 0 },
   { card: 'Where the money went (a link)', file: 'pages/SpendingPage.tsx', mark: '`spending-flow-', unit: 'spendingSankey', fixture: 'spendingSankey', series: 0, index: 1, dataType: 'edge' },
-  { card: 'Category trends', file: 'pages/SpendingPage.tsx', mark: 'exportName="category-trends"', unit: 'spendingTrends', fixture: 'spendingTrends', series: 1, index: 1 },
+  { card: 'All categories', file: 'pages/SpendingPage.tsx', mark: 'exportName="all-categories"', unit: 'spendingTrends', fixture: 'spendingSmallMultiples', series: 2, index: 1 },
+  { card: 'Compare categories', file: 'pages/SpendingPage.tsx', mark: 'exportName="category-trends"', unit: 'spendingTrends', fixture: 'spendingTrends', series: 1, index: 1 },
   { card: "A month's breakdown", file: 'pages/SpendingPage.tsx', mark: '`spending-breakdown-', unit: 'spendingMonthPie', fixture: 'spendingMonthPie', series: 0, index: 1, shareOf: 'spendingMonthPie' },
   { card: "A year's tax breakdown", file: 'components/taxes/CompositionPanel.tsx', mark: '`tax-breakdown-', unit: 'taxYearPie', fixture: 'taxYearPie', series: 0, index: 1, shareOf: 'taxYearPie' },
 ]
 
-// The same builders' other elements and modes: the ladder's money diamond, the small multiples (one
-// grid per category), the movers by account, the paycheck's links, a sankey node beside a link. The
+// The same builders' other elements and modes: the ladder's money diamond,
+// the movers by account, the paycheck's links, a sankey node beside a link. The
 // fixtures hold no loss and no credit-driven step: the signed `explainValue` of those (a loss never
 // reads as a gain) is pinned beside each builder — waterfall.test.ts, netWorthChartOptions.test.ts,
 // taxChartOptions.test.ts — against the same tooltips.
 const MORE: Omit<Case, 'file' | 'mark'>[] = [
   { card: 'Marginal ladder (the taxable-income diamond)', unit: 'marginalLadder', fixture: 'marginalLadder', series: 4, index: 0 },
-  { card: 'Category trends as small multiples', unit: 'spendingTrends', fixture: 'spendingSmallMultiples', series: 2, index: 1 },
   { card: 'What moved, by account', unit: 'netWorthMovers', fixture: 'netWorthMoversAccounts', series: 0, index: 2 },
   { card: 'Paycheck flow (a link)', unit: 'paycheckSankey', fixture: 'paycheckSankey', series: 0, index: 1, dataType: 'edge' },
   { card: 'Where the money went (a node)', unit: 'spendingSankey', fixture: 'spendingSankey', series: 0, index: 0, dataType: 'node' },
@@ -202,8 +202,8 @@ function tooltipQualifier(option: EChartsOption, click: EChartEventParams, where
 afterEach(cleanup)
 
 describe('every generic card explains a figure as its tooltip prints it (review C3)', () => {
-  it('covers the 22 cards', () => {
-    expect(CASES).toHaveLength(22)
+  it('covers the 23 cards', () => {
+    expect(CASES).toHaveLength(23)
   })
 
   for (const kase of [...CASES, ...MORE]) {
