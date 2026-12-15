@@ -15,6 +15,7 @@ import Disclosure from '../Disclosure'
 import Segmented from '../shell/Segmented'
 import SelectionDetail from '../details/SelectionDetail'
 import TableScroll from '../TableScroll'
+import PortfolioWeight from './PortfolioWeight'
 import AllocationTargetEditor from './AllocationTargetEditor'
 import ClassificationEditor from './ClassificationEditor'
 import type { ClassificationEditorHandle } from './ClassificationEditor'
@@ -109,7 +110,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
     {error && <p className="error-banner" role="alert">Could not load allocation: {error}. <button className="button" onClick={refresh}>Retry</button></p>}
     {/* ONE card (W1): the ranked table is the donut's legend, riding the ChartCard aside, so
         there is no twin card to stretch to the canvas height. */}
-    <ChartCard title={`Allocation by ${ALLOCATION_DIMENSIONS.find((d) => d.value === dimension)?.label.toLowerCase()}`}
+    <ChartCard inlineTools title={`Allocation by ${ALLOCATION_DIMENSIONS.find((d) => d.value === dimension)?.label.toLowerCase()}`}
       hint="Weights divide current priced value by the priced portfolio total. Unclassified holdings stay in the denominator. Select a category to inspect its holdings."
       ariaLabel={`Portfolio allocation by ${dimension.replace('_', ' ')}`} option={option}
       empty={data?.slices.some((s) => Number(s.market_value) < 0) ? 'Review negative positions in the table before using allocation weights.' : 'No priced holdings yet.'}
@@ -163,6 +164,10 @@ function AllocationAsideGhost() {
   </div>
 }
 
+function sliceColor(slice: ExposureSlice, index: number) {
+  return slice.is_unknown ? 'var(--other-series)' : `var(--chart-${index % 8 + 1})`
+}
+
 // The donut's legend AND its table (spec §12 `aside`): coverage line, priced-book line, the
 // ranked categories (each name a button that selects the slice), the coverage warnings and the
 // Missing-quotes disclosure. The Unclassified row carries the classify action beneath it.
@@ -197,11 +202,11 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker }: {
           <tr className={slice.is_unknown ? 'allocation-unknown' : undefined}>
             <th scope="row"><button type="button" className="allocation-category-button" onClick={() => onSelect(slice)}>
               <span className="allocation-category-swatch" aria-hidden="true"
-                style={{ backgroundColor: slice.is_unknown ? 'var(--other-series)' : `var(--chart-${index % 8 + 1})` }} />
+                style={{ backgroundColor: sliceColor(slice, index) }} />
               {displayLabel(slice.key, slice.label, data.by)}
             </button></th>
             <td className="num">{formatCurrency(slice.market_value)}</td>
-            <td className="num">{formatPct(slice.weight_pct, { signed: false })}</td>
+            <td className="num"><PortfolioWeight value={slice.weight_pct} color={sliceColor(slice, index)} /></td>
           </tr>
           {classifiable && slice.is_unknown && slice.members.length > 0 && <tr className="allocation-unknown allocation-classify-row">
             <td colSpan={3}><ClassifyButton count={slice.members.length} onClick={onClassify} /></td>

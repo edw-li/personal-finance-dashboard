@@ -258,11 +258,6 @@
 .overview-changes .drill-hint { margin: .3rem 0 0; }
 .overview-movers a:hover { text-decoration: underline; }
 .overview-page .overview-movers li { overflow-wrap: anywhere; }
-.overview-page .metric-strip {
-  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 5%, var(--surface)), var(--surface) 75%);
-  border: 1px solid var(--rule);
-  border-radius: var(--panel-radius);
-}
 .overview-page .overview-agenda-column h2 { margin-bottom: .55rem; }
 .overview-page .overview-attention .drill-hint { margin-bottom: 0; }
 

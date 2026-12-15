@@ -229,6 +229,19 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it('keeps category changes in a named scroll region with chart colors and unmodified dollar amounts', async () => {
+  renderPage()
+  const box = await screen.findByRole('region', { name: 'Category changes' })
+  expect(box.tabIndex).toBe(0)
+  const grocery = within(box).getByText('Groceries')
+  expect(grocery.classList.contains('col-identity')).toBe(true)
+  expect(grocery.querySelector<HTMLElement>('.spending-category-key')?.style.background).toMatch(/^var\(--chart-/)
+  expect(grocery.nextElementSibling?.textContent).toBe('$580.00')
+  expect(within(grocery.closest('tr')!).getAllByRole('img', { name: 'Decrease' })).toHaveLength(2)
+  expect(within(box).getByText('Fun').nextElementSibling?.textContent).toBe('$0.00')
+  expect(within(box).queryByText('vs budget')).toBeNull()
+})
+
 describe('SpendingPage — the flow card', () => {
   it('draws the latest month by default: categories in stacked-chart order plus Saved', async () => {
     renderPage()
@@ -856,7 +869,7 @@ describe('SpendingPage — reviewed-month metrics', () => {
     // $6,000.00 both months.
     expect(delta('Net pay')?.textContent).toBe('same as Jun')
     expect(delta('Net pay')?.className).toContain('stat-delta-neutral')
-    expect(screen.getByText('Savings rate — cash').closest('.kpi-row')?.className).toBe('kpi-row kpi-row-steady')
+    expect(screen.getByText('Savings rate — cash').closest('.kpi-row')?.className).toBe('kpi-row kpi-row-steady metric-strip')
   })
 
   it('says a month with nothing before it has nothing to compare', async () => {

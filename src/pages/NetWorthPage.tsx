@@ -54,6 +54,7 @@ import { asOfPhrase, changePhrase, formatAsOf } from '../utils/asOf'
 import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct } from '../utils/format'
 import { toneOf } from '../utils/tone'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './NetWorthPage.css'
 
 // One slot per validated palette hue (theme.ts: never cycle past 8).
@@ -67,6 +68,11 @@ const GROUP_TILE_HINT = "This group's total in this snapshot and its change sinc
 // plus its −0.25rem/0.6rem margins (5.6px) ≈ 25. Reserved here because skeletonMetrics'
 // chartCardBox knows no lede and shared files belong to lane F2 (2026-09-13 polish §1).
 const LEDE_ROW = 25
+
+function DrillSwatch({ slot }: { slot: number }) {
+  // One-based theme slots follow the palette when the user switches themes.
+  return <span className="networth-drill-swatch" aria-hidden="true" style={{ background: `var(--chart-${slot + 1})` }} />
+}
 
 function pctChange(curr: string | null, prev: string | null): number | null {
   if (curr === null || prev === null || Number(prev) === 0) return null
@@ -555,7 +561,7 @@ export default function NetWorthPage() {
           const entry = summary.owner_totals.find((total) =>
             ownerScope === 'joint' ? total.person_id === null : total.person_id === ownerScope,
           )
-          return entry === undefined ? [] : [{ label, total: entry.total }]
+          return entry === undefined ? [] : [{ ownerScope, label, total: entry.total }]
         })
       : []
 
@@ -598,7 +604,7 @@ export default function NetWorthPage() {
 
 
   return (
-    <div className="page">
+    <div className="page networth-page refined-page">
       <PageFrame
         title="Net worth"
         sections={
@@ -680,17 +686,16 @@ export default function NetWorthPage() {
             load()
           },
         }}
-        // cards: the three boxes the page really draws — the stacked chart (360, two Segmented
-        // controls, zoomable, plus its owner lede line), the What-moved movers (a six-row plot
-        // plus its lede line, one Segmented control) and the account drill-down (280, zoomable,
-        // with a footer). The owner strip that used to sit between the tiles and the first chart
-        // is that lede now, so there is no strip to ghost.
-        skeleton={{
-          tiles: { count: 4, hero: true, steady: true },
+        skeleton={views.section === 'accounts' ? {
+          cards: [
+            { span: 12, height: ghostCardBody(chartCardBox(280, { zoomable: true, footer: true })) },
+            { span: 12, height: 280 },
+          ],
+        } : {
+          tiles: { count: 4, hero: true, steady: true, className: 'metric-strip' },
           cards: [
             { span: 12, height: ghostCardBody(chartCardBox(360, { controls: true, zoomable: true }) + LEDE_ROW) },
             { span: 12, height: ghostCardBody(chartCardBox(255, { controls: true })) },
-            { span: 12, height: ghostCardBody(chartCardBox(280, { zoomable: true, footer: true })) },
           ],
         }}
       >
@@ -724,7 +729,7 @@ export default function NetWorthPage() {
                 the badge line and one delta line are reserved, so the row keeps one height across
                 every month the ribbon offers (88 → 145px before). */}
             {views.section === 'overview' && summary && summary.month && (
-              <div className="kpi-row kpi-row-steady">
+              <div className="kpi-row kpi-row-steady metric-strip">
                 <StatTile
                   hero
                   // Named by the day its balances describe, the change by what it covers, and a
@@ -778,9 +783,11 @@ export default function NetWorthPage() {
             )}
 
             <div className="card-grid">
-              <LocalSectionPanel state={views} section="overview" className="span-12 card-grid">
+              <LocalSectionPanel state={views} section="overview" className="span-12 card-grid networth-overview">
                 <ChartCard
-                  title="By group over time"
+                  title={stackBy === 'owner' ? 'By owner over time' : stackBy === 'share' ? 'Share of assets over time' : 'By group over time'}
+                  inlineTools
+                  scrollLegend
                   hint={
                     stackBy === 'share'
                       ? 'Each asset group as a share of that month’s assets — composition, not size.'
@@ -810,9 +817,9 @@ export default function NetWorthPage() {
                     ownerLede.length > 0 ? (
                       <span className="networth-owner-lede">
                         {ownerLede.map((entry, index) => (
-                          <Fragment key={entry.label}>
+                          <Fragment key={entry.ownerScope}>
                             {index > 0 && ' · '}
-                            {entry.label} <b className="num">{formatCurrency(entry.total)}</b>
+                            <span>{entry.label} <b className="num">{formatCurrency(entry.total)}</b></span>
                           </Fragment>
                         ))}
                       </span>
@@ -837,6 +844,8 @@ export default function NetWorthPage() {
                 {data !== null && viewedIndex >= 1 && (
                   <ChartCard
                     title={movedTitle}
+                    inlineTools
+                    fill
                     hint="How each account group — or account — moved net worth from the prior snapshot to this one, largest first. Every bar grows from zero by the size of the move; a loss is drawn outlined, a gain solid, and the label carries the sign. Groups that did not move are left out."
                     // The aria follows the TOGGLE: a sentence saying "group" over a chart of
                     // accounts is the one reading a screen-reader user cannot check.
@@ -870,6 +879,8 @@ export default function NetWorthPage() {
               <LocalSectionPanel state={views} section="accounts" className="span-12 card-grid">
                 <ChartCard
                   title="Account drill-down"
+                  inlineTools
+                  scrollLegend
                   hint="Individual account balances over time — toggle accounts below or by clicking table rows."
                   ariaLabel="Line chart of the selected accounts’ balances over time"
                   option={drillOption}
@@ -897,20 +908,9 @@ export default function NetWorthPage() {
                           const active = drill.find((d) => d.accountId === account.id)
                           return {
                             value: String(account.id),
-                            // Slot hue rides a swatch beside the name, never the text itself
-                            // (SpendingPage's chip rule). The DOM swatch reads the CSS slot, not
-                            // PALETTE: index.css repoints --chart-N per theme, so it tracks a
-                            // light/dark switch that a baked hex would ignore. Slots are 0-based,
-                            // the tokens are 1-based.
                             label: (
                               <>
-                                {active !== undefined && (
-                                  <span
-                                    className="networth-drill-swatch"
-                                    aria-hidden="true"
-                                    style={{ background: `var(--chart-${active.slot + 1})` }}
-                                  />
-                                )}
+                                {active && <DrillSwatch slot={active.slot} />}
                                 {account.name}
                               </>
                             ),
@@ -926,7 +926,7 @@ export default function NetWorthPage() {
                   }
                 />
 
-                <div className="card span-12">
+                <div className="card span-12 networth-accounts">
                   <h2 className="eyebrow">
                     Accounts — {viewedLabel}
                     <InfoHint text="Each account's balance on the date named above and its change since the snapshot before it. Component accounts live inside a parent aggregate and are excluded from totals." />
@@ -935,7 +935,7 @@ export default function NetWorthPage() {
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>Account</th>
+                        <th className="col-identity">Account</th>
                         <th>Group</th>
                         <th className="num">Balance</th>
                         <th className="num">{changeHeader}</th>
@@ -947,24 +947,25 @@ export default function NetWorthPage() {
                         const curr = viewedIndex >= 0 ? values[viewedIndex] : null
                         const prev = viewedIndex >= 1 ? values[viewedIndex - 1] : null
                         const pct = pctChange(curr, prev)
-                        const selected = drill.some((d) => d.accountId === account.id)
+                        const active = drill.find((d) => d.accountId === account.id)
                         return (
                           <tr
                             key={account.id}
                             className={account.is_component ? 'component-row row-click' : 'row-click'}
                             onClick={() => toggleDrill(account.id)}
-                            style={{ cursor: 'pointer', background: selected ? 'var(--surface-2)' : undefined }}
+                            data-selected={active !== undefined || undefined}
                           >
-                            <td>
+                            <td className="col-identity">
                               <button
                                 type="button"
                                 className="row-toggle"
-                                aria-pressed={selected}
+                                aria-pressed={active !== undefined}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   toggleDrill(account.id)
                                 }}
                               >
+                                {active && <DrillSwatch slot={active.slot} />}
                                 {account.name}
                               </button>
                               {account.is_component && <span className="badge">component</span>}
@@ -988,7 +989,7 @@ export default function NetWorthPage() {
                     {data && months.length > 0 && (
                       <tfoot>
                         <tr>
-                          <td style={{ fontWeight: 600 }}>Net worth</td>
+                          <td className="col-identity" style={{ fontWeight: 600 }}>Net worth</td>
                           <td />
                           <td className="num" style={{ fontWeight: 600 }}>
                             {formatCurrency(data.net_worth[viewedIndex])}

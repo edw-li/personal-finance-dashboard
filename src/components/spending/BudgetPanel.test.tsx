@@ -176,6 +176,7 @@ it('meters a within-budget month: proportional fill, no tick, calm summary', () 
   expect(meter.getAttribute('aria-valuenow')).toBe('75') // 300 / 400
   expect(meter.getAttribute('aria-valuetext')).toBe('$300.00 of $400.00')
   expect(meter.querySelector('.budget-overflow-tick')).toBeNull()
+  expect(within(foodRow()).queryByText('Over budget')).toBeNull()
   expect(within(foodRow()).getByText('$300.00 / $400.00')).toBeDefined()
   expect(screen.getByText('0 of 1 budgeted categories over in Jan 2026')).toBeDefined()
 })
@@ -185,6 +186,7 @@ it('meters an over month: clamped fill, overflow tick, toned figures, summary co
   const meter = screen.getByRole('meter', { name: 'Food spend vs budget' })
   expect(meter.getAttribute('aria-valuenow')).toBe('100') // clamp: 450 / 400
   expect(meter.querySelector('.budget-overflow-tick')).not.toBeNull()
+  expect(within(foodRow()).getByText('Over budget')).toBeTruthy()
   expect(within(foodRow()).getByText('$450.00 / $400.00').className).toContain('delta-negative')
   expect(screen.getByText('1 of 1 budgeted categories over in Feb 2026')).toBeDefined()
 })

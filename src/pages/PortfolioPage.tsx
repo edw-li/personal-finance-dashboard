@@ -69,6 +69,7 @@ import { isStaleQuote } from '../utils/staleness'
 import { toneOf } from '../utils/tone'
 import '../components/panels.css'
 import '../components/portfolio/portfolio.css'
+import '../theme/refined.css'
 import './PortfolioPage.css'
 
 type Tab = 'transactions' | 'dividends' | 'securities' | 'realized'
@@ -603,7 +604,7 @@ export default function PortfolioPage() {
   useEffect(() => () => closeDetailPanel?.('portfolio-holding'), [closeDetailPanel, scope.owner])
 
   return (
-    <div className="page portfolio-page">
+    <div className="page portfolio-page refined-page">
       <PageFrame
         title="Portfolio"
         sections={<LocalSectionNav state={views} label="Portfolio views" />}
@@ -702,8 +703,8 @@ export default function PortfolioPage() {
         // The ghost follows the arriving tab (PE-09): the five dense tiles, hero first, only where the
         // page shows them — Income and Manage have none.
         skeleton={{
-          tiles: TILE_VIEWS.has(views.section) ? { count: 5, row: 'dense', hero: true } : 0,
-          cards: [
+          tiles: TILE_VIEWS.has(views.section) ? { count: 5, row: 'dense', hero: true, className: 'metric-strip' } : 0,
+          cards: views.section === 'overview' ? [{ span: 12, height: 446 }] : [
             { span: 12, height: 340 },
             { span: 12, height: 300 },
           ],
@@ -712,7 +713,7 @@ export default function PortfolioPage() {
         {holdings !== null && (
           <>
             {totals && TILE_VIEWS.has(views.section) && (
-              <div className="kpi-row kpi-row-dense">
+              <div className="kpi-row kpi-row-dense metric-strip">
                 <StatTile
                   label="Portfolio value"
                   value={formatCurrency(totals.market_value)}
@@ -784,16 +785,20 @@ export default function PortfolioPage() {
             <LocalSectionPanel state={views} section="overview">
               <ChartCard
                 title="Performance"
+                inlineTools
+                scrollLegend
                 actions={<span className="badge">Household</span>}
                 hint="Value vs cost basis, checkpointed weekly after Monday's close. The pinging dot is the live value at the latest prices. Same deposits in VOO invests every inferred contribution in VOO as it lands — the fair comparison. The line above the chart compares like with like: on All, the portfolio against the same deposits in VOO; over a shorter range, against the same money in VOO — the portfolio's value when the range opens, grown at VOO's rate, plus every deposit since. S&P 500 — starting balance only invests just the first week's balance; it stays off until you pick it in the legend. Estimated: contributions inferred from weekly cost-basis changes; dividends excluded on the VOO leg. Dated buys and sells ride the line; the ticks along the bottom mark weeks with logged dividends and older ex-dividend dates of securities held then or now (per-share only — dollar amounts that old are unknowable from undated imports)."
                 ariaLabel="Line chart of portfolio value against cost basis and benchmark lines, weekly"
                 option={performanceOption}
-                lede={performanceLedeLine === null ? undefined : <PerformanceLede line={performanceLedeLine} />}
+                lede={performanceLedeLine === null ? undefined : (
+                  <span className="portfolio-comparison"><PerformanceLede line={performanceLedeLine} /></span>
+                )}
                 empty="No performance history yet — import your workbook in Settings to load it."
                 exportName="portfolio-performance"
                 selectionUnit={SELECTION_UNITS.portfolioHistory}
                 csv={history === null ? undefined : () => portfolioHistoryCsv(history)}
-                height={300}
+                height={360}
                 zoomable
                 onLegendChange={onLegendChange}
                 onDataZoom={onZoomWindow}

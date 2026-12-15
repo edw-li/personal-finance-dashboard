@@ -4,6 +4,7 @@ import type { HoldingOut, SparklinesResponse } from '../../types/api'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../../utils/format'
 import { isStaleQuote } from '../../utils/staleness'
 import TableScroll from '../TableScroll'
+import PortfolioWeight from './PortfolioWeight'
 import Sparkline from './Sparkline'
 import './portfolio.css'
 
@@ -95,7 +96,7 @@ export default function HoldingsTable({
             {COLUMNS.map(({ key, label, numeric }) => (
               <th
                 key={key}
-                className={numeric ? 'num' : undefined}
+                className={numeric ? 'num' : 'col-identity'}
                 aria-sort={
                   key === sortKey ? (descending ? 'descending' : 'ascending') : undefined
                 }
@@ -128,7 +129,7 @@ export default function HoldingsTable({
                   : undefined
               }
             >
-              <td>
+              <td className="col-identity">
                 <div className="ticker-cell">
                   <span className="ticker">
                     {onSelect ? (
@@ -175,7 +176,7 @@ export default function HoldingsTable({
               </td>
               <td className={`num ${tone(h.day_change_pct)}`}>{formatPct(h.day_change_pct)}</td>
               <td className="num">{formatCurrency(h.market_value)}</td>
-              <td className="num">{formatPct(h.weight_pct, { signed: false })}</td>
+              <td className="num"><PortfolioWeight value={h.weight_pct} /></td>
               <td className={`num ${tone(h.unrealized_gl)}`}>
                 {formatCurrency(h.unrealized_gl)}
                 {h.unrealized_gl_pct !== null && (

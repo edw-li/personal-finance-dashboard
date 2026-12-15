@@ -29,7 +29,7 @@ vi.mock('../components/EChart', async () => {
       animateEntrance = true,
     }: {
       option: {
-        legend?: { selected?: Record<string, boolean> }
+        legend?: { selected?: Record<string, boolean>; type?: string }
         series?: {
           name?: string
           stack?: string
@@ -53,6 +53,7 @@ vi.mock('../components/EChart', async () => {
           .map((d) => d.xAxis ?? '')
           .join('|'),
         'data-legend-selected': JSON.stringify(option.legend?.selected ?? null),
+        'data-legend-type': option.legend?.type,
         // A cached paint must render still (2026-08-27 spec §1).
         'data-animate': String(animateEntrance),
         // The chart's FIRST legend entry toggled off. Keyed off this chart's own series
@@ -197,6 +198,22 @@ it('drills the account named by ?drill=<slug>, waiting for the payload to arrive
     (await screen.findAllByRole('button', { name: 'Joint Savings', pressed: true })).length,
   ).toBeGreaterThan(0)
   expect(screen.queryAllByRole('button', { name: 'My Checking', pressed: true })).toHaveLength(0)
+})
+
+it('keeps the accounts table color key in sync with the comparison chips', async () => {
+  renderPage('/net-worth?section=accounts')
+  const table = await screen.findByRole('region', { name: 'Accounts table' })
+  const chips = screen.getByRole('group', { name: 'Accounts to compare' })
+  const row = within(table).getByRole('button', { name: 'Joint Savings' })
+  const chip = within(chips).getByRole('button', { name: 'Joint Savings' })
+  const swatch = (button: HTMLElement) => button.querySelector<HTMLElement>('.networth-drill-swatch')
+  expect(swatch(row)).toBeNull()
+  fireEvent.click(row)
+  expect(swatch(row)?.style.background).toBeTruthy()
+  expect(swatch(row)?.style.background).toBe(swatch(chip)?.style.background)
+  fireEvent.click(chip)
+  expect(swatch(row)).toBeNull()
+  expect(row.getAttribute('aria-pressed')).toBe('false')
 })
 
 it('ignores a ?drill= slug no account answers to', async () => {
@@ -602,7 +619,7 @@ describe('NetWorthPage — chart cards', () => {
   it('mounts the stack, the movers and the drill through ChartCard: labels, export rows, Share %, one group', async () => {
     renderPage()
     await screen.findByText('By group over time')
-    expect(screen.getByLabelText(/Stacked area chart of asset groups over time/)).toBeTruthy()
+    expect(screen.getByLabelText(/Stacked area chart of asset groups over time/).getAttribute('data-legend-type')).toBe('scroll')
 
     expect(screen.getByText('What moved — July: Jul 1 → Aug 1')).toBeTruthy()
     expect(screen.getByLabelText(/Horizontal bar chart of how each account group moved/)).toBeTruthy()
@@ -632,6 +649,7 @@ describe('NetWorthPage — chart cards', () => {
     renderPage()
     await screen.findByText('By group over time')
     fireEvent.click(screen.getByRole('button', { name: 'Share %' }))
+    expect(screen.getByText('Share of assets over time')).toBeTruthy()
     expect(stacked().getAttribute('data-series')).toBe('Cash|Pre-tax|Post-tax|Taxable|Equity|Other')
     expect(screen.getByLabelText(/share of assets per month/)).toBeTruthy()
   })
@@ -870,7 +888,7 @@ describe('NetWorthPage — tiles per view', () => {
     renderPage()
     const hero = await screen.findByText('Net worth — as of Aug 1', { selector: '.stat-label-text' })
     const row = hero.closest('.kpi-row') as HTMLElement
-    expect(row.className).toBe('kpi-row kpi-row-steady')
+    expect(row.className).toBe('kpi-row kpi-row-steady metric-strip')
     expect(row.firstElementChild?.className).toContain('stat-tile-hero')
   })
 })

@@ -2,7 +2,40 @@
 
 /* The per-owner split rides the By-group card's lede now (2026-09-13 polish §10); .chart-lede b
    gives the figures text ink, this gives them the tiles' steady digits. */
-.networth-owner-lede .num { font-variant-numeric: tabular-nums; }
+.networth-owner-lede > span { display: inline-block; overflow-wrap: anywhere; }
+.networth-owner-lede .num { font: .85rem var(--font-amount); white-space: nowrap; }
+
+/* Keep the full timeline when there's no previous snapshot to compare.
+   A dock narrows the page independently of the screen. */
+@container page (min-width: 980px) {
+  .networth-page .page-skeleton .metric-strip + .card-grid > :first-child,
+  .networth-overview > .chart-card-slot:has(+ .chart-card-slot) { grid-column: span 7; }
+  .networth-page .page-skeleton .metric-strip + .card-grid > :last-child,
+  .networth-overview > .chart-card-slot + .chart-card-slot { grid-column: span 5; }
+  .networth-overview .chart-card-header { justify-content: flex-start; }
+  .networth-overview .chart-card-header h2 { flex-basis: 100%; }
+}
+
+@container page (940px <= width < 1090px) {
+  .networth-page .scope-bar { column-gap: .75rem; }
+  .networth-page .scope-bar-owner { min-width: 18rem; }
+  .networth-page .month-chip2 { padding-inline: 5px; }
+}
+
+.networth-overview .chart-lede { line-height: 1.65; }
+.networth-accounts .row-click { cursor: pointer; }
+.networth-accounts .row-click[data-selected],
+.networth-accounts .row-click[data-selected] .col-identity { background: var(--accent-wash); }
+.networth-accounts .col-identity { max-width: 38cqi; overflow-wrap: anywhere; }
+.networth-accounts .row-toggle { text-align: left; font-weight: 500; }
+.networth-accounts .row-toggle[aria-pressed="true"] { color: var(--link-ink); }
+.networth-accounts tfoot { background: var(--surface-2); }
+.networth-accounts .num { white-space: nowrap; }
+
+@container page (max-width: 460px) {
+  .networth-page .local-section-nav { flex-wrap: wrap; gap: .45rem; }
+  .networth-page .local-section-trailing { padding-bottom: .55rem; }
+}
 
 /* The drill chips' slot hue. It rides a swatch rather than the chip's border, because the
    chips are a shared Segmented now and only their LABEL is the page's to compose. Reads

@@ -601,6 +601,7 @@ export default function BudgetPanel({
                     {progress.over && <span className="budget-overflow-tick" aria-hidden="true" />}
                   </div>
                   <span className={`budget-figures${progress.over ? ' delta-negative' : ''}`}>
+                    {progress.over && <span className="budget-over-label">Over budget</span>}
                     {`${formatCurrency(progress.spent)} / ${formatCurrency(progress.budget)}`}
                   </span>
                   {editorToggle(category, 'Edit')}

@@ -58,7 +58,7 @@ export default function HeatTreemapCard({ holdings, owner = null, refreshKey = 0
         { label: 'Shares', value: holding.shares }, { label: 'Quoted', value: formatDate(holding.quoted_at) }],
     }
   }
-  return <ChartCard title="Holding performance · industry coverage"
+  return <ChartCard inlineTools title="Holding performance · industry coverage"
     hint="Area is priced market value; color is performance. Fund industries remain unknown. Select a ticker to inspect it."
     ariaLabel="Holdings grouped by known industry and unknown exposure" option={heat} empty="No priced holdings yet."
     exportName="holdings-industry-performance" csv={() => heatTreemapCsv(industryHoldings)} height={360}

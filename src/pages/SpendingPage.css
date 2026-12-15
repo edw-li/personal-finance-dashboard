@@ -3,3 +3,50 @@
 .yearly-scroll {
   overflow-x: auto;
 }
+
+.spending-category-key {
+  display: inline-block;
+  width: .6rem;
+  height: .6rem;
+  border-radius: 2px;
+  margin-right: .55rem;
+}
+.spending-movers .data-table { white-space: nowrap; }
+.spending-movers .data-table td { padding-block: .65rem; }
+.spending-movers .data-table th:first-child { width: 28%; }
+.spending-movers tbody tr:hover { background: var(--surface-2); }
+.spending-movers tbody td:first-child { font-weight: 500; }
+.spending-movers .col-identity { max-width: 37cqi; white-space: normal; overflow-wrap: anywhere; }
+.spending-movers .drill-hint { margin-bottom: 0; }
+
+.spending-page .budget-summary-row { margin-bottom: .65rem; }
+.spending-page .budget-summary-row .drill-hint { color: var(--ink-secondary); font-size: .9rem; }
+.spending-page .budget-rows { row-gap: 0; }
+.spending-page .budget-entry {
+  border-top: 1px solid var(--rule);
+  padding-block: .65rem;
+}
+.spending-page .budget-name { font-weight: 500; font-size: .9rem; }
+.spending-page .budget-figures { font: .85rem var(--font-amount); }
+.spending-page .budget-over-label {
+  font: 600 .75rem var(--font-ui);
+  margin-right: .55rem;
+  white-space: nowrap;
+}
+.spending-page .budget-figures:not(.delta-negative) { color: var(--text); }
+.spending-page .budget-meter,
+.spending-page .budget-fill { height: .5rem; border-radius: .25rem; }
+.spending-page .budget-overflow-tick { height: auto; bottom: -3px; }
+
+@container page (max-width: 690px) {
+  .spending-page .budget-rows { grid-template-columns: minmax(0, 1fr); }
+  .spending-page .budget-row:not(.budget-row-unbudgeted) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: .5rem;
+  }
+  .spending-page .budget-row .button { grid-area: 1 / 2; }
+  .spending-page .budget-meter, .spending-page .budget-figures { grid-column: 1 / -1; }
+  .spending-page .budget-meter { margin-right: .45rem; }
+  .spending-page .budget-figures { text-align: left; display: flex; flex-wrap: wrap; gap: .35rem; }
+  .spending-page .budget-over-label { order: 1; margin: 0 0 0 auto; }
+}

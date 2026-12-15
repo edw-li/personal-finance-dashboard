@@ -7,8 +7,31 @@
 /* The price clock and the scheduler's last run share ONE line under the title row (2026-09-13
    polish §10) — a sentence, muted, with the stale variant in the shared amber advisory token
    (--warn, PALETTE[3]) every other stale cue wears; the title attribute carries the words. */
-.portfolio-page .portfolio-status-line { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
+.portfolio-page .portfolio-status-line { margin: 0 0 4px; font-size: .8rem; color: var(--ink-secondary); }
 .portfolio-page .as-of.stale { color: var(--warn); }
+
+.portfolio-page .portfolio-comparison { font-size: .95rem; line-height: 1.6; }
+.portfolio-page .portfolio-comparison b {
+  font: 500 1.05rem var(--font-amount);
+  color: var(--link-ink);
+}
+.portfolio-page .chart-card-row-caption .hint { line-height: 1.55; margin-bottom: 0; }
+.portfolio-page .allocation-toolbar .segmented,
+.portfolio-page .portfolio-manage > .segmented { flex-wrap: wrap; }
+.portfolio-page .port-table thead th { color: var(--ink-secondary); font-weight: 600; }
+.portfolio-page .port-table th:is([aria-sort="ascending"], [aria-sort="descending"]) {
+  color: var(--link-ink);
+}
+.portfolio-page :is(.holdings-scroll, .allocation-table-scroll) .port-table td.num {
+  font: .8rem var(--font-amount);
+  font-variant-numeric: tabular-nums;
+}
+.portfolio-page .holdings-scroll .ticker { color: var(--link-ink); }
+.portfolio-page .holdings-scroll .row-click:is(:hover, :has([aria-pressed="true"])) .col-identity {
+  background: var(--surface-2);
+}
+.portfolio-page .holdings-scroll td { padding-block: .5rem; }
+.portfolio-page .allocation-ranked-table tr:hover { background: var(--surface-2); }
 
 /* The refresh note keeps ONE element mounted so a live region exists before the first
    refresh — collapse its margin while it is empty. */
@@ -35,7 +58,14 @@
 
 /* Manage: the shell Segmented tablist above whichever ledger card is showing (the hidden
    wrappers take no grid track). The old .tab-row idiom is gone (2026-09-13 polish §12, S3). */
-.portfolio-manage { display: grid; gap: 12px; }
+.portfolio-manage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.portfolio-manage .entry-form :is(label, input, select) { min-width: 0; }
+@container page (width < 660px) {
+  .portfolio-page .metric-strip .stat-value-figure { font-size: min(1.3rem, 10.4cqi); }
+  .portfolio-page .metric-strip > :last-child .stat-value-figure { font-size: min(1.3rem, 4.9cqi); }
+  .portfolio-page .holdings-scroll .ticker-cell .sub { max-width: min(110px, 31cqi); }
+  .portfolio-page .entry-form .notes-field { grid-column: 1 / -1; }
+}
 
 /* The refresh button carries no shared .button class — same tokens as panels.css .button. */
 .refresh-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 0.85rem; padding: 0.35rem 0.75rem; cursor: pointer; }

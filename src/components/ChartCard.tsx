@@ -109,6 +109,8 @@ export interface ChartCardProps {
   allowExpand?: boolean
   /** Let controls wrap alongside the title on cards with a short header. */
   inlineTools?: boolean
+  /** Keep a long legend on one line. ECharts only shows the pager if it overflows. */
+  scrollLegend?: boolean
 }
 
 /** A pin's neighbour, as stepFromOption finds it. */
@@ -157,13 +159,17 @@ class LetGo extends Component<LetGoProps> {
 
 export default function ChartCard({
   title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
-  zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false,
+  zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false, scrollLegend = false,
   onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
 }: ChartCardProps) {
   const { fromCache } = usePageFrame()
   // C5: a half-width card fills unless it says otherwise; an aside card never does (above).
   const filled = aside === undefined && (fill ?? span === 6)
+  const plotOption = useMemo(() => {
+    if (!scrollLegend || !option?.legend || Array.isArray(option.legend) || option.legend.type === 'scroll') return option
+    return { ...option, legend: { ...option.legend, type: 'scroll' as const } }
+  }, [option, scrollLegend])
   const [tableOpen, setTableOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const activeView = useLocalSectionVisible()
@@ -430,7 +436,7 @@ export default function ChartCard({
   }
 
   let body: ReactNode
-  if (option === null) {
+  if (plotOption === null) {
     body = busy ? (
       <>
         <p className="visually-hidden" role="status">Loading…</p>
@@ -443,7 +449,7 @@ export default function ChartCard({
     body = (
       <div className={`loading-dim${busy ? ' is-loading' : ''}`}>
         <EChart
-          option={option}
+          option={plotOption}
           height={expanded || filled ? 'fill' : height}
           ariaLabel={ariaLabel}
           animateEntrance={!fromCache}

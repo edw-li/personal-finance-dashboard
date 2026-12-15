@@ -30,6 +30,17 @@ function tickerColumn(): string[] {
 }
 
 describe('HoldingsTable', () => {
+  it('keeps the printed weights and draws only known shares of a whole', () => {
+    const holdings = [null, '0', '0.015', '1', '1.04', '-0.1'].map((weight_pct, i) =>
+      holding({ security_id: i + 1, ticker: `ETF${i}`, weight_pct, market_value: String(10 - i) }),
+    )
+    const { container } = render(<HoldingsTable holdings={holdings} sparklines={{}} />)
+    const weights = Array.from(container.querySelectorAll('.portfolio-weight'))
+    expect(weights.map(cell => cell.textContent)).toEqual(['—', '0.0%', '1.5%', '100.0%', '104.0%', '-10.0%'])
+    expect(weights.map(cell => cell.querySelector<HTMLElement>('[aria-hidden="true"] > span')?.style.width))
+      .toEqual([undefined, '0%', '1.5%', '100%', undefined, undefined])
+  })
+
   it('defaults to market-value descending', () => {
     render(<HoldingsTable holdings={rows} sparklines={{}} />)
     expect(tickerColumn()[0]).toContain('BBB')

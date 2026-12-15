@@ -11,6 +11,7 @@ import type { EChartEventParams, EChartsInstance } from '../components/EChart'
 import InfoHint from '../components/InfoHint'
 import { FeedBanner } from '../components/shell/Feed'
 import PageFrame from '../components/shell/PageFrame'
+import TableScroll from '../components/TableScroll'
 import ScopeBar from '../components/shell/ScopeBar'
 import { useScopeCoverage } from '../components/shell/useScopeCoverage'
 import { useScope } from '../components/shell/useScope'
@@ -48,7 +49,7 @@ import {
   spendingSankeyCsv,
   spendingSankeyOption,
 } from '../components/spending/spendingSankeyOptions'
-import { EMPTY_FOLD, entityCssVar, foldCategories, pickColors, rankCategories } from '../charts/entities'
+import { EMPTY_FOLD, entityCssVar, foldCategories, foldColor, pickColors, rankCategories } from '../charts/entities'
 import { partialFootnote, partlyEnteredMonths } from '../charts/partlyEntered'
 import { resolvedWindow } from '../charts/timeZoom'
 import type { RangeState, ZoomWindow } from '../charts/timeZoom'
@@ -57,6 +58,7 @@ import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct, outflowsLi
 import { addMonths, todayIso } from '../utils/months'
 import { hasVsBudget, monthMovers } from '../utils/spending'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './SpendingPage.css'
 
 const MAX_TREND = 3
@@ -77,7 +79,7 @@ function moverCell(delta: number | null) {
   const up = delta > 0
   return (
     <span className={up ? 'delta-negative' : 'delta-positive'}>
-      <span aria-hidden="true">{up ? '▲ ' : '▼ '}</span>
+      <span role="img" aria-label={up ? 'Increase' : 'Decrease'}>{up ? '▲ ' : '▼ '}</span>
       {formatCurrency(Math.abs(delta))}
     </span>
   )
@@ -541,7 +543,7 @@ export default function SpendingPage() {
   )
 
   return (
-    <div className="page">
+    <div className="page spending-page refined-page">
       <PageFrame
         title="Spending"
         sections={<LocalSectionNav state={views} label="Spending views" />}
@@ -584,12 +586,10 @@ export default function SpendingPage() {
           },
         }}
         skeleton={{
-          tiles: { count: 4, steady: true },
-          cards: [
-            { span: 12, height: 360 },
-            { span: 6, height: 300 },
-            { span: 6, height: 300 },
-          ],
+          tiles: views.section === 'overview' ? { count: 4, steady: true, className: 'metric-strip' } : 0,
+          cards: views.section === 'trends'
+            ? [{ span: 6, height: 300 }, { span: 6, height: 300 }]
+            : [{ span: 12, height: 390 }, { span: 12, height: 260 }],
         }}
       >
         {/* The secondary feed's own alert (2026-09-09 audit item 10) — at the top of the
@@ -599,7 +599,7 @@ export default function SpendingPage() {
         <FeedBanner error={evidence.error} />
         {kpis && (
           // Steady: shared title and delta dimensions keep the row's height across selected months.
-          <div className="kpi-row kpi-row-steady">
+          <div className="kpi-row kpi-row-steady metric-strip">
             <StatTile
               label={`Living spending — ${formatMonth(kpis.month)}`}
               value={formatCurrency(kpis.total)}
@@ -641,6 +641,8 @@ export default function SpendingPage() {
 
         <div className="card-grid">
           <ChartCard
+            inlineTools
+            scrollLegend
             title={`Monthly entries vs take-home — top ${topIds.length} categories + other`}
             hint="All categories are stacked here, including living, tax and transfers. Select a month for its separate totals and source entries. Sustainable spend is based on your investable assets and withdrawal-rate setting."
             ariaLabel="Stacked bar chart of all monthly category entries under the net-pay line"
@@ -699,35 +701,41 @@ export default function SpendingPage() {
           />
 
           {movers.length > 0 && (
-            <div className="card span-12">
+            <div className="card span-12 spending-movers">
               <h2 className="eyebrow">
                 What changed — {monthLabels[focusIndex]}
                 <InfoHint text="The month's biggest category moves, versus the prior calendar month where both entries exist and each category's eligible average in the previous 12 calendar months." />
               </h2>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Category</th>
-                    <th className="num">{monthLabels[focusIndex]}</th>
-                    <th className="num">
-                      vs {focusIndex > 0 ? monthLabels[focusIndex - 1] : 'prior month'}
-                    </th>
-                    <th className="num">vs 12-mo avg</th>
-                    {showVsBudget && <th className="num">vs budget</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {movers.map((m) => (
-                    <tr key={m.categoryId}>
-                      <td>{nameById.get(m.categoryId) ?? String(m.categoryId)}</td>
-                      <td className="num">{formatCurrency(m.value)}</td>
-                      <td className="num">{moverCell(m.deltaPrior)}</td>
-                      <td className="num">{moverCell(m.deltaAvg)}</td>
-                      {showVsBudget && <td className="num">{moverCell(m.deltaBudget)}</td>}
+              <TableScroll label="Category changes">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th className="col-identity">Category</th>
+                      <th className="num">{monthLabels[focusIndex]}</th>
+                      <th className="num">
+                        vs {focusIndex > 0 ? monthLabels[focusIndex - 1] : 'prior month'}
+                      </th>
+                      <th className="num">vs 12-mo avg</th>
+                      {showVsBudget && <th className="num">vs budget</th>}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {movers.map((m) => (
+                      <tr key={m.categoryId}>
+                        <td className="col-identity">
+                          <span className="spending-category-key" aria-hidden="true"
+                            style={{ background: entityCssVar(foldColor(fold, m.categoryId)) }} />
+                          {nameById.get(m.categoryId) ?? String(m.categoryId)}
+                        </td>
+                        <td className="num">{formatCurrency(m.value)}</td>
+                        <td className="num">{moverCell(m.deltaPrior)}</td>
+                        <td className="num">{moverCell(m.deltaAvg)}</td>
+                        {showVsBudget && <td className="num">{moverCell(m.deltaBudget)}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableScroll>
               <p className="drill-hint">
                 The {MOVERS_TOP} biggest category moves for the month above — drill into a
                 month on the top chart to see its movers instead.
@@ -737,6 +745,7 @@ export default function SpendingPage() {
 
           {flowPeriod && (
             <ChartCard
+              inlineTools
               title={`Where ${flowPeriod.label} went`}
               hint="Net pay fanned out across the period's categories, wearing the stacked chart's colors; green Saved is what was left. A deficit period adds a hatched red Drawdown source covering the overspend. Year covers only the months with both take-home and spending entered, so its Saved matches the Overview's cash saved: transfers stay out, and a category whose refunds outweighed its spending flows in as Refunds & credits."
               ariaLabel={`Sankey flow of where ${flowPeriod.label} went, from net pay into categories and savings`}
@@ -841,6 +850,7 @@ export default function SpendingPage() {
             // Savings rate card above takes the full row with it rather than sit beside a hole.
             span={trendView === 'all' ? 12 : 6}
             title="Category trends"
+            scrollLegend
             hint="Single-category history — pick up to 3 to compare; a picked category's budget rides along as a dashed step. All categories draws every one as its own tiny line, each on its own scale: the reading is shape, not size."
             ariaLabel={
               trendView === 'all'
@@ -923,6 +933,7 @@ export default function SpendingPage() {
         <LocalSectionPanel state={views} section="history" className="card-grid">
           <ChartCard
             title="Month × category heatmap"
+            inlineTools
             independentRangeLabel="Full recorded history"
             hint="Row: each category on its own 0 → max scale. vs average: orange = above its trailing 12-month average, blue = below (blank until six prior months exist). Absolute: one shared dollar scale. Rows are ordered by all-time total; categories that never spent are hidden until asked for."
             ariaLabel="Heatmap of spend per category per month"

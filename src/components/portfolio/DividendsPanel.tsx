@@ -478,6 +478,7 @@ export default function DividendsPanel({
             />
           </div>
           <ChartCard
+            inlineTools
             title="Monthly dividend income"
             hint="Dividend entries by recorded month over the trailing two years, quiet months at zero. Automatic records use ex-date estimates; manual records use the entered pay date."
             ariaLabel="Bar chart of dividend income per month over the trailing two years"

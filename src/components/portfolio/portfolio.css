@@ -14,6 +14,15 @@
 .card-title-row .eyebrow { margin: 0; }
 
 .holdings-scroll { overflow-x: auto; }
+.portfolio-weight { display: inline-grid; gap: .32rem; min-width: 5ch; }
+.portfolio-weight-track {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.portfolio-weight-track > span { display: block; height: 100%; }
 .port-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 /* 8px side padding, not 10: every px of it costs the holdings row 24 (twelve nowrap columns, the 1Y
    one 120px), and that row has to fit its capped box — about the viewport less 331px at default
