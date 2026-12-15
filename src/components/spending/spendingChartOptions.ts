@@ -565,6 +565,8 @@ const SM_COLUMNS = 3
 export const SM_CELL_HEIGHT = 110
 
 export interface SmallMultiplesInput {
+  width?: number
+  captions?: Map<number, string>
   matrix: SpendingMatrix
   order: number[]
   /** Each cell wears its category's fold colour — the Other gray outside the fold. */
@@ -575,24 +577,26 @@ export interface SmallMultiplesInput {
 
 /** The card's height for a given row count — one formula, so the page and the builder
  *  cannot disagree about how tall the grid it emits actually is. */
-export const smallMultiplesHeight = (count: number) =>
-  Math.ceil(count / SM_COLUMNS) * SM_CELL_HEIGHT + 24
+const smallColumns = (width?: number) => width ? Math.max(1, Math.min(SM_COLUMNS, Math.floor(width / 235))) : SM_COLUMNS
+export const smallMultiplesHeight = (count: number, width?: number) =>
+  Math.ceil(count / smallColumns(width)) * (SM_CELL_HEIGHT + (width ? 24 : 0)) + 24
 
 /** Every category as a tiny line, three per row, ONE option (§20: one mount, not nineteen).
  *  Cells share the month axis but scale their own money axis — the reading is shape, not size. */
 export function categorySmallMultiplesOption({
-  matrix, order, fold, nameById, monthLabels,
+  matrix, order, fold, nameById, monthLabels, width, captions,
 }: SmallMultiplesInput): EChartsOption | null {
   if (matrix.months.length === 0 || order.length === 0) return null
   const valuesById = new Map(matrix.series.map((s) => [s.category_id, s.values]))
   const name = (id: number) => nameById.get(id) ?? String(id)
+  const cols = smallColumns(width)
   const cell = (i: number) => {
-    const col = i % SM_COLUMNS
-    const row = Math.floor(i / SM_COLUMNS)
+    const col = i % cols
+    const row = Math.floor(i / cols)
     return {
-      left: `${(col / SM_COLUMNS) * 100 + 2}%`,
-      width: `${100 / SM_COLUMNS - 4}%`,
-      top: row * SM_CELL_HEIGHT + 24,
+      left: `${(col / cols) * 100 + 2}%`,
+      width: `${100 / cols - 4}%`,
+      top: row * (SM_CELL_HEIGHT + (width ? 24 : 0)) + (width ? 48 : 24),
       height: SM_CELL_HEIGHT - 44,
     }
   }
@@ -601,8 +605,12 @@ export function categorySmallMultiplesOption({
     title: order.map((id, i) => ({
       text: name(id),
       left: cell(i).left,
-      top: cell(i).top - 22,
-      textStyle: { color: MUTED, fontSize: 11, fontWeight: 600 as const },
+      top: cell(i).top - (width ? 46 : 22),
+      ...(width && captions ? {
+        subtext: captions.get(id), itemGap: 3, triggerEvent: true,
+        subtextStyle: { color: MUTED, fontSize: 11 },
+      } : {}),
+      textStyle: { color: MUTED, fontSize: 11, fontWeight: 600 as const, ...(width ? { width: width / cols - 28, overflow: 'truncate' as const } : {}) },
     })),
     // Only the bottom row prints month labels: three columns of dates would out-shout the
     // shapes the grid exists to compare. The month grammar's formatter stays on every cell's
@@ -612,7 +620,7 @@ export function categorySmallMultiplesOption({
       return {
         ...axis,
         gridIndex: i,
-        axisLabel: { ...axis.axisLabel, show: i >= order.length - SM_COLUMNS, interval: 'auto' as const },
+        axisLabel: { ...axis.axisLabel, show: i >= order.length - cols, interval: 'auto' as const },
       }
     }),
     yAxis: order.map((_, i) => ({ ...moneyAxis(), gridIndex: i, splitNumber: 2 })),

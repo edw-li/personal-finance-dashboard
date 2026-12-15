@@ -6,5 +6,5 @@ import './panels.css'
  * (2026-08-25 spec §2f). One component: the gesture must never be worded two ways.
  */
 export default function ChartZoomHint() {
-  return <p className="chart-zoom-hint">ctrl+scroll to zoom · drag to pan</p>
+  return <p className="chart-zoom-hint"><span className="zoom-mouse">ctrl+scroll to zoom · drag to pan</span><span className="zoom-touch">Pinch to zoom · drag to pan</span></p>
 }

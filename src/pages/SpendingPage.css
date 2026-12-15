@@ -64,3 +64,32 @@
   .spending-page .budget-figures { text-align: left; display: flex; flex-wrap: wrap; gap: .35rem; }
   .spending-page .budget-over-label { order: 1; margin: 0 0 0 auto; }
 }
+
+.change-tools {
+  display: flex; gap: .65rem; flex-wrap: wrap; align-items: center;
+  margin-block: .55rem; justify-content: space-between; font-size: .86rem;
+}
+.change-tools > .field-input { width: auto; max-width: 100%; }
+.change-tools a, .category-changes > a { color: var(--link-ink); font-size: .84rem; }
+.spending-trends .chart-card-controls { flex-wrap: wrap; max-width: 100%; }
+.change-row {
+  display: grid; width: 100%; grid-template-columns: minmax(0, 27%) 1fr minmax(5.5rem,auto);
+  gap: .5rem; padding: .48rem .2rem; align-items: center;
+  font: 500 .87rem var(--font-ui); color: var(--text); text-align: left;
+  border: 0; border-bottom: 1px solid var(--rule); background: transparent;
+}
+button.change-row { cursor: pointer; }
+button.change-row:hover, button.change-row:focus-visible { background: var(--accent-wash); }
+.change-row span { overflow-wrap: anywhere; }
+.change-row > :last-child { text-align: right; }
+.change-row small { display: block; color: var(--ink-secondary); font-weight: 400; }
+.change-row .num, .change-tools .num { font-family: var(--font-amount); }
+.change-heading { color: var(--ink-secondary); font-size: .79rem; }
+.change-heading :nth-child(2) { text-align: center; }
+.change-axis { position: relative; display: block; height: 1.3rem; }
+.change-axis::before { content: ''; position: absolute; inset: -.3rem auto -.3rem 50%; width: 1px; background: var(--muted); }
+.change-axis i { position: absolute; top: .18rem; height: .94rem; border-radius: 2px; background: var(--chart-1); }
+@container page (max-width: 950px) {
+  .spending-trends > :last-child { order: -1; }
+  .spending-trends > .span-6 { grid-column: 1 / -1; }
+}

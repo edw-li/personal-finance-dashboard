@@ -15,3 +15,23 @@
 
 /* The owner chips moved into the shared sticky scope row (2026-09-03 spec §6), so this
    page no longer styles a row of its own — `.page-frame-scope` in shell.css owns it. */
+
+.limit-events { width: 100%; font-size: .88rem; }
+.limit-heading, .line-picks { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.limit-heading { justify-content: space-between; padding-block: .45rem; }
+.limit-heading .field-input { width: auto; max-width: 100%; }
+.line-picks .chip[aria-pressed=true] { background: var(--accent-wash); color: var(--link-ink); }
+.limit-row {
+  display: grid; grid-template-columns: 1fr 8rem 2fr minmax(8rem,auto); align-items: center;
+  gap: .4rem; padding: .6rem .3rem; border-top: 1px solid var(--rule);
+}
+.limit-row .row-toggle { color: var(--link-ink); text-align: start; font-weight: 600; }
+.limit-row .num, .limit-row strong { text-align: end; }
+.limit-row .num { font-family: var(--font-amount); }
+.limit-row > * { overflow-wrap: anywhere; white-space: normal; }
+.limit-row:is([data-related],:hover,:focus-within) { background: var(--accent-wash); }
+@container page (max-width: 800px) {
+  .limit-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .limit-row .num { text-align: start; }
+  .limit-row span:nth-child(2) { text-align: end; }
+}

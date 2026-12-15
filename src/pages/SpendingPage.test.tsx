@@ -191,7 +191,7 @@ it('picks the trend named by ?trend=<slug>, waiting for the matrix, then strips 
   // Rent is the biggest all-time category and owns the default seed, so a pressed "Fun"
   // chip can only come from the arrival — which had to survive until the fetch resolved.
   expect(await screen.findByRole('button', { name: 'Fun', pressed: true })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Rent', pressed: false })).toBeTruthy()
+  expect(screen.getByRole('searchbox', { name: 'Search categories' })).toBeTruthy()
   // Consumed, not remembered: a refresh or a Back must not replay the command. waitFor
   // because the router commits its own state in a transition, a beat after the chip.
   // (The scope row writes range= into the URL on arrival, so only the command is pinned.)
@@ -233,12 +233,12 @@ it('keeps category changes in a named scroll region with chart colors and unmodi
   renderPage()
   const box = await screen.findByRole('region', { name: 'Category changes' })
   expect(box.tabIndex).toBe(0)
-  const grocery = within(box).getByText('Groceries')
+  const grocery = within(box).getByRole('button', { name: 'Groceries' }).closest('td')!
   expect(grocery.classList.contains('col-identity')).toBe(true)
   expect(grocery.querySelector<HTMLElement>('.spending-category-key')?.style.background).toMatch(/^var\(--chart-/)
   expect(grocery.nextElementSibling?.textContent).toBe('$580.00')
   expect(within(grocery.closest('tr')!).getAllByRole('img', { name: 'Decrease' })).toHaveLength(2)
-  expect(within(box).getByText('Fun').nextElementSibling?.textContent).toBe('$0.00')
+  expect(within(box).getByText('Fun').closest('td')!.nextElementSibling?.textContent).toBe('$0.00')
   expect(within(box).queryByText('vs budget')).toBeNull()
 })
 
@@ -1329,4 +1329,20 @@ describe('SpendingPage — a partly entered month (2026-09-23 spec §T12)', () =
       await screen.findByText(/over so far in Jul 2026 — its spending is partly entered \(due by Aug 15\)$/),
     ).toBeTruthy()
   })
+})
+
+it('ranks even a flat category against its budget and opens the selected history', async () => {
+  const m = matrixFixture()
+  m.series[0].budgets[1] = '1900.00'
+  vi.mocked(fetchMatrix).mockResolvedValue(m)
+  renderPage()
+  await openView('Trends')
+  fireEvent.click(await screen.findByRole('button', { name: 'Changes' }))
+  expect(document.querySelector('button.change-row')?.textContent).toContain('Fun')
+  fireEvent.click(screen.getByRole('button', { name: 'vs budget' }))
+  expect(document.querySelectorAll('button.change-row')).toHaveLength(1)
+  const rent = document.querySelector('button.change-row')!
+  expect(rent.textContent).toContain('+$100.00')
+  fireEvent.click(rent)
+  expect(screen.getByRole('button', { name: 'Rent', pressed: true })).toBeTruthy()
 })

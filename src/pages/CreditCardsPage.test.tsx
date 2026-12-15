@@ -3552,3 +3552,18 @@ describe('CreditCardsPage — Categories & weights: the table’s own fixes (202
     expect(box.getAttribute('data-scroll-more')).toBe('top')
   })
 })
+
+it('separates two changes within a monthly step and preserves the first limit as an opening', async () => {
+  const card = vx()
+  card.limit_events.push({ id: 26, effective_date: '2026-01-05', limit_amount: '23000.00', note: null })
+  vi.mocked(fetchCreditCards).mockResolvedValue([card, SAVOR])
+  renderPage('/credit-cards?section=lines')
+  const month = await screen.findByRole('combobox', { name: 'Inspect credit limits for month' })
+  fireEvent.change(month, { target: { value: '2026-01-01' } })
+  expect(screen.getByText('+$7,000.00')).toBeTruthy()
+  expect(screen.getByText('+$3,000.00')).toBeTruthy()
+  fireEvent.change(month, { target: { value: '2023-05-01' } })
+  expect(screen.getByText('Opening limit')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Total' }))
+  expect(screen.getByTestId('echart').getAttribute('data-series-names')).toBe('Total line')
+})

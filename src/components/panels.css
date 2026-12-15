@@ -1792,3 +1792,9 @@
 .form-add-row {
   margin-top: 0.6rem;
 }
+
+.chart-zoom-hint .zoom-touch { display: none; }
+@media (pointer: coarse) {
+  .chart-zoom-hint .zoom-mouse { display: none; }
+  .chart-zoom-hint .zoom-touch { display: inline; }
+}

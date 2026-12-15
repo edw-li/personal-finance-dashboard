@@ -12,7 +12,8 @@ import type { EChartsOption } from '../../charts/echarts'
 import { slotColor } from '../../charts/entities'
 import { LINE, grid, moneyAxis, monthAxis } from '../../charts/grammar'
 import { legendFor } from '../../charts/legend'
-import { INK } from '../../charts/theme'
+import { timeZoom } from '../../charts/timeZoom'
+import { INK, MUTED } from '../../charts/theme'
 import { axisTooltip } from '../../charts/tooltip'
 import type { ExportTable } from '../../utils/download'
 import { formatMonth } from '../../utils/format'
@@ -114,10 +115,14 @@ export function creditLineChartOption(
   months: string[],
   {
     includeTotal,
+    onlyTotal = false,
+    inspectMonth,
     selected,
     rankIds,
   }: {
     includeTotal: boolean
+    onlyTotal?: boolean
+    inspectMonth?: string
     selected?: Record<string, boolean>
     /** The ids to rank colours against — the page passes the household's active cards. */
     rankIds?: readonly number[]
@@ -126,7 +131,7 @@ export function creditLineChartOption(
   const perCard = cards.map((card) => resolvedLimits(card, months))
   const slots = colorSlots(cards, rankIds)
   const series = [
-    ...cards.map((card, i) => ({
+    ...(onlyTotal ? [] : cards).map((card, i) => ({
       ...LINE,
       name: card.name,
       step: 'end' as const, // limits change discretely — steps, not slopes
@@ -149,6 +154,7 @@ export function creditLineChartOption(
       : []),
   ]
   return {
+    ...(inspectMonth ? { dataZoom: timeZoom(months, 'all') } : {}),
     grid: grid(),
     legend: legendFor(series.length, selected),
     // One unit for every series, and card names reach the rows as SERIES NAMES — the
@@ -156,7 +162,18 @@ export function creditLineChartOption(
     tooltip: axisTooltip({ unit: 'money' }),
     xAxis: monthAxis(months.map(formatMonth), { gap: true }),
     yAxis: moneyAxis(),
-    series,
+    series: !inspectMonth ? series : series.map((s, i) => ({
+      ...s, symbol: 'circle', showSymbol: true, showAllSymbol: true,
+      symbolSize: (_v: unknown, p: { dataIndex: number }) => {
+        const j = p.dataIndex
+        return months[j] === inspectMonth ? 8 : s.data[j] !== s.data[j - 1] ? 5 : 0
+      },
+      ...(i === 0 ? { markLine: {
+        silent: true, symbol: 'none', label: { show: false },
+        lineStyle: { color: MUTED, width: 1, type: 'dashed' as const },
+        data: [{ xAxis: formatMonth(inspectMonth) }],
+      } } : {}),
+    })),
   }
 }
 

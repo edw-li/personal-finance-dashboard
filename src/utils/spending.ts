@@ -27,18 +27,32 @@ export function monthMovers(
   monthIndex: number,
   top = 5,
 ): CategoryMover[] {
-  if (monthIndex < 0) return []
+  const magnitude = (m: CategoryMover) =>
+    Math.max(Math.abs(m.deltaPrior ?? 0), Math.abs(m.deltaAvg ?? 0))
+  return categoryDeltas(matrix, monthIndex)
+    .filter((m) => magnitude(m) >= 0.005)
+    .sort((a, b) => magnitude(b) - magnitude(a))
+    .slice(0, top)
+}
+
+/** Keep flat entries and budget-only movements until the requested comparison is known. */
+export function categoryDeltas(
+  matrix: Pick<SpendingMatrix, 'series'> & Partial<Pick<SpendingMatrix, 'months'>>,
+  monthIndex: number,
+): CategoryMover[] {
+  if (monthIndex < 0 || (matrix.months && !matrix.months[monthIndex])) return []
   const entered = (i: number) => matrix.series.some((s) => s.values[i] != null)
   if (!entered(monthIndex)) return []
   const priorIndex = matrix.months ? matrix.months.indexOf(addMonths(matrix.months[monthIndex], -1)) : monthIndex - 1
   const hasPrior = priorIndex >= 0 && entered(priorIndex)
-  const movers: CategoryMover[] = matrix.series.flatMap((s) => {
+  return matrix.series.flatMap((s) => {
     if (s.values[monthIndex] == null) return []
     const value = Number(s.values[monthIndex])
     const prior = hasPrior && s.values[priorIndex] != null ? Number(s.values[priorIndex]) : null
     const window = s.values
       .slice(Math.max(0, monthIndex - 12), monthIndex)
-      .filter((v): v is string => v !== null)
+      .filter((v, i): v is string => v != null && (!matrix.months ||
+        matrix.months[Math.max(0, monthIndex - 12) + i] >= addMonths(matrix.months[monthIndex], -12)))
     const avg = s.comparison_average !== undefined
       ? s.comparison_average[monthIndex] == null ? null : Number(s.comparison_average[monthIndex])
       : window.length > 0 ? window.reduce((acc, v) => acc + Number(v), 0) / window.length : null
@@ -51,12 +65,7 @@ export function monthMovers(
       deltaBudget: budget === null ? null : value - Number(budget),
     }]
   })
-  const magnitude = (m: CategoryMover) =>
-    Math.max(Math.abs(m.deltaPrior ?? 0), Math.abs(m.deltaAvg ?? 0))
-  return movers
-    .filter((m) => magnitude(m) >= 0.005) // a cent of movement on either measure
-    .sort((a, b) => magnitude(b) - magnitude(a))
-    .slice(0, top)
+
 }
 
 /**

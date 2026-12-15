@@ -7,5 +7,6 @@ afterEach(cleanup)
 it('states the inside-zoom gesture in the one shared wording', () => {
   render(<ChartZoomHint />)
   const hint = screen.getByText('ctrl+scroll to zoom · drag to pan')
-  expect(hint.className).toBe('chart-zoom-hint')
+  expect(hint.closest('.chart-zoom-hint')).toBeTruthy()
+  expect(screen.getByText('Pinch to zoom · drag to pan')).toBeTruthy()
 })

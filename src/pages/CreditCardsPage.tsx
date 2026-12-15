@@ -24,11 +24,7 @@ import PageFrame from '../components/shell/PageFrame'
 import ScopeBar from '../components/shell/ScopeBar'
 import { useScope } from '../components/shell/useScope'
 import { cardValueChartOption, cardValueCsv } from '../components/creditcards/cardValueChartOptions'
-import {
-  creditLineChartOption,
-  creditLineCsv,
-  limitMonths,
-} from '../components/creditcards/creditLineChartOptions'
+import CreditLines from '../components/creditcards/CreditLines'
 import {
   enteredMonthCounts,
   householdAdvantage,
@@ -348,31 +344,6 @@ export default function CreditCardsPage() {
     [valueRows],
   )
 
-  // The user's legend picks, mirrored back into the option (F9): a revalidation rebuilds it,
-  // and without this every hidden card's line would come back.
-  const [lineLegend, setLineLegend] = useState<Record<string, boolean>>({})
-  const lineCards = useMemo(
-    () =>
-      activeCards
-        .filter((card) => card.limit_events.length > 0)
-        // The id keys each line's colour, so a reorder never repaints a card (2026-09-23
-        // drag-to-reorder spec §7); the list order still sets the series and legend order.
-        .map((card) => ({ id: card.id, name: card.name, events: card.limit_events })),
-    [activeCards],
-  )
-  const lineMonths = useMemo(() => limitMonths(lineCards, currentMonthIso()), [lineCards])
-  const lineOption = useMemo(
-    () =>
-      lineCards.length > 0
-        ? creditLineChartOption(lineCards, lineMonths, {
-            includeTotal: lineCards.length > 1,
-            selected: lineLegend,
-            rankIds: colorRankIds,
-          })
-        : null,
-    [lineCards, lineMonths, lineLegend, colorRankIds],
-  )
-
   return (
     <div className="page credit-cards-page refined-page">
       <PageFrame
@@ -535,21 +506,8 @@ export default function CreditCardsPage() {
               />
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="lines" className="span-12 card-grid">
-              <ChartCard inlineTools
-                scrollLegend
-                title="Credit line history"
-                hint="Each card's limit as a step line — level between changes, stepping at each dated event — plus the total line across active cards."
-                ariaLabel="Step chart of credit limits over time per card, with the total"
-                option={lineOption}
-                empty="No limit history yet — open a card's details and add its opening credit line."
-                exportName="credit-lines"
-                selectionUnit={SELECTION_UNITS.creditLine}
-                csv={() => creditLineCsv(lineCards, lineMonths)}
-                height={300}
-                onLegendChange={(selected) =>
-                  setLineLegend((current) => ({ ...current, ...selected }))
-                }
-              />
+              <CreditLines key={owner ?? 'all'} cards={activeCards} ranks={colorRankIds} end={currentMonthIso()}
+                onCard={slug => setCardParam(slug)} />
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="manage" className="span-12 card-grid">
 {cards !== null && (
