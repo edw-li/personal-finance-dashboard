@@ -1,0 +1,26 @@
+.comparison-picker {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .45rem;
+  color: var(--muted); font-size: .83rem; width: 100%; min-width: 0;
+}
+.comparison-finder { width: min(14rem, 100%); position: relative; }
+.comparison-finder input.field-input { width: 100%; min-width: 0; }
+.comparison-matches {
+  position: absolute; z-index: 12; top: calc(100% + .25rem); left: 0;
+  width: min(19rem, 76vw); max-height: min(15rem,40dvh); overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 8px; padding: .3rem;
+  background: var(--surface); box-shadow: 0 8px 24px rgb(var(--shadow));
+}
+.comparison-matches button {
+  display: block; text-align: left; width: 100%; padding: .55rem; border: none;
+  background: transparent; color: var(--text); font: inherit; cursor: pointer; overflow-wrap: anywhere;
+}
+.comparison-matches button:is(:hover,:focus-visible) { background: var(--fill); }
+.comparison-picker .comparison-pick {
+  color: var(--text); white-space: normal; max-width: 100%; overflow-wrap: anywhere;
+  display: inline-flex; align-items: center; gap: .4rem;
+}
+.comparison-pick > * { flex-shrink: 0; }
+.comparison-pick .networth-drill-swatch { width: .55rem; height: .55rem; border-radius: 50%; margin: 0; }
+@media (pointer: coarse) {
+  .comparison-picker :is(input,button) { min-height: 44px; }
+}

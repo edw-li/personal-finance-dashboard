@@ -145,3 +145,7 @@
 @container page (max-width: 540px) {
   .projection-assumptions .sandbox-controls { grid-template-columns: minmax(0, 1fr); }
 }
+
+.trend-notes { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
+.trend-notes strong { color: var(--warn); }
+.trend-notes button { margin-inline-start: auto; }

@@ -193,7 +193,7 @@ export default function ProjectionPage() {
               <ScenarioHints people={roster} vests={data.vests ?? null} />
             </section>
           </LocalSectionPanel>
-          <LocalSectionPanel state={sections} section="trend"><ProjectionTrendPanel startMonth={data.start_month} /></LocalSectionPanel>
+          <LocalSectionPanel state={sections} section="trend"><ProjectionTrendPanel startMonth={data.start_month} onPlan={() => sections.setSection('planning')} /></LocalSectionPanel>
         </>}
     </PageFrame>
   </div>

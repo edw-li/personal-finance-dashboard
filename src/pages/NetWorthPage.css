@@ -49,3 +49,14 @@
   border-radius: 999px;
   vertical-align: baseline;
 }
+
+.account-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .8rem; }
+.account-tools .field-input { width: auto; max-width: 100%; font-family: var(--font-ui); }
+.account-tools button { margin-inline-start: auto; }
+.account-trend { color: var(--link-ink); line-height: 0; }
+.networth-accounts .account-band { background: var(--surface-2); font-weight: 600; }
+@container page (max-width: 560px) {
+  .networth-accounts .data-table :is(th,td).col-identity { position: static; max-width: 28cqi; min-width: 6rem; white-space: normal; }
+  .networth-accounts .row-toggle { overflow-wrap: anywhere; white-space: normal; }
+  .networth-accounts .data-table :is(th,td) { padding-inline: .35rem; }
+}

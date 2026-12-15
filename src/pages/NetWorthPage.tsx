@@ -19,6 +19,7 @@ import { useScopeCoverage } from '../components/shell/useScopeCoverage'
 import Segmented from '../components/shell/Segmented'
 import { useScope } from '../components/shell/useScope'
 import StatTile from '../components/StatTile'
+import ComparisonPicker from '../components/ComparisonPicker'
 import TableScroll from '../components/TableScroll'
 import { metricReceipt } from '../utils/metricReceipt'
 import { chartCardBox, ghostCardBody } from '../components/skeletonMetrics'
@@ -46,6 +47,7 @@ import { resolvedWindow } from '../charts/timeZoom'
 import type { RangeState, ZoomWindow } from '../charts/timeZoom'
 import { GROUP_LABELS, GROUP_ORDER, PALETTE } from '../charts/theme'
 import type {
+  AccountOut,
   AccountGroup,
   HouseholdOut,
   NetWorthSummary,
@@ -74,6 +76,33 @@ const LEDE_ROW = 25
 function DrillSwatch({ slot }: { slot: number }) {
   // One-based theme slots follow the palette when the user switches themes.
   return <span className="networth-drill-swatch" aria-hidden="true" style={{ background: `var(--chart-${slot + 1})` }} />
+}
+
+function movement(values: (string | null)[], index: number) {
+  const curr = values[index], prev = values[index - 1]
+  return curr == null || prev == null ? null : Math.round((Number(curr) - Number(prev)) * 100) / 100
+}
+
+function signed(value: number | null) {
+  return value === null ? '—' : (value > 0 ? '+' : '') + formatCurrency(value || 0)
+}
+
+function BalanceTrend({ values }: { values: (string | null)[] }) {
+  const numbers = values.filter(v => v != null).map(Number)
+  if (numbers.length < 2) return <>—</>
+  const low = Math.min(...numbers), span = Math.max(...numbers) - low
+  return <svg viewBox="0 0 92 26" width="92" height="26" aria-hidden="true">
+    {values.map((value, i) => {
+      if (value === null) return null
+      const x = (n: number) => 2 + 88 * n / (values.length - 1)
+      const y = (v: string) => span ? 23 - 20 * (Number(v) - low) / span : 13
+      const prior = values[i - 1]
+      return <g key={i}>
+        {prior != null && <line x1={x(i - 1)} x2={x(i)} y1={y(prior)} y2={y(value)} stroke="currentColor" strokeWidth="1.6" />}
+        <circle cx={x(i)} cy={y(value)} r={i === values.length - 1 ? 2 : 1} fill="currentColor" />
+      </g>
+    })}
+  </svg>
 }
 
 function pctChange(curr: string | null, prev: string | null): number | null {
@@ -195,12 +224,17 @@ export default function NetWorthPage() {
   // Matched on the SLUG the API also hands the palette, never on a name: a rename must
   // not break a deep link. An account outside the current scope simply finds nothing and
   // the drill is left alone, rather than showing an empty chart.
+  const [missingDrill, setMissingDrill] = useState<string | null>(null)
+  const [replacement, setReplacement] = useState<number | null>(null)
+  const [order, setOrder] = useState('default')
+  const [grouping, setGrouping] = useState('none')
   const arriveOnDrill = useCallback(
     (slug: string) => {
       // Nothing to resolve the slug against yet — hold the param and answer again when
       // the payload lands (useArrivalValue's "not yet" contract).
       if (!data) return false
       const account = data.accounts.find((a) => a.slug === slug)
+      setMissingDrill(account ? null : slug)
       if (account) setDrill([{ accountId: account.id, slot: 0 }])
       return true
     },
@@ -245,6 +279,8 @@ export default function NetWorthPage() {
     // The drill-down holds ACCOUNT ids, and the next scope may not contain them — clear it
     // and let load()'s seed pick this scope's biggest account instead of empty series.
     setDrill([])
+    setReplacement(null)
+    setMissingDrill(null)
     setLoading(true)
     setError(null)
     setSummaryError(null)
@@ -534,24 +570,26 @@ export default function NetWorthPage() {
   const moversOption = useMemo(() => (data === null ? null : netWorthMoversOption(data, viewedIndex, moversBy)), [data, viewedIndex, moversBy])
   const moversLede = useMemo(() => (data === null ? null : netWorthMoversLede(data, viewedIndex)), [data, viewedIndex])
 
-  const toggleDrill = (accountId: number) => {
-    setDrill((current) => {
-      const existing = current.find((d) => d.accountId === accountId)
-      if (existing) return current.filter((d) => d.accountId !== accountId)
-      if (current.length >= MAX_DRILL) return current
-      const used = new Set(current.map((d) => d.slot))
-      const slot = Array.from({ length: MAX_DRILL }, (_, i) => i).find((s) => !used.has(s)) ?? 0
-      return [...current, { accountId, slot }]
-    })
+  const updateDrill = (ids: number[]) => {
+    const slots = new Set(drill.filter(d => ids.includes(d.accountId)).map(d => d.slot))
+    setDrill(ids.map(accountId => {
+      const existing = drill.find(d => d.accountId === accountId)
+      if (existing) return existing
+      const slot = PALETTE.findIndex((_, i) => !slots.has(i))
+      slots.add(slot)
+      return { accountId, slot }
+    }))
   }
-
-  // Segmented hands back the FULL next selection in options order; slots are still
-  // assigned one at a time, so the diff is replayed through toggleDrill — removing an
-  // account never repaints the survivors (dataviz: colour follows the entity, not its rank).
-  const syncDrill = (values: string[]) => {
-    const next = new Set(values.map(Number))
-    for (const { accountId } of drill) if (!next.has(accountId)) toggleDrill(accountId)
-    for (const id of next) if (!drill.some((d) => d.accountId === id)) toggleDrill(id)
+  const picks = drill.map(d => d.accountId)
+  const toggleDrill = (id: number) => {
+    if (picks.includes(id)) updateDrill(picks.filter(v => v !== id))
+    else if (picks.length < MAX_DRILL) updateDrill([...picks, id])
+    else setReplacement(id)
+  }
+  const viewComparison = () => {
+    const input = document.querySelector<HTMLInputElement>('.networth-page .comparison-finder input')
+    input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'center' })
   }
 
   // Quarterly, a month is picked, and the server answered empty: nothing had closed by then.
@@ -600,7 +638,32 @@ export default function NetWorthPage() {
 
   // Components sit under their parent aggregate (table indent + chip adjacency),
   // not at their raw sheet-column sort position.
-  const orderedAccounts = useMemo(() => (data ? nestComponents(data.accounts) : []), [data])
+  const balances = new Map(data?.series.map(s => [s.account_id, s.values]))
+  const ownerOf = (a: AccountOut) => a.person_id == null ? 'Joint' :
+    orderedPeople.find(p => p.id === a.person_id)?.name ?? `Owner ${a.person_id}`
+  const accountName = (a: AccountOut) => {
+    const duplicates = data?.accounts.filter(other => other.name === a.name) ?? []
+    if (duplicates.length < 2) return a.name
+    const extra = [ownerOf(a), GROUP_LABELS[a.group]]
+    if (duplicates.some(d => d.id !== a.id && d.person_id === a.person_id && d.group === a.group)) extra.push(a.slug)
+    return [a.name, ...extra].join(' · ')
+  }
+  const groupFor = (a: AccountOut) => grouping === 'owner' ? ownerOf(a) : grouping === 'group' ? GROUP_LABELS[a.group] : ''
+  const keyOf = (a: AccountOut) => {
+    const values = balances.get(a.id) ?? []
+    return order.startsWith('change') ? movement(values, viewedIndex) : values[viewedIndex] == null ? null : Number(values[viewedIndex])
+  }
+  const orderedAccounts = nestComponents([...(data?.accounts ?? [])].sort((a, b) => {
+    const group = groupFor(a).localeCompare(groupFor(b))
+    if (group || order === 'default') return group
+    const x = keyOf(a), y = keyOf(b)
+    return x === null || y === null ? Number(x === null) - Number(y === null) : order.endsWith('asc') ? x - y : y - x
+  }))
+  const accountOptions = orderedAccounts.map(a => {
+    const pick = drill.find(d => d.accountId === a.id)
+    return { id: a.id, name: accountName(a), search: `${ownerOf(a)} ${GROUP_LABELS[a.group]}`,
+      color: pick && `var(--chart-${pick.slot + 1})` }
+  })
 
   // The stack's own month adapter. A provisional month's note is its tooltip head's, in every mode
   // (2026-12-09 dialog surfaces, review minor 3).
@@ -729,6 +792,9 @@ export default function NetWorthPage() {
         {/* A scope that owns nothing has no honest chart to draw: the summary answers zeros,
             the series is flat, and ECharts picks a 0..1 axis over it (2026-09-09 audit item
             11). One sentence and the verb that fixes it, in place of tiles, charts and table. */}
+        {missingDrill && owner !== null && <p role="status">This account is unavailable for the selected owner.{' '}
+          <Link to={`/net-worth?section=accounts&owner=all&drill=${encodeURIComponent(missingDrill)}${viewedMonth ? '&month=' + viewedMonth.slice(0, 7) : ''}`}>Try all owners</Link>
+        </p>}
         {emptyScope ? (
           <div className="card-grid">
             <div className="card span-12">
@@ -913,7 +979,10 @@ export default function NetWorthPage() {
                   title="Account drill-down"
                   inlineTools
                   scrollLegend
-                  hint="Individual account balances over time — toggle accounts below or by clicking table rows."
+                  hint="Search or select a row to compare balances. Each color stays with its account."
+                  lede={`${viewedLabel} · ${changeHeader}`}
+                  controls={<ComparisonPicker noun="account" options={accountOptions} selected={picks}
+                    limit={MAX_DRILL} onChange={updateDrill} replacement={replacement} onCancel={() => setReplacement(null)} />}
                   ariaLabel="Line chart of the selected accounts’ balances over time"
                   option={drillOption}
                   instanceRef={accountLink.instanceRef}
@@ -929,36 +998,6 @@ export default function NetWorthPage() {
                   onLegendChange={onDrillLegendChange}
                   onDataZoom={onZoomWindow}
                   zoomWindow={zoomWindow}
-                  footer={
-                    <>
-                      <p className="drill-hint">
-                        Pick up to {MAX_DRILL} accounts to compare their history. Clicking rows in the
-                        accounts table below toggles them here too.
-                      </p>
-                      <Segmented
-                        variant="chips"
-                        multiple
-                        ariaLabel="Accounts to compare"
-                        options={orderedAccounts.map((account) => {
-                          const active = drill.find((d) => d.accountId === account.id)
-                          return {
-                            value: String(account.id),
-                            label: (
-                              <>
-                                {active && <DrillSwatch slot={active.slot} />}
-                                {account.name}
-                              </>
-                            ),
-                            // Every palette slot spoken for: the rest go quiet rather than silently
-                            // refusing the click (theme.ts: never cycle past 8).
-                            disabled: active === undefined && drill.length >= MAX_DRILL,
-                          }
-                        })}
-                        value={drill.map((d) => String(d.accountId))}
-                        onChange={syncDrill}
-                      />
-                    </>
-                  }
                 />
 
                 <div className="card span-12 networth-accounts">
@@ -966,26 +1005,42 @@ export default function NetWorthPage() {
                     Accounts — {viewedLabel}
                     <InfoHint text="Each account's balance on the date named above and its change since the snapshot before it. Component accounts live inside a parent aggregate and are excluded from totals." />
                   </h2>
+                  <div className="account-tools">
+                    <select className="field-input" aria-label="Order accounts" value={order} onChange={e => setOrder(e.target.value)}>
+                      <option value="default">Account order</option>
+                      <option value="balance-desc">Highest balance</option><option value="balance-asc">Lowest balance</option>
+                      <option value="change-desc">Largest increase</option><option value="change-asc">Largest decrease</option>
+                    </select>
+                    <select className="field-input" aria-label="Group accounts" value={grouping} onChange={e => setGrouping(e.target.value)}>
+                      <option value="none">No grouping</option><option value="owner">By owner</option><option value="group">By group</option>
+                    </select>
+                    <button type="button" className="button" onClick={viewComparison}>View comparison ↑</button>
+                  </div>
                   <TableScroll label="Accounts table">
                   <table className="data-table">
                     <thead>
                       <tr>
                         <th className="col-identity">Account</th>
-                        <th>Group</th>
                         <th className="num">Balance</th>
+                        <th className="num">Change ($)</th>
                         <th className="num">{changeHeader}</th>
+                        <th>Group</th><th>Last 12 {granularity === 'monthly' ? 'months' : 'quarters'}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {orderedAccounts.map((account) => {
-                        const values = data?.series.find((s) => s.account_id === account.id)?.values ?? []
+                      {orderedAccounts.map((account, index) => {
+                        const group = groupFor(account)
+                        const header = grouping !== 'none' && (!account.is_component || !orderedAccounts.some(a => a.id === account.parent_account_id))
+                          && (index === 0 || groupFor(orderedAccounts[index - 1]) !== group)
+                        const values = balances.get(account.id) ?? []
                         const curr = viewedIndex >= 0 ? values[viewedIndex] : null
                         const prev = viewedIndex >= 1 ? values[viewedIndex - 1] : null
                         const pct = pctChange(curr, prev)
                         const active = drill.find((d) => d.accountId === account.id)
                         return (
+                          <Fragment key={account.id}>
+                          {header && <tr><th className="account-band" colSpan={6}>{group}</th></tr>}
                           <tr
-                            key={account.id}
                             className={account.is_component ? 'component-row row-click' : 'row-click'}
                             onClick={() => toggleDrill(account.id)}
                             data-selected={active !== undefined || undefined}
@@ -995,6 +1050,7 @@ export default function NetWorthPage() {
                               <button
                                 type="button"
                                 className="row-toggle"
+                                aria-label={accountName(account)}
                                 aria-pressed={active !== undefined}
                                 onClick={(e) => {
                                   e.stopPropagation()
@@ -1002,13 +1058,13 @@ export default function NetWorthPage() {
                                 }}
                               >
                                 {active && <DrillSwatch slot={active.slot} />}
-                                {account.name}
+                                {active && <span aria-hidden="true">✓ </span>}{accountName(account)}
                               </button>
                               {account.is_component && <span className="badge">component</span>}
                               {!account.is_active && <span className="badge">inactive</span>}
                             </td>
-                            <td>{GROUP_LABELS[account.group]}</td>
                             <td className="num">{formatCurrency(curr)}</td>
+                            <td className="num">{signed(movement(values, viewedIndex))}</td>
                             <td className="num">
                               {pct === null ? (
                                 '—'
@@ -1018,7 +1074,11 @@ export default function NetWorthPage() {
                                 </span>
                               )}
                             </td>
-                          </tr>
+                            <td>{GROUP_LABELS[account.group]}</td>
+                            <td className="account-trend" style={{ color: active && `var(--chart-${active.slot + 1})` }}>
+                              <BalanceTrend values={values.slice(Math.max(0, viewedIndex - 11), viewedIndex + 1)} />
+                            </td>
+                          </tr></Fragment>
                         )
                       })}
                     </tbody>
@@ -1026,16 +1086,17 @@ export default function NetWorthPage() {
                       <tfoot>
                         <tr>
                           <td className="col-identity" style={{ fontWeight: 600 }}>Net worth</td>
-                          <td />
                           <td className="num" style={{ fontWeight: 600 }}>
                             {formatCurrency(data.net_worth[viewedIndex])}
                           </td>
-                          <td className="num">{formatPct(data.mom_pct[viewedIndex])}</td>
+                          <td className="num">{signed(movement(data.net_worth, viewedIndex))}</td>
+                          <td className="num">{formatPct(data.mom_pct[viewedIndex])}</td><td colSpan={2} />
                         </tr>
                       </tfoot>
                     )}
                   </table>
                   </TableScroll>
+                  {orderedAccounts.length > 8 && <button type="button" className="button" onClick={viewComparison}>View comparison ↑</button>}
                   <p className="drill-hint" style={{ marginTop: '0.5rem' }}>
                     Component accounts are tracked inside an aggregate account and are excluded
                     from group totals and net worth.

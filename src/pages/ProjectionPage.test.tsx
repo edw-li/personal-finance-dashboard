@@ -485,7 +485,7 @@ describe('ProjectionPage', () => {
     expect(fetchTimeseries).not.toHaveBeenCalled()
     expect(screen.getAllByTestId('echart')).toHaveLength(1)
     await openTrend()
-    expect(await screen.findByText(/Second-degree polynomial best-fit/)).toBeTruthy()
+    expect(await screen.findByText(/The dashed extension/)).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Historical trend' }).getAttribute('aria-selected')).toBe('true')
     openPlanning()
     expect(screen.getByLabelText(/Projected investable balance over the next/)).toBeTruthy()
@@ -525,7 +525,7 @@ describe('ProjectionPage', () => {
     renderPage()
     await openTrend()
 
-    expect(await screen.findByText(/Second-degree polynomial best-fit/)).toBeTruthy()
+    expect(await screen.findByText(/The dashed extension/)).toBeTruthy()
     expect(screen.getAllByTestId('echart')).toHaveLength(2)
   })
 
@@ -1037,7 +1037,7 @@ describe('ProjectionPage — dual-career retirements (2026-08-28 spec §4.3)', (
     )
     // Historical exploration is separate and does not acquire retirement annotations.
     await openTrend()
-    await waitFor(() => expect(screen.getAllByTestId('echart')[1]?.getAttribute('data-marks')).toBe(''))
+    await waitFor(() => expect(screen.getAllByTestId('echart')[1]?.getAttribute('data-marks')).toBe('Aug 2026='))
   })
 
   it('renders the server refusal verbatim — nothing invented, nothing translated', async () => {
@@ -1180,7 +1180,7 @@ describe('ProjectionPage — surface polish (2026-09-13 spec §12)', () => {
   it('renders the trend intro as the trend card’s lede', async () => {
     renderPage()
     await openTrend()
-    const intro = await screen.findByText(/A second-degree curve fitted to every recorded net-worth snapshot/)
+    const intro = await screen.findByText(/The curve uses recorded balances only/)
     expect(intro.closest('.chart-lede')).not.toBeNull()
     expect(intro.closest('.chart-card')).not.toBeNull()
     expect(document.querySelector('.projection-view-intro')).toBeNull()
@@ -1191,16 +1191,12 @@ describe('ProjectionPage — surface polish (2026-09-13 spec §12)', () => {
     renderPage()
     await openTrend()
     expect(await screen.findByText(TREND_TITLE)).toBeTruthy()
-    const lede = screen.getByText(/A second-degree curve fitted to every recorded net-worth snapshot/)
-    expect(lede.textContent).toBe(
-      "A second-degree curve fitted to every recorded net-worth snapshot, in nominal dollars, extended 10 years. It is not a forecast and uses none of your plan's assumptions.",
-    )
-    expect(screen.getByText(/Its reach is set by the 1Y–40Y chips/).textContent).toContain(
-      'Its reach is set by the 1Y–40Y chips; the planning horizon and "plan until" do not change it.',
-    )
+    const lede = screen.getByText(/The curve uses recorded balances only/)
+    expect(lede.textContent).toContain('The dashed extension through Aug 2036 is not a forecast.')
+    expect(screen.getByRole('button', { name: 'Planning workspace →' })).toBeTruthy()
     // The lede follows the span chip.
     fireEvent.click(within(screen.getByRole('group', { name: /trend span/i })).getByRole('button', { name: '40Y' }))
-    expect(screen.getByText(/extended 40 years\. It is not a forecast/)).toBeTruthy()
+    expect(screen.getByText(/through Aug 2066 is not a forecast/)).toBeTruthy()
   })
 
   it('keeps the assumptions fine print in the compare card, out of the knobs column', async () => {

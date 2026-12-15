@@ -373,14 +373,7 @@ const HOLLOW_DOT = { color: withAlpha(PALETTE[0], 0), borderColor: PALETTE[0], b
  *  §K2 — lane K computes them; empty for a replayed cache, when every dot draws filled). */
 type SnapshotFlags = Partial<Pick<NetWorthTimeseries, 'provisional' | 'recorded_on'>>
 
-/**
- * The sheet's "Net Worth over Time (Projected)": actual snapshots as blue dots — a provisional
- * one hollow — the second-degree polynomial best-fit as a solid orange curve drawn over history
- * AND the future (so fit-vs-dots stays visible, like Excel's trendline), extended to the SAME
- * final month as the investable chart — one horizon per page. No wash (the curve is a
- * fit, not an accumulation). A refused fit (null) drops the curve, never the dots — the
- * page's hint says why. Returns null under two points.
- */
+/** Split the fit at the last observation. Both segments share a legend and CSV column. */
 export function netWorthProjectionOption(
   history: Pick<NetWorthTimeseries, 'months' | 'net_worth'> & SnapshotFlags,
   fit: PolyTrendFit | null,
@@ -389,7 +382,11 @@ export function netWorthProjectionOption(
   { selected }: { selected?: Record<string, boolean> } = {},
 ): EChartsOption | null {
   if (history.months.length < 2) return null
-  const months = projectionMonths(history, startMonth, years)
+  const months = fit ? projectionMonths(history, startMonth, years) : history.months
+  const last = history.months.length - 1
+  const extension = fit !== null && months.length > last + 1
+  const fitted = fit && months.map(m => positive(fit.valueAt(m)))
+  const anchor = formatMonth(history.months[last])
   // A provisional snapshot's month says why its dot is hollow, beside the month — T1's sentence,
   // the one utils/asOf.ts provisionalNote every net-worth chart shares (folded in at merge).
   const headNote = (index: number) =>
@@ -403,7 +400,19 @@ export function netWorthProjectionOption(
     dataZoom: timeZoom(months, 'all'),
     grid: grid('fan'),
     legend: { ...legendFor(legendData.length, selected), data: legendData },
-    tooltip: axisTooltip({ unit: 'money', headNote }),
+    tooltip: axisTooltip({
+      unit: 'money', headNote,
+      omit: p => p.seriesIndex === 2 && p.dataIndex === last,
+      rowSuffix: p => (p.dataIndex ?? 0) > last ? '(extended)' : null,
+      footer: (index, params) => {
+        const actual = Number(history.net_worth[index])
+        const value = fitted?.[index]
+        if (value === undefined || !Number.isFinite(value) || !(actual > 0)
+          || !NET_WORTH_PROJECTION_SERIES.every(name => params.some(p => p.seriesName === name))) return []
+        const delta = Math.round((actual - value) * 100) / 100
+        return [`Recorded − fitted · ${delta > 0 ? '+' : ''}${formatCurrency(delta)}`]
+      },
+    }),
     xAxis: monthAxis(months.map(formatMonth)),
     // Log scale (user-requested departure from the zero-anchored rule — a log axis HAS no
     // zero): equal steps are equal multiples, so decades of growth can't squash the early
@@ -413,7 +422,7 @@ export function netWorthProjectionOption(
       {
         name: NET_WORTH_PROJECTION_SERIES[0],
         type: 'scatter',
-        symbolSize: 6,
+        symbolSize: (_value: unknown, p: { dataIndex: number }) => p.dataIndex === last ? 10 : 6,
         color: PALETTE[0],
         // Above the curve, so the dots stay visible where it passes through them.
         z: 3,
@@ -426,17 +435,25 @@ export function netWorthProjectionOption(
             : { value: positive(Number(value)), itemStyle: { ...HOLLOW_DOT }, explainNote: note }
         }),
       },
-      ...(fit === null
-        ? []
-        : [
-            {
-              ...LINE,
-              name: NET_WORTH_PROJECTION_SERIES[1],
-              color: PALETTE[1],
-              z: 2,
-              data: months.map((m) => positive(fit.valueAt(m))),
-            },
-          ]),
+      ...(fitted ? [{
+        ...LINE, name: NET_WORTH_PROJECTION_SERIES[1], color: PALETTE[1], z: 2,
+        data: fitted.slice(0, last + 1),
+      }] : []),
+      ...(extension && fitted ? [{
+        ...LINE, name: NET_WORTH_PROJECTION_SERIES[1], color: PALETTE[1], z: 2,
+        lineStyle: { ...LINE.lineStyle, type: 'dashed' as const },
+        data: fitted.map((v, i) => i < last ? NaN : v),
+        markLine: {
+          silent: true, symbol: 'none',
+          lineStyle: { color: MUTED, width: 1, type: 'dashed' as const },
+          label: { color: MUTED, position: 'insideEndTop' as const, formatter: `Last record · ${anchor}` },
+          data: [{ xAxis: anchor }],
+        },
+        markArea: {
+          silent: true, itemStyle: { color: withAlpha(PALETTE[0], 0.06) },
+          data: [[{ xAxis: anchor }, { xAxis: formatMonth(months[months.length - 1]) }] as [{ xAxis: string }, { xAxis: string }]],
+        },
+      }] : []),
     ],
   }
 }

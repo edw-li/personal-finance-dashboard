@@ -439,7 +439,9 @@ describe('netWorthProjectionOption', () => {
     expect(dots.name).toBe(NET_WORTH_PROJECTION_SERIES[0])
     expect(dots.type).toBe('scatter')
     expect(dots.color).toBe(PALETTE[0])
-    expect(dots.symbolSize).toBe(6)
+    const size = dots.symbolSize as unknown as (v: number, p: { dataIndex: number }) => number
+    expect(size(101000, { dataIndex: 1 })).toBe(6)
+    expect(size(102010, { dataIndex: 2 })).toBe(10)
     // Unpadded: on a category axis the shorter series simply ends where history does.
     expect(dots.data).toEqual([100000, 101000, 102010])
   })
@@ -451,9 +453,14 @@ describe('netWorthProjectionOption', () => {
     expect(trend.type).toBe('line')
     expect(trend.color).toBe(PALETTE[1])
     expect(trend.areaStyle).toBeUndefined()
-    expect(trend.data).toHaveLength(15)
+    expect(trend.data).toHaveLength(3)
+    const extension = option.series[2]
+    expect(extension).toMatchObject({ name: trend.name, lineStyle: { type: 'dashed' },
+      markLine: { data: [{ xAxis: 'Aug 2026' }] } })
+    expect(extension.data[1]).toBeNaN()
+    expect(extension.data[2]).toBe(trend.data[2])
     expect(trend.data[0]).toBe(100000) // FIT.valueAt('2026-06-01')
-    expect(trend.data[14]).toBe(123456)
+    expect(extension.data[14]).toBe(123456)
     expect(dots.z).toBeGreaterThan(trend.z)
   })
 

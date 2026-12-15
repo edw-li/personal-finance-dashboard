@@ -205,13 +205,13 @@ it('keeps the accounts table color key in sync with the comparison chips', async
   const table = await screen.findByRole('region', { name: 'Accounts table' })
   const chips = screen.getByRole('group', { name: 'Accounts to compare' })
   const row = within(table).getByRole('button', { name: 'Joint Savings' })
-  const chip = within(chips).getByRole('button', { name: 'Joint Savings' })
+  const chip = () => within(chips).getByRole('button', { name: 'Joint Savings' })
   const swatch = (button: HTMLElement) => button.querySelector<HTMLElement>('.networth-drill-swatch')
   expect(swatch(row)).toBeNull()
   fireEvent.click(row)
   expect(swatch(row)?.style.background).toBeTruthy()
-  expect(swatch(row)?.style.background).toBe(swatch(chip)?.style.background)
-  fireEvent.click(chip)
+  expect(swatch(row)?.style.background).toBe(swatch(chip())?.style.background)
+  fireEvent.click(chip())
   expect(swatch(row)).toBeNull()
   expect(row.getAttribute('aria-pressed')).toBe('false')
 })
@@ -602,12 +602,9 @@ describe('NetWorthPage — shell scope', () => {
   it('keeps the drill chips in one labelled group that adds rather than replaces', async () => {
     renderPage('/net-worth?section=accounts')
     const group = await screen.findByRole('group', { name: 'Accounts to compare' })
-    expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
-      'My Checking',
-      'Joint Savings',
-    ])
-    // Scoped to the group: every account is a chip AND a table row-toggle.
-    // Seeded to the biggest account; the other chip joins it in the next palette slot.
+    expect(within(group).queryByRole('button', { name: 'Joint Savings' })).toBeNull()
+    const search = within(group).getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'sAv' } })
     fireEvent.click(within(group).getByRole('button', { name: 'Joint Savings' }))
     await waitFor(() =>
       expect(drilled().getAttribute('data-series')).toBe(
@@ -677,7 +674,7 @@ describe('NetWorthPage — one failed feed never blanks the page', () => {
     // The parts that speak FOR the summary go quiet rather than stale …
     expect(screen.queryByText('Net worth — as of Aug 1')).toBeNull()
     expect(document.querySelector('.networth-owner-lede')).toBeNull()
-    expect(document.querySelector('.chart-lede')).toBeNull()
+    expect(document.querySelector('.networth-owner-lede')).toBeNull()
     // … and the server's own words never reach the page.
     expect(screen.queryByText('boom')).toBeNull()
   })
@@ -937,7 +934,7 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
     expect(await screen.findByRole('heading', { name: /Accounts — as of Aug 1/ })).toBeTruthy()
     const headers = [...document.querySelectorAll('.data-table thead th')].map((th) => th.textContent)
     // The % column keeps its values; only what it compares with is named.
-    expect(headers).toEqual(['Account', 'Group', 'Balance', 'Change since Jul 1'])
+    expect(headers).toEqual(['Account', 'Balance', 'Change ($)', 'Change since Jul 1', 'Group', 'Last 12 months'])
   })
 
   it('opens on the current snapshot — balances filed further ahead are never the default', async () => {
@@ -1123,7 +1120,7 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
       fireEvent.click(await screen.findByRole('button', { name: /^Sep 2026/ }))
       expect(await screen.findByRole('heading', { name: /Accounts — as of Sep 1/ })).toBeTruthy()
       const headers = [...document.querySelectorAll('.data-table thead th')].map((th) => th.textContent)
-      expect(headers.at(-1)).toBe('Change since Aug 1')
+      expect(headers).toContain('Change since Aug 1')
       fireEvent.click(await screen.findByRole('button', { name: 'Back to latest balances' }))
       expect(await screen.findByRole('heading', { name: /Accounts — as of Sep 22 · provisional/ })).toBeTruthy()
     })

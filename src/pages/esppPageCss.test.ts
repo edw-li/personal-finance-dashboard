@@ -52,7 +52,7 @@ describe('EsppPage.css — the tables’ rows move (2026-12-09 dialog polish spe
     // The actions cells are flex boxes, not table cells: their own hairline (panels.css) was always
     // drawn, and nothing here reaches it.
     expect(declarationsFor('.espp-page .row-actions')).toContain('display: flex;')
-    expect(() => declarationsFor('.espp-scroll .data-table td.row-actions')).toThrow()
+    expect(declarationsFor('.espp-scroll .data-table td.row-actions')).toContain('position: static;')
   })
 
   it('leaves one rule over a totals row, where the collapsed table merged two', () => {

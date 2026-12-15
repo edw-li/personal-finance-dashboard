@@ -236,3 +236,14 @@
 .espp-form-actions { grid-column: 1 / -1; flex-wrap: wrap; align-items: center; }
 .espp-form-actions .button { white-space: nowrap; }
 .espp-form-actions .error-banner { flex-basis: 100%; margin: 0; }
+
+/* Keep the entire scroll range usable when the two sticky edges no longer fit. */
+.espp-scroll { container: espp-ledger / inline-size; scroll-padding-inline: .5rem; }
+@container espp-ledger (max-width: 60rem) {
+  .espp-scroll .data-table:has(td.row-actions) th:last-child,
+  .espp-scroll .data-table td.row-actions,
+  .espp-scroll .data-table :is(th, td).col-identity {
+    position: static;
+    box-shadow: none;
+  }
+}

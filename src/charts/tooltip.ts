@@ -13,6 +13,7 @@ export type TooltipUnit = 'money' | 'percent' | 'shares'
 
 /** The echarts params subset the formatters read (the runtime object carries more). */
 export interface AxisTooltipParam {
+  seriesIndex?: number
   seriesName?: string
   seriesType?: string
   marker?: string
@@ -24,6 +25,8 @@ export interface AxisTooltipParam {
 }
 
 export interface AxisTooltipOptions {
+  /** A split line can share its joining point without printing it twice. */
+  omit?: (param: AxisTooltipParam) => boolean
   /** Picks the value formatter: full currency (default), unsigned percent, shares. */
   unit?: TooltipUnit
   /** Stack members: sorted by value desc and totalled. */
@@ -161,7 +164,7 @@ export function axisTooltip(options: AxisTooltipOptions = {}) {
   }
 
   const formatter = brandTooltip((params: unknown): string => {
-    const list = (Array.isArray(params) ? params : [params]).filter(Boolean) as AxisTooltipParam[]
+    const list = (Array.isArray(params) ? params : [params]).filter(p => p && !options.omit?.(p)) as AxisTooltipParam[]
     if (list.length === 0) return ''
     const head = list.find((p) => p.axisValueLabel)?.axisValueLabel ?? ''
     const groupRows = list.filter((p) => groupSet.has(nameOf(p))).flatMap(valued)
