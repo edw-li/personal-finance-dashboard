@@ -90,6 +90,47 @@ const subRows = (container: HTMLElement) =>
 afterEach(cleanup)
 
 describe('Tax breakdown', () => {
+  it.each([
+    ['230429.01', '$230,429.01'],
+    ['230428.99', '$230,428.99'],
+  ])('shows the bar when rounding puts the reported total at %s and keeps the original figures', (total, displayed) => {
+    const summary = summaryFixture()
+    summary.totals.total_tax = total
+    render(<SummaryPanel summary={summary} filingStatus="single" />)
+    const figure = screen.getByRole('figure', { name: 'Estimated tax by category' })
+    expect(screen.getByText(displayed, { selector: '.stat-value-figure' })).toBeTruthy()
+    expect(within(figure).getByText('Federal · $100,000.00')).toBeTruthy()
+    expect(within(figure).getByText('State · $100,000.00')).toBeTruthy()
+    expect(within(figure).getByText('Payroll · $30,429.00')).toBeTruthy()
+    const segments = figure.querySelectorAll<HTMLElement>('.tax-breakdown-bar span')
+    expect(Array.from(segments).reduce((sum, part) => sum + Number(part.style.flexGrow), 0)).toBeCloseTo(1, 6)
+  })
+
+  it('bounds rounding by the number of jurisdiction lines and excludes per-person detail', () => {
+    const summary = twoEarnerSummary()
+    summary.niit = { ...summary.capital_gains, tax: '0.01' }
+    const panel = (total_tax: string) => (
+      <SummaryPanel summary={{ ...summary, totals: { ...summary.totals, total_tax } }} filingStatus="married_joint" />
+    )
+    // Seven tax lines sum to $229,529.01. The four per-person rows add no rounding allowance.
+    const view = render(panel('229529.04'))
+    expect(screen.getByRole('figure')).toBeTruthy()
+    view.rerender(panel('229529.05'))
+    expect(screen.queryByRole('figure')).toBeNull()
+    view.rerender(panel('229528.97'))
+    expect(screen.queryByRole('figure')).toBeNull()
+  })
+
+  it('never draws an empty bar when every line rounds to zero', () => {
+    const summary = summaryFixture()
+    for (const row of [summary.federal, summary.state, summary.medicare, summary.social_security, summary.disability]) {
+      row.tax = '0.00'
+    }
+    summary.totals.total_tax = '0.01'
+    render(<SummaryPanel summary={summary} filingStatus="single" />)
+    expect(screen.queryByRole('figure')).toBeNull()
+  })
+
   it('counts each payroll line once, combines investment taxes, and keeps per-person detail', () => {
     const summary = twoEarnerSummary()
     summary.capital_gains = { ...summary.capital_gains, tax: '21.93' }

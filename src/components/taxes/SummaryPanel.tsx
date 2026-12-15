@@ -81,25 +81,30 @@ function jurisdictionRows(summary: TaxSummaryOut): DetailRow[] {
   ]
 }
 
-/** A visual index to the rows. Use the reported line amounts once, excluding
- * explanatory per-person rows. Only draw parts of a whole when they reconcile. */
+/** Count each jurisdiction once. Per-person rows only explain their parent. */
 function TaxBreakdown({ rows, total }: { rows: DetailRow[]; total: string }) {
   const cents = Math.round(Number(total) * 100)
   if (!Number.isSafeInteger(cents) || cents <= 0) return null
   const amounts = { Federal: 0, State: 0, Payroll: 0, Investments: 0 }
+  let lineCount = 0
   for (const row of rows) {
     if (row.tax === null) continue // Older summaries omit NIIT.
     const value = Math.round(Number(row.tax) * 100)
     if (!Number.isSafeInteger(value) || value < 0) return null
     amounts[row.group] += value
+    lineCount++
   }
-  if (taxGroups.reduce((sum, group) => sum + amounts[group], 0) !== cents) return null
+  // The API rounds each line and the overall total independently to cents.
+  // For n lines the two sums can differ by at most floor(n / 2) cents.
+  const lineCents = taxGroups.reduce((sum, group) => sum + amounts[group], 0)
+  if (!Number.isSafeInteger(lineCents) || lineCents === 0) return null
+  if (Math.abs(lineCents - cents) > Math.floor(lineCount / 2)) return null
   const parts = taxGroups.filter(group => amounts[group] > 0)
   return (
     <figure className="tax-breakdown" aria-label="Estimated tax by category">
       <div className="tax-breakdown-bar" aria-hidden="true">
         {parts.map(group => (
-          <span key={group} data-tax-group={group} style={{ flexGrow: amounts[group] / cents }} />
+          <span key={group} data-tax-group={group} style={{ flexGrow: amounts[group] / lineCents }} />
         ))}
       </div>
       <figcaption>
