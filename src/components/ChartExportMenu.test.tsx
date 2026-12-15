@@ -58,7 +58,7 @@ describe('ChartExportMenu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'PNG' }))
     await waitFor(() => expect(downloadDataUrl).toHaveBeenCalledWith('data:image/png;base64,CAPTIONED', 'net-worth.png'))
     expect(captionedPng).toHaveBeenCalledWith('data:image/png;base64,RAW', expect.objectContaining({
-      title: 'Net worth', caption: 'as of Aug 14, 2026', surface: '#171a21', ink: '#e6e9ef', muted: '#8b93a3', exportedOn: expect.stringMatching(/\w{3} \d{1,2}, \d{4}/),
+      title: 'Net worth', caption: 'as of Aug 14, 2026', surface: '#171d27', ink: '#e8ecf3', muted: '#a2aec0', exportedOn: expect.stringMatching(/\w{3} \d{1,2}, \d{4}/),
     }))
   })
 

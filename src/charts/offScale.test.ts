@@ -5,14 +5,14 @@ import { offScaleMarkPoint, offScaleMarks } from './offScale'
 // Moved from grammar.test.ts with the code (charts/offScale.ts).
 describe('off-scale markers', () => {
   it('offScaleMarkPoint pins clipped values to the edge with their true value and an arrow', () => {
-    const up = offScaleMarkPoint([{ x: 'Aug 2023', value: 25937.48 }], { edge: 12000, direction: 'up', color: '#e6e9ef', unit: 'money' })
+    const up = offScaleMarkPoint([{ x: 'Aug 2023', value: 25937.48 }], { edge: 12000, direction: 'up', color: '#e8ecf3', unit: 'money' })
     expect(up).toEqual({
       silent: true,
       symbol: 'triangle',
       symbolSize: 8,
       symbolRotate: 0,
-      itemStyle: { color: '#e6e9ef' },
-      label: { show: true, color: '#8b93a3', fontSize: 11, position: 'bottom' },
+      itemStyle: { color: '#e8ecf3' },
+      label: { show: true, color: '#a2aec0', fontSize: 11, position: 'bottom' },
       data: [{ name: 'Aug 2023', coord: ['Aug 2023', 12000], value: 25937.48, label: { formatter: '$25.9K ↑' } }],
     })
     const down = offScaleMarkPoint([{ x: 'Sep 2023', value: -10.7312, lift: 13 }], { edge: -1, direction: 'down', color: '#3987e5', unit: 'percent' })

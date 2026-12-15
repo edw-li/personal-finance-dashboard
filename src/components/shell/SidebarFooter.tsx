@@ -30,7 +30,7 @@ export function getLastSystemStatus(): SystemStatus | null {
 // Keep deployment and build on the signed-in address as well as Settings › Data › System.
 export default function SidebarFooter({ buildHash }: { buildHash: string }) {
   const { email, logout } = useAuth()
-  const { theme, resolved, setTheme, density, setDensity } = useTheme()
+  const { theme, resolved, setTheme } = useTheme()
   const [open, setOpen] = useState(false)
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -96,23 +96,20 @@ export default function SidebarFooter({ buildHash }: { buildHash: string }) {
     }}>
       <button type="button" ref={trigger} className="account-trigger" aria-label="Account menu"
         title="Account menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-        <CircleUserRound size={18} aria-hidden="true" />
+        <CircleUserRound size={16} aria-hidden="true" />
         {email ? <span className={`sidebar-footer-email${nonProd ? ' is-nonprod' : ''}`} title={identity}>{email}</span> : <span>Account</span>}
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && <div className="account-options" role="group" aria-label="Account preferences" id={id} ref={menu}>
-        {email && <span className="account-mobile-identity">{identity}</span>}
+        {email && <div className="account-identity">{email}<span>{environment && `${environment} · `}build {buildHash}</span></div>}
+        <Link to="/settings?section=account#appearance" onClick={close}>
+          <Settings size={16} aria-hidden="true" />Account settings
+        </Link>
         <button type="button" onClick={onToggleTheme} aria-label={themeLabel} title={themeLabel}>
           {resolved === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
           {next === 'light' ? 'Light theme' : 'Dark theme'}
         </button>
-        <button type="button" aria-pressed={density === 'compact'}
-          onClick={() => setDensity(density === 'compact' ? 'comfortable' : 'compact')}>
-          Compact layout <span className="density-switch" aria-hidden="true" />
-        </button>
-        <Link to="/settings?section=account#appearance" onClick={close}>
-          <Settings size={16} aria-hidden="true" />Account settings
-        </Link>
+        <hr />
         <button type="button" className="account-signout" onClick={logout}>
           <LogOut size={16} aria-hidden="true" />Log out
         </button>

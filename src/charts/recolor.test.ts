@@ -97,11 +97,7 @@ describe('recolorOption', () => {
   })
 })
 
-// The dark set spends four hexes on two token names each (#1e222c, #262b36, #3987e5,
-// #c98500) while the light set splits three of them — warn/palette[3] is NOT split, since
-// tokens.ts keeps one amber per theme, so both names write #996500 — so the map has to
-// elect a winner per hex, and the ramp's shared step has to survive inside a visualMap
-// array. Pinned here because the election lives in one easily-reordered list in recolor.ts.
+// Shared colors need the correct light counterpart both alone and inside a ramp.
 describe('shared dark hexes', () => {
   it('elects the meaning that reaches an option, and keeps ramp position inside arrays', () => {
     const out = recolorOption(
@@ -110,7 +106,8 @@ describe('shared dark hexes', () => {
         ramp: [DARK.sequential[5], DARK.sequential[6], DARK.sequential[7]],
         pairOnly: [DARK.palette[0]], // a one-color array is a color, not a scale
         bar: DARK.palette[3], // === DARK.warn
-        panel: DARK.surface2, // === DARK.gridLine
+        panel: DARK.surface2,
+        grid: DARK.gridLine,
         edge: DARK.border, // === DARK.axisLine
       },
       lightFromDark,
@@ -120,6 +117,7 @@ describe('shared dark hexes', () => {
     expect(out.pairOnly).toEqual([LIGHT.palette[0]])
     expect(out.bar).toBe(LIGHT.palette[3])
     expect(out.panel).toBe(LIGHT.surface2)
+    expect(out.grid).toBe(LIGHT.gridLine)
     expect(out.edge).toBe(LIGHT.border)
   })
 

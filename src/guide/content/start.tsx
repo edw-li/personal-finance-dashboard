@@ -104,7 +104,7 @@ export const START_CARDS: GuideCard[] = [
           <h4>The footer</h4>
           <p>
             Hover your address in the sidebar to see the deployment and build. Open the account menu
-            to change theme or density, open account settings, or <b className="guide-label">Log out</b>.
+            to switch themes or <b className="guide-label">Log out</b>. To change density, choose <b className="guide-label">Account settings</b> and look under Appearance.
           </p>
         </div>
       </div>

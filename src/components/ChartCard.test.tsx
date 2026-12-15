@@ -216,14 +216,14 @@ describe('ChartCard reserved rows (motion spec §7)', () => {
   })
 })
 
-describe('ChartCard persistent interactions', () => {
+describe('ChartCard inspection and expansion', () => {
   const history = { xAxis: { type: 'category', data: ['Jul', 'Aug', 'Sep'] }, series: [{ type: 'line', name: 'Net worth', data: [100, 200, 300] }], dataZoom: [{ type: 'inside', startValue: 0 }] } as EChartsOption
   const selection: ChartSelection = { kind: 'period', id: 'aug', period: '2026-08-01', label: 'August', values: [{ label: 'Net worth', value: 200, unit: 'USD' }], source: { href: '/net-worth?month=2026-08', label: 'Open August records' } }
-  it('pins a source-backed selection and expands the same live canvas and connection group', () => {
+  it('opens a source-backed selection and expands the same live canvas and connection group', () => {
     render(<DetailPanelProvider><ChartCard {...base} option={history} group="wealth" selectionAdapter={() => selection} /></DetailPanelProvider>)
     const canvas = screen.getByTestId('echart')
     fireEvent.click(canvas)
-    expect(screen.getByText('Pinned: August')).toBeTruthy()
+    expect(screen.queryByText(/^Pinned:/)).toBeNull()
     expect(screen.getByRole('link', { name: 'Open August records' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Expand Net worth' }))
     expect(screen.getByTestId('echart')).toBe(canvas)
@@ -231,10 +231,9 @@ describe('ChartCard persistent interactions', () => {
     expect(canvas.getAttribute('data-group')).toBe('wealth')
     fireEvent.click(screen.getByRole('button', { name: 'Close expanded Net worth' }))
     expect(screen.getByTestId('echart')).toBe(canvas)
-    expect(screen.getByText('Pinned: August')).toBeTruthy()
-    // Decision D23: putting Expand away opens no modal over the page — the pin stays, Show details opens it.
+    expect(screen.queryByText(/^Pinned:/)).toBeNull()
     expect(screen.queryByRole('dialog', { name: 'August' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    fireEvent.click(screen.getByTestId('echart'))
     expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
   })
   // 2026-09-23 spec §C10: a drill docks the detail panel and the page narrows around the chart —
@@ -353,18 +352,16 @@ describe('ChartCard persistent interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close expanded Net worth' }))
     expect(screen.getByTestId('echart').getAttribute('data-height')).toBe('320')
   })
-  it('names the panel after the selection, keeps the chart title as its subtitle, and the pin strip announces only its text', () => {
+  it('names the panel after the selection without adding a persistent control to the chart', () => {
     render(<DetailPanelProvider><ChartCard {...base} option={history} selectionAdapter={() => selection} /></DetailPanelProvider>)
     fireEvent.click(screen.getByTestId('echart'))
     expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
     expect(document.querySelector('.dialog-subtitle')?.textContent).toBe('Net worth')
-    // role="status" on the text span only (audit D3): a re-pin never re-announces the buttons.
-    const strip = document.querySelector('.chart-selection-summary') as HTMLElement
-    expect(strip.getAttribute('role')).toBeNull()
-    expect(strip.querySelector('[role="status"]')?.textContent).toBe('Pinned: August')
+    expect(document.querySelector('.chart-selection-summary')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    fireEvent.click(screen.getByTestId('echart'))
     expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull()
   })
@@ -387,7 +384,7 @@ describe('ChartCard persistent interactions', () => {
     expect(screen.getByText('Details for August')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
     expect(screen.queryByRole('dialog', { name: 'August' })).toBeNull()
-    expect(screen.getByText('Pinned: August')).toBeTruthy()
+    expect(screen.queryByText(/^Pinned:/)).toBeNull()
     expect(screen.getByText('No open details')).toBeTruthy()
   })
   it('shows one chart detail at a time and restores its live content with Back', () => {
@@ -418,13 +415,13 @@ describe('ChartCard persistent interactions', () => {
     render(<ChartCard {...base} option={history} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['August', 200]] })} rowSelection={() => selection} />)
     fireEvent.click(screen.getByRole('button', { name: 'Table' }))
     fireEvent.click(screen.getByRole('button', { name: 'Inspect August' }))
-    expect(screen.getByText('Pinned: August')).toBeTruthy()
+    expect(screen.getByRole('article', { name: 'August selected values' })).toBeTruthy()
     expect(screen.getAllByRole('link', { name: 'Open August records' })).toHaveLength(2)
   })
   it('immediately removes a stale owner selection and its panel on scope change', () => {
     const changed = vi.fn()
     const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} onSelectionChange={changed} selectionScopeKey="owner:1" /></DetailPanelProvider>)
-    expect(screen.getByText('Pinned: August')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
     rerender(<DetailPanelProvider><ChartCard {...base} option={history} selection={selection} onSelectionChange={changed} selectionScopeKey="owner:2" /></DetailPanelProvider>)
     expect(screen.queryByText('Pinned: August')).toBeNull()
     expect(screen.queryByRole('dialog', { name: 'August' })).toBeNull()
@@ -588,11 +585,11 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
     expect(document.querySelector('.custom-about')?.textContent).toBe('What it shows.')
   })
 
-  it('opens every explain dialog at size m — a click, Show details, a selection the page sets', () => {
+  it('opens every explain dialog at size m — a click, a repeat click, a selection the page sets', () => {
     const { rerender } = render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} /></DetailPanelProvider>)
     fireEvent.click(screen.getByTestId('echart'))
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    fireEvent.click(screen.getByTestId('echart'))
     fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
     rerender(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selection={august} /></DetailPanelProvider>)
     expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
@@ -668,14 +665,15 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       expect(requests.at(-1)).toHaveProperty('accent', undefined)
     })
 
-    it('reads the pin back again on Show details — the colour the chart draws it in now', () => {
+    it('uses the new theme colour on a second click after closing', () => {
       click.params = { ...CLICK, color: '#3b82c4' }
       const instance = drawnIn(['#76b7b2', '#3b82c4', '#f28e2b'])
       render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} instanceRef={instance} /></DetailPanelProvider>)
       fireEvent.click(screen.getByTestId('echart'))
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
       instance.current = drawnIn(['#76b7b2', '#2f6fa8', '#f28e2b']).current // the light theme's twin
-      fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+      click.params = { ...CLICK, color: '#2f6fa8' }
+      fireEvent.click(screen.getByTestId('echart'))
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
       expect(accent()).toBe('#2f6fa8')
     })
@@ -687,18 +685,17 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
     beforeEach(() => { restoreFocusRules = installRealisticFocus() })
     afterEach(() => restoreFocusRules())
 
-    it('returns focus to Show details after a dialog a click on the chart opened — never to the page body', () => {
+    it('returns focus to the chart heading after closing details from a canvas click', () => {
       render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} /></DetailPanelProvider>)
       expect(document.activeElement).toBe(document.body)
       fireEvent.click(screen.getByTestId('echart'))
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-      const showDetails = screen.getByRole('button', { name: 'Show details' })
-      expect(document.activeElement).toBe(showDetails)
-      // Pinned already: the next click on the chart names the control at once.
-      showDetails.blur()
+      const heading = screen.getByRole('heading', { name: 'Net worth' })
+      expect(document.activeElement).toBe(heading)
+      heading.blur()
       fireEvent.click(screen.getByTestId('echart'))
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Net worth' }))
     })
 
     it('keeps the focused control as the way back when the reader opened it from one', () => {
@@ -713,7 +710,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
 
     // Review P1-1: in a browser a press on the canvas focuses the nearest focusable ancestor — the
     // shell's <main tabIndex={-1}> — so the caret is not "lost" and the dialog handed it back to <main>.
-    // Where the pin came from decides: a canvas click always comes back to Show details.
+    // A canvas click returns focus to the chart heading.
     describe('in a browser, where a press on the canvas focuses <main>', () => {
       const inMain = (card: ReactNode) => <DetailPanelProvider><main id="main" tabIndex={-1}>{card}</main></DetailPanelProvider>
       const pressCanvas = () => {
@@ -721,29 +718,29 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
         fireEvent.click(screen.getByTestId('echart'))
       }
 
-      it('returns to Show details from the generic adapter and from a page adapter alike', () => {
+      it('returns to the chart heading from the generic adapter and from a page adapter alike', () => {
         render(inMain(<ChartCard {...base} option={HISTORY} selectionUnit={USD} />))
         pressCanvas()
         expect(document.activeElement).not.toBe(document.getElementById('main'))
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
-        pressCanvas() // pinned already: the control is named at once
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Net worth' }))
+        pressCanvas()
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Net worth' }))
         cleanup()
         render(inMain(<ChartCard {...base} option={HISTORY} selectionAdapter={() => august} />))
         pressCanvas()
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Net worth' }))
       })
 
       // Review minor 1: a selection the page sets (a ?month= on arrival) still opens its dialog, as the
-      // panel always did, and its way back is Show details — never the page.
-      it('names Show details as the way back for a selection the page sets', () => {
+      // panel always did, and focus returns to the chart heading.
+      it('names the chart heading as the way back for a selection the page sets', () => {
         render(inMain(<ChartCard {...base} option={HISTORY} selection={august} />))
         expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show details' }))
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Net worth' }))
       })
 
       it('keeps the row the reader pressed as the way back for a Table twin pin', () => {
@@ -759,7 +756,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
   })
 
   describe('inside a dialog (C6, I17, I11)', () => {
-    it('pins inline: no second dialog, no Show details, no Expand, no Export — the Table twin stays', () => {
+    it('inspects inline: no second dialog, no Show details, no Expand, no Export — the Table twin stays', () => {
       render(<DetailPanelProvider><InDialogContext.Provider value={true}>
         <ChartCard {...base} option={HISTORY} selectionUnit={USD} csv={() => ({ headers: ['Month', 'Net worth'], rows: [['Aug', 200]] })} />
       </InDialogContext.Provider></DetailPanelProvider>)
@@ -770,7 +767,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByTestId('echart'))
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(requests).toEqual([])
-      expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+      expect(screen.queryByText(/^Pinned:/)).toBeNull()
       expect(figure(document.querySelector('.chart-inline-selection') as HTMLElement)).toBe('$200.00')
       expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull()
       expect(steps()).toEqual([]) // no ‹ › on an inline selection (M10)
@@ -793,7 +790,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       expect(screen.getAllByRole('dialog')).toHaveLength(1)
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBe(panel)
       expect(within(panel).queryByRole('button', { name: /^Back to/ })).toBeNull()
-      expect(within(panel).getByText('Pinned: Food')).toBeTruthy()
+      expect(within(panel).queryByText(/^Pinned:/)).toBeNull()
       const inline = panel.querySelector('.chart-inline-selection') as HTMLElement
       expect(figure(inline)).toBe('$400.00')
       expect(inline.querySelector('.explain-share')?.textContent).toBe('25.0% of the month')
@@ -802,7 +799,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
   })
 
   describe('previous and next (spec §3.4, review M10)', () => {
-    it('names the neighbours in the dialog header and steps to them; the pin and the page follow', () => {
+    it('names the neighbours in the dialog header and steps to them and updates the page', () => {
       const changed = vi.fn()
       render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} onSelectionChange={changed} /></DetailPanelProvider>)
       fireEvent.click(screen.getByTestId('echart'))
@@ -810,12 +807,12 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       expect(within(panel).getByRole('button', { name: 'Previous: Jul' })).toBeTruthy()
       fireEvent.click(within(panel).getByRole('button', { name: 'Next: Sep' }))
       expect(screen.getByRole('dialog', { name: 'Sep' })).toBeTruthy()
-      expect(screen.getByText('Pinned: Sep')).toBeTruthy()
+      expect(screen.queryByText(/^Pinned:/)).toBeNull()
       expect(figure(screen.getByRole('dialog'))).toBe('$300.00')
       expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'Sep', index: 2 }))
       fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Previous: Aug' }))
       expect(screen.getByRole('dialog', { name: 'Aug' })).toBeTruthy()
-      expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+      expect(screen.queryByText(/^Pinned:/)).toBeNull()
     })
 
     // Review P2-1: the polite region a step changes says what it landed on, not a bare figure.
@@ -853,7 +850,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       expect(actionsOf()).toBeNull()
     })
 
-    // Review P2 minor 3: a pin whose dialog is closed works out no neighbours and holds no key listener.
+    // Review P2 minor 3: a closed dialog works out no neighbours and holds no key listener.
     it('works out its neighbours and listens for the arrow keys only while its dialog is open', () => {
       const added = vi.spyOn(document, 'addEventListener')
       const removed = vi.spyOn(document, 'removeEventListener')
@@ -868,7 +865,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
         expect(stepped.calls).toBeGreaterThan(0)
         expect(keyListeners()).toBe(idle + 1)
         fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-        expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+        expect(screen.queryByText(/^Pinned:/)).toBeNull()
         expect(keyListeners()).toBe(idle)
         stepped.calls = 0
         rerender(<DetailPanelProvider><ChartCard {...base} height={300} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
@@ -1038,7 +1035,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
       rerender(page({ ...august, values: [...august.values] })) // a background refetch's answer
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(screen.getByText('Pinned: August')).toBeTruthy()
+      expect(screen.queryByText(/^Pinned:/)).toBeNull()
     })
 
     it('stays closed when the card’s title changes', () => {
@@ -1046,7 +1043,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
       rerender(page(august, 'Net worth — 3 accounts'))
       expect(screen.queryByRole('dialog')).toBeNull()
-      // A pin the card holds itself (a page with no selection of its own) keeps it closed too.
+      // The card also stays closed when it owns the selection.
       cleanup()
       const own = (title: string) => <DetailPanelProvider><ChartCard {...base} title={title} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>
       const again = render(own(base.title))
@@ -1054,7 +1051,7 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
       again.rerender(own('Net worth — 3 accounts'))
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(screen.getByText('Pinned: Aug')).toBeTruthy()
+      expect(screen.queryByText(/^Pinned:/)).toBeNull()
     })
 
     it('stays closed when its section is shown again; one that arrived while hidden still opens', () => {
@@ -1087,12 +1084,14 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
     })
 
-    it('opens on Show details after a close', () => {
-      const { rerender } = render(page(august))
+    it('discards a closed inspection so expanding the chart starts clean', () => {
+      render(<DetailPanelProvider><ChartCard {...base} option={HISTORY} selectionUnit={USD} /></DetailPanelProvider>)
+      fireEvent.click(screen.getByTestId('echart'))
       fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-      rerender(page({ ...august }))
-      fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-      expect(screen.getByRole('dialog', { name: 'August' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Expand Net worth' }))
+      expect(document.querySelector('.chart-inline-selection')).toBeNull()
+      fireEvent.click(screen.getByTestId('echart'))
+      expect(document.querySelector('.chart-inline-selection')).toBeTruthy()
     })
 
     it('opens on every other act of the reader’s after a close: a click on the chart, a Table row', () => {

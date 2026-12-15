@@ -90,7 +90,7 @@ export default function PendingChanges({ accounts, people, balanceRows, category
       context: 'Confirmation', before: 'Not confirmed', after: 'Confirmed for this month' })
   }
 
-  return <section className="review-pending" aria-label="Changes since last save">
+  return <section className="card review-pending" aria-label="Changes since last save">
     <div className="review-changes-head">
       <h3 className="eyebrow">Changes since last save</h3>
       <span className="review-changes-count" role="status">{rows.length === 0 ? 'No entry changes to save' : `${rows.length} ${rows.length === 1 ? 'change' : 'changes'} to save`}</span>

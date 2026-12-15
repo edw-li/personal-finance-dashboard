@@ -65,6 +65,7 @@ export default function ProjectionPage() {
   const [windowMode, setWindowMode] = useState<'milestone' | 'all'>('milestone')
   const [fanLegend, setFanLegend] = useState<Record<string, boolean>>({})
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
+  const closeSelection = useCallback(() => setSelectedIndex(null), [])
   const display = useMemo(() => data ? displayProjection(data, dollars) : null, [data, dollars])
   const window = useMemo(() => !data ? undefined : windowMode === 'all'
     ? { startValue: 0, endValue: Math.max(0, data.months.length - 1) } : milestoneWindow(data), [data, windowMode])
@@ -157,6 +158,7 @@ export default function ProjectionPage() {
                   caption={`${formatMonth(data.start_month)} – ${formatMonth(data.months.at(-1) ?? data.start_month)} · ${display.display_dollars === 'future' ? 'future dollars' : "today's dollars"}`}
                   onLegendChange={(next) => setFanLegend((current) => ({ ...current, ...next }))}
                   selection={selection} onSelectionChange={select} selectionScopeKey={`projection:${data.start_month}:${data.years}`}
+                  onDetailClose={closeSelection}
                   selectionAdapter={(event) => event.dataIndex === undefined ? null : readout(event.dataIndex)}
                   rowSelection={(_row, index) => readout(index)}
                   controls={<div className="projection-chart-controls">

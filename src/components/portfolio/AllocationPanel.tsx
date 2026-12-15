@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ALLOCATION_DIMENSIONS, displayLabel, fetchAllocationData, fetchClassifications, fetchEmployerExposure,
 } from '../../api/allocation'
@@ -51,6 +51,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
   const [classificationError, setClassificationError] = useState<string | null>(null)
   const [employerError, setEmployerError] = useState<{ owner: OwnerScope; message: string } | null>(null)
   const [selection, setSelection] = useState<ChartSelection | null>(null)
+  const closeSelection = useCallback(() => setSelection(null), [])
   const classificationsCard = useRef<ClassificationEditorHandle>(null)
   const detailPanel = useDetailPanel()
   const dataKey = `${owner ?? 'household'}:${dimension}`
@@ -139,6 +140,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
             onSelect={(slice) => setSelection(sliceSelection(slice))} onClassify={classify} onSelectTicker={onSelectTicker} />
         : error === null ? <AllocationAsideGhost /> : undefined}
       selection={selection} onSelectionChange={setSelection} selectionScopeKey={dataKey}
+      onDetailClose={closeSelection}
       selectionAdapter={(event) => {
         const key = (event as unknown as { data?: { allocationKey?: string } }).data?.allocationKey
         const slice = data?.slices.find((s) => s.key === key)
@@ -148,7 +150,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
       }} rowSelection={(_row, index) => data?.slices[index] ? sliceSelection(data.slices[index]) : null}
       renderSelection={(selected) => {
         const slice = data?.slices.find((s) => selected.kind === 'entity' && s.key === selected.entityId)
-        return <><SelectionDetail selection={selected} chartTitle="Portfolio allocation" onClear={() => setSelection(null)} />
+        return <><SelectionDetail selection={selected} chartTitle="Portfolio allocation" onClear={closeSelection} />
           {slice && <div className="allocation-members">
             {/* The classify action sits FIRST; the per-holding Open buttons stay (spec §13). */}
             {classifiable && slice.is_unknown && slice.members.length > 0 && <ClassifyButton count={slice.members.length} onClick={classify} />}

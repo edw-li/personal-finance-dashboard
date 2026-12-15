@@ -57,7 +57,7 @@ export default function PageFrame({
   skeleton = DEFAULT_SKELETON,
   children,
 }: {
-  title: string
+  title: ReactNode
   /** Right side of the title row — the page's primary action lives here, never in the scope row. */
   actions?: ReactNode
   /** Under the title row: page-local status lines (Portfolio's refresh result). */

@@ -26,20 +26,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('SidebarFooter', () => {
-  it('keeps the identity visible and groups theme, density, account settings and log out', () => {
+  it('keeps the identity visible and groups account actions without duplicating the density control', () => {
     vi.mocked(useAuth).mockReturnValue({ email: 'person2000@example.com', isAuthenticated: true, isLoading: false, login: vi.fn(), logout, authError: null, retry: vi.fn() })
     render(<ThemeProvider><SidebarFooter buildHash="abc123" /></ThemeProvider>)
     expect(screen.getByText('person2000@example.com')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull()
     openMenu()
+    const menu = screen.getByRole('group', { name: 'Account preferences' })
+    expect(menu.querySelector('.account-identity')?.textContent).toContain('person2000@example.com')
+    expect(Array.from(menu.querySelectorAll('a, button'), row => row.textContent)).toEqual(['Account settings', 'Light theme', 'Log out'])
     const theme = screen.getByRole('button', { name: 'Switch to light theme' })
     expect(theme.textContent).toBe('Light theme')
     expect(theme.getAttribute('title')).toBe('Switch to light theme')
-    const density = screen.getByRole('button', { name: 'Compact layout' })
-    fireEvent.click(density)
-    expect(density.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'Compact layout' })).toBeNull()
     expect(screen.getByRole('link', { name: 'Account settings' }).getAttribute('href')).toBe('/settings?section=account#appearance')
-    fireEvent.keyDown(density, { key: 'Escape' })
+    fireEvent.keyDown(theme, { key: 'Escape' })
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Account menu' }))
     openMenu()
     const logOut = screen.getByRole('button', { name: 'Log out' })

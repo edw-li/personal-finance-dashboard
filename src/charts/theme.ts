@@ -1,10 +1,9 @@
 // THE chart color source of truth for BUILDERS: the dark constants below are the DARK
 // tokens (src/theme/tokens.ts) and stay hard-coded in options on purpose — under a light
 // theme EChart recolors the finished option through charts/recolor.ts, so no builder ever
-// branches on theme. dataviz-validated 2026-08-14 on surface #171a21 (lightness band,
-// chroma, adjacent CVD dE 8.4, normal-vision 19.3, contrast >= 3:1). Fixed slot order IS
-// the CVD-safety mechanism — never reorder, never cycle past 8, never invent a hue outside
-// tokens.ts.
+// branches on theme. Keep the fixed slot order and reserved colors. The entity and
+// paycheck tests measure adjacent pairs in both themes, including simulated
+// color-vision deficiencies.
 import { DARK, type ThemeTokens } from '../theme/tokens'
 import { MOTION } from './motion'
 import type { AccountGroup } from '../types/api'

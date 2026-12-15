@@ -100,7 +100,7 @@ describe('the entity registry', () => {
   })
 
   it('hands spending categories no reserved hue: not the kept greens, not tax, not a status colour', () => {
-    // PALETTE[2] reads as POSITIVE's family (OKLab ΔE 4.2 light, 8.9 dark) and PALETTE[5] is
+    // PALETTE[2] reads as POSITIVE's family (OKLab ΔE 4.2 light, 14.9 dark) and PALETTE[5] is
     // the palette's green: both mean "kept" (spec §C2.3).
     const reserved = [PALETTE[2], PALETTE[5], ENTITY.tax, POSITIVE, NEGATIVE, MUTED, OTHER_SERIES_COLOR]
     for (const hue of CATEGORY_HUES) expect(reserved).not.toContain(hue)
@@ -128,8 +128,8 @@ describe("the registry's measured separations", () => {
       [32, 27, 33, 28], // P0–P1
       [27, 26, 29, 27], // P1–P6
       [20, 16, 21, 17], // P6–P4
-      [19, 13, 17, 10], // P4–P3
-      [20, 17, 17, 16], // P3–Other
+      [26, 22, 17, 10], // P4–P3
+      [30, 26, 17, 16], // P3–Other
     ])
   })
 
@@ -138,10 +138,10 @@ describe("the registry's measured separations", () => {
       const { dark, light } = deltaEBothThemes(a, b)
       return [dark, light].map((value) => Number(value.toFixed(1)))
     }
-    expect(tenth(PALETTE[2], POSITIVE)).toEqual([8.9, 4.2])
+    expect(tenth(PALETTE[2], POSITIVE)).toEqual([14.9, 4.2])
     expect(tenth(PALETTE[5], POSITIVE)[1]).toBe(3.7)
-    // The deficit texture's reason (charts/partial.ts DEFICIT_DECAL): 4.4 dark, 2.5 light.
-    expect(tenth(ENTITY.tax, NEGATIVE)).toEqual([4.4, 2.5])
+    // The deficit texture's reason (charts/partial.ts DEFICIT_DECAL): 11.0 dark, 2.5 light.
+    expect(tenth(ENTITY.tax, NEGATIVE)).toEqual([11, 2.5])
   })
 
   // The header's ONE ACCEPTED NEAR PAIR (the code-quality re-review): kept on purpose, measured

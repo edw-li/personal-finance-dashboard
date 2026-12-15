@@ -271,7 +271,6 @@ export function exposureOption(data: AllocationData): EChartsOption | null {
     }),
     series: [{
       type: 'pie', radius: ['50%', '78%'], center: ['50%', '50%'],
-      selectedMode: 'single', selectedOffset: 8,
       label: { show: false },
       data: data.slices.filter((s) => Number(s.market_value) > 0).map((s, i) => ({
         name: displayLabel(s.key, s.label, data.by), value: Number(s.market_value), allocationKey: s.key,

@@ -3,31 +3,34 @@
      instead of flashing white chrome into it. */
   color-scheme: dark;
   /* Tokens mirror src/theme/tokens.ts DARK — tokens.test.ts fails on any drift. */
-  --bg: #0f1115;
-  --surface: #171a21;
-  --surface-2: #1e222c;
-  --border: #262b36;
+  --bg: #0f131a;
+  --surface: #171d27;
+  --surface-2: #1c2330;
+  --border: #2b3443;
   /* Pressed/hover/ghost fill, the one modal scrim, and shadow ink (2026-09-13 polish §6).
      --shadow is bare `r g b / a` components: read it as rgb(var(--shadow)) inside box-shadow. */
-  --fill: #262b36;
+  --fill: #202f47;
+  --label-dark: #b9c5d6;
+  --link-dark: #83b5ff;
+  --mark-dark: #689ffa;
   --scrim: rgba(0, 0, 0, 0.55);
   --shadow: 0 0 0 / 0.45;
-  --text: #e6e9ef;
-  --muted: #8b93a3;
-  --accent: #4f8cff;
+  --text: #e8ecf3;
+  --muted: #a2aec0;
+  --accent: #92baff;
   /* Ink painted ON --accent (primary buttons, skip link) — inverts between themes. */
-  --on-accent: #0b0e14;
-  --positive: #3fb968;
-  --negative: #e05252;
+  --on-accent: #0f233e;
+  --positive: #61cba6;
+  --negative: #fb9397;
   /* --chart-4 amber, doubling as the advisory/staleness register. */
-  --warn: #c98500;
-  --grid-line: #1e222c;
-  --axis-line: #262b36;
+  --warn: #f3b768;
+  --grid-line: #242d3b;
+  --axis-line: #2b3443;
   --other-series: #6b7382;
   --chart-1: #3987e5;
   --chart-2: #d95926;
   --chart-3: #199e70;
-  --chart-4: #c98500;
+  --chart-4: #f3b768;
   --chart-5: #d55181;
   --chart-6: #008300;
   --chart-7: #9085e9;

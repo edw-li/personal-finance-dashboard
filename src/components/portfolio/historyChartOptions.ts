@@ -136,6 +136,22 @@ function weeklyAxis(categories: string[], isoDates: string[], window: ZoomWindow
   }
 }
 
+// ECharts measures the formatted HTML before positioning it. Only shorten the
+// preview when it would extend the page. The marker's detail keeps every event.
+function fitEventPreview(tip: HTMLElement, available: number) {
+  const notes = Array.from(tip.querySelectorAll<HTMLElement>('.chart-tip-note'))
+  if (notes.length === 0) return
+  const hint = document.createElement('div')
+  hint.className = 'chart-tip-foot'
+  hint.textContent = 'Select an event marker for the full list.'
+  tip.append(hint)
+  // Reserve the hint and bottom padding, then hide only complete rows. Measure
+  // before writing so long, wrapped transaction names cost one layout pass.
+  const bottom = available - (tip.offsetHeight - hint.offsetTop) - 4
+  const overflow = notes.filter(note => note.offsetTop + note.offsetHeight > bottom)
+  for (const note of overflow) note.hidden = true
+}
+
 export function portfolioHistoryOption(
   history: PortfolioHistory,
   live: LivePoint | null,
@@ -143,6 +159,9 @@ export function portfolioHistoryOption(
   { selected, startingBalance = 'legend-off', range, labels = MOST_LABELS }: HistoryOptionSettings = {},
 ): EChartsOption | null {
   if (history.dates.length < 2) return null
+  // Keep the date and values still as a week's trades and dividends grow below
+  // them. On wider charts, change sides only when the cursor approaches the box.
+  let tipOnRight: boolean | undefined
   const lastDate = history.dates[history.dates.length - 1]
   const lastValue = Number(history.market_value[history.market_value.length - 1])
   // The ping renders only when there IS a usable quote no older than the imported
@@ -265,11 +284,27 @@ export function portfolioHistoryOption(
     yAxis: moneyAxis(),
     // F7: every event kind expands into its clustered lines instead of printing a y that is
     // chart geometry, not a figure — axisTooltip does it through the annotations hook.
-    tooltip: axisTooltip({
-      unit: 'money',
-      annotationSeries: [BUYS_SERIES, SELLS_SERIES, DIVIDENDS_SERIES, EXDIV_SERIES],
-      annotations: eventLines,
-    }),
+    tooltip: {
+      ...axisTooltip({
+        unit: 'money',
+        annotationSeries: [BUYS_SERIES, SELLS_SERIES, DIVIDENDS_SERIES, EXDIV_SERIES],
+        annotations: eventLines,
+      }),
+      className: 'chart-tip portfolio-history-tip',
+      transitionDuration: 0,
+      position: ([x], _params, element, _rect, { viewSize: [width, height], contentSize: [box, boxHeight] }) => {
+        const inset = 8
+        const top = MONEY_GRID.top + inset
+        const available = height - top - inset
+        if (boxHeight > available && element instanceof HTMLElement) fitEventPreview(element, available)
+        const edge = box + inset + 16
+        if (width <= edge * 2) return [Math.max(0, (width - box) / 2), top]
+        if (x < edge) tipOnRight = true
+        else if (x > width - edge) tipOnRight = false
+        else tipOnRight ??= x < width / 2
+        return [tipOnRight ? width - box - inset : inset, top]
+      },
+    },
     series,
   }
 }

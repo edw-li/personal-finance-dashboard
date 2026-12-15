@@ -185,7 +185,14 @@ function LayoutContent() {
           Skip to content
         </a>
         <aside className="sidebar">
-          <div className="sidebar-title">Personal finance</div>
+          <div className="sidebar-title">
+            <svg viewBox="0 0 24 24" width="23" height="23" fill="currentColor" aria-hidden="true">
+              <path d="M2 20V6h4v14z" opacity=".36" />
+              <path d="M9 20V10h4v10z" opacity=".68" />
+              <path d="M16 20V3h4v17z" />
+            </svg>
+            Personal finance
+          </div>
           {/* The palette's only visible affordance (2026-09-03 shell spec §9): Ctrl/Cmd+K was
               undiscoverable, so the sidebar says it out loud. A button, not an input — the
               real search box is the palette's own, and two boxes would fight for the caret.
@@ -198,7 +205,6 @@ function LayoutContent() {
             <span>Search…</span>
             <kbd aria-label={isMac ? 'Command K' : 'Control K'}>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
-          <div className="sidebar-assistant" ref={setAssistantHost} />
           <nav aria-label="Primary" ref={navRef}>
             {/* Decorative: aria-current already announces the current page, and a second
                 announcement would read the same fact twice. */}
@@ -230,8 +236,7 @@ function LayoutContent() {
               </div>
             ))}
           </nav>
-          {/* Identity, deployment and build (2026-09-03 shell spec §12). It carries the old
-              separator's border itself, so the bare Log-out row is gone. */}
+          <div className="sidebar-assistant" ref={setAssistantHost} />
           <SidebarFooter buildHash={__BUILD_HASH__} />
         </aside>
         {/* tabIndex -1: focusable by the skip link and the navigation hand-off above,

@@ -16,6 +16,13 @@
   font-family: var(--font-ui);
 }
 
+:root:not([data-theme="light"]) :is(.refined-page, .dialog) {
+  --ink-secondary: var(--label-dark);
+  --rule: var(--border);
+  --link-ink: var(--link-dark);
+  --accent-wash: var(--fill);
+}
+
 /* Dialogs are mounted outside the page. Keep their fields and actions consistent
    while leaving geometry, dismissal, and scroll handling to the dialog shell. */
 .dialog .dialog-header {
@@ -360,15 +367,10 @@
   .layout:has(.refined-page) .nav-section-tail { border: 0; margin: 0; padding: 0; }
   .layout:has(.refined-page) :is(.nav-heading, .nav-indicator, .sidebar-search kbd) { display: none; }
   .layout:has(.refined-page) .sidebar { overflow: visible; }
-  .layout:has(.refined-page) .sidebar-assistant { grid-area: 1 / 3; margin: 0; }
+  .layout:has(.refined-page) .sidebar-assistant { grid-area: 1 / 3; margin: 0; border: none; padding: 0; }
   .layout:has(.refined-page) .sidebar-footer { grid-area: 1 / 4; padding: 0; margin: 0; border: none; min-width: 0; }
   .layout:has(.refined-page) .account-options { inset: 100% 0 auto auto; width: 13.5rem; }
-  .layout:has(.refined-page) .sidebar-footer-email {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-align: right;
-  }
+  .layout:has(.refined-page) .sidebar-footer-email { text-align: right; }
   .refined-page .page-frame-header { gap: .55rem; }
   .refined-page .page-frame-header h1 { font-size: 1.55rem; }
   .refined-page .page-frame-actions .button { padding: .45rem .65rem; }
@@ -377,14 +379,9 @@
 @media (max-width: 540px) {
   .layout:has(.refined-page) .sidebar { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: .35rem; padding-inline: .65rem; }
   .layout:has(.refined-page) :is(.account-trigger span, .account-trigger svg:last-child, .assistant-launcher span) { display: none; }
-  .layout:has(.refined-page) .account-mobile-identity {
-    display: block;
-    color: var(--muted);
-    overflow-wrap: anywhere;
-    padding: .5rem;
-    font-size: .77rem;
-  }
-  .layout:has(.refined-page) .sidebar-title { grid-area: 1 / 1; }
+  .layout:has(.refined-page) .account-identity span { display: block; }
+  .layout:has(.refined-page) .sidebar-title { grid-area: 1 / 1; gap: .3rem; }
+  .layout:has(.refined-page) .sidebar-title svg { width: 19px; }
   .layout:has(.refined-page) .sidebar-search { grid-area: 1 / 2; }
 }
 

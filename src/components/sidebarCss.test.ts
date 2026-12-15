@@ -43,7 +43,7 @@ describe('the sidebar on a short screen (Layout.css)', () => {
     expect(LAYOUT).toMatch(/\.nav-link \{[^}]*padding: 0\.5rem 0\.75rem;/)
     expect(LAYOUT).toMatch(/\.nav-heading \{[^}]*margin: 0\.35rem 0 0\.1rem;/)
     expect(LAYOUT).toMatch(/\.sidebar nav \{[^}]*gap: 0\.45rem;/)
-    expect(LAYOUT).toMatch(/\.sidebar-title \{[^}]*padding: 0\.25rem 0\.75rem 1rem;/)
+    expect(LAYOUT).toMatch(/\.sidebar-title \{[^}]*padding: 0\.25rem 0\.25rem 1rem;/)
     expect(LAYOUT).toMatch(/\.sidebar-search \{[^}]*margin: 0 0\.25rem 0\.6rem;/)
     expect(LAYOUT).toMatch(/\.sidebar \{[^}]*overflow-y: auto;/)
   })
@@ -52,23 +52,19 @@ describe('the sidebar on a short screen (Layout.css)', () => {
 const SHELL = flat('shell/shell.css')
 
 describe('the compact account footer (shell.css)', () => {
-  it('fits the full identity beside its icons and wraps long addresses instead of cutting them off', () => {
-    expect(SHELL).toMatch(/\.sidebar-footer \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*align-items: center;/)
-    expect(SHELL).toMatch(
-      /\.sidebar-footer-email \{[^}]*flex: 1;[^}]*min-width: 0;[^}]*padding: 0;[^}]*overflow-wrap: anywhere;/,
-    )
-    expect(SHELL).not.toMatch(/\.sidebar-footer-email \{[^}]*(?:overflow: hidden|text-overflow: ellipsis|white-space: nowrap);/)
+  it('keeps the trigger on one line and lets the full address wrap in the menu', () => {
+    const email = inside(SHELL, '.sidebar-footer-email {')
+    expect(email).toContain('min-width: 0;')
+    expect(email).toContain('white-space: nowrap;')
+    expect(email).toContain('overflow: hidden;')
+    expect(email).toContain('text-overflow: ellipsis;')
+    expect(inside(LAYOUT, '.account-identity {')).toContain('overflow-wrap: anywhere;')
   })
 
-  it('draws the theme toggle and Log out as 28px icon buttons that never shrink', () => {
-    expect(SHELL).toMatch(/\.sidebar-footer-icon \{[^}]*flex: none;[^}]*width: 28px;[^}]*height: 28px;[^}]*padding: 0;/)
-  })
-
-  // With no email yet the buttons still keep the row's end — by the row's own alignment, not by
-  // which button happens to come first in the markup.
-  it("keeps the buttons at the row's end whatever the source order", () => {
-    expect(SHELL).toMatch(/\.sidebar-footer \{[^}]*justify-content: flex-end;/)
-    expect(SHELL).not.toContain(':first-of-type')
+  it('keeps the assistant above the footer and reserves space for the account chevron', () => {
+    expect(inside(LAYOUT, '.sidebar-assistant {')).toContain('margin: auto .25rem 0;')
+    expect(LAYOUT).toContain('.account-trigger svg { flex: none; }')
+    expect(LAYOUT).not.toContain('.density-switch')
   })
 
   it('tints the address in the warn colour off production', () => {
@@ -76,9 +72,10 @@ describe('the compact account footer (shell.css)', () => {
   })
 
   it('keeps the house hover and focus ring, with a persistent danger tint for Log out', () => {
-    expect(SHELL).toContain('.sidebar-footer-icon:hover { background: var(--surface-2); color: var(--text); }')
-    expect(SHELL).toContain('.sidebar-footer-icon.sidebar-footer-logout { color: var(--negative); }')
-    expect(SHELL).toContain('.sidebar-footer-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }')
+    expect(LAYOUT).toContain('.account-options :is(button, a):hover { background: var(--fill); }')
+    expect(LAYOUT).toContain('.account-options .account-signout { color: var(--negative); }')
+    expect(SHELL).toContain('.sidebar-footer :is(button, a):focus-visible,')
+    expect(SHELL).toContain('.sidebar-search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }')
   })
 
   it('retires the stacked rows, the environment pill and the hash', () => {

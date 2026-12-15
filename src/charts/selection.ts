@@ -472,7 +472,7 @@ interface DrawnChart {
 }
 
 /** The colour the chart draws an anchored element in NOW, as a click on it would carry it — for a selection no
- *  click made (‹ ›, Show details). The data's visual colour first (`getVisual`); for a fill that is transparent, no
+ *  click made (‹ › navigation). The data's visual colour first (`getVisual`); for a fill that is transparent, no
  *  plain colour or the chart's surface (a hollow marker), the params echarts would hand a click, its border
  *  included. The instance can be mid-rebuild (a theme change) or not drawn yet (an arrival): any failure is no
  *  colour. A sankey link has none (colorOf). */

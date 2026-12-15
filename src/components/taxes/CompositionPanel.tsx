@@ -192,7 +192,7 @@ export default function CompositionPanel({
       </>}
       onLegendChange={(selected) => setLegendSelected((current) => ({ ...current, ...selected }))}
       footer={<>
-        {trend !== null && <p className="drill-hint">Select a year to pin its values and inspect the calculation.</p>}
+        {trend !== null && <p className="drill-hint">Select a year to inspect the calculation.</p>}
         {flaggedYears.length > 0 && <p className="drill-hint">Not charted: {flaggedYears.join(', ')} — no bracket tables for that year's filing status.</p>}
       </>}
     />

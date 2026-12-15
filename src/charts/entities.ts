@@ -43,7 +43,7 @@
 // paycheckSankeyOptions.test.ts). The earlier Dental-on-P1 sat under the 401(k) green at CVD 3.
 //
 // RESERVATIONS (§C2.3), measured with the dataviz validator (OKLab ΔE×100): PALETTE[2] sits
-// 4.2 (light) / 8.9 (dark) from POSITIVE and PALETTE[5] 3.7 (light) from it — both are the
+// 4.2 (light) / 14.9 (dark) from POSITIVE and PALETTE[5] 3.7 (light) from it — both are the
 // "kept" green family, so no spending category ever wears them; PALETTE[7] sits 2.5 (light)
 // from NEGATIVE and is the ONE tax hue.
 //
@@ -53,7 +53,7 @@
 // [P0, P1, P6, P4, P3], the only five-hue order over the non-green, non-tax slots whose every
 // neighbouring pair clears the gates in both themes while the biggest category keeps slot 0
 // (normal/CVD, dark · light): tax P7–P0 29/19 · 30/23, P0–P1 32/27 · 33/28, P1–P6 27/26 ·
-// 29/27, P6–P4 20/16 · 21/17, P4–P3 19/13 · 17/10, and P3–Other 20/17 · 17/16. So the fold
+// 29/27, P6–P4 20/16 · 21/17, P4–P3 26/22 · 17/10, and P3–Other 30/26 · 17/16. So the fold
 // holds at most six categories; the rest are Other.
 //
 // ONE KNOWN REPEAT: inside the Overview money flow the income column and the spending column
@@ -108,7 +108,7 @@ export const ENTITY = {
 /** The salary hue FAMILY, per earner in split order. Slot 0 is the salary hue itself; the rest
  *  are lightness steps of the theme's own validated ramp (SEQUENTIAL_BLUE, whose index 6 IS
  *  PALETTE[0]). #86b6ef measures L* 72.7 against PALETTE[0]'s 55.9: dE 28.5 normal, 25.1
- *  protanope, 28.9 deuteranope, 15.1 tritanope, at 8.25:1 on the #171a21 surface. A fourth
+ *  protanope, 28.9 deuteranope, 15.1 tritanope, at 8.02:1 on the #171d27 surface. A fourth
  *  earner repeats the last tint and the LABELS carry the distinction. */
 export const SALARY_TINTS = [PALETTE[0], SEQUENTIAL_BLUE[9], SEQUENTIAL_BLUE[3]] as const
 

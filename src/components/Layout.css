@@ -28,9 +28,20 @@
 }
 
 .sidebar-title {
-  padding: 0.25rem 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: 0.25rem 0.25rem 1rem;
+  white-space: nowrap;
   font-size: 1.1rem;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -.035em;
+}
+.sidebar-title svg { flex: none; color: var(--accent); }
+:root:not([data-theme="light"]) .sidebar-title svg { color: var(--mark-dark); }
+:root:not([data-theme="light"]) .sidebar .nav-link.active {
+  background: var(--fill);
+  color: var(--link-dark);
 }
 
 /* The palette's sidebar affordance (2026-09-03 shell spec §9). Sits between the title and
@@ -72,7 +83,11 @@
 
 .sidebar-search:hover { color: var(--text); border-color: var(--muted); }
 
-.sidebar-assistant { margin: 0 .25rem .55rem; }
+.sidebar-assistant {
+  margin: auto .25rem 0;
+  padding-top: .45rem;
+  border-top: 1px solid var(--border);
+}
 .sidebar-assistant .assistant-launcher:not([hidden]),
 .account-trigger, .account-options :is(a, button) {
   display: flex;
@@ -94,15 +109,31 @@
 .sidebar-assistant .assistant-launcher:not([hidden]) {
   position: static;
   height: auto;
-  color: color-mix(in srgb, var(--accent) 78%, var(--text));
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  justify-content: flex-start;
+  padding-inline: .25rem;
+  color: var(--text);
   box-shadow: none;
 }
+.sidebar-assistant .assistant-launcher svg { color: var(--accent); }
 .sidebar .sidebar-footer { position: relative; }
 .account-trigger svg { flex: none; }
-.account-mobile-identity { display: none; }
-.account-trigger { padding-inline: .3rem; gap: .35rem; }
+.account-trigger { padding-inline: .25rem; gap: .4rem; }
 .account-trigger > span { flex: 1; font-size: .78rem; }
+@media (min-width: 541px) {
+  .account-trigger:has(.sidebar-footer-email) svg:first-child { display: none; }
+}
+.account-identity {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  padding: .5rem;
+  font-size: .77rem;
+}
+.account-identity span { display: none; }
+.account-options hr {
+  margin: .3rem .5rem;
+  border: none;
+  border-top: 1px solid var(--border);
+}
 .account-options {
   position: absolute;
   bottom: 100%;
@@ -117,16 +148,6 @@
 .account-options .account-signout { color: var(--negative); }
 .sidebar-assistant .assistant-launcher:not([hidden]):hover,
 .account-trigger:is(:hover, [aria-expanded=true]), .account-options :is(button, a):hover { background: var(--fill); }
-.density-switch {
-  display: inline-flex;
-  width: 1.7rem;
-  border-radius: 1rem;
-  padding: 3px;
-  margin-left: auto;
-  background: var(--muted);
-}
-.density-switch::before { content: ''; width: .65rem; height: .65rem; background: var(--surface); border-radius: 50%; }
-[aria-pressed=true] .density-switch { background: var(--accent); justify-content: flex-end; }
 
 .sidebar nav {
   /* The positioning context for .nav-indicator below — the bar is measured against this
@@ -241,6 +262,11 @@
   .sidebar-search {
     margin-bottom: 0.4rem;
   }
+}
+
+@media (max-height: 750px) {
+  .sidebar { padding-block: .5rem; }
+  .nav-link { padding-block: .29rem; }
 }
 
 .content {

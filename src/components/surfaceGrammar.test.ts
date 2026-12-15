@@ -21,9 +21,7 @@ describe('light tokens applied (2026-09-13 polish §6)', () => {
     expect(SHELL).toContain('.segmented button.active { background: var(--fill); color: var(--text); }')
     expect(PANELS).toContain('.skeleton { background: var(--fill); border-radius: 6px; }')
     expect(PANELS).toMatch(/\.button \{[^}]*background: var\(--fill\);/)
-    // chartInteractions.css (F1's sheet) is bundled AFTER panels.css and paints the pin strip
-    // --surface-2 at one class of specificity; the two-class rule is what lets this sheet win.
-    expect(PANELS).toContain('.chart-card .chart-selection-summary { background: var(--fill); }')
+    expect(PANELS).not.toContain('.chart-selection-summary')
     expect(SECTIONS).toContain('.local-section-nav [role=tab]:hover { background: var(--fill); color: var(--text); }')
     // Bubbles and chips keep --surface-2: they carry a border, so the fill is not their edge.
     expect(PANELS).toMatch(/\.info-hint-bubble \{[^}]*background: var\(--surface-2\);/)
@@ -70,7 +68,7 @@ describe('surfaces appear (2026-09-13 polish §2.1)', () => {
 
   it('pops every bubble, popover, pin strip and disclosure body in over --t-fast', () => {
     expect(PANELS).toContain(
-      '.info-hint-bubble, .chart-export-popover, .chart-selection-summary, .popover-surface, .disclosure[open] > .disclosure-body { animation: pop-in var(--t-fast) var(--ease-out) both; }',
+      '.info-hint-bubble, .chart-export-popover, .popover-surface, .disclosure[open] > .disclosure-body { animation: pop-in var(--t-fast) var(--ease-out) both; }',
     )
   })
 

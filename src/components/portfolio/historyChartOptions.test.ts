@@ -229,7 +229,13 @@ describe('portfolioHistoryOption — grammar', () => {
       legend: { type: string; selected?: Record<string, boolean> }
       xAxis: { boundaryGap?: boolean; axisLabel?: { interval?: number } }
       yAxis: { axisLabel: { formatter: unknown } }
-      tooltip: { formatter: (p: unknown) => string; axisPointer?: unknown }
+      tooltip: {
+        formatter: (p: unknown) => string
+        axisPointer?: unknown
+        transitionDuration: number
+        position: (point: number[], params: unknown, el: unknown, rect: unknown,
+          size: { viewSize: number[]; contentSize: number[] }) => number[]
+      }
       series: { emphasis?: unknown }[]
     }
 
@@ -247,6 +253,40 @@ describe('portfolioHistoryOption — grammar', () => {
       'Cost basis': false,
     })
     expect(option.series[0].emphasis).toEqual({ focus: 'series' })
+  })
+
+  it('keeps the header still across event counts and moves aside only when approached', () => {
+    const { tooltip } = read(portfolioHistoryOption(history(), null, EVENTS))
+    const at = (x: number, y: number, height: number, width = 1000) => tooltip.position(
+      [x, y], null, null, null, { viewSize: [width, 360], contentSize: [288, height] },
+    )
+    expect(tooltip.transitionDuration).toBe(0)
+    const right = at(180, 260, 100)
+    expect(right[0]).toBeGreaterThan(600)
+    expect(at(540, 100, 230)).toEqual(right)
+    const left = at(850, 80, 125)
+    expect(left[0]).toBeLessThan(20)
+    expect(left[1]).toBe(right[1])
+    expect(at(440, 300, 220)).toEqual(left)
+    expect(at(20, 190, 110)).toEqual(right)
+    expect(at(40, 250, 190, 320)).toEqual(at(285, 140, 105, 320))
+  })
+
+  it('preserves complete event rows and directs the reader to details when the preview is too tall', () => {
+    const { tooltip } = read(portfolioHistoryOption(history(), null, EVENTS))
+    const tip = document.createElement('div')
+    const notes = [100, 190, 270, 320].map(top => {
+      const note = document.createElement('div')
+      note.className = 'chart-tip-note'
+      Object.defineProperties(note, { offsetTop: { value: top }, offsetHeight: { value: 45 } })
+      tip.append(note)
+      return note
+    })
+    // Only the existing notes have a layout in this mock. Leave 34px for the footer.
+    Object.defineProperty(tip, 'offsetHeight', { value: 34 })
+    tooltip.position([700, 50], null, tip, null, { viewSize: [980, 360], contentSize: [288, 380] })
+    expect(notes.map(note => note.hidden)).toEqual([false, false, true, true])
+    expect(tip.querySelector('.chart-tip-foot')?.textContent).toMatch(/event marker/)
   })
 
   it('F7: value rows in series order, null rows dropped, events expand into escaped lines with a count', () => {

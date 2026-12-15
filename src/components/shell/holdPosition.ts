@@ -5,7 +5,7 @@ const INPUT_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
 
 // When the reader last pressed, pointed or typed anywhere on the page (review round 1). A drill
 // holds its chart only for a change THEY made after the chart was already in front of them — a
-// click, Show details, a month-ribbon pick — never for one the page made on its own: a new page,
+// click or a month-ribbon pick — never for one the page made on its own: a new page,
 // Back, a ?month= the URL arrived with landing after the data does. ChartCard reads it.
 let lastInput = Number.NEGATIVE_INFINITY
 if (typeof window !== 'undefined') {

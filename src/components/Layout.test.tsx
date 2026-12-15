@@ -360,7 +360,10 @@ describe('Layout — assistant mount', () => {
   it('keeps the assistant toggle in its sidebar slot while the panel is open', async () => {
     renderShell()
     const launcher = screen.getByRole('button', { name: 'Open assistant' })
-    expect(launcher.closest('.sidebar-assistant')).toBeTruthy()
+    const host = launcher.closest('.sidebar-assistant')
+    expect(host?.previousElementSibling).toBe(screen.getByRole('navigation', { name: 'Primary' }))
+    expect(host?.nextElementSibling).toBe(document.querySelector('.sidebar-footer'))
+    expect(document.querySelector('.sidebar-title svg[aria-hidden="true"]')).toBeTruthy()
     fireEvent.click(launcher)
     expect(await screen.findByRole('button', { name: 'Hide assistant' })).toBe(launcher)
     fireEvent.click(launcher)

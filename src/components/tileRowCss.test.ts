@@ -144,7 +144,7 @@ describe('the space under a row with a margined follower', () => {
   it('leaves the space under the Review tiles to the row alone', () => {
     const REVIEW = flat('../pages/MonthlyUpdatePage.css')
     expect(REVIEW).toContain('.kpi-row.review-kpis { --kpi-row-after: 1.25rem; }')
-    expect(REVIEW).toContain('.kpi-row.review-kpis + .review-changes > .review-changes-head:first-child { margin-top: 0; }')
+    expect(REVIEW).not.toMatch(/\.review-change-grid \{[^}]*margin(?:-top)?:/)
   })
 })
 

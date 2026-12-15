@@ -1,32 +1,57 @@
-/* The stepper is the frame's subheader now (2026-09-03 spec §5), and
-   `.page-frame-subheader` owns the space under it — a margin here would double it. */
-.wizard-steps {
-  display: flex;
-  gap: 0.4rem;
+.monthly-update-page .page-frame-header { margin-bottom: 1rem; }
+.monthly-update-page .page-frame-subheader { margin: 0 0 .6rem; }
+.monthly-update-page .page-frame-scope { margin-bottom: 1rem; }
+.update-month {
+  background: var(--accent-wash);
+  color: var(--link-ink);
+  border-radius: 6px;
+  padding: .3rem .55rem;
+  font-size: .8rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
+/* Only the lines stretch, so the first and last controls align with the page edges. */
 .refined-page .wizard-steps {
-  width: min(100%, 32rem);
-  border: 1px solid var(--rule);
-  padding: 3px;
-  gap: 2px;
-  background: var(--surface);
-  border-radius: var(--panel-radius);
+  display: flex;
+  width: 100%;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: .75rem;
 }
+.step-connector { flex: 1; height: 2px; background: var(--rule); }
 .refined-page .wizard-steps .wizard-step {
-  flex: 1;
-  min-width: 0;
-  justify-content: center;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
   border: 0;
-  border-radius: 7px;
-  padding: .45rem .3rem;
+  padding: .4rem 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--ink-secondary);
-  font-size: .875rem;
+  font-size: .9rem;
+  font-weight: 500;
+  cursor: pointer;
 }
-.refined-page .wizard-steps .segmented-indicator { background: var(--accent-wash); }
-.refined-page .wizard-steps .wizard-step.active { color: var(--link-ink); font-weight: 600; }
+.wizard-step .step-index {
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink-secondary);
+  font-size: .8rem;
+  font-weight: 600;
+}
+.wizard-step .step-index[data-ready] {
+  background: color-mix(in srgb, var(--positive) 13%, transparent);
+  color: var(--positive);
+}
+.refined-page .wizard-steps .wizard-step:is(.active, :hover) { color: var(--link-ink); }
 .refined-page .wizard-step.active .step-index { color: var(--surface); background: var(--link-ink); }
-.refined-page .wizard-step:focus-visible { outline-offset: -2px; }
+.refined-page .wizard-step:focus-visible { outline-offset: 3px; }
+
 .refined-page.monthly-update-page .entry-footer {
   flex-wrap: wrap;
   gap: .35rem 1rem;
@@ -36,11 +61,6 @@
 }
 .refined-page .entry-footer strong { font-family: var(--font-amount); }
 .refined-page .wizard-footer-actions { flex-wrap: wrap; justify-content: flex-end; }
-.refined-page .review-confirmations {
-  min-width: 0;
-  border-color: var(--rule);
-  padding: .65rem var(--inset);
-}
 .review-check-progress {
   display: flex;
   align-items: center;
@@ -54,52 +74,20 @@
 .refined-page .review-confirmations label { cursor: pointer; line-height: 1.45; }
 .refined-page .review-confirmations label:has(:checked) { color: var(--link-ink); }
 @container page (max-width: 440px) {
+  .refined-page .wizard-steps { gap: .35rem; }
   .refined-page .wizard-steps .wizard-step { gap: .25rem; font-size: .8rem; }
   .refined-page .wizard-footer { gap: .5rem; }
   .refined-page .wizard-footer-actions { max-width: 100%; }
   .refined-page .wizard-footer-actions .button { white-space: normal; }
   .refined-page .entry-table :is(td, th) { padding-inline: .35rem; }
 }
-@container page (max-width: 315px) {
+@container page (max-width: 365px) {
   .refined-page .wizard-steps .wizard-step { flex-direction: column; }
+  .refined-page .step-connector { align-self: flex-start; margin-top: 1.15rem; }
+  .monthly-update-page .update-month { font-size: .72rem; padding-inline: .35rem; }
+  .monthly-update-page .page-frame-header h1 { font-size: 1.3rem; }
 }
 
-.wizard-steps .wizard-step {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.45rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: none;
-  color: var(--muted);
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-.wizard-step:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.wizard-step.active {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-.wizard-step .step-index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--surface-2);
-  font-size: 0.7rem;
-}
-
-/* (The old per-field card-grid rules died with the card grids both entry steps replaced;
-   an input's width now comes from the table's .entry-cell-col column.) */
 .field-input.invalid {
   border-color: var(--negative);
 }
@@ -425,16 +413,48 @@
 .meta-row.entry-notes { margin: 0.9rem 0 0; }
 
 /* ── Delete month — the Review head's arm-and-confirm, inside the kebab popover ──── */
-.review-change-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin: .75rem 0 0; }
-.review-change-group { min-width: 0; }
-.review-change-group table { width: 100%; font-size: .85rem; }
-.review-change-group .numeric { text-align: right; white-space: nowrap; font-family: var(--font-amount); }
-@container page (width < 940px) {
-  .review-change-grid { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+.review-change-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--section-gap);
 }
-.review-confirmations { border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; margin: 1.5rem 0 .75rem; }
-.review-confirmations legend { font-size: .9rem; font-weight: 600; padding: 0 .4rem; }
+.review-change-group {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.month-review .review-change-group .eyebrow,
+.month-review .review-head .eyebrow {
+  margin: 0;
+  font: 600 1.1rem/1.35 var(--font-display);
+  letter-spacing: -.015em;
+  color: var(--text);
+  text-transform: none;
+}
+.review-change-group .table-scroll { margin-top: .6rem; }
+.review-change-group table { width: 100%; font-size: .83rem; }
+.review-change-group .data-table :is(td, th) { padding: .65rem .4rem; }
+.review-change-group .data-table thead th:not(:first-child) { text-align: right; }
+.review-change-group .data-table .col-identity { border-inline-end: 0; font-weight: 500; }
+.review-change-group .numeric { text-align: right; white-space: nowrap; font-family: var(--font-amount); }
+.review-change-group .drill-hint { margin: .75rem 0 0; }
+.review-change-group .review-changes-footer { margin-top: auto; padding-top: 1rem; }
+.review-final, .review-pending { margin-top: var(--section-gap); }
+.review-confirmations { min-width: 0; border: 0; padding: 0; margin: 0; }
 .review-confirmations label { display: flex; align-items: baseline; gap: .65rem; margin: .5rem 0; font-size: .9rem; }
+.review-confirmations input { margin: 0; accent-color: var(--accent); }
+.month-review .wizard-footer { border-top: 1px solid var(--rule); padding: 1rem 0 0; margin-top: 1rem; }
+.month-review .wizard-footer-note { text-align: left; }
+@container page (width < 940px) {
+  .review-change-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container page (max-width: 460px) {
+  .month-review .review-change-group .data-table .col-identity { min-width: 4.25rem; }
+  .review-change-group .data-table { font-size: .75rem; }
+  .review-change-group .data-table :is(td, th) { padding-inline: .2rem; }
+  .month-review .wizard-footer-actions { width: 100%; }
+  .month-review .wizard-footer-actions .button { flex: 1 1 auto; }
+}
 /* F3 (2026-09-13 audit): the pill's two tokens (--surface-raised, --bg-card) never existed, so
    it painted transparent. --surface-2 is the raised fill every other pill here wears. */
 .month-review-status { display: inline-flex; padding: .3rem .7rem; border-radius: 100px; background: var(--surface-2); border: 1px solid var(--border); font-size: .8rem; margin: 0; }
@@ -458,20 +478,14 @@
 .history-review-missing { color: var(--muted); font-size: .78rem; }
 .historical-review-footer { display: flex; justify-content: flex-end; margin-top: .9rem; }
 
-/* The Review step's head row: eyebrow, review pill, and (Task 4) the month-actions kebab. */
-.review-head { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin-bottom: .9rem; }
+.review-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; margin-bottom: .9rem; }
 .review-head .eyebrow { margin: 0; }
 /* The space under the Review tiles: the row turns it into its own margin (panels.css spaces a row's
    lines with its tiles' margins, 2026-09-25 polish §4.1). (0,2,0), so the load order cannot drop it. */
 .kpi-row.review-kpis { --kpi-row-after: 1.25rem; }
-.review-changes-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-top: 1.25rem; }
-/* Straight under the tiles the row's 1.25rem is the space: the tiles' margins no longer collapse with
-   this one (panels.css .kpi-row), which would stack it on top — 36px where the step had 20. */
-.kpi-row.review-kpis + .review-changes > .review-changes-head:first-child { margin-top: 0; }
+.review-changes-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
 .review-changes-head .eyebrow { margin: 0; }
 .review-changes-count { color: var(--muted); font-size: .85rem; }
-.review-changes-footer { margin: .75rem 0 0; padding-top: .6rem; border-top: 1px solid var(--border); }
-.review-pending .review-changes-head { margin-top: 0; }
 .review-pending-details { margin-top: .75rem; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .review-pending-details summary { padding: .7rem .9rem; cursor: pointer; font-weight: 600; background: var(--surface-2); }
 .review-pending-details .table-scroll { max-height: 22rem; }
@@ -480,7 +494,6 @@
 .review-pending-details tbody th { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .review-pending-details th small { display: block; margin-top: .2rem; color: var(--muted); font-weight: 400; }
 .review-pending-details td:not(.numeric) { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 22rem; }
-.review-insights-heading { margin: 1.5rem 0 0; padding-top: 1.2rem; border-top: 1px solid var(--border); }
 /* The gate sentence sits right above the button it explains (T4), on a line of its own and
    right-aligned over the actions: in the slot beside them it wrapped against "Save progress" once
    the primary read "Save and close September" (batch 2 final verification D6). It leads the footer

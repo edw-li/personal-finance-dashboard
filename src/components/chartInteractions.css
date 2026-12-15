@@ -33,9 +33,6 @@
 .chart-card-utility .button { padding: .25rem .55rem; font-size: .75rem; }
 .chart-card-utility .chart-export { margin-left: auto; }
 .chart-independent-range { color: var(--muted); font-size: .75rem; }
-.chart-selection-summary { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; padding: .55rem .7rem; margin-top: .6rem; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-2); font-size: .8rem; }
-.chart-selection-summary > span { flex: 1; }
-.chart-selection-summary .button { padding: .2rem .4rem; font-size: .75rem; }
 .chart-inline-selection { margin-top: .7rem; padding: .8rem; border: 1px solid var(--border); border-radius: 8px; }
 .chart-inline-selection .metric-receipt-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 1.4rem; }
 .chart-export-menu { position: relative; }

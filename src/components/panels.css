@@ -783,11 +783,6 @@
   text-align: right;
 }
 
-/* The pin strip wears the fill (2026-09-13 polish §6). Two classes on purpose: the strip's own
-   rule lives in chartInteractions.css, which is bundled AFTER this sheet at one class of
-   specificity, so a single-class override here would lose the cascade. */
-.chart-card .chart-selection-summary { background: var(--fill); }
-
 /* ── Popover surface (2026-09-13 polish §11) ─────────────────── */
 /* The one anchored popover box (Overview's Customize, the wizard's month
    actions), positioned by its caller's `position: relative` wrapper. z 20 orders it among PAGE
@@ -986,7 +981,6 @@
      transforms of their own and the two properties compose. */
   .info-hint-bubble,
   .chart-export-popover,
-  .chart-selection-summary,
   .popover-surface,
   .disclosure[open] > .disclosure-body {
     animation: pop-in var(--t-fast) var(--ease-out) both;
@@ -1096,6 +1090,16 @@
 /* echarts owns the tooltip box (surface, border, shadow from the theme); these rules lay out
    the grammar's rows inside it. Swatches are painted by CSS variables in the markup, so they
    follow the theme. */
+
+/* Shared by Portfolio and Overview, including expanded charts. Event names may wrap. */
+.portfolio-history-tip {
+  box-sizing: border-box;
+  width: min(18rem, 100% - 16px);
+}
+.portfolio-history-tip :is(.chart-tip-label, .chart-tip-note, .chart-tip-foot) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 .chart-tip-head {
   font-weight: 600;

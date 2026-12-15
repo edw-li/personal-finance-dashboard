@@ -230,28 +230,17 @@
 
 /* ── Sidebar footer (rendered by SidebarFooter) ─────────────────────────── */
 
-/* Removing the address's inner padding leaves room for the full identity beside both
-   28px icons at the existing sidebar width. Longer identities wrap, never ellipsise. */
 .sidebar-footer {
-  margin-top: auto;
-  padding: 0.5rem 0.25rem 0;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  /* The buttons keep their row's end even while the session has no email yet. */
-  justify-content: flex-end;
-  gap: 0.2rem 0.15rem;
-  font-size: 0.72rem;
+  font-size: .72rem;
   color: var(--muted);
 }
 
 .sidebar-footer-email {
-  flex: 1;
   min-width: 0;
-  padding: 0;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Off production the address wears the advisory tint (the retired pill's dev colour), so a dev tab and a
@@ -260,36 +249,9 @@
   color: var(--warn);
 }
 
-.sidebar-footer-icon {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.sidebar-footer-icon:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-/* Keep Log out's danger tint while hovered as well as at rest, in either theme. */
-.sidebar-footer-icon.sidebar-footer-logout {
-  color: var(--negative);
-}
-
-.sidebar-footer-icon:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-/* One focus ring for the shell's own controls, including the nav (which had none). */
+/* Shared focus ring for the sidebar links, launcher and account commands. */
+.sidebar-assistant button:focus-visible,
+.sidebar-footer :is(button, a):focus-visible,
 .nav-link:focus-visible,
 .sidebar-search:focus-visible {
   outline: 2px solid var(--accent);
@@ -298,7 +260,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .segmented button,
-  .sidebar-footer-icon {
+  .sidebar-footer :is(button, a) {
     transition:
       background-color var(--t-fast) ease,
       border-color var(--t-fast) ease,

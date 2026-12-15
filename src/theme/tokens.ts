@@ -2,8 +2,7 @@
 // static copies for first paint and tokens.test.ts keeps them equal; the chart bridge
 // (charts/theme.ts, charts/recolor.ts) reads these slots — theme.ts derives the registered
 // ECharts theme from them, recolor.ts maps DARK → LIGHT inside built options.
-// Dark values are the pre-existing ones (index.css + charts/theme.ts), unchanged except
-// `otherSeries`, raised from #4a5060 (2.16:1) to meet 3:1 on the surface.
+// The dark surfaces and semantic colors follow the Personal finance dark design study.
 
 /** The palette actually in force. It lives HERE rather than with the state that owns it
  *  (components/shell/ThemeProvider, which re-exports it for UI callers) so the chart
@@ -17,7 +16,7 @@ export interface ThemeTokens {
   surface2: string
   border: string
   /** The pressed / hover / ghost fill (2026-09-13 polish §6): `.segmented button.active`, tab
-   *  hover, `.skeleton`, the quiet `.button`, the chart pin strip, a Disclosure summary under the
+   *  hover, `.skeleton`, the quiet `.button`, a Disclosure summary under the
    *  pointer. `surface2` sits BETWEEN `bg` and `surface` in LIGHT (1.05:1 on a white card), so it
    *  reads as neither a raised nor an inset fill there; this slot is a real step on the card in
    *  both themes — tokens.test.ts holds it to ≥ 1.15:1 against `surface`. */
@@ -62,24 +61,24 @@ export interface ThemeTokens {
 }
 
 export const DARK: ThemeTokens = {
-  bg: '#0f1115',
-  surface: '#171a21',
-  surface2: '#1e222c',
-  border: '#262b36',
-  fill: '#262b36',
+  bg: '#0f131a',
+  surface: '#171d27',
+  surface2: '#1c2330',
+  border: '#2b3443',
+  fill: '#202f47',
   scrim: 'rgba(0, 0, 0, 0.55)',
   shadow: '0 0 0 / 0.45',
-  text: '#e6e9ef',
-  muted: '#8b93a3',
-  accent: '#4f8cff',
-  onAccent: '#0b0e14',
-  positive: '#3fb968',
-  negative: '#e05252',
-  warn: '#c98500',
-  gridLine: '#1e222c',
-  axisLine: '#262b36',
+  text: '#e8ecf3',
+  muted: '#a2aec0',
+  accent: '#92baff',
+  onAccent: '#0f233e',
+  positive: '#61cba6',
+  negative: '#fb9397',
+  warn: '#f3b768',
+  gridLine: '#242d3b',
+  axisLine: '#2b3443',
   otherSeries: '#6b7382',
-  palette: ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'],
+  palette: ['#3987e5', '#d95926', '#199e70', '#f3b768', '#d55181', '#008300', '#9085e9', '#e66767'],
   sequential: [
     '#0d366b', '#104281', '#184f95', '#1c5cab', '#256abf', '#2a78d6',
     '#3987e5', '#5598e7', '#6da7ec', '#86b6ef', '#9ec5f4', '#cde2fb',

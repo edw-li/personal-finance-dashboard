@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import { flushSync } from 'react-dom'
 import type { ClipboardEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CalendarPlus, Ellipsis } from 'lucide-react'
+import { CalendarPlus, Check, Ellipsis } from 'lucide-react'
 import { ApiError, describeError } from '../api/client'
 import {
   deleteMonthBalances,
@@ -1031,6 +1031,12 @@ function MonthlyUpdateWizard() {
   const needsFinalCheck = month === currentMonthIso()
   const checks = needsFinalCheck ? [...Object.values(reviewed), finalCurrentMonth] : Object.values(reviewed)
   const checkedCount = checks.filter(Boolean).length
+  // Step marks describe the entries on screen. Only the explicit confirmations below count toward closing.
+  const stepReady = {
+    balances: accounts.length > 0 && balancesValid && (hasBalances(month) || balancesDirty),
+    spending: !notBegun && amountsValid && spendingPresent && netPay.trim() !== '',
+    review: false,
+  }
   const canRequestClose = reviewed.balances && reviewed.spending && reviewed.take_home
     && spendingPresent && netPay.trim() !== '' && month <= currentMonthIso()
     && (month !== currentMonthIso() || finalCurrentMonth)
@@ -1650,21 +1656,30 @@ function MonthlyUpdateWizard() {
   return (
     <div className="page monthly-update-page refined-page">
       <PageFrame
-        title={`Monthly update — ${formatMonth(month)}`}
+        title={<>Monthly update<span className="visually-hidden"> — {formatMonth(month)}</span></>}
+        actions={<time className="update-month" dateTime={month.slice(0, 7)} aria-hidden="true">{monthNameOf(month)} {month.slice(0, 4)}</time>}
         subheader={
-          <SegmentedGroup variant="steps" className="wizard-steps" role="group" aria-label="Monthly update steps">
-            {WIZARD_STEPS.map((s, i) => (
-              <button
-                key={s}
-                type="button"
-                className={`wizard-step${s === step ? ' active' : ''}`}
-                aria-current={s === step ? 'step' : undefined}
-                onClick={() => setStep(s)}
-              >
-                <span className="step-index">{i + 1}</span>
-                {STEP_LABELS[s]}
-              </button>
-            ))}
+          <SegmentedGroup variant="steps" animateIndicator={false} className="wizard-steps" role="group" aria-label="Monthly update steps">
+            {WIZARD_STEPS.map((s, i) => {
+              const ready = !loading && !staleSeed && i < WIZARD_STEPS.indexOf(step) && stepReady[s]
+              return (
+                <Fragment key={s}>
+                  {i > 0 && <span className="step-connector" aria-hidden="true" />}
+                  <button
+                    type="button"
+                    className={`wizard-step${s === step ? ' active' : ''}`}
+                    aria-current={s === step ? 'step' : undefined}
+                    onClick={() => setStep(s)}
+                  >
+                    <span className="step-index" data-ready={ready || undefined}>
+                      <span className={ready ? 'visually-hidden' : undefined}>{i + 1}</span>
+                      {ready && <Check size={15} aria-hidden="true" />}
+                    </span>
+                    {STEP_LABELS[s]}
+                  </button>
+                </Fragment>
+              )
+            })}
           </SegmentedGroup>
         }
         scopeRow={
@@ -2386,17 +2401,8 @@ function MonthlyUpdateWizard() {
         )}
 
         {seeded !== null && step === 'review' && (
-          <div key={seeded.generation} className="card" aria-busy={loading || undefined} inert={loading || undefined}>
-            <div className="review-head">
-              <h2 className="eyebrow">
-                Review & save
-                <InfoHint text="Review the entered figures, then save progress or close a completed month. Your entries stay in this browser until saved." />
-              </h2>
-              {review && <p data-status={review.state === 'closed' ? 'reviewed' : 'pending'} className={`month-review-status month-review-status-${review.state}`}>{REVIEW_LABELS[review.state]}{review.closed_at ? ` · Last closed ${formatInstantDate(review.closed_at)}` : ''}</p>}
-            </div>
-            {/* W5 (2026-09-13 audit): the four figures of the approved receipt (design §4.3) as
-                real tiles — the app's tile vocabulary, not three label/value pairs 375px apart.
-                Cash outflow carries the tax/transfers split the old floating line printed. */}
+          <div key={seeded.generation} className="month-review" aria-busy={loading || undefined} inert={loading || undefined}>
+            <h2 className="visually-hidden">Review &amp; save</h2>
             {/* The first tile tells the month's story (2026-09-23 spec §M5): its 1st's balances as
                 typed, and the change from that 1st to the next one, from saved figures. The glyph
                 sits inside the sentence ("September's change: ▲ $X (…)"), so the tile is neutral
@@ -2435,7 +2441,7 @@ function MonthlyUpdateWizard() {
             </div>
             <ReviewChanges accounts={accounts} categories={categories} amounts={amounts}
               pending={
-                balancesBase?.month === month && flowsBase?.month === month
+                (reviewSend.balances || reviewSend.spending) && balancesBase?.month === month && flowsBase?.month === month
                   ? {
                       accounts, people, balanceRows: balanceSaveRows, categoryRows: sentCategories,
                       saved: { ...balancesBase.part, ...flowsBase.part },
@@ -2456,74 +2462,82 @@ function MonthlyUpdateWizard() {
                     : `No balance changed from ${dayOf(month)} to ${dayOf(addMonths(month, 1))}.`),
               }}
               month={month} matrix={matrix} recordedCategories={recordedCategoryIds} />
-            <fieldset className="review-confirmations" disabled={saving}>
-              <legend>Confirm this month is complete</legend>
-              <div className="review-check-progress">
-                <progress value={checkedCount} max={checks.length} aria-label="Review confirmations" />
-                <span>{checkedCount} of {checks.length} checked</span>
+            <section className="card review-final">
+              <div className="review-head">
+                <h3 className="eyebrow" id="review-confirm-title">
+                  Confirm {monthNameOf(month)} is complete
+                  <InfoHint text="Review the entered figures, then save progress or close a completed month. Your entries stay in this browser until saved." />
+                </h3>
+                {review && <p data-status={review.state === 'closed' ? 'reviewed' : 'pending'} className={`month-review-status month-review-status-${review.state}`}>{REVIEW_LABELS[review.state]}{review.closed_at ? ` · Last closed ${formatInstantDate(review.closed_at)}` : ''}</p>}
               </div>
-              {(['balances', 'spending', 'take_home'] as const).map(feed => <label key={feed}>
-                <input type="checkbox" checked={reviewed[feed]} onChange={e => setReviewConfirmations(current => ({ ...current, [feed]: e.target.checked ? confirmationInputs[feed] : undefined }))} />
-                {/* The three confirmations name what they certify (2026-09-23 spec §M5): this 1st's balances, the month's flows. */}
-                {feed === 'balances' ? `I checked every ${dayOf(month)} account balance.` : feed === 'spending' ? `I checked ${monthNameOf(month)} spending, tax and transfers.` : `I checked ${monthNameOf(month)} household take-home.`}
-              </label>)}
-              {needsFinalCheck && <label><input type="checkbox" checked={finalCurrentMonth} onChange={e => setFinalCurrentMonth(e.target.checked)} />These figures are final even though this month is still in progress.</label>}
-            </fieldset>
-            {/* A month that has not begun (spec §M3): next month's balances may be recorded early,
-                nothing further ahead saves at all, and neither can close before its month. */}
-            {phase === 'next' && (
-              <p className="drill-hint">
-                {`${monthNameOf(month)} has not begun — its balances can be recorded early. Close it once the month has arrived and the figures are final.`}
+              <fieldset className="review-confirmations" aria-labelledby="review-confirm-title" disabled={saving}>
+                <div className="review-check-progress">
+                  <progress value={checkedCount} max={checks.length} aria-label="Review confirmations" />
+                  <span>{checkedCount} of {checks.length} checked</span>
+                </div>
+                {(['balances', 'spending', 'take_home'] as const).map(feed => <label key={feed}>
+                  <input type="checkbox" checked={reviewed[feed]} onChange={e => setReviewConfirmations(current => ({ ...current, [feed]: e.target.checked ? confirmationInputs[feed] : undefined }))} />
+                  {/* The three confirmations name what they certify (2026-09-23 spec §M5): this 1st's balances, the month's flows. */}
+                  {feed === 'balances' ? `I checked every ${dayOf(month)} account balance.` : feed === 'spending' ? `I checked ${monthNameOf(month)} spending, tax and transfers.` : `I checked ${monthNameOf(month)} household take-home.`}
+                </label>)}
+                {needsFinalCheck && <label><input type="checkbox" checked={finalCurrentMonth} onChange={e => setFinalCurrentMonth(e.target.checked)} />These figures are final even though this month is still in progress.</label>}
+              </fieldset>
+              {/* A month that has not begun (spec §M3): next month's balances may be recorded early,
+                  nothing further ahead saves at all, and neither can close before its month. */}
+              {phase === 'next' && (
+                <p className="drill-hint">
+                  {`${monthNameOf(month)} has not begun — its balances can be recorded early. Close it once the month has arrived and the figures are final.`}
+                </p>
+              )}
+              {phase === 'beyond' && <p className="drill-hint">{beyondBanner(month)}</p>}
+              {/* Said BEFORE the click, not only in the receipt after it: a Review save sends only
+                  the parts that changed (spec §M1), and a user who expected the other part to be
+                  written deserves to learn otherwise while they can still act on it. */}
+              <p className="drill-hint" role="status">
+                {reviewSaveNote(month, { ...reviewSend, balancesExist: monthExisted })}
               </p>
-            )}
-            {phase === 'beyond' && <p className="drill-hint">{beyondBanner(month)}</p>}
-            {/* Said BEFORE the click, not only in the receipt after it: a Review save sends only
-                the parts that changed (spec §M1), and a user who expected the other part to be
-                written deserves to learn otherwise while they can still act on it. */}
-            <p className="drill-hint" role="status">
-              {reviewSaveNote(month, { ...reviewSend, balancesExist: monthExisted })}
-            </p>
-            <div className="wizard-footer">
-              {/* T4: the only explanation of a disabled primary sits right by it, not 90px above —
-                  on a line of its own over the buttons, and first, so it is read before them
-                  (batch 2 final verification D6: beside them it wrapped against "Save progress"). */}
-              {closeBlocker !== null ? (
-                <p id={closeReasonId} className="drill-hint wizard-footer-note" role="status">{closeBlocker}</p>
-              ) : !canRequestClose ? (
-                <p id={closeReasonId} className="drill-hint wizard-footer-note">Save progress at any time. To close, complete all confirmations and enter spending and household take-home, including explicit zeros where appropriate.</p>
-              ) : null}
-              <button className="button" onClick={() => setStep('spending')}>
-                Back
-              </button>
-              <div className="wizard-footer-actions">
-                {/* accounts.length === 0 doubles as the "load succeeded" sentinel: after a
-                    failed load both validity flags are vacuously true, and a meta-only PUT
-                    to an existing month would clear its saved note. */}
-                <BusyButton
-                  busy={savingAction === 'review'}
-                  className="button"
-                  inert={
-                    saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
-                    || phase === 'beyond'
-                  }
-                  onClick={() => void save('review')}
-                >
-                  Save progress
-                </BusyButton>
-                <BusyButton
-                  busy={savingAction === 'close'}
-                  className="button button-primary"
-                  inert={
-                    saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
-                    || !canRequestClose || closeBlocker !== null
-                  }
-                  aria-describedby={closeBlocker !== null || !canRequestClose ? closeReasonId : undefined}
-                  onClick={() => void save('close')}
-                >
-                  Save and close {monthNameOf(month)}
-                </BusyButton>
+              <div className="wizard-footer">
+                {/* T4: the only explanation of a disabled primary sits right by it, not 90px above —
+                    on a line of its own over the buttons, and first, so it is read before them
+                    (batch 2 final verification D6: beside them it wrapped against "Save progress"). */}
+                {closeBlocker !== null ? (
+                  <p id={closeReasonId} className="drill-hint wizard-footer-note" role="status">{closeBlocker}</p>
+                ) : !canRequestClose ? (
+                  <p id={closeReasonId} className="drill-hint wizard-footer-note">Save progress at any time. To close, complete all confirmations and enter spending and household take-home, including explicit zeros where appropriate.</p>
+                ) : null}
+                <button className="button" onClick={() => setStep('spending')}>
+                  Back
+                </button>
+                <div className="wizard-footer-actions">
+                  {/* accounts.length === 0 doubles as the "load succeeded" sentinel: after a
+                      failed load both validity flags are vacuously true, and a meta-only PUT
+                      to an existing month would clear its saved note. */}
+                  <BusyButton
+                    busy={savingAction === 'review'}
+                    className="button"
+                    inert={
+                      saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
+                      || phase === 'beyond'
+                    }
+                    onClick={() => void save('review')}
+                  >
+                    Save progress
+                  </BusyButton>
+                  <BusyButton
+                    busy={savingAction === 'close'}
+                    className="button button-primary"
+                    inert={
+                      saving || loading || review === null || accounts.length === 0 || !balancesValid || !amountsValid
+                      || !canRequestClose || closeBlocker !== null
+                    }
+                    aria-describedby={closeBlocker !== null || !canRequestClose ? closeReasonId : undefined}
+                    onClick={() => void save('close')}
+                  >
+                    Save and close {monthNameOf(month)}
+                  </BusyButton>
+                </div>
               </div>
-            </div>
+            </section>
           </div>
         )}
         {seeded !== null && step === 'review' && <HistoricalReview coverage={coverage} onChanged={() => { setCoverageNonce(n => n + 1) }} />}

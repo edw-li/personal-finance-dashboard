@@ -14,12 +14,20 @@ const entered = (value: string | undefined) => {
 const largest = (rows: Change[]) => rows.filter(row => Math.round((row.after - row.before) * 100) !== 0)
   .sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before)).slice(0, 3)
 
-function ChangeTable({ title, rows, empty, columns }: { title: string; rows: Change[]; empty: string; columns: [string, string] }) {
-  return <section className="review-change-group">
-    <h4 className="eyebrow">{title}</h4>
+function ChangeTable({ title, heading, identity, rows, empty, columns, caption }: {
+  title: string
+  heading: string
+  identity: 'Account' | 'Category'
+  rows: Change[]
+  empty: string
+  columns: [string, string]
+  caption?: string
+}) {
+  return <section className="card review-change-group">
+    <h4 className="eyebrow" aria-label={title}>{heading}</h4>
     {rows.length === 0 ? <p className="drill-hint">{empty}</p> : <TableScroll label={title}>
       <table className="data-table">
-        <thead><tr><th className="col-identity">Item</th><th>{columns[0]}</th><th>{columns[1]}</th><th>Change</th></tr></thead>
+        <thead><tr><th className="col-identity">{identity}</th><th>{columns[0]}</th><th>{columns[1]}</th><th>Change</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}>
           <th scope="row" className="col-identity">{row.label}</th><td className="numeric">{formatCurrency(row.before)}</td>
           <td className="numeric">{formatCurrency(row.after)}</td>
@@ -27,6 +35,7 @@ function ChangeTable({ title, rows, empty, columns }: { title: string; rows: Cha
         </tr>)}</tbody>
       </table>
     </TableScroll>}
+    {caption && <p className="drill-hint review-changes-footer">{caption}</p>}
   </section>
 }
 
@@ -62,12 +71,15 @@ export default function ReviewChanges({ accounts, categories, amounts, pending, 
     return typical === null || !recordedCategories.has(c.id) || !entered(amounts[c.id]) ? [] : [{ id: c.id, label: c.name, before: typical, after: committed(amounts[c.id]) }]
   }))
   return <div className="review-changes">
-    {pending && <PendingChanges {...pending} />}
-    <h3 className="eyebrow review-insights-heading">Month-to-month insights</h3>
+    <h3 className="visually-hidden">Month-to-month insights</h3>
     <div className="review-change-grid">
-      <ChangeTable title={balanceStory.title} rows={story} empty={balanceStory.empty} columns={balanceStory.columns} />
-      <ChangeTable title="Largest spending differences · recent median" rows={unusual} empty="No differences with an available recent reference." columns={['Reference', 'Entered']} />
+      <ChangeTable title={balanceStory.title} heading="Largest balance changes" identity="Account" rows={story}
+        empty={balanceStory.empty} columns={balanceStory.columns}
+        caption={story.length ? `From ${balanceStory.columns[0]} to ${balanceStory.columns[1]}.` : undefined} />
+      <ChangeTable title="Largest spending differences · recent median" heading="Spending differences" identity="Category"
+        rows={unusual} empty="No differences with an available recent reference." columns={['Median', 'Entered']}
+        caption="Spending references use up to three prior entered months. Differences are prompts to check your entries." />
     </div>
-    <p className="drill-hint review-changes-footer">Spending references use up to three prior entered months. Differences are prompts to check your entries.</p>
+    {pending && <PendingChanges {...pending} />}
   </div>
 }

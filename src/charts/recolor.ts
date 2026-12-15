@@ -20,25 +20,10 @@
 //     that must follow the palette belong in the option, not in formatter markup.
 import { DARK, LIGHT, type ThemeTokens } from '../theme/tokens'
 
-// The dark set spends four hexes on TWO token names each, so a flat hex→hex map has to
-// elect a winner wherever the light set SPLITS the pair. NOT listed below, on purpose
-// (2026-09-13 polish §6): `fill`, `scrim` and `shadow` are UI-surface tokens that never reach a
-// chart option. fill's dark hex IS border's (#262b36) — listing it would only re-run the
-// border/axisLine election with a third name — and scrim (an rgba() string) and shadow (bare
-// `r g b / a` components) are not hexes a builder could have typed into an option.
-// recolor.test.ts pins that the border election is unchanged and that neither non-hex has a key.
-// Last write wins, and the order
-// below elects the meaning that actually reaches an option:
-//   #1e222c  gridLine | surface2   → surface2   grid/axis lines only ever come from the
-//   #262b36  axisLine | border     → border     REGISTERED theme, which is built per
-//                                               palette (buildTheme) and never recolored;
-//                                               surfaces do show up in option-level
-//                                               tooltip/label backgrounds.
-//   #c98500  warn     | palette[3] → moot       tokens.ts keeps ONE amber per theme, so
-//                                               the light set does not split this pair:
-//                                               both names write #996500 and whichever
-//                                               wins is the same color. (Kept on the list
-//                                               so a future re-split is noticed here.)
+// Exclude display-only tokens. `fill`, `scrim` and `shadow` are UI-surface tokens that never reach a
+// chart option. The registered theme supplies grid and axis lines directly.
+// Keep border after axisLine for their shared dark token. The warning tone
+// and palette[3] also share a value in both themes.
 //   #3987e5  seq[6]   | palette[0] → palette[0] as a LONE color (GROUP_COLORS.cash and
 //                                               every "primary series" fill). Inside a
 //                                               sequential RAMP the position wins instead

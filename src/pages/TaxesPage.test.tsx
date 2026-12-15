@@ -1379,7 +1379,7 @@ describe('TaxesPage', () => {
     expect(within(dialog).getByLabelText(/Donut chart of 2023.s tax by jurisdiction/)).toBeTruthy()
     // The historical canvas stays mounted behind it, the year pinned on its card.
     expect(chart().getAttribute('data-categories')).toBe('2023,2024')
-    expect(within(card()).getByText('Pinned: Tax year 2023')).toBeTruthy()
+    expect(within(card()).queryByText(/^Pinned:/)).toBeNull()
     expect(screen.getByTestId('location').textContent).toContain('comp=2023')
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Clear selection' }))
