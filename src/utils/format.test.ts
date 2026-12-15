@@ -11,6 +11,7 @@ import {
   formatInstantDate,
   formatMonth,
   formatPct,
+  formatPoints,
   formatShares,
   localDateKey,
 } from './format'
@@ -64,6 +65,14 @@ describe('formatCurrency', () => {
     expect(formatCurrencyCompact('1.00')).toBe('$1')
     expect(formatCurrencyCompact('1.40')).toBe('$1')
     expect(formatCurrencyCompact(null)).toBe('—')
+  })
+})
+
+describe('formatPoints', () => {
+  it('keeps percentage point units separate from percentage ratios and avoids a signed zero', () => {
+    expect(formatPoints(1.25)).toBe('1.3 pts')
+    expect(formatPoints(-0.03)).toBe('0.0 pts')
+    expect(formatPoints(1.25, { signed: true, decimals: 2, unit: false })).toBe('+1.25')
   })
 })
 

@@ -566,12 +566,7 @@
   }
 }
 
-/* Two dims, two meanings, and they must never read alike: --reveal-floor (0.45) says WHERE a
-   card is — resting below the fold, nothing to do about it — and this one says WHAT is
-   happening — the numbers on screen are being refetched. At 0.62 against 0.55 they were the
-   same grey, so the scroll shadow read as a page-wide "loading" and neither said anything. The
-   floor is now always the darker of the two by a fifth of the scale (motion.test.ts pins the
-   gap), which also puts the state the reader CAN wait out above the one they cannot. */
+/* The stronger dim is reserved for figures being refreshed. */
 .loading-dim.is-loading {
   opacity: var(--busy-dim);
 }

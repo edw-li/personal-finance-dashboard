@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCcw, Table2 } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
 import type { ZoomWindow } from '../charts/timeZoom'
 import { anchorFromEvent, colorAt, initialZoomWindow, plainColor, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout, withColorOf } from '../charts/selection'
@@ -473,10 +473,10 @@ export default function ChartCard({
       {option !== null && (
         <div className="chart-card-utility">
           {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
-          {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={() => setExpanded((value) => !value)}>{expanded ? 'Close expanded chart' : 'Expand'}</button>}
-          {zoomable && zoom.manual && <button type="button" className="button" onClick={resetZoom}>Reset zoom</button>}
+          {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={() => setExpanded((value) => !value)}>{expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}{expanded ? 'Close expanded chart' : 'Expand'}</button>}
+          {zoomable && zoom.manual && <button type="button" className="button" onClick={resetZoom}><RotateCcw size={13} aria-hidden="true" />Reset zoom</button>}
           {inDialog
-            ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}>Table</button>
+            ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}><Table2 size={13} aria-hidden="true" />Table</button>
             : <ChartExportMenu
               config={{ name: exportName, csv, title, caption }}
               getChart={() => chartRef.current}

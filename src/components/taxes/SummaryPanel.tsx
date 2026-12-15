@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from 'react'
 import { FILING_STATUS_LABELS, jurisdictionLabel } from '../../api/taxes'
 import ChartCard from '../ChartCard'
+import { useChartLink, type ChartLink } from '../useChartLink'
 import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import StatTile from '../StatTile'
@@ -13,7 +14,7 @@ import type {
   WageTaxOut,
 } from '../../types/api'
 import { formatCurrency, formatPct } from '../../utils/format'
-import { waterfallCsv, waterfallOption } from './taxChartOptions'
+import { TAX_LABELS, waterfallCsv, waterfallOption } from './taxChartOptions'
 import type { TaxSection } from './taxSections'
 // Only this component's own sheet, like its two siblings: the app-wide vocabulary
 // (.card/.eyebrow/.kpi-row/.empty-note/.error-banner) is panels.css, which the PAGE
@@ -82,7 +83,18 @@ function jurisdictionRows(summary: TaxSummaryOut): DetailRow[] {
 }
 
 /** Count each jurisdiction once. Per-person rows only explain their parent. */
-function TaxBreakdown({ rows, total }: { rows: DetailRow[]; total: string }) {
+// The waterfall starts with gross and skips the optional NIIT step when it is zero.
+// Match by label so the order in the jurisdiction table can differ from the waterfall.
+const steps: Record<string, typeof TAX_LABELS[number]> = {
+  Federal: 'Federal', State: 'State', Medicare: 'Medicare', 'Social Security': 'Soc. Sec.',
+  Disability: 'SDI', 'Capital gains': 'Cap. gains', NIIT: 'NIIT',
+}
+function taxMark(rows: DetailRow[]) {
+  return { seriesIndex: 1, dataIndex: rows.filter(row => Number(row.tax) > 0)
+    .map(row => TAX_LABELS.indexOf(steps[row.label]) + 1) }
+}
+
+function TaxBreakdown({ rows, total, link }: { rows: DetailRow[]; total: string; link: ChartLink<TaxGroup> }) {
   const cents = Math.round(Number(total) * 100)
   if (!Number.isSafeInteger(cents) || cents <= 0) return null
   const amounts = { Federal: 0, State: 0, Payroll: 0, Investments: 0 }
@@ -101,15 +113,19 @@ function TaxBreakdown({ rows, total }: { rows: DetailRow[]; total: string }) {
   if (Math.abs(lineCents - cents) > Math.floor(lineCount / 2)) return null
   const parts = taxGroups.filter(group => amounts[group] > 0)
   return (
-    <figure className="tax-breakdown" aria-label="Estimated tax by category">
+    <figure className="tax-breakdown" aria-label="Estimated tax by category" data-preview={link.active ?? undefined}>
       <div className="tax-breakdown-bar" aria-hidden="true">
         {parts.map(group => (
-          <span key={group} data-tax-group={group} style={{ flexGrow: amounts[group] / lineCents }} />
+          <span key={group} data-tax-group={group} style={{ flexGrow: amounts[group] / lineCents }}
+            {...link.row(group, taxMark(rows.filter(row => row.group === group)))} />
         ))}
       </div>
       <figcaption>
         {parts.map(group => (
-          <span key={group} data-tax-group={group}>{group} · {formatCurrency(amounts[group] / 100)}</span>
+          <span key={group} data-tax-group={group} tabIndex={0}
+            {...link.row(group, taxMark(rows.filter(row => row.group === group)))}>
+            {group} · {formatCurrency(amounts[group] / 100)}
+          </span>
         ))}
       </figcaption>
     </figure>
@@ -165,6 +181,7 @@ export default function SummaryPanel({
   // answer '—' for an absent value) rather than the zeros it declined to compute.
   const totals = missing.length > 0 ? null : summary.totals
   const rows = missing.length === 0 ? jurisdictionRows(summary) : []
+  const taxLink = useChartLink<TaxGroup>(summary)
   const receipt = (id: 'gross_income' | 'total_tax' | 'take_home' | 'effective_rate', label: string, definition: string) => metricReceipt({
     id: `tax_${id}`, label, definition, value: totals?.[id] ?? null, unit: id === 'effective_rate' ? 'ratio' : 'USD',
     scope: `Household · ${FILING_STATUS_LABELS[filingStatus]}`, completeness: totals === null ? 'unavailable' : 'estimate',
@@ -242,7 +259,7 @@ export default function SummaryPanel({
           </p>
         )}
 
-        {totals && <TaxBreakdown rows={rows} total={totals.total_tax} />}
+        {totals && <TaxBreakdown rows={rows} total={totals.total_tax} link={taxLink} />}
         {/* Gated with the waterfall: a refusal year carries NULL sections on the wire, and
             the missing-tables call to action below is that state's whole answer. */}
         {missing.length === 0 && (
@@ -273,8 +290,9 @@ export default function SummaryPanel({
                 <tbody>
                   {rows.map((row) => (
                     <Fragment key={row.label}>
-                      <tr>
-                        <td data-tax-group={Number(row.tax) > 0 ? row.group : undefined}>{row.label}</td>
+                  <tr tabIndex={Number(row.tax) > 0 ? 0 : undefined}
+                    {...(Number(row.tax) > 0 && taxLink.row(row.group, taxMark([row])))}>
+                    <td data-tax-group={Number(row.tax) > 0 ? row.group : undefined}>{row.label}</td>
                         <td className="num">{formatCurrency(row.base)}</td>
                         <td className="num">{formatCurrency(row.taxable)}</td>
                         <td className="num">{formatCurrency(row.tax)}</td>
@@ -284,7 +302,7 @@ export default function SummaryPanel({
                           non-reordered list rendered straight from the payload (the warnings
                           note above), and `person_id` is null on a roster-less database. */}
                       {(row.people ?? []).map((person, index) => (
-                        <tr key={index} className="tax-person-row">
+                    <tr key={index} className="tax-person-row" {...(Number(person.tax) > 0 && taxLink.row(row.group, taxMark([row])))}>
                           {/* The cell stays a plain <td> — a display:flex table cell drops out
                               of the accessibility tree — so the name, its note and its tag are
                               laid out by a span inside it, and the indent is the cell's own
@@ -415,6 +433,9 @@ export default function SummaryPanel({
           hint="Gross income walked down to take-home — each floating bar is one jurisdiction's bite."
           ariaLabel="Waterfall chart walking gross income down through each tax to take-home pay"
           option={waterfall}
+          instanceRef={taxLink.instanceRef}
+          onHover={({ name }) => taxLink.fromChart(rows.find(row => steps[row.label] === name && Number(row.tax) > 0)?.group)}
+          onHoverEnd={taxLink.clearChart}
           empty="Nothing to chart yet — this year computes to zero until its inputs are filled in (the Inputs view)."
           exportName={`tax-waterfall-${summary.year}`}
           selectionUnit={SELECTION_UNITS.taxWaterfall}

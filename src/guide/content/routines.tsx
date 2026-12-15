@@ -469,7 +469,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
         title: 'Check a number that looks wrong',
         where: 'Any headline tile → About this number',
         steps: [
-          'Press the ⓘ on the tile — its name is **About this number**.',
+          'Press the receipt icon on the tile to open **About this number**.',
           'Read the definition, the scope, the period, and the months counted or excluded.',
           'Press **Explain this number** to hand that receipt to the assistant.',
         ],

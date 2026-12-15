@@ -958,11 +958,13 @@ export default function AssistantDrawer({ launcherHost }: { launcherHost?: HTMLE
         </div>
   )
   const launcher = (
-    <button ref={launcherRef} type="button" className="assistant-launcher" aria-label="Open assistant"
-      title="Ask assistant" aria-expanded={visible} hidden={panel !== null && panel.dockId === 'assistant'}
+    <button ref={launcherRef} type="button" className="assistant-launcher"
+      aria-label={launcherHost && visible ? 'Hide assistant' : 'Open assistant'}
+      title={launcherHost && visible ? 'Hide assistant' : 'Ask assistant'}
+      aria-expanded={visible} hidden={!launcherHost && panel !== null && panel.dockId === 'assistant'}
       onClick={() => (visible ? close() : requestOpen())}>
       <Sparkles size={17} aria-hidden="true" />
-      {launcherHost && <span>Ask assistant</span>}
+      {launcherHost && <span>{visible ? 'Hide assistant' : 'Ask assistant'}</span>}
     </button>
   )
   return (

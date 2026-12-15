@@ -5,6 +5,7 @@ import ProportionTrack from './ProportionTrack'
 import { MetricInfoButton } from './details/MetricInspector'
 import type { MetricEvidence } from '../types/metrics'
 import { prefersReducedMotion } from './useReducedMotion'
+import { MOTION_MS, EASE_OUT } from '../theme/motion'
 import './panels.css'
 
 interface CountUp {
@@ -49,6 +50,7 @@ export default function StatTile({
   countUp,
   evidence,
   badge,
+  preview,
   progress,
 }: {
   label: string
@@ -67,6 +69,7 @@ export default function StatTile({
   evidence?: MetricEvidence
   /** A small status pill at the top right, beside the label ("Not yet reviewed"). */
   badge?: ReactNode
+  preview?: React.HTMLAttributes<HTMLDivElement> & { 'data-related'?: boolean }
   progress?: number
   /** Settle the value from 0 over ~450ms on a FRESH first paint (2026-08-27 spec §8).
    *  Callers gate it themselves (never on cached paints); the final frame renders
@@ -80,6 +83,18 @@ export default function StatTile({
   // while nothing reads `countUpRef.current` during render (react-hooks/refs).
   const settle = shouldCountUp(countUp) ? countUp : undefined
   const countUpRef = useRef(settle)
+  const figure = useRef<HTMLSpanElement>(null)
+  const previousValue = useRef(value)
+  useEffect(() => {
+    const before = previousValue.current
+    previousValue.current = value
+    if (value === before || before === '—' || value === '—' || prefersReducedMotion()) return
+    const cue = figure.current?.animate?.(
+      [{ backgroundColor: 'var(--accent-wash)' }, { backgroundColor: 'transparent' }],
+      { duration: MOTION_MS.flash, easing: EASE_OUT },
+    )
+    return () => cue?.cancel?.()
+  }, [value])
   const [display, setDisplay] = useState<string | null>(() =>
     settle !== undefined ? settle.format(0) : null,
   )
@@ -121,7 +136,7 @@ export default function StatTile({
   const clauses = delta === undefined ? [] : clausesOf(delta)
   const glyphSpan = glyph ? <span className="stat-delta-glyph" aria-hidden="true">{glyph} </span> : null
   return (
-    <div className={hero ? 'stat-tile stat-tile-hero' : 'stat-tile'}>
+    <div className={hero ? 'stat-tile stat-tile-hero' : 'stat-tile'} {...preview}>
       {/* Shared header, value and delta tracks keep the figures aligned without reserving
           an empty badge line. A badge stays at the header's top right. */}
       <div className="stat-header">
@@ -141,7 +156,7 @@ export default function StatTile({
       </div>
       <div className="stat-value">
         {/* The figure is what .stat-value's container width sizes (panels.css). */}
-        <span className="stat-value-figure">{display ?? value}</span>
+        <span ref={figure} className="stat-value-figure">{display ?? value}</span>
         {unit !== undefined && <span className="stat-value-unit"> {unit}</span>}
       </div>
       {/* Always present, empty without a delta: the line is the row's, not this tile's. */}

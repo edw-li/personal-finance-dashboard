@@ -7,6 +7,7 @@ import { formatDate } from '../utils/format'
 import { todayIso } from '../utils/months'
 import { useTheme } from './shell/ThemeProvider'
 import { useToast } from './ToastProvider'
+import { Download, Table2 } from 'lucide-react'
 import './panels.css'
 import './chartInteractions.css'
 
@@ -111,7 +112,7 @@ export default function ChartExportMenu({
   const csv = config.csv
   return (
     <div className="chart-export" role="group" aria-label={`Export ${config.name}`}>
-      {onToggleTable !== undefined && <button type="button" className="button" aria-pressed={tableShown === true} onClick={onToggleTable}>Table</button>}
+      {onToggleTable !== undefined && <button type="button" className="button" aria-pressed={tableShown === true} onClick={onToggleTable}><Table2 size={13} aria-hidden="true" />Table</button>}
       <div ref={menuRef} className="chart-export-menu" onKeyDown={(event) => {
         if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); triggerRef.current?.focus() }
         if (!open || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -123,7 +124,7 @@ export default function ChartExportMenu({
       }}>
         <button ref={triggerRef} type="button" className="button" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} onClick={() => setOpen((value) => !value)} onKeyDown={(event) => {
           if (!open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setOpen(true) }
-        }}>Export</button>
+        }}><Download size={13} aria-hidden="true" />Export</button>
         {open && <div id={menuId} className="chart-export-popover" role="menu" aria-label={`Export ${config.title}`}>
           <button type="button" role="menuitem" autoFocus onClick={() => finish(png)}>PNG</button>
           <button type="button" role="menuitem" onClick={() => finish(() => { void copy() })}>Copy image</button>

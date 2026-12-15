@@ -19,6 +19,7 @@ export interface EChartEventParams {
   dataIndex?: number
   seriesIndex?: number
   dataType?: string
+  event?: { offsetX?: number }
   value?: unknown
   /** The colour echarts drew the element in, and its border's: a plain colour, a gradient or pattern object, or
    *  nothing. Read only for the explain dialog's title dot (2026-12-09 dialog polish spec §8.1; charts/selection.ts
@@ -143,6 +144,7 @@ export default function EChart({
   const onDataZoomRef = useRef(onDataZoom)
   const onWidthRef = useRef(onWidth)
   const legendSelectionRef = useRef<Record<string, boolean>>({})
+  const pendingLegendRef = useRef(false)
   const manualZoomRef = useRef<ZoomWindow | null>(null)
   const requestedZoomRef = useRef<string | null>(null)
   // Month labels fitted to the measured width (2026-09-23 spec §C4): the last option apply()
@@ -201,6 +203,7 @@ export default function EChart({
         ...(params as { selected: Record<string, boolean> }).selected,
       }
       legendSelectionRef.current = selected
+      pendingLegendRef.current = onLegendChangeRef.current !== undefined
       onLegendChangeRef.current?.(selected)
     })
     // The live window, read off the engine (the datazoom mirror's source, below).
@@ -259,6 +262,7 @@ export default function EChart({
       chart.dispose()
       chartRef.current = null
       lastStrippedRef.current = null
+      pendingLegendRef.current = false
       pendingPaintRef.current = null
       paintedRef.current = null
       fitKeyRef.current = ''
@@ -332,6 +336,23 @@ export default function EChart({
       __reduced: reducedMotion,
       __clickable: clickable,
     })
+    // The engine already animated a legend click. A controlled page echoes the
+    // selection into its option. Rebuilding here cuts that transition short.
+    if (pendingLegendRef.current) {
+      pendingLegendRef.current = false
+      if (lastStrippedRef.current && option.legend && !Array.isArray(option.legend) &&
+          labelSets === lastLabelSetsRef.current &&
+          requestedZoomRef.current === JSON.stringify(option.dataZoom ?? null)) {
+        const previous = JSON.parse(lastStrippedRef.current)
+        if (previous.legend && !Array.isArray(previous.legend)) {
+          previous.legend.selected = legendSelectionRef.current
+          if (JSON.stringify(previous) === stripped) {
+            lastStrippedRef.current = stripped
+            return
+          }
+        }
+      }
+    }
     // Zoom-only fast path (spec Addendum §A2): same option apart from the window → an
     // animated dataZoom ACTION morphs the series on the live instance; the notMerge
     // rebuild below is what used to make the chips snap. Settled as a no-op when the chart

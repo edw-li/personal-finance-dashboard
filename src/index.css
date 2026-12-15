@@ -58,9 +58,9 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   /* Scroll-linked reveal's dials (spec §4); panels.css reads all three. Deepened from
      0.62/35%/4px after the user read the shadow as no shadow at all. */
-  --reveal-floor: 0.45;
-  --reveal-range: 45%;
-  --reveal-rise: 6px;
+  --reveal-floor: 0.92;
+  --reveal-range: 30%;
+  --reveal-rise: 2px;
   /* The busy body's dim, and it is NOT in the reduce block below: a status colour is not
      motion. It sits here so the one comparison that matters — a card below the fold must
      always be darker than a card being refetched — is two adjacent lines. */

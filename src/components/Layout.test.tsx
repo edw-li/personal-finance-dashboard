@@ -357,6 +357,16 @@ describe('Layout — scroll restoration', () => {
 })
 
 describe('Layout — assistant mount', () => {
+  it('keeps the assistant toggle in its sidebar slot while the panel is open', async () => {
+    renderShell()
+    const launcher = screen.getByRole('button', { name: 'Open assistant' })
+    expect(launcher.closest('.sidebar-assistant')).toBeTruthy()
+    fireEvent.click(launcher)
+    expect(await screen.findByRole('button', { name: 'Hide assistant' })).toBe(launcher)
+    fireEvent.click(launcher)
+    expect(launcher.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('mounts the assistant launcher, closed, without disturbing arrival focus', () => {
     renderShell()
     expect(screen.getByRole('button', { name: 'Open assistant' })).toBeTruthy()

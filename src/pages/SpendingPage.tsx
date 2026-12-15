@@ -5,9 +5,10 @@ import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { useChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS, SHARE_OF } from '../charts/selectionUnits'
 import BreakdownLegend from '../components/spending/BreakdownLegend'
-import type { EChartEventParams, EChartsInstance } from '../components/EChart'
+import type { EChartEventParams } from '../components/EChart'
 import InfoHint from '../components/InfoHint'
 import { FeedBanner } from '../components/shell/Feed'
 import PageFrame from '../components/shell/PageFrame'
@@ -211,7 +212,6 @@ export default function SpendingPage() {
   // category as its own tiny line (small multiples — one option, one mount).
   const [trendView, setTrendView] = useState<'compare' | 'all'>('compare')
   // Instance handle for the bars chart so heatmap hover can dispatch highlights into it.
-  const barsChartRef = useRef<EChartsInstance | null>(null)
 
   // Promise callbacks, no setState in the effect's synchronous body
   // (react-hooks/set-state-in-effect) — same shape as NetWorthPage.
@@ -375,6 +375,13 @@ export default function SpendingPage() {
   // The vs-budget column exists only when SOME mover has a budget that month — an
   // all-dashes column would be noise on an unbudgeted page.
   const showVsBudget = hasVsBudget(movers)
+  const { instanceRef: barsChartRef, row: categoryRow, fromChart: previewBar, clearChart: clearBar } = useChartLink<number>(movers)
+  const otherIndex = topIds.length
+  function categoryPreview(id: number) {
+    const index = topIds.indexOf(id)
+    const seriesIndex = index < 0 ? otherIndex : index
+    return categoryRow(seriesIndex, { seriesIndex, dataIndex: focusIndex })
+  }
 
   const flowPeriod = useMemo(
     () => spendingFlowPeriod(matrix, yearly, fold, focusIndex, flowMode),
@@ -668,6 +675,10 @@ export default function SpendingPage() {
                 aside={<BreakdownLegend rows={monthPieLegend(matrix, fold, index)} label={`${selected.label} breakdown legend`} />} />}</>
             }}
             instanceRef={barsChartRef}
+            onHover={({ seriesIndex }) => previewBar(
+              seriesIndex !== undefined && seriesIndex <= otherIndex ? seriesIndex : undefined,
+            )}
+            onHoverEnd={clearBar}
             onLegendChange={onLegendChange}
             onDataZoom={onZoomWindow}
             zoomWindow={zoomWindow}
@@ -721,7 +732,7 @@ export default function SpendingPage() {
                   </thead>
                   <tbody>
                     {movers.map((m) => (
-                      <tr key={m.categoryId}>
+                      <tr key={m.categoryId} tabIndex={0} {...categoryPreview(m.categoryId)}>
                         <td className="col-identity">
                           <span className="spending-category-key" aria-hidden="true"
                             style={{ background: entityCssVar(foldColor(fold, m.categoryId)) }} />

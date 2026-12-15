@@ -28,15 +28,9 @@ it('reduce zeroes every duration and flattens the reveal', () => {
   for (const d of reducedMotionDeclarations()) expect(reduce).toContain(d)
 })
 
-// Two greys mean two different things, so they must never be mistaken for each other: a card
-// resting below the fold is a PLACE ("more down there"), a dimmed body is a STATE ("fetching").
-// The user read 0.62 against 0.55 as the same grey; the gap is now a fifth of the scale, and
-// the scroll shadow is the darker of the two — the state the reader can do nothing about is
-// never the loudest one on screen. The reduce block leaves --busy-dim alone on purpose: a
-// status colour is not motion.
-it('keeps the scroll shadow clearly darker than the busy dim', () => {
-  expect(Number(REVEAL.floor)).toBeLessThan(Number(BUSY_DIM))
-  expect(Number(BUSY_DIM) - Number(REVEAL.floor)).toBeGreaterThanOrEqual(0.2)
+it('keeps cards at the viewport edge clearly brighter than loading content', () => {
+  expect(Number(REVEAL.floor)).toBeGreaterThanOrEqual(0.9)
+  expect(Number(REVEAL.floor) - Number(BUSY_DIM)).toBeGreaterThanOrEqual(0.2)
   expect(block('@media (prefers-reduced-motion: reduce)')).not.toContain('--busy-dim')
 })
 

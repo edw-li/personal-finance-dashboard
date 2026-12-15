@@ -57,6 +57,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Look at a past profile',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
+          'When the table extends off screen, use **Jump to** to compare pay, contributions, withholding, benefits or notes.',
           'Press a row’s date chip — the page moves to **Summary** and reads that profile.',
           'Press **Show the current profile** to return to the one in force today.',
         ],

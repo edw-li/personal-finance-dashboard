@@ -9,6 +9,7 @@ import { describeError } from '../api/client'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
+import { useChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import { FeedBanner } from '../components/shell/Feed'
@@ -34,6 +35,7 @@ import {
   netWorthMoversLede,
   netWorthMoversOption,
   netWorthStackOption,
+  liabilitiesMaterial,
   provisionalHead,
 } from '../components/networth/netWorthChartOptions'
 import type { MoversMode, StackMode } from '../components/networth/netWorthChartOptions'
@@ -42,7 +44,7 @@ import { currentColumn, currentSnapshotMonth, rangeDates, snapshotAt } from '../
 import type { ChartSelection } from '../types/metrics'
 import { resolvedWindow } from '../charts/timeZoom'
 import type { RangeState, ZoomWindow } from '../charts/timeZoom'
-import { GROUP_LABELS, PALETTE } from '../charts/theme'
+import { GROUP_LABELS, GROUP_ORDER, PALETTE } from '../charts/theme'
 import type {
   AccountGroup,
   HouseholdOut,
@@ -509,10 +511,23 @@ export default function NetWorthPage() {
         }),
     [data, stackBy, orderedPeople, household, range, stackedLegend],
   )
+  const groupLink = useChartLink<string>(stackedOption)
+  const groups = stackBy === 'owner' ? [] : GROUP_ORDER.filter(group =>
+    group !== 'liability' || (stackBy === 'group' && data && liabilitiesMaterial(data)),
+  )
+  function groupMark(name: string) {
+    const index = groups.findIndex(group => GROUP_LABELS[group] === name)
+    return index === -1 || stackedLegend[name] === false ? undefined : { seriesIndex: index }
+  }
+  function previewGroup(name: string) {
+    const mark = groupMark(name)
+    return mark && groupLink.row(name, mark)
+  }
   const drillOption = useMemo(
     () => (data === null ? null : netWorthDrillOption({ ts: data, drill, range, selected: drillLegend })),
     [data, drill, range, drillLegend],
   )
+  const accountLink = useChartLink<number>(drillOption)
   // The viewed month against the one before it — null on the first snapshot, where there is
   // nothing to compare WITH, and on a month where nothing moved.
   const movers = useMemo(() => (data === null ? [] : netWorthMovers(data, viewedIndex, moversBy)), [data, viewedIndex, moversBy])
@@ -764,6 +779,7 @@ export default function NetWorthPage() {
                   return (
                     <StatTile
                       key={group}
+                      preview={previewGroup(GROUP_LABELS[group])}
                       label={GROUP_LABELS[group]}
                       value={formatCurrency(entry.total)}
                       evidence={metricReceipt({ id: `net_worth_${group}`, label: GROUP_LABELS[group], value: entry.total,
@@ -801,9 +817,19 @@ export default function NetWorthPage() {
                         : 'Stacked area chart of asset groups over time with liabilities and net worth as lines'
                   }
                   option={stackedOption}
+                  instanceRef={groupLink.instanceRef}
+                  onHover={({ seriesName }) => groupLink.fromChart(stackBy === 'owner' ? undefined : seriesName)}
+                  onHoverEnd={groupLink.clearChart}
                   empty="No snapshots yet — enter your first month to start the chart."
                   exportName="net-worth"
-                  selectionAdapter={(params) => inspectMonth(params.dataIndex)}
+                  selectionAdapter={({ dataIndex, event }) => {
+                    if (dataIndex !== undefined) return inspectMonth(dataIndex)
+                    // A filled area carries a series, but no point. Use the live
+                    // category axis so a zoomed window still opens the right month.
+                    if (event?.offsetX === undefined) return null
+                    const column = groupLink.instanceRef.current?.convertFromPixel({ xAxisIndex: 0 }, event.offsetX)
+                    return typeof column === 'number' ? inspectMonth(Math.round(column)) : null
+                  }}
                   rowSelection={(_row, index) => inspectMonth(index)}
                   selectionScopeKey={`${owner ?? 'all'}:${granularity}`}
                   csv={data === null ? undefined : () => netWorthCsv(data)}
@@ -851,6 +877,11 @@ export default function NetWorthPage() {
                     // accounts is the one reading a screen-reader user cannot check.
                     ariaLabel={`Horizontal bar chart of how each ${moversBy === 'account' ? 'account' : 'account group'} moved net worth from the prior ${priorNoun} to this one`}
                     option={moversOption}
+                    onHover={({ dataIndex }) => {
+                      const name = dataIndex === undefined ? undefined : movers[dataIndex]?.groupLabel
+                      if (name) groupLink.fromChart(name, groupMark(name))
+                    }}
+                    onHoverEnd={groupLink.clearChart}
                     empty={`Nothing moved between these two ${priorNoun}s.`}
                     exportName="net-worth-movers"
                     selectionUnit={SELECTION_UNITS.netWorthMovers}
@@ -884,6 +915,9 @@ export default function NetWorthPage() {
                   hint="Individual account balances over time — toggle accounts below or by clicking table rows."
                   ariaLabel="Line chart of the selected accounts’ balances over time"
                   option={drillOption}
+                  instanceRef={accountLink.instanceRef}
+                  onHover={({ seriesIndex }) => accountLink.fromChart(seriesIndex === undefined ? undefined : drill[seriesIndex]?.accountId)}
+                  onHoverEnd={accountLink.clearChart}
                   empty="No accounts selected."
                   exportName="net-worth-accounts"
                   selectionUnit={SELECTION_UNITS.netWorthDrill}
@@ -954,6 +988,7 @@ export default function NetWorthPage() {
                             className={account.is_component ? 'component-row row-click' : 'row-click'}
                             onClick={() => toggleDrill(account.id)}
                             data-selected={active !== undefined || undefined}
+                            {...(active && accountLink.row(account.id, { seriesIndex: drill.indexOf(active) }))}
                           >
                             <td className="col-identity">
                               <button

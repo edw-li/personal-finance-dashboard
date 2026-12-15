@@ -885,11 +885,13 @@ export default function OverviewPage() {
              button stays live while a load is in flight: an impatient second click is
              harmless, the body dims to show the work, and seqRef decides which answer
              lands. */
-          <><ScopeBar owner />
+          <>
+            <ScopeBar owner />
             <OverviewCustomize value={layout} onChange={applyLayout} start={charts.includes(start) ? start : 'net_worth'} onStart={changeStart} />
             <button type="button" className="button" onClick={reload}>
-            <RefreshCw size={14} aria-hidden="true" />Refresh
-          </button></>
+              <RefreshCw size={14} aria-hidden="true" />Refresh
+            </button>
+          </>
         }
         resource={{ status: 'ready', fromCache }}
         skeleton={{

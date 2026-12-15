@@ -919,6 +919,12 @@ form.bracket-person {
   background: var(--group-ink);
 }
 .tax-breakdown-bar span + span { box-shadow: inset 1px 0 var(--surface); }
+.tax-breakdown[data-preview] .tax-breakdown-bar span:not([data-related]) { opacity: .45; }
+.tax-breakdown figcaption span[data-related] {
+  border-radius: 4px;
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
 .tax-breakdown figcaption {
   display: flex;
   flex-wrap: wrap;

@@ -149,6 +149,7 @@ export function netWorthStackOption({
   const stackMember = (name: string, stack: string, color: string, data: (number | null)[]) => ({
     name,
     type: 'line' as const,
+    triggerEvent: true,
     stack,
     symbol: 'none' as const,
     ...STACK_WASH,

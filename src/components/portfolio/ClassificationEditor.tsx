@@ -30,8 +30,11 @@ export const CLASSIFICATION_CARD_ID = 'security-classifications'
 // details.allocation-classifications accordion — A2/D6/W9). Always visible and opening on the
 // work: a coverage sentence, filter chips + search on one row, a compact table whose selects
 // PATCH on change through the same saveClassification + Undo toast the old Review form used.
-export default function ClassificationEditor({ classifications, onChanged, ref }: {
+type RowPreview = React.HTMLAttributes<HTMLTableRowElement> & { 'data-related'?: boolean }
+
+export default function ClassificationEditor({ classifications, onChanged, preview, ref }: {
   classifications: SecurityClassification[]
+  preview?: (securityId: number) => RowPreview | undefined
   onChanged: () => void
   /** React 19 ref-as-prop: AllocationPanel holds it to drive focusUnclassified(). */
   ref?: Ref<ClassificationEditorHandle>
@@ -113,7 +116,8 @@ export default function ClassificationEditor({ classifications, onChanged, ref }
             <th scope="col">Security</th><th scope="col">Asset class</th><th scope="col">Geography</th>
             <th scope="col">Industry</th><th scope="col">Note</th><th scope="col">Source</th>
           </tr></thead>
-          <tbody>{rows.map((row) => <ClassificationRow key={row.security_id} row={row} onChanged={onChanged} />)}</tbody>
+          <tbody>{rows.map((row) => <ClassificationRow key={row.security_id} row={row} onChanged={onChanged}
+            preview={preview?.(row.security_id)} />)}</tbody>
         </table></TableScroll>}
   </section>
 }
@@ -163,7 +167,9 @@ const bodyOf = (fields: Fields): ClassificationInput => ({
 // caret, and the classify path is a keyboard walk down this table. The row is aria-busy instead,
 // and a second edit inside one round-trip is QUEUED behind the first rather than dropped, so the
 // PATCHes land in the order the user made them.
-function ClassificationRow({ row, onChanged }: { row: SecurityClassification; onChanged: () => void }) {
+function ClassificationRow({ row, onChanged, preview }: {
+  row: SecurityClassification; onChanged: () => void; preview?: RowPreview
+}) {
   const [draft, setDraft] = useState(() => draftOf(row))
   // Adjust-during-render (the codebase's prop→state idiom): the fold happens before anything paints.
   if (draft.key !== serverKey(row)) setDraft((current) => rebased(current, row))
@@ -216,7 +222,7 @@ function ClassificationRow({ row, onChanged }: { row: SecurityClassification; on
     if (next === draft.sent[field]) return
     enqueue({ asset_class: draft.asset_class, geography: draft.geography, industry: draft.industry, note: draft.note, [field]: next })
   }
-  return <tr className={isUnclassified(row) ? 'allocation-unknown' : undefined} aria-busy={busy || undefined}>
+  return <tr className={isUnclassified(row) ? 'allocation-unknown' : undefined} aria-busy={busy || undefined} {...preview}>
     <th scope="row">
       <span className="ticker">{row.ticker}</span>
       <span className="sub" title={row.name}>{row.name}</span>

@@ -134,7 +134,37 @@
 .refined-page .chart-card-controls .segmented { flex-wrap: wrap; }
 .refined-page .chart-card-utility .chart-export { margin-left: 0; }
 .refined-page .chart-card-utility { justify-content: flex-end; }
-.refined-page .chart-card-utility .button { border-radius: 6px; }
+.refined-page .chart-card-utility .button {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  border-radius: 6px;
+}
+@container page (max-width: 460px) {
+  .refined-page .chart-card-utility .button > svg { display: none; }
+}
+
+/* Preview is transient. The inset edge of a selected row stays after pointer exit. */
+.refined-page :is(.stat-tile, .paycheck-line)[data-related],
+.refined-page :is(.data-table, .port-table) tr[data-related] > :is(td, th) {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.refined-page :is(.paycheck-line, tr, .tax-breakdown figcaption span)[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.refined-page :is(.data-table, .port-table) tr:is(.is-selected, [data-selected="true"], [aria-selected="true"]) > :first-child {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.refined-page .stat-value-figure { border-radius: .25rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .refined-page :is(.tax-breakdown-bar span, .paycheck-line, .stat-tile, .button, .profile-jumps button) {
+    transition: background-color var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
+  }
+  .refined-page :is(.profile-jumps button, .button:not(:disabled, [aria-disabled=true], [aria-pressed=true])):hover {
+    box-shadow: 0 2px 5px color-mix(in srgb, var(--text) 12%, transparent);
+  }
+}
 .refined-page .chart-lede { margin: .15rem 0 .6rem; color: var(--ink-secondary); }
 :is(.refined-page, .dialog) .info-hint-bubble { font: 400 .82rem/1.5 var(--font-ui); }
 :is(.refined-page, .dialog) .drill-hint { color: var(--muted); font-size: .8rem; line-height: 1.45; }

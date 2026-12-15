@@ -16,6 +16,18 @@
 .allocation-category-button { display: inline-flex; align-items: center; gap: 8px; background: transparent; color: var(--text); border: 0; font: inherit; padding: 5px 0; cursor: pointer; text-align: left; }
 .allocation-category-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 .allocation-category-button:hover { text-decoration: underline; }
+.allocation-symbols {
+  display: block;
+  max-width: 18ch;
+  margin-inline-start: 17px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: .72rem;
+  font-weight: 450;
+  color: var(--muted);
+}
+[data-related] .allocation-symbols { color: var(--text); }
 .allocation-category-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 .allocation-unknown { background: var(--surface-2); }
 /* The classify action: its own full-width row under Unclassified, and first in the slice detail. */

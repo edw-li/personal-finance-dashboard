@@ -66,6 +66,21 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 const renderPanel = () => render(<MemoryRouter><AllocationPanel holdings={[]} onSelectTicker={vi.fn()} /></MemoryRouter>)
 
 describe('AllocationPanel — one card', () => {
+  it('links a category to all its visible holdings without opening details or editing them', async () => {
+    const { container } = renderPanel()
+    const category = await screen.findByRole('button', { name: 'Unclassified' })
+    const tickers = container.querySelectorAll('.classification-table .ticker')
+    expect(tickers.length).toBeGreaterThan(0)
+    fireEvent.focus(category)
+    expect(category.closest('tr')?.querySelector('.allocation-symbols')?.textContent).toBe('VFFSX · FXAIX')
+    const related = container.querySelectorAll('.classification-table tr[data-related] .ticker')
+    expect(Array.from(related, node => node.textContent)).toEqual(['VFFSX', 'FXAIX'])
+    fireEvent.blur(category)
+    expect(container.querySelector('[data-related]')).toBeNull()
+    expect(container.querySelector('.allocation-members')).toBeNull()
+    expect(saveClassification).not.toHaveBeenCalled()
+  })
+
   it('renders the donut with the coverage line and the ranked table as its aside, spelling Unclassified', async () => {
     const { container } = renderPanel()
     await screen.findByLabelText('Portfolio allocation by asset class')

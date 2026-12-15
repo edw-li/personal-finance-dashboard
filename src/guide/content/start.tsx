@@ -78,10 +78,9 @@ export const START_CARDS: GuideCard[] = [
         <div className="guide-fact">
           <h4>ⓘ and About this number</h4>
           <p>
-            An ⓘ beside a title explains that card in a sentence — hover to open it, click to pin it. The ⓘ
-            on a headline tile is a different button, <b className="guide-label">About this number</b>: it
-            opens that figure’s receipt, and <b className="guide-label">Explain this number</b> hands the
-            receipt to the assistant.
+            Hover over ⓘ for a short explanation or click to pin it. Choose the receipt icon on a
+            headline tile to open <b className="guide-label">About this number</b>. From there,
+            <b className="guide-label"> Explain this number</b> sends the receipt to the assistant.
           </p>
         </div>
         <div className="guide-fact">

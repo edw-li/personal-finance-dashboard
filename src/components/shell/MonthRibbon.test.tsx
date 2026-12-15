@@ -130,6 +130,12 @@ describe('MonthRibbon 2.0', () => {
     expect(screen.getByRole('button', { name: /^Jul 2026/ }).getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('reveals a default older than the latest window and keeps Edit aligned', () => {
+    mount({ editHref: month => `/update?month=${month}`, defaultMonth: '2025-03-01' })
+    expect(screen.getByRole('button', { name: /^Mar 2025/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('link').textContent).toBe('Edit Mar 2025 ↗')
+  })
+
   it('edit mode has no Edit link — the wizard already is the editor', () => {
     mount({ mode: 'edit', selected: '2026-07-01', editHref: (m) => `/update?month=${m}` })
     expect(screen.queryByRole('link')).toBeNull()

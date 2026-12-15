@@ -84,6 +84,22 @@ function lastChart(): FakeChartLike {
 const OPTION = {} as EChartsOption
 
 describe('uncontrolled interaction retention', () => {
+  it('lets a legend transition finish on the page echo but repaints changed figures', () => {
+    const option: EChartsOption = { legend: { selected: {} }, series: [{ type: 'bar', name: 'Assets', data: [3] }] }
+    const onLegendChange = vi.fn()
+    const { rerender } = render(<EChart option={option} ariaLabel="History" onLegendChange={onLegendChange} />)
+    const chart = lastChart()
+    const selected = { Assets: false }
+    chart.handlers.legendselectchanged({ selected })
+    const next = { ...option, legend: { selected } }
+    rerender(<EChart option={next} ariaLabel="History" onLegendChange={onLegendChange} />)
+    expect(chart.setOption).toHaveBeenCalledTimes(1)
+    chart.handlers.legendselectchanged({ selected: { Assets: true } })
+    rerender(<EChart option={{ legend: { selected: { Assets: true } }, series: [{ type: 'bar', name: 'Assets', data: [4] }] }}
+      ariaLabel="History" onLegendChange={onLegendChange} />)
+    expect(chart.setOption).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps legend and manual zoom on a data refresh while honoring a new page range', () => {
     const option: EChartsOption = { legend: {}, xAxis: { type: 'category', data: ['a', 'b', 'c'] }, dataZoom: [{ type: 'inside', startValue: 0 }], series: [{ type: 'line', name: 'Assets', data: [1, 2, 3] }] }
     const { rerender } = render(<EChart option={option} ariaLabel="Retained chart" />)

@@ -196,6 +196,24 @@ describe('StatTile hint', () => {
 // allowed, and rAF existing — and whatever it does on the way, the end state has to be the
 // caller's own `value` string, not a formatter's re-rendering of it.
 describe('countUp', () => {
+  it('cues changed values only, stays still on first paint and honors reduced motion', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const { container, rerender } = render(<StatTile label="Balance" value="$100" />)
+    const figure = container.querySelector('.stat-value-figure')!
+    const cancel = vi.fn()
+    const animate = vi.fn(() => ({ cancel }))
+    Object.defineProperty(figure, 'animate', { value: animate })
+    rerender(<StatTile label="New month" value="$100" />)
+    expect(animate).not.toHaveBeenCalled()
+    rerender(<StatTile label="New month" value="$120" />)
+    expect(animate).toHaveBeenCalledTimes(1)
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    rerender(<StatTile label="New month" value="$140" />)
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(figure.textContent).toBe('$140')
+  })
+
   const fmt = (n: number) => `$${n.toFixed(2)}`
 
   afterEach(() => {

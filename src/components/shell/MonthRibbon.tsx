@@ -81,13 +81,13 @@ export default function MonthRibbon({
   // re-matched later (Back re-selecting an old month) and revive a window the selected chip is
   // no longer in. Clicking a chip inside the visible window never jumps it either way, because
   // pageContaining maps every month of a window back to that window's own page index.
-  const [page, setPage] = useState(() => (selected ? pageContaining(anchor, selected) : 0))
-  const [seen, setSeen] = useState({ anchor, selected })
-  if (seen.anchor !== anchor || seen.selected !== selected) {
-    // A selection made elsewhere (deep link, Back, the wizard's reset) recenters the window; a
-    // cleared selection returns to the anchor window. Adjust-during-render, not an effect.
-    setSeen({ anchor, selected })
-    setPage(selected ? pageContaining(anchor, selected) : 0)
+  const viewedMonth = selected ?? defaultMonth
+  const [page, setPage] = useState(() => (viewedMonth ? pageContaining(anchor, viewedMonth) : 0))
+  const [seen, setSeen] = useState({ anchor, viewedMonth })
+  if (seen.anchor !== anchor || seen.viewedMonth !== viewedMonth) {
+    // A deep link, Back, or a newly loaded default may be outside the latest 12 months.
+    setSeen({ anchor, viewedMonth })
+    setPage(viewedMonth ? pageContaining(anchor, viewedMonth) : 0)
   }
 
   const months = windowFor(anchor, page)
@@ -101,7 +101,6 @@ export default function MonthRibbon({
   // Edit opens the month ON SCREEN (2026-09-23 spec §T8): the selection, else the month the page
   // shows by default (Spending's last complete month, Net worth's current snapshot), else the
   // anchor — never simply today's month.
-  const viewedMonth = selected ?? defaultMonth
   const editTarget = viewedMonth ?? anchor
 
   return (

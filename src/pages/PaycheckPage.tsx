@@ -24,6 +24,7 @@ import { fetchHousehold } from '../api/household'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import AmountInput from '../components/AmountInput'
 import ChartCard from '../components/ChartCard'
+import { useChartLink, type ChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import Disclosure from '../components/Disclosure'
@@ -99,7 +100,26 @@ const WATERFALL: {
     { key: 'net_pay', label: 'Net pay' },
   ]
 
-function BreakdownPanel({ data }: { data: PaycheckBreakdownOut }) {
+interface CheckPreview {
+  data: PaycheckBreakdownOut
+  nodes: PaycheckLine[]
+  link: ChartLink<PaycheckLine>
+}
+
+function LinkedBreakdown({ data }: { data: PaycheckBreakdownOut }) {
+  const option = useMemo(() => paycheckSankeyOption(data), [data])
+  const link = useChartLink<PaycheckLine>(data)
+  // The flow omits zero-value deductions and arranges the remaining nodes by depth.
+  const nodes = (option?.series as { data: { kind: PaycheckLine }[] }[] | undefined)?.[0].data.map(node => node.kind) ?? []
+  return (
+    <div className="card-grid paycheck-summary-grid">
+      <BreakdownPanel data={data} nodes={nodes} link={link} />
+      <FlowPanel data={data} nodes={nodes} link={link} option={option} />
+    </div>
+  )
+}
+
+function BreakdownPanel({ data, nodes, link }: CheckPreview) {
   return (
     <section className="card span-6">
       {/* The panel names the profile it belongs to. That is what makes keeping a stale
@@ -130,9 +150,11 @@ function BreakdownPanel({ data }: { data: PaycheckBreakdownOut }) {
       <dl className="paycheck-waterfall">
         {WATERFALL.map(({ key, label }) => {
           const color = DEDUCTION_COLORS.get(key)
+          const index = nodes.indexOf(key)
           const kind = key === 'net_pay' ? 'is-net' : color ? 'is-deduction' : 'is-subtotal'
           return (
-            <div key={key} className={`paycheck-line ${kind}`}>
+            <div key={key} className={`paycheck-line ${kind}`} tabIndex={index >= 0 ? 0 : undefined}
+              {...(index >= 0 && link.row(key, { seriesIndex: 0, dataType: 'node', dataIndex: index }))}>
               <dt>
                 {color && <span aria-hidden="true" className="metric-key" style={{ background: color }} />}
                 {label}
@@ -261,8 +283,7 @@ function SummaryTiles({
  * negative guard (or an all-zero check) — the table is the always-correct surface, so this
  * card steps aside with a sentence instead of drawing a lie.
  */
-function FlowPanel({ data }: { data: PaycheckBreakdownOut }) {
-  const option = useMemo(() => paycheckSankeyOption(data), [data])
+function FlowPanel({ data, nodes, link, option }: CheckPreview & { option: ReturnType<typeof paycheckSankeyOption> }) {
   return (
     <ChartCard inlineTools
       title="Where each check goes"
@@ -271,6 +292,11 @@ function FlowPanel({ data }: { data: PaycheckBreakdownOut }) {
       option={option}
       empty="This profile's deductions exceed pay — see the table."
       exportName="paycheck-flow"
+      instanceRef={link.instanceRef}
+      onHover={({ dataType, dataIndex }) => link.fromChart(
+        dataType === 'edge' || dataIndex === undefined ? undefined : nodes[dataIndex],
+      )}
+      onHoverEnd={link.clearChart}
       selectionUnit={SELECTION_UNITS.paycheckSankey}
       csv={() => paycheckSankeyCsv(data)}
       // The plot's FLOOR, under the breakdown's own height (2026-09-25 polish review): the pair's row is
@@ -1827,10 +1853,7 @@ export default function PaycheckPage() {
                 {/* Breakdown beside its flow (2026-09-13 polish spec §12): the eleven lines and
                     the sankey that draws them are one story, read side by side; the pace strip
                     keeps the full width beneath. .card-grid collapses to one column under 1000px. */}
-                <div className="card-grid paycheck-summary-grid">
-                  <BreakdownPanel data={data} />
-                  <FlowPanel data={data} />
-                </div>
+                <LinkedBreakdown data={data} />
                 <PacePanel items={data.pace} />
               </LocalSectionPanel>
               <LocalSectionPanel state={views} section="changes">

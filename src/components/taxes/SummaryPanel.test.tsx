@@ -90,6 +90,25 @@ const subRows = (container: HTMLElement) =>
 afterEach(cleanup)
 
 describe('Tax breakdown', () => {
+  it('links payroll to its jurisdictions and returns to the focused category after hover', () => {
+    const summary = summaryFixture()
+    summary.totals.total_tax = '230429.01'
+    const { container } = render(<SummaryPanel summary={summary} filingStatus="single" />)
+    const figure = screen.getByRole('figure')
+    const legend = within(figure).getByText('Payroll · $30,429.00')
+    fireEvent.focus(legend)
+    expect(screen.getByText('Medicare').closest('tr')?.dataset.related).toBe('true')
+    expect(screen.getByText('Social Security').closest('tr')?.dataset.related).toBe('true')
+    expect(figure.querySelector('.tax-breakdown-bar [data-related]')?.getAttribute('data-tax-group')).toBe('Payroll')
+    const state = container.querySelector('td[data-tax-group="State"]')!
+    fireEvent.mouseEnter(state)
+    expect(figure.dataset.preview).toBe('State')
+    fireEvent.mouseLeave(state)
+    expect(figure.dataset.preview).toBe('Payroll')
+    fireEvent.blur(legend)
+    expect(container.querySelector('[data-related]')).toBeNull()
+  })
+
   it.each([
     ['230429.01', '$230,429.01'],
     ['230428.99', '$230,428.99'],
