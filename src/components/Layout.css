@@ -85,8 +85,8 @@
 
 .sidebar-assistant {
   margin: auto .25rem 0;
-  padding-top: .45rem;
-  border-top: 1px solid var(--border);
+  padding-bottom: .25rem;
+  border-bottom: 1px solid var(--border);
 }
 .sidebar-assistant .assistant-launcher:not([hidden]),
 .account-trigger, .account-options :is(a, button) {
@@ -115,7 +115,7 @@
   box-shadow: none;
 }
 .sidebar-assistant .assistant-launcher svg { color: var(--accent); }
-.sidebar .sidebar-footer { position: relative; }
+.sidebar .sidebar-footer { position: relative; padding-top: .25rem; }
 .account-trigger svg { flex: none; }
 .account-trigger { padding-inline: .25rem; gap: .4rem; }
 .account-trigger > span { flex: 1; font-size: .78rem; }
