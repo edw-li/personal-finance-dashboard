@@ -41,6 +41,11 @@ describe('cardValueChartOption', () => {
     expect(series.data.map((d) => d.value)).toEqual([918, 507, 0, -94.13])
   })
 
+  it('keeps the zero label inside the plot when the remaining cards have negative net values', () => {
+    const negative = cardValueChartOption(ROWS.slice(2))
+    expect((negative.series as { data: Item[] }[])[0].data[0].label?.position).toBe('left')
+  })
+
   it('still draws a $0 row: a thin neutral stub with its own label', () => {
     // A zero-length bar draws nothing and cannot be hovered; the minimum length keeps the row.
     expect(series.barMinHeight).toBe(3)

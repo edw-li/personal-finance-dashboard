@@ -144,7 +144,7 @@ describe('PositionStrip', () => {
 
   it('ghosts the strip as its own five-tile row', () => {
     render(<PositionStrip lots={null} lotsBusy modeler={null} modelerBusy modelerDirty={false} />)
-    expect(document.querySelector('.kpi-row')?.className).toBe('kpi-row kpi-row-5')
+    expect(document.querySelector('.kpi-row')?.className).toBe('kpi-row kpi-row-5 metric-strip')
   })
 })
 

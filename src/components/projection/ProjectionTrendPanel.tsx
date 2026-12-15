@@ -31,7 +31,7 @@ export default function ProjectionTrendPanel({ startMonth }: { startMonth: strin
   const option = useMemo(() => history ? netWorthProjectionOption(history, fit, startMonth, years, { selected: legend }) : null, [history, fit, startMonth, years, legend])
   // 2026-09-23 correctness spec §R8: the tab, the fit and its reach stay — the words say what the
   // curve is (fitted to history, nominal, not a forecast) and that nothing on the plan moves it.
-  return <ChartCard title="Net worth trend — a curve fitted to your recorded history"
+  return <ChartCard inlineTools scrollLegend title="Net worth trend — a curve fitted to your recorded history"
     hint="Every snapshot as dots with a quadratic best-fit extended forward. This explores historical momentum rather than modeling a financial plan. Log axis: equal steps are equal multiples."
     lede={`A second-degree curve fitted to every recorded net-worth snapshot, in nominal dollars, extended ${years} years. It is not a forecast and uses none of your plan's assumptions.`}
     ariaLabel={fit === null ? 'Net worth history as dots, on a log scale' : `Net worth history with a fitted trend extended ${years} years forward, on a log scale`}

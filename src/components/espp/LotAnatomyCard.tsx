@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import ChartCard from '../ChartCard'
+import ProportionTrack from '../ProportionTrack'
 import SelectionDetail from '../details/SelectionDetail'
 import Segmented from '../shell/Segmented'
-import type { EsppLotsResponse } from '../../types/api'
+import type { EsppHeldTotals, EsppLotsResponse } from '../../types/api'
 import type { ChartSelection } from '../../types/metrics'
 import { formatCurrency, formatDate } from '../../utils/format'
 import { hasAnatomy, lotAnatomyCsv, lotAnatomyOption, sortLots } from './esppChartOptions'
@@ -25,6 +26,24 @@ const VIEWS = [
  * server's totals. A payload without the anatomy fields (a warm pre-batch snapshot) holds the
  * skeleton until the mount's own fetch lands; it is never "no lots".
  */
+function PurchaseSavings({ held }: { held: EsppHeldTotals }) {
+  const discount = Number(held.discount_component)
+  const lookback = Number(held.lookback_component)
+  const parts = discount + lookback
+  // Only divide the track when the two rounded components reconcile to within a cent.
+  const showSplit = discount >= 0 && lookback >= 0 && parts > 0
+    && Math.abs(Math.round(parts * 100) - Math.round(Number(held.bargain_element) * 100)) <= 1
+  return (
+    <div className="espp-savings">
+      <strong>Bargain element · held lots</strong>
+      <strong>{formatCurrency(held.bargain_element)}</strong>
+      {showSplit && <ProportionTrack ratio={discount / parts} />}
+      <span>Plan discount {formatCurrency(held.discount_component)}</span>
+      <span>Lookback {formatCurrency(held.lookback_component)}</span>
+    </div>
+  )
+}
+
 export default function LotAnatomyCard({
   data,
   onHoverLot,
@@ -61,7 +80,7 @@ export default function LotAnatomyCard({
   }
 
   return (
-    <ChartCard
+    <ChartCard inlineTools scrollLegend
       title="Lot anatomy"
       hint="Each purchase split three ways: what you paid, the bargain element at purchase (the plan discount, plus the lookback when the price had risen above the subscription price), and the market's move since. Unsold lots at the current quote; sold lots at their sale price, drawn hollow."
       ariaLabel={ANATOMY_ARIA}
@@ -112,11 +131,7 @@ export default function LotAnatomyCard({
                 {soldAny && ' · Hollow = sold'}
               </p>
               {held !== undefined && Number(held.bargain_element) > 0 && (
-                <p className="drill-hint">
-                  {`Of the ${formatCurrency(held.bargain_element)} bargain element across your held lots, ${formatCurrency(
-                    held.discount_component,
-                  )} was the plan discount and ${formatCurrency(held.lookback_component)} the lookback.`}
-                </p>
+                <PurchaseSavings held={held} />
               )}
             </>
           )}

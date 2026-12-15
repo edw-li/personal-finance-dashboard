@@ -60,6 +60,15 @@
 /* …and in that band the five tiles are a balanced 3 + 2 — panels.css's rule for every five-tile row
    now (2026-09-25 polish spec §4.2), the one this sheet used to keep for itself. */
 .projection-chart-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.refined-page .projection-outcomes.metric-strip { padding-block: 0; }
+.refined-page .projection-assumptions .sandbox-card { padding: var(--inset); }
+.refined-page .projection-assumption-tabs .segmented { flex-wrap: wrap; }
+.refined-page .projection-assumption-group > .slider-box + .slider-box {
+  padding-top: .7rem;
+  border-top: 1px solid var(--rule);
+}
+.refined-page .projection-chart-controls { min-width: 0; }
+.refined-page .projection-comparisons .compare-table { max-width: none; }
 /* Both cards fill the workspace row: shorter Growth/Timeline panels distribute their
    controls within the chart's height, while the taller Cash flow tab grows the chart. */
 .projection-assumptions { min-width: 0; display: flex; flex-direction: column; }

@@ -43,6 +43,26 @@
 .rewards-matrix td.mx-na {
   color: var(--muted);
 }
+
+.rewards-matrix .col-identity {
+  min-width: 6rem;
+  max-width: min(32cqi, 13rem);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.rewards-matrix thead th.col-identity { z-index: 3; }
+.rewards-matrix td.col-identity { font-weight: 600; }
+.rewards-matrix .mx-winner { margin-right: .3rem; vertical-align: -.16rem; }
+.refined-page .rewards-matrix td.mx-cell.is-best {
+  color: color-mix(in srgb, var(--positive) 76%, var(--text));
+  background: color-mix(in srgb, var(--positive) 12%, var(--surface));
+}
+.rewards-matrix tfoot td { border-top: 2px solid var(--rule); font-weight: 600; }
+.credit-cards-page [data-utilization] .proportion-track {
+  max-width: 32rem;
+  margin: .4rem 0 .6rem;
+  height: 8px;
+}
 .reward-condition-trigger {
   display: inline-flex;
   align-items: center;

@@ -88,6 +88,28 @@
 .refined-page .data-table .num { font-family: var(--font-amount); }
 .refined-page .data-table th.num { font-family: var(--font-ui); }
 
+.metric-key {
+  display: inline-block;
+  width: .56rem;
+  height: .56rem;
+  border-radius: 2px;
+  margin-right: .45rem;
+}
+.proportion-track {
+  display: block;
+  height: 6px;
+  margin-top: .55rem;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--muted) 22%, var(--surface));
+}
+.proportion-track > span { display: block; height: 100%; background: var(--accent); }
+.stat-delta-positive .proportion-track > span { background: var(--positive); }
+
+@container page (width < 880px) {
+  .refined-page .card-grid > .span-6 { grid-column: 1 / -1; }
+}
+
 /* Keep the existing three-track subgrid and its loading twins. Dividers are
    inside each track so they can never push the last amount onto another row. */
 .refined-page .metric-strip {
@@ -95,7 +117,7 @@
   margin-bottom: var(--section-gap);
 }
 /* Standalone strips use the Overview surface. Taxes embeds its strip in Totals. */
-:is(.overview-page, .networth-page, .portfolio-page, .spending-page) .metric-strip {
+.refined-page:not(.taxes-page) .metric-strip {
   background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 5%, var(--surface)), var(--surface) 75%);
   border: 1px solid var(--rule);
   border-radius: var(--panel-radius);
@@ -130,18 +152,18 @@
 .refined-page .stat-delta-positive { color: color-mix(in srgb, var(--positive) 86%, var(--text)); }
 
 @container page (max-width: 980px) {
-  .refined-page .metric-strip:not(.kpi-row-dense) > .stat-tile:nth-child(odd)::before { display: none; }
-  .refined-page .metric-strip:not(.kpi-row-dense) > .stat-tile:nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .refined-page .metric-strip:not(.kpi-row-dense, .kpi-row-5) > .stat-tile:nth-child(odd)::before { display: none; }
+  .refined-page .metric-strip:not(.kpi-row-dense, .kpi-row-5) > .stat-tile:nth-child(n+3) { border-top: 1px solid var(--rule); }
 }
 
 /* Portfolio's five figures form 3 + 2 on intermediate widths. */
 @container page (660px <= width < 1000px) {
-  .refined-page .metric-strip.kpi-row-dense > :nth-child(4)::before { display: none; }
-  .refined-page .metric-strip.kpi-row-dense > :nth-child(n+4) { border-top: 1px solid var(--rule); }
+  .refined-page .metric-strip:is(.kpi-row-dense, .kpi-row-5) > :nth-child(4)::before { display: none; }
+  .refined-page .metric-strip:is(.kpi-row-dense, .kpi-row-5) > :nth-child(n+4) { border-top: 1px solid var(--rule); }
 }
 @container page (width < 660px) {
-  .refined-page .metric-strip.kpi-row-dense > :nth-child(odd)::before { display: none; }
-  .refined-page .metric-strip.kpi-row-dense > :nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .refined-page .metric-strip:is(.kpi-row-dense, .kpi-row-5) > :nth-child(odd)::before { display: none; }
+  .refined-page .metric-strip:is(.kpi-row-dense, .kpi-row-5) > :nth-child(n+3) { border-top: 1px solid var(--rule); }
 }
 
 @container page (width < 510px) {

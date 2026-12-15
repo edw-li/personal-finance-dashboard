@@ -9,6 +9,38 @@
   margin-bottom: 1rem;
 }
 
+.comp-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); }
+.comp-summary .card { margin-bottom: 0; }
+.comp-highlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-content: start;
+  gap: 1.25rem;
+}
+.comp-highlights .drill-hint { margin: .35rem 0; overflow-wrap: anywhere; }
+.comp-highlights dl { margin: .45rem 0; }
+.comp-highlights dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .6rem;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-block: .48rem;
+  font-size: .84rem;
+  color: var(--ink-secondary);
+}
+.comp-highlights dd { font-family: var(--font-amount); color: var(--text); margin: 0; }
+.comp-highlights dl > .comp-total {
+  border-top: 1px solid var(--rule);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+@container page (min-width: 940px) {
+  .comp-summary:has(.comp-highlights) { grid-template-columns: minmax(0, 1fr) minmax(20rem, 29%); }
+  .comp-highlights { background: linear-gradient(150deg, var(--accent-wash), var(--surface) 38%); }
+}
+
 /* No `pointer-events: none` on this page's .loading-dim.is-loading, deliberately.
    TaxesPage takes that guard because its arriving payload REPLACES the editors, so a
    keystroke landing during the fetch is typing thrown away. Here the reload keeps the

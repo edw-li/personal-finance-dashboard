@@ -78,6 +78,7 @@ import {
   isPlanRate,
 } from '../utils/espp'
 import '../components/panels.css'
+import '../theme/refined.css'
 import '../components/espp/espp.css'
 import '../components/espp/charts.css'
 import './EsppPage.css'
@@ -1958,7 +1959,7 @@ export default function EsppPage() {
   }
 
   return (
-    <div className="page espp-page">
+    <div className="page espp-page refined-page">
       <PageFrame title="ESPP" sections={<LocalSectionNav state={views} label="ESPP views" />} resource={{ status: 'ready' }}>
         <FeedBanner error={loadBanner} retry={retryFailedLoads} />
         <PositionStrip

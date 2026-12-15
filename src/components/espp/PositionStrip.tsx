@@ -59,7 +59,7 @@ export default function PositionStrip({
     // Both feeds failed with nothing cached: the page banner carries that; a ghost that never
     // resolves would only promise something that is not coming.
     if (!lotsBusy && !modelerBusy) return null
-    return <SkeletonTileRow tiles={5} row="five" label={STRIP_LABEL} />
+    return <SkeletonTileRow tiles={5} row="five" className="metric-strip" label={STRIP_LABEL} />
   }
   // …and the same rule per feed once the OTHER one has painted: a failed feed with nothing
   // cached shows its slots as em dashes (the banner names why), and only a feed still in
@@ -74,7 +74,7 @@ export default function PositionStrip({
       {/* Five tiles on ONE row at 1440 (2026-09-13 polish spec §12): the modifier pins five
           equal tracks above the 1000px container width, and .stat-value's cqi cap shrinks the
           figures to fit. Below 1000px it is 3 + 2 (panels.css), never 4 + 1. */}
-      <div className="kpi-row kpi-row-5">
+      <div className="kpi-row kpi-row-5 metric-strip">
         {held === undefined || lots === null ? (
           lotsFailed ? (
             <>

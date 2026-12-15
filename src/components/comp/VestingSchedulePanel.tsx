@@ -126,7 +126,7 @@ export function VestingTiles({ schedule }: { schedule: VestingScheduleOut }) {
   const quoteSource = quoteSourceOf(ticker)
   const nextVest = tiles.next_vest
   return (
-    <div className="kpi-row">
+    <div className="kpi-row metric-strip">
       <StatTile
         label="Next vest"
         // formatDate's own null branch renders the em dash, so a schedule with nothing
@@ -236,7 +236,7 @@ export default function VestingSchedulePanel({
   )
 
   return (
-    <ChartCard
+    <ChartCard inlineTools scrollLegend
       title="Vesting schedule"
       // The company's grid (spec §2.1) and the employer's taxable value (§2.5), in one sentence.
       // The estimate's mark is named the way the footnote names it: a fade under Chart patterns.

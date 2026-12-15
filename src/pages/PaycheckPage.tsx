@@ -31,6 +31,8 @@ import { useScrollEdges } from '../components/useScrollEdges'
 import PacePanel from '../components/paycheck/PacePanel'
 import type { ApplySeed } from '../components/paycheck/paycheckScenario'
 import {
+  DEDUCTION_COLORS,
+  type PaycheckLine,
   paycheckSankeyCsv,
   paycheckSankeyOption,
 } from '../components/paycheck/paycheckSankeyOptions'
@@ -57,6 +59,7 @@ import { formatCurrency, formatCurrencyWhole, formatDate, formatPct } from '../u
 import { shiftPoint } from '../utils/percent'
 import { ESPP_RATE_ADVISORY, ESPP_RATE_RANGE, isPlanRate } from '../utils/espp'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './PaycheckPage.css'
 
 // The router's own bounds (app/api/paycheck.py MIN_PAY_PERIODS/MAX_PAY_PERIODS) — refuse a
@@ -79,10 +82,7 @@ const DEFAULT_PAY_PERIODS = '24'
  * side of the wire (global rule 9).
  */
 const WATERFALL: {
-  key: Exclude<
-    keyof PaycheckBreakdownOut,
-    'profile' | 'warnings' | 'monthly_net' | 'pace' | 'espp_participant' | 'espp_participants'
-  >
+  key: PaycheckLine
   label: string
 }[] = [
     { key: 'gross', label: 'Gross' },
@@ -127,12 +127,19 @@ function BreakdownPanel({ data }: { data: PaycheckBreakdownOut }) {
         </div>
       )}
       <dl className="paycheck-waterfall">
-        {WATERFALL.map(({ key, label }) => (
-          <div key={key} className={`paycheck-line${key === 'net_pay' ? ' is-net' : ''}`}>
-            <dt>{label}</dt>
-            <dd>{formatCurrency(data[key])}</dd>
-          </div>
-        ))}
+        {WATERFALL.map(({ key, label }) => {
+          const color = DEDUCTION_COLORS.get(key)
+          const kind = key === 'net_pay' ? 'is-net' : color ? 'is-deduction' : 'is-subtotal'
+          return (
+            <div key={key} className={`paycheck-line ${kind}`}>
+              <dt>
+                {color && <span aria-hidden="true" className="metric-key" style={{ background: color }} />}
+                {label}
+              </dt>
+              <dd>{formatCurrency(data[key])}</dd>
+            </div>
+          )
+        })}
       </dl>
     </section>
   )
@@ -178,7 +185,7 @@ function SummaryTiles({
     ? Math.round(household.reduce((acc, leg) => acc + Number(leg.monthlyNet), 0) * 100) / 100
     : null
   return (
-    <div className="kpi-row paycheck-tiles">
+    <div className="kpi-row paycheck-tiles metric-strip">
       {showHousehold ? (
         <StatTile
           label="Household take-home"
@@ -256,7 +263,7 @@ function SummaryTiles({
 function FlowPanel({ data }: { data: PaycheckBreakdownOut }) {
   const option = useMemo(() => paycheckSankeyOption(data), [data])
   return (
-    <ChartCard
+    <ChartCard inlineTools
       title="Where each check goes"
       hint="The table's own figures drawn as a flow — gross splits into pre-tax deductions and taxable, taxable into withholding and post-tax, post-tax into contributions and net pay. Amounts match the table exactly."
       ariaLabel="Sankey flow of one paycheck from gross to net"
@@ -1725,7 +1732,7 @@ export default function PaycheckPage() {
   }
 
   return (
-    <div className="page paycheck-page">
+    <div className="page paycheck-page refined-page">
       <PageFrame
         title="Paycheck"
         sections={<LocalSectionNav state={views} label="Paycheck views" />}

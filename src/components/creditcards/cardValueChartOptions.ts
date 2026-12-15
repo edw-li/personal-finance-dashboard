@@ -45,6 +45,10 @@ const isZero = (row: CardValueDatum) => roundsToZero(row.net)
 /** Horizontal net-value bars, one per card, coloured by verdict. Callers pass rows sorted
  *  net-descending; height = max(140, rows×34 + 70). */
 export function cardValueChartOption(rows: CardValueDatum[]): EChartsOption {
+  // Place zero labels on the longer side of the axis. With only fees and zeroes,
+  // the origin is at the right edge and a right-facing label would be clipped.
+  const values = rows.map(row => row.net)
+  const zeroSide = -Math.min(0, ...values) > Math.max(0, ...values) ? 'left' : 'right'
   return {
     grid: grid('horizontal'),
     tooltip: {
@@ -92,7 +96,7 @@ export function cardValueChartOption(rows: CardValueDatum[]): EChartsOption {
             value: r.net,
             // No SURFACE hairline on the stub: a 1px border each side would leave 1px of bar.
             itemStyle: { color, borderWidth: 0 },
-            label: { show: true, position: 'right', color: MUTED, formatter: '$0 · free to keep' },
+            label: { show: true, position: zeroSide, color: MUTED, formatter: '$0 · free to keep' },
           }
         }),
         markLine: zeroLine('x'),

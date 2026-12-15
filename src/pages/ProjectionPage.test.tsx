@@ -1104,6 +1104,8 @@ describe('ProjectionPage — surface polish (2026-09-13 spec §12)', () => {
     vi.mocked(fetchProjection).mockResolvedValue(projectionOut({ fi_ratio: '1.050000' }))
     renderPage()
     await loaded()
+    expect(tileFor('FI ratio').querySelector<HTMLElement>('.proportion-track > span')?.style.width).toBe('100%')
+    expect(valueOf(tileFor('FI ratio'))).toBe('105.0%')
     const delta = screen.getByText('FI ratio', { selector: '.stat-label-text' }).closest('.stat-tile')?.querySelector('.stat-delta') as HTMLElement
     expect(delta.textContent).toBe('Target reached')
     expect(delta.className).toContain('stat-delta-positive')
@@ -1124,6 +1126,7 @@ describe('ProjectionPage — surface polish (2026-09-13 spec §12)', () => {
     vi.mocked(fetchProjection).mockResolvedValue(projectionOut({ fi_target: null, fi_ratio: null }))
     renderPage()
     await loaded()
+    expect(tileFor('FI ratio').querySelector('.proportion-track')).toBeNull()
     const delta = screen.getByText('FI ratio', { selector: '.stat-label-text' }).closest('.stat-tile')?.querySelector('.stat-delta') as HTMLElement
     expect(delta.textContent).toBe('')
     expect(delta.className).toContain('stat-delta-neutral')

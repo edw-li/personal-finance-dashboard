@@ -36,9 +36,11 @@ describe('LotAnatomyCard', () => {
     expect(chart.getAttribute('data-series')).toBe('Paid|Bargain element|Appreciation|loss-base|Below purchase FMV')
     expect(screen.getByRole('button', { name: 'Dollars' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText(/NVDA · \$171\.31 · as of Aug 15, 2026 · Hollow = sold/)).toBeTruthy()
-    expect(
-      screen.getByText('Of the $41,888.94 bargain element across your held lots, $3,645.45 was the plan discount and $38,243.49 the lookback.'),
-    ).toBeTruthy()
+    const savings = screen.getByText('Bargain element · held lots').parentElement!
+    expect(savings.textContent).toContain('$41,888.94')
+    expect(savings.textContent).toContain('Plan discount $3,645.45')
+    expect(savings.textContent).toContain('Lookback $38,243.49')
+    expect(savings.querySelector('.proportion-track')).toBeTruthy()
   })
 
   it('switches to the per-share series on the toggle', () => {

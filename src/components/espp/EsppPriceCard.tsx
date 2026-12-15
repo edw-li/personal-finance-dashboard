@@ -72,7 +72,7 @@ export default function EsppPriceCard({
   const name = ticker ?? 'the employer'
 
   return (
-    <ChartCard
+    <ChartCard inlineTools scrollLegend
       title={ticker === null ? 'Employer price vs your purchases' : `${ticker} vs your purchases`}
       hint="Daily closes over the chosen window. Dashed rules: the subscription price of the offering in force, and your average paid per share to date, which steps up at each purchase. The wash is green above your average paid and red below. Diamonds are purchases (hollow once sold); triangles are sales."
       ariaLabel={`Line chart of ${name}'s daily closes against the subscription price and your average paid per share, with purchase markers`}

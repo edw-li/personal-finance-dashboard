@@ -5,7 +5,7 @@
 // reconciliation drift between a node's table figure and its links' sum is invisible at
 // link-width scale; the tooltip reads the table figure (charts/sankey.ts factory).
 import type { EChartsOption } from '../../charts/echarts'
-import { ENTITY } from '../../charts/entities'
+import { ENTITY, entityCssVar } from '../../charts/entities'
 import { SANKEY_MARKS, describeLinks, makeSankeyTooltipFormatter, sankeyCsv, shareOf } from '../../charts/sankey'
 import type { DescribedSankeyNode, SankeyLink, SankeyNode } from '../../charts/sankey'
 import { MUTED } from '../../charts/theme'
@@ -157,6 +157,12 @@ const FLOW_NODES: {
 ]
 
 const LABELS = new Map<PaycheckLine, string>(FLOW_NODES.map((node) => [node.key, node.label]))
+
+// Share the flow's deduction colors, leaving the running balances unmarked.
+export const DEDUCTION_COLORS = new Map<PaycheckLine, string>(
+  FLOW_NODES.filter(({ color, key }) => color !== MUTED && key !== 'net_pay')
+    .map(({ key, color }) => [key, entityCssVar(color)]),
+)
 
 // Each link carries its TARGET's table figure: gross splits into the pre-tax lines and
 // taxable; taxable into withholding and post-tax; post-tax into the post-tax lines and

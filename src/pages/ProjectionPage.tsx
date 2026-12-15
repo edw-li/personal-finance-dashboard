@@ -21,6 +21,7 @@ import type { HouseholdOut, PersonOut, ProjectionOut } from '../types/api'
 import type { ChartSelection } from '../types/metrics'
 import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct } from '../utils/format'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './ProjectionPage.css'
 
 const NO_PEOPLE: PersonOut[] = []
@@ -112,23 +113,24 @@ export default function ProjectionPage() {
       target.style.removeProperty('--projection-band-h')
     }
   }, [])
-  return <div className="page projection-page">
+  return <div className="page projection-page refined-page">
     <PageFrame title="Projection" sections={missing ? undefined : <LocalSectionNav state={sections} label="Projection views" />} resource={{
       status: missing ? 'ready' : data === null ? pageError !== null ? 'error' : 'loading' : 'ready',
       error: pageError, busy: false, fromCache,
       retry: () => !sandbox.empty && sandbox.errorStatus === 422 ? sandbox.reset() : setRetryNonce((n) => n + 1),
-    }} skeleton={{ tiles: { count: 5, row: 'five', className: 'projection-outcomes' }, cards: [{ span: 12, height: 400 }] }}>
+    }} skeleton={{ tiles: { count: 5, row: 'five', className: 'projection-outcomes metric-strip' }, cards: [{ span: 12, height: 400 }] }}>
       {missing ? <section className="card"><h2 className="eyebrow">Projected investable balance</h2>
         <p className="empty-note">{sandbox.error} — <Link to="/update">enter a monthly update</Link> to start one.</p></section>
         : data !== null && display !== null && receipts !== null && fiDate !== null && lasts !== null && <>
           <LocalSectionPanel state={sections} section="planning">
-            <div ref={measureBand} className="kpi-row kpi-row-5 projection-outcomes" aria-label="Planning outcomes">
+            <div ref={measureBand} className="kpi-row kpi-row-5 projection-outcomes metric-strip" aria-label="Planning outcomes">
               <StatTile label="FI target" value={formatCurrency(data.fi_target)}
                 delta={data.fi_target === null ? undefined : `annual spend ÷ ${formatPct(data.swr_pct, { signed: false })} SWR`}
                 hint="Annual spend ÷ withdrawal rate — the balance at which withdrawals could cover spending."
                 evidence={receipts.target} tone="neutral" />
               {/* Its second line (spec §4.4): the gap to the target — a verdict when reached, never a glyph. */}
               <StatTile label="FI ratio" value={formatPct(data.fi_ratio, { signed: false })} evidence={receipts.ratio}
+                progress={data.fi_ratio !== null && Number(data.fi_target) > 0 ? Number(data.fi_ratio) : undefined}
                 delta={fiRatioLine(data)?.text} tone={fiRatioLine(data)?.tone} direction="none"
                 hint="Investable balance as a share of the FI target." />
               {/* Named by the day its balances describe (2026-09-23 spec §R5): the current snapshot —
@@ -147,7 +149,7 @@ export default function ProjectionPage() {
             </div>
             <div className="projection-workspace">
               <div className="projection-chart-area">
-                <ChartCard title="Projected investable balance"
+                <ChartCard inlineTools scrollLegend title="Projected investable balance"
                   hint="The projected line compounds at your assumptions; the bands show the middle 50% and 80% of simulated balances. Select a month for exact values. Reach dates and probabilities stay the same when you change chart dollars."
                   ariaLabel={`Projected investable balance over the next ${data.years} years`} option={chart} busy={sandbox.busy}
                   empty="Nothing to chart at this horizon." exportName={`projection-${display.display_dollars}-dollars`}

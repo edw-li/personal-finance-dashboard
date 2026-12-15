@@ -5,6 +5,33 @@
    near-twins of portfolio.css's .entry-form/.row-actions: that stylesheet travels with the
    portfolio panels, and this page must not depend on it happening to be in the bundle. */
 
+.espp-savings {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .45rem .8rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--rule);
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+}
+.espp-savings .proportion-track {
+  flex-basis: 100%;
+  margin: 0;
+  height: 8px;
+  background: var(--positive);
+}
+.espp-savings .proportion-track ~ span::before {
+  content: '';
+  display: inline-block;
+  width: .56rem;
+  height: .56rem;
+  margin-right: .4rem;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.espp-savings .proportion-track ~ span:last-child::before { background: var(--positive); }
 .espp-page .card {
   margin-bottom: 1rem;
 }

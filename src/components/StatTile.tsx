@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import InfoHint from './InfoHint'
+import ProportionTrack from './ProportionTrack'
 import { MetricInfoButton } from './details/MetricInspector'
 import type { MetricEvidence } from '../types/metrics'
 import { prefersReducedMotion } from './useReducedMotion'
@@ -48,6 +49,7 @@ export default function StatTile({
   countUp,
   evidence,
   badge,
+  progress,
 }: {
   label: string
   value: string
@@ -65,6 +67,7 @@ export default function StatTile({
   evidence?: MetricEvidence
   /** A small status pill at the top right, beside the label ("Not yet reviewed"). */
   badge?: ReactNode
+  progress?: number
   /** Settle the value from 0 over ~450ms on a FRESH first paint (2026-08-27 spec §8).
    *  Callers gate it themselves (never on cached paints); the final frame renders
    *  `value` exactly. Additive — omitted means today's static render. */
@@ -161,6 +164,7 @@ export default function StatTile({
               </span>
             </Fragment>
           ))}
+        {progress !== undefined && <ProportionTrack ratio={progress} />}
       </div>
     </div>
   )

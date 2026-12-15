@@ -56,6 +56,7 @@ import type {
 import { formatCurrency } from '../utils/format'
 import { currentMonthIso } from '../utils/months'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './CreditCardsPage.css'
 
 const SNAPSHOT_KEY = 'credit-cards'
@@ -373,7 +374,7 @@ export default function CreditCardsPage() {
   )
 
   return (
-    <div className="page credit-cards-page">
+    <div className="page credit-cards-page refined-page">
       <PageFrame
         title="Credit cards"
         sections={<LocalSectionNav state={views} label="CreditCards views" onChange={(section, options) => views.setSection(section, { ...options, removeParams: ['card'] })} />}
@@ -411,7 +412,7 @@ export default function CreditCardsPage() {
             load()
           },
         }}
-        skeleton={{ tiles: { count: 4, delta: false }, cards: [{ span: 12, height: 320 }, { span: 12, height: 260 }] }}
+        skeleton={{ tiles: { count: 4, delta: false, className: 'metric-strip' }, cards: [{ span: 12, height: 320 }, { span: 12, height: 260 }] }}
       >
         {activeCard ? (
           <CardDetail
@@ -434,7 +435,7 @@ export default function CreditCardsPage() {
                 read the lineup; Manage edits it and gets none. Five tiles when the household
                 advantage shows: a five-tile row (2026-09-25 polish spec §4.2), never 4 + 1. */}
             {kpis && views.section !== 'manage' && (
-              <div className={advantage !== null ? 'kpi-row kpi-row-5' : 'kpi-row'}>
+              <div className={advantage !== null ? 'kpi-row kpi-row-5 metric-strip' : 'kpi-row metric-strip'}>
                 <StatTile
                   label="Total credit line"
                   value={formatCurrency(kpis.totalLine)}
@@ -512,7 +513,7 @@ export default function CreditCardsPage() {
                   </div>
                 )
               )}
-<ChartCard
+              <ChartCard inlineTools
                 title="Is each card worth keeping? (est.)"
                 hint="Marginal value (optimal lineup with the card minus without it) plus counted credits minus the annual fee. Green earns its keep. Red costs you money: a fee bigger than what the card brings back. Grey is free to keep: no fee (or one its credits cover) and nothing extra on these weights — often because it ties another card's rate, and closing it would only give up available credit and credit history. Needs at least one weighted category to say anything."
                 ariaLabel="Horizontal bars of each card's estimated net annual value"
@@ -534,7 +535,8 @@ export default function CreditCardsPage() {
               />
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="lines" className="span-12 card-grid">
-<ChartCard
+              <ChartCard inlineTools
+                scrollLegend
                 title="Credit line history"
                 hint="Each card's limit as a step line — level between changes, stepping at each dated event — plus the total line across active cards."
                 ariaLabel="Step chart of credit limits over time per card, with the total"

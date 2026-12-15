@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { Check } from 'lucide-react'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -251,7 +252,7 @@ export default function RewardsMatrix({
         <table className="data-table rewards-matrix">
           <thead>
             <tr>
-              <th>Category · $/yr weight</th>
+              <th className="col-identity">Category · $/yr weight</th>
               {cards.map((card) => (
                 <th key={card.id} className="num">
                   <button
@@ -285,7 +286,7 @@ export default function RewardsMatrix({
               const weight = weights.get(category.id) ?? null
               return (
                 <tr key={category.id}>
-                  <td>
+                  <td className="col-identity">
                     {category.name}
                     <span className="sub">
                       {' '}
@@ -339,6 +340,7 @@ export default function RewardsMatrix({
                         data-best={best || undefined}
                         data-tie={tie || undefined}
                       >
+                        {best && !tie && <Check className="mx-winner" size={15} role="img" aria-label="Best rate" />}
                         {shown}
                         {condition && (
                           <RewardCondition text={condition} card={card.name} category={category.name} />
@@ -353,7 +355,7 @@ export default function RewardsMatrix({
           </tbody>
           <tfoot>
             <tr>
-              <td>Est. $/yr won</td>
+              <td className="col-identity">Est. $/yr won</td>
               {cards.map((card) => {
                 const earnings = result.cardEarnings.get(card.id) ?? 0
                 return (

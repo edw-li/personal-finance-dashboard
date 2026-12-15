@@ -117,6 +117,31 @@
   margin-bottom: 0;
 }
 
+@container page (min-width: 1050px) {
+  .paycheck-summary-grid > .card:first-child { grid-column: span 5; }
+  .paycheck-summary-grid > :last-child { grid-column: span 7; }
+}
+.paycheck-summary-grid .paycheck-waterfall { max-width: none; }
+.paycheck-summary-grid .paycheck-line {
+  border: 0;
+  padding: .35rem .5rem;
+  gap: .6rem;
+}
+.paycheck-line.is-deduction dt { color: var(--ink-secondary); padding-left: .6rem; }
+.paycheck-line.is-subtotal { font-weight: 600; }
+.paycheck-summary-grid .paycheck-line:not(.is-deduction) dt {
+  font: 600 .9rem var(--font-ui);
+  color: var(--text);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.paycheck-summary-grid .paycheck-line + .is-subtotal { border-top: 1px solid var(--rule); }
+.paycheck-summary-grid .paycheck-line.is-net {
+  padding-block: .65rem;
+  border-radius: 7px;
+  background: var(--accent-wash);
+}
+
 /* ── Profiles ──────────────────────────────────────────────────────── */
 
 /* Fifteen columns, eleven of them numeric: scroll the table, never the page. */

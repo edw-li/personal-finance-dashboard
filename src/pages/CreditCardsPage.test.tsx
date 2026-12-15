@@ -716,6 +716,7 @@ describe('CreditCardsPage', () => {
       ),
     )
     // The card's own line reads the same snapshot, the current one.
+    expect(document.querySelector<HTMLElement>('[data-utilization] .proportion-track > span')?.style.width).toBe('4%')
     expect(document.querySelector('[data-utilization]')?.textContent).toBe(
       '$1,200.00 of $30,000.00 = 4.0% (as of Aug 1) — balances are stored negative; this reads the current net-worth snapshot.',
     )
@@ -1255,7 +1256,7 @@ describe('CreditCardsPage — owner chips and the household advantage', () => {
     expect(tile.querySelector('.stat-value')?.textContent).toBe('$85.00/yr')
     expect(tile.textContent).toContain('beats the best single wallet')
     // Five tiles are a five-tile row (2026-09-25 polish spec §4.2): 3 + 2 below 1000px, never 4 + 1.
-    expect(tile.closest('.kpi-row')?.className).toBe('kpi-row kpi-row-5')
+    expect(tile.closest('.kpi-row')?.className).toBe('kpi-row kpi-row-5 metric-strip')
   })
 })
 

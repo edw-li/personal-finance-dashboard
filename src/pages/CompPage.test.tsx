@@ -432,6 +432,20 @@ afterEach(() => {
 })
 
 describe('CompPage — comp reviews', () => {
+  it('keeps the latest statement separate from upcoming vest estimates and opens their schedule', async () => {
+    vi.mocked(fetchEvents).mockResolvedValue([...EVENTS].reverse())
+    vi.mocked(fetchVestingSchedule).mockResolvedValue(SCHEDULE)
+    render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
+
+    const highlights = await screen.findByLabelText('Review and vesting highlights')
+    expect(await within(highlights).findByText('FY32 Focal · Mar 1, 2031')).toBeTruthy()
+    expect(within(highlights).getByText('Unvested equity').nextElementSibling?.textContent).toBe('—')
+    expect(await within(highlights).findByText('Sep 18, 2030 · 70 sh')).toBeTruthy()
+    expect(within(highlights).getByText('Est. $4,200')).toBeTruthy()
+    fireEvent.click(within(highlights).getByRole('button', { name: 'View vesting schedule' }))
+    expect(await screen.findByText('Vesting schedule')).toBeTruthy()
+  })
+
   it('draws one bar per review the server sent, by effective month, under its own label', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=summary']}><CompPage /></MemoryRouter>)
 

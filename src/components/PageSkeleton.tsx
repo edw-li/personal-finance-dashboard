@@ -116,10 +116,12 @@ export function GhostTile({ delta = true, hero = false }: { delta?: boolean; her
 export function SkeletonTileRow({
   tiles = 1,
   row,
+  className,
   label = 'Loading…',
 }: {
   tiles?: number
   row?: TileRowVariant
+  className?: string
   label?: string
 }) {
   return (
@@ -127,7 +129,7 @@ export function SkeletonTileRow({
       <p className="visually-hidden" role="status">
         {label}
       </p>
-      <div className={rowClass({ row })} aria-hidden="true">
+      <div className={rowClass({ row, className })} aria-hidden="true">
         {Array.from({ length: tiles }, (_, i) => (
           <GhostTile key={i} />
         ))}

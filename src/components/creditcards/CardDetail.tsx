@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { errorDetail } from '../../api/client'
+import ProportionTrack from '../ProportionTrack'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -567,6 +568,7 @@ export default function CardDetail({
             // The `utilization === null` arm above is what narrows it here — a non-null
             // assertion would read as a claim rather than a check (task note).
             <p className="drill-hint" data-utilization>
+              <ProportionTrack ratio={utilizationPct} />
               {formatCurrency(Math.abs(utilization.balance))} of{' '}
               {formatCurrency(card.current_limit)} ={' '}
               {formatPct(utilizationPct, { signed: false })} ({asOfPhrase(utilization)}) —

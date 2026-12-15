@@ -3,6 +3,9 @@ import { describeLoadFailures, errorDetail } from '../api/client'
 import { fetchEvents, fetchVestingSchedule } from '../api/comp'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
+import { entityCssVar } from '../charts/entities'
+import { formatCurrencyWhole, formatDate, formatShares } from '../utils/format'
+import { sortReviews } from '../components/comp/reviewFormat'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import CompReviewsPanel from '../components/comp/CompReviewsPanel'
 import RsuGrantsPanel from '../components/comp/RsuGrantsPanel'
@@ -10,6 +13,7 @@ import VestExceptionsPanel from '../components/comp/VestExceptionsPanel'
 import VestingSchedulePanel, { VestingTiles } from '../components/comp/VestingSchedulePanel'
 import {
   TC_CHART_LABEL,
+  TC_COLORS,
   tcTrajectoryCsv,
   tcTrajectoryOption,
 } from '../components/comp/compChartOptions'
@@ -19,11 +23,57 @@ import PageFrame from '../components/shell/PageFrame'
 import { FEED_SKELETON } from '../components/skeletonMetrics'
 import type { CompEventOut, VestingScheduleOut } from '../types/api'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './CompPage.css'
 
 // ── Page ────────────────────────────────────────────────────────────────────────────────
 
 const PAGE_SECTIONS = [{"id":"summary","label":"Summary"},{"id":"vesting","label":"Vesting"},{"id":"manage","label":"Manage"}] as const
+
+function ReviewAndVests({ events, schedule, openVesting }: {
+  events: CompEventOut[] | null
+  schedule: VestingScheduleOut | null
+  openVesting: () => void
+}) {
+  const review = events && sortReviews(events).at(-1)
+  const days = schedule?.vest_days.filter(day => !day.is_past).slice(0, 3) ?? []
+  if (!review && !days.length) return null
+  return (
+    <aside className="card comp-highlights" aria-label="Review and vesting highlights">
+      {review && (
+        <section>
+          <h2 className="eyebrow">Latest review</h2>
+          <p className="drill-hint">{review.label} · {review.base_effective_date ? formatDate(review.base_effective_date) : review.focal_year}</p>
+          <dl>
+            <div>
+              <dt><span aria-hidden="true" className="metric-key" style={{ background: entityCssVar(TC_COLORS[0]) }} />Base salary</dt>
+              <dd>{formatCurrencyWhole(review.new_base ?? review.current_base)}</dd>
+            </div>
+            <div>
+              <dt><span aria-hidden="true" className="metric-key" style={{ background: entityCssVar(TC_COLORS[1]) }} />Unvested equity</dt>
+              <dd>{formatCurrencyWhole(review.unvested_equity)}</dd>
+            </div>
+            <div className="comp-total"><dt>Total comp</dt><dd>{formatCurrencyWhole(review.tc_after)}</dd></div>
+          </dl>
+        </section>
+      )}
+      {days.length > 0 && (
+        <section>
+          <h2 className="eyebrow">Upcoming vests</h2>
+          <dl>
+            {days.map(day => (
+              <div key={day.vest_date}>
+                <dt>{formatDate(day.vest_date)} · {formatShares(day.shares)} sh</dt>
+                <dd>{day.value_is_estimate && day.value !== null && 'Est. '}{formatCurrencyWhole(day.value)}</dd>
+              </div>
+            ))}
+          </dl>
+          <button className="button" type="button" onClick={openVesting}>View vesting schedule</button>
+        </section>
+      )}
+    </aside>
+  )
+}
 
 export default function CompPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'summary', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('grant') || hash.includes('vesting') ? 'vesting' : hash.includes('focal') || hash.includes('grant') ? 'manage' : null })
@@ -147,7 +197,7 @@ export default function CompPage() {
   }
 
   return (
-    <div className="page comp-page">
+    <div className="page comp-page refined-page">
       {/* Nothing is loaded page-wide: the two feeds below own their own lifecycles, so the
           frame is only the title row. */}
       <PageFrame title="Comp" sections={<LocalSectionNav state={views} label="Comp views" />} resource={{ status: 'ready', fromCache }}>
@@ -169,37 +219,40 @@ export default function CompPage() {
         )}
         <LocalSectionPanel state={views} section="summary">
 
-          <ChartCard
-            title={TC_CHART_LABEL}
-            hint="Base salary stacked under the unvested equity value each review statement gives — this app's total-comp proxy; the line is the server's own total."
-            ariaLabel="Stacked bar chart of base salary and the stated unvested equity value per comp review, with total comp as a line"
-            option={trajectory}
-            empty="No comp reviews yet — record one in Manage."
-            exportName="total-comp"
-            selectionUnit={SELECTION_UNITS.tcTrajectory}
-            csv={events === null ? undefined : () => tcTrajectoryCsv(events)}
-            height={320}
-            // Dimmed by the SAME flag as the table above it: both are drawn from one payload,
-            // and a chart left bright while the table beside it says "may be showing earlier
-            // data" would be the one thing the eye is on claiming to be current.
-            busy={busy || events === null}
-            onLegendChange={(selected) => setTcLegend((current) => ({ ...current, ...selected }))}
-            footer={
-              events !== null && events.length === 0 ? (
-                // The empty sentence names Manage; this is the door (2026-09-13 polish spec §14).
-                <button type="button" className="button" onClick={() => views.setSection('manage')}>
-                  Record a comp review in Manage
-                </button>
-              ) : (
-                <p className="drill-hint">
-                  Total comp as this app defines it: the base each review landed on, stacked under
-                  the unvested equity value its statement gives, which already includes that
-                  review&apos;s new grants (the sheet has no TC column — this is the proxy, and the
-                  line is the server&apos;s own total).
-                </p>
-              )
-            }
-          />
+          <div className="comp-summary">
+            <ChartCard inlineTools scrollLegend
+              title={TC_CHART_LABEL}
+              hint="Base salary stacked under the unvested equity value each review statement gives — this app's total-comp proxy; the line is the server's own total."
+              ariaLabel="Stacked bar chart of base salary and the stated unvested equity value per comp review, with total comp as a line"
+              option={trajectory}
+              empty="No comp reviews yet — record one in Manage."
+              exportName="total-comp"
+              selectionUnit={SELECTION_UNITS.tcTrajectory}
+              csv={events === null ? undefined : () => tcTrajectoryCsv(events)}
+              height={320}
+              // Dimmed by the SAME flag as the table above it: both are drawn from one payload,
+              // and a chart left bright while the table beside it says "may be showing earlier
+              // data" would be the one thing the eye is on claiming to be current.
+              busy={busy || events === null}
+              onLegendChange={(selected) => setTcLegend((current) => ({ ...current, ...selected }))}
+              footer={
+                events !== null && events.length === 0 ? (
+                  // The empty sentence names Manage; this is the door (2026-09-13 polish spec §14).
+                  <button type="button" className="button" onClick={() => views.setSection('manage')}>
+                    Record a comp review in Manage
+                  </button>
+                ) : (
+                  <p className="drill-hint">
+                    Total comp as this app defines it: the base each review landed on, stacked under
+                    the unvested equity value its statement gives, which already includes that
+                    review&apos;s new grants (the sheet has no TC column — this is the proxy, and the
+                    line is the server&apos;s own total).
+                  </p>
+                )
+              }
+            />
+            <ReviewAndVests events={events} schedule={schedule} openVesting={() => views.setSection('vesting')} />
+          </div>
         </LocalSectionPanel>
         <LocalSectionPanel state={views} section="vesting">
           <Feed
