@@ -894,6 +894,98 @@ form.bracket-person {
   margin-top: calc(1.1rem - var(--density-grid-gap));
 }
 
+/* Same four families as the waterfall and historical composition. Both the key
+   and the table use words, so the bar never has to carry a value by color alone. */
+.tax-estimate [data-tax-group="Federal"] { --group-ink: var(--chart-7); }
+.tax-estimate [data-tax-group="State"] { --group-ink: var(--chart-4); }
+.tax-estimate [data-tax-group="Payroll"] { --group-ink: var(--chart-1); }
+.tax-estimate [data-tax-group="Investments"] { --group-ink: var(--chart-2); }
+
+.tax-estimate .metric-strip .stat-tile:nth-child(2) .stat-value { color: var(--link-ink); }
+.tax-estimate .metric-strip > .stat-tile { padding-block: .45rem; }
+.tax-estimate .metric-strip > .stat-tile + .stat-tile::before { inset-block: .45rem; }
+.tax-estimate .metric-strip > .stat-tile:first-child { padding-left: 0; }
+.tax-estimate .metric-strip > .stat-tile:last-child { padding-right: 0; }
+.tax-breakdown { margin: 1.1rem 0 0; }
+.tax-breakdown-bar {
+  height: .7rem;
+  display: flex;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--fill);
+}
+.tax-breakdown-bar span {
+  flex-basis: 0;
+  background: var(--group-ink);
+}
+.tax-breakdown-bar span + span { box-shadow: inset 1px 0 var(--surface); }
+.tax-breakdown figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem 1.2rem;
+  margin-top: .7rem;
+  font-size: .825rem;
+  font-variant-numeric: tabular-nums;
+}
+.tax-breakdown figcaption span::before,
+.tax-estimate .tax-jurisdiction-detail tbody tr:not(.tax-person-row) td:first-child::before {
+  content: '';
+  display: inline-block;
+  vertical-align: .06em;
+  width: .65em;
+  height: .65em;
+  border-radius: 2px;
+  margin-right: .5em;
+  background: var(--group-ink, var(--muted));
+}
+.tax-estimate .tax-jurisdiction-detail {
+  margin: 1rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+}
+.tax-detail-heading {
+  display: flex;
+  gap: .4rem .8rem;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: .5rem;
+}
+.tax-estimate .tax-detail-heading h3 { font-size: .96rem; margin: 0; }
+.tax-estimate .tax-included-note {
+  margin: 0;
+  font-size: .8rem;
+  color: var(--ink-secondary);
+}
+.tax-estimate .table-scroll { max-height: none; }
+.tax-estimate .data-table td { font-size: .875rem; font-weight: 500; }
+.tax-estimate .data-table td.num { font-weight: 400; white-space: nowrap; }
+.tax-estimate .data-table .tax-person-row td { color: var(--ink-secondary); font-size: .8rem; font-weight: 400; }
+.tax-estimate .tax-person-name .badge { text-transform: none; letter-spacing: normal; }
+.tax-estimate .data-table tr:last-child td { border-bottom: none; }
+.tax-estimate .data-table tbody tr:hover { background: var(--surface-2); }
+.tax-estimate .data-table :is(td, th):first-child { padding-left: 0; }
+.tax-estimate .data-table .tax-person-row td:first-child { padding-left: 1.65rem; }
+.tax-estimate .data-table :is(td, th):last-child { padding-right: 0; }
+@container page (max-width: 980px) {
+  .tax-estimate .metric-strip > .stat-tile:nth-child(odd) { padding-left: 0; }
+  .tax-estimate .metric-strip > .stat-tile:nth-child(even) { padding-right: 0; }
+}
+@container page (334px <= width < 670px) {
+  .tax-estimate .data-table :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    background: var(--surface);
+    min-width: 8.1rem;
+    max-width: 10rem;
+    overflow-wrap: anywhere;
+    box-shadow: 1px 0 0 var(--rule);
+  }
+}
+@container page (width < 334px) {
+  .refined-page .tax-estimate .metric-strip > .stat-tile { padding-inline: 0; }
+}
+
 /* --- the year menu (TaxYearMenu: its trigger in the frame's actions slot, its dialog) --- */
 
 /* The create row that used to be TaxesPage.css's .new-year-form, moved here WITH the form: the

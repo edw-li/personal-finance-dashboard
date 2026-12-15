@@ -89,6 +89,39 @@ const subRows = (container: HTMLElement) =>
 
 afterEach(cleanup)
 
+describe('Tax breakdown', () => {
+  it('counts each payroll line once, combines investment taxes, and keeps per-person detail', () => {
+    const summary = twoEarnerSummary()
+    summary.capital_gains = { ...summary.capital_gains, tax: '21.93' }
+    summary.niit = { ...summary.capital_gains, tax: '10.09' }
+    summary.totals.total_tax = '229561.02'
+    render(<SummaryPanel summary={summary} filingStatus="married_joint" />)
+    const figure = screen.getByRole('figure', { name: 'Estimated tax by category' })
+    expect(within(figure).getByText('Payroll · $29,529.00')).toBeTruthy()
+    expect(within(figure).getByText('Investments · $32.02')).toBeTruthy()
+    expect(figure.querySelectorAll('.tax-breakdown-bar span')).toHaveLength(4)
+    expect(document.querySelectorAll('.tax-jurisdiction-detail tbody tr')).toHaveLength(11)
+  })
+
+  it('supports older summaries and skips a misleading bar for zero, negative or inconsistent amounts', () => {
+    const summary = summaryFixture()
+    const panel = () => <SummaryPanel summary={{ ...summary }} filingStatus="single" />
+    const view = render(panel())
+    expect(screen.queryByRole('figure')).toBeNull()
+    summary.totals.total_tax = '230429.00'
+    view.rerender(panel())
+    expect(screen.getByRole('figure').querySelectorAll('.tax-breakdown-bar span')).toHaveLength(3)
+    summary.capital_gains.tax = '-100.00'
+    summary.totals.total_tax = '230329.00'
+    view.rerender(panel())
+    expect(screen.queryByRole('figure')).toBeNull()
+    summary.totals.total_tax = '0.00'
+    view.rerender(panel())
+    expect(screen.queryByRole('figure')).toBeNull()
+    expect(screen.getByText('By jurisdiction')).toBeTruthy()
+  })
+})
+
 describe('SummaryPanel — per-earner payroll rows', () => {
   it('renders one sub-row per earner under Social Security and Disability on a two-earner year', () => {
     const { container } = render(
@@ -271,7 +304,7 @@ describe('SummaryPanel — the filing-status note and the deduction door (2026-1
     expect(note.classList.contains('is-loading')).toBe(false)
     expect(note.getAttribute('aria-busy')).toBeNull()
     // Under the tiles, so its late arrival never pushes them down.
-    expect(note.previousElementSibling?.className).toBe('kpi-row')
+    expect(note.previousElementSibling?.className).toBe('kpi-row metric-strip')
     const compare = within(note).getByRole('button', { name: 'Compare filing statuses for 2026' })
     expect(compare.textContent).toBe('Compare →')
     fireEvent.click(compare)

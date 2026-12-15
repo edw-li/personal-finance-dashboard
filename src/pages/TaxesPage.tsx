@@ -57,6 +57,7 @@ import type {
   TaxYearOut,
 } from '../types/api'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './TaxesPage.css'
 
 // The router's own century guard (app/api/taxes.py YEAR_MIN/YEAR_MAX) — refuse a typo
@@ -1245,7 +1246,7 @@ export default function TaxesPage() {
     )
 
   return (
-    <div ref={pageRef} className="page taxes-page">
+    <div ref={pageRef} className="page taxes-page refined-page">
       <PageFrame
         title="Taxes"
         // The page's primary action lives in the title row (PageFrame's own note), never in the

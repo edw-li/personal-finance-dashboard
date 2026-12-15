@@ -4,6 +4,7 @@ import ChartCard from '../ChartCard'
 import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import StatTile from '../StatTile'
+import TableScroll from '../TableScroll'
 import { metricReceipt } from '../../utils/metricReceipt'
 import type {
   FilingStatus,
@@ -32,7 +33,11 @@ const DEDUCTION_WARNING_OPENING = 'No standard or itemized deduction entered for
 // taxable_wages) — so for capital gains "Taxable" is the ordinary income the gains stack
 // on top of, and for NIIT the surcharged base. `niit` is optional on the wire (stored
 // pre-C payloads): absence renders the em-dash convention, never a zero.
+const taxGroups = ['Federal', 'State', 'Payroll', 'Investments'] as const
+type TaxGroup = typeof taxGroups[number]
+
 interface DetailRow {
+  group: TaxGroup
   label: string
   base: string | null
   taxable: string | null
@@ -66,14 +71,44 @@ function jurisdictionRows(summary: TaxSummaryOut): DetailRow[] {
   const { federal, state, niit, medicare, social_security, disability, capital_gains } =
     summary
   return [
-    { label: 'Federal', base: federal.agi, taxable: federal.taxable_income, tax: federal.tax, rate: federal.effective_rate },
-    { label: 'State', base: state.agi, taxable: state.taxable_income, tax: state.tax, rate: state.effective_rate },
-    { label: 'NIIT', base: niit?.gains_amount ?? null, taxable: niit?.taxable_income ?? null, tax: niit?.tax ?? null, rate: niit?.effective_rate ?? null },
-    { label: 'Medicare', base: medicare.w2_income, taxable: medicare.taxable_wages, tax: medicare.tax, rate: medicare.effective_rate },
-    { label: 'Social Security', base: social_security.w2_income, taxable: social_security.taxable_wages, tax: social_security.tax, rate: social_security.effective_rate, people: earnerRows(social_security), capNote: true },
-    { label: 'Disability', base: disability.w2_income, taxable: disability.taxable_wages, tax: disability.tax, rate: disability.effective_rate, people: earnerRows(disability) },
-    { label: 'Capital gains', base: capital_gains.gains_amount, taxable: capital_gains.taxable_income, tax: capital_gains.tax, rate: capital_gains.effective_rate },
+    { group: 'Federal', label: 'Federal', base: federal.agi, taxable: federal.taxable_income, tax: federal.tax, rate: federal.effective_rate },
+    { group: 'State', label: 'State', base: state.agi, taxable: state.taxable_income, tax: state.tax, rate: state.effective_rate },
+    { group: 'Investments', label: 'NIIT', base: niit?.gains_amount ?? null, taxable: niit?.taxable_income ?? null, tax: niit?.tax ?? null, rate: niit?.effective_rate ?? null },
+    { group: 'Payroll', label: 'Medicare', base: medicare.w2_income, taxable: medicare.taxable_wages, tax: medicare.tax, rate: medicare.effective_rate },
+    { group: 'Payroll', label: 'Social Security', base: social_security.w2_income, taxable: social_security.taxable_wages, tax: social_security.tax, rate: social_security.effective_rate, people: earnerRows(social_security), capNote: true },
+    { group: 'Payroll', label: 'Disability', base: disability.w2_income, taxable: disability.taxable_wages, tax: disability.tax, rate: disability.effective_rate, people: earnerRows(disability) },
+    { group: 'Investments', label: 'Capital gains', base: capital_gains.gains_amount, taxable: capital_gains.taxable_income, tax: capital_gains.tax, rate: capital_gains.effective_rate },
   ]
+}
+
+/** A visual index to the rows. Use the reported line amounts once, excluding
+ * explanatory per-person rows. Only draw parts of a whole when they reconcile. */
+function TaxBreakdown({ rows, total }: { rows: DetailRow[]; total: string }) {
+  const cents = Math.round(Number(total) * 100)
+  if (!Number.isSafeInteger(cents) || cents <= 0) return null
+  const amounts = { Federal: 0, State: 0, Payroll: 0, Investments: 0 }
+  for (const row of rows) {
+    if (row.tax === null) continue // Older summaries omit NIIT.
+    const value = Math.round(Number(row.tax) * 100)
+    if (!Number.isSafeInteger(value) || value < 0) return null
+    amounts[row.group] += value
+  }
+  if (taxGroups.reduce((sum, group) => sum + amounts[group], 0) !== cents) return null
+  const parts = taxGroups.filter(group => amounts[group] > 0)
+  return (
+    <figure className="tax-breakdown" aria-label="Estimated tax by category">
+      <div className="tax-breakdown-bar" aria-hidden="true">
+        {parts.map(group => (
+          <span key={group} data-tax-group={group} style={{ flexGrow: amounts[group] / cents }} />
+        ))}
+      </div>
+      <figcaption>
+        {parts.map(group => (
+          <span key={group} data-tax-group={group}>{group} · {formatCurrency(amounts[group] / 100)}</span>
+        ))}
+      </figcaption>
+    </figure>
+  )
 }
 
 /**
@@ -124,6 +159,7 @@ export default function SummaryPanel({
   // Null exactly when the engine refused: the tiles read em-dashes (formatCurrency/formatPct
   // answer '—' for an absent value) rather than the zeros it declined to compute.
   const totals = missing.length > 0 ? null : summary.totals
+  const rows = missing.length === 0 ? jurisdictionRows(summary) : []
   const receipt = (id: 'gross_income' | 'total_tax' | 'take_home' | 'effective_rate', label: string, definition: string) => metricReceipt({
     id: `tax_${id}`, label, definition, value: totals?.[id] ?? null, unit: id === 'effective_rate' ? 'ratio' : 'USD',
     scope: `Household · ${FILING_STATUS_LABELS[filingStatus]}`, completeness: totals === null ? 'unavailable' : 'estimate',
@@ -139,12 +175,12 @@ export default function SummaryPanel({
 
   return (
     <>
-      <section className="card">
+      <section className="card tax-estimate">
         <h2 className="eyebrow">
           Totals — {summary.year}
           <InfoHint text="The engine&apos;s answer for this year, computed from the stored inputs (the Inputs view) and tax tables." />
         </h2>
-        <div className="kpi-row">
+        <div className="kpi-row metric-strip">
           {/* Every figure is the engine's, rendered as it arrived (global rule 9). */}
           <StatTile
             label="Gross income"
@@ -200,81 +236,89 @@ export default function SummaryPanel({
           </p>
         )}
 
+        {totals && <TaxBreakdown rows={rows} total={totals.total_tax} />}
         {/* Gated with the waterfall: a refusal year carries NULL sections on the wire, and
             the missing-tables call to action below is that state's whole answer. */}
         {missing.length === 0 && (
           <div className="tax-section tax-jurisdiction-detail">
-            <h3 className="eyebrow">
-              By jurisdiction
-              <InfoHint text="Base is each jurisdiction&apos;s income context — AGI for the income taxes, W-2 wages for the payroll taxes, gains or net investment income for capital gains and NIIT. The federal AGI includes long-term gains and qualified dividends, which the brackets do not walk: those are taxed by the capital-gains row instead. Taxable is what each row&apos;s rates are actually walked over: for federal, ordinary income after the deduction; for capital gains, the ordinary income the gains stack on top of; for NIIT, the surcharged base. Social Security and Disability are per worker: each earner&apos;s row shows their own wage base, cap and table." />
-            </h3>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Jurisdiction</th>
-                  <th className="num">Base</th>
-                  <th className="num">Taxable</th>
-                  <th className="num">Tax</th>
-                  {/* "Eff. rate", NOT "Effective rate": the totals tile above already owns
-                      that exact label, and two nodes spelling it would be ambiguous to a
-                      reader and to getByText alike. */}
-                  <th className="num">Eff. rate</th>
-                </tr>
-              </thead>
-              <tbody>
-                {jurisdictionRows(summary).map((row) => (
-                  <Fragment key={row.label}>
-                    <tr>
-                      <td>{row.label}</td>
-                      <td className="num">{formatCurrency(row.base)}</td>
-                      <td className="num">{formatCurrency(row.taxable)}</td>
-                      <td className="num">{formatCurrency(row.tax)}</td>
-                      <td className="num">{formatPct(row.rate, { signed: false })}</td>
-                    </tr>
-                    {/* One line per earner, in the engine's column order. Index key: a fixed,
-                        non-reordered list rendered straight from the payload (the warnings
-                        note above), and `person_id` is null on a roster-less database. */}
-                    {(row.people ?? []).map((person, index) => (
-                      <tr key={index} className="tax-person-row">
-                        {/* The cell stays a plain <td> — a display:flex table cell drops out
-                            of the accessibility tree — so the name, its note and its tag are
-                            laid out by a span inside it, and the indent is the cell's own
-                            padding (taxes.css). */}
-                        <td>
-                          <span className="tax-person-name">
-                            {/* A null name is unreachable today: a person line only exists
-                                when the engine had a roster to build it from, and a
-                                roster-less database cannot hold a person's table. Rendered
-                                as nothing rather than invented if that ever changes. */}
-                            <span>{person.name ?? ''}</span>
-                            {/* A comparison, not money math: both figures are still the
-                                engine's own strings, rendered as they arrived (global rule
-                                9). The note names the base the walk stopped at, which IS the
-                                cap — and a taxable base of 0 is not a cap at all but the
-                                all-zero table of an exempt job (spec §2.2), which would
-                                otherwise read "capped at $0.00". */}
-                            {row.capNote === true &&
-                              Number(person.taxable_wages) > 0 &&
-                              Number(person.taxable_wages) < Number(person.w2_income) && (
-                                <span className="drill-hint">
-                                  capped at {formatCurrency(person.taxable_wages)}
-                                </span>
-                              )}
-                            <span className="badge">
-                              {person.table === 'own' ? 'own table' : 'default'}
-                            </span>
-                          </span>
-                        </td>
-                        <td className="num">{formatCurrency(person.w2_income)}</td>
-                        <td className="num">{formatCurrency(person.taxable_wages)}</td>
-                        <td className="num">{formatCurrency(person.tax)}</td>
-                        <td className="num">{formatPct(person.effective_rate, { signed: false })}</td>
+            <div className="tax-detail-heading">
+              <h3 className="eyebrow">
+                By jurisdiction
+                <InfoHint text="Base is each jurisdiction&apos;s income context — AGI for the income taxes, W-2 wages for the payroll taxes, gains or net investment income for capital gains and NIIT. The federal AGI includes long-term gains and qualified dividends, which the brackets do not walk: those are taxed by the capital-gains row instead. Taxable is what each row&apos;s rates are actually walked over: for federal, ordinary income after the deduction; for capital gains, the ordinary income the gains stack on top of; for NIIT, the surcharged base. Social Security and Disability are per worker: each earner&apos;s row shows their own wage base, cap and table." />
+              </h3>
+              {rows.some(row => row.people?.length) && (
+                <p className="tax-included-note">Each tax total includes the indented amounts below it.</p>
+              )}
+            </div>
+            <TableScroll label="Tax by jurisdiction">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Jurisdiction</th>
+                    <th className="num">Base</th>
+                    <th className="num">Taxable</th>
+                    <th className="num">Tax</th>
+                    {/* "Eff. rate", NOT "Effective rate": the totals tile above already owns
+                        that exact label, and two nodes spelling it would be ambiguous to a
+                        reader and to getByText alike. */}
+                    <th className="num">Eff. rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <Fragment key={row.label}>
+                      <tr>
+                        <td data-tax-group={Number(row.tax) > 0 ? row.group : undefined}>{row.label}</td>
+                        <td className="num">{formatCurrency(row.base)}</td>
+                        <td className="num">{formatCurrency(row.taxable)}</td>
+                        <td className="num">{formatCurrency(row.tax)}</td>
+                        <td className="num">{formatPct(row.rate, { signed: false })}</td>
                       </tr>
-                    ))}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
+                      {/* One line per earner, in the engine's column order. Index key: a fixed,
+                          non-reordered list rendered straight from the payload (the warnings
+                          note above), and `person_id` is null on a roster-less database. */}
+                      {(row.people ?? []).map((person, index) => (
+                        <tr key={index} className="tax-person-row">
+                          {/* The cell stays a plain <td> — a display:flex table cell drops out
+                              of the accessibility tree — so the name, its note and its tag are
+                              laid out by a span inside it, and the indent is the cell's own
+                              padding (taxes.css). */}
+                          <td>
+                            <span className="tax-person-name">
+                              {/* A null name is unreachable today: a person line only exists
+                                  when the engine had a roster to build it from, and a
+                                  roster-less database cannot hold a person's table. Rendered
+                                  as nothing rather than invented if that ever changes. */}
+                              <span>{person.name ?? ''}</span>
+                              {/* A comparison, not money math: both figures are still the
+                                  engine's own strings, rendered as they arrived (global rule
+                                  9). The note names the base the walk stopped at, which IS the
+                                  cap — and a taxable base of 0 is not a cap at all but the
+                                  all-zero table of an exempt job (spec §2.2), which would
+                                  otherwise read "capped at $0.00". */}
+                              {row.capNote === true &&
+                                Number(person.taxable_wages) > 0 &&
+                                Number(person.taxable_wages) < Number(person.w2_income) && (
+                                  <span className="drill-hint">
+                                    capped at {formatCurrency(person.taxable_wages)}
+                                  </span>
+                                )}
+                              <span className="badge">
+                                {person.table === 'own' ? 'own table' : 'default'}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="num">{formatCurrency(person.w2_income)}</td>
+                          <td className="num">{formatCurrency(person.taxable_wages)}</td>
+                          <td className="num">{formatCurrency(person.tax)}</td>
+                          <td className="num">{formatPct(person.effective_rate, { signed: false })}</td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
           </div>
         )}
 
@@ -360,6 +404,7 @@ export default function SummaryPanel({
           border, padding and h2, and inside the figures card that read as a box in a box. */}
       {missing.length === 0 && (
         <ChartCard
+          inlineTools
           title={`Where ${summary.year}'s gross income went`}
           hint="Gross income walked down to take-home — each floating bar is one jurisdiction's bite."
           ariaLabel="Waterfall chart walking gross income down through each tax to take-home pay"
