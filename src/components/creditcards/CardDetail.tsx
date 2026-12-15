@@ -56,6 +56,7 @@ export default function CardDetail({
   rankIds,
   busy,
   weighted = true,
+  returnTo,
   onClose,
   onChanged,
 }: {
@@ -74,6 +75,7 @@ export default function CardDetail({
   /** False when NO active category carries a spend weight: every marginal is then $0 by
    *  construction, and the tile must read as "unweighted", never as a verdict. */
   weighted?: boolean
+  returnTo?: 'Manage' | 'Credit lines'
   onClose: () => void
   onChanged: () => void | Promise<void>
 }) {
@@ -319,8 +321,8 @@ export default function CardDetail({
   return (
     <div className="card-detail">
       <div className="page-header">
-        <BusyButton type="button" className="button" onClick={onClose} aria-label="Back to the matrix">
-          ✕ Back to matrix
+        <BusyButton type="button" className="button" onClick={onClose} aria-label={`Back to ${returnTo ?? 'the matrix'}`}>
+          ✕ {returnTo ? `Back to ${returnTo}` : 'Back to matrix'}
         </BusyButton>
         {/* tabIndex -1: focus target on open, not in the tab order. */}
         <h2 ref={headingRef} tabIndex={-1} className="card-detail-title">

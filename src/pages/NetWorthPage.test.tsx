@@ -674,7 +674,8 @@ describe('NetWorthPage — one failed feed never blanks the page', () => {
     // The parts that speak FOR the summary go quiet rather than stale …
     expect(screen.queryByText('Net worth — as of Aug 1')).toBeNull()
     expect(document.querySelector('.networth-owner-lede')).toBeNull()
-    expect(document.querySelector('.networth-owner-lede')).toBeNull()
+    // The drill-down still has its own snapshot dates from the successful timeseries.
+    expect(document.querySelector('.chart-lede')?.textContent).toContain('Change since Jul 1')
     // … and the server's own words never reach the page.
     expect(screen.queryByText('boom')).toBeNull()
   })

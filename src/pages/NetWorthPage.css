@@ -55,8 +55,36 @@
 .account-tools button { margin-inline-start: auto; }
 .account-trend { color: var(--link-ink); line-height: 0; }
 .networth-accounts .account-band { background: var(--surface-2); font-weight: 600; }
-@container page (max-width: 560px) {
-  .networth-accounts .data-table :is(th,td).col-identity { position: static; max-width: 28cqi; min-width: 6rem; white-space: normal; }
-  .networth-accounts .row-toggle { overflow-wrap: anywhere; white-space: normal; }
-  .networth-accounts .data-table :is(th,td) { padding-inline: .35rem; }
+@container page (max-width: 620px) {
+  /* Read a name, its trend and both change figures in one panel-width row. */
+  .networth-accounts .data-table, .networth-accounts .data-table tbody,
+  .networth-accounts .data-table tfoot { display: block; min-width: 0; width: 100%; }
+  .networth-accounts .data-table thead {
+    position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+  }
+  .networth-accounts .data-table tr {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: center;
+    padding: .45rem .25rem; border-bottom: 1px solid var(--rule); column-gap: .4rem;
+  }
+  .networth-accounts .data-table tr:has(.account-band) { padding: 0; }
+  .networth-accounts .data-table tr .account-band { grid-column: 1 / -1; }
+  .networth-accounts .data-table tr td {
+    position: static; width: auto; max-width: none; min-width: 0; border: 0;
+    padding: .18rem; box-shadow: none; white-space: normal; overflow-wrap: anywhere;
+  }
+  .networth-accounts .row-toggle { overflow-wrap: anywhere; white-space: normal; min-height: 2.3rem; max-width: 100%; }
+  .networth-accounts .data-table tr td.col-identity { grid-row: 1; grid-column: 1 / -1; background: inherit; }
+  .networth-accounts .data-table tr.component-row { padding-left: .9rem; }
+  .networth-accounts .data-table tr td.num:nth-child(2) { grid-area: 2 / 1; text-align: left; }
+  .networth-accounts .data-table tr td.num:nth-child(3) { grid-area: 2 / 2; }
+  .networth-accounts .data-table tr td.num:nth-child(4) { grid-area: 3 / 2; }
+  .networth-accounts .data-table tr td:nth-child(5) { grid-area: 3 / 1; font-size: .8rem; color: var(--ink-secondary); }
+  .networth-accounts .data-table tbody tr td.col-identity { padding-right: calc(92px + 1rem); }
+  .networth-accounts .data-table tr td.account-trend { grid-area: 1 / 2; justify-self: end; text-align: right; }
+  .networth-accounts .account-trend svg { max-width: 100%; }
+  .networth-accounts .data-table tr td[data-caption]::before {
+    content: attr(data-caption); display: block; color: var(--ink-secondary); font: 400 .73rem var(--font-ui);
+  }
+  .networth-accounts .data-table tfoot tr td { background: var(--surface-2); }
+  .networth-accounts .data-table tfoot { position: static; }
 }

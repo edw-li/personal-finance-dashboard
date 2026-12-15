@@ -95,6 +95,7 @@ export default function CardsPanel({
   accounts,
   people,
   owner = null,
+  onOpenCard,
   onChanged,
   ref,
 }: {
@@ -103,6 +104,7 @@ export default function CardsPanel({
   /** Primary first, then by id — the page's ordering, so the select reads like the chips. */
   people: PersonOut[]
   owner?: OwnerScope
+  onOpenCard?: (slug: string) => void
   onChanged: () => void | Promise<void>
   /** React 19 ref-as-prop: the page's "+ Add card" drives openAdd(). */
   ref?: Ref<CardsPanelHandle>
@@ -222,7 +224,10 @@ export default function CardsPanel({
     activeOverrides.has(row.id) ? { ...row, is_active: activeOverrides.get(row.id)! } : row,
   )
   const orderedRef = useLatest(ordered)
-  const visibleCards = ordered.filter((card) => ownerMatches(card.person_id, owner))
+  const [showArchived, setShowArchived] = useState(true)
+  const scoped = ordered.filter((card) => ownerMatches(card.person_id, owner))
+  const archived = scoped.filter(card => !card.is_active).length
+  const visibleCards = showArchived ? scoped : scoped.filter(card => card.is_active)
   const cardById = new Map(ordered.map((card) => [card.id, card]))
 
   /** The card in edit as stored, for the dialog's subtitle (the inset head's mode words). */
@@ -400,6 +405,7 @@ export default function CardsPanel({
 
   const toggleArchive = (card: CreditCardOut) => {
     if (rowBusy.has(card.id)) return
+    setShowArchived(true)
     lockRow(card.id, true)
     setActiveOverrides((current) => new Map(current).set(card.id, !card.is_active))
     void updateCreditCardLogged(card.id, {
@@ -495,7 +501,11 @@ export default function CardsPanel({
   // once the page reloads. `reorder` is read only when the PUT answers, long after the render
   // that declares it below has returned. Two-argument `then`, as restoreOrder's: a throw in
   // the success branch must never print "The list is back to how it was." over the saved order.
-  const saveOrder = (next: number[], moved: number) => {
+  const saveOrder = (visibleNext: number[], moved: number) => {
+    // The API takes a complete permutation. Hidden archives keep their original slots.
+    let index = 0
+    const next = showArchived ? visibleNext :
+      ordered.map(row => row.is_active ? visibleNext[index++] : row.id)
     const card = cardById.get(moved)
     if (card === undefined) return // the hook commits only ids it was handed
     const previous = ordered.map((row) => row.id)
@@ -554,7 +564,14 @@ export default function CardsPanel({
         <InfoHint text="One row per real card account. Archived cards keep their history but leave the matrix and the math. Dashboard-only: workbook imports never touch cards." />
       </h2>
       {owner !== null && <p className="drill-hint">{owner === 'joint' ? 'Showing shared cards.' : `Showing only ${ownerName.get(owner) ?? 'this owner'}’s cards.`} Select All to reorder the household roster.</p>}
-      {visibleCards.length === 0 ? (
+      {archived > 0 && <button type="button" className="chip archive-filter"
+        aria-expanded={showArchived} disabled={reorder.active || busy || rowBusy.size > 0}
+        onClick={() => setShowArchived(value => !value)}>
+        {showArchived ? 'Hide' : 'Show'} archived ({archived})
+      </button>}
+      {visibleCards.length === 0 && archived > 0 ? (
+        <p className="empty-note">All cards in this view are archived.</p>
+      ) : visibleCards.length === 0 ? (
         <p className="empty-note">{owner === null ? 'No cards yet — add your first card below.' : 'No cards for this owner yet — add one below or select All.'}</p>
       ) : (
         <>
@@ -569,10 +586,10 @@ export default function CardsPanel({
                   <th className="reorder-grip-cell" aria-hidden="true" />
                   <th className="col-identity">Card</th>
                   <th>Owner</th>
-                  <th>Auth. users</th>
-                  <th>Opened</th>
                   <th className="num">Limit</th>
                   <th>Linked account</th>
+                  <th>Auth. users</th>
+                  <th>Opened</th>
                   <th>Status</th>
                   <th />
                 </tr>
@@ -582,6 +599,7 @@ export default function CardsPanel({
                   <tr
                     key={card.id}
                     id={`card-row-${card.id}`}
+                    data-archived={!card.is_active || undefined}
                     aria-current={card.id === editingId ? true : undefined}
                     {...reorder.itemProps(card.id)}
                     className={card.id === editingId ? 'is-editing' : undefined}
@@ -591,7 +609,8 @@ export default function CardsPanel({
                       <DragHandle name={card.name} {...reorder.handleProps(card.id)} />
                     </td>
                     <td className="col-identity">
-                      {card.name}
+                      {onOpenCard ? <button type="button" className="row-toggle" id={`manage-card-${card.id}`}
+                        onClick={() => onOpenCard(card.slug)} aria-label={`View ${card.name} details`}>{card.name}</button> : card.name}
                       {/* The card's economics ride the name cell rather than owning two more
                           columns. A 1¢ point value is the cash identity and says nothing. */}
                       <span className="sub">
@@ -601,16 +620,16 @@ export default function CardsPanel({
                     </td>
                     {/* NULL is JOINT, never "unknown": the migration backfilled every
                         pre-existing card to the primary person. */}
-                    <td>
+                    <td data-caption="Owner">
                       {card.person_id === null ? 'Joint' : (ownerName.get(card.person_id) ?? '—')}
                     </td>
-                    <td>{card.authorized_users ?? '—'}</td>
-                    <td>{card.opened_on ? formatDate(card.opened_on) : '—'}</td>
                     {/* The SERVER's latest limit event, never re-derived here (global rule 9). */}
-                    <td className="num">
+                    <td className="num" data-caption="Limit">
                       {card.current_limit === null ? '—' : formatCurrency(card.current_limit)}
                     </td>
-                    <td>{card.account_id === null ? '—' : (accountName.get(card.account_id) ?? '—')}</td>
+                    <td data-caption="Linked account">{card.account_id === null ? '—' : (accountName.get(card.account_id) ?? '—')}</td>
+                    <td data-caption="Auth. users">{card.authorized_users ?? '—'}</td>
+                    <td data-caption="Opened">{card.opened_on ? formatDate(card.opened_on) : '—'}</td>
                     <td>
                       <span className="badge">{card.is_active ? 'Active' : 'Archived'}</span>
                     </td>
@@ -631,25 +650,31 @@ export default function CardsPanel({
                         >
                           Edit
                         </BusyButton>
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={card.is_active ? `Archive ${card.name}` : `Unarchive ${card.name}`}
-                          busy={rowBusy.has(card.id)}
-                          inert={busy || reorder.active}
-                          onClick={() => toggleArchive(card)}
-                        >
-                          {card.is_active ? 'Archive' : 'Unarchive'}
-                        </BusyButton>
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={`Delete ${card.name}`}
-                          inert={busy || rowBusy.has(card.id) || reorder.active}
-                          onClick={() => remove(card)}
-                        >
-                          Delete
-                        </BusyButton>
+                        <button type="button" className="button roster-more"
+                          aria-label={`More actions for ${card.name}`} popoverTarget={`card-actions-${card.id}`}
+                          disabled={busy || rowBusy.has(card.id) || reorder.active}>•••</button>
+                        <div popover="auto" id={`card-actions-${card.id}`} className="roster-popover"
+                          onClick={event => event.currentTarget.hidePopover?.()}>
+                          <BusyButton
+                            type="button"
+                            className="button"
+                            aria-label={card.is_active ? `Archive ${card.name}` : `Unarchive ${card.name}`}
+                            busy={rowBusy.has(card.id)}
+                            inert={busy || reorder.active}
+                            onClick={() => toggleArchive(card)}
+                          >
+                            {card.is_active ? 'Archive' : 'Unarchive'}
+                          </BusyButton>
+                          <BusyButton
+                            type="button"
+                            className="button"
+                            aria-label={`Delete ${card.name}`}
+                            inert={busy || rowBusy.has(card.id) || reorder.active}
+                            onClick={() => remove(card)}
+                          >
+                            Delete
+                          </BusyButton>
+                        </div>
                       </div>
                     </td>
                   </tr>

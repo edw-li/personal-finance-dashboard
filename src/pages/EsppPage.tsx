@@ -1,3 +1,7 @@
+import Dialog from '../components/dialog/Dialog'
+import { useDetailPanel } from '../components/details/DetailPanelProvider'
+import { useFormDialog } from '../components/feedback/useFormDialog'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../components/feedback/FormAddSlot'
 import BusyButton from '../components/feedback/BusyButton'
 import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
@@ -13,7 +17,7 @@ import { useRecordFeedback } from '../components/portfolio/useRecordFeedback'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { useLocalSectionVisible } from '../components/shell/localSectionContext'
 import Segmented from '../components/shell/Segmented'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, describeLoadFailures, errorDetail } from '../api/client'
 import {
@@ -67,7 +71,7 @@ import type {
 } from '../types/api'
 import { canonicalAmount, isAmount } from '../utils/amount'
 import { formatCurrency, formatDate, formatPct, formatShares } from '../utils/format'
-import { addDays } from '../utils/months'
+import { addDays, todayIso } from '../utils/months'
 import { shiftPoint } from '../utils/percent'
 import { compareDecimals } from '../sandbox/decimal'
 import {
@@ -149,6 +153,7 @@ function LotsPanel({
   highlightId: number | null
   onChanged: () => void | Promise<void>
 }) {
+  const [expandedLot, setExpandedLot] = useState<number | null>(null)
   const [form, setForm] = useState<LotFormState>(EMPTY_LOT)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -163,15 +168,24 @@ function LotsPanel({
   const fix = useLoggedFix()
   const checkedLots = data.lots.filter((lot) => (lot.warnings ?? []).length > 0)
   const quietFix = (key: string) => busy || (fix.pending !== null && fix.pending !== key)
+  const keptDraft = useRef(EMPTY_LOT)
   const cancelEdit = () => {
     if (busy) return
     feedback.focusRow(editingId)
     setEditingId(null)
-    setForm(EMPTY_LOT)
+    setForm(keptDraft.current)
     feedback.begin(EMPTY_LOT)
     setError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  const editor = useFormDialog({
+    id: 'espp:lot', formRef: editorRef, editing: editingId !== null, status: saveState.status,
+    dirty: feedback.dirty, onCancelEdit: cancelEdit, focusOnOpen: '#lot-purchase-date',
+    title: editingId === null ? 'Add Lot' : 'Edit Lot', size: 'l',
+    subtitle: editingId === null ? undefined : formatDate(data.lots.find(row => row.id === editingId)?.purchase_date),
+  })
+  const { dialogProps, shown, slotRef } = editor
+  const panel = useDetailPanel()
+  useEscapeCancel(editorRef, cancelEdit, !panel && editingId !== null && !busy)
   // The lots scroller's edge cue (data-scroll-more, spec §7) — the shared hook; null-safe.
   const scrollRef = useRef<HTMLDivElement>(null)
   useScrollEdges(scrollRef)
@@ -180,6 +194,7 @@ function LotsPanel({
     setForm((f) => ({ ...f, [field]: value }))
 
   const startEdit = (lot: EsppLotOut) => {
+    keptDraft.current = form
     setEditingId(lot.id)
     const next: LotFormState = {
       purchase_date: lot.purchase_date,
@@ -317,8 +332,8 @@ function LotsPanel({
       // Focus before resetting: an AmountInput blur must commit into the old form.
       if (editingId !== null) feedback.focusRow(editingId)
       else document.getElementById('lot-purchase-date')?.focus()
-      setForm(EMPTY_LOT)
-      feedback.saved(EMPTY_LOT, saved?.id ?? editingId, editingId !== null)
+      setForm(editingId === null ? EMPTY_LOT : keptDraft.current)
+      feedback.saved(EMPTY_LOT, saved?.id ?? editingId, true)
       setEditingId(null)
       return current.current.onChanged()
     })).finally(() => setBusy(false))
@@ -341,7 +356,7 @@ function LotsPanel({
       },
       onRestored: () => current.current.onChanged(),
       restoredRow: () => feedback.row(lot.id),
-      focusAfter: feedback.focusAfterDelete(lot.id),
+      focusAfter: () => data.lots.length === 1 ? slotRef.current : feedback.focusAfterDelete(lot.id)(),
     }).finally(() => setBusy(false))
   }
 
@@ -434,140 +449,6 @@ function LotsPanel({
           })}
         </ul>
       )}
-      <form
-        ref={editorRef}
-        onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="espp-form espp-lot-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <label>
-          Purchase date
-          <input
-            // The form's first entry field, so the save-success path can hand the caret
-            // back to it by id (spec §5.1's focus-return).
-            id="lot-purchase-date"
-            className="field-input"
-            type="date"
-            value={form.purchase_date}
-            onChange={(e) => onPurchaseDateChange(e.target.value)}
-          />
-        </label>
-        {/* A box with its own note (the Purchase price field's shape below): the note lives
-            OUTSIDE the label, because a label's text is the box's accessible name. */}
-        <div className="espp-field">
-          <label>
-            Qualifying date
-            <input
-              id="lot-qualifying-date"
-              className="field-input"
-              type="date"
-              value={form.qualifying_date}
-              onChange={(e) => set('qualifying_date')(e.target.value)}
-            />
-          </label>
-          <span className="espp-field-note">
-            On a new lot, leave it blank and the server sets the first qualifying day: the day after
-            the later of 2 years from the offering&apos;s first trading day and 1 year from the
-            purchase.
-          </span>
-        </div>
-        {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur. No
-            data-entry-scope on this form — it is one lot row, so Enter stays the browser's
-            own implicit submit.
-            NOT ONE of them is kind="money", by the app-wide scale rule: the four prices are
-            Numeric(14,5), so a "$41.23" echo over a stored 41.23265 would be a lie and the
-            2dp "=" evaluator would coarsen the column. kind="plain" shows the text verbatim
-            and refuses "=" (submit's belts agree). Shares is the 4dp count. */}
-        <label>
-          Shares
-          <AmountInput id="lot-shares" kind="shares" value={form.shares} onValueChange={set('shares')} />
-        </label>
-        <label>
-          Subscription
-          <AmountInput
-            id="lot-subscription"
-            kind="plain"
-            value={form.subscription_price}
-            onValueChange={set('subscription_price')}
-          />
-        </label>
-        <label>
-          FMV
-          <AmountInput
-            id="lot-fmv"
-            kind="plain"
-            value={form.purchase_fmv}
-            onValueChange={set('purchase_fmv')}
-          />
-        </label>
-        {/* A box with its own note (the form grammar's div.form-field + .form-field-note shape):
-            the note lives OUTSIDE the label, because a label's text is the box's accessible name. */}
-        <div className="espp-field">
-          <label>
-            Purchase price
-            <AmountInput
-              kind="plain"
-              value={form.purchase_price}
-              onValueChange={set('purchase_price')}
-            />
-          </label>
-          <span className="espp-field-note">
-            Leave the purchase price blank and the server derives it from the lower of
-            subscription price and purchase FMV, less the plan discount, rounded up to the cent
-            (Settings → Plan assumptions).
-          </span>
-        </div>
-        {/* The two boxes that travel together share one note. */}
-        <div className="espp-sold-pair">
-          <label>
-            Sold date
-            <input
-              id="lot-sold-date"
-              className="field-input"
-              type="date"
-              value={form.sold_date}
-              onChange={(e) => set('sold_date')(e.target.value)}
-            />
-          </label>
-          <label>
-            Sold price
-            <AmountInput id="lot-sold-price" kind="plain" value={form.sold_price} onValueChange={set('sold_price')} />
-          </label>
-          <span className="espp-field-note">
-            Sold date and sold price travel together: set both to realize a lot, clear both to
-            un-sell it.
-          </span>
-        </div>
-        <label className="span-2">
-          Notes
-          <input
-            className="field-input"
-            value={form.notes}
-            onChange={(e) => set('notes')(e.target.value)}
-          />
-        </label>
-        <div className="espp-form-actions">
-          <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            {editingId !== null ? 'Save lot' : 'Add lot'}
-          </SaveButton>
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-          {editingId !== null && (
-            <BusyButton
-              type="button"
-              className="button"
-              aria-label="Cancel the lot edit"
-               onClick={cancelEdit}
-              inert={busy}
-            >
-              Cancel
-            </BusyButton>
-          )}
-        </div>
-      </form>
       {data.lots.length === 0 && <p className="empty-note">No lots yet.</p>}
       {/* The scroller renders before its first row: useScrollEdges reads the ref ONCE, at
           mount, so a wrapper that only appears with the first row would never arm (lead note,
@@ -598,8 +479,9 @@ function LotsPanel({
             </thead>
             <tbody>
               {data.lots.map((lot) => (
+                <Fragment key={lot.id}>
                 <tr
-                  key={lot.id} data-lot-id={lot.id} aria-current={editingId === lot.id ? true : undefined}
+                  data-lot-id={lot.id} aria-current={editingId === lot.id ? true : undefined}
                   // The chart cards address rows by id (spec §5.6) — the scroll target and the ring.
                   id={`lot-row-${lot.id}`}
                   className={
@@ -608,7 +490,13 @@ function LotsPanel({
                       .join(' ') || undefined
                   }
                 >
-                  <td className="col-identity">{formatDate(lot.purchase_date)}</td>
+                  <td className="col-identity">
+                    <button type="button" className="row-toggle lot-toggle" aria-expanded={expandedLot === lot.id}
+                      aria-label={`Lot details for ${formatDate(lot.purchase_date)}`}
+                      onClick={() => setExpandedLot(expandedLot === lot.id ? null : lot.id)}>
+                      {formatDate(lot.purchase_date)}
+                    </button>
+                  </td>
                   <td className="num">{formatShares(lot.shares)}</td>
                   <td className="num">{formatCurrency(lot.subscription_price)}</td>
                   <td className="num">{formatCurrency(lot.purchase_fmv)}</td>
@@ -666,6 +554,24 @@ function LotsPanel({
                     )}
                   </td>
                 </tr>
+                {expandedLot === lot.id && <tr><td colSpan={13} className="lot-more">
+                  <div className="lot-summary">
+                    <div className="lot-milestones">
+                      <span>Offering<b>{coveringOffering(offerings, lot.purchase_date) ? formatDate(coveringOffering(offerings, lot.purchase_date)?.offering_start) : 'Unknown'}</b></span>
+                      <span>Purchased<b>{formatDate(lot.purchase_date)}</b></span>
+                      <span data-upcoming={lot.qualifying_date > todayIso() || undefined}>Qualifying date<b>{formatDate(lot.qualifying_date)}</b></span>
+                    </div>
+                    <dl>
+                      <div><dt>Cost basis</dt><dd>{formatCurrency(lot.cost_basis)}</dd></div>
+                      <div><dt>{lot.is_sold ? 'Sale proceeds' : 'Market value'}</dt><dd>{formatCurrency(lot.market_value)}</dd></div>
+                      <div><dt>{lot.is_sold ? 'Realized gain' : 'Unrealized gain'}</dt><dd>{formatCurrency(lot.gain_amount)}</dd></div>
+                      <div><dt>Purchase price</dt><dd>{formatCurrency(lot.purchase_price)}</dd></div>
+                    </dl>
+                    <strong>{disposition(lot)}</strong>{lot.sold_date && ` · ${formatDate(lot.sold_date)} at ${formatCurrency(lot.sold_price)}`}
+                    {lot.notes && <p>{lot.notes}</p>}
+                  </div>
+                </td></tr>}
+                </Fragment>
               ))}
             </tbody>
             {/* The server's totals (2026-09-07 spec §4.3), never summed here. Absent on a
@@ -710,6 +616,149 @@ function LotsPanel({
           </table>
         )}
       </div>
+      <FormAddSlot inset={editor} label="+ Add Lot" draftKept={editingId === null && feedback.dirty}
+        onOpen={() => revealEditor(editorRef.current, '#lot-purchase-date')} />
+      <Dialog {...dialogProps}>
+        <form
+          hidden={!shown}
+          ref={editorRef}
+          onChangeCapture={() => { setError(null); saveState.clearError() }}
+          className="form-inset espp-dialog-form espp-form espp-lot-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <label>
+            Purchase date
+            <input
+              // The form's first entry field, so the save-success path can hand the caret
+              // back to it by id (spec §5.1's focus-return).
+              id="lot-purchase-date"
+              className="field-input"
+              type="date"
+              value={form.purchase_date}
+              onChange={(e) => onPurchaseDateChange(e.target.value)}
+            />
+          </label>
+          {/* A box with its own note (the Purchase price field's shape below): the note lives
+              OUTSIDE the label, because a label's text is the box's accessible name. */}
+          <div className="espp-field">
+            <label>
+              Qualifying date
+              <input
+                id="lot-qualifying-date"
+                className="field-input"
+                type="date"
+                value={form.qualifying_date}
+                onChange={(e) => set('qualifying_date')(e.target.value)}
+              />
+            </label>
+            <span className="espp-field-note">
+              On a new lot, leave it blank and the server sets the first qualifying day: the day after
+              the later of 2 years from the offering&apos;s first trading day and 1 year from the
+              purchase.
+            </span>
+          </div>
+          {/* The figure boxes are AmountInputs: select-all on focus, canonical on blur. No
+              data-entry-scope on this form — it is one lot row, so Enter stays the browser's
+              own implicit submit.
+              NOT ONE of them is kind="money", by the app-wide scale rule: the four prices are
+              Numeric(14,5), so a "$41.23" echo over a stored 41.23265 would be a lie and the
+              2dp "=" evaluator would coarsen the column. kind="plain" shows the text verbatim
+              and refuses "=" (submit's belts agree). Shares is the 4dp count. */}
+          <label>
+            Shares
+            <AmountInput id="lot-shares" kind="shares" value={form.shares} onValueChange={set('shares')} />
+          </label>
+          <label>
+            Subscription
+            <AmountInput
+              id="lot-subscription"
+              kind="plain"
+              value={form.subscription_price}
+              onValueChange={set('subscription_price')}
+            />
+          </label>
+          <label>
+            FMV
+            <AmountInput
+              id="lot-fmv"
+              kind="plain"
+              value={form.purchase_fmv}
+              onValueChange={set('purchase_fmv')}
+            />
+          </label>
+          {/* A box with its own note (the form grammar's div.form-field + .form-field-note shape):
+              the note lives OUTSIDE the label, because a label's text is the box's accessible name. */}
+          <div className="espp-field">
+            <label>
+              Purchase price
+              <AmountInput
+                kind="plain"
+                value={form.purchase_price}
+                onValueChange={set('purchase_price')}
+              />
+            </label>
+            <span className="espp-field-note">
+              Leave the purchase price blank and the server derives it from the lower of
+              subscription price and purchase FMV, less the plan discount, rounded up to the cent
+              (Settings → Plan assumptions).
+            </span>
+          </div>
+          {/* The two boxes that travel together share one note. */}
+          <div className="espp-sold-pair">
+            <label>
+              Sold date
+              <input
+                id="lot-sold-date"
+                className="field-input"
+                type="date"
+                value={form.sold_date}
+                onChange={(e) => set('sold_date')(e.target.value)}
+              />
+            </label>
+            <label>
+              Sold price
+              <AmountInput id="lot-sold-price" kind="plain" value={form.sold_price} onValueChange={set('sold_price')} />
+            </label>
+            <span className="espp-field-note">
+              Sold date and sold price travel together: set both to realize a lot, clear both to
+              un-sell it.
+            </span>
+          </div>
+          <label className="span-2">
+            Notes
+            <input
+              className="field-input"
+              value={form.notes}
+              onChange={(e) => set('notes')(e.target.value)}
+            />
+          </label>
+          <div className="espp-form-actions form-inset-foot">
+            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              {editingId !== null ? 'Save lot' : 'Add lot'}
+            </SaveButton>
+
+            {editingId !== null && (
+              <BusyButton
+                type="button"
+                className="button"
+                aria-label="Cancel the lot edit"
+                 onClick={cancelEdit}
+                inert={busy}
+              >
+                Cancel
+              </BusyButton>
+            )}
+            <FormInsetClose inset={editor} what="new lot" />
+            <FormInsetDiscard inset={editor} what="new lot" draft={editingId === null && feedback.dirty}
+              onDiscard={() => { setForm(EMPTY_LOT); feedback.begin(EMPTY_LOT); setError(null) }} />
+            <SaveStatus state={saveState} />
+            <FeedBanner error={error} />
+          </div>
+        </form>
+      </Dialog>
     </section>
   )
 }
@@ -759,15 +808,25 @@ function OfferingsPanel({
   const fix = useLoggedFix()
   const checkedOfferings = offerings.filter((offering) => (offering.warnings ?? []).length > 0)
   const quietFix = (key: string) => busy || (fix.pending !== null && fix.pending !== key)
+  const keptDraft = useRef(EMPTY_OFFERING)
   const cancelEdit = () => {
     if (busy) return
     feedback.focusRow(editingId)
     setEditingId(null)
-    setForm(EMPTY_OFFERING)
+    setForm(keptDraft.current)
     feedback.begin(EMPTY_OFFERING)
     setError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  const editor = useFormDialog({
+    id: 'espp:offering', formRef: editorRef, editing: editingId !== null, status: saveState.status,
+    dirty: feedback.dirty, onCancelEdit: cancelEdit, focusOnOpen: '#offering-start',
+    title: editingId === null ? 'Add Offering' : 'Edit Offering', size: 'm',
+    subtitle: editingId === null ? undefined : formatDate(offerings.find(row => row.id === editingId)?.offering_start),
+    initiallyOpen: initialForm !== undefined,
+  })
+  const { dialogProps, shown, slotRef } = editor
+  const panel = useDetailPanel()
+  useEscapeCancel(editorRef, cancelEdit, !panel && editingId !== null && !busy)
   // A seeded mount reveals the form and focuses its first box once its view is showing — DOM
   // calls only, no state (ProfilesPanel's seeded mount). `visible` is the wait: the seed and the
   // view switch can land in different commits, and a hidden box takes no focus. Two frames: the
@@ -803,6 +862,7 @@ function OfferingsPanel({
   })()
 
   const startEdit = (offering: EsppOfferingOut) => {
+    keptDraft.current = form
     setEditingId(offering.id)
     const next: OfferingFormState = {
       offering_start: offering.offering_start,
@@ -837,7 +897,7 @@ function OfferingsPanel({
       // Focus before resetting: an AmountInput blur must commit into the old form.
       if (editingId !== null) feedback.focusRow(editingId)
       else document.getElementById('offering-start')?.focus()
-      setForm(EMPTY_OFFERING)
+      setForm(editingId === null ? EMPTY_OFFERING : keptDraft.current)
       feedback.saved(EMPTY_OFFERING, saved?.id ?? editingId, true)
       setEditingId(null)
       return current.current.onChanged()
@@ -861,7 +921,7 @@ function OfferingsPanel({
       },
       onRestored: () => current.current.onChanged(),
       restoredRow: () => feedback.row(offering.id),
-      focusAfter: feedback.focusAfterDelete(offering.id),
+      focusAfter: () => offerings.length === 1 ? slotRef.current : feedback.focusAfterDelete(offering.id)(),
     }).finally(() => setBusy(false))
   }
 
@@ -937,96 +997,6 @@ function OfferingsPanel({
           })}
         </ul>
       )}
-      <form
-        ref={editorRef}
-        onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="espp-form espp-knobs"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <label>
-          Offering start
-          <input
-            // The form's first entry field, so the save-success path can hand the caret
-            // back to it by id (spec §5.1's focus-return).
-            id="offering-start"
-            className="field-input"
-            type="date"
-            value={form.offering_start}
-            onChange={(e) => set('offering_start')(e.target.value)}
-          />
-        </label>
-        <label>
-          Subscription price
-          {/* Numeric(14,5) like every other price on this page: kind="plain", so the stored
-              5dp text stands verbatim and no 2dp "=" evaluator can coarsen it. */}
-          <AmountInput
-            id="offering-price"
-            kind="plain"
-            value={form.subscription_price}
-            onValueChange={set('subscription_price')}
-          />
-        </label>
-        {/* "Offering notes", not the column's bare "Notes": the lots form one section up
-            the page has a Notes box of its own, and two fields sharing one accessible name
-            leave a screen reader's field list ambiguous. */}
-        <label className="span-2">
-          Offering notes
-          <input
-            className="field-input"
-            value={form.notes}
-            onChange={(e) => set('notes')(e.target.value)}
-          />
-        </label>
-        <div className="espp-form-actions">
-          <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            {editingId !== null ? 'Save offering' : 'Add offering'}
-          </SaveButton>
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-          {editingId !== null && (
-            <BusyButton
-              type="button"
-              className="button"
-              aria-label="Cancel the offering edit"
-               onClick={cancelEdit}
-              inert={busy}
-            >
-              Cancel
-            </BusyButton>
-          )}
-        </div>
-      </form>
-      {closeBar !== null && (
-        <p className="drill-hint" role="status">
-          {`first trading day close, ${formatDate(closeBar.d)}: ${closeBar.c} `}
-          {closeBar.d === form.offering_start ? (
-            <button
-              type="button"
-              className="button"
-              aria-label={`Use the ${formatDate(closeBar.d)} close as the subscription price`}
-              onClick={() => set('subscription_price')(closeBar.c)}
-            >
-              Use
-            </button>
-          ) : (
-            // The typed day was not a trading day: the chip names the day it would move the
-            // start to, and sets both boxes (spec decision 13).
-            <button
-              type="button"
-              className="button"
-              aria-label={`Use ${formatDate(closeBar.d)} as the offering start and its close as the subscription price`}
-              onClick={() =>
-                setForm((f) => ({ ...f, offering_start: closeBar.d, subscription_price: closeBar.c }))
-              }
-            >
-              {`Use ${formatDate(closeBar.d)}`}
-            </button>
-          )}
-        </p>
-      )}
       {offerings.length === 0 ? (
         <p className="empty-note">
           No offerings yet — add each offering&apos;s first trading day and its close to drive the
@@ -1085,6 +1055,105 @@ function OfferingsPanel({
           </table>
         </div>
       )}
+      <FormAddSlot inset={editor} label="+ Add Offering" draftKept={editingId === null && feedback.dirty}
+        onOpen={() => revealEditor(editorRef.current, '#offering-start')} />
+      <Dialog {...dialogProps}>
+        <form
+          hidden={!shown}
+          ref={editorRef}
+          onChangeCapture={() => { setError(null); saveState.clearError() }}
+          className="form-inset espp-dialog-form espp-form espp-knobs"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <label>
+            Offering start
+            <input
+              // The form's first entry field, so the save-success path can hand the caret
+              // back to it by id (spec §5.1's focus-return).
+              id="offering-start"
+              className="field-input"
+              type="date"
+              value={form.offering_start}
+              onChange={(e) => set('offering_start')(e.target.value)}
+            />
+          </label>
+          <label>
+            Subscription price
+            {/* Numeric(14,5) like every other price on this page: kind="plain", so the stored
+                5dp text stands verbatim and no 2dp "=" evaluator can coarsen it. */}
+            <AmountInput
+              id="offering-price"
+              kind="plain"
+              value={form.subscription_price}
+              onValueChange={set('subscription_price')}
+            />
+          </label>
+          {/* "Offering notes", not the column's bare "Notes": the lots form one section up
+              the page has a Notes box of its own, and two fields sharing one accessible name
+              leave a screen reader's field list ambiguous. */}
+          <label className="span-2">
+            Offering notes
+            <input
+              className="field-input"
+              value={form.notes}
+              onChange={(e) => set('notes')(e.target.value)}
+            />
+          </label>
+        {closeBar !== null && (
+          <p className="drill-hint" role="status">
+            {`first trading day close, ${formatDate(closeBar.d)}: ${closeBar.c} `}
+            {closeBar.d === form.offering_start ? (
+              <button
+                type="button"
+                className="button"
+                aria-label={`Use the ${formatDate(closeBar.d)} close as the subscription price`}
+                onClick={() => set('subscription_price')(closeBar.c)}
+              >
+                Use
+              </button>
+            ) : (
+              // The typed day was not a trading day: the chip names the day it would move the
+              // start to, and sets both boxes (spec decision 13).
+              <button
+                type="button"
+                className="button"
+                aria-label={`Use ${formatDate(closeBar.d)} as the offering start and its close as the subscription price`}
+                onClick={() =>
+                  setForm((f) => ({ ...f, offering_start: closeBar.d, subscription_price: closeBar.c }))
+                }
+              >
+                {`Use ${formatDate(closeBar.d)}`}
+              </button>
+            )}
+          </p>
+        )}
+          <div className="espp-form-actions form-inset-foot">
+            <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              {editingId !== null ? 'Save offering' : 'Add offering'}
+            </SaveButton>
+
+            {editingId !== null && (
+              <BusyButton
+                type="button"
+                className="button"
+                aria-label="Cancel the offering edit"
+                 onClick={cancelEdit}
+                inert={busy}
+              >
+                Cancel
+              </BusyButton>
+            )}
+            <FormInsetClose inset={editor} what="new offering" />
+            <FormInsetDiscard inset={editor} what="new offering" draft={editingId === null && feedback.dirty}
+              onDiscard={() => { setForm(EMPTY_OFFERING); feedback.begin(EMPTY_OFFERING); setError(null) }} />
+            <SaveStatus state={saveState} />
+            <FeedBanner error={error} />
+          </div>
+        </form>
+      </Dialog>
     </section>
   )
 }
@@ -1705,7 +1774,7 @@ function ModelerCard({
                       <PeriodAllocation row={row} />
                       <button type="button" className="button" aria-expanded={sources.includes(rowKey(row))}
                         onClick={() => setSources(list => list.includes(rowKey(row)) ? list.filter(key => key !== rowKey(row)) : [...list, rowKey(row)])}>
-                        {sources.includes(rowKey(row)) ? 'Hide' : 'Show'} price sources
+                        {sources.includes(rowKey(row)) ? 'Hide price sources' : 'Show price sources'}
                       </button>
                     </td>}
                     <td className="row-actions">

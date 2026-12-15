@@ -304,3 +304,36 @@
   .espp-period-tabs { display: block; }
   .period-cards tbody tr:not([data-current]) { display: none; }
 }
+
+.espp-dialog-form[hidden] { display: none; }
+.dialog .espp-form.espp-dialog-form {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem;
+  margin: 0; padding: 0; background: transparent; border: 0; min-width: 0;
+}
+.dialog .espp-dialog-form :is(.span-2,.espp-sold-pair,.drill-hint,.form-inset-foot) { grid-column: 1 / -1; }
+.dialog .espp-form .field-input { width: 100%; min-width: 0; }
+.dialog .espp-form .form-inset-foot { align-items: center; }
+@media (max-width: 600px) {
+  .dialog .espp-form.espp-dialog-form, .dialog .espp-form .espp-sold-pair { grid-template-columns: minmax(0,1fr); }
+}
+.espp-page .lot-toggle { color: var(--link-ink); text-align: left; }
+.lot-toggle::after { content: ' ＋'; }
+.lot-toggle[aria-expanded=true]::after { content: ' −'; }
+.espp-scroll .lot-more { background: var(--surface-2); }
+.lot-summary { position: sticky; left: .5rem; width: min(90cqi, 48rem); padding: .6rem; white-space: normal; overflow-wrap: anywhere; }
+.lot-milestones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: .82rem; }
+.lot-milestones span { position: relative; border-top: 2px solid var(--chart-1); padding: .7rem .3rem 0 0; color: var(--ink-secondary); }
+.lot-milestones span:last-child { border-color: transparent; }
+.lot-milestones span::before {
+  content: ''; position: absolute; top: -.36rem; left: 0; width: .6rem; height: .6rem;
+  border-radius: 50%; background: var(--chart-1);
+}
+.lot-milestones span[data-upcoming]::before { background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--chart-1); }
+.lot-milestones b { display: block; color: var(--text); }
+.lot-summary dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); gap: .55rem; }
+.lot-summary dt { font-size: .8rem; color: var(--ink-secondary); }
+.lot-summary dd { margin: .2rem 0; font-family: var(--font-amount); }
+
+@media (pointer: coarse) {
+  .espp-page .lot-toggle, .espp-scroll .row-actions .button { min-height: 2.75rem; }
+}

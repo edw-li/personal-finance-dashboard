@@ -149,6 +149,7 @@ export default function SpendingPage() {
   // this, never the cache, so a feed that failed cannot be stranded by an identical payload
   // (NetWorthPage's `shown` precedent).
   const shown = useRef<SpendingSnapshot | null>(cached ?? null)
+  const [trendView, setTrendView] = useState<'compare' | 'all' | 'changes'>('compare')
   const [trend, setTrend] = useState<{ categoryId: number }[]>(() =>
     cached ? defaultTrend(cached.matrix) : [],
   )
@@ -209,7 +210,6 @@ export default function SpendingPage() {
   // a cent take up rows. Card-local — neither belongs in the shared URL scope.
   const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>('row')
   const [showDormant, setShowDormant] = useState(false)
-  const [trendView, setTrendView] = useState<'compare' | 'all' | 'changes'>('compare')
   const [trendOrder, setTrendOrder] = useState('increase')
   const [plotWidth, setPlotWidth] = useState(0)
   // Instance handle for the bars chart so heatmap hover can dispatch highlights into it.
@@ -881,7 +881,7 @@ export default function SpendingPage() {
           {trendView === 'changes' ? <section className="card span-6 category-changes">
             <div className="change-tools"><h2 className="eyebrow">Category trends</h2>{trendSwitch}</div>
             <CategoryChanges rows={deltas} names={nameById} month={monthLabels[focusIndex] ?? 'No month selected'}
-              prior={priorName} status={comparisonStatus.filter(Boolean).join(' · ')} onPick={compareCategory} />
+              prior={priorName} status={comparisonStatus} onPick={compareCategory} />
             {entries}
           </section> : <ChartCard
             inlineTools

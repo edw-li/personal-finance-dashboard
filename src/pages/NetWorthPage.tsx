@@ -1063,8 +1063,8 @@ export default function NetWorthPage() {
                               {account.is_component && <span className="badge">component</span>}
                               {!account.is_active && <span className="badge">inactive</span>}
                             </td>
-                            <td className="num">{formatCurrency(curr)}</td>
-                            <td className="num">{signed(movement(values, viewedIndex))}</td>
+                            <td className="num" data-caption="Balance">{formatCurrency(curr)}</td>
+                            <td className="num" data-caption="Change">{signed(movement(values, viewedIndex))}</td>
                             <td className="num">
                               {pct === null ? (
                                 '—'
@@ -1075,7 +1075,7 @@ export default function NetWorthPage() {
                               )}
                             </td>
                             <td>{GROUP_LABELS[account.group]}</td>
-                            <td className="account-trend" style={{ color: active && `var(--chart-${active.slot + 1})` }}>
+                            <td className="account-trend" data-caption={granularity === 'monthly' ? '12 months' : '12 quarters'} style={{ color: active && `var(--chart-${active.slot + 1})` }}>
                               <BalanceTrend values={values.slice(Math.max(0, viewedIndex - 11), viewedIndex + 1)} />
                             </td>
                           </tr></Fragment>
@@ -1086,10 +1086,10 @@ export default function NetWorthPage() {
                       <tfoot>
                         <tr>
                           <td className="col-identity" style={{ fontWeight: 600 }}>Net worth</td>
-                          <td className="num" style={{ fontWeight: 600 }}>
+                          <td className="num" data-caption="Balance" style={{ fontWeight: 600 }}>
                             {formatCurrency(data.net_worth[viewedIndex])}
                           </td>
-                          <td className="num">{signed(movement(data.net_worth, viewedIndex))}</td>
+                          <td className="num" data-caption="Change">{signed(movement(data.net_worth, viewedIndex))}</td>
                           <td className="num">{formatPct(data.mom_pct[viewedIndex])}</td><td colSpan={2} />
                         </tr>
                       </tfoot>

@@ -396,13 +396,15 @@ export default function TryItPanel({
         </div>
         <Segmented variant="toggle" size="sm" ariaLabel="Compare unit" options={UNITS} value={unit} onChange={setUnit} />
       </div>
+      {/* Let the controlled inputs read their native values before re-rendering the
+          preview. A capture-phase render can restore the old value before onChange. */}
       <div className="pay-controls"
-        onInputCapture={e => { if (e.target instanceof HTMLInputElement) setTyping(true) }}
-        onKeyDownCapture={e => { if (e.key === 'Enter' || e.key === 'Escape') setTyping(false) }}
-        onBlurCapture={() => setTyping(false)} onKeyUpCapture={e => {
+        onInput={e => { if (e.target instanceof HTMLInputElement) setTyping(true) }}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') setTyping(false) }}
+        onBlur={() => setTyping(false)} onKeyUp={e => {
           if (e.target instanceof HTMLInputElement && e.target.type === 'range') setTyping(false)
         }}
-        onMouseUpCapture={() => setTyping(false)} onTouchEndCapture={() => setTyping(false)}>
+        onMouseUp={() => setTyping(false)} onTouchEnd={() => setTyping(false)}>
       {group('Retirement', 'trad_401k_pct', 'roth_401k_pct', 'after_tax_401k_pct')}
       {/* Every ceiling is KNOB_MAX's — the same number the presets clamp to, so a chip can
           never park a thumb off its own track. */}

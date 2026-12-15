@@ -1,9 +1,11 @@
 import type { ChartFixture } from './_types'
-import { netWorthProjectionOption } from '../../components/projection/projectionChartOptions'
+import { NET_WORTH_PROJECTION_SERIES, netWorthProjectionOption } from '../../components/projection/projectionChartOptions'
 
 const fixture: ChartFixture = {
   name: 'netWorthProjection',
   kind: 'cartesian',
+  // Only the reference extension beyond the last recorded month is dashed.
+  dashed: [NET_WORTH_PROJECTION_SERIES[1]],
   ariaLabel: 'Net worth history with a fitted trend extended forward, on a log scale',
   build: () =>
     netWorthProjectionOption(

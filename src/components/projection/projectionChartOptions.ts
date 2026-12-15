@@ -394,7 +394,7 @@ export function netWorthProjectionOption(
   // The dot series wears a circle swatch so the two entries stay tellable apart.
   const legendData = [
     { name: NET_WORTH_PROJECTION_SERIES[0], icon: 'circle' },
-    { name: NET_WORTH_PROJECTION_SERIES[1] },
+    ...(fit ? [{ name: NET_WORTH_PROJECTION_SERIES[1] }] : []),
   ]
   return {
     dataZoom: timeZoom(months, 'all'),
@@ -416,7 +416,7 @@ export function netWorthProjectionOption(
     xAxis: monthAxis(months.map(formatMonth)),
     // Log scale (user-requested departure from the zero-anchored rule — a log axis HAS no
     // zero): equal steps are equal multiples, so decades of growth can't squash the early
-    // history into the floor. Legal here because nothing is washed.
+    // history into the floor. The background tint marks future dates, never an amount.
     yAxis: moneyAxis({ log: true }),
     series: [
       {

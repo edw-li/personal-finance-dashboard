@@ -288,3 +288,31 @@
 /* Save feedback belongs to the form's foot (.form-inset-foot): the buttons keep one line each. A
    validation error's line of its own is the grammar's (.form-inset-foot .error-banner). */
 .paycheck-form-actions .button { white-space: nowrap; }
+
+.paycheck-scroll[data-history=timeline] { margin-top: .7rem; overflow: visible; }
+.paycheck-scroll[data-history=timeline] table,
+.paycheck-scroll[data-history=timeline] tbody { display: block; min-width: 0; width: 100%; }
+.paycheck-scroll[data-history=timeline] thead,
+.paycheck-scroll[data-history=timeline] td:not(.col-identity):not(.row-actions) { display: none; }
+.paycheck-scroll[data-history=timeline] tbody tr {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: .5rem;
+  padding-block: .8rem; border-bottom: 1px solid var(--rule);
+}
+.paycheck-scroll[data-history=timeline] .data-table tr td {
+  position: static; width: auto; max-width: none; box-shadow: none; border: 0;
+  white-space: normal; padding: .25rem; background: transparent;
+}
+.profile-when { font: 500 .82rem var(--font-ui); color: var(--ink-secondary); margin-inline-start: .6rem; }
+.profile-when[data-current] { color: var(--positive); }
+.profile-differences { grid-column: 1 / -1; font: 400 .85rem var(--font-ui); overflow-wrap: anywhere; margin-top: .3rem; }
+.profile-differences summary { padding-block: .4rem; cursor: pointer; color: var(--link-ink); }
+.profile-differences summary:hover { text-decoration: underline; }
+.profile-differences p { font-size: .8rem; color: var(--ink-secondary); margin: .25rem 0; }
+.profile-differences dl { margin-block: .5rem; }
+.profile-differences dl div { display: flex; flex-wrap: wrap; gap: .35rem; padding: .5rem; justify-content: space-between; border-top: 1px solid var(--rule); }
+.profile-differences dd { margin: 0; font-family: var(--font-amount); }
+@container page (max-width: 600px) {
+  .paycheck-scroll[data-history=timeline] tbody tr { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .paycheck-scroll[data-history=table] .data-table th:last-child,
+  .paycheck-scroll[data-history=table] .data-table td:last-child { position: static; }
+}

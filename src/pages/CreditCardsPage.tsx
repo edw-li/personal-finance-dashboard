@@ -24,7 +24,7 @@ import PageFrame from '../components/shell/PageFrame'
 import ScopeBar from '../components/shell/ScopeBar'
 import { useScope } from '../components/shell/useScope'
 import { cardValueChartOption, cardValueCsv } from '../components/creditcards/cardValueChartOptions'
-import CreditLines from '../components/creditcards/CreditLines'
+import CreditLines, { type CreditLineView } from '../components/creditcards/CreditLines'
 import {
   enteredMonthCounts,
   householdAdvantage,
@@ -114,6 +114,7 @@ export default function CreditCardsPage() {
   // Owner comes from the URL; a fresh page opens on the whole household.
   const { scope } = useScope({ owner: true })
   const owner = scope.owner
+  const [lineView, setLineView] = useState<(CreditLineView & { owner: typeof owner }) | null>(null)
 
   // The roster rides its OWN fetch, outside the six-call snapshot: it changes once a year,
   // and folding it into the snapshot would invalidate every cached cards payload
@@ -288,11 +289,22 @@ export default function CreditCardsPage() {
     [orderedPeople],
   )
 
+  // A router transition can outlive a timer. Focus only after the originating
+  // panel has mounted again, and use its controls if an event was just deleted.
+  const returnTarget = useRef<string | null>(null)
   const closeDetail = (cardId: number) => {
+    returnTarget.current = views.section === 'manage' ? `manage-card-${cardId}` :
+      views.section === 'lines' ? `line-event-${lineView?.event}` : `card-col-${cardId}`
     setCardParam(null)
-    // Hand focus back to the column header that opened the drill (house hand-off).
-    setTimeout(() => document.getElementById(`card-col-${cardId}`)?.focus(), 0)
   }
+  useEffect(() => {
+    if (cardParam !== null || !returnTarget.current) return
+    const opener = document.getElementById(returnTarget.current)
+      ?? document.querySelector<HTMLElement>('.limit-heading select, .archive-filter')
+      ?? document.querySelector<HTMLElement>('[role=tab][aria-selected=true]')
+    returnTarget.current = null
+    opener?.focus()
+  }, [cardParam])
 
   const saveRates = (puts: RewardRatePut[]) => {
     if (puts.length === 0) return Promise.resolve()
@@ -397,6 +409,7 @@ export default function CreditCardsPage() {
             rankIds={colorRankIds}
             busy={busy}
             weighted={hasWeights}
+            returnTo={views.section === 'manage' ? 'Manage' : views.section === 'lines' ? 'Credit lines' : undefined}
             onClose={() => closeDetail(activeCard.id)}
             onChanged={load}
           />
@@ -507,12 +520,14 @@ export default function CreditCardsPage() {
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="lines" className="span-12 card-grid">
               <CreditLines key={owner ?? 'all'} cards={activeCards} ranks={colorRankIds} end={currentMonthIso()}
-                onCard={slug => setCardParam(slug)} />
+                initial={lineView?.owner === owner ? lineView : undefined}
+                onCard={(slug, view) => { setLineView({ ...view, owner }); setCardParam(slug) }} />
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="manage" className="span-12 card-grid">
 {cards !== null && (
                 <CardsPanel
                   ref={cardsPanel}
+                  onOpenCard={setCardParam}
                   cards={cards}
                   owner={owner}
                   accounts={accounts}

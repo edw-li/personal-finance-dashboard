@@ -334,7 +334,11 @@ const modelerCard = () => cardFor(/Purchase model/)
 const rowFor = (label: string) =>
   screen.getByLabelText(`${label} semi-annual base`).closest('tr') as HTMLTableRowElement
 
+function openLot() {
+  if (!screen.queryByRole('button', { name: 'Add lot' })) fireEvent.click(screen.getByRole('button', { name: /^\+ Add Lot/ }))
+}
 function fillNewLot() {
+  openLot()
   type('Purchase date', '2026-02-27')
   type('Qualifying date', '2027-02-27')
   type('Shares', '100')
@@ -350,7 +354,7 @@ it('focuses a newly created offering after its list reloads', async () => {
   vi.mocked(fetchOfferings).mockResolvedValueOnce([]).mockResolvedValueOnce([septOffering])
   vi.mocked(createOffering).mockResolvedValueOnce(septOffering)
   renderPage('/espp?section=lots')
-  await screen.findByLabelText('Offering start')
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Offering' }))
   type('Offering start', '2023-09-01')
   type('Subscription price', '150')
   fireEvent.click(screen.getByRole('button', { name: 'Add offering' }))
@@ -613,7 +617,7 @@ describe('EsppPage — lots', () => {
     await waitFor(() => expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(2))
   })
 
-  it('puts the caret back on the purchase date after a save', async () => {
+  it('closes the lot dialog after a save and clears its fields', async () => {
     renderPage('/espp?section=lots')
     await screen.findByText('$10,720.49')
 
@@ -621,9 +625,8 @@ describe('EsppPage — lots', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
 
     await waitFor(() => expect(vi.mocked(createLot)).toHaveBeenCalledTimes(1))
-    // Spec §5.1: the emptied form's FIRST box takes the caret, so the next lot off the
-    // statement is typed rather than clicked into — without it focus strands on Add lot.
-    await waitFor(() => expect(document.activeElement).toBe(field('Purchase date')))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add lot' })).toBeNull())
+    openLot()
     expect(field('Purchase date').value).toBe('')
   })
 
@@ -849,6 +852,7 @@ describe('EsppPage — lots', () => {
     // The offerings feed is what the prefill reads — wait for its one row to land.
     await screen.findByText('through Sep 3, 2032')
 
+    openLot()
     type('Purchase date', '2031-08-29')
 
     // The covering offering's price, verbatim at 5dp (kind="plain", no money echo).
@@ -871,6 +875,7 @@ describe('EsppPage — lots', () => {
 
     // Before the earliest enrollment (2023-09-01), so nothing covers it — spec §6.4: no covering
     // offering, no prefill.
+    openLot()
     type('Purchase date', '2023-01-15')
 
     expect(field('Subscription').value).toBe('')
@@ -971,6 +976,7 @@ describe('EsppPage — offerings', () => {
     renderPage('/espp?section=lots')
     const heading = await screen.findByRole('heading', { name: /Subscription offerings/ })
     const card = heading.closest('section') as HTMLElement
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
     fireEvent.change(within(card).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
@@ -993,17 +999,19 @@ describe('EsppPage — offerings', () => {
 
     // No ticker named, nothing to ask for: the chip's whole source is that one call.
     expect(vi.mocked(fetchPriceHistory)).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
     fireEvent.change(within(card).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
     expect(within(card).queryByText(/first trading day close/)).toBeNull()
   })
 
-  it('posts a canonical price, returns the caret to the start date and re-runs the model', async () => {
+  it('posts a canonical price, closes the offering editor and re-runs the model', async () => {
     renderPage('/espp?section=lots')
     await screen.findByRole('heading', { name: /Subscription offerings/ })
     const section = offeringsCard()
 
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
     fireEvent.change(within(section).getByLabelText('Offering start'), {
       target: { value: '2025-09-02' },
     })
@@ -1023,10 +1031,8 @@ describe('EsppPage — offerings', () => {
       subscription_price: '167.02',
       notes: 'reset',
     })
-    // Spec §5.1: focus lands on the emptied form's first box, and it is emptied AFTER.
-    await waitFor(() =>
-      expect(document.activeElement).toBe(within(section).getByLabelText('Offering start')),
-    )
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add offering' })).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
     expect((within(section).getByLabelText('Offering start') as HTMLInputElement).value).toBe('')
     // An offering re-prices every period after it, so the chain is re-run.
     await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalledTimes(2))
@@ -1073,6 +1079,7 @@ describe('EsppPage — offerings', () => {
     await screen.findByRole('heading', { name: /Subscription offerings/ })
     const section = offeringsCard()
 
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
     fireEvent.change(within(section).getByLabelText('Offering start'), {
       target: { value: '2023-09-01' },
     })
@@ -1703,6 +1710,7 @@ describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () =>
     renderPage('/espp?section=lots')
     await screen.findByText('through Sep 3, 2032')
 
+    openLot()
     type('Purchase date', '2031-08-29')
     // Never prefilled: blank is "the server derives it", and nobody had to clear a guess.
     expect(field('Qualifying date').value).toBe('')
@@ -1725,7 +1733,8 @@ describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () =>
   it('names only the boxes a new lot really needs when it is incomplete', async () => {
     vi.mocked(fetchLots).mockResolvedValue(ACME_LOTS)
     renderPage('/espp?section=lots')
-    await screen.findByRole('button', { name: 'Add lot' })
+    await screen.findByRole('button', { name: '+ Add Lot' })
+    openLot()
     // One box typed: a CLEAN form's Add lot is quiet ("No changes to save") and submits nothing.
     type('Shares', '40')
     fireEvent.click(screen.getByRole('button', { name: 'Add lot' }))
@@ -1786,6 +1795,7 @@ describe('EsppPage — the lot form follows rule H (2026-12-06 spec §2)', () =>
     renderPage('/espp?section=lots')
     await screen.findByText('through Sep 3, 2032')
 
+    openLot()
     type('Purchase date', '2031-08-29')
     type('Qualifying date', '2032-09-03') // the bare anniversary: one day early
     type('Shares', '40')
@@ -1870,7 +1880,7 @@ describe('EsppPage — lot checks with one-click fixes (2026-12-06 spec §2, §4
       lots: ACME_LOTS.lots.map((lot) => ({ ...lot, warnings: undefined })),
     })
     renderPage('/espp?section=lots')
-    await screen.findByRole('button', { name: 'Add lot' })
+    await screen.findByRole('button', { name: '+ Add Lot' })
     expect(screen.queryByRole('list', { name: 'Lot checks' })).toBeNull()
   })
 })
@@ -1895,6 +1905,7 @@ describe('EsppPage — offerings key on the first trading day (2026-12-06 spec �
     await screen.findByRole('heading', { name: /Subscription offerings/ })
     await waitFor(() => expect(vi.mocked(fetchPriceHistory)).toHaveBeenCalledTimes(1))
     const card = offeringsCard()
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
     const start = within(card).getByLabelText('Offering start') as HTMLInputElement
     const price = within(card).getByLabelText('Subscription price') as HTMLInputElement
 
@@ -2257,4 +2268,26 @@ it('keeps pending edits when switching layouts and marks both affected periods',
   expect(screen.getByLabelText('1H24 semi-annual base')).toBe(input)
   expect(input.value).toBe('$55,000.00')
   expect(updatePeriod).not.toHaveBeenCalled()
+})
+
+it('opens both ledgers through the add slots and preserves a draft across another edit', async () => {
+  renderPage('/espp?section=lots')
+  const slot = await screen.findByRole('button', { name: '+ Add Lot' })
+  expect(slot.getAttribute('aria-haspopup')).toBe('dialog')
+  expect(screen.queryByRole('button', { name: 'Add lot' })).toBeNull()
+  fireEvent.click(slot)
+  type('Shares', '31')
+  fireEvent.click(screen.getByRole('button', { name: 'Close the new lot form' }))
+  expect(slot.textContent).toContain('draft kept')
+  fireEvent.click(screen.getAllByRole('button', { name: /^Edit lot from/ })[0])
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel the lot edit' }))
+  fireEvent.click(slot)
+  expect(field('Shares').value).toBe('31')
+  fireEvent.click(screen.getByRole('button', { name: /Discard draft/ }))
+  expect(field('Shares').value).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: 'Close the new lot form' }))
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Offering' }))
+  expect(screen.getByRole('button', { name: 'Add offering' })).toBeTruthy()
+  expect(createLot).not.toHaveBeenCalled()
+  expect(createOffering).not.toHaveBeenCalled()
 })

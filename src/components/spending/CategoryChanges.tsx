@@ -9,11 +9,12 @@ export default function CategoryChanges({ rows, names, month, prior, status, onP
   names: Map<number, string>
   month: string
   prior: string
-  status: string
+  status: (string | null)[]
   onPick: (id: number) => void
 }) {
   const [basis, setBasis] = useState<Basis>('deltaPrior')
   const [expanded, setExpanded] = useState(false)
+  const review = status.slice(0, basis === 'deltaPrior' ? 2 : 1).filter(Boolean).join(' · ')
   const comparable = rows.flatMap(row => {
     const delta = row[basis]
     return delta === null ? [] : [{ ...row, cents: Math.round(delta * 100) }]
@@ -28,9 +29,9 @@ export default function CategoryChanges({ rows, names, month, prior, status, onP
         options={[{ value: 'deltaPrior', label: `vs ${prior}` }, { value: 'deltaAvg', label: 'vs 12-mo avg' }, { value: 'deltaBudget', label: 'vs budget' }]}
         value={basis} onChange={setBasis} />
     </div>
-    {status && <p className="drill-hint">{status}</p>}
+    {review && <p className="drill-hint">{review}</p>}
     {displayed.length === 0 ? <p className="empty-note">No comparable entries for this period and baseline.</p> : <>
-      <div className="change-row change-heading"><span>Category</span><span>−　0　+</span><span>Change</span></div>
+      <div className="change-row change-heading"><span>Category</span><span aria-hidden="true">−&emsp;0&emsp;+</span><span>Change</span></div>
       {displayed.map(r => <button type="button" className="change-row" key={r.categoryId} onClick={() => onPick(r.categoryId)}>
         <span>{names.get(r.categoryId)}<small>{formatCurrency(r.value)}</small></span>
         <span className="change-axis" aria-hidden="true"><i style={{

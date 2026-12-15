@@ -881,6 +881,19 @@ describe('CreditCardsPage', () => {
     )
   })
 
+  it('keeps the event month and chart mode when returning from credit line details', async () => {
+    renderPage('/credit-cards?section=lines')
+    const month = await screen.findByLabelText('Inspect credit limits for month')
+    fireEvent.click(within(screen.getByRole('group', { name: 'Credit line view' })).getByText('Total'))
+    fireEvent.change(month, { target: { value: '2023-05-01' } })
+    const event = screen.getByRole('button', { name: 'Venture X' })
+    fireEvent.click(event)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Credit lines' }))
+    expect((screen.getByLabelText('Inspect credit limits for month') as HTMLSelectElement).value).toBe('2023-05-01')
+    expect(within(screen.getByRole('group', { name: 'Credit line view' })).getByText('Total').closest('button')?.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Venture X' })))
+  })
+
   it('the roster nudges for active cards without an opened date', async () => {
     renderPage('/credit-cards?section=manage')
     await screen.findByText('Card roster')
@@ -1862,6 +1875,19 @@ describe('CreditCardsPage — reorder the card roster (2026-09-23 drag-to-reorde
     renderManage()
     await screen.findByText(/No cards yet/)
     expect(document.querySelector('.roster-table')).toBeNull()
+  })
+
+  it('preserves hidden archived slots when reordering and opens card details from Manage', async () => {
+    serveCards([vx(), { ...SAVOR, is_active: false }, RH])
+    vi.mocked(reorderCreditCards).mockReturnValue(new Promise<never>(() => {}))
+    renderManage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide archived (1)' }))
+    expect(screen.queryByRole('button', { name: 'Edit SavorOne' })).toBeNull()
+    keyboardMove('Venture X', 'ArrowDown')
+    expect(reorderCreditCards).toHaveBeenCalledWith([3, 2, 1])
+    fireEvent.click(screen.getByRole('button', { name: 'View Venture X details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Manage' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'View Venture X details' })))
   })
 
   it('saves one drop as one PUT of every card id, shows it at once, and parks the grips until it answers', async () => {

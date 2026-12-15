@@ -1,3 +1,5 @@
+import Segmented from '../components/shell/Segmented'
+import { todayIso } from '../utils/months'
 import BusyButton from '../components/feedback/BusyButton'
 import { SaveButton } from '../components/feedback/SaveButton'
 import { SaveStatus } from '../components/feedback/SaveStatus'
@@ -542,6 +544,55 @@ function latestOf(profiles: PaycheckProfileOut[]): PaycheckProfileOut | undefine
  * array rather than remounting it — so a breakdown refetch or a failed reload cannot
  * destroy a half-typed row.
  */
+const PROFILE_FIELDS: Record<Exclude<keyof ProfileFormState, 'effective_date'>, string> = {
+  annual_salary: 'Salary', pay_periods_per_year: 'Checks per year',
+  trad_401k_pct: 'Traditional 401(k)', roth_401k_pct: 'Roth 401(k)', after_tax_401k_pct: 'After-tax 401(k)',
+  espp_pct: 'ESPP', withholding_pct: 'Withholding', fed_withholding_pct: 'Federal withholding',
+  state_withholding_pct: 'State withholding', dental_vision_per_check: 'Dental and vision',
+  hsa_per_check: 'HSA per check', hsa_coverage: 'Coverage', match_rate_1: 'First match rate',
+  match_band_1: 'First match band', match_rate_2: 'Second match rate', match_band_2: 'Second match band',
+  hsa_employer_annual: 'Employer HSA', hsa_employer_per_dependent: 'HSA per dependent',
+  hsa_dependents: 'Dependents', notes: 'Notes',
+}
+
+function ProfileChanges({ value, previous, draft = false }: {
+  value: ProfileFormState
+  previous?: PaycheckProfileOut
+  draft?: boolean
+}) {
+  const before = previous && formFrom(previous)
+  const rows = (Object.keys(PROFILE_FIELDS) as (keyof typeof PROFILE_FIELDS)[]).map(key => {
+    const percent = key.endsWith('_pct') || key.startsWith('match_rate')
+    const format = (raw: string) => {
+      if (raw === '' || raw == null) return 'Not entered'
+      if (key === 'notes') return raw
+      if (key === 'hsa_coverage') return COVERAGE_LABELS.get(raw as HsaCoverage) ?? raw
+      const number = canonicalAmount(raw, { expressions: false })
+      if (!number || !isAmount(number)) return raw
+      if (percent) return `${Number(number)}%`
+      return key === 'pay_periods_per_year' || key === 'hsa_dependents' ? number : formatCurrency(number)
+    }
+    const was = before && format(before[key])
+    const now = format(value[key])
+    return { key, label: PROFILE_FIELDS[key], was, now, changed: was !== now }
+  })
+  const changes = rows.filter(r => r.changed)
+  const same = rows.filter(r => !r.changed)
+  const first = changes[0]
+  return <details className="profile-differences">
+    <summary>{draft ? `Review settings · ${changes.length} changed · ${same.length} unchanged` :
+      !previous ? 'Initial profile' : first ?
+        `${first.label}${first.key === 'notes' ? ' changed' : ' · ' + first.was + ' → ' + first.now}${changes.length > 1 ? ' · +' + (changes.length - 1) + ' more' : ''}` :
+        'No field changes'}</summary>
+    {previous && <p>Compared with {formatDate(previous.effective_date)}{draft && value.effective_date && value.effective_date !== previous.effective_date &&
+      ` · Takes effect ${formatDate(value.effective_date)}`}</p>}
+    <dl>{changes.map(row => <div key={row.key}>
+      <dt>{row.label}</dt><dd>{previous && <>{row.was} → </>}{row.now}</dd>
+    </div>)}</dl>
+    {draft && same.length > 0 && <p>Unchanged · {same.map(r => r.label).join(', ')}</p>}
+  </details>
+}
+
 function ProfilesPanel({
   profiles,
   personId,
@@ -577,6 +628,14 @@ function ProfilesPanel({
   openOnMount?: boolean
 }) {
   const latest = latestOf(profiles)
+  const [historyMode, setHistoryMode] = useState<'timeline' | 'table'>('timeline')
+  const today = todayIso()
+  const prevById = new Map<number, PaycheckProfileOut | undefined>()
+  const byPerson = new Map<number, PaycheckProfileOut>()
+  for (const p of [...profiles].sort((a,b) => a.effective_date.localeCompare(b.effective_date))) {
+    prevById.set(p.id, byPerson.get(p.person_id))
+    byPerson.set(p.person_id, p)
+  }
   // Seeded from the FIRST payload and never re-seeded: the panel is not remounted on a
   // reload, so a replaced `profiles` array cannot clobber typed work (TaxesPage's editors).
   const [form, setForm] = useState<ProfileFormState>(() => initialForm ?? newProfileForm(latest))
@@ -957,19 +1016,22 @@ function ProfilesPanel({
           intro used to repeat lives in the heading's hint, once. They are the card's rules line
           (2026-12-08 manage tabs redesign spec §1.5) as they stand: they already fit. */}
       <p className="drill-hint form-rules">
-        One row per comp change, newest first. A new profile starts as a copy of the current
+        One row per comp change, newest first. A new profile starts as a copy of the latest
         one — change what moved and give it the date it takes effect on.
       </p>
       {/* The scroller renders before its first row: useScrollEdges reads the ref ONCE, at
           mount, so a wrapper that only appears with the first row would never arm (lead note,
           2026-09-13). Empty, it is a zero-height `overflow-x: auto` box. */}
-      {profiles.length > 0 && <div className="profile-jumps" role="group" aria-label="Jump to profile columns">
+      {profiles.length > 0 && <Segmented variant="toggle" size="sm" ariaLabel="Profile history view"
+        options={[{ value: 'timeline', label: 'Timeline' }, { value: 'table', label: 'Full table' }]}
+        value={historyMode} onChange={setHistoryMode} />}
+      {profiles.length > 0 && historyMode === 'table' && <div className="profile-jumps" role="group" aria-label="Jump to profile columns">
         <span>Jump to</span>
         {['Pay', 'Contributions', 'Withholding', 'Benefits', 'Notes'].map(group => (
           <button key={group} type="button" onClick={() => jumpToColumns(group)}>{group}</button>
         ))}
       </div>}
-      <div className="paycheck-scroll" ref={scrollRef} tabIndex={profiles.length ? 0 : undefined}
+      <div className="paycheck-scroll" data-history={historyMode} ref={scrollRef} tabIndex={profiles.length && historyMode === 'table' ? 0 : undefined}
         role="region" aria-label="Profile history columns">
         {profiles.length > 0 && (
           <table className="data-table">
@@ -1013,6 +1075,13 @@ function ProfilesPanel({
                     >
                       {formatDate(profile.effective_date)}
                     </button>
+                    {historyMode === 'timeline' && <>
+                      <span className="profile-when" data-current={profile.in_force || undefined}>
+                        {profile.in_force ? 'In effect' : profile.effective_date > today ? 'Future' : profile.in_force === false ? 'Previous' : 'Status pending'}
+                        {pinnedId === profile.id && ' · Pinned'}
+                      </span>
+                      <ProfileChanges value={formFrom(profile)} previous={prevById.get(profile.id)} />
+                    </>}
                   </td>
                   <td className="num">{formatCurrency(profile.annual_salary)}</td>
                   <td className="num">{profile.pay_periods_per_year}</td>
@@ -1273,6 +1342,8 @@ function ProfilesPanel({
               onChange={(e) => set('notes')(e.target.value)}
             />
           </label>
+          {shown && (latest || editingId !== null) && <ProfileChanges draft value={form}
+            previous={editingId !== null ? profiles.find(p => p.id === editingId) : latest} />}
           <div className="paycheck-form-actions form-inset-foot">
             <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>
               {editingId !== null ? 'Save profile' : 'Add profile'}

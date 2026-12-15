@@ -183,8 +183,9 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Compare accounts over time',
         where: 'Net worth → Accounts → Account drill-down',
         steps: [
-          'Click rows in the accounts table, or the chips under the chart, to add an account.',
-          'Eight accounts is the cap — a further chip goes disabled instead of swallowing the click.',
+          'Search by account, owner or group, or select rows in the accounts table. Use **View comparison** to return to the chart.',
+          'Order by balance or change to find outliers. Component accounts stay with their parent.',
+          'At the comparison limit, choose which account to replace. Use **Clear selection** to start over.',
           'Each account keeps its colour, so removing one never repaints the survivors.',
         ],
         to: '/net-worth?section=accounts',
@@ -480,7 +481,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Compare categories over time',
         where: 'Spending → Trends → Category trends',
         steps: [
-          'Leave the view on **Compare** and pick up to three category chips.',
+          'Use **Compare** to search for up to three categories. If all three places are taken, choose which category to replace.',
+          'Use **Changes** to compare spending with the previous month, the 12-month average or the budget. Select a category to see its history.',
           'A category that has a budget also gets a dashed reference line.',
           '**All categories** swaps in one small chart per category, each with its own vertical scale.',
         ],
@@ -658,10 +660,11 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Open a card’s detail',
         where: 'Credit cards → Rewards matrix',
         steps: [
-          'Click the card’s name in the matrix column header.',
+          'Select a card name in the rewards matrix, the Manage roster or the limit events list.',
+          'In **Credit lines**, use **Total** for the combined limit or **Selected cards** to isolate cards. Choose a month to see its events.',
           'The detail carries its recurring credits, its rewards, the credit line and utilization.',
           'The drill deliberately ignores the **Whose** chips — the verdict is about the whole lineup.',
-          'Press **Back to matrix** to return.',
+          'From Rewards, press **Back to matrix**. From Manage or Credit lines, the back button returns to that view.',
         ],
         to: '/credit-cards',
         keywords: ['card detail', 'is it worth keeping'],
@@ -710,6 +713,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Archive or delete a card',
         where: 'Credit cards → Manage → Card roster',
         steps: [
+          'Open the three-dot button next to **Edit** on the card’s row.',
           '**Archive** keeps the history and takes the card out of the matrix, the tiles and the chart.',
           '**Unarchive** puts it back.',
           '**Delete** removes it; the toast’s **Undo** restores the card, its credits and its limit events.',

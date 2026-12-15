@@ -57,7 +57,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Look at a past profile',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'When the table extends off screen, use **Jump to** to compare pay, contributions, withholding, benefits or notes.',
+          'In **Timeline**, expand a change to compare it with the previous profile for that person.',
+          'For a side-by-side view, select **Full table** and use **Jump to** to find pay, contributions, withholding, benefits or notes.',
           'Press a row’s date chip — the page moves to **Summary** and reads that profile.',
           'Press **Show the current profile** to return to the one in force today.',
         ],
@@ -70,7 +71,8 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Paycheck → Try changes',
         steps: [
           'Drag a slider or type a figure — the server recomputes the whole check as you go.',
-          'Switch **Per check**, **Monthly** or **Annual** to compare against the real check.',
+          'Switch **Per check**, **Monthly** or **Annual** to see the effect on take-home pay.',
+          'Select **Changed rows only** to see which deductions or contributions changed.',
           'Chips: **Max 401(k)**, **Max HSA**, **Max ESPP**, **Stop ESPP** — a disabled one names the limit to enter first.',
           'Nothing here is saved — **Reset to actual** puts every knob back.',
           'The address carries the scenario, so **Copy link** shares exactly what you see.',
@@ -309,6 +311,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Add an offering — a new subscription period',
         where: 'ESPP → Lots → Subscription offerings',
         steps: [
+          'Under Subscription offerings, press **+ Add Offering** to open the form.',
           'Type **Offering start** — the offering’s first trading day, not the enrollment window — and the **Subscription price**, that day’s close.',
           'Press **Add offering**; **Offering notes** are optional.',
           'Each purchase is priced from the offering covering its purchase date. A reset is another row; every purchase after it re-prices.',
@@ -333,6 +336,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Add a purchase lot',
         where: 'ESPP → Lots',
         steps: [
+          'Press **+ Add Lot** under the ledger to open the form.',
           'Type the **Purchase date** — the offering covering it fills **Subscription**.',
           'Type **Shares** and **FMV**, the purchase-day close; leave **Purchase price** blank to derive it at the plan discount, rounded up to the cent.',
           'Press **Add lot**. Leave **Qualifying date** blank on a new lot — the first qualifying day is set when the lot is added.',
@@ -341,7 +345,7 @@ export const INCOME_CARDS: GuideCard[] = [
         watch: [
           'With no offering covering the purchase date nothing is filled — type the subscription price and the qualifying date yourself.',
           'A typed qualifying date earlier than the first qualifying day is refused; a later one, from your broker’s record, is kept.',
-          'A stored lot that breaks a rule is listed above the form with its fix — **Use close** or a date chip. Check a price warning against your Form 3922.',
+          'A stored lot that breaks a rule is listed above the ledger with its fix — **Use close** or a date chip. Check a price warning against your Form 3922.',
         ],
         keywords: ['lot', 'purchase', 'espp buy', 'shares bought', 'first qualifying day', 'form 3922'],
       },
@@ -350,6 +354,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Mark a lot sold',
         where: 'ESPP → Lots',
         steps: [
+          'Select a purchase date to review the lot’s timeline, cost and gain.',
           'Press **Edit** on the lot, type **Sold date** and **Sold price**, then press **Save lot**.',
           'To un-sell it, empty both boxes and save again.',
           'A sold row is then measured at its sale price; every other row at the live quote.',
@@ -376,7 +381,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Model the year’s purchases and the $25k limit',
         where: 'ESPP → Purchase model',
         steps: [
-          'Press the year chip you want to model.',
+          'Select the year to model. In **Periods**, review the share count and the split between cost, refund and carry-forward.',
+          'Select **Show price sources** for the prices used in that period. Switch to **Full table** to compare all periods without losing your edits.',
           'Leave **Subscription price**, **Purchase FMV** and **Carry-forward** blank: each purchase takes its offering’s price and its own FMV.',
           'A typed **Subscription price** overrides the whole year; a typed **Purchase FMV** moves only the purchases still ahead.',
           'Edit **Base**, **Additional** and **Contrib %** — 1–25%, or 0 to sit a period out — then press **Save & recalculate**.',

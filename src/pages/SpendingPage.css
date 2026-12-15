@@ -73,7 +73,7 @@
 .change-tools a, .category-changes > a { color: var(--link-ink); font-size: .84rem; }
 .spending-trends .chart-card-controls { flex-wrap: wrap; max-width: 100%; }
 .change-row {
-  display: grid; width: 100%; grid-template-columns: minmax(0, 27%) 1fr minmax(5.5rem,auto);
+  display: grid; width: 100%; grid-template-columns: minmax(0, 27%) minmax(0, 1fr) clamp(5.9rem, 26%, 8.5rem);
   gap: .5rem; padding: .48rem .2rem; align-items: center;
   font: 500 .87rem var(--font-ui); color: var(--text); text-align: left;
   border: 0; border-bottom: 1px solid var(--rule); background: transparent;

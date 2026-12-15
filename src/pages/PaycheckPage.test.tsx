@@ -405,6 +405,18 @@ vi.mock('../api/lifecycle', () => ({ undoBatch: vi.fn().mockResolvedValue({}) })
 
 const confirmSpy = vi.spyOn(window, 'confirm')
 
+it('summarizes consecutive profiles, keeping the full comparison table available', async () => {
+  renderPage('/paycheck?section=profiles')
+  const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
+  const summary = edit.closest('tr')!.querySelector('summary')!
+  expect(summary.textContent).toContain('$162,000.00 → $188,930.00')
+  fireEvent.click(summary)
+  expect(summary.parentElement!.textContent).toContain('10% → 13%')
+  fireEvent.click(screen.getByRole('button', { name: 'Full table' }))
+  expect(screen.getByRole('group', { name: 'Jump to profile columns' })).toBeTruthy()
+  expect(document.querySelector('.paycheck-scroll .profile-differences')).toBeNull()
+})
+
 it('focuses a newly created profile after its list reloads', async () => {
   vi.mocked(fetchProfiles).mockResolvedValueOnce([profile2025]).mockResolvedValueOnce(PROFILES)
   renderPage('/paycheck?section=profiles')

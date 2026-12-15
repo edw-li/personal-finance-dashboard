@@ -491,7 +491,7 @@ export default function CategoriesPanel({
       return (
         <>
           {formatCurrency(category.annual_spend)}
-          <span className="sub"> override</span>
+          <span className="sub"> Manual override</span>
         </>
       )
     if (category.spending_category_id !== null) {
@@ -506,13 +506,13 @@ export default function CategoriesPanel({
             <span className="sub">
               {' '}
               auto · {pool > 1 ? `1/${pool} share · ` : ''}from {entered} entered month
-              {entered === 1 ? '' : 's'}
+              {entered === 1 ? '' : 's'} · last 12 months
             </span>
           </>
         )
       }
     }
-    return <span className="sub">— excluded from $ math</span>
+    return <span className="sub">{category.spending_category_id === null ? 'Unmapped' : 'No estimate'} · excluded from $ math</span>
   }
 
   return (
@@ -576,13 +576,13 @@ export default function CategoriesPanel({
                       <DragHandle name={category.name} {...reorder.handleProps(category.id)} />
                     </td>
                     <td className="col-identity">{category.name}</td>
-                    <td className="num">{weightCell(category)}</td>
-                    <td>
+                    <td className="num" data-caption="Annual weight">{weightCell(category)}</td>
+                    <td data-caption="Mapped to">
                       {category.spending_category_id === null
                         ? '—'
                         : (spendingName.get(category.spending_category_id) ?? '—')}
                     </td>
-                    <td>
+                    <td data-caption="Pinned card">
                       {category.pinned_card_id === null
                         ? '—'
                         : (cardName.get(category.pinned_card_id) ?? '—')}
