@@ -200,6 +200,21 @@ afterEach(async () => {
 })
 
 describe('Layout — sidebar v2', () => {
+  it('opens the mobile page list, dismisses on Escape and returns focus to the trigger', () => {
+    renderShell()
+    const trigger = screen.getByRole('button', { name: 'Pages' })
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const nav = screen.getByRole('navigation', { name: 'Primary' })
+    expect(trigger.getAttribute('aria-controls')).toBe(nav.id)
+    fireEvent.keyDown(nav, { key: 'Escape' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    fireEvent.pointerDown(document.body)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('groups the destinations under uppercase headers, sentence-cased, in order', () => {
     renderShell()
     const nav = screen.getByRole('navigation', { name: 'Primary' })

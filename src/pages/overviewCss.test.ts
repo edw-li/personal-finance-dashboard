@@ -51,13 +51,13 @@ describe('OverviewPage.css', () => {
   // the stretch landed as a 66–134px blank band inside "Changes" (OU-04). The columns still share a
   // bottom, and the slack goes to something that can use it (2026-09-25 polish spec §3.2): on the left
   // the active chart takes the space below the tabs, its context keeps its own height. On the
-  // right only the last card, Data status, takes slack — when the left column is the taller.
-  it('gives the two primary columns a shared bottom — the slack to the trend, and to the agenda’s last card', () => {
+  // right only the timeline takes slack — when the left column is the taller.
+  it('gives the two primary columns a shared bottom — the slack to the trend, and to the agenda timeline', () => {
     expect(declarationsFor(overview, '.overview-primary')).toContain('align-items: stretch;')
     expect(declarationsFor(overview, '.overview-wealth-column')).toContain('flex-direction: column;')
     expect(declarationsFor(overview, '.overview-focus')).toContain('flex: 1;')
     expect(declarationsFor(overview, '.overview-focus > .chart-card-slot')).toContain('flex: 1;')
-    expect(declarationsFor(overview, '.overview-agenda-column')).toContain('grid-template-rows: auto auto 1fr;')
+    expect(declarationsFor(overview, '.overview-agenda-column')).toContain('grid-template-rows: auto 1fr auto;')
     // A stretched row must not reintroduce the margins the pair was built without.
     expect(declarationsFor(overview, '.overview-primary .card')).toContain('margin: 0;')
   })

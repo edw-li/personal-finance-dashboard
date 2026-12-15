@@ -127,7 +127,7 @@ vi.mock('../components/EChart', async () => {
         'data-testid': 'echart',
         // ChartCard hands every mount its house sentence (F11) — the page test reads it.
         'aria-label': ariaLabel,
-        'data-categories': (option?.xAxis?.data ?? []).join(','),
+        'data-categories': (option?.xAxis?.data ?? []).map(d => typeof d === 'object' && d && 'value' in d ? d.value : d).join(','),
         'data-spending-points': JSON.stringify(option?.series?.find(series => series.type === 'bar')?.data ?? []),
         // The series a chart draws, by name (PortfolioPage.test's marker) — 2026-09-23 spec §C8.
         'data-series': (option?.series ?? []).map((series) => series.name ?? '').join('|'),
@@ -1379,7 +1379,7 @@ describe('OverviewPage attention strip', () => {
     serve({ coverage: coverageOut({ review_months: [reviewOut(past, 'ready_to_review'), reviewOut(closed, 'closed')] }) })
     renderPage()
     const strip = await screen.findByRole('navigation', { name: 'Needs attention' })
-    const row = within(strip).getByRole('link', { name: `${formatMonth(past)} is ready to close →` })
+    const row = within(strip).getByRole('link', { name: `${formatMonth(past)} is ready to close Review` })
     expect(row.getAttribute('href')).toBe(`/update?month=${past}&step=review`)
     expect(within(strip).queryByRole('link', { name: new RegExp(formatMonth(closed)) })).toBeNull()
     expect(strip.querySelectorAll('a')).toHaveLength(1)
@@ -1414,7 +1414,7 @@ describe('OverviewPage tax drift (2026-09-23 spec §W4)', () => {
     renderPage()
     const strip = await screen.findByRole('navigation', { name: 'Needs attention' })
     const line = within(strip).getByRole('link', {
-      name: `5 of ${CURRENT_YEAR}’s tax inputs differ from your records →`,
+      name: `5 of ${CURRENT_YEAR}’s tax inputs differ from your records Review`,
     })
     expect(line.getAttribute('href')).toBe('/taxes?section=summary')
     expect(vi.mocked(fetchWithholding)).toHaveBeenCalledWith(CURRENT_YEAR)

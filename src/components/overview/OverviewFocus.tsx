@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import type { ReactNode } from 'react'
 import { LayoutGrid, PanelsTopLeft } from 'lucide-react'
+import { usePhoneLayout } from '../shell/usePhoneLayout'
 import Segmented from '../shell/Segmented'
 import type { OverviewView } from './customizeReflow'
 
@@ -27,13 +28,21 @@ export default function OverviewFocus({
   children: ReactNode
 }) {
   const id = useId()
+  const phone = usePhoneLayout()
   const switchable = charts.length > 1
   const Icon = showAll ? PanelsTopLeft : LayoutGrid
   return (
     <div className="overview-wealth-column">
       {switchable && (
         <div className="overview-chart-picker">
-          <Segmented
+          {phone ? (
+            <select className="field-input overview-chart-select" aria-label="Overview chart" aria-controls={id}
+              value={active} onChange={event => onSelect(event.target.value as OverviewChart)}>
+              {charts.map(value => <option key={value} value={value}>
+                {labels[value]}{value === 'money_flow' && flowFailed ? ' (unavailable)' : ''}
+              </option>)}
+            </select>
+          ) : <Segmented
             variant="tabs"
             ariaLabel="Overview chart"
             value={active}
@@ -45,7 +54,7 @@ export default function OverviewFocus({
             }))}
             panelIds={Object.fromEntries(charts.map(chart => [chart, id]))}
             onChange={onSelect}
-          />
+          />}
           <button type="button" className="overview-show-all" onClick={onToggle} aria-expanded={showAll}>
             <Icon size={15} aria-hidden="true" />
             {showAll ? 'Focus one' : 'Show all'}
@@ -55,7 +64,7 @@ export default function OverviewFocus({
       <div
         id={id}
         className="overview-focus"
-        role={switchable ? 'tabpanel' : undefined}
+        role={switchable ? phone ? 'region' : 'tabpanel' : undefined}
         aria-label={switchable ? labels[active] : undefined}
       >
         {children}

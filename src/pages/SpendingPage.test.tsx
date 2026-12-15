@@ -1085,6 +1085,7 @@ describe('SpendingPage — the ribbon names the page\u2019s default month (2026-
     expect(await screen.findByRole('heading', { name: /^Budgets — Jul 2026/ })).toBeTruthy()
     const edit = await screen.findByRole('link', { name: 'Edit Jul 2026 in the wizard' })
     expect(edit.getAttribute('href')).toBe('/update?month=2026-07-01&step=spending')
+    expect(screen.getByRole('link', { name: 'Enter Jul 2026 spending' }).getAttribute('href')).toBe(edit.getAttribute('href'))
   })
 
   // Spec review I1: the card reported the month ON SCREEN, so with any month picked the default

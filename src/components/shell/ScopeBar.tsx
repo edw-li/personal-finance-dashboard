@@ -8,6 +8,7 @@ import type { RangePreset } from '../../charts/timeZoom'
 import type { CoverageOut, HouseholdOut } from '../../types/api'
 import { currentMonthIso } from '../../utils/months'
 import InfoHint from '../InfoHint'
+import { usePhoneLayout } from './usePhoneLayout'
 import MonthRibbon, { type RibbonCoverage } from './MonthRibbon'
 import Segmented from './Segmented'
 import { ownerToParam, useScope } from './useScope'
@@ -32,6 +33,8 @@ interface MonthScopeBase {
 export type MonthScopeProps =
   | (MonthScopeBase & {
       mode: 'view'
+      /** The effective selection if the page snaps the URL month to a quarter end. */
+      viewedMonth?: string | null
       /** Figures to print in chip labels (Net worth passes that month's total). */
       figures?: Record<string, string>
       /** Where the ribbon's Edit link goes — with the step the page is about. */
@@ -189,6 +192,7 @@ export default function ScopeBar({ owner, ownerHint, range, month, revalidate, o
       ),
     [household],
   )
+  const phone = usePhoneLayout()
   const showJoint = owner === true || (typeof owner === 'object' && owner.joint)
   const showAll = !(typeof owner === 'object' && owner.all === false)
   const ownerOptions = useMemo(
@@ -278,13 +282,20 @@ export default function ScopeBar({ owner, ownerHint, range, month, revalidate, o
           <span className="eyebrow" aria-hidden="true">
             Whose
           </span>
-          <Segmented
-            variant="toggle"
-            ariaLabel="Whose"
-            options={ownerOptions}
-            value={ownerChipValue}
-            onChange={(value) => setScope({ owner: ownerFromValue(value) })}
-          />
+          {phone ? (
+            <select aria-label="Whose" className="field-input scope-owner-select" value={ownerChipValue}
+              onChange={event => setScope({ owner: ownerFromValue(event.target.value) })}>
+              {ownerOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          ) : (
+            <Segmented
+              variant="toggle"
+              ariaLabel="Whose"
+              options={ownerOptions}
+              value={ownerChipValue}
+              onChange={(value) => setScope({ owner: ownerFromValue(value) })}
+            />
+          )}
           <InfoHint text={ownerHint ?? (showJoint ? OWNER_HINT_JOINT : OWNER_HINT_SOLO)} />
         </div>
       ) : ownerPending ? (
@@ -309,7 +320,7 @@ export default function ScopeBar({ owner, ownerHint, range, month, revalidate, o
             today={today}
             earliest={earliest}
             coverage={ribbonCoverage}
-            selected={month.mode === 'view' ? (scope.month ?? undefined) : month.selected}
+            selected={month.mode === 'view' ? (month.viewedMonth ?? scope.month ?? undefined) : month.selected}
             mode={month.mode}
             figures={month.mode === 'view' ? month.figures : undefined}
             editHref={month.mode === 'view' ? month.editHref : undefined}
@@ -332,9 +343,9 @@ export default function ScopeBar({ owner, ownerHint, range, month, revalidate, o
                 // the next Tab would restart at the top of the page. Hand it to the current
                 // month's chip, which is already mounted whenever the cleared selection was in
                 // the ribbon's own window (the common case); nothing to do when it is not.
-                monthGroupRef.current
-                  ?.querySelector<HTMLButtonElement>('.month-chip2.is-today')
-                  ?.focus()
+                const toggle = monthGroupRef.current?.querySelector<HTMLButtonElement>('.ribbon-toggle')
+                if (toggle?.offsetWidth && toggle.ariaExpanded === 'false') toggle.focus()
+                else monthGroupRef.current?.querySelector<HTMLButtonElement>('.month-chip2.is-today')?.focus()
               }}
             >
               {month.backLabel ?? 'Back to latest'}

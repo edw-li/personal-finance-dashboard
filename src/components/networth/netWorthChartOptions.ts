@@ -3,7 +3,7 @@
 // in NetWorthPage (it reads page state); only the parts worth unit-testing live here.
 import type { EChartsOption } from '../../charts/echarts'
 import { personSlot, slotColor } from '../../charts/entities'
-import { BAR_MARKS, LINE, STACK_WASH, capLabel, cents, grid, moneyAxis, monthAxis, partialItemStyle, pctAxis } from '../../charts/grammar'
+import { BAR_MARKS, LINE, STACK_WASH, cents, grid, moneyAxis, monthAxis, partialItemStyle, pctAxis } from '../../charts/grammar'
 import { FOCUS, legendFor } from '../../charts/legend'
 import { GROUP_COLORS, GROUP_LABELS, GROUP_ORDER, INK, MUTED, OTHER_SERIES_COLOR } from '../../charts/theme'
 import { MARK_LINE_LABEL, MARK_LINE_STYLE, anchorMonthLabel } from '../../charts/markLine'
@@ -514,7 +514,7 @@ export function netWorthMoversOption(ts: NetWorthTimeseries, index: number, mode
   const movers = netWorthMovers(ts, index, mode)
   if (movers.length === 0) return null
   return {
-    grid: grid('horizontal'),
+    grid: grid('movements'),
     tooltip: itemTooltip<{ dataIndex?: number }>({
       // Account names are user text — itemTooltip escapes every label and sub it renders.
       body: (p) => {
@@ -525,27 +525,22 @@ export function netWorthMoversOption(ts: NetWorthTimeseries, index: number, mode
         return { value: mover.delta, label: mover.label, sub: sub === '' ? undefined : sub }
       },
     }),
-    // 12 % of headroom past the largest bar, so its cap label never clips at the grid's 40 px
-    // right margin when the bar lands on the axis's nice maximum.
-    xAxis: { ...moneyAxis(), boundaryGap: [0, '12%'] as [number, string] },
-    yAxis: { type: 'category' as const, data: movers.map((m) => m.label), inverse: true, axisLabel: { width: 118, overflow: 'truncate' as const } },
+    xAxis: { ...moneyAxis(), splitNumber: 4 },
+    // Give names and signed amounts their own gutters. Labels on the ends of
+    // negative bars would compete with long account names at narrow widths.
+    yAxis: [
+      { type: 'category', data: movers.map(m => m.label), inverse: true,
+        axisLine: { show: true, onZero: true, lineStyle: { color: MUTED } },
+        axisLabel: { width: 94, overflow: 'truncate', interval: 0, color: INK } },
+      { type: 'category', position: 'right', inverse: true,
+        data: movers.map((_, i) => String(i)),
+        axisTick: { show: false }, axisLine: { show: false }, splitLine: { show: false },
+        axisLabel: { interval: 0, align: 'right', margin: 70, color: INK,
+          formatter: (_, i) => signedCompact(movers[i].delta) } },
+    ],
     series: [
-      { type: 'bar' as const, name: 'Change', ...BAR_MARKS, barMaxWidth: 24,
-        // capLabel carries show/colour/size/formatter; the signed amount sits at every bar's outer
-        // (right) end. Bars are MAGNITUDES from one baseline (spec §4.2, 2026-09-07): a diverging
-        // axis spent a quarter of the plot on two slivers and pushed a loss's label into the
-        // category gutter. The sign rides the label and the fill — a loss is HOLLOW, the entity's
-        // colour as a border round a transparent fill, so no second hue is spent on polarity.
-        label: capLabel((p) => signedCompact(movers[p.dataIndex]?.delta ?? 0)),
-        data: movers.map((m) => ({
-          value: Math.abs(m.delta),
-          // The signed change the tooltip leads with, beside the magnitude the bar draws: the explain
-          // dialog's figure (2026-12-09 dialog surfaces spec §3.5, review C4) — a loss never reads as
-          // a gain. echarts ignores the key; nothing drawn changes.
-          explainValue: m.delta,
-          itemStyle: m.delta < 0 ? { color: 'transparent', borderColor: m.color, borderWidth: 1.5 } : { color: m.color },
-          label: { position: 'right' as const },
-        })) },
+      { type: 'bar', name: 'Change', ...BAR_MARKS, barMaxWidth: 24,
+        data: movers.map(m => ({ value: m.delta, itemStyle: { color: m.color } })) },
     ],
   }
 }

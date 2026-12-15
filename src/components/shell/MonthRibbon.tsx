@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { formatMonth } from '../../utils/format'
 import { addMonths, lastNMonths } from '../../utils/months'
@@ -102,9 +102,19 @@ export default function MonthRibbon({
   // shows by default (Spending's last complete month, Net worth's current snapshot), else the
   // anchor — never simply today's month.
   const editTarget = viewedMonth ?? anchor
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  const due = coverage && chipState(editTarget, coverage).due
 
   return (
-    <div className="ribbon" role="group" aria-label="Month coverage">
+    <>
+      <button type="button" className="ribbon-toggle" aria-label={`Choose month, ${formatMonth(editTarget)}${due ? ', ' + due : ''}`} aria-expanded={expanded} aria-controls={id}
+        onClick={() => setExpanded(v => !v)}>
+        {formatMonth(editTarget)}
+        {due && <span className={due === 'overdue' ? 'stale' : undefined}>{due}</span>}
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
+    <div className="ribbon" id={id} role="group" aria-label="Month coverage">
       <button
         type="button"
         className="ribbon-page"
@@ -181,5 +191,6 @@ export default function MonthRibbon({
         </Link>
       )}
     </div>
+    </>
   )
 }

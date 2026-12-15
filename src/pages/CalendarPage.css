@@ -759,3 +759,27 @@
   .refined-page .cal-controls .segmented { margin-left: 0; }
   .refined-page .cal-source-key { gap: .4rem .75rem; font-size: .75rem; }
 }
+
+.refined-page .cal-day-today {
+  background: color-mix(in srgb, var(--link-ink) 7%, var(--surface));
+  border-color: var(--link-ink);
+  box-shadow: inset 0 0 0 1px var(--link-ink);
+}
+.refined-page .cal-day-today .cal-day-number { opacity: 1; }
+.cal-today-label {
+  color: var(--link-ink);
+  font-size: .76rem;
+  margin-inline-start: .4rem;
+  font-weight: 650;
+}
+.refined-page :is(.cal-chip, .cal-list-item):not(.is-done, .is-hidden) {
+  background: color-mix(in srgb, var(--event-color) 10%, var(--surface));
+}
+.refined-page :is(.cal-chip, .cal-list-item):is(:hover, [aria-expanded="true"], :focus-visible) {
+  background: color-mix(in srgb, var(--event-color) 20%, var(--surface));
+}
+.refined-page .cal-list-date[aria-current] { color: var(--link-ink); }
+@container page (width < 820px) {
+  .cal-day .cal-today-label { display: none; }
+}
+.cal-list-item .cal-source-icon { vertical-align: -.16em; margin-right: .4rem; }

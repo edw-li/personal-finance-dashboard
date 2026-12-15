@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChartSelection, MetricEvidence } from '../../types/metrics'
+import StatTile from '../StatTile'
 import DetailPanelProvider from './DetailPanelProvider'
 import type { DetailPanelRequest } from './DetailPanelProvider'
 import MetricInspector, { formatEvidenceValue, MetricInfoButton } from './MetricInspector'
@@ -50,6 +51,19 @@ describe('metric receipts and captured questions', () => {
     expect(screen.getByText('1 included month is unreviewed history.')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open August' }).getAttribute('href')).toBe('/spending?month=2026-08')
   })
+  it('pairs each amount with just its own receipt, leaving tiles without evidence inert', () => {
+    render(<>
+      <StatTile label="Current" value="$5" />
+      <StatTile label="Average" value="$123" evidence={evidence} />
+      <StatTile label="Earlier" value="$6" evidence={{ ...evidence, id: 'other', label: 'Earlier' }} />
+    </>)
+    fireEvent.click(screen.getByText('$5'))
+    expect(screen.queryByRole('article')).toBeNull()
+    fireEvent.click(screen.getByText('$123'))
+    expect(screen.getByRole('article', { name: 'Previous 12 months calculation' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /About this number/ })).toHaveLength(2)
+  })
+
   it('opens from the figure and refreshes the visible receipt when its source changes', () => {
     const { rerender } = render(<DetailPanelProvider><MetricInfoButton evidence={evidence} /></DetailPanelProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'About this number: Previous 12 months' }))

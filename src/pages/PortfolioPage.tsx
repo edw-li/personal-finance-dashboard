@@ -65,7 +65,7 @@ import type {
   TransactionOut,
 } from '../types/api'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatDateTime, formatPct } from '../utils/format'
-import { isStaleQuote } from '../utils/staleness'
+import { dayChangeLabel, isStaleQuote } from '../utils/staleness'
 import { toneOf } from '../utils/tone'
 import '../components/panels.css'
 import '../components/portfolio/portfolio.css'
@@ -731,7 +731,7 @@ export default function PortfolioPage() {
                   }
                   delta={
                     totals.day_change_amount !== null || totals.day_change_pct !== null
-                      ? `${formatCurrencyWhole(totals.day_change_amount)} today (${formatPct(totals.day_change_pct)})`
+                      ? `${formatCurrencyWhole(totals.day_change_amount)}${dayChangeLabel(newestQuote, asOf)} (${formatPct(totals.day_change_pct)})`
                       : undefined
                   }
                   tone={toneOf(totals.day_change_amount)}

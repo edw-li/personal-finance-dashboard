@@ -78,6 +78,37 @@ export default function RewardsMatrix({
   const [selected, setSelected] = useState<{ cardId: number; categoryId: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // Use ids, not positions: switching owners or hiding a card can reorder both axes.
+  type Crosshair = { cardId: number; categoryId: number }
+  const [hovered, setHovered] = useState<Crosshair | null>(null)
+  const [focused, setFocused] = useState<Crosshair | null>(null)
+  const activeCell = hovered ?? focused ?? selected
+  const highlighted = activeCell && cards.some(c => c.id === activeCell.cardId)
+    && categories.some(c => c.id === activeCell.categoryId) ? activeCell : null
+  function inspectCell(cardId: number, categoryId: number) {
+    const cell = { cardId, categoryId }
+    return {
+      'data-column': highlighted?.cardId === cardId || undefined,
+      onPointerEnter: () => setHovered(cell),
+      onPointerLeave: () => setHovered(null),
+      onFocus: () => { setHovered(null); setFocused(cell) },
+      onBlur: () => setFocused(null),
+      // Read-only cells share one tab stop. Buttons retain their own navigation.
+      tabIndex: editing ? undefined : cardId === cards[0]?.id && categoryId === categories[0]?.id ? 0 : -1,
+      onKeyDown: (e: React.KeyboardEvent<HTMLTableCellElement>) => {
+        if (e.target !== e.currentTarget || e.altKey || e.metaKey || e.ctrlKey) return
+        const x = cards.findIndex(c => c.id === cardId)
+        const y = categories.findIndex(c => c.id === categoryId)
+        const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft')
+        const dy = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp')
+        if (!dx && !dy) return
+        e.preventDefault()
+        const nextCard = cards[x + dx], nextCategory = categories[y + dy]
+        if (nextCard && nextCategory) document.getElementById(`mx-cell-${nextCard.id}-${nextCategory.id}`)?.focus()
+      },
+    }
+  }
+
   const rateByKey = new Map(rates.map((r) => [cellKey(r.card_id, r.category_id), r]))
   const ask = useConfirm()
   const editorRef = useRef<HTMLFormElement>(null)
@@ -254,7 +285,7 @@ export default function RewardsMatrix({
             <tr>
               <th className="col-identity">Category · $/yr weight</th>
               {cards.map((card) => (
-                <th key={card.id} className="num">
+                <th key={card.id} className="num" data-column={highlighted?.cardId === card.id || undefined}>
                   <button
                     type="button"
                     id={`card-col-${card.id}`}
@@ -285,7 +316,7 @@ export default function RewardsMatrix({
               const verdict = result.verdicts.get(category.id)
               const weight = weights.get(category.id) ?? null
               return (
-                <tr key={category.id}>
+                <tr key={category.id} data-row={highlighted?.categoryId === category.id || undefined}>
                   <td className="col-identity">
                     {category.name}
                     <span className="sub">
@@ -300,7 +331,7 @@ export default function RewardsMatrix({
                       const isSelected =
                         selected?.cardId === card.id && selected?.categoryId === category.id
                       return (
-                        <td key={card.id} id={`mx-cell-${card.id}-${category.id}`} className="num">
+                        <td key={card.id} {...inspectCell(card.id, category.id)} id={`mx-cell-${card.id}-${category.id}`} className="num">
                           <button
                             type="button"
                             className={`mx-cell-btn${isSelected ? ' is-editing' : ''}`}
@@ -315,7 +346,7 @@ export default function RewardsMatrix({
                     }
                     if (!rate)
                       return (
-                        <td key={card.id} id={`mx-cell-${card.id}-${category.id}`} className="num mx-na">
+                        <td key={card.id} {...inspectCell(card.id, category.id)} id={`mx-cell-${card.id}-${category.id}`} className="num mx-na">
                           —
                         </td>
                       )
@@ -337,6 +368,7 @@ export default function RewardsMatrix({
                         key={card.id}
                         id={`mx-cell-${card.id}-${category.id}`}
                         className={`num mx-cell${best ? ' is-best' : ''}`}
+                        {...inspectCell(card.id, category.id)}
                         data-best={best || undefined}
                         data-tie={tie || undefined}
                       >
@@ -359,7 +391,7 @@ export default function RewardsMatrix({
               {cards.map((card) => {
                 const earnings = result.cardEarnings.get(card.id) ?? 0
                 return (
-                  <td key={card.id} className="num" data-earnings={card.slug}>
+                  <td key={card.id} className="num" data-column={highlighted?.cardId === card.id || undefined} data-earnings={card.slug}>
                     {earnings === 0 ? '—' : formatCurrency(earnings)}
                   </td>
                 )
@@ -465,7 +497,7 @@ export default function RewardsMatrix({
       <p className="drill-hint">
         {editing
           ? 'Blank multiplier = N/A (the card is unusable for that category). Save applies every change at once.'
-          : 'Click a card’s column header for its details. Click ⁺ to read a reward condition; dismiss it with Escape or a click outside. Green follows effective return even in multiplier view, so a green 2x can honestly beat a plain 3x.'}
+          : 'Use the arrow keys to compare cells. Click a card’s column header for its details. Click ⁺ to read a reward condition; dismiss it with Escape or a click outside. Green follows effective return even in multiplier view, so a green 2x can honestly beat a plain 3x.'}
       </p>
     </div>
   )

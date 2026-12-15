@@ -1,6 +1,6 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { PencilLine } from 'lucide-react'
 import { fetchSummary, fetchTimeseries } from '../api/netWorth'
 import type { OwnerScope } from '../api/netWorth'
@@ -126,7 +126,6 @@ const PAGE_SECTIONS = [{"id":"overview","label":"Overview"},{"id":"accounts","la
 
 export default function NetWorthPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'overview', { resolveLegacy: ({ searchParams }) => searchParams.has('drill') ? 'accounts' : null })
-  const navigate = useNavigate()
   const [granularity, setGranularity] = useState<'monthly' | 'quarterly'>('monthly')
   // The URL owns owner, range and the viewed month (2026-09-03 shell spec §6); the scope
   // row writes them and this page ADOPTS them below.
@@ -474,6 +473,7 @@ export default function NetWorthPage() {
   // undefined until the timeseries lands (the scope row stands in its newest covered month); null
   // when the book has no current snapshot at all.
   const defaultMonth = data === null ? undefined : currentIndex >= 0 ? months[currentIndex] : null
+  const editMonth = viewedMonth ?? defaultMonth
   // The viewed snapshot and the one before it, by the dates their balances describe (§T7).
   const viewed = data !== null && months[viewedIndex] !== undefined ? snapshotAt(data, viewedIndex) : null
   const before = data !== null && viewedIndex >= 1 ? snapshotAt(data, viewedIndex - 1) : null
@@ -668,9 +668,9 @@ export default function NetWorthPage() {
           />
         }
         actions={
-          <button className="button button-primary" onClick={() => navigate('/update')}>
-            <PencilLine size={15} /> Enter month
-          </button>
+          <Link className="button button-primary" to={editMonth ? `/update?month=${editMonth}&step=balances` : '/update'}>
+            <PencilLine size={15} aria-hidden="true" /> {editMonth ? `Enter ${formatMonth(editMonth)} balances` : 'Enter month'}
+          </Link>
         }
         scopeRow={
           <ScopeBar
@@ -678,6 +678,7 @@ export default function NetWorthPage() {
             range
             month={{
               mode: 'view',
+              viewedMonth,
               figures: ribbonFigures,
               // The balances step: this page is about the balances (2026-09-23 spec §T8).
               editHref: (m) => `/update?month=${m}&step=balances`,
@@ -872,7 +873,7 @@ export default function NetWorthPage() {
                     title={movedTitle}
                     inlineTools
                     fill
-                    hint="How each account group — or account — moved net worth from the prior snapshot to this one, largest first. Every bar grows from zero by the size of the move; a loss is drawn outlined, a gain solid, and the label carries the sign. Groups that did not move are left out."
+                    hint="How each account group — or account — moved net worth from the prior snapshot to this one, largest first. Decreases extend left from zero and increases extend right. The signed amount is on the right. Groups that did not move are left out."
                     // The aria follows the TOGGLE: a sentence saying "group" over a chart of
                     // accounts is the one reading a screen-reader user cannot check.
                     ariaLabel={`Horizontal bar chart of how each ${moversBy === 'account' ? 'account' : 'account group'} moved net worth from the prior ${priorNoun} to this one`}

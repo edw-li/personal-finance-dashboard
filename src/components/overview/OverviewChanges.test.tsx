@@ -48,8 +48,19 @@ describe('OverviewChanges — movements named by date (2026-09-23 spec §T1)', (
     mount(ts())
     expect(screen.getByText('Largest account movements since Sep 1 · to Sep 22 (provisional)')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Brokerage' }).getAttribute('href')).toBe(
-      '/net-worth?section=accounts&month=2026-10-01',
+      '/net-worth?section=accounts&month=2026-10-01&owner=all&drill=brokerage',
     )
+  })
+
+  it('preserves the owner and deep-links the correct account, including a negative mover', () => {
+    const data = ts({ accounts: [ACCOUNT(1, 'Brokerage'), ACCOUNT(2, 'Savings & cash')] })
+    render(<MemoryRouter><OverviewChanges data={data} owner="joint" /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: 'Savings & cash' }).getAttribute('href'))
+      .toBe('/net-worth?section=accounts&month=2026-10-01&owner=joint&drill=savings%20%26%20cash')
+    const [positive, negative] = document.querySelectorAll<HTMLElement>('.movement-track > div')
+    expect(positive.style.left).toBe('50%')
+    expect(negative.style.right).toBe('50%')
+    expect(negative.style.width).toBe('10%')
   })
 
   it('reads plainly between two final 1sts', () => {

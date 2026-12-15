@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 import type { CoverageOut } from '../../types/api'
 import { formatDate, formatMonth } from '../../utils/format'
 import { isStaleQuote } from '../../utils/staleness'
@@ -18,20 +19,31 @@ export default function DataStatusCard({
   asOf,
   coverage,
   comparison,
+  unavailable = false,
 }: {
+  unavailable?: boolean
   asOf: string | null
   coverage?: CoverageOut
   /** The month the Living spending tile compares, and how many eligible months it is compared with. */
   comparison?: { month: string; included: number } | null
 }) {
   const clauses = coverage ? freshnessClauses(coverage) : []
+  const lagging = isStaleQuote(asOf) || clauses.some(c => c.lagging)
+  const incomplete = unavailable || !coverage || !asOf || clauses.some(c => !coverage[c.key].length)
+  const expand = lagging || incomplete
   return (
-    <section className="card overview-data-status">
-      <h2 className="eyebrow">Data status</h2>
+    <details key={String(expand)} className="card overview-data-status" open={expand}>
+      <summary>
+        <h2 className="eyebrow">Data status</h2>
+        <span className={lagging ? 'status-lagging' : undefined}>
+          {lagging ? 'Check dates' : incomplete ? 'Partial data' : 'Feed dates'}
+          <ChevronDown size={15} aria-hidden="true" />
+        </span>
+      </summary>
       <dl className="data-status-list">
         <div className="data-status-row">
           <dt>{asOf ? 'Prices as of' : 'Prices'}</dt>
-          <dd className={isStaleQuote(asOf) ? 'stale' : undefined}>{asOf ? formatDate(asOf) : 'never refreshed'}</dd>
+          <dd className={isStaleQuote(asOf) ? 'stale' : undefined}>{asOf ? formatDate(asOf) : unavailable ? 'unavailable' : 'never refreshed'}</dd>
         </div>
         {clauses.map((clause) => (
           <div className="data-status-row" key={clause.key}>
@@ -46,6 +58,6 @@ export default function DataStatusCard({
           {comparison.included === 1 ? 'month' : 'months'}.
         </p>
       )}
-    </section>
+    </details>
   )
 }

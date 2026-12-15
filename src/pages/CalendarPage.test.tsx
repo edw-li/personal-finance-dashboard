@@ -324,6 +324,20 @@ describe('CalendarPage — month, views, grid', () => {
     )
   })
 
+  it('opens a phone on List and preserves an explicit Grid selection', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    try {
+      renderPage(fixtureEvents(), '/calendar')
+      await screen.findByText('Payday')
+      expect(screen.queryByRole('grid')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Grid' }))
+      expect(url()).toBe('/calendar?view=grid')
+      await screen.findByRole('grid')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('?view=list renders the accessible list with amounts instead of the grid', async () => {
     renderPage(fixtureEvents(), '/calendar?view=list')
     await screen.findByText('Payday')

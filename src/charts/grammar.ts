@@ -46,6 +46,8 @@ export const GRID_VARIANTS = {
   noLegend: { left: 70, right: 24, top: 16, bottom: 28 },
   endLabel: { left: 70, right: 84, top: 40, bottom: 28 },
   horizontal: { left: 130, right: 40, top: 8, bottom: 28 },
+  movements: { left: 104, right: 76, top: 8, bottom: 28 },
+  spendingCallouts: { left: 58, right: 74, top: 68, bottom: 28 },
   heatmap: { left: 130, right: 24, top: 8, bottom: 96 },
   fan: { left: 76, right: 24, top: 40, bottom: 28 },
   fanEndLabel: { left: 76, right: 84, top: 40, bottom: 28 },

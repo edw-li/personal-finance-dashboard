@@ -78,7 +78,7 @@ export default function MetricInspector({ evidence }: { evidence: MetricEvidence
   )
 }
 
-export function MetricInfoButton({ evidence }: { evidence: MetricEvidence }) {
+export function MetricInfoButton({ evidence, triggerId }: { evidence: MetricEvidence; triggerId?: string }) {
   const panel = useDetailPanel()
   const [inline, setInline] = useState(false)
   const id = `metric:${evidence.id}`
@@ -93,7 +93,7 @@ export function MetricInfoButton({ evidence }: { evidence: MetricEvidence }) {
   }, [id, evidence, update])
   useEffect(() => () => close?.(id), [id, close])
   return <>
-    <button type="button" className="metric-info-button" aria-label={`About this number: ${evidence.label}`} aria-expanded={panel ? panel.activeId === id : inline} onClick={() => {
+    <button type="button" id={triggerId} title={`View breakdown for ${evidence.label}`} className="metric-info-button" aria-label={`About this number: ${evidence.label}`} aria-expanded={panel ? panel.activeId === id : inline} onClick={() => {
       if (panel) panel.open({ id, title: evidence.label, content: <MetricInspector evidence={evidence} />, size: 'm' })
       else setInline((value) => !value)
     }}><ReceiptText size={15} aria-hidden="true" /></button>

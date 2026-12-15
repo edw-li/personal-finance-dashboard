@@ -292,12 +292,33 @@ describe('recentSpendOption', () => {
     expect(average.data).toEqual([150, 150, 150])
     expect((average.data as number[])[0]).toBe(spendStats(feed).avg12)
     expect((option as unknown as { legend: { type: string } }).legend.type).toBe('plain')
-    expect(gridOf(option)).toEqual(GRID_VARIANTS.default)
+    expect(gridOf(option)).toEqual(GRID_VARIANTS.endLabel)
+    expect(average).toMatchObject({ endLabel: { show: true, formatter: '12-mo avg\n$150' } })
     // A 14-month feed: months[1..12] = 200…1300, mean 750 — the tile's figure again,
     // not the drawn window's 850.
     const long = { months: monthsFrom('2025-01-01', 14), totals: totalsFrom(14) }
     expect((seriesOf(recentSpendOption(long))[1].data as number[])[0]).toBe(750)
     expect((seriesOf(recentSpendOption(long))[1].data as number[])[0]).toBe(spendStats(long).avg12)
+  })
+
+  it('keeps the true scale, marks adjacent peaks once each and distinguishes selection from missing data', () => {
+    const months = monthsFrom('2026-01-01', 7)
+    const feed = { months, totals: ['0', '50', '50', '100', '300', '50', '500'] }
+    const [bars] = seriesOf(recentSpendOption(feed, 12, new Set([months[0]]), {
+      todayIso: '2026-07-05', selectedMonth: months[3],
+    }))
+    expect(bars.data?.[3]).toMatchObject({ value: 100, itemStyle: { color: PALETTE[0] } })
+    expect(bars).toMatchObject({
+      markArea: { data: [[{ xAxis: 3 }, { xAxis: 3 }]] },
+      markPoint: { data: [
+        { coord: [4, 300], label: { show: true } },
+        { coord: [3, 100], label: { show: false } },
+      ] },
+    })
+    const [short] = seriesOf(recentSpendOption({ months: months.slice(0, 3), totals: ['0', '10', '1000'] },
+      12, new Set(), { selectedMonth: months[0] }))
+    expect(short).toMatchObject({ markArea: { data: [[{ xAxis: 0 }, { xAxis: 0 }]] } })
+    expect(short).not.toHaveProperty('markPoint.data')
   })
 
   it('drops the reference when there is no month before the latest to average', () => {

@@ -175,3 +175,16 @@
 }
 .mx-editor-label { flex-basis: 100%; }
 .mx-editor-bar .error-banner { margin: 0; }
+
+/* Leave the best-rate background and opaque sticky cells in place under the tint. */
+.refined-page .rewards-matrix :is(tr[data-row] > td, [data-column]) {
+  background-image: linear-gradient(var(--accent-wash), var(--accent-wash));
+}
+.rewards-matrix :is(th[data-column], tr[data-row] > .col-identity, tfoot [data-column]) {
+  color: var(--link-ink);
+}
+.rewards-matrix tr[data-row] > td[data-column] {
+  outline: 2px solid var(--link-ink);
+  outline-offset: -2px;
+}
+.rewards-matrix td[tabindex] { cursor: crosshair; }

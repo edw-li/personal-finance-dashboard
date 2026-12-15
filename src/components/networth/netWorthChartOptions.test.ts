@@ -341,33 +341,26 @@ const MOVED = ts({
   group_totals: { ...ts().group_totals, cash: ['100.00', '110.00', '140.00'], taxable: ['300.00', '310.00', '410.00'], liability: ['-50.00', '-40.00', '-80.00'] },
   net_worth: ['550.00', '590.00', '690.00'],
 })
-type MoversRead = { yAxis: { data: string[]; inverse: boolean }; tooltip: { formatter: (p: unknown) => string }
-  series: { name: string; barMaxWidth: number; label: { formatter: (p: { dataIndex: number }) => string }
-    data: { value: number; itemStyle: { color: string; borderColor?: string }; label: { position: string } }[] }[] }
+type MoversRead = { yAxis: [{ data: string[]; inverse: boolean }, { axisLabel: { formatter: (v: string, i: number) => string } }]; tooltip: { formatter: (p: unknown) => string }
+  series: { name: string; barMaxWidth: number
+    data: { value: number; itemStyle: { color: string; borderColor?: string } }[] }[] }
 const movers = (option: unknown) => option as MoversRead
 
 describe('netWorthMoversOption — Groups', () => {
   it('draws one bar per group that moved, largest first, signed at its outer end', () => {
     const option = movers(netWorthMoversOption(MOVED, 2, 'group'))
     // Four rows, not seven: a group that did not move is a label with no bar.
-    expect(option.yAxis.data).toEqual(['Taxable', 'Liabilities', 'Cash', 'Pre-tax'])
-    expect(option.yAxis.inverse).toBe(true) // the largest mover on TOP
+    expect(option.yAxis[0].data).toEqual(['Taxable', 'Liabilities', 'Cash', 'Pre-tax'])
+    expect(option.yAxis[0].inverse).toBe(true) // the largest mover on TOP
     const [bars] = option.series
     expect([bars.name, bars.barMaxWidth]).toEqual(['Change', 24])
-    // MAGNITUDES from one baseline (2026-09-07): a loss grows right like a gain and is drawn HOLLOW —
-    // the entity's colour as a border round a transparent fill — so the sign never sends a bar
-    // left into the category-label gutter, and the signed cap label still says which way it went.
-    expect(bars.data.map((d) => d.value)).toEqual([100, 40, 30, 10])
-    expect(bars.data.map((d) => d.itemStyle.color)).toEqual([GROUP_COLORS.taxable, 'transparent', GROUP_COLORS.cash, GROUP_COLORS.pre_tax])
-    expect(bars.data[1].itemStyle.borderColor).toBe(GROUP_COLORS.liability)
-    expect(bars.data.map((d) => d.label.position)).toEqual(['right', 'right', 'right', 'right'])
-    expect([0, 1].map((i) => bars.label.formatter({ dataIndex: i }))).toEqual(['+$100', '-$40'])
+    expect(bars.data.map(d => d.value)).toEqual([100, -40, 30, 10])
+    expect(bars.data.map(d => d.itemStyle.color)).toEqual([GROUP_COLORS.taxable, GROUP_COLORS.liability, GROUP_COLORS.cash, GROUP_COLORS.pre_tax])
+    expect([0, 1].map(i => option.yAxis[1].axisLabel.formatter(String(i), i))).toEqual(['+$100', '-$40'])
   })
-  // 2026-12-09 dialog surfaces spec §3.5 (review C4): the bar is a magnitude, the figure is signed —
-  // the explain dialog prints the tooltip's own lead, and a loss never reads as a gain.
-  it("carries each mover's signed change as its explainValue: the dialog prints the tooltip's lead", () => {
+
+  it('keeps the dialog and tooltip signed for a decrease', () => {
     const option = netWorthMoversOption(MOVED, 2, 'group')
-    expect(movers(option).series[0].data.map((d) => [d.value, (d as { explainValue?: number }).explainValue])).toEqual([[100, 100], [40, -40], [30, 30], [10, 10]])
     const selection = selectionFromOption(option!, { seriesIndex: 0, dataIndex: 1, name: 'Liabilities' }, 'net-worth-movers', { unit: { unit: 'USD' } })
     expect(selection).toMatchObject({ label: 'Liabilities', values: [{ label: 'Change', value: -40, unit: 'USD' }] })
     const lead = tooltipRows(movers(option).tooltip.formatter({ dataIndex: 1 })).lead

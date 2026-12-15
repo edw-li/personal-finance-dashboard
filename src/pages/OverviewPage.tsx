@@ -1,11 +1,13 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, ClipboardCheck, DatabaseBackup, FileText, RefreshCw } from 'lucide-react'
+import CalendarSourceIcon from '../components/calendar/CalendarSourceIcon'
 import { Link, NavLink } from 'react-router-dom'
 import { fetchCalendar } from '../api/calendar'
 import { fetchCoverage } from '../api/coverage'
 import { fetchLots } from '../api/espp'
 import { fetchSummary, fetchTimeseries } from '../api/netWorth'
 import type { OwnerScope } from '../api/netWorth'
+import type { ChartSelection } from '../types/metrics'
 import { fetchMoneyFlow } from '../api/overview'
 import { fetchDividends, fetchHistory, fetchHoldings } from '../api/portfolio'
 import { fetchMatrix, fetchYearly } from '../api/spending'
@@ -18,7 +20,7 @@ import ChartCard from '../components/ChartCard'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
 import { chipAmount, eventKey } from '../components/calendar/calendarView'
-import { attentionItems, reviewAttentionItems } from '../components/overview/attention'
+import { attentionItems, reviewAttentionItems, type AttentionItem } from '../components/overview/attention'
 import DataStatusCard from '../components/overview/DataStatusCard'
 import { netWorthComponents } from '../components/overview/netWorthReceipt'
 import { netWorthHeadline, receiptAsOf, recordedSentence } from '../components/networth/headline'
@@ -57,6 +59,8 @@ import {
 import PageFrame from '../components/shell/PageFrame'
 import ScopeBar, { HOUSEHOLD_SNAPSHOT } from '../components/shell/ScopeBar'
 import { useScope } from '../components/shell/useScope'
+import { useChartLink } from '../components/useChartLink'
+import type { EChartEventParams } from '../components/EChart'
 import { useChartDecals } from '../components/useChartDecals'
 import StatTile from '../components/StatTile'
 import useOverviewResource from '../components/overview/useOverviewResource'
@@ -92,6 +96,7 @@ import type {
   TaxYearOut,
 } from '../types/api'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatMonth, formatPct } from '../utils/format'
+import { dayChangeLabel } from '../utils/staleness'
 import { currentYear, todayIso } from '../utils/months'
 import { toneOf } from '../utils/tone'
 import '../components/panels.css'
@@ -181,6 +186,22 @@ function scopeName(owner: Exclude<OwnerScope, null>): string {
   if (owner === 'joint') return 'Joint'
   const household = getSnapshot<HouseholdOut>(HOUSEHOLD_SNAPSHOT)
   return household?.people.find((person) => person.id === owner)?.name ?? 'this person'
+}
+
+function AttentionLink({ item }: { item: AttentionItem }) {
+  const review = item.key.startsWith('review-')
+  const scheduled = item.tone === 'todo' || item.key === 'espp-reset'
+  const Icon = review ? ClipboardCheck : scheduled ? CalendarClock : item.key.startsWith('backup-')
+    ? DatabaseBackup : item.to.startsWith('/taxes') ? FileText : item.to === '/portfolio' ? ChartNoAxesCombined : CircleAlert
+  const action = item.key.startsWith('update-') ? 'Update' : item.key.startsWith('backup-') ? 'Check' : 'Review'
+  const tone = review ? 'is-review' : scheduled ? 'is-todo' : 'is-warning'
+  return (
+    <NavLink className={`attention-item ${tone}`} to={item.to}>
+      <Icon size={16} aria-hidden="true" />
+      <span>{item.text}</span>
+      <span className="attention-action">{action}</span>
+    </NavLink>
+  )
 }
 
 export default function OverviewPage() {
@@ -347,16 +368,22 @@ export default function OverviewPage() {
   const patterns = useChartDecals()
   // A month whose spending is only partly entered keeps that look after it has ended (2026-09-23
   // spec §T12) — `time.flows_due` from the coverage the spending group already fetched.
+  const stats = data.matrix ? spendStats(data.matrix, notEntered) : null
+  const [inspectedMonth, setInspectedMonth] = useState<string | null>(null)
+  const inspectSpending = useCallback((selection: ChartSelection | null) => {
+    setInspectedMonth(selection?.kind === 'period' ? selection.period : null)
+  }, [])
   const bars = useMemo(
     () =>
       data.matrix
         ? recentSpendOption(data.matrix, RECENT_SPEND_MONTHS, notEntered, {
             todayIso: spendToday,
+            selectedMonth: inspectedMonth ?? stats?.month,
             patterns,
             flowsDue: data.coverage?.time?.flows_due,
           })
         : null,
-    [data, notEntered, spendToday, patterns],
+    [data, notEntered, spendToday, patterns, inspectedMonth, stats?.month],
   )
   // The bars' '*', said in words under the card (code review 13): which kind of partial it marks.
   const spendFootnote = data.matrix
@@ -400,17 +427,7 @@ export default function OverviewPage() {
   // `totals.unrealized_gl` lesson).
   const totals = data.holdings?.totals
   const asOf = data.holdings?.as_of ?? null
-  // Audit item 15: the day change is the newest quote's move against ITS prior close, so
-  // "today" is a claim about that quote and not about the moment the page is read — on a
-  // Sunday, or after a failed refresh, the tile was still calling Friday's move today's.
-  // latest_quote_at is the NEWEST stamp (as_of is the oldest, the staleness clock); the
-  // fallback is stale-tab armor only, since server-side both derive from one quote list.
-  const quoteDay = (data.holdings?.latest_quote_at ?? asOf)?.slice(0, 10) ?? null
-  // Carries its own leading space so a missing quote date omits the WORD rather than
-  // guessing "today" — with no quote on file there is no day to name (review round).
-  const dayChangeWhen =
-    quoteDay === null ? '' : quoteDay === todayIso() ? ' today' : ` on ${formatDate(quoteDay)}`
-  const stats = data.matrix ? spendStats(data.matrix, notEntered) : null
+  const dayChangeWhen = dayChangeLabel(data.holdings?.latest_quote_at, asOf)
   // The SERVER's year (2026-09-23 spec §W11): the product clock's, never the browser's.
   const taxYear = currentYear()
   const tax = data.taxes ? pickTaxSummary(data.taxes.years, taxYear) : null
@@ -543,10 +560,18 @@ export default function OverviewPage() {
               : ' (est.)'
         }`
 
+  // Only link the points the tiles actually describe. In a person scope the
+  // household performance line has no matching personal value.
+  const netLink = useChartLink<number>(nwTrend)
+  const spendLink = useChartLink<number>(bars)
+  const valueLink = useChartLink<string>(perf)
+  const netIndex = data.ts?.months.indexOf(summary?.month ?? '') ?? -1
+  const spendIndex = data.matrix?.months.slice(-RECENT_SPEND_MONTHS).indexOf(stats?.month ?? '') ?? -1
   const tileElements = {
     net_worth: wealth.busy && data.summary === undefined ? <GhostTile hero /> : (
               <StatTile
                 hero
+                preview={netIndex >= 0 ? netLink.row(netIndex, { seriesIndex: 0, dataIndex: netIndex }) : undefined}
                 // Named by the day the balances describe, with what the change spans (2026-09-23
                 // spec §T1): "as of Sep 22" + Provisional + "since Sep 1 · 21 days", or
                 // "· September: Sep 1 → Oct 1" between two final 1sts. Never "MoM".
@@ -576,6 +601,7 @@ export default function OverviewPage() {
     portfolio: investments.busy && data.holdings === undefined ? <GhostTile /> : (
               <StatTile
                 label="Portfolio"
+                preview={owner === null && perf ? valueLink.row('value', { seriesIndex: 0 }) : undefined}
                 // Holdings hang off accounts, so the scope with none has no portfolio
                 // either — the hero beside it carries the sentence, and a second copy of
                 // it in this row would be noise (audit item 11).
@@ -591,13 +617,14 @@ export default function OverviewPage() {
                     : undefined
                 }
                 tone={emptyScopeNote !== null ? 'neutral' : toneOf(totals?.day_change_amount)}
-                hint="Market value of every priced holding at the latest quotes, and today's move vs the prior close."
+                hint="Market value of every priced holding at the latest quotes, and the latest move vs the prior close."
                 evidence={data.holdings ? metricReceipt({ id: 'portfolio_value', label: 'Portfolio value', value: totals?.market_value ?? null, definition: 'Shares held multiplied by available prices. Missing quotes are excluded from priced value; quote dates can differ from refresh time.', scope: owner ?? 'Household', as_of: asOf, source_link: `/portfolio${owner === null ? '' : `?owner=${owner}`}`, completeness: (totals?.unpriced_count ?? 0) > 0 ? 'mixed' : 'complete', warnings: (totals?.unpriced_count ?? 0) > 0 ? [`${totals!.unpriced_count} holdings have no price.`] : [], components: [{ label: 'Unpriced holdings', value: totals?.unpriced_count ?? 0, unit: 'count' }] }) : undefined}
               />
     ),
     living_spending: spending.busy && data.matrix === undefined ? <GhostTile /> : (
               <StatTile
                 label="Living spending"
+                preview={spendIndex >= 0 && !cashflowOnly ? spendLink.row(spendIndex, { seriesIndex: 0, dataIndex: spendIndex }) : undefined}
                 badge={reviewState !== undefined && reviewState !== 'closed' ? REVIEW_LABELS[reviewState] : undefined}
                 value={cashflowOnly ? '—' : formatCurrency(stats?.total)}
                 delta={owner === null ? spendDelta?.text : [spendDelta?.text, 'Household'].filter(Boolean).join(' · ')}
@@ -617,7 +644,7 @@ export default function OverviewPage() {
               />
     )
   }
-  const changes = <OverviewChanges data={data.ts} current={changesCurrent} />
+  const changes = <OverviewChanges owner={owner} data={data.ts} current={changesCurrent} />
   const history = data.history
   const checkpoint = history?.dates.at(-1)
   const context = {
@@ -652,6 +679,9 @@ export default function OverviewPage() {
         option={emptyScopeNote !== null ? null : nwTrend}
         empty={emptyScopeNote ?? 'No snapshots yet.'}
         exportName="net-worth-trend"
+        instanceRef={netLink.instanceRef}
+        onHover={({ dataIndex }: EChartEventParams) => netLink.fromChart(dataIndex)}
+        onHoverEnd={netLink.clearChart}
         selectionUnit={SELECTION_UNITS.overviewNetWorthTrend}
         csv={data.ts ? () => netWorthTrendCsv(data.ts!) : undefined}
         height={260}
@@ -794,6 +824,9 @@ export default function OverviewPage() {
                 option={perf}
                 empty="No performance history yet."
                 exportName="portfolio-performance"
+                instanceRef={valueLink.instanceRef}
+                onHover={({ seriesIndex, seriesName }: EChartEventParams) => valueLink.fromChart(seriesIndex === 0 || seriesName === 'Live' ? 'value' : undefined)}
+                onHoverEnd={valueLink.clearChart}
                 selectionUnit={SELECTION_UNITS.portfolioHistory}
                 onWidth={onPerfWidth}
                 csv={data.history ? () => portfolioHistoryCsv(data.history!, { startingBalance: 'omit' }) : undefined}
@@ -826,12 +859,16 @@ export default function OverviewPage() {
                 // latest), which is also the figure the spend tile compares against — the
                 // hint has to name that window, not "their average", or one label reads as
                 // two numbers (F14).
-                hint="Living spending in the recent recorded months. The reference is the previous 12-calendar-month eligible average for the latest reviewed or adopted historical month."
+                hint="Living spending in the recent recorded months. The reference is the previous 12-calendar-month eligible average for the latest reviewed or adopted historical month. Dots mark spending at least twice the median of four or more complete, positive months shown."
                 ariaLabel="Bar chart of living spending with the previous 12-month eligible average"
                 option={bars}
                 empty="No spending months yet."
                 exportName="recent-spending"
+                instanceRef={spendLink.instanceRef}
+                onHover={({ seriesIndex, dataIndex }: EChartEventParams) => spendLink.fromChart(seriesIndex === 0 ? dataIndex : undefined)}
+                onHoverEnd={spendLink.clearChart}
                 selectionUnit={SELECTION_UNITS.overviewRecentSpend}
+                onSelectionChange={inspectSpending}
                 csv={data.matrix ? () => recentSpendCsv(data.matrix!, RECENT_SPEND_MONTHS, { todayIso: spendToday, flowsDue: data.coverage?.time?.flows_due }) : undefined}
                 height={260}
                 fill={active === 'spending' || undefined}
@@ -888,8 +925,8 @@ export default function OverviewPage() {
           <>
             <ScopeBar owner />
             <OverviewCustomize value={layout} onChange={applyLayout} start={charts.includes(start) ? start : 'net_worth'} onStart={changeStart} />
-            <button type="button" className="button" onClick={reload}>
-              <RefreshCw size={14} aria-hidden="true" />Refresh
+            <button type="button" className="button overview-utility" onClick={reload} aria-label="Refresh" title="Refresh">
+              <RefreshCw size={15} aria-hidden="true" /><span>Refresh</span>
             </button>
           </>
         }
@@ -909,6 +946,17 @@ export default function OverviewPage() {
         </div>
         {data !== null && (
           <>
+            {attention.length > 0 && (
+              <button className="overview-attention-jump" type="button" onClick={() => {
+                const section = document.getElementById('overview-attention')
+                section?.focus({ preventScroll: true })
+                section?.scrollIntoView({ block: 'start' })
+              }}>
+                <ClipboardCheck size={16} aria-hidden="true" />
+                Needs attention ({attention.length})
+                <span aria-hidden="true">↓</span>
+              </button>
+            )}
             {/* Steady (2026-09-25 polish spec §4.3): the badge line and one delta line are reserved, so a
                 ghost row stands at the landed height and a scope switch never resizes the strip. */}
             <div className="kpi-row kpi-row-steady metric-strip">{layout.tiles.map(id => <Fragment key={id}>{tileElements[id]}</Fragment>)}</div>
@@ -954,24 +1002,13 @@ export default function OverviewPage() {
                     </p>
                   </section>
                 )}
-                <section className="card overview-attention"><h2 className="eyebrow">Needs attention</h2>
-            {/* The dashboard's to-do list: each line is a condition the snapshot itself
-                proves and a link to where it gets fixed. The card always renders: with an
-                empty list it reads "No outstanding data checks.", or says which feeds have
-                not answered yet — a card that vanished would read the same as one that
-                failed to load. */}
-            {attention.length > 0 && (
-              <nav className="attention-strip" aria-label="Needs attention">
-                {attention.map((item) => (
-                  // A part of the monthly update that is due but not late is a to-do: neutral,
-                  // the same link (2026-09-23 spec §T3); everything else keeps the amber accent.
-                  <NavLink key={item.key} className={`attention-item${item.tone === 'todo' ? ' is-todo' : ''}`} to={item.to}>
-                    {item.text} →
-                  </NavLink>
-                ))}
-              </nav>
-            )}
-
+                <section id="overview-attention" tabIndex={-1} className="card overview-attention">
+                  <h2 className="eyebrow">Needs attention</h2>
+                  {attention.length > 0 && (
+                    <nav className="attention-strip" aria-label="Needs attention">
+                      {attention.map(item => <AttentionLink key={item.key} item={item} />)}
+                    </nav>
+                  )}
                   {attention.length === 0 && <p className="drill-hint">{wealth.data && investments.data && spending.data && planning.data ? 'No outstanding data checks.' : 'Additional checks are waiting for their data feeds.'}</p>}
                 </section>
                 <div className="card up-next overview-agenda">
@@ -1005,8 +1042,11 @@ export default function OverviewPage() {
                           const amount = chipAmount(event)
                           const row = (
                             <>
-                              <span className="up-next-date">{formatDate(event.date)}</span>{' '}
-                              {event.label}
+                              <span className="up-next-marker"><CalendarSourceIcon source={event.source} /></span>
+                              <time className="up-next-date" dateTime={event.date} aria-current={event.date === todayIso() ? 'date' : undefined}>
+                                {event.date === todayIso() && 'Today · '}{formatDate(event.date)}
+                              </time>
+                              <span className="up-next-name">{event.label}</span>
                               {amount !== null && <span className="up-next-amount num">{amount}</span>}
                             </>
                           )
@@ -1033,6 +1073,7 @@ export default function OverviewPage() {
                 </div>
                 <DataStatusCard
                   asOf={asOf}
+                  unavailable={!data.holdings || !!investments.error || !!spending.error}
                   coverage={data.coverage}
                   comparison={
                     spendingEvidence.data?.review

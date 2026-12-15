@@ -1,3 +1,13 @@
+import { formatDate } from './format'
+import { todayIso } from './months'
+
+/** Quote timestamps name bar dates. The newest available bar dates the daily
+ *  move, while the oldest dates the freshness warning. */
+export function dayChangeLabel(newest: string | null | undefined, oldest: string | null) {
+  const day = (newest ?? oldest)?.slice(0, 10)
+  return !day ? '' : day === todayIso() ? ' today' : ` on ${formatDate(day)}`
+}
+
 // Single copy (percent.ts precedent): the holdings table and the overview freshness cue
 // must call a quote stale on the same day, or the two screens disagree about the same row.
 // quoted_at is the BAR date (UTC midnight) — compare DATES, not instants, or a Friday bar

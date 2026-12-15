@@ -40,6 +40,18 @@ const chipVisible = (name: RegExp) => chips().some((c) => name.test(c.getAttribu
 const years = () => [...document.querySelectorAll('.ribbon-year')].map((el) => el.textContent)
 
 describe('MonthRibbon 2.0', () => {
+  it('names the month on the phone control and preserves it through disclosure and paging', () => {
+    mount({ selected: '2026-07-01' })
+    const toggle = screen.getByRole('button', { name: /Choose month, Jul 2026/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(screen.getByRole('group', { name: 'Month coverage' }).id)
+    fireEvent.click(document.querySelector('.ribbon-page')!)
+    fireEvent.click(toggle)
+    expect(toggle.textContent).toContain('Jul 2026')
+  })
+
   it('shows twelve chips ending at the anchor, with two-tone coverage and a today ring', () => {
     mount()
     const all = chips()

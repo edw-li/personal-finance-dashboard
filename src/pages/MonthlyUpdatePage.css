@@ -570,3 +570,10 @@
    Month-actions kebab holding that part's delete — the Review head's grammar. */
 .step-head { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin-bottom: .9rem; }
 .step-head .eyebrow { margin: 0; }
+
+/* Keep the totals in normal flow on short viewports and while the soft keyboard is up. */
+.monthly-update-page :is(input, textarea) { scroll-margin-bottom: 6rem; }
+@media (max-width: 720px), (max-height: 600px) {
+  .monthly-update-page .entry-footer { position: static; }
+  .monthly-update-page :is(input, textarea) { scroll-margin-bottom: 1.5rem; font-size: 1rem; }
+}

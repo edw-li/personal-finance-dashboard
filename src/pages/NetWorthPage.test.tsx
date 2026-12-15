@@ -35,7 +35,7 @@ vi.mock('../components/EChart', async () => {
           stack?: string
           markLine?: { data?: { xAxis?: string }[] }
         }[]
-        yAxis?: { data?: string[] }
+        yAxis?: { data?: string[] } | { data?: string[] }[]
       }
       ariaLabel?: string
       onLegendChange?: (selected: Record<string, boolean>) => void
@@ -47,7 +47,7 @@ vi.mock('../components/EChart', async () => {
         'aria-label': ariaLabel,
         'data-series': (option.series ?? []).map((s) => s.name ?? '').join('|'),
         'data-stacks': (option.series ?? []).map((s) => s.stack ?? '-').join('|'),
-        'data-categories': (option.yAxis?.data ?? []).join('|'),
+        'data-categories': ((Array.isArray(option.yAxis) ? option.yAxis[0] : option.yAxis)?.data ?? []).join('|'),
         'data-marriage': (option.series ?? [])
           .flatMap((s) => s.markLine?.data ?? [])
           .map((d) => d.xAxis ?? '')
@@ -546,6 +546,9 @@ describe('NetWorthPage — shell scope', () => {
     expect(await screen.findByRole('button', { name: 'Back to latest balances' })).toBeTruthy()
     // The other verb on a viewed month: the wizard, by link rather than by selection — at the
     // step this page is about (2026-09-23 spec §T8).
+    expect(screen.getByRole('link', { name: 'Enter Jul 2026 balances' }).getAttribute('href')).toBe(
+      '/update?month=2026-07-01&step=balances',
+    )
     expect(screen.getByRole('link', { name: 'Edit Jul 2026 in the wizard' }).getAttribute('href')).toBe(
       '/update?month=2026-07-01&step=balances',
     )

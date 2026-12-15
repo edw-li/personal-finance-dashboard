@@ -31,6 +31,28 @@ function editor(onSaveRates = vi.fn().mockResolvedValue(undefined)) {
 }
 
 describe('Polish L7 matrix editor', () => {
+  it('tracks both axes, including missing rates, and returns to keyboard focus after hover', () => {
+    const cards = [CARD, { ...CARD, id: 2, slug: 'other', name: 'Other' }]
+    const categories = [CATEGORY, { ...CATEGORY, id: 2, slug: 'gas', name: 'Gas' }]
+    const weights = new Map([[1, 4000], [2, 1000]])
+    render(<ConfirmProvider><RewardsMatrix cards={cards} categories={categories} rates={[RATE]}
+      result={optimize(toMathCards(cards), toMathCategories(categories, weights), toMathRates([RATE]))}
+      weights={weights} ownerNames={new Map()} busy={false} onCardClick={vi.fn()} onSaveRates={vi.fn()} /></ConfirmProvider>)
+    const cell = document.getElementById('mx-cell-1-1')!
+    const missing = document.getElementById('mx-cell-2-2')!
+    fireEvent.pointerOver(missing)
+    expect(missing.closest('tr[data-row]')).toBeTruthy()
+    expect(document.querySelectorAll('[data-column]')).toHaveLength(4)
+    expect(document.querySelector('tfoot [data-column]')?.getAttribute('data-earnings')).toBe('other')
+    fireEvent.pointerOut(missing)
+    expect(document.querySelector('[data-row]')).toBeNull()
+    fireEvent.keyDown(cell, { key: 'ArrowDown' })
+    expect(document.activeElement?.id).toBe('mx-cell-1-2')
+    fireEvent.pointerOver(cell)
+    fireEvent.pointerOut(cell)
+    expect(document.querySelector('tr[data-row] [data-column]')).toBe(document.activeElement)
+  })
+
   it('focuses the picked multiplier, returns to the cell on Escape and confirms discard', async () => {
     const { cell } = editor()
     const input = screen.getByLabelText('Multiplier')

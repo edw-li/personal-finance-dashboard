@@ -56,6 +56,7 @@ describe('CalendarGrid', () => {
   it('is an ARIA grid with one tab stop on the active day and a Week header', () => {
     mount()
     expect(screen.getByRole('grid', { name: 'Sep 2026 calendar' })).toBeTruthy()
+    expect(screen.getByRole('gridcell', { current: 'date' }).getAttribute('data-day')).toBe('2026-09-03')
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
       'Sun',
       'Mon',

@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react'
+import { Menu, Search, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom'
 import { markLanded } from '../prefs/LandingRedirect'
@@ -120,6 +120,30 @@ function LayoutContent() {
   // added. Reads only — no state, so a measurement can never cost a render — and the
   // writes are ref writes inside an effect, which is where they belong.
   const navRef = useRef<HTMLElement>(null)
+  const menuRef = useRef<HTMLButtonElement>(null)
+  const [menuLocation, setMenuLocation] = useState<string | null>(null)
+  const menuOpen = menuLocation === locationKey
+  useEffect(() => {
+    if (!menuOpen) return
+    function dismiss(event: Event) {
+      const target = event.target as Node
+      if (navRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setMenuLocation(null)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      setMenuLocation(null)
+      menuRef.current?.focus()
+    }
+    document.addEventListener('keydown', escape)
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('keydown', escape)
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [menuOpen])
   const indicatorRef = useRef<HTMLDivElement>(null)
   // Whether a measurement has already been committed. The FIRST placement is where the bar
   // LIVES, not a move: a cold load onto /spending would otherwise sweep the accent down
@@ -205,7 +229,11 @@ function LayoutContent() {
             <span>Search…</span>
             <kbd aria-label={isMac ? 'Command K' : 'Control K'}>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
-          <nav aria-label="Primary" ref={navRef}>
+          <button className="sidebar-menu" type="button" ref={menuRef} aria-expanded={menuOpen}
+            aria-controls="primary-pages" onClick={() => setMenuLocation(menuOpen ? null : locationKey)}>
+            {menuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />} Pages
+          </button>
+          <nav id="primary-pages" aria-label="Primary" ref={navRef}>
             {/* Decorative: aria-current already announces the current page, and a second
                 announcement would read the same fact twice. */}
             <div className="nav-indicator" ref={indicatorRef} aria-hidden="true" />
@@ -226,6 +254,7 @@ function LayoutContent() {
                     to={to}
                     end={to === '/'}
                     className="nav-link"
+                    onClick={() => setMenuLocation(null)}
                     onMouseEnter={() => prefetchRoute(to)}
                     onFocus={() => prefetchRoute(to)}
                   >

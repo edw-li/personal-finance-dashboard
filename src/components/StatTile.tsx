@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import InfoHint from './InfoHint'
 import ProportionTrack from './ProportionTrack'
@@ -133,6 +133,10 @@ export default function StatTile({
             : tone === 'negative'
               ? '▼'
               : ''
+  // One native control, with the amount as a second click target. Keep the
+  // existing keyboard stop, focus return and receipt details together.
+  const triggerId = useId()
+  const Value = evidence ? 'label' : 'div'
   const clauses = delta === undefined ? [] : clausesOf(delta)
   const glyphSpan = glyph ? <span className="stat-delta-glyph" aria-hidden="true">{glyph} </span> : null
   return (
@@ -147,18 +151,18 @@ export default function StatTile({
               <span className="stat-label-info">
                 {'\u00a0'}
                 {hint !== undefined && evidence === undefined && <InfoHint text={hint} />}
-                {evidence !== undefined && <MetricInfoButton evidence={evidence} />}
+                {evidence !== undefined && <MetricInfoButton evidence={evidence} triggerId={triggerId} />}
               </span>
             )}
           </span>
         </div>
         {badge !== undefined && <span className="stat-badge" data-status={evidence?.completeness}>{badge}</span>}
       </div>
-      <div className="stat-value">
+      <Value className="stat-value" htmlFor={evidence ? triggerId : undefined}>
         {/* The figure is what .stat-value's container width sizes (panels.css). */}
         <span ref={figure} className="stat-value-figure">{display ?? value}</span>
         {unit !== undefined && <span className="stat-value-unit"> {unit}</span>}
-      </div>
+      </Value>
       {/* Always present, empty without a delta: the line is the row's, not this tile's. */}
       <div className={`stat-delta stat-delta-${tone ?? 'neutral'}`}>
         {clauses.length === 1 && (

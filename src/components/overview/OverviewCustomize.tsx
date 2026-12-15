@@ -132,7 +132,7 @@ export default function OverviewCustomize({ value, onChange, start, onStart }: {
   }, [open])
   const done = () => { setOpen(false); triggerRef.current?.focus() }
   return <div className="overview-customize">
-    <button ref={triggerRef} type="button" className="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((current) => !current)}><SlidersHorizontal size={14} aria-hidden="true" />Customize</button>
+    <button ref={triggerRef} type="button" className="button overview-utility" aria-label="Customize" title="Customize" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((current) => !current)}><SlidersHorizontal size={15} aria-hidden="true" /><span>Customize</span></button>
     {open && <div ref={surfaceRef} className="popover-surface overview-customize-menu" role="dialog" aria-label="Customize overview">
       <CustomizeGroup legend="Summary tiles" all={OVERVIEW_TILES} visible={value.tiles} keepOne onChange={(tiles) => onChange({ ...value, tiles })} />
       <p className="drill-hint">Choose which charts appear as tabs and set the order for Show all. Net worth is always available.</p>

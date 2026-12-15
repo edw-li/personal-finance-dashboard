@@ -1,4 +1,6 @@
 import { Link } from 'react-router-dom'
+import type { OwnerScope } from '../../api/netWorth'
+import { ownerToParam } from '../shell/useScope'
 import type { NetWorthTimeseries } from '../../types/api'
 import { formatAsOf } from '../../utils/asOf'
 import { formatCurrency } from '../../utils/format'
@@ -12,7 +14,7 @@ export function recordedBalanceMovers(data: NetWorthTimeseries | undefined, inde
     const current = values?.[index], prior = values?.[index - 1]
     if (current == null || prior == null) return []
     const cents = Math.round((Number(current) - Number(prior)) * 100)
-    return cents === 0 ? [] : [{ id: account.id, label: account.name, change: cents / 100 }]
+    return cents === 0 ? [] : [{ id: account.id, slug: account.slug, label: account.name, change: cents / 100 }]
   }).sort((a, b) => Math.abs(b.change) - Math.abs(a.change) || a.id - b.id).slice(0, 3)
 }
 
@@ -27,7 +29,9 @@ function movementsSince(data: NetWorthTimeseries, index: number): string {
 export default function OverviewChanges({
   data,
   current,
+  owner = null,
 }: {
+  owner?: OwnerScope
   data?: NetWorthTimeseries
   /** The server's current snapshot month — the one the net-worth tile shows (2026-09-23 spec
    *  §K2, §0.4(b)): null when none is current, undefined when the server did not say. Never
@@ -43,10 +47,14 @@ export default function OverviewChanges({
       <p className="drill-hint">Largest account movements {movementsSince(data, index)}</p>
       <ul className="overview-movers">{movers.map(item => (
         <li key={item.id}>
-          <Link to={`/net-worth?section=accounts&month=${data.months[index]}`}>{item.label}</Link>
+          <Link to={`/net-worth?section=accounts&month=${data.months[index]}&owner=${ownerToParam(owner)}&drill=${encodeURIComponent(item.slug)}`}>{item.label}</Link>
           <span>{item.change > 0 ? '+' : '−'}{formatCurrency(Math.abs(item.change))}</span>
           <div className="movement-track" aria-hidden="true">
-            <div style={{ width: `${Math.abs(item.change) / largest * 100}%`, background: item.change > 0 ? 'var(--positive)' : 'var(--negative)' }} />
+            <div style={{
+              width: `${Math.abs(item.change) / largest * 50}%`,
+              [item.change > 0 ? 'left' : 'right']: '50%',
+              background: item.change > 0 ? 'var(--positive)' : 'var(--negative)',
+            }} />
           </div>
         </li>
       ))}</ul>

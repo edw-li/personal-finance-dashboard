@@ -36,6 +36,7 @@ import {
   stripPersonSuffix,
   visibleEvents,
 } from '../components/calendar/calendarView'
+import CalendarSourceIcon from '../components/calendar/CalendarSourceIcon'
 import { useDetailPanel } from '../components/details/DetailPanelProvider'
 import Dialog from '../components/dialog/Dialog'
 import PageFrame from '../components/shell/PageFrame'
@@ -119,7 +120,11 @@ export default function CalendarPage() {
   const { scope, setScope } = useScope({ month: true })
   const month = scope.month ?? currentMonthIso()
   const [searchParams, setSearchParams] = useSearchParams()
-  const view: ViewMode = searchParams.get('view') === 'list' ? 'list' : 'grid'
+  // Pick a default only on arrival. Rotation must not change an open event's view.
+  const [phoneArrival] = useState(() => window.matchMedia?.('(max-width: 640px)')?.matches === true)
+  const requestedView = searchParams.get('view')
+  const view: ViewMode = requestedView === 'list' || requestedView === 'grid'
+    ? requestedView : phoneArrival ? 'list' : 'grid'
 
   const [data, setData] = useState<{ month: string; payload: CalendarResponse } | null>(() => {
     const seeded = getSnapshot<CalendarResponse>(calendarKey(month))
@@ -323,7 +328,7 @@ export default function CalendarPage() {
   // month it did not know about.
   const setView = (next: ViewMode) => {
     const params = new URLSearchParams(searchParams)
-    if (next === 'list') params.set('view', 'list')
+    if (next === 'list' || phoneArrival) params.set('view', next)
     else params.delete('view')
     setSearchParams(params, { replace: true })
   }
@@ -780,7 +785,10 @@ export default function CalendarPage() {
                   <ul className="cal-list">
                     {listGroups.map(([day, dayEvents]) => (
                       <li key={day}>
-                        <span className="cal-list-date">{formatDate(day)}</span>
+                        <span className="cal-list-date" aria-current={day === todayIso() ? 'date' : undefined}>
+                          {formatDate(day)}
+                          {day === todayIso() && <span className="cal-today-label">Today</span>}
+                        </span>
                         <ul>
                           {dayEvents.map((event) => {
                             const key = eventKey(event)
@@ -793,10 +801,11 @@ export default function CalendarPage() {
                                   data-event-key={event.key}
                                   data-custom-event-id={event.id ?? undefined}
                                   className={`row-toggle cal-list-item${event.hidden ? ' is-hidden' : ''}${event.done ? ' is-done' : ''}`}
-                                  style={{ borderLeftColor: SOURCE_COLORS[event.source] }}
+                                  style={{ borderLeftColor: SOURCE_COLORS[event.source], '--event-color': SOURCE_COLORS[event.source] } as React.CSSProperties}
                                   aria-expanded={isOpen}
                                   onClick={() => setOpenListKey(isOpen ? null : key)}
                                 >
+                                  <span aria-hidden="true"><CalendarSourceIcon source={event.source} /></span>
                                   {event.label}
                                   {event.hidden && <span className="cal-list-detail"> (hidden)</span>}
                                   {amount !== null && (

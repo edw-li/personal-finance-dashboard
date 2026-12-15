@@ -12,6 +12,7 @@ import {
   BAR_MARKS,
   LINE,
   WASH,
+  compactMoney,
   grid,
   moneyAxis,
   monthAxis,
@@ -166,6 +167,8 @@ export function notEnteredMonths(
 }
 
 export interface RecentSpendOptions {
+  /** Inspected period, falling back to the spending tile's month on Overview. */
+  selectedMonth?: string | null
   /** The product's today (utils/months todayIso): a month whose last day is after it is in
    *  progress and drawn as such (2026-09-23 spec §C5). Absent, no month is. */
   todayIso?: string | null
@@ -176,11 +179,28 @@ export interface RecentSpendOptions {
   flowsDue?: readonly FlowsPartOut[] | null
 }
 
+// A visual cue only. The previous-12-month comparison still comes from spendStats.
+// In a cluster, label the highest bar and mark the others without overlapping text.
+function spendingPeaks(totals: number[], blank: Set<number>, partial: Set<number>) {
+  const complete = totals.flatMap((value, i) =>
+    value > 0 && Number.isFinite(value) && !blank.has(i) && !partial.has(i) ? [{ value, i }] : [])
+  if (complete.length < 4) return []
+  complete.sort((a, b) => b.value - a.value)
+  const mid = Math.floor(complete.length / 2)
+  const twiceMedian = complete[mid].value + complete[Math.floor((complete.length - 1) / 2)].value
+  const labelled: number[] = []
+  return complete.filter(({ value }) => value >= twiceMedian).map(({ value, i }) => {
+    const show = labelled.every(j => Math.abs(j - i) >= Math.ceil(totals.length / 3))
+    if (show) labelled.push(i)
+    return { name: 'High spending', coord: [i, value], value, label: { show, formatter: compactMoney(value) } }
+  })
+}
+
 export function recentSpendOption(
   matrix: SpendingDisplay,
   months = RECENT_SPEND_MONTHS,
   notEntered: ReadonlySet<string> = NO_MONTHS,
-  { todayIso = null, patterns = false, flowsDue = null }: RecentSpendOptions = {},
+  { selectedMonth, todayIso = null, patterns = false, flowsDue = null }: RecentSpendOptions = {},
 ): EChartsOption | null {
   if (matrix.months.length === 0) return null
   const start = Math.max(0, matrix.months.length - months)
@@ -208,9 +228,13 @@ export function recentSpendOption(
     gap: true,
     marked: new Set([...partial].map((i) => formatMonth(shown[i]))),
   })
-  const labels = axis.data.map((label, i) =>
-    blank.has(i) ? { value: label, textStyle: { color: OTHER_SERIES_COLOR } } : label,
-  )
+  const selected = shown.indexOf(selectedMonth ?? '')
+  const peaks = spendingPeaks(totals, blank, partial)
+  const labels = axis.data.map((label, i) => {
+    if (blank.has(i)) return { value: label, textStyle: { color: OTHER_SERIES_COLOR } }
+    if (i === selected) return { value: label, textStyle: { color: INK, fontWeight: 'bold' as const } }
+    return label
+  })
   // F14: the reference is spendStats' OWN avg12 — the mean of the twelve months STRICTLY
   // BEFORE the latest one — not the mean of the drawn window. The spend tile prints that
   // number under the same words ("over/under $X 12-mo avg"), and the label on this line
@@ -225,11 +249,17 @@ export function recentSpendOption(
   // The reference grammar's dashes, drawn in INK rather than its muted grey: the bars wear the
   // neutral grey (TOTAL_SPEND), and a grey line would share their legend key and vanish where
   // it crosses a bar (the 2026-09-23 review's decision). The fixtures declare the dash.
-  const average = mean === null ? [] : [{ ...referenceLine(AVERAGE_SERIES, totals.map(() => mean)), color: INK }]
+  const average = mean === null ? [] : [{
+    ...referenceLine(AVERAGE_SERIES, totals.map(() => mean)), color: INK,
+    endLabel: { show: true, formatter: `12-mo avg\n${compactMoney(mean)}`, color: INK, lineHeight: 15, distance: 16 },
+  }]
   return {
-    grid: grid(),
+    grid: grid(peaks.length ? 'spendingCallouts' : average.length ? 'endLabel' : 'default'),
     legend: legendFor(1 + average.length),
-    xAxis: { ...axis, data: labels },
+    xAxis: {
+      ...axis, data: labels,
+      axisLabel: { ...axis.axisLabel, ...(selected === shown.length - 1 ? { showMaxLabel: true } : {}) },
+    },
     yAxis: moneyAxis(),
     tooltip: axisTooltip({
       unit: 'money',
@@ -250,13 +280,22 @@ export function recentSpendOption(
         name: SPEND_SERIES,
         ...BAR_MARKS,
         color: TOTAL_SPEND,
-        data: totals.map((value, i) =>
-          blank.has(i)
-            ? { value, itemStyle: HOLLOW_BAR }
-            : partial.has(i)
-              ? { value, itemStyle: partialItemStyle(TOTAL_SPEND, patterns) }
-              : value,
-        ),
+        // The band also identifies a selected zero without inventing a nonzero bar.
+        markArea: selected < 0 ? undefined : {
+          silent: true, itemStyle: { color: PALETTE[0], opacity: 0.1 },
+          data: [[{ xAxis: selected }, { xAxis: selected }]],
+        },
+        markPoint: !peaks.length ? undefined : {
+          silent: true, symbol: 'circle', symbolSize: 7, itemStyle: { color: INK },
+          label: { position: 'top', color: INK, backgroundColor: SURFACE, padding: [2, 4], fontWeight: 'bold' },
+          data: peaks,
+        },
+        data: totals.map((value, i) => {
+          if (blank.has(i)) return { value, itemStyle: HOLLOW_BAR }
+          const color = i === selected ? PALETTE[0] : TOTAL_SPEND
+          if (partial.has(i)) return { value, itemStyle: partialItemStyle(color, patterns) }
+          return i === selected && value !== 0 ? { value, itemStyle: { color } } : value
+        }),
       },
       ...average,
     ],

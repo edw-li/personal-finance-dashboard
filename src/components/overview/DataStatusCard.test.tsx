@@ -30,7 +30,7 @@ it('lists the four clocks as definition rows, ambers the overdue feeds and state
     time: copyInOctober('2026-10-16'),
   }
   render(<DataStatusCard asOf={quoted} coverage={late} comparison={{ month: '2026-07-01', included: 12 }} />)
-  expect(screen.getByRole('heading', { name: 'Data status' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Data status' }).closest('details')?.open).toBe(true)
   expect(value('Prices as of').textContent).toBe(formatDate(quoted))
   expect(value('Prices as of').className).not.toContain('stale')
   expect(value('Balances as of').textContent).toBe('Sep 22 — provisional, for Oct 1 · overdue — confirm or update them')
@@ -46,6 +46,9 @@ it('trails the balances without amber while nothing is overdue — the routine',
   setServerToday('2026-10-03')
   render(<DataStatusCard asOf={daysAgo(1)} coverage={{ ...coverage, time: copyInOctober('2026-10-03') }} />)
   expect(document.querySelectorAll('.stale')).toHaveLength(0)
+  expect(document.querySelector('details')?.open).toBe(false)
+  document.querySelector('summary')?.click()
+  expect(document.querySelector('details')?.open).toBe(true)
 })
 
 it('ambers a stale quote, and says a feed never started without amber', () => {
@@ -61,5 +64,6 @@ it('ambers a stale quote, and says a feed never started without amber', () => {
 it('says the quotes were never refreshed when there is no quote date', () => {
   render(<DataStatusCard asOf={null} />)
   expect(value('Prices').textContent).toBe('never refreshed')
+  expect(document.querySelector('details')?.open).toBe(true)
   expect(document.querySelectorAll('dt')).toHaveLength(1)
 })

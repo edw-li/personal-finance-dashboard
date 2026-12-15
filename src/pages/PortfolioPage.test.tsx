@@ -101,6 +101,7 @@ import {
   reorderTransactions,
 } from '../api/portfolio'
 import { fetchPriceHistory, fetchRefreshStatus, fetchSparklines, refreshPrices } from '../api/prices'
+import { todayIso } from '../utils/months'
 import { formatDate, formatDateTime } from '../utils/format'
 import { addDays } from '../utils/months'
 
@@ -1151,6 +1152,18 @@ const isoDaysAgo = (daysAgo: number) => {
   return `${d.toISOString().slice(0, 10)}T20:00:00Z`
 }
 
+it.each([
+  { newest: '2020-08-27', oldest: '2020-08-25', when: ' on Aug 27, 2020' },
+  { newest: null, oldest: '2020-08-25', when: ' on Aug 25, 2020' },
+  { newest: null, oldest: null, when: '' },
+  { newest: todayIso(), oldest: '2020-08-25', when: ' today' },
+])('dates the day change by the newest available quote ($when)', async ({ newest, oldest, when }) => {
+  vi.mocked(fetchHoldings).mockResolvedValue({ ...holdingsOut(), latest_quote_at: newest, as_of: oldest })
+  renderPage()
+  const value = await screen.findByText('Portfolio value')
+  expect(value.closest('.stat-tile')?.textContent).toContain(`$10${when} (`)
+})
+
 it('tones the header amber when the oldest quote is stale and names both clocks', async () => {
   vi.mocked(fetchHoldings).mockResolvedValue({
     ...holdingsOut(),
@@ -1468,7 +1481,7 @@ describe('PortfolioPage — tiles per view', () => {
     await screen.findByText('Portfolio value')
     const delta = (label: string) => screen.getByText(label, { selector: '.stat-label-text' }).closest('.stat-tile')?.querySelector('.stat-delta')?.textContent
     expect(delta('Cost basis')).toBe('1 holding')
-    expect(delta('Portfolio value')).toMatch(/^▲ \$10 today \(/)
+    expect(delta('Portfolio value')).toMatch(/^▲ \$10 on Aug 27, 2026 \(/)
     expect(delta('Dividend entries')).toBe('$60/yr expected')
   })
 

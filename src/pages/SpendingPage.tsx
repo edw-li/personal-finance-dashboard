@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { PencilLine } from 'lucide-react'
 import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
@@ -134,7 +134,6 @@ function otherOutflows(tax: string | undefined, transfers: string | undefined): 
 }
 
 export default function SpendingPage() {
-  const navigate = useNavigate()
   const views = useLocalSections(SECTIONS, 'overview', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('trend') ? 'trends' : hash.includes('budget') ? 'budgets' : undefined })
   const cached = getSnapshot<SpendingSnapshot>(SNAPSHOT_KEY)
   const [matrix, setMatrix] = useState<SpendingMatrix | null>(cached?.matrix ?? null)
@@ -549,18 +548,17 @@ export default function SpendingPage() {
     [matrix],
   )
 
+  const defaultMonth = views.section === 'budgets' ? budgetsMonth : matrix === null ? undefined : (matrix.default_month ?? null)
+  const editMonth = detailMonth ?? defaultMonth
   return (
     <div className="page spending-page refined-page">
       <PageFrame
         title="Spending"
         sections={<LocalSectionNav state={views} label="Spending views" />}
         actions={
-          <button
-            className="button button-primary"
-            onClick={() => navigate('/update?step=spending')}
-          >
-            <PencilLine size={15} /> Enter month
-          </button>
+          <Link className="button button-primary" to={editMonth ? `/update?month=${editMonth}&step=spending` : '/update?step=spending'}>
+            <PencilLine size={15} aria-hidden="true" /> {editMonth ? `Enter ${formatMonth(editMonth)} spending` : 'Enter month'}
+          </Link>
         }
         scopeRow={
           <ScopeBar
@@ -574,7 +572,7 @@ export default function SpendingPage() {
               editHref: (month) => `/update?month=${month}&step=spending`,
               // The month on screen with nothing picked (2026-09-23 spec §T8): the last complete
               // month, or on Budgets the card's own month — what Edit opens and Back returns to.
-              defaultMonth: views.section === 'budgets' ? budgetsMonth : matrix === null ? undefined : (matrix.default_month ?? null),
+              defaultMonth,
               // Named only when there is one: a book with no complete month yet goes "Back to
               // latest" — the page as it opens (code review minor 2).
               backLabel:

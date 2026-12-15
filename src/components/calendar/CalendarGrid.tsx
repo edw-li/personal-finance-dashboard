@@ -182,6 +182,7 @@ export default function CalendarGrid({
                 key={day}
                 role="gridcell"
                 data-day={day}
+                aria-current={day === today ? 'date' : undefined}
                 aria-selected={active}
                 aria-label={`${formatDate(day)}, ${sorted.length} ${
                   sorted.length === 1 ? 'event' : 'events'
@@ -209,6 +210,7 @@ export default function CalendarGrid({
                 >
                   {Number(day.slice(8, 10))}
                 </button>
+                {day === today && <span className="cal-today-label" aria-hidden="true">Today</span>}
                 {shown.map((event) => {
                   const isOpen = openKey === event.key
                   const chip = chipParts(event)
@@ -227,7 +229,7 @@ export default function CalendarGrid({
                         // reader read before the split. `chipText` still spells it.
                         aria-label={chipText(event)}
                         title={chipTitle(event)}
-                        style={{ borderLeftColor: SOURCE_COLORS[event.source] }}
+                        style={{ borderLeftColor: SOURCE_COLORS[event.source], '--event-color': SOURCE_COLORS[event.source] } as React.CSSProperties}
                         onClick={(e) => {
                           e.stopPropagation()
                           onToggleEvent(event, e.currentTarget)
