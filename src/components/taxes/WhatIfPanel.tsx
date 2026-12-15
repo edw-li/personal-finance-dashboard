@@ -45,6 +45,7 @@ import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
 import { FeedBanner } from '../shell/Feed'
 import StatTile from '../StatTile'
+import TableScroll from '../TableScroll'
 import { UNIT_KINDS, figureText, isEntry, toBox, toWire } from './inputUnits'
 import { canAddRow, unfinishedCount, useOverrideRows } from './overrideRows'
 import { whatIfDeltaBarOption } from './taxChartOptions'
@@ -549,7 +550,7 @@ export default function WhatIfPanel({
               // that never counts the proceeds — a $59.5K qualified lot read "−$11,651". The
               // totals and the rates stay in the compare table below.
               <>
-                <div className="kpi-row">
+                <div className="kpi-row metric-strip">
                   <StatTile
                     label="Proceeds"
                     value={formatCurrency(saleSummary.proceeds)}
@@ -602,7 +603,7 @@ export default function WhatIfPanel({
                 )}
               </>
             ) : (
-              <div className="kpi-row">
+              <div className="kpi-row metric-strip">
                 <StatTile
                   label="Δ total tax"
                   value={formatCurrency(result.delta.total_tax)}
@@ -647,6 +648,7 @@ export default function WhatIfPanel({
                 diverging around zero so the arms mean the same thing, and null — the card's
                 own empty sentence — when nothing moved at all. */}
             <ChartCard
+              inlineTools
               title="Δ by jurisdiction"
               hint="Each tax line's scenario minus baseline — bars to the left are less tax."
               ariaLabel="Change in tax by jurisdiction, scenario minus baseline"
@@ -681,69 +683,73 @@ export default function WhatIfPanel({
             {saleDetails.length > 0 && (
               <div className="tax-section">
                 <h3 className="eyebrow">Sale legs</h3>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Ticker</th>
-                      <th className="num">Shares</th>
-                      <th className="num">Price</th>
-                      <th className="num">Proceeds</th>
-                      <th className="num">Cost basis</th>
-                      <th className="num">Gain</th>
-                      <th>Term</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {saleDetails.map((detail, i) => (
-                      <tr key={i}>
-                        <td>{detail.ticker}</td>
-                        <td className="num">{formatShares(detail.shares)}</td>
-                        <td className="num">{formatCurrency(detail.price)}</td>
-                        <td className="num">{formatCurrency(detail.proceeds)}</td>
-                        <td className="num">{formatCurrency(detail.cost_basis)}</td>
-                        <td className="num">{formatCurrency(detail.gain)}</td>
-                        <td>{detail.term}</td>
+                <TableScroll label="Sale legs">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Ticker</th>
+                        <th className="num">Shares</th>
+                        <th className="num">Price</th>
+                        <th className="num">Proceeds</th>
+                        <th className="num">Cost basis</th>
+                        <th className="num">Gain</th>
+                        <th>Term</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {saleDetails.map((detail, i) => (
+                        <tr key={i}>
+                          <td>{detail.ticker}</td>
+                          <td className="num">{formatShares(detail.shares)}</td>
+                          <td className="num">{formatCurrency(detail.price)}</td>
+                          <td className="num">{formatCurrency(detail.proceeds)}</td>
+                          <td className="num">{formatCurrency(detail.cost_basis)}</td>
+                          <td className="num">{formatCurrency(detail.gain)}</td>
+                          <td>{detail.term}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableScroll>
               </div>
             )}
             {esppSaleDetails.length > 0 && (
               <div className="tax-section">
                 <h3 className="eyebrow">ESPP legs</h3>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Lot</th>
-                      <th>Sale date</th>
-                      <th className="num">Shares</th>
-                      <th className="num">Sale price</th>
-                      <th className="num">Proceeds</th>
-                      <th className="num">Ordinary income</th>
-                      <th className="num">Adjusted basis</th>
-                      <th className="num">Capital gain</th>
-                      <th>Term</th>
-                      <th>Disposition</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {esppSaleDetails.map((detail, i) => (
-                      <tr key={i}>
-                        <td>{formatDate(detail.purchase_date)}</td>
-                        <td>{formatDate(detail.sale_date)}</td>
-                        <td className="num">{formatShares(detail.shares)}</td>
-                        <td className="num">{formatCurrency(detail.sale_price)}</td>
-                        <td className="num">{formatCurrency(detail.proceeds)}</td>
-                        <td className="num">{formatCurrency(detail.ordinary_income)}</td>
-                        <td className="num">{formatCurrency(detail.adjusted_basis)}</td>
-                        <td className="num">{formatCurrency(detail.capital_gain)}</td>
-                        <td>{detail.term}</td>
-                        <td>{detail.disposition}</td>
+                <TableScroll label="ESPP legs">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Lot</th>
+                        <th>Sale date</th>
+                        <th className="num">Shares</th>
+                        <th className="num">Sale price</th>
+                        <th className="num">Proceeds</th>
+                        <th className="num">Ordinary income</th>
+                        <th className="num">Adjusted basis</th>
+                        <th className="num">Capital gain</th>
+                        <th>Term</th>
+                        <th>Disposition</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {esppSaleDetails.map((detail, i) => (
+                        <tr key={i}>
+                          <td>{formatDate(detail.purchase_date)}</td>
+                          <td>{formatDate(detail.sale_date)}</td>
+                          <td className="num">{formatShares(detail.shares)}</td>
+                          <td className="num">{formatCurrency(detail.sale_price)}</td>
+                          <td className="num">{formatCurrency(detail.proceeds)}</td>
+                          <td className="num">{formatCurrency(detail.ordinary_income)}</td>
+                          <td className="num">{formatCurrency(detail.adjusted_basis)}</td>
+                          <td className="num">{formatCurrency(detail.capital_gain)}</td>
+                          <td>{detail.term}</td>
+                          <td>{detail.disposition}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableScroll>
               </div>
             )}
             <div className="tax-section">

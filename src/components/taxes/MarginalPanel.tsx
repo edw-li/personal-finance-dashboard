@@ -81,6 +81,7 @@ export default function MarginalPanel({
 
   return (
     <ChartCard
+      inlineTools
       title={`Marginal rates — ${summary.year}`}
       hint="Where this year's taxable income (◆) sits in the bracket ladders, and what the next $1,000 of ordinary income costs. Computed in the browser from the stored tables — nothing here is saved."
       ariaLabel="Bracket ladder per jurisdiction with this year’s taxable income marked"

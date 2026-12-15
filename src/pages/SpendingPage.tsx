@@ -822,12 +822,13 @@ export default function SpendingPage() {
             />
           )}
         </LocalSectionPanel>
-        <LocalSectionPanel state={views} section="trends" className="card-grid">
+        <LocalSectionPanel state={views} section="trends" className="card-grid spending-trends">
 
           {/* Long-run half, summary before detail (2026-08-31 audit): the range-windowed
               pair reads right after the budgets that feed the trends chart's step lines;
               the never-windowed full-history pair (heatmap, yearly) closes the page. */}
           <ChartCard
+            inlineTools
             span={trendView === 'all' ? 12 : 6}
             title="Savings rate"
             hint="Two readings of the same month. Total counts the payroll deductions — 401(k), ESPP, HSA — that never reach your take-home; Cash is what was left of the paycheck: (net pay − living spend − tax paid) ÷ net pay. Above the zero line you saved, below it you overspent."
@@ -857,6 +858,7 @@ export default function SpendingPage() {
           />
 
           <ChartCard
+            inlineTools
             // All categories spans the row (NWSP-08/10): the small multiples need the width, and the
             // Savings rate card above takes the full row with it rather than sit beside a hole.
             span={trendView === 'all' ? 12 : 6}

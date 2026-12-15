@@ -4,6 +4,20 @@
   overflow-x: auto;
 }
 
+/* The linked plots must start at the same height. When the category switch
+   crowds the tools, wrap BOTH toolbars. Stacked and expanded charts flow freely. */
+.spending-trends > .span-6 .chart-card-controls .segmented button { padding-inline: .36rem; }
+@container page (67rem <= width < 78rem) {
+  .spending-trends > .span-6 .chart-card-utility .button > svg { display: none; }
+  .spending-trends > .span-6 .chart-card-utility .button { padding-inline: .4rem; }
+}
+@container page (880px <= width < 67rem) {
+  .spending-trends > .span-6 .chart-card-row-export { flex-basis: 100%; }
+}
+@container page (880px <= width < 91rem) {
+  .spending-trends:has(.chart-reset-zoom) > .span-6 .chart-card-row-export { flex-basis: 100%; }
+}
+
 .spending-category-key {
   display: inline-block;
   width: .6rem;

@@ -482,6 +482,8 @@ describe('WhatIfPanel', () => {
     expect(
       screen.getByLabelText('Change in tax by jurisdiction, scenario minus baseline'),
     ).toBeTruthy()
+    expect(screen.getByText('Δ by jurisdiction').closest('.chart-card-header')?.querySelector('.chart-card-utility')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Sale legs' }).tabIndex).toBe(0)
   })
 
   // The kpi row's labels in order — the tile() helper finds one tile, this reads the row.
@@ -1351,6 +1353,7 @@ describe('WhatIfPanel — an ESPP leg sells a slice on a day (2026-12-06 spec §
     )
     await arrive('/taxes?whatif=espp%3A3%3A150.00000%3A12.5%3A2031-06-02')
     const section = (await screen.findByRole('heading', { name: 'ESPP legs' })).closest('.tax-section') as HTMLElement
+    expect(within(section).getByRole('region', { name: 'ESPP legs' }).tabIndex).toBe(0)
     expect(within(section).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
       'Lot',
       'Sale date',

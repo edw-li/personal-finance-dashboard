@@ -453,6 +453,7 @@ describe('SpendingPage — the grammar mounts (charts C3)', () => {
       expect(section.classList.contains('span-6')).toBe(true)
       expect(section.classList.contains('chart-card-fill')).toBe(false)
       expect(section.style.getPropertyValue('--chart-h')).toBe('260px')
+      expect(section.querySelector('.chart-card-header .chart-card-row-export')).not.toBeNull()
     }
     expect(savings.querySelector('.chart-card-header .chart-card-controls')?.childElementCount).toBe(0)
     expect(trends.querySelector('.chart-card-header .chart-card-controls')).not.toBeNull()
@@ -469,6 +470,9 @@ describe('SpendingPage — the grammar mounts (charts C3)', () => {
     expect(card(/^Savings rate$/).classList.contains('span-12')).toBe(true)
     expect(card(/Category trends/).classList.contains('span-12')).toBe(true)
     expect(card(/Category trends/).classList.contains('chart-card-fill')).toBe(false)
+    for (const section of [card(/^Savings rate$/), card(/Category trends/)]) {
+      expect(section.querySelector('.chart-card-header .chart-card-row-export')).not.toBeNull()
+    }
   })
 
   it('the hero tiles follow the VIEWED month, not the latest one', async () => {

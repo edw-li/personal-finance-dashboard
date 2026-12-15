@@ -74,6 +74,8 @@ describe('the form grammar (panels.css)', () => {
     expect(PANELS).toContain('.form-bar-label { font-size: 0.85rem; font-weight: 600; color: var(--text); }')
     expect(PANELS).toContain('.segmented.form-tabs { flex-wrap: wrap; background: var(--surface); }')
     expect(PANELS).toContain('.segmented.form-tabs button { padding: 0.45rem 0.95rem; font-size: 0.88rem; }')
+    expect(PANELS).toContain('.segmented.form-tabs .busy-button { max-width: 100%; justify-content: center; }')
+    expect(PANELS).toContain('.segmented.form-tabs .busy-button-label { flex-wrap: wrap; white-space: normal; justify-content: center; }')
     expect(PANELS).toContain('.segmented.form-tabs button:not(.active, [aria-current="location"]):hover { color: var(--text); }')
   })
 

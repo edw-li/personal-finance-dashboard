@@ -79,6 +79,13 @@ describe('the Tax tables cards (taxes.css)', () => {
     expect(CSS).toContain('.bracket-rate-cell .field-input { width: 6rem; }')
   })
 
+  it('fits the editable columns to each narrow form and reserves room for the remove action', () => {
+    expect(CSS).toContain('.bracket-group form { container: brackets / inline-size; }')
+    expect(CSS).toContain('@container brackets (width < 23rem) { .bracket-table { table-layout: fixed; }')
+    expect(CSS).toContain('.bracket-table th:last-child { width: 2.25rem; }')
+    expect(CSS).toContain('.bracket-table .field-input { width: 100%;')
+  })
+
   // The pressed tab's paint and its focus ring are the form grammar's now (formGrammar.test.ts). The
   // group still draws no sliding indicator, nothing here addresses the tabs without `.segmented`, and
   // a tab's mark keeps its own ink off the accent fill.
@@ -146,9 +153,9 @@ describe('the filing status as a dialog (taxes.css)', () => {
 // — the label, then a 120px box track (two on a married year) — so the boxes line up down a stack;
 // the chip on a line of its own; the total at the foot under a divider, in the text's own ink.
 describe('the Taxes → Inputs cards (taxes.css)', () => {
-  it('lays every row on the label track and one box track, washing it in --fill on hover', () => {
+  it('aligns each label and box and highlights the row on focus and hover', () => {
     expect(CSS).toContain('.tax-input-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 0.1rem 0.5rem; }')
-    expect(CSS).toContain('.tax-input-row:hover { background: var(--fill); border-radius: 4px; }')
+    expect(CSS).toContain('.tax-input-row:focus-within, .tax-input-row:hover { background: var(--fill); border-radius: 4px; }')
     expect(CSS).toContain(
       '.tax-input-note { grid-column: 1; grid-row: 2; min-width: 0; color: var(--muted); font-size: 0.72rem; line-height: 1.35; }',
     )

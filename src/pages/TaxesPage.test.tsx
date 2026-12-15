@@ -2873,6 +2873,9 @@ describe('TaxesPage — section order (2026-08-31 audit)', () => {
     const marginal = screen.getByText(`Marginal rates — ${thisYear}`)
     const trend = screen.getByText('Tax composition by year')
     expectInDocumentOrder(totals, willIOwe, marginal, trend)
+    for (const title of [marginal, trend]) {
+      expect(title.closest('.chart-card-header')?.querySelector('.chart-card-row-export')).toBeTruthy()
+    }
     expect(screen.queryByTestId('whatif-panel')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'What-if' }))
     expect(await screen.findByTestId('whatif-panel')).toBeTruthy()

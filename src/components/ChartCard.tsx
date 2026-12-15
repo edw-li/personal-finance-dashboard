@@ -469,7 +469,7 @@ export default function ChartCard({
         <div className="chart-card-utility">
           {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
           {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={expanded ? closeExpanded : () => setExpanded(true)}>{expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}{expanded ? 'Close expanded chart' : 'Expand'}</button>}
-          {zoomable && zoom.manual && <button type="button" className="button" onClick={resetZoom}><RotateCcw size={13} aria-hidden="true" />Reset zoom</button>}
+          {zoomable && zoom.manual && <button type="button" className="button chart-reset-zoom" onClick={resetZoom}><RotateCcw size={13} aria-hidden="true" />Reset zoom</button>}
           {inDialog
             ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}><Table2 size={13} aria-hidden="true" />Table</button>
             : <ChartExportMenu

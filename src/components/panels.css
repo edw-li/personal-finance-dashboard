@@ -1565,6 +1565,19 @@
   font-size: 0.88rem;
 }
 
+/* The tab strip clips its contents. Let a long label and its badges wrap
+   inside a single tab, including when a busy indicator takes up space. */
+.segmented.form-tabs .busy-button {
+  max-width: 100%;
+  justify-content: center;
+}
+
+.segmented.form-tabs .busy-button-label {
+  flex-wrap: wrap;
+  white-space: normal;
+  justify-content: center;
+}
+
 .segmented.form-tabs button:not(.active, [aria-current="location"]):hover {
   color: var(--text);
 }
