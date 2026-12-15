@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { SlidersHorizontal } from 'lucide-react'
 import { flushSync } from 'react-dom'
 import { DEFAULT_OVERVIEW_LAYOUT, OVERVIEW_CARDS, OVERVIEW_TILES } from '../../prefs/overviewLayout'
 import type { OverviewCard, OverviewLayout, OverviewTile } from '../../prefs/overviewLayout'
@@ -125,9 +126,10 @@ export default function OverviewCustomize({ value, onChange }: { value: Overview
   }, [open])
   const done = () => { setOpen(false); triggerRef.current?.focus() }
   return <div className="overview-customize">
-    <button ref={triggerRef} type="button" className="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((current) => !current)}>Customize</button>
+    <button ref={triggerRef} type="button" className="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((current) => !current)}><SlidersHorizontal size={14} aria-hidden="true" />Customize</button>
     {open && <div ref={surfaceRef} className="popover-surface overview-customize-menu" role="dialog" aria-label="Customize overview">
       <CustomizeGroup legend="Summary tiles" all={OVERVIEW_TILES} visible={value.tiles} keepOne onChange={(tiles) => onChange({ ...value, tiles })} />
+      <p className="drill-hint">Choose which charts appear as tabs and set the order for Show all. Net worth is always available.</p>
       <CustomizeGroup legend="Deeper views" all={OVERVIEW_CARDS} visible={value.cards} keepOne={false} onChange={(cards) => onChange({ ...value, cards })} />
       <div className="overview-customize-actions">
         <button type="button" className="button" onClick={() => onChange(DEFAULT_OVERVIEW_LAYOUT)}>Reset to defaults</button>

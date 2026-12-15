@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { fetchCalendar } from '../api/calendar'
 import { fetchCoverage } from '../api/coverage'
@@ -63,6 +64,8 @@ import useSpendingEvidence from '../components/metrics/useSpendingEvidence'
 import { FeedBanner } from '../components/shell/Feed'
 import { metricReceipt } from '../utils/metricReceipt'
 import { REVIEW_LABELS } from '../api/monthReview'
+import OverviewFocus, { ChartFacts, type OverviewChart } from '../components/overview/OverviewFocus'
+import type { OverviewView } from '../components/overview/customizeReflow'
 import OverviewChanges from '../components/overview/OverviewChanges'
 import OverviewCustomize from '../components/overview/OverviewCustomize'
 import { childRects, deeperSpans, flipChildren } from '../components/overview/customizeReflow'
@@ -92,6 +95,7 @@ import { formatCurrency, formatCurrencyWhole, formatDate, formatMonth, formatPct
 import { currentYear, todayIso } from '../utils/months'
 import { toneOf } from '../utils/tone'
 import '../components/panels.css'
+import '../theme/refined.css'
 import './OverviewPage.css'
 
 // The complete data shape is assembled from four independent coherent groups:
@@ -439,7 +443,14 @@ export default function OverviewPage() {
   // a card that is not there must not keep the two charts apart. Its skeleton, while those feeds are
   // out, is a card, so it counts.
   const ytdDraws = showYtd || (ytd === null && (wealth.busy || investments.busy || spending.busy))
-  const shownDeeper = layout.cards.filter((id) => id !== 'ytd' || ytdDraws)
+  const [selected, setSelected] = useState<OverviewChart>('net_worth')
+  const [showAll, setShowAll] = useState(false)
+  const charts: OverviewChart[] = ['net_worth', ...layout.cards.filter(id => id !== 'ytd')]
+  // A second tab can change Customize. A removed chart can never stay in focus.
+  const active = charts.includes(selected) ? selected : 'net_worth'
+  const shownDeeper: OverviewView[] = layout.cards
+    .filter(id => id === 'ytd' ? ytdDraws : showAll)
+    .map(id => id === active ? 'net_worth' : id)
   const deeperSpan = deeperSpans(shownDeeper)
   // …and the reflow glides (spec §3.2): the boxes are read in the Customize change handler, BEFORE the
   // new layout commits, and played in a layout effect after it — the page never paints in between. The
@@ -450,6 +461,7 @@ export default function OverviewPage() {
   const tileRow = () => deeperRef.current?.closest('.overview-page')?.querySelector('.kpi-row') ?? null
   const applyLayout = (next: OverviewLayout) => {
     reflowFrom.current = { tiles: childRects(tileRow(), layout.tiles), cards: childRects(deeperRef.current, shownDeeper) }
+    if (active !== 'net_worth' && !next.cards.includes(active)) setSelected('net_worth')
     setLayout(next)
     setLocal('overview_layout', next)
   }
@@ -592,7 +604,60 @@ export default function OverviewPage() {
               />
     )
   }
-  const deeperCards = {
+  const changes = <OverviewChanges data={data.ts} current={changesCurrent} />
+  const history = data.history
+  const checkpoint = history?.dates.at(-1)
+  const context = {
+    net_worth: changes,
+    performance: checkpoint && history && perf ? (
+      <ChartFacts label="Latest household checkpoint" facts={[
+        [`Value · ${formatDate(checkpoint)}`, formatCurrency(history.market_value.at(-1))],
+        ['Cost basis', formatCurrency(history.cost_basis.at(-1))],
+        ['Same deposits in VOO', formatCurrency(history.benchmark?.[history.dates.length - 1])],
+      ]} />
+    ) : null,
+    spending: stats && spendMonth && bars ? (
+      <ChartFacts label="Household living spending" facts={[
+        [`Living spending · ${spendMonth}`, formatCurrency(stats.total)],
+        ['Prior 12-month average', formatCurrency(stats.avg12)],
+      ]} />
+    ) : null,
+    money_flow: flow?.renderable && flow.matched_months?.length ? (
+      <ChartFacts label="Household cash flow for the matched months" facts={[
+        ['Spending · matched months', formatCurrency(flow.total_spend)],
+        ['Cash saved · matched months', formatCurrency(flow.saved)],
+      ]} />
+    ) : null,
+  }
+  const cards = {
+    net_worth: (
+      <ChartCard
+        inlineTools
+        title="Net worth trend"
+        hint="Net worth at every monthly snapshot — the series the Net Worth page breaks down by group."
+        ariaLabel="Line chart of net worth at every monthly snapshot"
+        option={emptyScopeNote !== null ? null : nwTrend}
+        empty={emptyScopeNote ?? 'No snapshots yet.'}
+        exportName="net-worth-trend"
+        selectionUnit={SELECTION_UNITS.overviewNetWorthTrend}
+        csv={data.ts ? () => netWorthTrendCsv(data.ts!) : undefined}
+        height={260}
+        fill
+        selectionAdapter={params => {
+          const index = params.dataIndex
+          if (!data.ts || typeof index !== 'number' || !data.ts.months[index]) return null
+          const month = data.ts.months[index]
+          return { kind: 'period', id: `net-worth:${owner}:${month}`, period: month, label: formatMonth(month), scope: owner ?? 'Household', values: [{ label: 'Net worth', value: data.ts.net_worth[index], unit: 'USD' }], source: { href: `/net-worth?month=${month}${owner === null ? '' : `&owner=${owner}`}`, label: 'Open net worth records' },
+            ...netWorthTrendNotes(data.ts, index) }
+        }}
+        busy={wealth.busy} error={wealth.error} selectionScopeKey={String(owner)}
+        footer={
+          <NavLink className="drill-hint" to="/net-worth">
+            Open net worth →
+          </NavLink>
+        }
+      />
+    ),
     ytd: showYtd && ytd ? (
               <section className="card ytd-card span-12">
                 <h2 className="eyebrow">
@@ -708,6 +773,7 @@ export default function OverviewPage() {
             ) : null,
     performance: (
               <ChartCard
+                inlineTools
                 span={deeperSpan.get('performance') ?? 12}
                 title="Portfolio performance"
                 hint={performanceHint}
@@ -719,6 +785,7 @@ export default function OverviewPage() {
                 onWidth={onPerfWidth}
                 csv={data.history ? () => portfolioHistoryCsv(data.history!, { startingBalance: 'omit' }) : undefined}
                 height={280}
+                fill={active === 'performance' || undefined}
                 busy={investments.busy} error={investments.error} selectionScopeKey={String(owner)}
                 // The row is reserved while the feed is in flight, so the card does not grow
                 // by a line — and shove the cards below it — the moment the sentence lands. A
@@ -739,6 +806,7 @@ export default function OverviewPage() {
     ),
     spending: (
               <ChartCard
+                inlineTools
                 span={deeperSpan.get('spending') ?? 12}
                 title="Recent spending"
                 // The dashed line is spendStats.avg12 (the twelve months BEFORE the
@@ -752,7 +820,8 @@ export default function OverviewPage() {
                 exportName="recent-spending"
                 selectionUnit={SELECTION_UNITS.overviewRecentSpend}
                 csv={data.matrix ? () => recentSpendCsv(data.matrix!, RECENT_SPEND_MONTHS, { todayIso: spendToday, flowsDue: data.coverage?.time?.flows_due }) : undefined}
-                height={240}
+                height={260}
+                fill={active === 'spending' || undefined}
                 busy={spending.busy} error={spending.error}
                 selectionAdapter={params => {
                   if (!data.matrix || typeof params.dataIndex !== 'number') return null
@@ -782,6 +851,7 @@ export default function OverviewPage() {
     money_flow: (
               <MoneyFlowCard
                 flow={flow}
+                fill={active === 'money_flow'}
                 failed={flowFailed}
                 onRetry={() => loadFlow(flowYear)}
                 onYearChange={showFlowYear}
@@ -794,7 +864,7 @@ export default function OverviewPage() {
   }
 
   return (
-    <div className="page overview-page">
+    <div className="page overview-page refined-page">
       <PageFrame
         title="Overview"
         actions={
@@ -803,7 +873,7 @@ export default function OverviewPage() {
              harmless, the body dims to show the work, and seqRef decides which answer
              lands. */
           <><OverviewCustomize value={layout} onChange={applyLayout} /><button type="button" className="button" onClick={reload}>
-            Refresh
+            <RefreshCw size={14} aria-hidden="true" />Refresh
           </button></>
         }
         scopeRow={<ScopeBar owner />}
@@ -825,39 +895,26 @@ export default function OverviewPage() {
           <>
             {/* Steady (2026-09-25 polish spec §4.3): the badge line and one delta line are reserved, so a
                 ghost row stands at the landed height and a scope switch never resizes the strip. */}
-            <div className="kpi-row kpi-row-steady">{layout.tiles.map(id => <Fragment key={id}>{tileElements[id]}</Fragment>)}</div>
+            <div className="kpi-row kpi-row-steady metric-strip">{layout.tiles.map(id => <Fragment key={id}>{tileElements[id]}</Fragment>)}</div>
             <div className="overview-primary">
-              <div className="overview-wealth-column">
-              <ChartCard
-                title="Net worth trend"
-                hint="Net worth at every monthly snapshot — the series the Net Worth page breaks down by group."
-                ariaLabel="Line chart of net worth at every monthly snapshot"
-                option={emptyScopeNote !== null ? null : nwTrend}
-                empty={emptyScopeNote ?? 'No snapshots yet.'}
-                exportName="net-worth-trend"
-                selectionUnit={SELECTION_UNITS.overviewNetWorthTrend}
-                csv={data.ts ? () => netWorthTrendCsv(data.ts!) : undefined}
-                height={220}
-                // The wealth column's elastic card (2026-09-25 polish spec §3.2): the plot grows with
-                // the band from 220px, so "Changes" below keeps its own height.
-                fill
-                selectionAdapter={params => {
-                  const index = params.dataIndex
-                  if (!data.ts || typeof index !== 'number' || !data.ts.months[index]) return null
-                  const month = data.ts.months[index]
-                  return { kind: 'period', id: `net-worth:${owner}:${month}`, period: month, label: formatMonth(month), scope: owner ?? 'Household', values: [{ label: 'Net worth', value: data.ts.net_worth[index], unit: 'USD' }], source: { href: `/net-worth?month=${month}${owner === null ? '' : `&owner=${owner}`}`, label: 'Open net worth records' },
-                    ...netWorthTrendNotes(data.ts, index) }
-                }}
-                busy={wealth.busy} error={wealth.error} selectionScopeKey={String(owner)}
-                footer={
-                  <NavLink className="drill-hint" to="/net-worth">
-                    Open net worth →
-                  </NavLink>
-                }
-              />
-                <OverviewChanges data={data.ts} current={changesCurrent} />
-              </div>
-              <aside className="overview-agenda-column">
+              <OverviewFocus
+                charts={charts}
+                active={active}
+                onSelect={setSelected}
+                showAll={showAll}
+                onToggle={() => setShowAll(value => !value)}
+                flowFailed={flowFailed}
+              >
+                {/* Reset chart-local selection, zoom and table state when the measure changes. */}
+                <Fragment key={active}>
+                  {owner !== null && active !== 'net_worth' && (
+                    <p className="overview-scope-note">Household {active === 'performance' ? 'history' : 'totals'} · owner filter does not apply</p>
+                  )}
+                  {cards[active]}
+                  {context[active]}
+                </Fragment>
+              </OverviewFocus>
+              <aside className="overview-agenda-column" aria-label="Upcoming events and data checks">
                 {emptyBook && (
                   <section className="card overview-start" aria-labelledby="overview-start-title">
                     <h2 className="eyebrow" id="overview-start-title">Start here</h2>
@@ -970,7 +1027,14 @@ export default function OverviewPage() {
                 />
               </aside>
             </div>
-            <div ref={deeperRef} className="overview-deeper card-grid">{layout.cards.map(id => <Fragment key={id}>{deeperCards[id]}</Fragment>)}</div>
+            <div ref={deeperRef} className="overview-deeper card-grid">
+              {shownDeeper.map(id => id === 'net_worth' ? (
+                <div key={id} className="overview-secondary-wealth span-12">
+                  {cards.net_worth}
+                  {changes}
+                </div>
+              ) : <Fragment key={id}>{cards[id]}</Fragment>)}
+            </div>
           </>
         )}
       </PageFrame>

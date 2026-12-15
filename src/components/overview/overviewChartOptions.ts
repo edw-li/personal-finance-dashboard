@@ -21,7 +21,7 @@ import { legendFor } from '../../charts/legend'
 import { drawnPartial, partlyEnteredMonths, periodColumnFor, periodNote, periodSentence } from '../../charts/partlyEntered'
 import { referenceLine } from '../../charts/reference'
 import { explainNotes } from '../../charts/selection'
-import { INK, MUTED, OTHER_SERIES_COLOR, PALETTE } from '../../charts/theme'
+import { INK, MUTED, OTHER_SERIES_COLOR, PALETTE, SURFACE } from '../../charts/theme'
 import { axisTooltip } from '../../charts/tooltip'
 import type { CoverageOut, FlowsPartOut, NetWorthTimeseries, SpendingMatrix, TaxSummaryOut } from '../../types/api'
 import type { ExportTable } from '../../utils/download'
@@ -53,7 +53,16 @@ export function netWorthTrendOption(
       {
         ...LINE,
         name: 'Net worth',
-        ...WASH,
+        // The wash fades into the current surface. Both stops are theme tokens,
+        // so the light palette gets the same shape and the same zero baseline.
+        areaStyle: {
+          ...WASH.areaStyle,
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [{ offset: 0, color: PALETTE[0] }, { offset: 1, color: SURFACE }],
+          },
+        },
+        lineStyle: { width: 2.5 },
         color: PALETTE[0],
         // The provisional point is this line's one symbol: echarts' default ('auto') culls per-point
         // symbols once the month axis thins its labels (about 51 points on the 1280 card) — never

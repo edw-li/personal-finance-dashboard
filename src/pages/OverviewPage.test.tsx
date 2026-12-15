@@ -574,6 +574,13 @@ function renderPage(entry = '/') {
   )
 }
 
+// The multi-chart and reordering tests exercise the expanded view explicitly.
+function renderAllCharts(entry = '/') {
+  const view = renderPage(entry)
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+  return view
+}
+
 // A promise this file settles by hand — the only way to hold two loads in flight at once
 // and choose which one answers first (TaxesPage.test's helper).
 function deferred<T>() {
@@ -705,7 +712,7 @@ describe('OverviewPage tiles', () => {
     vi.mocked(fetchSummary).mockReturnValue(new Promise(() => {}))
     renderPage()
     const row = document.querySelector('.kpi-row') as HTMLElement
-    expect(row.className).toBe('kpi-row kpi-row-steady')
+    expect(row.className).toBe('kpi-row kpi-row-steady metric-strip')
     const ghost = row.querySelector('.stat-tile.skeleton-tile') as HTMLElement
     expect(ghost.classList.contains('stat-tile-hero')).toBe(true)
     expect(ghost.querySelector('.skeleton-delta')).not.toBeNull()
@@ -989,7 +996,7 @@ describe('OverviewPage charts', () => {
     // live category must come from latest_quote_at, or the ping retires the moment the
     // weekly series' last row is newer than the stalest holding.
     serve({ holdings: holdingsOut({ as_of: daysAgo(30), latest_quote_at: quoted }) })
-    renderPage()
+    renderAllCharts()
 
     await screen.findByText(HERO)
     const charts = screen.getAllByTestId('echart')
@@ -1465,7 +1472,7 @@ describe('OverviewPage on an empty database', () => {
         warnings: ['no tax inputs stored for 2031'],
       }),
     })
-    renderPage()
+    renderAllCharts()
 
     await screen.findByText(/No tax inputs are stored for 2031/)
     const hero = within(document.querySelector('.kpi-row') as HTMLElement).getByText('Net worth')
@@ -1568,7 +1575,7 @@ describe('OverviewPage failures', () => {
     // successful load this test needs before the failure still happens, as the revalidation.
     const payload = serve()
     seedOverview(snapshotOf(payload))
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
 
     failAll('overview unavailable')
@@ -1771,7 +1778,7 @@ it('labels a cached empty agenda as the last loaded schedule when refresh fails'
 describe('OverviewPage click-through (2026-08-25 spec §2d)', () => {
   it('spending bars carry the clicked month into the /spending drill deep link', async () => {
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     fireEvent.click(screen.getAllByTestId('echart')[2]) // bars: first of the 12-month slice
     expect(screen.getByTestId('location').textContent).toBe('/?owner=all')
@@ -1788,7 +1795,7 @@ describe('OverviewPage click-through (2026-08-25 spec §2d)', () => {
         totals: [...Array<string>(12).fill('5000.00'), '6000.00'],
       }),
     })
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     fireEvent.click(screen.getAllByTestId('echart')[2])
     expect(screen.getByText('Pinned: Aug 2025')).toBeTruthy()
@@ -1798,7 +1805,7 @@ describe('OverviewPage click-through (2026-08-25 spec §2d)', () => {
 
   it('uses explicit navigation links after inspecting a chart', async () => {
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     fireEvent.click(screen.getAllByTestId('echart')[1])
     expect(screen.getByTestId('location').textContent).toBe('/?owner=all')
@@ -1850,7 +1857,7 @@ describe('OverviewPage — the explain notes say what the tooltip qualifies (rev
       matrix: matrixOut({ months: monthsFrom('2026-07-01', 3), totals: ['4000.00', '4200.00', '0.00'] }),
       coverage: coverageOut({ spending_missing: ['2026-09-01'] }),
     })
-    renderPage()
+    renderAllCharts()
     const bars = await screen.findByLabelText(/Bar chart of living spending/)
     fireEvent.doubleClick(bars)
     expect(notesOf('Sep 2026')).toEqual(['Month to date (in progress)', 'Not entered'])
@@ -1862,7 +1869,7 @@ describe('OverviewPage — the explain notes say what the tooltip qualifies (rev
 it('a money-flow failure dents only its card, and its Retry refetches the flow alone', async () => {
   serve()
   vi.mocked(fetchMoneyFlow).mockRejectedValue(new ApiError('flow down', 500))
-  renderPage()
+  renderAllCharts()
   await screen.findByText(/Couldn't load the money flow/)
   screen.getByText(/Net worth —/) // the snapshot half rendered normally
   expect(screen.queryByRole('alert')).toBeNull() // no page-level banner fired
@@ -1875,7 +1882,7 @@ it('a money-flow failure dents only its card, and its Retry refetches the flow a
 
 it('money-flow year chips refetch the picked year and nothing else', async () => {
   serve()
-  renderPage()
+  renderAllCharts()
   await screen.findByText(`Money flow — ${CURRENT_YEAR}`)
   fireEvent.click(screen.getByRole('button', { name: String(CURRENT_YEAR - 1) }))
   await waitFor(() => expect(fetchMoneyFlow).toHaveBeenLastCalledWith(CURRENT_YEAR - 1))
@@ -1884,7 +1891,7 @@ it('money-flow year chips refetch the picked year and nothing else', async () =>
 
 it('Refresh refetches the money flow alongside the snapshot', async () => {
   serve()
-  renderPage()
+  renderAllCharts()
   await screen.findByText(`Money flow — ${CURRENT_YEAR}`)
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await waitFor(() => expect(fetchMoneyFlow).toHaveBeenCalledTimes(2))
@@ -1898,7 +1905,7 @@ it('does not repopulate isolated financial caches when requests resolve after lo
   const flow = deferred<MoneyFlowOut>()
   vi.mocked(fetchCalendar).mockReturnValue(calendar.promise)
   vi.mocked(fetchMoneyFlow).mockReturnValue(flow.promise)
-  const view = renderPage()
+  const view = renderAllCharts()
   await screen.findByText(HERO)
   // Auth logout clears snapshots before ProtectedRoute unmounts the signed-in shell.
   clearSnapshots()
@@ -1913,7 +1920,7 @@ it('does not repopulate isolated financial caches when requests resolve after lo
   // A new session cannot instantly paint the previous session's late responses.
   vi.mocked(fetchCalendar).mockReturnValue(new Promise(() => {}))
   vi.mocked(fetchMoneyFlow).mockReturnValue(new Promise(() => {}))
-  renderPage()
+  renderAllCharts()
   expect(screen.queryByText('Upcoming event 1')).toBeNull()
   expect(screen.queryByText(`Money flow — ${CURRENT_YEAR}`)).toBeNull()
   expect(screen.getByText('Loading upcoming events...')).toBeTruthy()
@@ -1924,7 +1931,7 @@ describe('OverviewPage — snapshot cache (2026-08-27 spec §1)', () => {
     const payload = serve()
     seedOverview(snapshotOf(payload))
     pendAllSnapshotFetches()
-    const { container } = renderPage()
+    const { container } = renderAllCharts()
     // The hero tile's number is up on the very first paint, with no page skeleton. (The
     // money-flow card carries its OWN status line while its isolated fetch is in flight —
     // that track has no seed here, and it is a card-level state, not the page's.)
@@ -1955,7 +1962,7 @@ describe('OverviewPage — snapshot cache (2026-08-27 spec §1)', () => {
     const payload = serve()
     seedOverview(snapshotOf(payload))
     serve({ summary: summaryOut({ net_worth: '2000000.00' }) })
-    const { container } = renderPage()
+    const { container } = renderAllCharts()
     expect(valueOf(tileFor(HERO))).toBe('$1,234,567.00')
     await waitFor(() =>
       expect(valueOf(tileFor(HERO))).toBe('$2,000,000.00'),
@@ -1969,7 +1976,7 @@ describe('OverviewPage — snapshot cache (2026-08-27 spec §1)', () => {
   it('leaves the charts still when the revalidation payload is identical', async () => {
     const payload = serve()
     seedOverview(snapshotOf(payload))
-    const { container } = renderPage()
+    const { container } = renderAllCharts()
     // The dim lifting is the revalidation landing — .finally runs on every resolution.
     await waitFor(() => expect(container.querySelector('.loading-dim.is-loading')).toBeNull())
     expect(
@@ -2117,7 +2124,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
 
   it('clears the previous owner figures while a new scope loads and keeps household feeds visible', async () => {
     serve()
-    const { container } = renderPage()
+    const { container } = renderAllCharts()
     await waitFor(() => expect(valueOf(tileFor('Portfolio'))).toBe('$812,345.67'))
     await waitFor(() => expect(container.querySelector('.loading-dim.is-loading')).toBeNull())
 
@@ -2196,12 +2203,12 @@ describe('OverviewPage — shell frame and owner scope', () => {
     const livePoint = formatDate(daysAgo(1))
     const perfChart = () => screen.getByLabelText(/Line chart of portfolio value against cost basis/)
 
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     expect(categoriesOf(perfChart())).toContain(livePoint)
 
     cleanup()
-    renderPage('/?owner=2')
+    renderAllCharts('/?owner=2')
     await screen.findByText(HERO)
     // Same holdings payload, same history: only the scope changed, and the ping is gone.
     expect(categoriesOf(perfChart())).not.toContain(livePoint)
@@ -2213,7 +2220,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
     // Both legs start level, as the server's always do (the VOO leg is seeded with the first
     // week's balance): 96,000.00 → 114,421.07 against 96,000.00 → 99,001.13 — $15,419.94 ahead.
     serve({ history: historyOut({ market_value: ['96000.00', '97500.00', '114421.07'] }) })
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     const card = screen
       .getByLabelText(/Line chart of portfolio value against cost basis/)
@@ -2229,7 +2236,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
   it('reserves the lede row with a no-break space while the investments load', async () => {
     serve()
     vi.mocked(fetchHistory).mockImplementation(() => new Promise<never>(() => {}))
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     // No chart yet — the card is its skeleton, found by its title.
     const card = screen.getByText('Portfolio performance').closest('section') as HTMLElement
@@ -2241,7 +2248,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
     const dates = Array.from({ length: 153 }, (_, i) => addDays('2023-10-23', 7 * i))
     const flat = dates.map(() => '1.00')
     serve({ history: historyOut({ dates, market_value: flat, cost_basis: flat, sp500: flat, benchmark: flat }) })
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     const perf = () => screen.getByLabelText(/Line chart of portfolio value against cost basis/)
     await waitFor(() => expect(perf().getAttribute('data-xlabels')).toBe('12')) // quarter starts
@@ -2256,7 +2263,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
     const payload = serve()
     let landSpending: (matrix: typeof payload.matrix) => void = () => {}
     vi.mocked(fetchMatrix).mockImplementation(() => new Promise((resolve) => { landSpending = resolve }))
-    renderPage()
+    renderAllCharts()
     const perf = () => screen.getByLabelText(/Line chart of portfolio value against cost basis/)
     await waitFor(() => expect(perf().getAttribute('data-series')).toContain('Portfolio value'))
     const drawn = perf().getAttribute('data-option')
@@ -2268,7 +2275,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
 
   it('draws the portfolio against the same deposits in VOO only — no starting-balance line', async () => {
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     const perf = screen.getByLabelText(/Line chart of portfolio value against cost basis/)
     expect(perf.getAttribute('data-series')).toBe('Portfolio value|Cost basis|Same deposits in VOO|Live')
@@ -2276,7 +2283,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
 
   it('says so on the two cards an owner scope cannot reach, and nothing when it is All', async () => {
     serve()
-    renderPage('/?owner=2')
+    renderAllCharts('/?owner=2')
     await screen.findByText(HERO)
     // The hint's button is named by its first four words now (motion spec §8), and this
     // caveat is APPENDED to a sentence — so the only place it can be read is the bubble.
@@ -2288,7 +2295,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
     )
 
     cleanup()
-    renderPage('/?owner=all')
+    renderAllCharts('/?owner=all')
     await screen.findByText(HERO)
     expect(hintText(/^About Living spending for the/)).not.toContain('spending has no owner')
     expect(hintText(/^About Portfolio value vs cost/)).not.toContain('weekly checkpoints')
@@ -2325,7 +2332,7 @@ describe('OverviewPage independent groups and preferences', () => {
     // string the refresh assertion below could pin.
     const payload = serve()
     seedOverview(snapshotOf(payload))
-    renderPage()
+    renderAllCharts()
     await spendingTileShowing('$6,000.00')
     vi.mocked(fetchYearly).mockRejectedValueOnce(new ApiError('rollup offline', 503))
     vi.mocked(fetchSummary).mockResolvedValue(summaryOut({ net_worth: '2000000.00' }))
@@ -2343,7 +2350,7 @@ describe('OverviewPage independent groups and preferences', () => {
     const payload = serve()
     const grace = deferred<HoldingsResponse>()
     vi.mocked(fetchHoldings).mockImplementation(owner => owner === 2 ? grace.promise : Promise.resolve(owner === 1 ? holdingsOut({ totals: { ...payload.holdings.totals, market_value: '101.00' } }) : payload.holdings))
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     fireEvent.click(screen.getByLabelText('Line chart of net worth at every monthly snapshot'))
     expect(screen.getByText(`Pinned: ${formatMonth(NW_MONTHS[0])}`)).toBeTruthy()
@@ -2362,14 +2369,14 @@ describe('OverviewPage independent groups and preferences', () => {
     const month = '2026-07-01'
     serve({ matrix: matrixOut({ months: [month], totals: ['0.00'], living_total: ['0.00'], net_pay: ['6000.00'], review_state: ['closed'], eligible_spending: [true], comparison_average: [null], default_month: month }),
       coverage: coverageOut({ spending_empty: [month] }) })
-    renderPage()
+    renderAllCharts()
     await spendingTileShowing('$0.00')
     expect(screen.getByLabelText(/Bar chart of living spending/).getAttribute('data-spending-points')).toBe('[0]')
   })
 
   it('uses the selected eligible month and its exact server comparison rather than the latest raw entry', async () => {
     serve({ matrix: matrixOut({ months: ['2026-06-01', '2026-07-01'], totals: ['9000.00', '15000.00'], living_total: ['3000.00', '4000.00'], comparison_average: ['1234.56', '3000.00'], default_month: '2026-06-01' }) })
-    renderPage()
+    renderAllCharts()
     const tile = await spendingTileShowing('$3,000.00')
     expect(deltaOf(tile)?.textContent).toContain('$1,235 12-mo avg · Jun 2026')
     await waitFor(() => expect(fetchSpendingEvidence).toHaveBeenLastCalledWith('2026-06-01'))
@@ -2381,7 +2388,7 @@ describe('OverviewPage independent groups and preferences', () => {
     const scroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     onTestFinished(() => scroll.mockRestore())
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByText(HERO)
     fireEvent.click(screen.getByText('Customize'))
     // Space · ↓ · Space on Net worth's grip (2026-09-23 drag spec §6): Portfolio now leads.
@@ -2397,7 +2404,7 @@ describe('OverviewPage independent groups and preferences', () => {
     expect(saved.tiles).toEqual(['portfolio', 'net_worth', 'tax'])
     expect(saved.cards).not.toContain('money_flow')
     cleanup()
-    renderPage()
+    renderAllCharts()
     expect(document.querySelector('.kpi-row .stat-label')?.textContent?.trim()).toBe('Portfolio')
     expect(screen.queryByRole('heading', { name: new RegExp(`Money flow.*${CURRENT_YEAR}`) })).toBeNull()
     fireEvent.click(screen.getByText('Customize'))
@@ -2525,10 +2532,79 @@ describe('OverviewPage independent groups and preferences', () => {
   })
 })
 
+describe('Overview chart focus', () => {
+  const tab = (name: string) => screen.getByRole('tab', { name })
+  const toggle = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+
+  it('starts on net worth and changes chart and context with the keyboard without reloading feeds', async () => {
+    serve()
+    renderPage()
+    await screen.findByLabelText(/Line chart of net worth/)
+    expect(screen.getAllByTestId('echart')).toHaveLength(1)
+    expect(tab('Net worth').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText('Changes worth understanding')).toBeTruthy()
+    const agenda = document.querySelector('.overview-agenda-column')
+    const loads = vi.mocked(fetchHistory).mock.calls.length
+    fireEvent.keyDown(tab('Net worth'), { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tab('Portfolio'))
+    const panel = screen.getByRole('tabpanel', { name: 'Portfolio' })
+    expect(tab('Portfolio').getAttribute('aria-controls')).toBe(panel.id)
+    expect(within(panel).getByText('Same deposits in VOO')).toBeTruthy()
+    expect(screen.queryByText('Changes worth understanding')).toBeNull()
+    fireEvent.click(tab('Spending'))
+    expect(screen.getByLabelText(/Bar chart of living spending/)).toBeTruthy()
+    expect(screen.getByText('Prior 12-month average')).toBeTruthy()
+    fireEvent.click(tab('Money flow'))
+    expect(screen.getByRole('heading', { name: /Money flow/ })).toBeTruthy()
+    expect(screen.getAllByTestId('echart')).toHaveLength(1)
+    expect(document.querySelector('.overview-agenda-column')).toBe(agenda)
+    expect(vi.mocked(fetchHistory)).toHaveBeenCalledTimes(loads)
+  })
+
+  it('shows each chart once and keeps Year to date when returning to a single chart', async () => {
+    serve()
+    renderPage()
+    await screen.findByText(HERO)
+    toggle('Show all')
+    for (const label of ['Portfolio', 'Spending', 'Money flow', 'Net worth']) {
+      fireEvent.click(tab(label))
+      const charts = screen.getAllByTestId('echart')
+      expect(charts).toHaveLength(4)
+      expect(new Set(charts.map(chart => chart.getAttribute('aria-label'))).size).toBe(4)
+      expect(screen.getAllByText('Changes worth understanding')).toHaveLength(1)
+    }
+    toggle('Focus one')
+    expect(screen.getAllByTestId('echart')).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: /Year to date/ })).toBeTruthy()
+  })
+
+  it('honors saved chart order, excludes hidden charts and falls back if the active chart is removed', async () => {
+    localStorage.setItem(STORAGE_KEYS.overview_layout, JSON.stringify({
+      tiles: DEFAULT_OVERVIEW_LAYOUT.tiles, cards: ['spending', 'performance'],
+    }))
+    serve()
+    renderPage()
+    await screen.findByText(HERO)
+    expect(screen.getAllByRole('tab').map(el => el.textContent)).toEqual(['Net worth', 'Spending', 'Portfolio'])
+    fireEvent.click(tab('Spending'))
+    toggle('Show all')
+    expect(screen.getAllByTestId('echart')).toHaveLength(3)
+    toggle('Customize')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Recent spending' }))
+    expect(tab('Net worth').getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('tab', { name: 'Spending' })).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Portfolio performance' }))
+    toggle('Done')
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Focus one' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Net worth trend' })).toBeTruthy()
+  })
+})
+
 describe('OverviewPage chart cards (charts C2)', () => {
   it('lays the deeper cards on the card grid — performance and spending side by side, YTD and money flow full width', async () => {
     serve({ yearly: { years: [{ year: CURRENT_YEAR, by_category: [], total: '1.00', net_pay_total: '2.00', savings_rate: '0.5' }] } })
-    renderPage()
+    renderAllCharts()
     // The YTD card is the last of the four to land (it waits on the dividends feed).
     await screen.findByRole('heading', { name: /Year to date/ })
     const deeper = document.querySelector('.overview-deeper') as HTMLElement
@@ -2542,7 +2618,7 @@ describe('OverviewPage chart cards (charts C2)', () => {
 
   it('mounts the three snapshot charts through ChartCard with labels, export rows and the drill links', async () => {
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByText('Net worth trend')
     // The card titles paint before their charts mount (each feed lands on its own), so the charts
     // are waited for rather than read at the title — a load-sensitive flake (2026-09-23 integration).
@@ -2562,7 +2638,7 @@ describe('OverviewPage chart cards (charts C2)', () => {
   it('footnotes the month in progress under Recent spending and names it in the data table', async () => {
     const ahead = addMonths(currentMonthIso(), 1)
     serve({ matrix: matrixOut({ months: [...SPEND_MONTHS.slice(1), ahead] }) })
-    renderPage()
+    renderAllCharts()
     const card = (await screen.findByRole('heading', { name: /Recent spending/ })).closest('.card') as HTMLElement
     await waitFor(() => expect(within(card).getByText('* Month in progress')).toBeTruthy())
     // One caption line: the footnote runs inline before the drill link (the row reserves one).
@@ -2577,18 +2653,18 @@ describe('OverviewPage chart cards (charts C2)', () => {
   })
 
   // 2026-09-25 polish spec §3.2: the elastic card of the wealth column is the trend, which grows its
-  // plot from 220px; "Changes" under it keeps its own height.
+  // plot from 260px; "Changes" under it keeps its own height.
   it('lets the Net worth trend fill the wealth column', async () => {
     serve()
     renderPage()
     const trend = (await screen.findByRole('heading', { name: /Net worth trend/ })).closest('section.chart-card') as HTMLElement
     expect(trend.classList.contains('chart-card-fill')).toBe(true)
-    expect(trend.style.getPropertyValue('--chart-h')).toBe('220px')
+    expect(trend.style.getPropertyValue('--chart-h')).toBe('260px')
   })
 
   it('has no footnote when no shown month is in progress', async () => {
     serve()
-    renderPage()
+    renderAllCharts()
     const card = (await screen.findByRole('heading', { name: /Recent spending/ })).closest('.card') as HTMLElement
     await waitFor(() => expect(within(card).getByLabelText(/Bar chart of living spending/)).toBeTruthy())
     expect(within(card).queryByText('* Month in progress')).toBeNull()
@@ -2605,7 +2681,7 @@ describe('OverviewPage chart cards (charts C2)', () => {
         time: timeStatus(`${after.slice(0, 7)}-03`, { flows_due: [flowsPart(last, { spending: 'partial' })] }),
       }),
     })
-    renderPage()
+    renderAllCharts()
     const card = (await screen.findByRole('heading', { name: /Recent spending/ })).closest('.card') as HTMLElement
     await waitFor(() => expect(within(card).getByText('* Spending partly entered')).toBeTruthy())
     expect(within(card).queryByText('* Month in progress')).toBeNull()
@@ -2629,7 +2705,7 @@ describe('OverviewPage deeper spans follow the chosen order', () => {
   it('runs Recent spending across the row when Portfolio performance is hidden', async () => {
     saveCards(['ytd', 'spending', 'money_flow'])
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByRole('heading', { name: /Recent spending/ })
     expect(spanOf(/Recent spending/)).toBe(12)
   })
@@ -2637,7 +2713,7 @@ describe('OverviewPage deeper spans follow the chosen order', () => {
   it('runs both charts across the row when Money flow sits between them', async () => {
     saveCards(['performance', 'money_flow', 'spending', 'ytd'])
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByRole('heading', { name: /Recent spending/ })
     expect(spanOf(/Portfolio performance/)).toBe(12)
     expect(spanOf(/Recent spending/)).toBe(12)
@@ -2646,7 +2722,7 @@ describe('OverviewPage deeper spans follow the chosen order', () => {
   it('pairs the two charts in either order when they are adjacent', async () => {
     saveCards(['spending', 'performance', 'ytd', 'money_flow'])
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByRole('heading', { name: /Recent spending/ })
     expect(spanOf(/Portfolio performance/)).toBe(6)
     expect(spanOf(/Recent spending/)).toBe(6)
@@ -2658,7 +2734,7 @@ describe('OverviewPage deeper spans follow the chosen order', () => {
     saveCards(['performance', 'ytd', 'spending', 'money_flow'])
     serve()
     vi.mocked(fetchYearly).mockRejectedValue(new ApiError('rollup offline', 503))
-    renderPage()
+    renderAllCharts()
     await screen.findByRole('alert')
     await screen.findByRole('heading', { name: /Recent spending/ })
     expect(screen.queryByRole('heading', { name: /Year to date/ })).toBeNull()
@@ -2676,7 +2752,7 @@ describe('OverviewPage deeper spans follow the chosen order', () => {
       Reflect.deleteProperty(HTMLElement.prototype, 'animate')
     })
     serve()
-    renderPage()
+    renderAllCharts()
     await screen.findByRole('heading', { name: new RegExp(`Money flow.*${CURRENT_YEAR}`) })
     fireEvent.click(screen.getByRole('button', { name: 'Customize' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Money flow' }))
@@ -2712,7 +2788,7 @@ it('folds the money flow by the Spending page\u2019s all-time categories, in the
       ],
     }),
   })
-  renderPage()
+  renderAllCharts()
   await waitFor(() => {
     const flow = screen.getAllByTestId('echart').find((chart) => (chart.getAttribute('data-sankey') ?? '') !== '')
     expect(flow?.getAttribute('data-sankey')).toBe(

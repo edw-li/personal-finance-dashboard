@@ -46,6 +46,7 @@ export default function MoneyFlowCard({
   onYearChange,
   fold = null,
   foldPending = false,
+  fill = false,
 }: {
   flow: MoneyFlowOut | null
   failed: boolean
@@ -53,6 +54,7 @@ export default function MoneyFlowCard({
   onYearChange: (year: number) => void
   fold?: CategoryFold | null
   foldPending?: boolean
+  fill?: boolean
 }) {
   const today = todayIso()
   const option = useMemo(
@@ -63,6 +65,7 @@ export default function MoneyFlowCard({
   const leftOut = flow === null ? null : unmatchedSpendingSentence(flow)
   return (
     <ChartCard
+      inlineTools
       title={flow === null ? 'Money flow' : `Money flow — ${flow.year}`}
       hint="Where the year's money went. Income and taxes are the year's full figures from its tax inputs through the tax engine; take-home cash is the net pay entered, and a dashed node estimates the months without it (hover it for how). The spending fan and Saved cover only the months with both take-home and spending entered — named above the chart — so Saved matches the Year-to-date card's cash saved. Retained equity & other is the residual — ≈ vest shares kept + ESPP contributions + timing between W-2 income and cash."
       ariaLabel={`Sankey diagram of ${flow?.year ?? 'the year'} money flow from income sources through taxes, savings and take-home cash to spending categories`}
@@ -75,6 +78,7 @@ export default function MoneyFlowCard({
       csv={flow === null ? undefined : () => moneyFlowCsv(flow, { fold, todayIso: today })}
       // ~17 nodes at most, so 380px keeps every ribbon legible.
       height={380}
+      fill={fill}
       busy={(flow === null && !failed) || (flow !== null && foldPending)}
       error={failed ? "Couldn't load the money flow." : null}
       lede={lede === null ? undefined : lede}

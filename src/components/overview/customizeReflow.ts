@@ -2,9 +2,13 @@ import type { OverviewCard } from '../../prefs/overviewLayout'
 import { EASE_OUT, MOTION_MS } from '../../theme/motion'
 import { prefersReducedMotion } from '../useReducedMotion'
 
+// Net worth has no saved visibility preference. When another chart leads, it can
+// take that chart's place in the expanded grid without changing the stored order.
+export type OverviewView = OverviewCard | 'net_worth'
+
 /** The deeper views drawn half-width (2026-09-25 polish spec §3.2): the two chart cards that read as
  *  a pair. Every other deeper view runs the full row. */
-export const HALF_WIDTH_CARDS: ReadonlySet<OverviewCard> = new Set<OverviewCard>(['performance', 'spending'])
+export const HALF_WIDTH_CARDS: ReadonlySet<OverviewView> = new Set(['performance', 'spending'])
 
 /**
  * Each deeper view's span, from the order the reader chose in Customize (spec §3.2, OU-16): two
@@ -13,8 +17,8 @@ export const HALF_WIDTH_CARDS: ReadonlySet<OverviewCard> = new Set<OverviewCard>
  * render order with the views that draw nothing already left out: an empty Year to date between the
  * two charts must not keep them apart. Pairs are taken left to right.
  */
-export function deeperSpans(shown: readonly OverviewCard[]): Map<OverviewCard, 6 | 12> {
-  const spans = new Map<OverviewCard, 6 | 12>()
+export function deeperSpans(shown: readonly OverviewView[]): Map<OverviewView, 6 | 12> {
+  const spans = new Map<OverviewView, 6 | 12>()
   for (let index = 0; index < shown.length; index += 1) {
     const id = shown[index]
     const next = shown[index + 1]

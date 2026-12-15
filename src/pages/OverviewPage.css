@@ -40,22 +40,22 @@
 .attention-item {
   display: block;
   padding: 0.5rem 0.75rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--warn) 7%, var(--surface));
   border-left: 3px solid var(--warn);
-  border-radius: 8px;
+  border-radius: 4px;
   color: var(--text);
   font-size: 0.85rem;
 }
 
 .attention-item:hover {
-  background: var(--surface-2);
+  background: var(--fill);
 }
 
 /* A part of the monthly update that is due but not yet late (2026-09-23 spec §T3): a to-do, so
    the accent is neutral — amber is kept for what is overdue or wrong. */
 .attention-item.is-todo {
   border-left-color: var(--muted);
+  background: var(--surface-2);
 }
 
 .attention-item:focus-visible {
@@ -77,17 +77,15 @@
 }
 
 .ytd-fact dt {
-  font-size: 0.72rem;
+  font-size: .82rem;
   font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 2px;
+  color: var(--ink-secondary);
+  margin-bottom: .35rem;
 }
 
 .ytd-fact dd {
   margin: 0;
-  font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
+  font-family: var(--font-amount);
   font-size: 1.05rem;
   font-variant-numeric: tabular-nums;
   /* Value and sub-line are two children now (W4): the sub wraps under the amount instead of
@@ -107,7 +105,8 @@
 .ytd-fact .ytd-sub {
   color: var(--muted);
   font-size: 0.75rem;
-  font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-ui);
+  font-weight: 400;
 }
 
 /* Up-next strip: the forward-looking sibling of the Data status card beside it. */
@@ -150,7 +149,7 @@
    stops it shrinking; the label — the anonymous text item after it — wraps instead. */
 .up-next-date {
   flex: none;
-  color: var(--muted);
+  color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
   margin-right: 0.25rem;
   white-space: nowrap;
@@ -165,7 +164,8 @@
 
 .up-next-amount {
   margin-left: auto;
-  color: var(--muted);
+  color: var(--text);
+  font-family: var(--font-amount);
   font-size: 0.8rem;
 }
 
@@ -178,29 +178,127 @@
 .up-next-clause {
   white-space: nowrap;
 }
-/* The two columns end on one line (lane V: the agenda column ran 66px past the wealth column at
-   1440 and 1920, over the 24px limit), and the slack goes to something that can use it (2026-09-25
-   polish spec §3.2, OU-04). `stretch` hands both columns the taller one's height. On the left the Net
-   worth trend's row is the 1fr and the trend fills it (ChartCard `fill`); "Changes" keeps its own
-   height instead of carrying a 66–134px blank band. On the right the cards are content-sized and only
-   the last, Data status, takes slack — when the left column is the taller (the trend's Table open),
-   with its note pinned to its foot (below). Row counts are exact: trend + changes, and up next +
-   needs attention + data status. */
-.overview-primary { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(310px, 1fr); gap: 1rem; align-items: stretch; }
-.overview-wealth-column, .overview-agenda-column { display: grid; gap: 1rem; min-width: 0; }
-.overview-wealth-column { grid-template-rows: 1fr auto; }
-.overview-agenda-column { grid-template-rows: auto auto 1fr; }
+/* The focus panel grows to the height of the agenda. Only the plot stretches.
+   ChartSurface moves the chart into a dialog on expansion, where it regains
+   its own padding. The switcher and chart context stay here. */
+.overview-primary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr);
+  align-items: stretch;
+  gap: var(--section-gap);
+}
+.overview-agenda-column {
+  display: grid;
+  gap: var(--section-gap);
+  grid-template-rows: auto auto 1fr;
+  min-width: 0;
+}
+.overview-secondary-wealth, .overview-wealth-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--density-card-pad);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--panel-radius);
+}
+.overview-focus {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.overview-focus > .chart-card-slot { flex: 1; }
+.overview-page :is(.overview-focus, .overview-secondary-wealth) .card {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.overview-chart-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-bottom: var(--section-gap);
+}
+.overview-chart-picker .segmented { flex-wrap: wrap; }
+.overview-chart-picker .segmented-badge { color: var(--warn); }
+.overview-show-all {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  cursor: pointer;
+  padding: .45rem .25rem;
+  font-size: .82rem;
+  font-weight: 600;
+  background: none;
+  border: 0;
+  color: var(--link-ink);
+}
+.overview-show-all:hover { text-decoration: underline; }
+.overview-scope-note { margin: 0 0 .4rem; color: var(--ink-secondary); font-size: .8rem; }
+.overview-chart-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .75rem;
+  margin: .65rem 0 0;
+  padding-top: .85rem;
+  border-top: 1px solid var(--rule);
+}
+.overview-chart-facts dt { font-size: .8rem; color: var(--ink-secondary); }
+.overview-chart-facts dd { font: 1rem var(--font-amount); margin: .35rem 0 0; }
+.overview-page .overview-changes.card {
+  margin-top: .75rem;
+  padding-top: .85rem;
+  border-top: 1px solid var(--rule);
+  border-radius: 0;
+}
+.overview-changes h2.eyebrow { margin: 0; font-size: .95rem; }
+.overview-changes .drill-hint { margin: .3rem 0 0; }
+.overview-movers a:hover { text-decoration: underline; }
+.overview-page .overview-movers li { overflow-wrap: anywhere; }
+.overview-page .metric-strip {
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 5%, var(--surface)), var(--surface) 75%);
+  border: 1px solid var(--rule);
+  border-radius: var(--panel-radius);
+}
+.overview-page .overview-agenda-column h2 { margin-bottom: .55rem; }
+.overview-page .overview-attention .drill-hint { margin-bottom: 0; }
+
+@container page (max-width: 880px) {
+  .overview-primary { grid-template-columns: minmax(0, 1fr); }
+  .overview-deeper.card-grid > .span-6 { grid-column: span 12; }
+}
+@container page (630px <= width <= 880px) {
+  .overview-agenda-column:not(:has(.overview-start)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+  }
+  .overview-agenda { grid-row: span 2; }
+}
+@container page (max-width: 580px) {
+  .overview-chart-picker .segmented { flex: 1 0 100%; }
+  .overview-chart-picker .segmented button { flex: 1 1 45%; justify-content: center; }
+  .overview-page .overview-movers { grid-template-columns: 1fr; gap: .45rem; }
+  .overview-page .overview-movers li { flex-direction: row; justify-content: space-between; }
+  .overview-page .overview-movers span { white-space: nowrap; }
+  .overview-page .up-next-link { flex-wrap: wrap; }
+  .overview-page .data-status-row { flex-wrap: wrap; gap: .2rem; }
+  .overview-page .data-status-row dd { margin-left: auto; }
+}
 .overview-primary .card { margin: 0; }
 .overview-primary .up-next { margin: 0; }
-.overview-agenda .up-next-list li { padding: .4rem 0; border-bottom: 1px solid var(--border); }
+.overview-agenda .up-next-list li { padding: .46rem 0; border-bottom: 1px solid var(--border); }
+.overview-agenda .up-next-list li:first-child { padding-top: 0; }
 .overview-attention .attention-strip { margin: .5rem 0 0; max-height: 200px; overflow: auto; }
-.overview-attention .attention-item { margin-top: .3rem; font-size: .78rem; padding: .45rem .6rem; }
+.overview-attention .attention-item { font-size: .82rem; line-height: 1.4; padding: .45rem .6rem; }
 .overview-movers { list-style: none; padding: 0; margin: .5rem 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .overview-movers li { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; }
 .overview-movers a { color: var(--text); }
-.overview-movers span { font-variant-numeric: tabular-nums; font-size: 1.05rem; }
+.overview-movers span { font-family: var(--font-amount); font-variant-numeric: tabular-nums; font-size: 1.05rem; }
 /* The card-grid class supplies the grid and the density gap (F2's layout grammar). */
-.overview-deeper { margin-top: 1rem; }
+.overview-deeper:not(:empty) { margin-top: var(--section-gap); }
 .overview-deeper > .card { margin: 0; }
 /* Customize: the wrapper positions the shared .popover-surface; the surface supplies its own
    background, border, shadow, padding, z-index and pop-in motion (panels.css, F2). It opens
@@ -208,7 +306,17 @@
    `.page`'s container-type makes the page a stacking context, so a surface that ran past the
    column could not paint over a docked panel anyway. */
 .overview-customize { position: relative; }
-.overview-customize-menu { right: 0; top: calc(100% + .5rem); width: min(390px, 90vw); }
+.overview-customize-menu {
+  right: 0;
+  top: calc(100% + .5rem);
+  width: min(390px, 100cqi);
+  max-height: min(75dvh, 680px);
+  overflow-y: auto;
+}
+@container page (max-width: 510px) {
+  .overview-page .page-frame-actions { position: relative; }
+  .overview-page .overview-customize { position: static; }
+}
 .overview-customize-actions { display: flex; justify-content: space-between; gap: .5rem; margin-top: .5rem; }
 .overview-customize-menu fieldset { border: 0; padding: 0; margin: 0 0 .85rem; }
 .overview-customize-menu legend { font-size: .8rem; font-weight: 600; margin-bottom: .4rem; }
@@ -234,7 +342,7 @@
 .data-status-row { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; font-size: .85rem; }
 /* The label keeps one line and the value takes the squeeze (batch 2 final verification D4): the
    overdue wording broke "Balances as of" into "Balances as" over "of" at 1600 on Oct 16. */
-.data-status-row dt { flex: none; color: var(--muted); white-space: nowrap; }
+.data-status-row dt { flex: none; color: var(--ink-secondary); white-space: nowrap; }
 .data-status-row dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .overview-data-status .stale { color: var(--warn); }
 /* Data status is the card that stretches when the wealth column runs taller (spec §3.2): a column, so
