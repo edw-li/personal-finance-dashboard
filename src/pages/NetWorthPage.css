@@ -24,8 +24,12 @@
 
 .networth-overview .chart-lede { line-height: 1.65; }
 .networth-accounts .row-click { cursor: pointer; }
-.networth-accounts .row-click[data-selected],
-.networth-accounts .row-click[data-selected] .col-identity { background: var(--accent-wash); }
+/* The pinned name has an opaque surface to cover scrolling balances. Give it
+   the row's full background for pointer, keyboard and selection states. */
+.networth-accounts .row-click:is(:hover, :focus-within, [data-selected]),
+.networth-accounts .row-click:is(:hover, :focus-within, [data-selected]) > .col-identity {
+  background: var(--accent-wash);
+}
 .networth-accounts .col-identity { max-width: 38cqi; overflow-wrap: anywhere; }
 .networth-accounts .row-toggle { text-align: left; font-weight: 500; }
 .networth-accounts .row-toggle[aria-pressed="true"] { color: var(--link-ink); }

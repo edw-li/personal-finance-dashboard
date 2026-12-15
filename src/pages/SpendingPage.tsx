@@ -381,7 +381,9 @@ export default function SpendingPage() {
   function categoryPreview(id: number) {
     const index = topIds.indexOf(id)
     const seriesIndex = index < 0 ? otherIndex : index
-    return categoryRow(seriesIndex, { seriesIndex, dataIndex: focusIndex })
+    // Several categories can share the chart's Other series. Only the source row
+    // owns the preview. The series index identifies where to draw it on the chart.
+    return categoryRow(id, { seriesIndex, dataIndex: focusIndex })
   }
 
   const flowPeriod = useMemo(
@@ -696,7 +698,7 @@ export default function SpendingPage() {
             }}
             instanceRef={barsChartRef}
             onHover={({ seriesIndex }) => previewBar(
-              seriesIndex !== undefined && seriesIndex <= otherIndex ? seriesIndex : undefined,
+              seriesIndex === undefined ? undefined : topIds[seriesIndex],
             )}
             onHoverEnd={clearBar}
             onLegendChange={onLegendChange}
@@ -738,7 +740,7 @@ export default function SpendingPage() {
                 <InfoHint text="The month's biggest category moves, versus the prior calendar month where both entries exist and each category's eligible average in the previous 12 calendar months." />
               </h2>
               <TableScroll label="Category changes">
-                <table className="data-table">
+                <table className="data-table" data-linked-rows="">
                   <thead>
                     <tr>
                       <th className="col-identity">Category</th>
@@ -752,7 +754,7 @@ export default function SpendingPage() {
                   </thead>
                   <tbody>
                     {movers.map((m) => (
-                      <tr key={m.categoryId} tabIndex={0} {...categoryPreview(m.categoryId)}>
+                      <tr key={m.categoryId} {...categoryPreview(m.categoryId)}>
                         <td className="col-identity">
                           <span className="spending-category-key" aria-hidden="true"
                             style={{ background: entityCssVar(foldColor(fold, m.categoryId)) }} />

@@ -82,7 +82,11 @@ export default function RewardsMatrix({
   type Crosshair = { cardId: number; categoryId: number }
   const [hovered, setHovered] = useState<Crosshair | null>(null)
   const [focused, setFocused] = useState<Crosshair | null>(null)
-  const activeCell = hovered ?? focused ?? selected
+  // A mouse press also focuses the cell. Keep DOM focus for arrow navigation, but
+  // never bring that old hover back when the pointer exits another row. Touch
+  // inspection and genuine keyboard focus still have a persistent crosshair.
+  const pointerFocus = useRef(false)
+  const activeCell = hovered ?? focused
   const highlighted = activeCell && cards.some(c => c.id === activeCell.cardId)
     && categories.some(c => c.id === activeCell.categoryId) ? activeCell : null
   function inspectCell(cardId: number, categoryId: number) {
@@ -90,8 +94,18 @@ export default function RewardsMatrix({
     return {
       'data-column': highlighted?.cardId === cardId || undefined,
       onPointerEnter: () => setHovered(cell),
-      onPointerLeave: () => setHovered(null),
-      onFocus: () => { setHovered(null); setFocused(cell) },
+      onPointerDown: (e: React.PointerEvent<HTMLTableCellElement>) => {
+        pointerFocus.current = e.pointerType !== 'touch'
+        if (pointerFocus.current) { setFocused(null); setHovered(cell) }
+      },
+      onPointerUp: () => { pointerFocus.current = false },
+      onPointerCancel: () => { pointerFocus.current = false; setHovered(null) },
+      onPointerLeave: () => { pointerFocus.current = false; setHovered(null) },
+      onFocus: () => {
+        if (pointerFocus.current) return
+        setHovered(null)
+        setFocused(cell)
+      },
       onBlur: () => setFocused(null),
       // Read-only cells share one tab stop. Buttons retain their own navigation.
       tabIndex: editing ? undefined : cardId === cards[0]?.id && categoryId === categories[0]?.id ? 0 : -1,
@@ -280,7 +294,7 @@ export default function RewardsMatrix({
       </div>
 
       <TableScroll className="matrix-scroll" label="Rewards matrix">
-        <table className="data-table rewards-matrix">
+        <table className="data-table rewards-matrix" data-linked-rows="">
           <thead>
             <tr>
               <th className="col-identity">Category · $/yr weight</th>

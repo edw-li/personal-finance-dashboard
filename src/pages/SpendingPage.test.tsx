@@ -229,6 +229,32 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it('previews a single What changed row when several categories share the Other segment', async () => {
+  const data = matrixFixture()
+  // Large, flat categories take all individual chart slots. The only two movers
+  // (Groceries and Fun) therefore have the same destination on the stacked chart.
+  for (let id = 10; id < 24; id++) {
+    data.categories.push({ ...data.categories[0], id, slug: `fixed-${id}`, name: `Fixed ${id}` })
+    data.series.push({ category_id: id, values: ['9000.00', '9000.00'], budgets: [null, null] })
+  }
+  vi.mocked(fetchMatrix).mockResolvedValue(data)
+  renderPage()
+  const box = await screen.findByRole('region', { name: 'Category changes' })
+  const rows = box.querySelectorAll('tbody tr')
+  expect(rows).toHaveLength(2)
+  const highlighted = () => Array.from(box.querySelectorAll('tr[data-related]'))
+  fireEvent.mouseEnter(rows[0])
+  expect(highlighted()).toEqual([rows[0]])
+  fireEvent.mouseLeave(rows[0])
+  fireEvent.focus(rows[0].querySelector('button')!)
+  fireEvent.mouseEnter(rows[1])
+  expect(highlighted()).toEqual([rows[1]])
+  fireEvent.mouseLeave(rows[1])
+  expect(highlighted()).toEqual([rows[0]])
+  fireEvent.blur(rows[0].querySelector('button')!)
+  expect(highlighted()).toEqual([])
+})
+
 it('keeps category changes in a named scroll region with chart colors and unmodified dollar amounts', async () => {
   renderPage()
   const box = await screen.findByRole('region', { name: 'Category changes' })

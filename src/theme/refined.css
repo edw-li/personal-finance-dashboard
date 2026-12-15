@@ -54,7 +54,8 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-:is(.refined-page, .dialog) .data-table tbody > tr:not(.is-editing, [aria-selected="true"]):focus-within {
+/* Tables that coordinate pointer and focus draw their own single preview. */
+:is(.refined-page, .dialog) .data-table:where(:not([data-linked-rows])) tbody > tr:not(.is-editing, [aria-selected="true"]):focus-within {
   background-color: var(--accent-wash);
 }
 :is(.refined-page, .dialog) :is(.card, .dialog-body) > p.empty-note {
