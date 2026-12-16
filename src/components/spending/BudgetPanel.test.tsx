@@ -988,3 +988,23 @@ it('distinguishes missing entries from an entered zero against a zero limit', ()
   fireEvent.click(screen.getByRole('button', { name: /Near limit/ }))
   expect(screen.queryByRole('meter')).toBeNull()
 })
+
+it('puts the detail inside the chosen row on small screens and lets it collapse', () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 1100px') }))
+  try {
+    const data = { ...matrix, series: matrix.series.map(s => s.category_id === 2 ? { ...s, budgets: [null, '1800'] } : s) }
+    render(<AsInTheApp><BudgetPanel matrix={data} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+    expect(screen.queryByLabelText('Category detail')).toBeNull()
+    const food = screen.getByRole('button', { name: 'Food' })
+    const rent = screen.getByRole('button', { name: 'Rent' })
+    fireEvent.click(food)
+    expect(food.closest('.budget-entry')?.contains(screen.getByLabelText('Category detail'))).toBe(true)
+    fireEvent.click(rent)
+    expect(rent.closest('.budget-entry')?.contains(screen.getByLabelText('Category detail'))).toBe(true)
+    expect(food.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(rent)
+    expect(screen.queryByLabelText('Category detail')).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

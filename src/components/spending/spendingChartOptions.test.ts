@@ -416,6 +416,18 @@ describe('heatmapRows', () => {
 })
 
 describe('heatmapOption', () => {
+  it('outlines the inspected value by category id even after reordering, without filling blanks', () => {
+    const matrix = longMatrix()
+    const inspect = (column: number) => readHeat(heatmapOption({
+      matrix, order: [2, 1], nameById: NAMES, monthLabels: LONG_LABELS, mode: 'absolute',
+      selected: { categoryId: 1, month: matrix.months[column] },
+    }))
+    expect(inspect(6).series[0].data).toContainEqual({
+      value: [6, 1, 150], itemStyle: expect.objectContaining({ borderWidth: 2 }),
+    })
+    expect(inspect(7).series[0].data.every(Array.isArray)).toBe(true)
+  })
+
   it('Absolute: raw dollars on the shared blue scale — the pre-F1 chart', () => {
     const option = readHeat(heatmapOption({ matrix: longMatrix(), order: [1, 2], nameById: NAMES, monthLabels: LONG_LABELS, mode: 'absolute' }))
     expect(option.grid).toEqual(GRID_VARIANTS.heatmap)

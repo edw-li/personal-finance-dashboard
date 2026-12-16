@@ -68,6 +68,7 @@ export interface HeatmapInput {
   nameById: Map<number, string>
   monthLabels: string[]
   mode: HeatmapMode
+  selected?: { categoryId: number; month: string }
   /** The product's today: the month in progress's column is drawn partial (2026-09-23 spec
    *  §C5). Absent, no column is. */
   todayIso?: string | null
@@ -85,7 +86,7 @@ export interface HeatmapInput {
  * exist. Hover keeps the RAW dollars in the lead; the mode's reading is the sub-line.
  */
 export function heatmapOption({
-  matrix, order, nameById, monthLabels, mode, todayIso = null, patterns = false, flowsDue = null,
+  matrix, order, nameById, monthLabels, mode, selected, todayIso = null, patterns = false, flowsDue = null,
 }: HeatmapInput): EChartsOption | null {
   if (matrix.months.length === 0 || order.length === 0) return null
   const raw = heatmapMatrix(matrix, order)
@@ -132,6 +133,15 @@ export function heatmapOption({
       return [{ value: [c, r, v] as [number, number, number], itemStyle: patterns ? { ...outline, decal: ESTIMATE_DECAL } : outline }]
     }),
   )
+  // Only outline a drawn value. Blank history stays blank, and a partial month keeps its pattern.
+  const selectedBorder = { borderColor: INK, borderWidth: 2 }
+  const matches = ([column, row]: [number, number, number]) =>
+    selected && order[row] === selected.categoryId && matrix.months[column] === selected.month
+  const finished = selected ? triples.map(value =>
+    matches(value) ? { value, itemStyle: selectedBorder } : value,
+  ) : triples
+  const active = inProgress.find(cell => matches(cell.value))
+  if (active) active.itemStyle = { ...active.itemStyle, ...selectedBorder }
   const rawMax = raw.reduce((m, row) => row.reduce<number>((mm, v) => (v === null ? mm : Math.max(mm, v)), m), 0)
   const maxAbs = triples.reduce((m, [, , v]) => Math.max(m, Math.abs(v)), 0)
   const visualMap =
@@ -207,7 +217,7 @@ export function heatmapOption({
           ]
         : visualMap,
     series: [
-      { type: 'heatmap' as const, data: triples, itemStyle: { borderColor: SURFACE, borderWidth: 1 }, emphasis: { itemStyle: { borderColor: INK, borderWidth: 1 } } },
+      { type: 'heatmap' as const, data: finished, itemStyle: { borderColor: SURFACE, borderWidth: 1 }, emphasis: { itemStyle: { borderColor: INK, borderWidth: 1 } } },
       ...(inProgress.length > 0
         ? [{ id: 'in-progress', type: 'heatmap' as const, data: inProgress, itemStyle: { borderColor: SURFACE, borderWidth: 1 }, emphasis: { itemStyle: { borderColor: INK, borderWidth: 1 } } }]
         : []),

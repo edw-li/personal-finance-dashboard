@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
@@ -48,6 +48,18 @@ import {
 import { MIN_SEED_MONTHS, seedCounts, skipSummary } from './budgetSeed'
 import '../panels.css'
 import './budgets.css'
+
+const inlineHistoryQuery = '(max-width: 1100px)'
+
+function subscribeLayout(change: () => void) {
+  const media = window.matchMedia?.(inlineHistoryQuery)
+  media?.addEventListener?.('change', change)
+  return () => media?.removeEventListener?.('change', change)
+}
+
+function isInlineLayout() {
+  return window.matchMedia?.(inlineHistoryQuery).matches ?? false
+}
 
 interface EditorState {
   amount: string
@@ -101,7 +113,8 @@ export default function BudgetPanel({
   onBudgetsChanged,
   flowsDue,
   onDefaultMonth,
-  onHistory, selectedCategory,
+  onHistory,
+  selectedCategory,
 }: {
   matrix: SpendingMatrix
   /** The month the URL names (a ribbon pick or a deep link), as an index — it always wins.
@@ -118,13 +131,20 @@ export default function BudgetPanel({
   /** Hears the month the card OPENS on with nothing picked (null when it has none) — the Budgets
    *  view's default month for the scope row's Back and Edit (2026-09-23 spec §T8). Never the
    *  picked month: with a pick on screen, Back must still know where "latest" is. */
+  onDefaultMonth?: (month: string | null) => void
   selectedCategory?: number
   onHistory?: (id: number, month: string) => void
-  onDefaultMonth?: (month: string | null) => void
 }) {
   const toast = useToast()
   const [mode, setMode] = useState<'over' | 'near' | 'all'>('over')
-  const [picked, setPicked] = useState<{ category: number; month: string } | null>(null)
+  const inlineHistory = useSyncExternalStore(subscribeLayout, isInlineLayout, () => false)
+  const [picked, setPicked] = useState<{ category: number | null; month: string } | null>(null)
+  const [linkedCategory, setLinkedCategory] = useState(selectedCategory)
+  if (selectedCategory !== linkedCategory) {
+    setLinkedCategory(selectedCategory)
+    setPicked(null)
+    setMode('over')
+  }
   const [editors, setEditors] = useState<Record<number, EditorState>>({})
   // The one open editor (2026-09-13 polish spec §11/§16): a row's Set/Edit button opens its editor
   // and closes any other. What was typed in a closed editor stays in `editors` (keyed by category),
@@ -279,7 +299,15 @@ export default function BudgetPanel({
       return (b.progress.spent - b.progress.budget) - (a.progress.spent - a.progress.budget)
     })
   const selectedId = picked?.month === month ? picked.category : selectedCategory
-  const current = ordered.find(r => r.category.id === selectedId) ?? ordered[0]
+  const current = ordered.find(r => r.category.id === selectedId) ?? (inlineHistory ? undefined : ordered[0])
+  const inspect = (category: number) => {
+    const collapse = inlineHistory && current?.category.id === category
+    setPicked({ category: collapse ? null : category, month })
+    if (inlineHistory && !collapse) {
+      // Moving the detail out of an earlier row can pull the new selection above the viewport.
+      requestAnimationFrame(() => entryFor(category)?.scrollIntoView?.({ block: 'nearest' }))
+    }
+  }
   const overCount = budgeted.filter((row) => row.progress.over).length
   // Non-null exactly when this month has no budget in force but another month does.
   const elsewhere = budgeted.length > 0 ? null : budgetsElsewhere(activeBook, monthIndexShown)
@@ -496,6 +524,24 @@ export default function BudgetPanel({
     )
   }
 
+  const toggleEditor = (category: CategoryOut) => {
+    // Reachable only without a dialog layer: under the dialog the page is inert.
+    if (openEditor === category.id) { closeEditor(); return }
+    const initial = { amount: rows.find((row) => row.category.id === category.id)?.budget ?? '', effectiveFrom: defaultEffectiveFrom }
+    // Committed before the reveal: the dialog is up, its editor in the body, when the box takes the caret.
+    flushSync(() => {
+      if (!editors[category.id]) {
+        setEditors((cur) => ({ ...cur, [category.id]: initial }))
+        setBaselines((cur) => ({ ...cur, [category.id]: initial }))
+      }
+      setOpenEditor(category.id)
+      setDialogFor(category.id)
+      setEditorError(null)
+      saveState.clearError()
+    })
+    revealEditor(editorRef.current)
+  }
+
   // The row's one control: "Edit budget" where a budget stands, "Set budget" where none does.
   const editorToggle = (category: CategoryOut, verb: 'Set' | 'Edit') => (
     <BusyButton
@@ -504,23 +550,7 @@ export default function BudgetPanel({
       aria-label={`${verb} ${category.name} budget`}
       aria-expanded={openEditor === category.id}
       aria-haspopup="dialog"
-      onClick={() => {
-        // Reachable only without a dialog layer: under the dialog the page is inert.
-        if (openEditor === category.id) { closeEditor(); return }
-        const initial = { amount: rows.find((row) => row.category.id === category.id)?.budget ?? '', effectiveFrom: defaultEffectiveFrom }
-        // Committed before the reveal: the dialog is up, its editor in the body, when the box takes the caret.
-        flushSync(() => {
-          if (!editors[category.id]) {
-            setEditors((cur) => ({ ...cur, [category.id]: initial }))
-            setBaselines((cur) => ({ ...cur, [category.id]: initial }))
-          }
-          setOpenEditor(category.id)
-          setDialogFor(category.id)
-          setEditorError(null)
-          saveState.clearError()
-        })
-        revealEditor(editorRef.current)
-      }}
+      onClick={() => toggleEditor(category)}
     >
       {verb} budget
     </BusyButton>
@@ -531,6 +561,15 @@ export default function BudgetPanel({
   // The row the dialog was opened for, kept once it closes: its category names the dialog, and its editor
   // fills it.
   const dialogRow = rows.find((row) => row.category.id === dialogFor)
+
+  const history = current && (
+    <CategoryHistory matrix={matrix} categoryId={current.category.id} index={monthIndexShown} partial={badge}>
+      {onHistory && (
+        <button className="button" type="button" onClick={() => onHistory(current.category.id, month)}>Open history →</button>
+      )}
+      <button className="button" type="button" aria-haspopup="dialog" onClick={() => toggleEditor(current.category)}>Edit budget</button>
+    </CategoryHistory>
+  )
 
   const viewMonth = (target: string) => {
     onViewMonth?.(target)
@@ -591,53 +630,58 @@ export default function BudgetPanel({
           <Segmented variant="toggle" size="sm" ariaLabel="Budget order" value={mode} onChange={setMode}
             options={[{ value: 'over', label: 'Over by most' }, { value: 'near', label: 'Near limit', badge: near.length }, { value: 'all', label: 'All categories' }]} />
           <div className="budget-workspace">
-          <div>
-          <div className="budget-rows">
-            {ordered.map(({ category, since, spent, progress }) => (
-              <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
-                <div className="budget-row">
-                  <span className="budget-label">
-                    <button className="budget-name budget-inspect" type="button" aria-pressed={current?.category.id === category.id}
-                      onClick={() => setPicked({category: category.id, month})}>{category.name}</button>
-                    {/* Its effective month (spec §B5): which budget is being read, and from when. */}
-                    {since !== null && (
-                      <span className="budget-since">since {formatMonth(since)}</span>
-                    )}
-                  </span>
-                  <div
-                    className="budget-meter"
-                    role="meter"
-                    aria-label={`${category.name} spend vs budget`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(progress.fillPct)}
-                    aria-valuetext={spent === null ? 'No entry' : `${formatCurrency(progress.spent)} of ${formatCurrency(progress.budget)}`}
-                  >
-                    <div
-                      className={`budget-fill${progress.over ? ' is-over' : ''}`}
-                      style={{ width: `${progress.fillPct.toFixed(2)}%` }}
-                    />
-                    {/* Over-ness rides a POSITION channel (the tick past the track's end),
-                        not colour alone — the summary line carries it in words too. */}
-                    {progress.over && <span className="budget-overflow-tick" aria-hidden="true" />}
+            <div>
+              <div className="budget-rows">
+                {ordered.map(({ category, since, spent, progress }) => (
+                  <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
+                    <div className="budget-row">
+                      <span className="budget-label">
+                        <button
+                          className="budget-name budget-inspect"
+                          type="button"
+                          aria-pressed={inlineHistory ? undefined : current?.category.id === category.id}
+                          aria-expanded={inlineHistory ? current?.category.id === category.id : undefined}
+                          onClick={() => inspect(category.id)}
+                        >
+                          {category.name}
+                        </button>
+                        {/* Its effective month (spec §B5): which budget is being read, and from when. */}
+                        {since !== null && (
+                          <span className="budget-since">since {formatMonth(since)}</span>
+                        )}
+                      </span>
+                      <div
+                        className="budget-meter"
+                        role="meter"
+                        aria-label={`${category.name} spend vs budget`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(progress.fillPct)}
+                        aria-valuetext={spent === null ? 'No entry' : `${formatCurrency(progress.spent)} of ${formatCurrency(progress.budget)}`}
+                      >
+                        <div
+                          className={`budget-fill${progress.over ? ' is-over' : ''}`}
+                          style={{ width: `${progress.fillPct.toFixed(2)}%` }}
+                        />
+                        {/* Over-ness rides a POSITION channel (the tick past the track's end),
+                            not colour alone — the summary line carries it in words too. */}
+                        {progress.over && <span className="budget-overflow-tick" aria-hidden="true" />}
+                      </div>
+                      <span className={`budget-figures${progress.over ? ' delta-negative' : ''}`}>
+                        {progress.over && <span className="visually-hidden">Over budget</span>}
+                        <b className="budget-gap">{spent === null ? 'No entry' : progress.spent === progress.budget ? 'At budget'
+                          : formatCurrency(Math.abs(progress.spent - progress.budget)) + (progress.over ? ' over' : ' under')}</b>
+                        {`${spent === null ? '—' : formatCurrency(progress.spent)} / ${formatCurrency(progress.budget)}`}
+                      </span>
+                      {editorToggle(category, 'Edit')}
+                    </div>
+                    {inlineHistory && current?.category.id === category.id && history}
                   </div>
-                  <span className={`budget-figures${progress.over ? ' delta-negative' : ''}`}>
-                    {progress.over && <span className="visually-hidden">Over budget</span>}
-                    <b className="budget-gap">{spent === null ? 'No entry' : progress.spent === progress.budget ? 'At budget'
-                      : formatCurrency(Math.abs(progress.spent - progress.budget)) + (progress.over ? ' over' : ' under')}</b>
-                    {`${spent === null ? '—' : formatCurrency(progress.spent)} / ${formatCurrency(progress.budget)}`}
-                  </span>
-                  {editorToggle(category, 'Edit')}
-                </div>
+                ))}
               </div>
-            ))}
-          </div>
-          {mode === 'near' && <p className="drill-hint">{near.length === 0 && 'No categories near the limit. '}Near limit includes 90–100% of a positive budget.</p>}
-          </div>
-          {current && <CategoryHistory matrix={matrix} categoryId={current.category.id} index={monthIndexShown} partial={badge}>
-            {onHistory && <button className="button" type="button" onClick={() => onHistory(current.category.id, month)}>Open history →</button>}
-            <button className="button" type="button" onClick={() => entryFor(current.category.id)?.querySelector<HTMLButtonElement>('.budget-editor-toggle')?.click()}>Edit budget</button>
-          </CategoryHistory>}
+              {mode === 'near' && <p className="drill-hint">{near.length === 0 && 'No categories near the limit. '}Near limit includes 90–100% of a positive budget.</p>}
+            </div>
+            {!inlineHistory && history}
           </div>
         </>
       ) : elsewhere !== null ? (

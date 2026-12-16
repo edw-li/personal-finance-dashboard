@@ -296,8 +296,10 @@ export default function TransactionsPanel({
   const filtering = !!(account || kind || search)
   const resetFilters = () => { setQuery(''); setAccount(''); setKind('') }
   const accountNames = [...new Set(rows.map(row => row.account))].sort()
-  const visible = rows.filter(row => (!account || row.account === account) && (!kind || row.type === kind)
-    && (!search || [tickerOf(row), row.notes].some(value => value?.toLowerCase().includes(search))))
+  const matches = (row: Pick<TransactionOut, 'account' | 'type' | 'notes' | 'security_id'>) =>
+    (!account || row.account === account) && (!kind || row.type === kind)
+    && (!search || [tickers.get(row.security_id), row.notes].some(value => value?.toLowerCase().includes(search)))
+  const visible = rows.filter(matches)
   const rowById = new Map(rows.map((txn) => [txn.id, txn]))
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, transactions, 'data-transaction-id')
   const editingRef = useLatest(editingId)
@@ -429,7 +431,7 @@ export default function TransactionsPanel({
   }
 
   const duplicate = (txn: TransactionOut) => {
-    // editingId stays null, so the next submit POSTs a NEW row (plan decision 8) — the one
+    // Clear editingId so the next submit POSTs a NEW row (plan decision 8) — the one
     // difference from Edit. Adding another lot of something already in the ledger is the
     // common case, and re-picking security/account/type/date by hand was its whole cost.
     setEditingId(null)
@@ -472,6 +474,8 @@ export default function TransactionsPanel({
     void track(() => saveState.run(() =>
       request
         .then((saved) => {
+          // Keep a newly saved trade visible when a correction or an add falls outside the filters.
+          if (filtering && !matches({ ...payload, security_id: Number(form.security_id) })) resetFilters()
           if (editingId === null) {
             // The next lot starts here — BEFORE the reset, and that order is load-bearing
             // (998f05c's invariant, proven on the paycheck/comp/ESPP panels). This form
@@ -497,8 +501,6 @@ export default function TransactionsPanel({
           } else {
             // An edit is a one-off correction rather than a session: full reset, create mode
             // back, cue down.
-            if (filtering && ((account && account !== form.account.trim()) || (kind && kind !== form.type)
-              || (search && ![tickers.get(Number(form.security_id)), form.notes].some(value => value?.toLowerCase().includes(search))))) resetFilters()
             feedback.focusRow(editingId)
             setForm(pendingDraft ?? EMPTY)
             setPendingDraft(null)
@@ -513,6 +515,8 @@ export default function TransactionsPanel({
 
   const remove = (txn: TransactionOut) => {
     if (busy) return
+    const index = visible.findIndex(row => row.id === txn.id)
+    const neighbour = visible[index + 1] ?? visible[index - 1]
     void track(() => deleteWithUndo({
       name: `the ${tickerOf(txn)} ${txn.type}`,
       row: feedback.row(txn.id),
@@ -528,7 +532,8 @@ export default function TransactionsPanel({
       },
       onRestored: () => track(() => Promise.resolve(onChangedRef.current())),
       restoredRow: () => feedback.row(txn.id),
-      focusAfter: feedback.focusAfterDelete(txn.id),
+      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
+        ?? editor.slotRef.current,
     }))
   }
 

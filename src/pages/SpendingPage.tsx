@@ -147,6 +147,7 @@ export default function SpendingPage() {
   // (NetWorthPage's `shown` precedent).
   const shown = useRef<SpendingSnapshot | null>(cached ?? null)
   const comparisonCard = useRef<ChartCardHandle>(null)
+  const historyInspector = useRef<HTMLDivElement>(null)
   const categoryGrid = useRef<ChartCardHandle>(null)
   const revealComparison = useRef(false)
   const [trend, setTrend] = useState<{ categoryId: number }[]>(() =>
@@ -476,6 +477,8 @@ export default function SpendingPage() {
 
   const historyId = categoryId !== undefined && heatRows.visible.includes(categoryId) ? categoryId : heatRows.visible[0]
   const historyMonth = matrix?.months[focusIndex]
+  const hasBudget = matrix?.categories.some(c => c.id === historyId && c.is_active)
+    && matrix.series.find(s => s.category_id === historyId)?.budgets[focusIndex] != null
   const historyProgress = flowsDue?.find(flow => flow.month === historyMonth)?.spending
   const historyBadge = historyMonth && isPartialMonth(historyMonth, today) ? 'Month to date'
     : historyProgress === 'partial' ? 'Partly entered' : historyProgress === 'missing' ? 'Not entered yet' : null
@@ -485,8 +488,9 @@ export default function SpendingPage() {
         ? null
         : heatmapOption({
             matrix, order: heatRows.visible, nameById, monthLabels, mode: heatmapMode, todayIso: today, patterns, flowsDue,
+            selected: historyId !== undefined && historyMonth ? { categoryId: historyId, month: historyMonth } : undefined,
           }),
-    [matrix, heatRows, nameById, monthLabels, heatmapMode, today, patterns, flowsDue],
+    [matrix, heatRows, nameById, monthLabels, heatmapMode, today, patterns, flowsDue, historyId, historyMonth],
   )
 
   const savingsOption = useMemo(
@@ -984,9 +988,16 @@ export default function SpendingPage() {
               if (!matrix || !Array.isArray(params.value)) return
               const [column, row] = params.value as number[]
               const id = heatRows.visible[row]
-              if (id !== undefined && matrix.months[column]) inspectCategory(id, matrix.months[column])
+              if (id === undefined || !matrix.months[column]) return
+              inspectCategory(id, matrix.months[column])
+              requestAnimationFrame(() => {
+                const detail = historyInspector.current
+                if (detail && detail.getBoundingClientRect().top >= window.innerHeight) {
+                  detail.scrollIntoView?.({ block: 'nearest' })
+                }
+              })
             }}
-            aside={matrix && historyMonth && historyId !== undefined ? <div className="history-inspector">
+            aside={matrix && historyMonth && historyId !== undefined ? <div ref={historyInspector} className="history-inspector">
               <select className="field-input" aria-label="Inspect category" value={historyId}
                 onChange={event => inspectCategory(Number(event.target.value), historyMonth)}>
                 {heatRows.visible.map(id => <option key={id} value={id}>{nameById.get(id)}</option>)}
@@ -994,7 +1005,7 @@ export default function SpendingPage() {
               <CategoryHistory matrix={matrix} categoryId={historyId} index={focusIndex} partial={historyBadge}
                 onInspect={(id, month) => inspectCategory(id, month)}>
                 <Link className="button" to={`/update?month=${historyMonth}&step=spending`}>Open monthly entries</Link>
-                {matrix.categories.some(c => c.id === historyId && c.is_active) &&
+                {hasBudget &&
                   <button className="button" type="button" onClick={() => inspectCategory(historyId, historyMonth, 'budgets')}>View budget →</button>}
               </CategoryHistory>
             </div> : undefined}

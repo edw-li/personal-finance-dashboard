@@ -681,7 +681,7 @@
   color: var(--text);
   text-decoration: none;
   overflow-wrap: anywhere;
-  transition: border-color 150ms ease;
+  transition: border-color var(--t-fast) ease;
 }
 .setting-status:hover, .setting-status:focus-visible { border-color: var(--accent); text-decoration: none; }
 .setting-status :is(.eyebrow,.settings-note) { margin: 0; }
@@ -727,4 +727,3 @@
   .settings-planning { grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); }
   .settings-health-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
 }
-@media (prefers-reduced-motion: reduce) { .setting-status { transition: none; } }
