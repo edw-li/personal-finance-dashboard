@@ -41,6 +41,7 @@ import RealizedPanel from '../components/portfolio/RealizedPanel'
 import SecuritiesPanel from '../components/portfolio/SecuritiesPanel'
 import TransactionsPanel from '../components/portfolio/TransactionsPanel'
 import PageFrame from '../components/shell/PageFrame'
+import { useRoomyHeight } from '../components/useRoomyHeight'
 import Segmented from '../components/shell/Segmented'
 import type { SegmentedOption } from '../components/shell/Segmented'
 import ScopeBar from '../components/shell/ScopeBar'
@@ -133,7 +134,17 @@ const PAGE_SECTIONS = [{"id":"overview","label":"Overview"},{"id":"holdings","la
 // strip lives in the sticky block above, so a view without tiles cannot make it jump.
 const TILE_VIEWS: ReadonlySet<string> = new Set(['overview', 'holdings', 'allocation'])
 
+// Performance is this page's first chart row: 360px, and taller on a window with room to spare
+// (useRoomyHeight). The reserve is what the rest of the Overview section needs around that plot at
+// 1280px wide, where the five tiles take two rows: header, scope row, tiles and the card's own rows,
+// with the page's bottom margin. PERFORMANCE_GHOST is the box the section's skeleton has always
+// reserved for the card at that height.
+const PERFORMANCE_HEIGHT = 360
+const PERFORMANCE_RESERVE = 590
+const PERFORMANCE_GHOST = 446
+
 export default function PortfolioPage() {
+  const performanceHeight = useRoomyHeight(PERFORMANCE_HEIGHT, PERFORMANCE_RESERVE)
   const detailPanel = useDetailPanel()
   const openDetailPanel = detailPanel?.open
   const closeDetailPanel = detailPanel?.close
@@ -722,7 +733,7 @@ export default function PortfolioPage() {
         // page shows them — Income and Manage have none.
         skeleton={{
           tiles: TILE_VIEWS.has(views.section) ? { count: 5, row: 'dense', hero: true, className: 'metric-strip' } : 0,
-          cards: views.section === 'overview' ? [{ span: 12, height: 446 }] : [
+          cards: views.section === 'overview' ? [{ span: 12, height: PERFORMANCE_GHOST + performanceHeight - PERFORMANCE_HEIGHT }] : [
             { span: 12, height: 340 },
             { span: 12, height: 300 },
           ],
@@ -821,7 +832,7 @@ export default function PortfolioPage() {
                 exportName="portfolio-performance"
                 selectionUnit={SELECTION_UNITS.portfolioHistory}
                 csv={history === null ? undefined : () => portfolioHistoryCsv(history)}
-                height={360}
+                height={performanceHeight}
                 zoomable
                 // Value, cost and the benchmark are each drawn along their own length, a beat
                 // apart. Sharing one front paced them by their average length, so the jagged

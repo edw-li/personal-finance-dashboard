@@ -335,7 +335,7 @@ describe('netWorthDrillOption', () => {
 import { OTHER_SERIES_COLOR } from '../../charts/theme'
 
 
-import { moversHeight, netWorthMovers, netWorthMoversOption } from './netWorthChartOptions'
+import { moversBarMax, moversHeight, netWorthMovers, netWorthMoversOption } from './netWorthChartOptions'
 import { selectionFromOption } from '../../charts/selection'
 import { formatSelectionValue } from '../../utils/metricReceipt'
 
@@ -379,6 +379,14 @@ describe('netWorthMoversOption — Groups', () => {
     // Nothing to compare WITH, and nothing that moved: both are the card's empty sentence.
     expect([netWorthMoversOption(MOVED, 0, 'group'), netWorthMoversOption(MOVED, -1, 'group'), netWorthMoversOption(ts(), 2, 'account')]).toEqual([null, null, null])
     expect([moversHeight(1), moversHeight(6), moversHeight(20)]).toEqual([200, 228, 420])
+  })
+
+  // 2026-12-15 idea 9: on a tall window the chart beside this one sets a taller row and this card fills
+  // it. The bars thicken with the row instead of thinning out across it; with no growth nothing changes.
+  it('thickens the bars in proportion to the row\'s growth, up to 40px, and not at all without any', () => {
+    expect([moversBarMax(0), moversBarMax(-20), moversBarMax(137), moversBarMax(300), moversBarMax(900)]).toEqual([24, 24, 33, 40, 40])
+    const grown = netWorthMoversOption(MOVED, 2, 'group', 300) as unknown as { series: { barMaxWidth: number }[] }
+    expect(grown.series[0].barMaxWidth).toBe(40)
   })
 })
 

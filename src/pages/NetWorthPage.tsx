@@ -26,6 +26,7 @@ import TableScroll from '../components/TableScroll'
 import { metricReceipt } from '../utils/metricReceipt'
 import { chartCardBox, ghostCardBody } from '../components/skeletonMetrics'
 import { useArrivalValue } from '../components/useArrivalParam'
+import { useRoomyHeight } from '../components/useRoomyHeight'
 import {
   MOVERS_MODES,
   STACK_MODES,
@@ -74,6 +75,12 @@ const GROUP_TILE_HINT = "This group's total in this snapshot and its change sinc
 // plus its −0.25rem/0.6rem margins (5.6px) ≈ 25. Reserved here because skeletonMetrics'
 // chartCardBox knows no lede and shared files belong to lane F2 (2026-09-13 polish §1).
 const LEDE_ROW = 25
+// The stack is this page's first chart row: 360px, and taller on a window with room to spare
+// (useRoomyHeight). The reserve is what the rest of the Overview section needs around that plot at
+// its narrowest desktop layout, where the two cards under the tiles stack: header, scope row, tiles,
+// the card's own rows and the What-moved card under it, with the page's bottom margin.
+const STACK_HEIGHT = 360
+const STACK_RESERVE = 680
 
 function DrillSwatch({ slot }: { slot: number }) {
   // One-based theme slots follow the palette when the user switches themes.
@@ -146,6 +153,7 @@ const PAGE_SECTIONS = [{"id":"overview","label":"Overview"},{"id":"accounts","la
 export default function NetWorthPage() {
   const views = useLocalSections(PAGE_SECTIONS, 'overview', { resolveLegacy: ({ searchParams }) => searchParams.has('drill') ? 'accounts' : null })
   const [granularity, setGranularity] = useState<'monthly' | 'quarterly'>('monthly')
+  const stackHeight = useRoomyHeight(STACK_HEIGHT, STACK_RESERVE)
   // The URL owns owner, range and the viewed month (2026-09-03 shell spec §6); the scope
   // row writes them and this page ADOPTS them below.
   const { scope, setScope } = useScope({ owner: true, range: true, month: true })
@@ -563,7 +571,7 @@ export default function NetWorthPage() {
   // The viewed month against the one before it — null on the first snapshot, where there is
   // nothing to compare WITH, and on a month where nothing moved.
   const movers = useMemo(() => (data === null ? [] : netWorthMovers(data, viewedIndex, moversBy)), [data, viewedIndex, moversBy])
-  const moversOption = useMemo(() => (data === null ? null : netWorthMoversOption(data, viewedIndex, moversBy)), [data, viewedIndex, moversBy])
+  const moversOption = useMemo(() => (data === null ? null : netWorthMoversOption(data, viewedIndex, moversBy, stackHeight - STACK_HEIGHT)), [data, viewedIndex, moversBy, stackHeight])
   const moversLede = useMemo(() => (data === null ? null : netWorthMoversLede(data, viewedIndex)), [data, viewedIndex])
 
   const updateDrill = (ids: number[]) => {
@@ -774,7 +782,7 @@ export default function NetWorthPage() {
         } : {
           tiles: { count: 4, hero: true, steady: true, className: 'metric-strip' },
           cards: [
-            { span: 12, height: ghostCardBody(chartCardBox(360, { controls: true }) + LEDE_ROW) },
+            { span: 12, height: ghostCardBody(chartCardBox(stackHeight, { controls: true }) + LEDE_ROW) },
             { span: 12, height: ghostCardBody(chartCardBox(255, { controls: true })) },
           ],
         }}
@@ -908,7 +916,7 @@ export default function NetWorthPage() {
                   rowSelection={(_row, index) => inspectMonth(index)}
                   selectionScopeKey={`${owner ?? 'all'}:${granularity}`}
                   csv={data === null ? undefined : () => netWorthCsv(data)}
-                  height={360}
+                  height={stackHeight}
                   zoomable
                   group="net-worth"
                   onLegendChange={onStackedLegendChange}

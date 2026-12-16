@@ -506,6 +506,14 @@ export function netWorthMovers(ts: NetWorthTimeseries, index: number, mode: Move
 export function moversHeight(rows: number): number {
   return Math.min(420, Math.max(200, 60 + 28 * rows))
 }
+/** The thickest a mover's bar is drawn. 24px in the row the card is configured for; when the row has
+ *  grown on a tall window (useRoomyHeight: the chart beside it sets the row's height and this card
+ *  fills it), the bars thicken in proportion instead of thinning out across the taller plot, up to
+ *  40px. `rowGrowth` is the pixels that chart gained over its configured 360; none, no change. A
+ *  dense Accounts list is still limited by its own row pitch, as before. */
+export function moversBarMax(rowGrowth: number): number {
+  return Math.min(40, Math.round(24 * (1 + Math.max(0, rowGrowth) / 360)))
+}
 /** "+$1.2K" / "-$840" — on a contribution bar the sign is the whole point. */
 const signedCompact = (value: number): string => (value > 0 ? `+${formatCurrencyCompact(value)}` : formatCurrencyCompact(value))
 /** "83%" — ONE spelling of the share, for the tooltip and the table twin alike. */
@@ -513,7 +521,7 @@ const sharePct = (share: number | null): string | null => (share === null ? null
 
 /** "What moved — {month}": sorted contribution bars between two snapshots (spec §4.2).
  *  Null on the first month and on a month where nothing moved. */
-export function netWorthMoversOption(ts: NetWorthTimeseries, index: number, mode: MoversMode): EChartsOption | null {
+export function netWorthMoversOption(ts: NetWorthTimeseries, index: number, mode: MoversMode, rowGrowth = 0): EChartsOption | null {
   const movers = netWorthMovers(ts, index, mode)
   if (movers.length === 0) return null
   return {
@@ -542,7 +550,7 @@ export function netWorthMoversOption(ts: NetWorthTimeseries, index: number, mode
           formatter: (_, i) => signedCompact(movers[i].delta) } },
     ],
     series: [
-      { type: 'bar', name: 'Change', ...BAR_MARKS, barMaxWidth: 24,
+      { type: 'bar', name: 'Change', ...BAR_MARKS, barMaxWidth: moversBarMax(rowGrowth),
         data: movers.map(m => ({ value: m.delta, itemStyle: { color: m.color } })) },
     ],
   }

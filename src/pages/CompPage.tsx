@@ -20,6 +20,7 @@ import {
 import Feed, { FeedBanner } from '../components/shell/Feed'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import PageFrame from '../components/shell/PageFrame'
+import { useRoomyHeight } from '../components/useRoomyHeight'
 import { FEED_SKELETON } from '../components/skeletonMetrics'
 import type { CompEventOut, VestingScheduleOut } from '../types/api'
 import '../components/panels.css'
@@ -75,7 +76,15 @@ function ReviewAndVests({ events, schedule, openVesting }: {
   )
 }
 
+// The total-comp chart is this page's first chart row: 320px, and taller on a window with room to
+// spare (useRoomyHeight). The reserve is what the rest of the Summary section needs around that plot:
+// header, tabs, the vesting tiles and the card's own rows, with the page's bottom margin. The review
+// card beside it is in the same grid row, so it grows with the chart.
+const TC_HEIGHT = 320
+const TC_RESERVE = 380
+
 export default function CompPage() {
+  const tcHeight = useRoomyHeight(TC_HEIGHT, TC_RESERVE)
   const views = useLocalSections(PAGE_SECTIONS, 'summary', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('grant') || hash.includes('vesting') ? 'vesting' : hash.includes('focal') || hash.includes('grant') ? 'manage' : null })
   const cachedEvents = getSnapshot<CompEventOut[]>('comp:events')
   const [events, setEvents] = useState<CompEventOut[] | null>(cachedEvents ?? null)
@@ -229,7 +238,7 @@ export default function CompPage() {
               exportName="total-comp"
               selectionUnit={SELECTION_UNITS.tcTrajectory}
               csv={events === null ? undefined : () => tcTrajectoryCsv(events)}
-              height={320}
+              height={tcHeight}
               // Dimmed by the SAME flag as the table above it: both are drawn from one payload,
               // and a chart left bright while the table beside it says "may be showing earlier
               // data" would be the one thing the eye is on claiming to be current.
