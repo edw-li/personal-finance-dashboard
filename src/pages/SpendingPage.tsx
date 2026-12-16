@@ -5,7 +5,8 @@ import { isPartialMonth } from '../charts/partial'
 import { PencilLine } from 'lucide-react'
 import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
-import { getSnapshot, setSnapshot } from '../api/snapshotCache'
+import { getSnapshot, markSeen, paintedBefore, setSnapshot } from '../api/snapshotCache'
+import { SPENDING_SNAPSHOT, type SpendingSnapshot } from '../api/pageSnapshots'
 import ChartCard, { type ChartCardHandle } from '../components/ChartCard'
 import { useChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS, SHARE_OF } from '../charts/selectionUnits'
@@ -86,12 +87,8 @@ function moverCell(delta: number | null) {
   )
 }
 
-const SNAPSHOT_KEY = 'spending'
-
-interface SpendingSnapshot {
-  matrix: SpendingMatrix
-  yearly: SpendingYearly
-}
+// One key for the page (api/pageSnapshots, where Overview seeds the very same pair from its own).
+const SNAPSHOT_KEY = SPENDING_SNAPSHOT
 
 // Default trend pick — the single biggest all-time category (the fold's own ranking,
 // charts/entities.ts). Extracted from load()'s .then so a cache-seeded mount derives the
@@ -182,8 +179,10 @@ export default function SpendingPage() {
     })
     return () => cancelAnimationFrame(frame)
   }, [trend, views.section])
-  // false once a revalidation actually CHANGES the data — charts may animate again.
-  const [fromCache, setFromCache] = useState(cached !== undefined)
+  // false once a revalidation actually CHANGES the data — charts may animate again. A seed from
+  // Overview that this page has not painted yet counts as an arrival (paintedBefore), so the
+  // seeded first visit plays the entrance once and shows no skeleton.
+  const [fromCache, setFromCache] = useState(() => paintedBefore(SNAPSHOT_KEY))
   // Month drill-in and time window both live in the shared scope now (2026-09-03 shell
   // spec §6): the URL is the source of truth and the sticky ScopeBar writes it, so a drill
   // stays shareable and Overview can still link straight into one. `scope.month` is the
@@ -241,6 +240,9 @@ export default function SpendingPage() {
   // Promise callbacks, no setState in the effect's synchronous body
   // (react-hooks/set-state-in-effect) — same shape as NetWorthPage.
   const load = useCallback(() => {
+    // Whatever the key held has now been on screen: a seed the revalidation fails to replace
+    // must not replay the arrival on the next visit.
+    markSeen(SNAPSHOT_KEY)
     // allSettled, never all: the two feeds answer INDEPENDENTLY (2026-09-09 audit item 10).
     // One rejection used to reject the pair, so a 500 on the yearly rollup blanked every
     // chart the matrix had already paid for — and printed the server's own detail instead.

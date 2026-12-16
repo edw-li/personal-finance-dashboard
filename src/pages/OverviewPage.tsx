@@ -14,6 +14,7 @@ import { fetchMatrix, fetchYearly } from '../api/spending'
 import { fetchSystemStatus } from '../api/system'
 import { fetchAllTaxSummaries, fetchTaxYears } from '../api/taxes'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
+import { seedNetWorth, seedSpending } from '../api/pageSnapshots'
 import { categoryFold } from '../charts/entities'
 import { partialFootnote, partlyEnteredMonths } from '../charts/partlyEntered'
 import ChartCard from '../components/ChartCard'
@@ -135,7 +136,13 @@ function rateTone(rate: string): string {
 
 // Keyed by the fetch parameters, like every other page's: an owner scope is a DIFFERENT
 // snapshot, and one key for all of them would paint the wrong person's numbers.
-const loadSpending = async () => { const [matrix, yearly, coverage] = await Promise.all([fetchMatrix(), fetchYearly(), fetchCoverage()]); return { matrix, yearly, coverage } }
+// The spending group's matrix and rollup are Spending's own pair, asked for the same way, so a
+// fresh answer seeds that page too (api/pageSnapshots): its first visit paints at once.
+const loadSpending = async () => {
+  const [matrix, yearly, coverage] = await Promise.all([fetchMatrix(), fetchYearly(), fetchCoverage()])
+  seedSpending({ matrix, yearly })
+  return { matrix, yearly, coverage }
+}
 const loadPlanning = async () => { const [taxes, lots, taxYears, system] = await Promise.all([fetchAllTaxSummaries(), fetchLots(), fetchTaxYears(), fetchSystemStatus()]); return { taxes, lots, taxYears, system } }
 
 // The two feeds with no owner dimension server-side. Under an owner scope their cards say
@@ -215,6 +222,10 @@ export default function OverviewPage() {
   useAssistantView({ owner: owner === null ? null : String(owner) })
   const wealthLoader = useCallback(async () => {
     const [summary, ts] = await Promise.all([fetchSummary(owner), fetchTimeseries('monthly', owner)])
+    // Net worth's own requests for this owner's latest monthly view, so they seed its snapshot
+    // (api/pageSnapshots). Seeded here, in the loader that asked, so the owner is the one these
+    // answers are for even when the scope has moved on before they land.
+    seedNetWorth(owner, { ts, summary })
     return { summary, ts }
   }, [owner])
   const investmentsLoader = useCallback(async () => {

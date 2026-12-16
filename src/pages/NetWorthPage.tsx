@@ -6,7 +6,8 @@ import { fetchSummary, fetchTimeseries } from '../api/netWorth'
 import type { OwnerScope } from '../api/netWorth'
 import { fetchHousehold } from '../api/household'
 import { describeError } from '../api/client'
-import { getSnapshot, setSnapshot } from '../api/snapshotCache'
+import { getSnapshot, markSeen, paintedBefore, setSnapshot } from '../api/snapshotCache'
+import { netWorthKey, type NetWorthSnapshot } from '../api/pageSnapshots'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
 import { useChartLink } from '../components/useChartLink'
@@ -111,15 +112,8 @@ function pctChange(curr: string | null, prev: string | null): number | null {
   return (Number(curr) - Number(prev)) / Math.abs(Number(prev))
 }
 
-// Keyed by the fetch parameters: flipping granularity, owner or the VIEWED month is a
-// different snapshot. The family prefix is the one client.ts's invalidation map lists.
-function netWorthKey(
-  granularity: 'monthly' | 'quarterly',
-  owner: OwnerScope,
-  month: string | null,
-): string {
-  return `networth:${granularity}:${owner ?? 'all'}:${month ?? 'latest'}`
-}
+// Keyed by the fetch parameters (netWorthKey, in api/pageSnapshots so Overview can seed the very
+// same key): flipping granularity, owner or the VIEWED month is a different snapshot.
 
 // The quarterly axis carries only quarter ends (timeseries drops every other month), so a
 // ribbon pick on any other month reads as "as OF that month": it snaps back to the last
@@ -130,11 +124,6 @@ function quarterEndOnOrBefore(month: string | null): string | null {
   const [year, index] = month.split('-').map(Number)
   const end = Math.floor(index / 3) * 3
   return end === 0 ? `${year - 1}-12-01` : `${year}-${String(end).padStart(2, '0')}-01`
-}
-
-interface NetWorthSnapshot {
-  ts: NetWorthTimeseries
-  summary: NetWorthSummary
 }
 
 // Default drill pick — the single biggest account by latest balance (signed, so
@@ -195,7 +184,8 @@ export default function NetWorthPage() {
   const [moversBy, setMoversBy] = useState<MoversMode>('group')
   // The initial fetch parameters are monthly + whatever the URL says, so the mount seed
   // reads exactly the key that mount's load() will write.
-  const cached = getSnapshot<NetWorthSnapshot>(netWorthKey('monthly', scope.owner, scope.month))
+  const mountKey = netWorthKey('monthly', scope.owner, scope.month)
+  const cached = getSnapshot<NetWorthSnapshot>(mountKey)
   const [data, setData] = useState<NetWorthTimeseries | null>(cached?.ts ?? null)
   const [summary, setSummary] = useState<NetWorthSummary | null>(cached?.summary ?? null)
   // What the charts are actually SHOWING. The revalidation skip in load() is judged
@@ -209,8 +199,10 @@ export default function NetWorthPage() {
   // The SECOND feed's own failure (2026-09-09 audit item 10): the timeseries owns the frame,
   // so a summary that 500s banners itself over charts and a table that are perfectly fine.
   const [summaryError, setSummaryError] = useState<string | null>(null)
-  // false once a revalidation actually CHANGES the data — charts may animate again.
-  const [fromCache, setFromCache] = useState(cached !== undefined)
+  // false once a revalidation actually CHANGES the data — charts may animate again. A seed from
+  // Overview that this page has not painted yet counts as an arrival (paintedBefore), so the
+  // seeded first visit plays the entrance once and shows no skeleton.
+  const [fromCache, setFromCache] = useState(() => paintedBefore(mountKey))
   // Drill-down: selection order assigns the lowest free palette slot; removing one
   // never repaints the survivors (dataviz: color follows the entity, not its rank).
   const [drill, setDrill] = useState<{ accountId: number; slot: number }[]>(() =>
@@ -321,6 +313,9 @@ export default function NetWorthPage() {
   // body of the effect below (react-hooks/set-state-in-effect — the same constraint
   // AuthContext documents; the rule reads `await` continuations as synchronous).
   const load = useCallback(() => {
+    // Whatever this key held has now been on screen: a seed the revalidation fails to replace
+    // must not replay the arrival on the next visit.
+    markSeen(netWorthKey(granularity, owner, viewedMonth))
     // allSettled, never all: the two feeds answer INDEPENDENTLY (2026-09-09 audit item 10).
     // One rejection used to reject the pair, so a 500 on the summary blanked charts and a
     // table the server had already sent — and printed its own detail where the page belonged.

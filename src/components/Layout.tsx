@@ -207,6 +207,23 @@ function LayoutContent() {
     warmAllRoutes()
   }, [])
 
+  // …and on pointer-down, for every in-app link on the page, not just the sidebar's: touch has no
+  // hover, and Overview's own links (Open net worth →, the drills) lead to pages whose first visit
+  // would otherwise wait on their chunk between the press and the release (2026-12-15 design idea
+  // 5). One listener on the document, in the capture phase so a handler that stops the event
+  // cannot hide it, rather than a prop on each link: a link added later is covered by default.
+  // prefetchRoute ignores a path that is not a page, so a link anywhere else costs nothing.
+  useEffect(() => {
+    const warm = (event: PointerEvent) => {
+      const target = event.target
+      const link = target instanceof Element ? target.closest('a[href]') : null
+      if (!(link instanceof HTMLAnchorElement) || link.origin !== window.location.origin) return
+      prefetchRoute(link.pathname)
+    }
+    document.addEventListener('pointerdown', warm, { capture: true, passive: true })
+    return () => document.removeEventListener('pointerdown', warm, { capture: true })
+  }, [])
+
   return (
       <div className="layout">
         {/* The app's first tabbable: a keyboard user clears the 14-link sidebar in one Tab. */}

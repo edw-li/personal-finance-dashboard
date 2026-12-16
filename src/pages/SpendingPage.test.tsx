@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
-import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
+import { clearSnapshots, isSeeded, setSnapshot } from '../api/snapshotCache'
+import { seedSpending } from '../api/pageSnapshots'
 import type { SpendingMatrix, SpendingYearly } from '../types/api'
 import SpendingPage from './SpendingPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
@@ -607,6 +608,36 @@ describe('SpendingPage — snapshot cache (2026-08-27 spec §1)', () => {
     expect(
       screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'false'),
     ).toBe(true)
+  })
+
+  // Overview's matrix and rollup are this page's own pair (2026-12-15 design idea 5): the seeded
+  // first visit paints at once with no skeleton and still arrives; the revisit is a cached paint.
+  it('paints a seeded first visit at once, as an arrival, and a revisit as a cached paint', async () => {
+    seedSpending({ matrix: matrixFixture(), yearly: YEARLY })
+    const first = renderPage()
+    expect(first.container.querySelector('.page-skeleton')).toBeNull()
+    expect(screen.getByText('Where Jul 2026 went')).toBeTruthy()
+    expect(screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'true')).toBe(true)
+    expect(first.container.querySelector('.page-frame-body')?.getAttribute('data-arrival')).toBe('fresh')
+    expect(vi.mocked(fetchMatrix)).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(first.container.querySelector('.loading-dim.is-loading')).toBeNull())
+    first.unmount()
+
+    const second = renderPage()
+    expect(second.container.querySelector('.page-skeleton')).toBeNull()
+    expect(screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'false')).toBe(true)
+    expect(second.container.querySelector('.page-frame-body')?.hasAttribute('data-arrival')).toBe(false)
+  })
+
+  it('replaces the seed when the revalidation answers differently', async () => {
+    seedSpending({ matrix: matrixFixture(), yearly: YEARLY })
+    vi.mocked(fetchMatrix).mockResolvedValue(
+      matrixFixture({ months: ['2026-06-01', '2026-09-01'], net_pay: ['6000.00', '7000.00'] }),
+    )
+    renderPage()
+    expect(screen.getByText('Where Jul 2026 went')).toBeTruthy()
+    expect(await screen.findByText('Where Sep 2026 went')).toBeTruthy()
+    expect(isSeeded('spending')).toBe(false)
   })
 })
 

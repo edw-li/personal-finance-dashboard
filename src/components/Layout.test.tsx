@@ -321,6 +321,29 @@ describe('Layout — route prefetch', () => {
     expect(prefetchRoute).toHaveBeenCalledWith('/portfolio')
   })
 
+  // Touch has no hover, and the page's own links (Overview's "Open net worth →") have neither
+  // handler: pointer-down warms the chunk for any in-app link, wherever it sits.
+  it('prefetches a destination chunk on pointer-down, for sidebar and in-page links alike', () => {
+    renderShell()
+    fireEvent.pointerDown(screen.getByRole('link', { name: 'Net worth' }).querySelector('span')!)
+    expect(prefetchRoute).toHaveBeenCalledWith('/net-worth')
+    const inPage = document.createElement('a')
+    inPage.href = '/portfolio?owner=all'
+    inPage.textContent = 'Open portfolio'
+    screen.getByRole('main').appendChild(inPage)
+    fireEvent.pointerDown(inPage)
+    expect(prefetchRoute).toHaveBeenCalledWith('/portfolio')
+    vi.mocked(prefetchRoute).mockClear()
+    const away = document.createElement('a')
+    away.href = 'https://example.invalid/net-worth'
+    screen.getByRole('main').appendChild(away)
+    fireEvent.pointerDown(away)
+    fireEvent.pointerDown(screen.getByRole('main'))
+    expect(prefetchRoute).not.toHaveBeenCalled()
+    inPage.remove()
+    away.remove()
+  })
+
   it('warms all chunks once after mount', () => {
     renderShell()
     expect(warmAllRoutes).toHaveBeenCalledTimes(1)

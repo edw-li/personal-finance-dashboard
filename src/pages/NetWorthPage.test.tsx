@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
-import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
+import { clearSnapshots, isSeeded, setSnapshot } from '../api/snapshotCache'
+import { netWorthKey, seedNetWorth } from '../api/pageSnapshots'
 import type { CoverageOut, HouseholdOut, NetWorthSummary, NetWorthTimeseries } from '../types/api'
 import { copyOnSep23, earlySnapshot, flowsPart, snapshotStateOut, timeStatus } from '../testing/timeFixtures'
 import { daysBetween } from '../utils/months'
@@ -387,6 +388,57 @@ describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
     expect(
       screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'false'),
     ).toBe(true)
+  })
+
+  // A seed is Overview's answer to the very same request (2026-12-15 design idea 5): the first
+  // visit paints it at once, with no skeleton, and still plays the arrival once.
+  it('paints a seeded first visit at once, as an arrival, and a revisit as a cached paint', async () => {
+    seedNetWorth(null, { ts: timeseriesOut(), summary: summaryOut() })
+    const first = renderPage()
+    expect(first.container.querySelector('.page-skeleton')).toBeNull()
+    expect(stacked().getAttribute('data-series')).toBe(
+      'Cash|Pre-tax|Post-tax|Taxable|Equity|Other|Liabilities|Net worth',
+    )
+    // The charts draw themselves in and the frame marks the arrival (the meters sweep on it).
+    expect(screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'true')).toBe(true)
+    expect(first.container.querySelector('.page-frame-body')?.getAttribute('data-arrival')).toBe('fresh')
+    // The revalidation still went out, for the seeded request exactly.
+    expect(fetchTimeseries).toHaveBeenCalledWith('monthly', null)
+    expect(fetchSummary).toHaveBeenCalledWith(null, undefined, 'monthly')
+    await waitFor(() => expect(first.container.querySelector('.loading-dim.is-loading')).toBeNull())
+    first.unmount()
+
+    // The page has painted from the key now: a second visit is a cached paint with no replay.
+    const second = renderPage()
+    expect(second.container.querySelector('.page-skeleton')).toBeNull()
+    expect(screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'false')).toBe(true)
+    expect(second.container.querySelector('.page-frame-body')?.hasAttribute('data-arrival')).toBe(false)
+  })
+
+  it('replaces the seed when the revalidation answers differently', async () => {
+    seedNetWorth(null, { ts: timeseriesOut(), summary: summaryOut() })
+    vi.mocked(fetchTimeseries).mockResolvedValue(
+      timeseriesOut({ owner_series: [{ person_id: 1, name: 'Renamed', values: ['100.00', '150.00'] }] }),
+    )
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'By owner' }))
+    await waitFor(() => expect(stacked().getAttribute('data-series')).toBe('Renamed|Net worth'))
+    expect(isSeeded(netWorthKey('monthly', null, null))).toBe(false)
+  })
+
+  it('paints no seed made for different parameters: another owner or a viewed month loads as usual', () => {
+    seedNetWorth(null, { ts: timeseriesOut(), summary: summaryOut() })
+    vi.mocked(fetchTimeseries).mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetchSummary).mockReturnValue(new Promise(() => {}))
+    const person = renderPage('/net-worth?owner=2')
+    expect(person.container.querySelector('.page-skeleton')).not.toBeNull()
+    expect(screen.queryAllByTestId('echart')).toHaveLength(0)
+    person.unmount()
+    const month = renderPage('/net-worth?month=2026-07')
+    expect(month.container.querySelector('.page-skeleton')).not.toBeNull()
+    expect(screen.queryAllByTestId('echart')).toHaveLength(0)
+    // Neither visit was the seed's: it still waits, unseen, for the view it was made for.
+    expect(isSeeded(netWorthKey('monthly', null, null))).toBe(true)
   })
 
   it('keys the snapshot by granularity — a quarterly flip is a cache MISS', async () => {

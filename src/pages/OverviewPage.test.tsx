@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiError } from '../api/client'
-import { clearSnapshots, getSnapshot, setSnapshot } from '../api/snapshotCache'
+import { clearSnapshots, getSnapshot, isSeeded, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
 import { fetchSpendingEvidence, REVIEW_LABELS } from '../api/monthReview'
 import type { MonthReview } from '../api/monthReview'
@@ -970,6 +970,40 @@ describe('OverviewPage snapshot fan-out', () => {
     await screen.findByText(HERO)
 
     expect(fetchTimeseries).toHaveBeenCalledWith('monthly', null)
+  })
+
+  // The pages it links into ask for some of the same things (2026-12-15 design idea 5): a fresh
+  // answer seeds exactly those, under the destination's own key, and nothing else.
+  it('seeds Net worth and Spending from the same requests, and never Portfolio', async () => {
+    const payload = serve()
+    renderPage()
+    await screen.findByText(HERO)
+    await waitFor(() => expect(getSnapshot('spending')).toBeDefined())
+    expect(getSnapshot('networth:monthly:all:latest')).toEqual({ ts: payload.ts, summary: payload.summary })
+    expect(isSeeded('networth:monthly:all:latest')).toBe(true)
+    // The matrix and rollup pair only: coverage is the scope row's, not Spending's snapshot.
+    expect(getSnapshot('spending')).toEqual({ matrix: payload.matrix, yearly: payload.yearly })
+    expect(isSeeded('spending')).toBe(true)
+    // Portfolio paints thirteen feeds as one; Overview holds three.
+    expect(getSnapshot('portfolio:all')).toBeUndefined()
+  })
+
+  it("seeds Net worth under the scope's own owner, never the household's key", async () => {
+    serve()
+    renderPage('/?owner=2')
+    await waitFor(() => expect(getSnapshot('networth:monthly:2:latest')).toBeDefined())
+    expect(getSnapshot('networth:monthly:all:latest')).toBeUndefined()
+  })
+
+  it("leaves a destination's own snapshot alone", async () => {
+    const own = { ts: timeseriesOut(), summary: summaryOut() }
+    setSnapshot('networth:monthly:all:latest', own)
+    serve()
+    renderPage()
+    await screen.findByText(HERO)
+    await waitFor(() => expect(getSnapshot('spending')).toBeDefined())
+    expect(getSnapshot('networth:monthly:all:latest')).toBe(own)
+    expect(isSeeded('networth:monthly:all:latest')).toBe(false)
   })
 
   it('refetches all eleven clients on Refresh', async () => {

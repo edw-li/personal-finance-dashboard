@@ -1,5 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearSnapshots, clearSnapshotsWhere, getSnapshot, onSnapshotChange, setSnapshot } from './snapshotCache'
+import {
+  clearSnapshots,
+  clearSnapshotsWhere,
+  getSnapshot,
+  isSeeded,
+  markSeen,
+  onSnapshotChange,
+  paintedBefore,
+  seedSnapshot,
+  setSnapshot,
+} from './snapshotCache'
 
 beforeEach(() => clearSnapshots())
 
@@ -86,6 +96,66 @@ describe('snapshotCache', () => {
       const stop = onSnapshotChange(() => left.push(getSnapshot('spending:2026-09')))
       clearSnapshotsWhere((key) => key.startsWith('spending'))
       expect(left).toEqual([undefined, undefined])
+      stop()
+    })
+  })
+
+  // Seeds (2026-12-15 design idea 5): another page's answer to the very same request, painted at
+  // once on the destination's first visit, which still counts as an arrival there.
+  describe('seeds', () => {
+    it('stores a seed under the key and marks it unseen', () => {
+      expect(seedSnapshot('networth:monthly:all:latest', { n: 1 })).toBe(true)
+      expect(getSnapshot('networth:monthly:all:latest')).toEqual({ n: 1 })
+      expect(isSeeded('networth:monthly:all:latest')).toBe(true)
+      // A first visit on a seed is an arrival, not a cached paint.
+      expect(paintedBefore('networth:monthly:all:latest')).toBe(false)
+    })
+
+    it("never replaces the destination page's own answer", () => {
+      setSnapshot('spending', 'own')
+      expect(seedSnapshot('spending', 'seed')).toBe(false)
+      expect(getSnapshot('spending')).toBe('own')
+      expect(isSeeded('spending')).toBe(false)
+      expect(paintedBefore('spending')).toBe(true)
+    })
+
+    it('lets a newer seed replace an unseen one', () => {
+      seedSnapshot('spending', 'older')
+      expect(seedSnapshot('spending', 'newer')).toBe(true)
+      expect(getSnapshot('spending')).toBe('newer')
+      expect(isSeeded('spending')).toBe(true)
+    })
+
+    it("ends the mark with the page's own write, with markSeen, and with a drop or a wipe", () => {
+      seedSnapshot('a', 1)
+      setSnapshot('a', 2)
+      expect(isSeeded('a')).toBe(false)
+      expect(paintedBefore('a')).toBe(true)
+
+      seedSnapshot('b', 1)
+      markSeen('b')
+      expect(isSeeded('b')).toBe(false)
+      expect(getSnapshot('b')).toBe(1)
+      expect(paintedBefore('b')).toBe(true)
+
+      seedSnapshot('c', 1)
+      clearSnapshotsWhere((key) => key === 'c')
+      expect(isSeeded('c')).toBe(false)
+      // A key that comes back after the drop is the page's own, never a stale mark's.
+      setSnapshot('c', 2)
+      expect(paintedBefore('c')).toBe(true)
+
+      seedSnapshot('d', 1)
+      clearSnapshots()
+      expect(isSeeded('d')).toBe(false)
+      expect(paintedBefore('d')).toBe(false)
+    })
+
+    it('tells the listeners about a seed like any other write', () => {
+      const listener = vi.fn()
+      const stop = onSnapshotChange(listener)
+      seedSnapshot('spending', 1)
+      expect(listener).toHaveBeenCalledWith('spending', 1)
       stop()
     })
   })
