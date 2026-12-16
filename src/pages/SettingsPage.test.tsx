@@ -369,7 +369,7 @@ describe('SettingsPage — lifecycle', () => {
     await screen.findByRole('region', { name: 'Plan assumptions' })
     await waitFor(() => expect(vi.mocked(fetchAppSettings)).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByRole('tab', { name: 'Integrations' }))
-    await screen.findByRole('region', { name: 'Assistant' })
+    await screen.findByRole('region', { name: 'Price refresh' })
     await waitFor(() => expect(vi.mocked(fetchAppSettings)).toHaveBeenCalledTimes(4))
     fireEvent.click(screen.getByRole('tab', { name: 'Planning' }))
     expect(screen.getByRole('region', { name: 'Plan assumptions' })).toBeTruthy()
@@ -1004,10 +1004,33 @@ describe('SettingsPage — assistant card', () => {
   it('opens Assistant in Integrations, behind the same loadedOnce gate', async () => {
     renderPage('integrations')
 
+    fireEvent.click(await screen.findByRole('link', { name: /^Assistant/ }))
     const assistant = await screen.findByRole('region', { name: 'Assistant' })
     expect(assistant.closest('[role="tabpanel"]')?.getAttribute('hidden')).toBeNull()
     expect(screen.queryByRole('heading', { name: /Contribution limits/ })).toBeNull()
     await waitFor(() => expect(vi.mocked(fetchAssistantSettings)).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows one service, remembers unsaved edits and keeps all status links after collapsing details', async () => {
+    renderPage('integrations')
+    const summary = within(await screen.findByRole('group', { name: 'Integration status' }))
+    expect(await screen.findByRole('region', { name: 'Price refresh' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Assistant' })).toBeNull()
+    const calendar = await summary.findByRole('link', { name: /^Calendar feed/ })
+    fireEvent.click(calendar)
+    const panel = await screen.findByRole('region', { name: 'Calendar feed' })
+    const field = await within(panel).findByLabelText('Label for the new link')
+    fireEvent.change(field, { target: { value: 'Tablet' } })
+    fireEvent.click(summary.getByRole('link', { name: /^Assistant/ }))
+    expect(screen.queryByRole('region', { name: 'Calendar feed' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Assistant' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('link', { name: /Hide details/ }))
+    expect(screen.queryByRole('region', { name: 'Assistant' })).toBeNull()
+    expect(summary.getAllByRole('link')).toHaveLength(3)
+    fireEvent.click(calendar)
+    expect(calendar.getAttribute('aria-current')).toBe('location')
+    expect(screen.getByDisplayValue('Tablet')).toBe(field)
+    expect(vi.mocked(fetchAssistantSettings)).toHaveBeenCalledTimes(1)
   })
 
   it('offers no Assistant card when the settings load failed', async () => {
@@ -1329,6 +1352,7 @@ function AnchorProbe({ to }: { to: string }) {
 describe('SettingsPage — calendar feed card', () => {
   it('mounts the Calendar feed card with its anchor', async () => {
     renderPage('integrations')
+    fireEvent.click(await screen.findByRole('link', { name: /^Calendar feed/ }))
     expect(await screen.findByRole('region', { name: 'Calendar feed' })).toBeTruthy()
     // The palette's /settings#calendar destination is this id (paletteRegistry).
     expect(document.getElementById('calendar')).not.toBeNull()

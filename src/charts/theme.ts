@@ -57,6 +57,12 @@ const FONT_FAMILY = "'Segoe UI Variable Text', 'Segoe UI', system-ui, Roboto, He
 /** The ECharts theme object for a token set — registered per resolved theme by
  *  charts/echarts.ts (`registerThemeVersion`). */
 export function buildTheme(t: ThemeTokens) {
+  const numericAxis = {
+    axisLine: { show: false },
+    axisTick: { show: false },
+    axisLabel: { color: t.muted },
+    splitLine: { lineStyle: { color: t.gridLine, width: 1, type: 'solid' as const } },
+  }
   return {
     // The house clock (chart spec §11): entrance 450ms cubicOut, update 300ms cubicInOut.
     ...MOTION,
@@ -74,12 +80,8 @@ export function buildTheme(t: ThemeTokens) {
       axisLabel: { color: t.muted },
       splitLine: { show: false },
     },
-    valueAxis: {
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: { color: t.muted },
-      splitLine: { lineStyle: { color: t.gridLine, width: 1, type: 'solid' as const } },
-    },
+    valueAxis: numericAxis,
+    logAxis: numericAxis,
     legend: {
       textStyle: { color: t.text, fontSize: 12 },
       icon: 'roundRect',

@@ -29,6 +29,14 @@ describe('chart theme bridge', () => {
     expect(light.valueAxis.splitLine.lineStyle.color).toBe(LIGHT.gridLine)
   })
 
+  it('uses the same readable labels and grid on logarithmic and linear axes', () => {
+    for (const tokens of [DARK, LIGHT]) {
+      const theme = buildTheme(tokens)
+      expect(theme.logAxis.axisLabel.color).toBe(tokens.muted)
+      expect(theme.logAxis.splitLine.lineStyle.color).toBe(tokens.gridLine)
+    }
+  })
+
   it('carries the house motion block and the tooltip class into every theme', () => {
     for (const theme of [buildTheme(DARK), buildTheme(LIGHT)]) {
       expect(theme.animationDuration).toBe(450)

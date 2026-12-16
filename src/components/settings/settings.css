@@ -689,6 +689,20 @@
   overflow-wrap: anywhere;
   transition: border-color var(--t-fast) ease;
 }
+.setting-status[aria-current] { border-color: var(--accent); background: var(--accent-wash); }
+.integration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .55rem;
+  padding: .75rem 1rem;
+  background: var(--surface-2);
+  border-radius: .6rem;
+  font-size: .84rem;
+}
+.integration-actions .settings-note { margin: 0; }
+.integration-actions a { color: var(--link-ink); }
 .setting-status:hover, .setting-status:focus-visible { border-color: var(--accent); text-decoration: none; }
 .setting-status :is(.eyebrow,.settings-note) { margin: 0; }
 .setting-status strong { color: var(--text); font-size: 1.02rem; font-weight: 600; }
@@ -700,7 +714,6 @@
 .settings-health-pair .settings-scroll { max-height: 245px; }
 .settings-recovery { border-top: 1px solid var(--border); padding-top: 1.1rem; }
 .settings-recovery h2, .settings-recovery .settings-note { margin: 0 0 4px; }
-.settings-planning { align-items: start; }
 .settings-planning > .card { grid-column: 1; min-width: 0; }
 .planning-destinations { display: grid; gap: 1rem; font-size: .86rem; }
 .planning-destinations .eyebrow, .planning-destinations p { margin: 0; }
@@ -820,7 +833,6 @@
   .settings-planning > .planning-destinations {
     grid-column: 2;
     grid-row: 1 / span 2;
-    align-self: stretch;
     align-content: space-between;
   }
   #price-refresh:has(> .system-facts) {

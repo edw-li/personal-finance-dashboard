@@ -182,6 +182,9 @@ export default function SettingsPage() {
   // found nothing. The class is applied imperatively rather than through state: it is
   // pure decoration on a card this page does not otherwise re-render.
   const { hash } = useLocation()
+  // Keep each form mounted so changing the service retains drafts and one-time feed links.
+  const integration = hash === '#sec-integrations' ? undefined
+    : SETTINGS_TARGETS.integrations.find(([id]) => hash === '#' + id)?.[0] ?? 'price-refresh'
   useEffect(() => {
     if (!hash || loading) return
     const el = document.getElementById(hash.slice(1))
@@ -450,10 +453,15 @@ export default function SettingsPage() {
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="integrations" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-integrations">Integrations</h2>
-<SettingsSummary label="Integration status">
-  <PriceRefreshCard />
-  <AssistantCard />
-  <CalendarFeedCard />
+<SettingsSummary label="Integration status" activeId={integration}>
+  <div className="span-12" hidden={integration !== 'price-refresh'}><PriceRefreshCard /></div>
+  <div className="span-12" hidden={integration !== 'assistant'}><AssistantCard /></div>
+  <div className="span-12" hidden={integration !== 'calendar'}><CalendarFeedCard /></div>
+  {integration && <div className="integration-actions span-12">
+    {integration === 'price-refresh' ? <Link to="/portfolio?section=holdings">Review holdings →</Link>
+      : <span className="settings-note">Select a service above to switch settings.</span>}
+    <Link to="?section=integrations#sec-integrations" preventScrollReset>Hide details ↑</Link>
+  </div>}
 </SettingsSummary></>}
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="data" className="span-12 card-grid">
