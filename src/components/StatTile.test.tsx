@@ -196,22 +196,44 @@ describe('StatTile hint', () => {
 // allowed, and rAF existing — and whatever it does on the way, the end state has to be the
 // caller's own `value` string, not a formatter's re-rendering of it.
 describe('countUp', () => {
-  it('cues changed values only, stays still on first paint and honors reduced motion', () => {
+  it('cues a changed value that is words, stays still on first paint and honors reduced motion', () => {
+    // A date has nothing to roll, so it keeps the wash that says "this changed".
     vi.stubGlobal('matchMedia', () => ({ matches: false }))
-    const { container, rerender } = render(<StatTile label="Balance" value="$100" />)
+    const { container, rerender } = render(<StatTile label="Next vest" value="Mar 18, 2027" />)
     const figure = container.querySelector('.stat-value-figure')!
     const cancel = vi.fn()
     const animate = vi.fn(() => ({ cancel }))
     Object.defineProperty(figure, 'animate', { value: animate })
-    rerender(<StatTile label="New month" value="$100" />)
+    rerender(<StatTile label="Next vest date" value="Mar 18, 2027" />)
     expect(animate).not.toHaveBeenCalled()
-    rerender(<StatTile label="New month" value="$120" />)
+    rerender(<StatTile label="Next vest date" value="Jun 17, 2027" />)
     expect(animate).toHaveBeenCalledTimes(1)
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
-    rerender(<StatTile label="New month" value="$140" />)
+    rerender(<StatTile label="Next vest date" value="Sep 16, 2027" />)
     expect(animate).toHaveBeenCalledTimes(1)
     expect(cancel).toHaveBeenCalledOnce()
-    expect(figure.textContent).toBe('$140')
+    expect(figure.textContent).toBe('Sep 16, 2027')
+  })
+
+  it('rolls a changed figure instead of washing it', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    const { container, rerender } = render(<StatTile label="Balance" value="$100.00" />)
+    const figure = container.querySelector('.stat-value-figure')!
+    const animate = vi.fn(() => ({ cancel: vi.fn() }))
+    Object.defineProperty(figure, 'animate', { value: animate })
+    const places = [...figure.querySelectorAll('.roll-digits')]
+    rerender(<StatTile label="Balance" value="$120.00" />)
+    // The digits are the cue: the same places now hold the new value, and nothing flashes.
+    expect(animate).not.toHaveBeenCalled()
+    expect([...figure.querySelectorAll('.roll-digits')]).toEqual(places)
+    expect(places.map((p) => (p as HTMLElement).style.getPropertyValue('--d')).join('')).toBe('12000')
+    expect(figure.querySelector('.figure-ink')?.classList.contains('is-still')).toBe(false)
+    expect(figure.textContent).toBe('$120.00')
+    // To and from the placeholder there is no figure on one side: the tile simply shows it.
+    rerender(<StatTile label="Balance" value="—" />)
+    expect(animate).not.toHaveBeenCalled()
+    expect(figure.querySelector('.figure-ink')).toBeNull()
+    expect(figure.textContent).toBe('—')
   })
 
   const fmt = (n: number) => `$${n.toFixed(2)}`
@@ -248,18 +270,32 @@ describe('countUp', () => {
       <StatTile label="Net worth" value="$100.00" countUp={{ value: 100, format: fmt }} />,
     )
     const valueEl = document.querySelector('.stat-value') as HTMLElement
+    const still = () => valueEl.querySelector('.figure-ink')?.classList.contains('is-still')
     // First paint starts at the formatted zero — never a flash of the final number.
     expect(valueEl.textContent).toBe('$0.00')
+    // The count sets the digits each frame; they never roll between its frames.
+    expect(still()).toBe(true)
 
     // Mid-flight: an eased intermediate strictly between 0 and the target.
     act(() => frames[0](175))
     const mid = Number(valueEl.textContent!.replace('$', ''))
     expect(mid).toBeGreaterThan(0)
     expect(mid).toBeLessThan(100)
+    // Slow, fast, slow, as the chart beside it draws: under a tenth of the way at a quarter of
+    // the time, where the old ease-out had covered more than half.
+    expect(mid).toBeLessThan(10)
 
-    // Past the duration (450ms now — the house clock, spec §11): the override clears and the
-    // CALLER's exact string renders.
+    // Not done at the old 450ms: the count now lasts as long as a chart's entrance.
     act(() => frames[frames.length - 1](500))
+    expect(valueEl.textContent).not.toBe('$100.00')
+
+    // Past the duration the override clears and the CALLER's exact string renders…
+    act(() => frames[frames.length - 1](700))
+    expect(valueEl.textContent).toBe('$100.00')
+    // …still held for that frame, so the last step does not roll on its own; live from the next.
+    expect(still()).toBe(true)
+    act(() => frames[frames.length - 1](716))
+    expect(still()).toBe(false)
     expect(valueEl.textContent).toBe('$100.00')
   })
 })

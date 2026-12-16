@@ -6,11 +6,29 @@
 // indicator slide; flash = pasted cell — the CSS animation AND the timer that clears it.
 // glide = a dialog's height and position, stacked dialogs, list rows; beat = the success
 // beat's hold before its exit (2026-12-09 dialog polish spec §0.1).
+// roll = one digit of a figure travelling to its new value, and a meter gliding to a new
+// length; tick = the gap between neighbouring digits; arrive = how long a data mark outside a
+// chart (a tile's count-up, a meter's sweep) takes to arrive on a fresh page, which is the
+// length of a chart's entrance (src/charts/entrance: one line draws for 600ms and its end
+// label follows), so the figures, the bars and the chart beside them land together.
 export const MOTION_MS = {
   fast: 120, page: 240, enter: 240, stagger: 40, xfade: 180, nav: 200, flash: 700, glide: 180, beat: 480,
+  roll: 320, tick: 12, arrive: 640,
 } as const
 
 export const EASE_OUT = 'cubic-bezier(0.2, 0, 0, 1)'
+
+/** Slow, fast, slow: the pace the chart entrances draw at (src/charts/entrance/distance.ts
+ *  `ease`, a cubic ease-in-out), as a CSS curve for the marks that arrive beside them. */
+export const EASE_IN_OUT = 'cubic-bezier(0.65, 0, 0.35, 1)'
+
+/** The same pace for a value stepped by hand in JS (a tile's count-up). motion.test.ts holds
+ *  it to the charts' own curve. */
+export function easeInOut(t: number): number {
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  return t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3
+}
 
 /** Keep numbers legible as a card crosses the viewport edge. */
 export const REVEAL = { floor: '0.92', range: '30%', rise: '2px' } as const
@@ -41,6 +59,7 @@ export function cssMotionDeclarations(): string[] {
   return [
     ...DURATIONS.map((k) => `--t-${k}: ${MOTION_MS[k]}ms;`),
     `--ease-out: ${EASE_OUT};`,
+    `--ease-in-out: ${EASE_IN_OUT};`,
     `--reveal-floor: ${REVEAL.floor};`,
     `--reveal-range: ${REVEAL.range};`,
     `--reveal-rise: ${REVEAL.rise};`,

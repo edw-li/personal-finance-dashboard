@@ -58,7 +58,11 @@
   --t-flash: 700ms;
   --t-glide: 180ms;
   --t-beat: 480ms;
+  --t-roll: 320ms;
+  --t-tick: 12ms;
+  --t-arrive: 640ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   /* Scroll-linked reveal's dials (spec §4); panels.css reads all three. Deepened from
      0.62/35%/4px after the user read the shadow as no shadow at all. */
   --reveal-floor: 0.92;
@@ -226,6 +230,9 @@ button {
     --t-flash: 0ms;
     --t-glide: 0ms;
     --t-beat: 0ms;
+    --t-roll: 0ms;
+    --t-tick: 0ms;
+    --t-arrive: 0ms;
     --reveal-floor: 1;
     --reveal-rise: 0px;
   }

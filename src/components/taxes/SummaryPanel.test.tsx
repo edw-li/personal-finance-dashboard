@@ -117,7 +117,8 @@ describe('Tax breakdown', () => {
     summary.totals.total_tax = total
     render(<SummaryPanel summary={summary} filingStatus="single" />)
     const figure = screen.getByRole('figure', { name: 'Estimated tax by category' })
-    expect(screen.getByText(displayed, { selector: '.stat-value-figure' })).toBeTruthy()
+    // The tile's figure: its one string sits inside the figure, under the picture that rolls.
+    expect(screen.getByText(displayed, { selector: '.stat-value-figure *' })).toBeTruthy()
     expect(within(figure).getByText('Federal · $100,000.00')).toBeTruthy()
     expect(within(figure).getByText('State · $100,000.00')).toBeTruthy()
     expect(within(figure).getByText('Payroll · $30,429.00')).toBeTruthy()

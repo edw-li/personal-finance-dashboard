@@ -1,7 +1,8 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { BUSY_DIM, REVEAL, SCRIM, cssMotionDeclarations, reducedMotionDeclarations } from './motion'
+import { ease } from '../charts/entrance/distance'
+import { BUSY_DIM, MOTION_MS, REVEAL, SCRIM, cssMotionDeclarations, easeInOut, reducedMotionDeclarations } from './motion'
 
 const srcDir = path.join(__dirname, '..')
 
@@ -26,6 +27,16 @@ it(':root carries every declaration motion.ts declares', () => {
 it('reduce zeroes every duration and flattens the reveal', () => {
   const reduce = block('@media (prefers-reduced-motion: reduce)')
   for (const d of reducedMotionDeclarations()) expect(reduce).toContain(d)
+})
+
+// A tile's count-up and a meter's sweep arrive beside a chart; they keep its pace and length.
+it('paces the marks beside a chart as the chart itself is paced', () => {
+  for (let t = -0.1; t <= 1.1; t += 0.05) expect(easeInOut(t)).toBeCloseTo(ease(t), 12)
+  // One line draws for 600ms and its end label follows; the slowest entrance is ~700ms.
+  expect(MOTION_MS.arrive).toBeGreaterThanOrEqual(600)
+  expect(MOTION_MS.arrive).toBeLessThanOrEqual(700)
+  // A whole figure of nine places still settles well inside that.
+  expect(MOTION_MS.roll + 8 * MOTION_MS.tick).toBeLessThan(MOTION_MS.arrive)
 })
 
 it('keeps cards at the viewport edge clearly brighter than loading content', () => {

@@ -2,10 +2,12 @@ import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import InfoHint from './InfoHint'
 import ProportionTrack from './ProportionTrack'
+import RollingFigure from './RollingFigure'
+import { parseFigure } from './figure'
 import { MetricInfoButton } from './details/MetricInspector'
 import type { MetricEvidence } from '../types/metrics'
 import { prefersReducedMotion } from './useReducedMotion'
-import { MOTION_MS, EASE_OUT } from '../theme/motion'
+import { MOTION_MS, EASE_OUT, easeInOut } from '../theme/motion'
 import './panels.css'
 
 interface CountUp {
@@ -24,8 +26,9 @@ function shouldCountUp(countUp: CountUp | undefined): countUp is CountUp {
   )
 }
 
-// The house entrance clock (chart spec §11) — the same 450ms the charts animate in on.
-const COUNT_UP_MS = 450
+// As long as the chart beside it takes to draw, and at the same pace (theme/motion.ts): the
+// figure and the line land together.
+const COUNT_UP_MS = MOTION_MS.arrive
 
 // Stat-tile contract (dataviz): label · value · optional delta. A delta speaks on three
 // redundant channels, never on colour alone (CVD-safe): the GLYPH carries which way the
@@ -71,7 +74,7 @@ export default function StatTile({
   badge?: ReactNode
   preview?: React.HTMLAttributes<HTMLDivElement> & { 'data-related'?: boolean }
   progress?: number
-  /** Settle the value from 0 over ~450ms on a FRESH first paint (2026-08-27 spec §8).
+  /** Settle the value from 0 on a FRESH first paint (2026-08-27 spec §8), over a chart's entrance.
    *  Callers gate it themselves (never on cached paints); the final frame renders
    *  `value` exactly. Additive — omitted means today's static render. */
   countUp?: CountUp
@@ -89,6 +92,9 @@ export default function StatTile({
     const before = previousValue.current
     previousValue.current = value
     if (value === before || before === '—' || value === '—' || prefersReducedMotion()) return
+    // Two figures: the digits travel to the new value, and that is the cue (RollingFigure).
+    // The wash stays for a value that is words, a date for one, which has nothing to roll.
+    if (parseFigure(before) !== null && parseFigure(value) !== null) return
     const cue = figure.current?.animate?.(
       [{ backgroundColor: 'var(--accent-wash)' }, { backgroundColor: 'transparent' }],
       { duration: MOTION_MS.flash, easing: EASE_OUT },
@@ -98,6 +104,10 @@ export default function StatTile({
   const [display, setDisplay] = useState<string | null>(() =>
     settle !== undefined ? settle.format(0) : null,
   )
+  // A count-up writes the figure every frame, so its digits are set, never rolled. They stay
+  // set for one frame past the last, or the step from the final eased frame to the caller's
+  // exact string would roll on its own, a beat after the count had visibly ended.
+  const [counting, setCounting] = useState(settle !== undefined)
   useEffect(() => {
     const target = countUpRef.current
     if (target === undefined) return
@@ -112,10 +122,10 @@ export default function StatTile({
       if (t >= 1) {
         // Final frame: clear the override — the caller's exact string takes over.
         setDisplay(null)
+        frame = requestAnimationFrame(() => setCounting(false))
         return
       }
-      const eased = 1 - Math.pow(1 - t, 3)
-      setDisplay(target.format(target.value * eased))
+      setDisplay(target.format(target.value * easeInOut(t)))
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -138,6 +148,8 @@ export default function StatTile({
   const triggerId = useId()
   const Value = evidence ? 'label' : 'div'
   const clauses = delta === undefined ? [] : clausesOf(delta)
+  const shown = display ?? value
+  const rolling = parseFigure(shown)
   const glyphSpan = glyph ? <span className="stat-delta-glyph" aria-hidden="true">{glyph} </span> : null
   return (
     <div className={hero ? 'stat-tile stat-tile-hero' : 'stat-tile'} {...preview}>
@@ -160,7 +172,9 @@ export default function StatTile({
       </div>
       <Value className="stat-value" htmlFor={evidence ? triggerId : undefined}>
         {/* The figure is what .stat-value's container width sizes (panels.css). */}
-        <span ref={figure} className="stat-value-figure">{display ?? value}</span>
+        <span ref={figure} className="stat-value-figure">
+          {rolling === null ? shown : <RollingFigure figure={rolling} text={shown} still={counting} />}
+        </span>
         {unit !== undefined && <span className="stat-value-unit"> {unit}</span>}
       </Value>
       {/* Always present, empty without a delta: the line is the row's, not this tile's. */}

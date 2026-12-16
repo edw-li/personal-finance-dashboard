@@ -1,0 +1,97 @@
+/* A stat tile's figure as a picture that can roll (RollingFigure.tsx). The picture is generated
+   content only; the figure's one real string sits transparent beneath it, so nothing about what
+   the page says, selects, finds or reads aloud changes. */
+
+/* The figure becomes the box the two layers share. */
+.stat-value-figure:has(> .figure-ink) {
+  position: relative;
+  display: inline-block;
+}
+
+.figure-ink {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: baseline;
+  /* A drag across the figure lands on the text beneath, which is what a copy should take. */
+  pointer-events: none;
+  user-select: none;
+}
+
+/* The string itself: where it always was, at the size it always was, without its ink. The picture
+   is narrower than the text once the sign and cents step back, so the text is cut to the picture's
+   box rather than setting the tile's width. */
+.figure-text {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  white-space: nowrap;
+}
+
+.figure-mark::before {
+  content: attr(data-t);
+  white-space: pre;
+}
+
+/* One place: a window one line tall on a column of the ten digits. */
+.roll-slot {
+  width: 1ch;
+  height: 1lh;
+  overflow: hidden;
+  overflow: clip;
+  transition:
+    width calc(var(--t-roll) * 0.55) var(--ease-out),
+    opacity calc(var(--t-roll) * 0.4) ease;
+}
+
+.roll-digits {
+  display: block;
+  transform: translateY(calc(var(--d) * -1lh));
+  /* Each digit sets off one tick after its left neighbour. */
+  transition: transform var(--t-roll) var(--ease-out) calc(var(--i) * var(--t-tick));
+}
+
+.roll-digits::before {
+  content: '0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9';
+  display: block;
+  white-space: pre;
+  text-align: center;
+}
+
+/* A separator closes with the places it separated. max-width, because its own width is the
+   glyph's and a transition cannot start from that. */
+.figure-sep {
+  max-width: 1ch;
+  overflow: hidden;
+  overflow: clip;
+  transition:
+    max-width calc(var(--t-roll) * 0.55) var(--ease-out),
+    opacity calc(var(--t-roll) * 0.4) ease;
+}
+
+.roll-slot.is-off { width: 0; opacity: 0; }
+.figure-sep.is-off { max-width: 0; opacity: 0; }
+
+/* The sign and the cents step back: smaller, and a share of whatever ink the tile is set in, so a
+   coloured figure keeps one hue. The sign rides at the height of the digits' caps. */
+.figure-ink .is-quiet {
+  font-size: 0.62em;
+  color: color-mix(in srgb, currentColor 62%, transparent);
+}
+
+.figure-ink .is-raised {
+  margin-right: 0.06em;
+  transform: translateY(-0.42em);
+}
+
+/* A count-up writes every frame; nothing travels between its frames. */
+.figure-ink.is-still :is(.roll-slot, .roll-digits, .figure-sep) {
+  transition: none;
+}
+
+/* Forced colours paint the transparent string, which would double the figure: show it alone. */
+@media (forced-colors: active) {
+  .figure-ink { display: none; }
+  .figure-text { position: static; overflow: visible; }
+}
