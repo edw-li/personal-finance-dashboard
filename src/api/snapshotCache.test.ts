@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { clearSnapshots, clearSnapshotsWhere, getSnapshot, setSnapshot } from './snapshotCache'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { clearSnapshots, clearSnapshotsWhere, getSnapshot, onSnapshotChange, setSnapshot } from './snapshotCache'
 
 beforeEach(() => clearSnapshots())
 
@@ -49,5 +49,44 @@ describe('snapshotCache', () => {
     expect(getSnapshot('a')).toBeUndefined()
     expect(getSnapshot('b')).toBeUndefined()
     expect(getSnapshot('c')).toBeUndefined()
+  })
+
+  // The sidebar's task marks outlive every page, so they listen for the writes and drops a page
+  // would only notice on its next mount (2026-12-15 design idea 7).
+  describe('change listeners', () => {
+    it('hears every write with its value, and every drop as undefined, after the wipe', () => {
+      const heard: [string, unknown][] = []
+      const stop = onSnapshotChange((key, value) => heard.push([key, value]))
+      setSnapshot('shell:coverage', 1)
+      setSnapshot('taxes:x', 2)
+      setSnapshot('portfolio', 3)
+      clearSnapshotsWhere((key) => key.startsWith('shell'))
+      expect(heard).toEqual([['shell:coverage', 1], ['taxes:x', 2], ['portfolio', 3], ['shell:coverage', undefined]])
+      heard.length = 0
+      clearSnapshots()
+      expect(heard).toEqual([['taxes:x', undefined], ['portfolio', undefined]])
+      stop()
+      setSnapshot('a', 1)
+      expect(heard).toHaveLength(2)
+    })
+
+    it('says nothing about a key that was not there', () => {
+      const listener = vi.fn()
+      const stop = onSnapshotChange(listener)
+      clearSnapshotsWhere(() => true)
+      clearSnapshots()
+      expect(listener).not.toHaveBeenCalled()
+      stop()
+    })
+
+    it('lets a drop listener read the finished wipe', () => {
+      setSnapshot('spending', 1)
+      setSnapshot('spending:2026-09', 2)
+      const left: unknown[] = []
+      const stop = onSnapshotChange(() => left.push(getSnapshot('spending:2026-09')))
+      clearSnapshotsWhere((key) => key.startsWith('spending'))
+      expect(left).toEqual([undefined, undefined])
+      stop()
+    })
   })
 })

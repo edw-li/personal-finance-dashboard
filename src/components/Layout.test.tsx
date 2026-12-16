@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { lazy, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchCoverage } from '../api/coverage'
 import { clearSnapshots } from '../api/snapshotCache'
+import { fetchWithholding } from '../api/taxes'
 import { fetchCreditCards } from '../api/creditCards'
 import { fetchAccounts } from '../api/netWorth'
 import { fetchSecurities } from '../api/portfolio'
@@ -60,6 +62,11 @@ vi.mock('../api/creditCards', () => ({ fetchCreditCards: vi.fn() }))
 // The sidebar footer asks /system/status for its environment pill — same rule, no shell
 // test may reach fetch.
 vi.mock('../api/system', () => ({ fetchSystemStatus: vi.fn() }))
+
+// The sidebar's task marks read coverage and the year's withholding after first paint — same
+// rule. Partial mocks: other shell residents import these modules for other reads.
+vi.mock('../api/coverage', async (importOriginal) => ({ ...(await importOriginal<object>()), fetchCoverage: vi.fn() }))
+vi.mock('../api/taxes', async (importOriginal) => ({ ...(await importOriginal<object>()), fetchWithholding: vi.fn() }))
 
 function renderShell(initialPath = '/') {
   return render(
@@ -188,6 +195,10 @@ beforeEach(() => {
     environment: 'dev',
     database: { alembic_head: 'f7d3b2a91c40', size_bytes: 1 },
   } as never)
+  // A clean month by default: no month waiting, and no tax year on file (the GET's 404).
+  clearSnapshots()
+  vi.mocked(fetchCoverage).mockResolvedValue({ review_months: [], time: null } as never)
+  vi.mocked(fetchWithholding).mockRejectedValue(new Error('Not found'))
 })
 
 afterEach(async () => {
@@ -615,5 +626,58 @@ describe('Layout — nav indicator', () => {
     fireEvent(window, new Event('resize'))
     const bar = document.querySelector<HTMLElement>('.nav-indicator')
     expect(bar?.style.transform).toBe('translateY(200px)')
+  })
+})
+
+// 2026-12-15 design idea 7. Made-up months, all long past whatever day the suite runs on.
+describe('Layout — task marks in the sidebar', () => {
+  const months = (states: string[]) => ({
+    review_months: states.map((state, i) => ({ month: `2020-0${i + 1}-01`, state })),
+    time: null,
+  }) as never
+
+  it('counts every month awaiting review and every differing tax input, in the link names', async () => {
+    vi.mocked(fetchCoverage).mockResolvedValue(months(['ready_to_review', 'needs_review', 'in_progress', 'closed']))
+    vi.mocked(fetchWithholding).mockResolvedValue({ reconciliation: { flagged_count: 4 } } as never)
+    renderShell('/spending')
+    await act(async () => {})
+    const update = screen.getByRole('link', { name: 'Monthly update, 3 months to review' })
+    const taxes = screen.getByRole('link', { name: 'Taxes, 4 inputs differ from your records' })
+    // The visible count is decoration, hidden from assistive tech so the number is read once.
+    const updateMark = update.querySelector('.nav-task')
+    expect(updateMark?.textContent).toBe('3')
+    expect(updateMark?.getAttribute('aria-hidden')).toBe('true')
+    expect(updateMark?.className).toContain('nav-task-todo')
+    expect(taxes.querySelector('.nav-task')?.className).toContain('nav-task-differs')
+    // Every other destination stays a plain link.
+    expect(document.querySelectorAll('.nav-task')).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'ESPP' })).toBeTruthy()
+  })
+
+  it('says one month and one input in the singular', async () => {
+    vi.mocked(fetchCoverage).mockResolvedValue(months(['ready_to_review']))
+    vi.mocked(fetchWithholding).mockResolvedValue({ reconciliation: { flagged_count: 1 } } as never)
+    renderShell()
+    await act(async () => {})
+    expect(screen.getByRole('link', { name: 'Monthly update, 1 month to review' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Taxes, 1 input differs from your records' })).toBeTruthy()
+  })
+
+  it('draws nothing on a clean month, and nothing when the reads fail', async () => {
+    vi.mocked(fetchWithholding).mockResolvedValue({ reconciliation: { flagged_count: 0 } } as never)
+    renderShell()
+    await act(async () => {})
+    expect(document.querySelector('.nav-task')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Monthly update' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Taxes' })).toBeTruthy()
+    cleanup()
+
+    clearSnapshots()
+    vi.mocked(fetchCoverage).mockRejectedValue(new Error('offline'))
+    vi.mocked(fetchWithholding).mockRejectedValue(new Error('offline'))
+    renderShell()
+    await act(async () => {})
+    expect(document.querySelector('.nav-task')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

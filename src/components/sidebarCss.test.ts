@@ -84,3 +84,30 @@ describe('the compact account footer (shell.css)', () => {
     }
   })
 })
+
+describe('the task marks (Layout.css, 2026-12-15 design idea 7)', () => {
+  // Out of the flow, inside the link's own right padding: a mark arriving after first paint must
+  // never make its row taller, move its label, or shift the rows the nav indicator measured.
+  it('pins the count out of the flow, so the row and its label never move', () => {
+    expect(inside(LAYOUT, '.nav-link:has(.nav-task) {')).toContain('position: relative;')
+    const mark = inside(LAYOUT, '.nav-task {')
+    expect(mark).toContain('position: absolute;')
+    expect(mark).toContain('top: 50%;')
+    expect(mark).toContain('right: 0.4rem;')
+    expect(mark).toContain('transform: translateY(-50%);')
+    expect(mark).toContain('pointer-events: none;')
+    const phone = inside(LAYOUT, '@media (max-width: 760px) {')
+    expect(phone).toContain('.layout:has(.refined-page) .sidebar .nav-task { top: 0.25rem; right: 0.25rem; transform: none; }')
+  })
+
+  it('paints things to do in the accent and things that differ in the warn colour, from tokens', () => {
+    expect(inside(LAYOUT, '.nav-task-todo {')).toContain('color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent);')
+    expect(inside(LAYOUT, '.nav-task-differs {')).toContain('color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent);')
+  })
+
+  it('fades in on tokens, and only for a reader who has not asked for less motion', () => {
+    const motion = inside(LAYOUT, '@media (prefers-reduced-motion: no-preference) {')
+    expect(motion).toContain('.nav-task { animation: nav-task-in var(--t-page) var(--ease-out); }')
+    expect(inside(LAYOUT, '.nav-task {')).not.toContain('animation')
+  })
+})

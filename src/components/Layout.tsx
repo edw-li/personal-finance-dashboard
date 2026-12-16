@@ -10,6 +10,7 @@ import { requestPaletteOpen } from './paletteBus'
 import RouteBoundary from './RouteBoundary'
 import { prefetchRoute, warmAllRoutes } from './routeChunks'
 import ShellErrorBoundary from './shell/ShellErrorBoundary'
+import { navTaskFor, useNavTasks } from './shell/navTasks'
 import SidebarFooter, { getLastSystemStatus } from './shell/SidebarFooter'
 import { usePageTitle } from './usePageTitle'
 import GuideSessionProvider from '../guide/GuideSessionProvider'
@@ -45,6 +46,9 @@ function LayoutContent() {
   const navigationType = useNavigationType()
   usePageTitle()
   const mainRef = useRef<HTMLElement>(null)
+  // The two task counts the sidebar reports (months to review, tax inputs that differ), read
+  // after first paint and kept fresh by the cache families the saves already drop.
+  const navTasks = useNavTasks()
 
   // The nav-reset effect below is deliberately keyed on pathname ONLY: search-param
   // navigations (drill state on Spending/CreditCards/Taxes, useArrivalParam) change
@@ -248,20 +252,34 @@ function LayoutContent() {
                 {section.heading !== null && (
                   <div className="nav-heading">{section.heading}</div>
                 )}
-                {section.items.map(({ to, label, icon: Icon }) => (
-                  <NavLink
-                    key={to}
-                    to={to}
-                    end={to === '/'}
-                    className="nav-link"
-                    onClick={() => setMenuLocation(null)}
-                    onMouseEnter={() => prefetchRoute(to)}
-                    onFocus={() => prefetchRoute(to)}
-                  >
-                    <Icon size={16} />
-                    <span>{label}</span>
-                  </NavLink>
-                ))}
+                {section.items.map(({ to, label, icon: Icon }) => {
+                  const task = navTaskFor(to, navTasks)
+                  return (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={to === '/'}
+                      className="nav-link"
+                      onClick={() => setMenuLocation(null)}
+                      onMouseEnter={() => prefetchRoute(to)}
+                      onFocus={() => prefetchRoute(to)}
+                      // The task in words, as the link's whole name ("Monthly update, 3 months to
+                      // review"): a name stated outright, rather than assembled from a hidden
+                      // span, reads the same in every browser, and it still starts with the
+                      // visible label. The count beside it is decoration, hidden from assistive
+                      // tech so the number is not read a second time.
+                      aria-label={task === null ? undefined : `${label}, ${task.phrase}`}
+                    >
+                      <Icon size={16} />
+                      <span>{label}</span>
+                      {task !== null && (
+                        <span className={`nav-task nav-task-${task.tone}`} aria-hidden="true" title={task.phrase}>
+                          {task.count}
+                        </span>
+                      )}
+                    </NavLink>
+                  )
+                })}
               </div>
             ))}
           </nav>

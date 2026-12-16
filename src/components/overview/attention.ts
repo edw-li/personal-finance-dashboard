@@ -314,24 +314,37 @@ export function reviewAttentionItems(
   todayIso: string,
   flowsDue: readonly Pick<FlowsPartOut, 'month'>[] = [],
 ): AttentionItem[] {
-  const currentMonth = `${todayIso.slice(0, 7)}-01`
-  const due = new Set(flowsDue.map((flows) => flows.month))
-  return (reviews ?? [])
-    .filter((review) => review.month < currentMonth && !due.has(review.month))
-    .flatMap((review) => {
+  return monthsToReview(reviews, todayIso, flowsDue)
+    .map((review) => {
       const name = formatMonth(review.month)
       const text =
         review.state === 'in_progress'
           ? `Finish ${name}'s update`
           : review.state === 'needs_review'
             ? `${name} changed since review — reopen`
-            : review.state === 'ready_to_review'
-              ? `${name} is ready to close`
-              : null
-      return text === null
-        ? []
-        : [{ key: `review-${review.month}`, text, to: `/update?month=${review.month}&step=review` }]
+            : `${name} is ready to close`
+      return { key: `review-${review.month}`, text, to: `/update?month=${review.month}&step=review` }
     })
     .sort((a, b) => b.key.localeCompare(a.key))
     .slice(0, 2)
+}
+
+const TO_REVIEW: ReadonlySet<MonthReview['state']> = new Set(['in_progress', 'needs_review', 'ready_to_review'])
+
+/**
+ * EVERY month the card above would list, before its cap of two: past months only, a month the
+ * flows line already asks for left to it, and only the three states that ask for something.
+ * The sidebar's Monthly update mark counts this list, so the two can never disagree on which
+ * months are waiting, only on how many the card has room to name.
+ */
+export function monthsToReview<T extends Pick<MonthReview, 'month' | 'state'>>(
+  reviews: readonly T[] | undefined,
+  todayIso: string,
+  flowsDue: readonly Pick<FlowsPartOut, 'month'>[] = [],
+): T[] {
+  const currentMonth = `${todayIso.slice(0, 7)}-01`
+  const due = new Set(flowsDue.map((flows) => flows.month))
+  return (reviews ?? []).filter(
+    (review) => review.month < currentMonth && !due.has(review.month) && TO_REVIEW.has(review.state),
+  )
 }

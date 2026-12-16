@@ -10,6 +10,7 @@ import { currentMonthIso } from '../../utils/months'
 import InfoHint from '../InfoHint'
 import { usePhoneLayout } from './usePhoneLayout'
 import MonthRibbon, { type RibbonCoverage } from './MonthRibbon'
+import { COVERAGE_SNAPSHOT } from './snapshotKeys'
 import Segmented from './Segmented'
 import { ownerToParam, useScope } from './useScope'
 import '../panels.css'
@@ -93,7 +94,7 @@ const OWNER_HINT_JOINT =
 const OWNER_HINT_SOLO = 'Each person has their own view; nothing here is shared.'
 
 export const HOUSEHOLD_SNAPSHOT = 'shell:household'
-export const COVERAGE_SNAPSHOT = 'shell:coverage'
+export { COVERAGE_SNAPSHOT }
 
 /** Remembered per TAB — sessionStorage, not the in-memory snapshot cache, which starts clean on
  *  every reload by design. A household SIZE is not page data: it decides only whether this row

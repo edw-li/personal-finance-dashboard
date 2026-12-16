@@ -236,6 +236,52 @@
   color: var(--accent);
 }
 
+/* The sidebar's task marks (2026-12-15 design idea 7): a count on the two destinations that hold
+   something to act on. Out of the flow on purpose: the mark sits in the link's own right padding,
+   so it can never make a row taller or move its label, and the nav indicator, which measures
+   rows, never sees it arrive. Blue asks for something to do; amber says something differs from
+   your records. */
+.nav-link:has(.nav-task) {
+  position: relative;
+}
+
+.nav-task {
+  position: absolute;
+  top: 50%;
+  right: 0.4rem;
+  transform: translateY(-50%);
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.15rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.nav-task-todo {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.nav-task-differs {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+/* The phone's page grid (refined.css) gives each link a tile whose label may wrap to the right
+   edge, so there the count pins to the tile's top corner instead of its middle. */
+@media (max-width: 760px) {
+  .layout:has(.refined-page) .sidebar .nav-task {
+    top: 0.25rem;
+    right: 0.25rem;
+    transform: none;
+  }
+}
+
 /* Short screens (2026-09-25 polish spec §2, SGS-06): the nav and its footer needed 886px, so at
    1280×800, 1366×768 and 1536×864 the sidebar grew a scrollbar of its own and pushed the theme and
    log-out buttons below its fold. Under 900px of height the rhythm tightens — the links most of all,
@@ -383,4 +429,15 @@
       color var(--t-fast) ease;
   }
 
+  /* A task mark arrives after first paint (its counts are read then), so it fades in rather than
+     popping; a count that changes in place keeps its element and does not replay this. */
+  .nav-task {
+    animation: nav-task-in var(--t-page) var(--ease-out);
+  }
+}
+
+@keyframes nav-task-in {
+  from {
+    opacity: 0;
+  }
 }

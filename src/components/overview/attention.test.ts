@@ -10,7 +10,7 @@ import type {
   SystemStatus,
   TaxYearOut,
 } from '../../types/api'
-import { attentionItems, reviewAttentionItems } from './attention'
+import { attentionItems, monthsToReview, reviewAttentionItems } from './attention'
 import type { AttentionInputs, AttentionItem } from './attention'
 import type { ReviewState } from '../../api/monthReview'
 import type { TimeStatusOut } from '../../types/api'
@@ -584,5 +584,19 @@ describe('reviewAttentionItems — past months as actions (2026-09-13 polish §1
   it('never lists closed, unreviewed-history or not-started months, and tolerates no coverage', () => {
     expect(reviewAttentionItems([review('2026-06-01', 'closed'), review('2026-05-01', 'unreviewed_history'), review('2026-04-01', 'not_started')], TODAY)).toEqual([])
     expect(reviewAttentionItems(undefined, TODAY)).toEqual([])
+  })
+
+  // The sidebar's Monthly update mark counts this list (2026-12-15 design idea 7): the card's cap
+  // of two is room on the card, not the number of months waiting.
+  it('lists every month the card would, before its cap', () => {
+    const reviews = [
+      review('2026-02-01', 'ready_to_review'), review('2026-03-01', 'needs_review'), review('2026-04-01', 'in_progress'),
+      review('2026-05-01', 'ready_to_review'), review('2026-06-01', 'closed'), review('2026-07-01', 'not_started'),
+      review('2026-08-01', 'in_progress'),
+    ]
+    expect(monthsToReview(reviews, TODAY).map((r) => r.month)).toEqual(['2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01'])
+    expect(reviewAttentionItems(reviews, TODAY)).toHaveLength(2)
+    expect(monthsToReview(reviews, TODAY, [flowsPart('2026-05-01')])).toHaveLength(3)
+    expect(monthsToReview(undefined, TODAY)).toEqual([])
   })
 })
