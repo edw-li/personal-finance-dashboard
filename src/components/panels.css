@@ -863,7 +863,24 @@ input.field-input[type="search"]::-webkit-search-cancel-button {
   }
 }
 
+/* It greets the pointer and then leaves: the corner it lies over also holds the axis's latest label,
+   which the reader wants at least as often as the instruction. Moving off the plot and back brings it
+   again. Where motion is unwelcome the rule above stands alone and the caption simply stays. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .chart-plot-zoomable:hover > .chart-zoom-hint {
+    animation: zoom-hint-greet calc(var(--t-flash) * 5) var(--ease-out) both;
+  }
+}
+
+@keyframes zoom-hint-greet {
+  0% { opacity: 0; visibility: visible; }
+  5%, 90% { opacity: 1; visibility: visible; }
+  100% { opacity: 0; visibility: hidden; }
+}
+
+/* Keyboard focus in the card holds it for as long as the focus stays, over the greeting too. */
 .chart-card:has(:focus-visible) .chart-zoom-hint {
+  animation: none;
   opacity: 1;
   visibility: visible;
 }

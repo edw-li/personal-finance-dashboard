@@ -504,13 +504,15 @@ export default function ChartCard({
   // Keep the toolbar slot in every state so loading a chart never moves the plot.
   // The tools are quiet icons (2026-12-15 calmer chart cards, the owner's call: icons only), each named
   // as its words named it and with those words as its tooltip. Reset zoom comes and goes, so it sits
-  // FIRST: in a row packed to the right edge, the icons the reader has learned never shift for it.
+  // FIRST, in a place a zoomable card holds for it from the start (hidden, out of the tab order and
+  // the accessibility tree, until there is a zoom to reset): a header with no room to spare would
+  // otherwise wrap its tools onto a second line at the first zoom and drop the whole plot with them.
   const tools = (
     <div className="chart-card-row chart-card-row-export">
       {option !== null && (
         <div className="chart-card-utility">
           {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
-          {zoomable && zoom.manual && <button type="button" className="button chart-tool chart-reset-zoom" aria-label="Reset zoom" title="Reset zoom" onClick={resetZoom}><RotateCcw size={16} aria-hidden="true" /></button>}
+          {zoomable && <button type="button" className="button chart-tool chart-reset-zoom" aria-label="Reset zoom" title="Reset zoom" onClick={resetZoom} style={zoom.manual ? undefined : { visibility: 'hidden' }}><RotateCcw size={16} aria-hidden="true" /></button>}
           {allowExpand && !inDialog && <button type="button" className="button chart-tool" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} title={expanded ? 'Close expanded chart' : 'Expand'} onClick={expanded ? closeExpanded : () => setExpanded(true)}>{expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}</button>}
           {inDialog
             ? csv !== undefined && <button type="button" className="button chart-tool" aria-pressed={showTable} aria-label="Table" title={showTable ? 'Hide table' : 'Show table'} onClick={toggleTable}><Table2 size={16} aria-hidden="true" /></button>

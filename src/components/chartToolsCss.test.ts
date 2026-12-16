@@ -70,8 +70,15 @@ describe('the zoom hint over the plot (panels.css)', () => {
 
   it('shows on plot hover (where there is hover) or keyboard focus in the card, fading on the tokens', () => {
     expect(PANELS).toContain('@media (hover: hover) { .chart-plot-zoomable:hover > .chart-zoom-hint { opacity: 1; visibility: visible; } }')
-    expect(PANELS).toContain('.chart-card:has(:focus-visible) .chart-zoom-hint { opacity: 1; visibility: visible; }')
+    expect(PANELS).toContain('.chart-card:has(:focus-visible) .chart-zoom-hint { animation: none; opacity: 1; visibility: visible; }')
     expect(PANELS).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{ \.chart-zoom-hint \{ transition: opacity var\(--t-fast\) var\(--ease-out\)/)
+  })
+
+  it('greets the pointer and then leaves, so the axis label under it comes back; it stays put where motion is unwelcome', () => {
+    expect(PANELS).toContain('@media (hover: hover) and (prefers-reduced-motion: no-preference) { .chart-plot-zoomable:hover > .chart-zoom-hint { animation: zoom-hint-greet calc(var(--t-flash) * 5) var(--ease-out) both; } }')
+    expect(PANELS).toContain('@keyframes zoom-hint-greet { 0% { opacity: 0; visibility: visible; } 5%, 90% { opacity: 1; visibility: visible; } 100% { opacity: 0; visibility: hidden; } }')
+    // The greeting is declared before the focus rule, which switches it off: focus holds the caption.
+    expect(PANELS.indexOf('zoom-hint-greet calc')).toBeLessThan(PANELS.indexOf('.chart-card:has(:focus-visible) .chart-zoom-hint'))
   })
 
   it('on touch, stands the pinch line until the first zoom, then removes it', () => {

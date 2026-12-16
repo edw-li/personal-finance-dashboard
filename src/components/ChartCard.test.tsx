@@ -243,12 +243,26 @@ describe('ChartCard icon tools', () => {
     expect(document.querySelector('.chart-card-utility')?.textContent).toBe('')
   })
 
-  it('puts Reset zoom first, so the tools already there keep their places when it appears', () => {
+  it('holds Reset zoom\'s place first in the row from the start, hidden until there is a zoom to reset', () => {
     render(<ChartCard {...base} option={zoomed} zoomable />)
     const names = () => Array.from(document.querySelectorAll('.chart-card-utility button')).map((b) => b.getAttribute('aria-label'))
+    const reset = () => document.querySelector<HTMLElement>('.chart-reset-zoom')!
     const before = names()
+    // The place is there before any zoom, so a tight header never re-wraps when the icon appears;
+    // hidden this way it takes no focus and has no role to find.
+    expect(before[0]).toBe('Reset zoom')
+    expect(reset().style.visibility).toBe('hidden')
+    expect(screen.queryByRole('button', { name: 'Reset zoom' })).toBeNull()
     fireEvent.doubleClick(screen.getByTestId('echart'))
-    expect(names()).toEqual(['Reset zoom', ...before])
+    expect(names()).toEqual(before)
+    expect(reset().style.visibility).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }))
+    expect(reset().style.visibility).toBe('hidden')
+  })
+
+  it('holds no place for Reset zoom on a card that cannot zoom', () => {
+    render(<ChartCard {...base} option={OPTION} />)
+    expect(document.querySelector('.chart-reset-zoom')).toBeNull()
   })
 
   it('wears the same icons expanded: Close is an icon named for the chart', () => {
