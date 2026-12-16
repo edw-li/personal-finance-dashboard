@@ -37,6 +37,11 @@ const ESTIMATE_NOTE = `Estimated at today’s quote ${ESTIMATE_MARK}`
 // this (AllocationPanel / SpendingPage's "Other").
 const MAX_GRANT_SLOTS = PALETTE.length
 
+/** Chart and grant details both assign colors by position in the full grant feed. */
+export function vestGrantColor(index: number): string {
+  return PALETTE[index] ?? OTHER_SERIES_COLOR
+}
+
 /**
  * What one tranche contributes to its stack, or null when it must not draw at all.
  *
@@ -178,7 +183,7 @@ export function vestingChartOption(
       stack: 'vest',
       ...BAR_MARKS,
       ...stagger(slot),
-      color: folded && slot === MAX_GRANT_SLOTS ? OTHER_SERIES_COLOR : PALETTE[slot],
+      color: vestGrantColor(slot),
       // The Today rule rides the first series only — one rule, not one per grant.
       ...(slot === 0 && today ? { markLine: today } : {}),
       // The explain dialog's generic adapter reads `explainNote` off the datum it explains, so the

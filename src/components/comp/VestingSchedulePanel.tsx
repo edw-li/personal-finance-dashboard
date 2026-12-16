@@ -1,4 +1,8 @@
 import { useMemo, useState } from 'react'
+import { lightFromDark } from '../../charts/recolor'
+import Disclosure from '../Disclosure'
+import Segmented from '../shell/Segmented'
+import { useTheme } from '../shell/ThemeProvider'
 import ChartCard from '../ChartCard'
 import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import StatTile from '../StatTile'
@@ -6,7 +10,7 @@ import { useChartDecals } from '../useChartDecals'
 import type { VestDayOut, VestingScheduleOut, VestOut } from '../../types/api'
 import { formatCurrency, formatCurrencyWhole, formatDate, formatShares } from '../../utils/format'
 import { todayIso } from '../../utils/months'
-import { vestingChartOption, vestingCsv, vestingTotals } from './vestingChartOptions'
+import { vestGrantColor, vestingChartOption, vestingCsv, vestingTotals } from './vestingChartOptions'
 
 /**
  * One vest date's rows: the summary row (the server's `vest_days` grouping, rendered
@@ -18,6 +22,7 @@ function DayRows({
   day,
   isNext,
   expanded,
+  selected,
   onToggle,
   tranches,
   latestPrice,
@@ -25,6 +30,7 @@ function DayRows({
   day: VestDayOut
   isNext: boolean
   expanded: boolean
+  selected: boolean
   onToggle: () => void
   tranches: VestOut[]
   latestPrice: string | null
@@ -34,7 +40,7 @@ function DayRows({
       <tr
         className={day.is_past ? 'vest-past row-click' : 'row-click'}
         onClick={onToggle}
-        style={{ cursor: 'pointer', background: expanded ? 'var(--surface-2)' : undefined }}
+        aria-current={selected || undefined}
       >
         <td>
           <button
@@ -203,17 +209,10 @@ export default function VestingSchedulePanel({
   const totals = vestingTotals(schedule.vests)
   // The heading's hint says what the strip's tiles say — quoteSourceOf is the one wording.
   const quoteSource = quoteSourceOf(ticker)
-  // The first DATE still ahead — the row the "next" badge belongs on. The feed is
-  // chronological, so this is the day the strip's Next vest tile lands on.
-  const nextDayIndex = schedule.vest_days.findIndex((day) => !day.is_past)
-
-  // The expanded date (2026-08-21 revision, the user's own design): one date's tranches open
-  // at a time — clicking another date swaps the expansion rather than stacking a second one,
-  // and re-clicking the open date folds it. Stored as the DATE, never an index, so a reload
-  // that reshapes the day list cannot mis-target (SpendingPage's detailMonth posture).
-  const [expandedDate, setExpandedDate] = useState<string | null>(null)
-  const toggleDay = (date: string) =>
-    setExpandedDate((current) => (current === date ? null : date))
+  // Group only the exact repeated missing-close notice. Keep every server sentence
+  // and leave drift, malformed grants and any future warnings out in the open.
+  const missing = schedule.warnings.filter(w => /^vest on \d{4}-\d{2}-\d{2} has no stored price — value unknown$/.test(w))
+  const grouped = new Set(missing.length > 1 ? missing : [])
 
   // Rendered in BOTH branches below: a grant too broken to schedule is dropped from `grants`
   // with a warning naming it, so the zero-grant empty state is exactly where a warning is most
@@ -227,7 +226,12 @@ export default function VestingSchedulePanel({
           {warning}
         </p>
       ))}
-      {schedule.warnings.map((warning) => (
+      {grouped.size > 0 && (
+        <Disclosure className="vest-missing" summary={`${grouped.size} vest dates have no stored price · Values unknown`}>
+          {missing.map(warning => <p className="hint" key={warning}>{warning}</p>)}
+        </Disclosure>
+      )}
+      {schedule.warnings.filter(warning => !grouped.has(warning)).map((warning) => (
         <p className="hint" key={warning}>
           {warning}
         </p>
@@ -258,74 +262,135 @@ export default function VestingSchedulePanel({
           {/* The quote the future half of this card was priced against. The date is rendered,
               not judged: freshness math on an instant flags a Friday bar early on Monday
               (Plan 4's "the UI compares dates only"), and nothing here has a staleness rule. */}
-          {ticker === null ? (
-            <p className="drill-hint">
-              No employer ticker configured — set the espp_ticker setting to value these vests.
-            </p>
-          ) : latestPrice === null ? (
-            <p className="drill-hint">
-              {`${ticker} — no live quote; the future half of this card is unvalued.`}
-            </p>
-          ) : (
-            <p className="drill-hint">
-              {`${ticker} · ${formatCurrency(latestPrice)} · as of ${formatDate(schedule.quoted_at)}`}
-            </p>
-          )}
-          {schedule.grants.length === 0 && goTo !== undefined && (
-            <button type="button" className="button" onClick={() => goTo('manage')}>
-              Add a grant in Manage
-            </button>
-          )}
-          {schedule.grants.length > 0 && (
-            <p className="drill-hint">
-              Vested {formatCurrency(totals.vested)} · Unvested{' '}
-              {formatCurrency(schedule.tiles.unvested_value)} (est.)
-              {' · '}
-              <span>{patterns ? 'Faded' : 'Hatched'} = at today’s quote</span>
-            </p>
-          )}
+          <div className="vest-quote">
+            {ticker === null ? (
+              <p className="drill-hint">
+                No employer ticker configured — set the espp_ticker setting to value these vests.
+              </p>
+            ) : latestPrice === null ? (
+              <p className="drill-hint">
+                {`${ticker} — no live quote; the future half of this card is unvalued.`}
+              </p>
+            ) : (
+              <p className="drill-hint">
+                {`${ticker} · ${formatCurrency(latestPrice)} · as of ${formatDate(schedule.quoted_at)}`}
+              </p>
+            )}
+            {schedule.grants.length === 0 && goTo !== undefined && (
+              <button type="button" className="button" onClick={() => goTo('manage')}>
+                Add a grant in Manage
+              </button>
+            )}
+            {schedule.grants.length > 0 && (
+              <p className="drill-hint">
+                Vested {formatCurrency(totals.vested)} · Unvested{' '}
+                {formatCurrency(schedule.tiles.unvested_value)} (est.)
+                {' · '}
+                <span>{patterns ? 'Faded' : 'Hatched'} = at today’s quote</span>
+              </p>
+            )}
+          </div>
           {warningNotes}
           {schedule.grants.length > 0 && (
             <>
-              <p className="drill-hint">
-                One row per vest date, every grant summed (past days at the prior trading
-                day&apos;s close, future days at today&apos;s quote, marked est.). Click a date to
-                expand its per-grant tranches — opening another date folds the first.
-              </p>
-              <div className="vest-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th className="num">Tranches</th>
-                      <th className="num">Shares</th>
-                      <th className="num">Price</th>
-                      <th className="num">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {schedule.vest_days.map((day, index) => (
-                      <DayRows
-                        key={day.vest_date}
-                        day={day}
-                        isNext={index === nextDayIndex}
-                        expanded={expandedDate === day.vest_date}
-                        onToggle={() => toggleDay(day.vest_date)}
-                        tranches={
-                          expandedDate === day.vest_date
-                            ? schedule.vests.filter((vest) => vest.vest_date === day.vest_date)
-                            : []
-                        }
-                        latestPrice={latestPrice}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <VestingDates schedule={schedule} />
+              <Disclosure className="vest-guide" summary="How vest dates are valued">
+                <p className="drill-hint">
+                  One row per vest date, every grant summed (past days at the prior trading
+                  day&apos;s close, future days at today&apos;s quote, marked est.). Click a date to
+                  expand its per-grant tranches. Opening another date folds the first.
+                </p>
+              </Disclosure>
             </>
           )}
         </>
       }
     />
+  )
+}
+
+type VestFilter = 'upcoming' | 'past' | 'all'
+
+function VestingDates({ schedule }: { schedule: VestingScheduleOut }) {
+  const { resolved } = useTheme()
+  const [view, setView] = useState<VestFilter>('upcoming')
+  const [selection, setSelection] = useState<{ date: string; expanded: boolean } | null>(null)
+  const upcoming = schedule.vest_days.filter(day => !day.is_past)
+  const past = schedule.vest_days.filter(day => day.is_past).reverse()
+  const next = upcoming[0]
+  // Refreshes can move the last upcoming date into the past. Never leave the
+  // table on a disabled filter or point its details at a hidden date.
+  const filter = view === 'upcoming' && !upcoming.length ? 'past'
+    : view === 'past' && !past.length ? 'upcoming' : view
+  const visible = filter === 'all' ? schedule.vest_days : filter === 'past' ? past : upcoming
+  const selected = visible.find(day => day.vest_date === selection?.date) ?? visible[0]
+  const expandedDate = selection?.expanded && selection.date === selected?.vest_date ? selection.date : null
+  const tranches = schedule.vests.filter(vest => vest.vest_date === selected?.vest_date)
+  const toggleDay = (date: string) => setSelection({ date, expanded: expandedDate !== date })
+  if (!selected) return <p className="empty-note">No vest dates to display.</p>
+
+  return (
+    <div className="vest-grid">
+      <div className="vest-list">
+        <div className="vest-controls">
+          <h3>Vest dates</h3>
+          <Segmented variant="toggle" size="sm" ariaLabel="Show vest dates" value={filter}
+            onChange={value => { setView(value); setSelection(null) }}
+            options={[
+              { value: 'upcoming', label: `Upcoming (${upcoming.length})`, disabled: upcoming.length === 0 },
+              { value: 'past', label: `Past (${past.length})`, disabled: past.length === 0 },
+              { value: 'all', label: 'All' },
+            ]}
+          />
+        </div>
+        <div key={filter} className="vest-scroll" role="region" aria-label="Vests by date" tabIndex={0}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th className="num">Tranches</th>
+                <th className="num">Shares</th>
+                <th className="num">Price</th>
+                <th className="num">Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((day) => (
+                <DayRows
+                  key={day.vest_date}
+                  day={day}
+                  isNext={day === next}
+                  selected={day === selected}
+                  expanded={expandedDate === day.vest_date}
+                  onToggle={() => toggleDay(day.vest_date)}
+                  tranches={expandedDate === day.vest_date ? tranches : []}
+                  latestPrice={schedule.latest_price}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <aside className="vest-detail" aria-live="polite" aria-label="Grants on selected date">
+        <h3>{formatDate(selected.vest_date)}</h3>
+        <p>
+          <strong>{formatShares(selected.shares)} sh</strong>
+          {selected.value === null ? 'Value unknown' : formatCurrency(selected.value)}
+          {selected.value_is_estimate && ' est.'}
+        </p>
+        <ul>
+          {tranches.map(vest => {
+            const color = vestGrantColor(schedule.grants.findIndex(grant => grant.id === vest.grant_id))
+            return (
+              <li key={vest.grant_id}>
+                <i style={{ background: resolved === 'light' ? lightFromDark.get(color) ?? color : color }} />
+                <span>{vest.label}</span>
+                <span className="num">{formatShares(vest.shares)} sh</span>
+              </li>
+            )
+          })}
+        </ul>
+      </aside>
+    </div>
   )
 }

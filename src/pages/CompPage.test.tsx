@@ -688,6 +688,7 @@ describe('CompPage — vesting schedule', () => {
     render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
     await screen.findByText('Vesting schedule')
 
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
     const row = screen.getByRole('button', { name: 'Toggle the Mar 19, 2030 tranches' }).closest('tr')!
     expect(within(row).getByText('moved from Mar 20, 2030')).toBeTruthy()
     // Only the day that moved says so.
@@ -697,6 +698,7 @@ describe('CompPage — vesting schedule', () => {
   it('names the close a past tranche was valued at', async () => {
     render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
     await screen.findByText('Vesting schedule')
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Toggle the Mar 21, 2029 tranches' }))
     const price = document.querySelector('tr.vest-tranche td:nth-child(4)') as HTMLElement
@@ -715,6 +717,12 @@ describe('CompPage — vesting schedule', () => {
     render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
     await screen.findByText('Vesting schedule')
 
+    expect(screen.getByRole('button', { name: 'Upcoming (1)' }).getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelectorAll('tr.vest-past')).toHaveLength(0)
+    const detail = screen.getByRole('complementary', { name: 'Grants on selected date' })
+    expect(within(detail).getByText('FY31 Focal grant')).toBeTruthy()
+    expect(within(detail).getByText('FY29 new hire')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
     // Four day rows for five tranches (the 2030-09-18 day merges two grants), collapsed by
     // default: no per-grant rows until a date is opened.
     expect(document.querySelectorAll('tr.vest-tranche')).toHaveLength(0)
@@ -725,9 +733,9 @@ describe('CompPage — vesting schedule', () => {
     // The future day carries the SERVER's estimate at the quote, marked as one in both money
     // cells — 70 x 60.00, computed server-side, never multiplied out here.
     expect(screen.getAllByText('est.')).toHaveLength(2)
-    expect(screen.getByText('$4,200.00')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Vests by date' })).getByText('$4,200.00')).toBeTruthy()
     // A past day's value is its own close x its summed shares, verbatim.
-    expect(screen.getByText('$9,600.00')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Vests by date' })).getByText('$9,600.00')).toBeTruthy()
     // The scroller that keeps a decade of quarters from swallowing the page (2026-08-21).
     expect(document.querySelector('.vest-scroll')).toBeTruthy()
   })
@@ -738,6 +746,7 @@ describe('CompPage — vesting schedule', () => {
     const trancheLabels = () =>
       Array.from(document.querySelectorAll('td.vest-tranche-label')).map((el) => el.textContent)
 
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
     // Opening the shared day reveals its per-grant tranches, in the feed's order — and the
     // toggle says so to the keyboard (aria-expanded flips with the rows).
     const sharedToggle = screen.getByRole('button', { name: 'Toggle the Sep 18, 2030 tranches' })
@@ -779,6 +788,24 @@ describe('CompPage — vesting schedule', () => {
     expect(trigger().textContent).toBe('Record a comp review · draft kept')
     fireEvent.click(trigger())
     expect(field('Review notes').value).toBe('draft comp change')
+  })
+
+  it('groups repeated missing prices, keeps other warnings visible and preserves unknown values', async () => {
+    const price = 'vest on 2029-06-20 has no stored price — value unknown'
+    vi.mocked(fetchVestingSchedule).mockResolvedValue({
+      ...SCHEDULE,
+      warnings: [price, 'Grant needs attention', price.replace('2029', '2028')],
+    })
+    render(<MemoryRouter initialEntries={['/comp?section=vesting']}><CompPage /></MemoryRouter>)
+    await screen.findByText('Vesting schedule')
+    expect(screen.getByText('Grant needs attention').closest('details')).toBeNull()
+    expect(screen.getByText(/2 vest dates have no stored price/)).toBeTruthy()
+    expect(screen.getByText(price).closest('details')?.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Past (3)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle the Jun 20, 2029 tranches' }))
+    const detail = screen.getByRole('complementary', { name: 'Grants on selected date' })
+    expect(detail.textContent).toContain('Value unknown')
+    expect(detail.textContent).not.toContain('$0.00')
   })
 
   it('renders the drift warnings and the payload’s own warnings', async () => {

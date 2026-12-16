@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import BusyButton from '../components/feedback/BusyButton'
 import { PIN_LIMIT } from './pins'
 import type { ReactNode } from 'react'
@@ -39,6 +39,10 @@ export interface SandboxPanelProps<S extends object, R> {
   compare?: ReactNode
   /** Keep the input panel beside the live comparison at desktop sizes. */
   compareAlongside?: boolean
+  /** A single live readout, above the editor on narrow pages. */
+  summary?: ReactNode
+  /** Full-width detail that follows both columns. */
+  detail?: ReactNode
   staleNoun?: string
   skeletonHeight?: number
   /** Hold the first body until the page's controls and initial preview are ready. The page
@@ -46,6 +50,23 @@ export interface SandboxPanelProps<S extends object, R> {
   initialLoading?: string
   apply?: ReactNode
   hidePins?: boolean
+}
+
+// Mobile keyboards can shrink the visual viewport without changing CSS media
+// queries. Release the sticky preview while there is little room to edit.
+function subscribeViewport(onChange: () => void) {
+  const viewport = window.visualViewport
+  viewport?.addEventListener('resize', onChange)
+  return () => viewport?.removeEventListener('resize', onChange)
+}
+
+function shortViewport() {
+  return (window.visualViewport?.height ?? window.innerHeight) <= 600
+}
+
+function PreviewSummary({ children }: { children: ReactNode }) {
+  const compact = useSyncExternalStore(subscribeViewport, shortViewport)
+  return <div className="sandbox-summary" data-short={compact || undefined}>{children}</div>
 }
 
 // R is fenced at Feed's own bound — a payload that could BE null would make "not loaded yet"
@@ -65,6 +86,8 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
   children,
   compare,
   compareAlongside = false,
+  summary,
+  detail,
   staleNoun = 'this scenario',
   skeletonHeight = 160,
   initialLoading,
@@ -85,33 +108,61 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
     </Feed>
   )
   const controls = <div className="sandbox-controls">{children}</div>
+  const header = (
+    <div className="sandbox-header">
+      <h2 className="eyebrow">
+        {eyebrow}
+        <InfoHint text={hint} />
+      </h2>
+      <div className="sandbox-header-actions">
+        {isOpen && (
+          <button
+            type="button"
+            className="button"
+            disabled={!(canReset ?? !sandbox.empty)}
+            onClick={sandbox.reset}
+          >
+            {resetLabel}
+          </button>
+        )}
+        {/* No second gate on a tab that IS the sandbox: the toggle only exists where the card
+            shares a page with other content. */}
+        {!defaultOpen && (
+          <button type="button" className="button" aria-expanded={isOpen} onClick={onToggle}>
+            {isOpen ? toggleLabels.close : toggleLabels.open}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+  const actions = (
+    <>
+      {!hidePins && <PinRow sandbox={sandbox} />}
+      {!sandbox.empty && apply !== undefined && <div className="sandbox-apply">{apply}</div>}
+    </>
+  )
+  if (compareAlongside && isOpen && initialLoading === undefined) {
+    return (
+      <section className="sandbox-card sandbox-split">
+        <div className="sandbox-workspace">
+          <div className="card sandbox-editor">
+            {header}
+            {presets}
+            {controls}
+          </div>
+          <div className="card sandbox-preview">
+            {summary && <PreviewSummary>{summary}</PreviewSummary>}
+            <div className="sandbox-details">{comparison}</div>
+          </div>
+        </div>
+        {detail}
+        <div className="sandbox-actions">{actions}</div>
+      </section>
+    )
+  }
   return (
     <section className="card sandbox-card">
-      <div className="sandbox-header">
-        <h2 className="eyebrow">
-          {eyebrow}
-          <InfoHint text={hint} />
-        </h2>
-        <div className="sandbox-header-actions">
-          {isOpen && (
-            <button
-              type="button"
-              className="button"
-              disabled={!(canReset ?? !sandbox.empty)}
-              onClick={sandbox.reset}
-            >
-              {resetLabel}
-            </button>
-          )}
-          {/* No second gate on a tab that IS the sandbox: the toggle only exists where the card
-              shares a page with other content. */}
-          {!defaultOpen && (
-            <button type="button" className="button" aria-expanded={isOpen} onClick={onToggle}>
-              {isOpen ? toggleLabels.close : toggleLabels.open}
-            </button>
-          )}
-        </div>
-      </div>
+      {header}
       {!isOpen ? (
         closedHint
       ) : initialLoading !== undefined ? (
@@ -119,14 +170,9 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
       ) : (
         <>
           {presets}
-          {compareAlongside ? (
-            <div className="sandbox-workspace">
-              {controls}
-              <div className="sandbox-preview">{comparison}</div>
-            </div>
-          ) : <>{controls}{comparison}</>}
-          {!hidePins && <PinRow sandbox={sandbox} />}
-          {!sandbox.empty && apply !== undefined && <div className="sandbox-apply">{apply}</div>}
+          {controls}
+          {comparison}
+          {actions}
         </>
       )}
     </section>

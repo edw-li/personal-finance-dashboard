@@ -71,13 +71,14 @@ const breakdown: PaycheckBreakdownOut = {
 }
 
 function previewOut(scenarioNet = '1875.42', delta = '0.00'): PaycheckPreviewOut {
-  const block = { baseline: lines('1875.42', '1225.00'), scenario: lines(scenarioNet, '1225.00'), delta: { ...lines('0.00', '0.00'), net_pay: delta } }
-  const monthly = { baseline: lines('3750.84', '2450.00'), scenario: lines('3750.84', '2450.00'), delta: lines('0.00', '0.00') }
+  const zero = { ...lines('0.00', '0.00'), gross: '0', trad_401k: '0', dental_vision: '0', hsa: '0', taxable: '0', withholding: '0', post_tax: '0', after_tax_401k: '0', espp: '0' }
+  const block = { baseline: lines('1875.42', '1225.00'), scenario: lines(scenarioNet, '1225.00'), delta: { ...zero, net_pay: delta } }
+  const monthly = { baseline: lines('3750.84', '2450.00'), scenario: lines('3750.84', '2450.00'), delta: zero }
   return {
     profile,
     per_check: block,
     monthly,
-    annual: { baseline: lines('45010.08', '29400.00'), scenario: lines('45010.08', '29400.00'), delta: lines('0.00', '0.00') },
+    annual: { baseline: lines('45010.08', '29400.00'), scenario: lines('45010.08', '29400.00'), delta: zero },
     pace: { baseline: pace(), scenario: pace() },
     changed: [],
     warnings: [],
@@ -183,9 +184,34 @@ describe('TryItPanel', () => {
     expect(screen.getByText('+2.0 pp')).toBeTruthy()
     const impact = document.querySelector('.pay-impact')!
     expect(impact.textContent).toContain('+$83.33')
-    expect(impact.textContent).toContain('$1,875.42 → $1,958.75')
+    expect(impact.textContent).toContain('$1,958.75')
+    expect(impact.textContent).toContain('from $1,875.42')
+    expect(impact.textContent).toContain('Payroll savings')
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12 rows' }))
+    expect(screen.getAllByRole('row')).toHaveLength(13)
     fireEvent.click(screen.getByRole('button', { name: 'Changed rows only' }))
-    expect(screen.getByRole('button', { name: 'Show all rows' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show all 12 rows' })).toBeTruthy()
+  })
+
+  it('starts on one set of actual amounts and keeps pin differences after reset', async () => {
+    const sample = previewOut('1900.42', '25.00')
+    sample.per_check.delta.gross = '25.00'
+    sample.per_check.scenario.gross = '4191.67'
+    vi.mocked(previewPaycheck).mockImplementation(async body =>
+      body.overrides?.annual_salary ? sample : previewOut())
+    mount('/paycheck?whatif=annual_salary%3A110000')
+    await screen.findByText('Why take-home changed')
+    expect(screen.getByText('Pay and withholding').closest('details')?.open).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Pin this scenario' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to actual' }))
+    const table = document.querySelector('.compare-table')!
+    await waitFor(() => expect(table.querySelectorAll('tbody tr')).toHaveLength(2))
+    expect(table.textContent).toContain('$4,191.67')
+    fireEvent.click(within(table as HTMLElement).getByRole('button', { name: /Unpin/ }))
+    expect(table.querySelectorAll('thead th')).toHaveLength(2)
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(12)
+    expect(screen.getByText('Actual paycheck')).toBeTruthy()
   })
 
   it('a drag debounces; release writes the URL replace-style and previews once', async () => {
@@ -337,7 +363,7 @@ describe('TryItPanel', () => {
     await screen.findByText('Net pay')
     // The slider's caption hands back the profile's 9dp string; "0.13" is the same knob
     // position, so the entry goes rather than being restated.
-    fireEvent.click(screen.getByRole('button', { name: 'actual 13%' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to 13%' }))
     expect(url()).toBe('/paycheck?whatif=hsa_coverage%3Afamily')
     fireEvent.click(within(screen.getByRole('group', { name: 'HSA coverage' })).getByRole('button', { name: 'Self only' }))
     expect(url()).toBe('/paycheck')

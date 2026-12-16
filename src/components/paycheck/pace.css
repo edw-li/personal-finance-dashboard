@@ -255,47 +255,138 @@
   }
 }
 
-/* ── Try changes: the match policy's disclosure ─────────────────────── */
-
-/* The disclosure spans the sandbox's knob grid; its four boxes lay out in their own grid inside
-   (.sandbox-disclosure-grid, sandbox.css). Declared HERE, not in sandbox.css: that sheet is the
-   sandbox lane's, and TryItPanel is the one card that mounts this disclosure. */
-.tryit-disclosure {
-  grid-column: 1 / -1;
+/* Try changes */
+.pay-controls, .pay-controls .sandbox-disclosure-grid { min-width: 0; }
+.pay-controls .sandbox-disclosure-grid { display: block; }
+.pay-knob-group { border-top: 1px solid var(--rule); }
+.pay-controls .pay-knob-group > summary {
+  padding-block: .78rem;
+  color: var(--text);
+  font: 600 .95rem/1.3 var(--font-display);
 }
-
-.pay-controls { display: contents; }
-.pay-impact, .pay-knob-group, .pay-compare-actions {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: space-between; gap: .5rem; font-size: .9rem; margin: 0;
+.pay-knob-group > summary .disclosure-chevron { order: 1; }
+.pay-knob-group .disclosure-summary {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .35rem;
 }
-.pay-knob-group { border-bottom: 1px solid var(--rule); padding-block: .35rem; }
 .pay-knob-group small { font-weight: 500; color: var(--link-ink); }
-.pay-impact {
-  background: var(--surface-2); border: 1px solid var(--rule); border-radius: 9px;
-  padding: .65rem .85rem; position: sticky; top: calc(var(--sticky-inset, 0px) + .3rem);
-  z-index: 5; align-self: start; color: var(--ink-secondary); font-size: .8rem;
+.pay-knob-group > .disclosure-body { padding: 0 0 .55rem; }
+.pay-knob-group .slider-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .15rem .65rem;
+  padding-block: .38rem;
+  font-size: .85rem;
 }
-.pay-impact-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; min-height: 1.65rem; }
-.pay-impact-value span { font: .82rem var(--font-amount); }
-.pay-impact-value strong { font: 600 1.16rem var(--font-amount); color: var(--text); }
-.pay-controls :is(input,button) { scroll-margin-block: calc(var(--sticky-inset, 0px) + 9rem) 2rem; }
-.pay-compare-actions { margin-bottom: .6rem; }
-.pay-effects { padding-block: .35rem; color: var(--ink-secondary); font-size: .82rem; }
+.pay-knob-group .slider-box-head { font-weight: 500; flex-wrap: wrap; gap: .3rem; }
+.pay-knob-group .slider-box-head .delta-chip { background: none; color: var(--link-ink); }
+.pay-knob-group .slider-box-track { grid-area: 2 / 1; min-width: 0; display: flex; align-items: center; min-height: 1.5rem; }
+.pay-knob-group .slider-box-tick { height: 14px; top: calc(50% - 7px); }
+.pay-knob-group .slider-box-row { display: contents; }
+.pay-knob-group .field-input {
+  grid-area: 1 / 2;
+  width: clamp(5.4rem, 9cqi, 7.25rem);
+  justify-self: end;
+  padding: .38rem .5rem;
+  font: 500 .89rem var(--font-amount);
+}
+.pay-knob-group .field-input::placeholder { color: var(--ink-secondary); opacity: 1; }
+.pay-knob-group .field-input:not(:placeholder-shown) { border-color: color-mix(in srgb, var(--link-ink) 58%, var(--rule)); }
+.pay-knob-group .sandbox-badge, .pay-knob-group .slider-box-actual {
+  grid-area: 2 / 2;
+  justify-self: end;
+  padding: 0;
+  font-size: .77rem;
+  text-transform: none;
+  letter-spacing: normal;
+  border: none;
+}
+.pay-knob-group .slider-box-head:has(.sandbox-badge) { display: contents; }
+.pay-knob-group .slider-box-actual { color: var(--link-ink); text-decoration: none; }
+.pay-knob-group .sandbox-field-error { grid-column: 1 / -1; }
+.pay-knob-group .slider-box:has(.segmented) { display: flex; flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
+.pay-impact .segmented, .pay-controls .segmented { flex-wrap: wrap; }
+.pay-impact-value { position: relative; }
+.pay-impact-value > .drill-hint { display: block; padding-top: .4rem; }
+.pay-impact-value:has(.sandbox-readout) > .drill-hint {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+  padding: .25rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
+  white-space: nowrap;
+}
+.pay-impact-value:has(.drill-hint) .sandbox-readout, .pay-pace[aria-busy=true] { opacity: var(--busy-dim); }
+.pay-from b { font-family: var(--font-amount); margin-right: .35rem; color: var(--text); }
+.pay-compare-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin: .85rem 0 .45rem;
+  font-size: .9rem;
+}
+.pay-effects { padding: .85rem 0 .6rem; font-size: .85rem; border-bottom: 1px solid var(--rule); }
 .pay-effects > div {
-  display: grid; grid-template-columns: minmax(0,27%) 1fr minmax(5rem,auto);
-  align-items: center; gap: .45rem; margin-block: .25rem;
+  display: grid;
+  grid-template-columns: minmax(0, 28%) 1fr minmax(5.5rem, auto);
+  align-items: center;
+  gap: .45rem;
+  margin-block: .4rem;
 }
 .pay-impact-axis { position: relative; height: 1.35rem; }
-.pay-impact-axis::before { content: ''; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
-.pay-impact-axis i { position: absolute; top: .3rem; height: .75rem; background: var(--chart-1); border-radius: 2px; }
-.pay-effects .num { font: .8rem var(--font-amount); text-align: right; color: var(--text); }
-.sandbox-card .compare-table tr[data-changed] td { background: var(--accent-wash); }
-.pay-controls .slider-box:has(.delta-chip) .slider-box-actual { color: var(--link-ink); }
-@media (max-height: 560px) { .pay-impact { position: static; } }
-@container page (max-width: 520px) {
-  .sandbox-card:has(.pay-impact) .sandbox-controls { grid-template-columns: minmax(0,1fr); }
-  .pay-impact { padding: .4rem; gap: .3rem; }
-  .pay-impact .segmented { flex-wrap: wrap; }
-  .pay-controls .sandbox-disclosure-grid { grid-template-columns: minmax(0,1fr); }
+.pay-impact-axis::before { content: ''; position: absolute; inset: -.2rem auto -.2rem 50%; width: 1px; background: var(--border); }
+.pay-impact-axis i {
+  position: absolute;
+  top: .3rem;
+  height: .75rem;
+  border-radius: 2px;
+  transition: width var(--t-roll) var(--ease-in-out), left var(--t-roll) var(--ease-in-out);
+}
+.pay-effects .num { font: .84rem var(--font-amount); text-align: right; }
+.pay-impact .disclosure { margin-top: .5rem; }
+.pay-pace { margin-top: var(--section-gap); }
+.paycheck-page .compare-table tr:is([data-row-key="net_pay"], [data-row-key="savings"]) td {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.paycheck-page .compare-table tr[data-changed] .col-identity { font-weight: 600; }
+.pay-knob-group .slider-box-track input[type=range] {
+  min-width: 0;
+  height: .32rem;
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat color-mix(in srgb, var(--ink-secondary) 22%, var(--surface));
+  border-radius: 1rem;
+  appearance: none;
+}
+.pay-knob-group input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: .9rem;
+  height: .9rem;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.pay-knob-group input[type=range]::-moz-range-thumb {
+  background: var(--accent);
+  border: 2px solid var(--surface);
+}
+.pay-knob-group input[type=range]:focus-visible { outline-offset: .42rem; }
+@media (forced-colors: active), (pointer: coarse) {
+  .pay-knob-group .slider-box-track input[type=range] { appearance: auto; background: none; height: 2rem; }
+  .pay-knob-group input[type=range]::-webkit-slider-thumb { appearance: auto; box-shadow: none; }
+}
+@container page (width < 500px) {
+  .pay-impact .disclosure-body, .pay-effects { padding: 0; }
+  .pay-impact .sandbox-readout-label svg { display: none; }
+  .pay-controls .slider-box-actual { min-height: 2rem; }
+  .pay-compare-actions { margin-top: 0; }
+  .pay-from { font-size: .75rem; }
 }

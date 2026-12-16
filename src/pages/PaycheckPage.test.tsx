@@ -2002,7 +2002,7 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
   it('opens the dialog on an Apply from Try changes, over the Profiles tab, the date focused and Close offered', async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     const apply = screen.getByRole('button', { name: /^Save as profile effective / })
     expect(apply.getAttribute('aria-haspopup')).toBe('dialog')
     fireEvent.click(apply)
@@ -2187,7 +2187,7 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
   it('says an Apply’s form starts from the changes tried, until a save refills it from a row', async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     expect(subtitleOf(await screen.findByRole('dialog', { name: 'New profile' }))).toBe('starts from the changes you tried')
     type('Effective date', '2026-07-01')
@@ -2202,7 +2202,7 @@ describe('PaycheckPage — the profile form in a dialog (2026-12-09 dialog surfa
   it('says a copy again once an Edit begun after an Apply ends', async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     expect(subtitleOf(await screen.findByRole('dialog', { name: 'New profile' }))).toBe('starts from the changes you tried')
     // The rows sit behind the dialog: the applied draft is put away (kept) before an Edit.
@@ -2238,11 +2238,11 @@ describe('PaycheckPage — an Apply lands in the Profiles tab (2026-12-08 manage
   async function backFromProfiles() {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
     await screen.findAllByRole('button', { name: /^Edit the profile effective/ })
     fireEvent.click(screen.getByRole('tab', { name: 'Try changes' }))
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
   }
 
   it('opens the dialog over a Profiles tab visited before, the tab showing as the date takes the caret', async () => {
@@ -2593,7 +2593,7 @@ describe('PaycheckPage — shell scope', () => {
   it('Apply from Try it pre-fills the profile form and leaves it ready to save', async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     const trad = (await screen.findAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement
     expect(trad.value).toBe('20%') // AmountInput's blurred echo of the seeded "20"
@@ -2612,7 +2612,7 @@ describe('PaycheckPage — shell scope', () => {
     twoEarners()
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     expect(((await screen.findAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement).value).toBe('20%')
     expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
@@ -2646,7 +2646,7 @@ describe('PaycheckPage — shell scope', () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(profile2026))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
 
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     expect(screen.queryByRole('button', { name: 'Sam' })).toBeNull() // household still in flight
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     expect(((await screen.findAllByLabelText('Traditional 401(k) %'))[0] as HTMLInputElement).value).toBe('20%')

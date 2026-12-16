@@ -30,6 +30,8 @@ export interface CompareTableProps<R> {
   rows: CompareRow[]
   baseline: R | null
   scenario: R | null
+  /** Before the first edit an identical second column carries no information. */
+  baselineOnly?: boolean
   valueOf: (result: R, key: string) => string | null
   /** The server's delta for a row key; omit the prop and the Δ column is omitted too. */
   delta?: (key: string) => string | null
@@ -58,6 +60,7 @@ export default function CompareTable<R>({
   rows,
   baseline,
   scenario,
+  baselineOnly = false,
   valueOf,
   delta,
   pins,
@@ -67,15 +70,15 @@ export default function CompareTable<R>({
 }: CompareTableProps<R>) {
   const read = (result: R | null, key: string) => (result === null ? null : valueOf(result, key))
   return (
-    <TableScroll label="Baseline and scenario values">
+    <TableScroll label={baselineOnly ? 'Actual values' : 'Baseline and scenario values'}>
       <table className="data-table compare-table">
         {caption !== undefined && <caption>{caption}</caption>}
         <thead>
           <tr>
             <th className="col-identity" />
-            <th className="num">Baseline</th>
-            <th className="num">Scenario</th>
-            {delta !== undefined && <th className="num">Δ</th>}
+            <th className="num">{baselineOnly ? 'Actual' : 'Baseline'}</th>
+            {!baselineOnly && <th className="num">Scenario</th>}
+            {!baselineOnly && delta !== undefined && <th className="num">Δ</th>}
             {pins.map((pin) => (
               <th key={pin.id} className="num">
                 <span className="compare-pin-head">
@@ -95,11 +98,11 @@ export default function CompareTable<R>({
         </thead>
         <tbody>
           {rows.map((row, index) => (
-            <tr key={row.key} data-changed={highlight?.(row.key) || undefined}>
+            <tr key={row.key} data-row-key={row.key} data-changed={highlight?.(row.key) || undefined}>
               <td className="col-identity">{row.label}</td>
               <td className="num">{cell(read(baseline, row.key), row.kind)}</td>
-              <td className="num">{cell(read(scenario, row.key), row.kind)}</td>
-              {delta !== undefined && (
+              {!baselineOnly && <td className="num">{cell(read(scenario, row.key), row.kind)}</td>}
+              {!baselineOnly && delta !== undefined && (
                 <td className="num">
                   {row.kind === 'month' ? (
                     '—'

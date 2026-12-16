@@ -45,6 +45,7 @@ export default function PositionStrip({
   modeler,
   modelerBusy,
   modelerDirty,
+  assumptionsDirty = false,
 }: {
   lots: EsppLotsResponse | null
   lotsBusy: boolean
@@ -52,6 +53,7 @@ export default function PositionStrip({
   modelerBusy: boolean
   /** The modeler card's dirty flag: the $25k figure is stale until the rows are saved. */
   modelerDirty: boolean
+  assumptionsDirty?: boolean
 }) {
   // A warm snapshot written before this batch has no `totals`: not loaded yet, not empty.
   const held: EsppHeldTotals | undefined = lots?.totals?.held
@@ -148,9 +150,11 @@ export default function PositionStrip({
       </div>
       {/* The card's own dirty note, echoed beside the headline it disclaims — the tile and the
           meter must never disagree silently (2026-08-31 review round). */}
-      {modelerDirty && modeler !== null && (
+      {(modelerDirty || assumptionsDirty) && modeler !== null && (
         <p className="drill-hint">
-          Unsaved period edits below — this figure is stale until you save &amp; recalculate.
+          {modelerDirty
+            ? 'Unsaved period edits below — this figure is stale until you save & recalculate.'
+            : 'Annual assumptions changed. Recalculate the preview to update the limit used.'}
         </p>
       )}
     </div>

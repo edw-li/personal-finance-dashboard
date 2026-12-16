@@ -33,6 +33,8 @@ export interface SliderBoxProps {
   /** Domain-specific source wording; defaults preserve other sandboxes. */
   sourceLabel?: string
   baselineLabel?: string
+  /** Show the formatted baseline in the box and offer reset only after an edit. */
+  inlineBaseline?: boolean
 }
 
 /** A range input's float ("0.15500000000000003") back onto the step's grid, as a wire string. */
@@ -55,6 +57,7 @@ export default function SliderBox({
   disabled,
   sourceLabel = 'derived',
   baselineLabel = 'actual',
+  inlineBaseline = false,
 }: SliderBoxProps) {
   // Drag text while the pointer is down (or a key is held) — cleared on release.
   const [drag, setDrag] = useState<string | null>(null)
@@ -142,6 +145,9 @@ export default function SliderBox({
           // A range announces its raw number, which for a percent knob is the FRACTION
           // ("0.15") and for money is unformatted. Say it in the box's own vocabulary.
           aria-valuetext={display(sliderValue)}
+          style={inlineBaseline && range > 0 ? {
+            backgroundSize: `${Math.max(0, Math.min(100, (Number(sliderValue) - Number(min)) / range * 100))}% 100%`,
+          } : undefined}
           min={Number(min)}
           max={Number(max)}
           step={Number(step)}
@@ -173,14 +179,14 @@ export default function SliderBox({
           // with no sentence, because the alert is not the input's accessible description.
           aria-describedby={boxError !== null ? `${id}-error` : undefined}
           value={draft ?? (value === '' ? '' : toBox(value))}
-          placeholder={actual === null ? undefined : toBox(actual)}
+          placeholder={actual === null ? undefined : inlineBaseline ? display(actual) : toBox(actual)}
           disabled={disabled}
           onValueChange={(next) => {
             draftRef.current = next
             setDraft(next)
           }}
         />
-        {actual !== null && (
+        {actual !== null && (!inlineBaseline || value !== '') && (
           <button
             type="button"
             className="slider-box-actual"

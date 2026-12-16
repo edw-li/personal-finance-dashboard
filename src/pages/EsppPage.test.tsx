@@ -425,7 +425,7 @@ it('puts Reset progress on its own button and restores the period batch', async 
   const reset = await screen.findByRole('button', { name: 'Reset 1H24 to derived values' })
   fireEvent.click(reset)
   expect(reset.getAttribute('aria-busy')).toBe('true')
-  const save = screen.getByRole('button', { name: 'Save & recalculate' })
+  const save = screen.getByRole('button', { name: 'Recalculate preview' })
   expect(save.getAttribute('aria-busy')).toBeNull()
   expect(save.getAttribute('aria-disabled')).toBe('true')
   await act(async () => pending.resolve({ batchId: 'period-batch' }))
@@ -1208,7 +1208,7 @@ describe('EsppPage — modeler', () => {
     renderPage('/espp?section=purchase')
     const base = await screen.findByLabelText('1H24 semi-annual base')
     fireEvent.change(base, { target: { value: '65000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
     await waitFor(() =>
       expect(updatePeriod).toHaveBeenCalledWith(1, {
         label: '1H24',
@@ -1228,7 +1228,7 @@ describe('EsppPage — modeler', () => {
     renderPage('/espp?section=purchase')
     const pct = await screen.findByLabelText('Mar–Aug 2024 contribution percent')
     fireEvent.change(pct, { target: { value: '15' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
     await waitFor(() =>
       expect(createPeriod).toHaveBeenCalledWith({
         label: 'Mar–Aug 2024',
@@ -1247,12 +1247,12 @@ describe('EsppPage — modeler', () => {
     renderPage('/espp?section=purchase')
     const base = await screen.findByLabelText('1H24 semi-annual base')
     // Nothing is dirty on arrival, so nothing claims to be stale.
-    expect(screen.queryByText(/unsaved edits/)).toBeNull()
+    expect(screen.queryByText(/has unsaved edits/)).toBeNull()
 
     fireEvent.change(base, { target: { value: '65000' } })
     expect(
       screen.getByText(
-        '1 period has unsaved edits — the chain below is stale until you save & recalculate.',
+        '1H24 has unsaved edits. Saving updates just this period.',
       ),
     ).toBeTruthy()
     // The page-top tile carries its own stale cue (2026-08-31 review round): the headline
@@ -1265,7 +1265,7 @@ describe('EsppPage — modeler', () => {
     // The chain columns are NOT recomputed behind the note — they stay the server's.
     expect(screen.getByText('$8,370.22')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
     await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.queryByText(/unsaved edits/)).toBeNull())
     // The strip's cue leaves with the card's — both read the same derived dirty list. Its
@@ -1277,7 +1277,7 @@ describe('EsppPage — modeler', () => {
     renderPage('/espp?section=purchase')
     await screen.findAllByRole('meter')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate preview' }))
     await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
     expect(vi.mocked(updatePeriod)).not.toHaveBeenCalled()
     expect(vi.mocked(createPeriod)).not.toHaveBeenCalled()
@@ -1290,9 +1290,14 @@ describe('EsppPage — modeler', () => {
     fireEvent.change(within(modelerCard()).getByLabelText('Carry-forward'), {
       target: { value: '25' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    expect(screen.getByText(/Recalculate the preview to update the limit used/)).toBeTruthy()
+    expect(screen.queryByText(/Unsaved period edits below/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate preview' }))
 
     await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(/^Saved$/)).toBeNull()
+    expect(createPeriod).not.toHaveBeenCalled()
+    expect(updatePeriod).not.toHaveBeenCalled()
     // The blanks travel as '' and the client drops them (src/api/espp.ts) — that IS the
     // offerings-drive-the-price path.
     expect(vi.mocked(fetchModeler).mock.calls[1][0]).toEqual({
@@ -1341,7 +1346,7 @@ describe('EsppPage — modeler', () => {
     // 30 is past the plan's top; 0.5 is half a percent on this box's scale, under its floor.
     for (const typed of ['30', '0.5']) {
       fireEvent.change(pct, { target: { value: typed } })
-      const save = screen.getByRole('button', { name: 'Save & recalculate' })
+      const save = screen.getByRole('button', { name: 'Save period changes & recalculate' })
       save.focus()
       fireEvent.click(save)
       expect(await screen.findByText(range)).toBeTruthy()
@@ -1352,7 +1357,7 @@ describe('EsppPage — modeler', () => {
     // The plan's top is a legal election.
     fireEvent.change(pct, { target: { value: '25' } })
     expect(screen.queryByText(range)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
     await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
     expect(vi.mocked(updatePeriod)).toHaveBeenCalledWith(53, expect.objectContaining({ contribution_pct: '0.25' }))
   })
@@ -1368,7 +1373,7 @@ describe('EsppPage — modeler', () => {
     const range = 'Sep 2031–Feb 2032: ESPP contributions are 1–25% of eligible pay — or 0 to not participate'
     const base = await screen.findByLabelText('Sep 2031–Feb 2032 semi-annual base')
     fireEvent.change(base, { target: { value: '61000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
     await waitFor(() => expect(vi.mocked(updatePeriod)).toHaveBeenCalledTimes(1))
     const [id, body] = vi.mocked(updatePeriod).mock.calls[0]
     expect(id).toBe(53)
@@ -1380,7 +1385,7 @@ describe('EsppPage — modeler', () => {
     renderPage('/espp?section=purchase')
     const input = await screen.findByLabelText(`1H24 ${fieldName}`)
     fireEvent.change(input, { target: { value: 'invalid' } })
-    const save = screen.getByRole('button', { name: 'Save & recalculate' })
+    const save = screen.getByRole('button', { name: 'Save period changes & recalculate' })
     save.focus()
     fireEvent.click(save)
     await screen.findByText('1H24: base, additional and contribution % must be numbers')
@@ -1396,7 +1401,7 @@ describe('EsppPage — modeler', () => {
     renderPage('/espp?section=purchase')
     const base = await screen.findByLabelText('1H24 semi-annual base')
     fireEvent.change(base, { target: { value: '65000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
 
     expect(await screen.findByText("espp period '1H24' already exists")).toBeTruthy()
     // The typed cell stands — the edits are NOT cleared on a failure, so the retry writes
@@ -1404,7 +1409,7 @@ describe('EsppPage — modeler', () => {
     expect((screen.getByLabelText('1H24 semi-annual base') as HTMLInputElement).value).toBe(
       '$65,000.00',
     )
-    expect(screen.getByText(/1 period has unsaved edits/)).toBeTruthy()
+    expect(screen.getByText(/1H24 has unsaved edits/)).toBeTruthy()
     // ONE reconcile refetch, and no more: a failure re-reads the server rather than trusting
     // the table, because a sibling write in the same batch may have landed (see the partial
     // save test below). The chain that comes back is the server's, not the typed one.
@@ -1423,7 +1428,7 @@ describe('EsppPage — modeler', () => {
     fireEvent.change(screen.getByLabelText('Mar–Aug 2024 semi-annual base'), {
       target: { value: '61000' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save period changes & recalculate' }))
 
     // The failure is the server's own sentence, verbatim...
     expect(await screen.findByText('the server had a problem (HTTP 500)')).toBeTruthy()
@@ -1457,7 +1462,7 @@ describe('EsppPage — modeler', () => {
     fireEvent.change(within(modelerCard()).getByLabelText('Subscription price'), {
       target: { value: '55' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate preview' }))
 
     await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
     expect(vi.mocked(fetchModeler).mock.calls[1][0]).toEqual({
@@ -1569,7 +1574,7 @@ describe('EsppPage — modeler', () => {
     ).toBeTruthy()
 
     // The knobs stay on screen: typing prices into them IS the way out of this 422.
-    expect(screen.getByRole('button', { name: 'Save & recalculate' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Recalculate preview' })).toBeTruthy()
     expect(screen.queryAllByRole('meter')).toHaveLength(0)
     fireEvent.click(screen.getByRole('tab', { name: 'Lots' }))
     expect(screen.getByText('$10,720.49')).toBeTruthy()
@@ -1607,7 +1612,7 @@ describe('EsppPage — modeler', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Lots' }))
     type('Notes', 'half-typed lot')
     fireEvent.click(screen.getByRole('tab', { name: 'Purchase model' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save & recalculate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate preview' }))
     await waitFor(() => expect(vi.mocked(fetchModeler)).toHaveBeenCalledTimes(2))
 
     fireEvent.click(screen.getByRole('tab', { name: 'Lots' }))

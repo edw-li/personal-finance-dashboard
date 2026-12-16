@@ -1,12 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { Banknote, Eye, ListFilter, PiggyBank } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { previewPaycheck } from '../../api/paycheck'
 import CompareTable, { type CompareRow } from '../../sandbox/CompareTable'
 import { compareDecimals } from '../../sandbox/decimal'
+import { formatDelta } from '../../sandbox/DeltaChip'
+import PreviewAmount from '../../sandbox/PreviewAmount'
 import PresetRow from '../../sandbox/PresetRow'
 import SandboxPanel from '../../sandbox/SandboxPanel'
 import { readEntries, toWireDecimal } from '../../sandbox/scenarioUrl'
-import SliderBox from '../../sandbox/SliderBox'
+import SliderBox, { type SliderBoxProps } from '../../sandbox/SliderBox'
 import { SEP, useSandbox, type PinResult, type SandboxSpec } from '../../sandbox/useSandbox'
 import type {
   HsaCoverage,
@@ -20,6 +23,7 @@ import { currentMonthIso } from '../../utils/months'
 import AmountInput from '../AmountInput'
 import Disclosure from '../Disclosure'
 import Segmented from '../shell/Segmented'
+import { usePhoneLayout } from '../shell/usePhoneLayout'
 import PacePanel from './PacePanel'
 import {
   ESPP_MAX_PCT,
@@ -101,6 +105,31 @@ function wireOf(key: NumericKnob, raw: string): string | null {
   return text !== null && acceptKnob(key, text) ? text : null
 }
 
+function PaySlider(props: SliderBoxProps) {
+  return <SliderBox {...props} inlineBaseline sourceLabel="From profile" baselineLabel="Reset to" />
+}
+
+function KnobGroup({ label, count, children, expanded = false }: {
+  label: string
+  count: number
+  children: ReactNode
+  expanded?: boolean
+}) {
+  const [open, setOpen] = useState(expanded || count > 0)
+  // Presets and in-page links can change a knob behind a closed group.
+  const [previous, setPrevious] = useState(count)
+  if (previous !== count) {
+    setPrevious(count)
+    if (count > previous) setOpen(true)
+  }
+  return (
+    <Disclosure className="pay-knob-group" open={open} onToggle={setOpen}
+      summary={<><span>{label}</span>{count > 0 && <small>{count} changed</small>}</>}>
+      {children}
+    </Disclosure>
+  )
+}
+
 export default function TryItPanel({
   profileId,
   personId,
@@ -140,7 +169,8 @@ export default function TryItPanel({
     setArrivedAt(entriesKey)
     if (entriesKey !== '') setOpen(true)
   }
-  const [changesOnly, setChangesOnly] = useState(false)
+  const phone = usePhoneLayout()
+  const [changesOnly, setChangesOnly] = useState(true)
   const [typing, setTyping] = useState(false)
   const [unit, setUnit] = useState<Unit>('per_check')
   const profile = breakdown.profile
@@ -263,7 +293,10 @@ export default function TryItPanel({
 
   const current = wire?.[unit]
   const block = current && [current.baseline, current.scenario, current.delta].every(lines =>
-    lines && typeof lines.net_pay === 'string' && lines.net_pay !== '' && Number.isFinite(Number(lines.net_pay))) ? current : null
+    lines && [lines.net_pay, lines.savings].every(value =>
+      typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)),
+    ),
+  ) ? current : null
   // A payload that came back without this card's two halves: the compare slot says so instead of
   // drawing half a table.
   const previewUnusable = result !== null && (block === null || pace?.scenario === undefined)
@@ -275,9 +308,9 @@ export default function TryItPanel({
   }
   const pending = sandbox.busy || typing
   const failed = sandbox.stale || sandbox.error || previewUnusable
-  const ready = block && !pending && !failed
+  const baselineOnly = sandbox.empty && sandbox.pins.length === 0 && !sandbox.stale && !sandbox.busy
   const changed = (key: string) => {
-    if (!block || !ready) return false
+    if (!block || baselineOnly) return false
     const k = key as keyof PaycheckPreviewLines
     return Number(block.delta[k] ?? 0) !== 0 || sandbox.pins.some(pin => {
       const p = pinSide(sandbox.pinResults[pin.id])
@@ -285,7 +318,7 @@ export default function TryItPanel({
     })
   }
   const changedRows = ROWS.filter(row => changed(row.key))
-  const effects = block && ready ? ROWS.flatMap(({ key, label }) => {
+  const effects = block && !baselineOnly ? ROWS.flatMap(({ key, label }) => {
     // Only mutually exclusive inputs to take-home. Taxable, post-tax and savings are subtotals.
     if (['taxable', 'post_tax', 'net_pay', 'savings'].includes(key)) return []
     const amount = Number(block.delta[key as keyof PaycheckPreviewLines]) * (key === 'gross' ? 1 : -1)
@@ -293,9 +326,35 @@ export default function TryItPanel({
   }) : []
   const scale = Math.max(...effects.map(e => Math.abs(e.amount)), .01)
   const count = (...keys: PaycheckKnob[]) => keys.filter(key => scenario[key] !== undefined).length
-  const group = (label: string, ...keys: PaycheckKnob[]) => <h3 className="pay-knob-group">
-    {label}{count(...keys) > 0 && <small>{count(...keys)} changed</small>}
-  </h3>
+  const reasons = presets.filter(p => p.disabled && p.title && (esppParticipant || !p.id.endsWith('espp')))
+  const shortcuts = (
+    <>
+      <PresetRow presets={presets} />
+      {reasons.length > 0 && (
+        <Disclosure summary="Why some presets are unavailable">
+          {reasons.map(p => <p key={p.id} className="drill-hint"><b>{p.label}</b> · {p.title}</p>)}
+        </Disclosure>
+      )}
+    </>
+  )
+  const impact = effects.length > 0 && (
+    <div className="pay-effects" aria-label="Contributions to take-home change">
+      {!phone && <strong>Why take-home changed</strong>}
+      {effects.map(({ label, amount }) => (
+        <div key={label}>
+          <span>{label}</span>
+          <span className="pay-impact-axis" aria-hidden="true">
+            <i style={{
+              width: `${49 * Math.abs(amount) / scale}%`,
+              left: `${50 + Math.min(0, 49 * amount / scale)}%`,
+              background: amount < 0 ? 'var(--chart-2)' : 'var(--chart-1)',
+            }} />
+          </span>
+          <span className="num">{amount > 0 ? '+' : ''}{formatCurrency(amount)}</span>
+        </div>
+      ))}
+    </div>
+  )
   const nextMonth = applySeedFor(profile, scenario, currentMonthIso()).effective_date
 
   return (
@@ -314,7 +373,7 @@ export default function TryItPanel({
       }
       presets={
         <>
-          <PresetRow presets={presets} />
+          {phone ? <Disclosure summary="Quick changes">{shortcuts}</Disclosure> : shortcuts}
           {/* Said on the card, not only in the chips' titles (2026-09-23 spec §B1): a disabled
               chip whose reason is hover-only reads as broken. */}
           {!esppParticipant && <p className="drill-hint">{esppPlanReason(esppParticipants)}</p>}
@@ -323,6 +382,40 @@ export default function TryItPanel({
           {esppPlan !== null && atEsppPlan && <p className="drill-hint">{esppPlan.reason}</p>}
         </>
       }
+      compareAlongside
+      summary={
+        <div className="pay-impact">
+          <div className="sandbox-summary-head">
+            <h2 className="eyebrow"><Eye size={18} aria-hidden="true" />{baselineOnly ? 'Actual paycheck' : 'Paycheck preview'}</h2>
+            <Segmented variant="toggle" size="sm" ariaLabel="Compare unit" options={UNITS} value={unit} onChange={setUnit} />
+          </div>
+          <div className="pay-impact-value" role="status">
+            {(pending || failed) && <span className="drill-hint">{pending ? 'Updating preview…' : 'No current preview'}</span>}
+            {block && !previewUnusable && (
+              <div className="sandbox-readout">
+                {(['net_pay', 'savings'] as const).map(key => (
+                  <div key={key}>
+                    <span className="sandbox-readout-label">
+                      {key === 'net_pay' ? <><Banknote size={16} aria-hidden="true" /> Take-home</> : <><PiggyBank size={16} aria-hidden="true" /> Payroll savings</>}
+                    </span>
+                    <PreviewAmount value={baselineOnly ? block.baseline[key] : block.scenario[key]} />
+                    {!baselineOnly && <div className="pay-from">
+                      <b>{formatDelta(block.delta[key], 'money')}</b> <span>from {formatCurrency(block.baseline[key])}</span>
+                    </div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          {phone && impact && <Disclosure summary="Why take-home changed">{impact}</Disclosure>}
+        </div>
+      }
+      detail={!sandbox.empty && !previewUnusable && pace?.scenario && (
+        <div className="pay-pace" aria-busy={pending}>
+          {failed && <p className="drill-hint">Contribution pace reflects the last successful preview.</p>}
+          <PacePanel items={pace.scenario} />
+        </div>
+      )}
       staleNoun="this scenario"
       skeletonHeight={220}
       compare={
@@ -333,23 +426,18 @@ export default function TryItPanel({
           </p>
         ) : block !== null && result !== null ? (
           <>
+            {!phone && impact}
             <div className="pay-compare-actions">
-              <strong>Actual and preview · {UNITS.find(u => u.value === unit)?.label}</strong>
-              {changedRows.length > 0 && <button className="button" type="button" aria-pressed={changesOnly}
-                onClick={() => setChangesOnly(!changesOnly)}>{changesOnly ? 'Show all rows' : 'Changed rows only'}</button>}
+              <strong>Pay breakdown</strong>
+              {changedRows.length > 0 && (
+                <button className="sandbox-link" type="button" onClick={() => setChangesOnly(!changesOnly)}>
+                  <ListFilter size={16} aria-hidden="true" />
+                  {changesOnly ? `Show all ${ROWS.length} rows` : 'Changed rows only'}
+                </button>
+              )}
             </div>
-            {effects.length > 0 && <div className="pay-effects" aria-label="Contributions to take-home change">
-              <span>Effect on take-home</span>
-              {effects.map(({ label, amount }) => <div key={label}>
-                <span>{label}</span>
-                <span className="pay-impact-axis" aria-hidden="true"><i style={{
-                  width: `${49 * Math.abs(amount) / scale}%`,
-                  ...(amount < 0 ? { right: '50%', background: 'var(--chart-2)' } : { left: '50%' }),
-                }} /></span>
-                <span className="num">{amount > 0 ? '+' : ''}{formatCurrency(amount)}</span>
-              </div>)}
-            </div>}
             <CompareTable<PaycheckPreviewLines>
+              baselineOnly={baselineOnly}
               rows={changesOnly && changedRows.length ? changedRows : ROWS}
               highlight={changed}
               baseline={block.baseline}
@@ -368,34 +456,24 @@ export default function TryItPanel({
                 ))}
               </div>
             )}
-            {!sandbox.empty && <PacePanel items={pace?.scenario ?? []} />}
           </>
         ) : null
       }
       apply={
-        <button
-          type="button"
-          className="button button-primary"
-          // The page opens its New profile form in a dialog on it (2026-12-09 dialog surfaces spec §4 row #10).
-          aria-haspopup="dialog"
-          onClick={() => onApply(applySeedFor(profile, scenario, currentMonthIso()))}
-        >
-          Save as profile effective {formatDate(nextMonth)}…
-        </button>
+        <>
+          <span className="drill-hint">Preview only. Review the new profile before saving.</span>
+          <button
+            type="button"
+            className="button button-primary"
+            // The page opens its New profile form in a dialog on it (2026-12-09 dialog surfaces spec §4 row #10).
+            aria-haspopup="dialog"
+            onClick={() => onApply(applySeedFor(profile, scenario, currentMonthIso()))}
+          >
+            Save as profile effective {formatDate(nextMonth)}…
+          </button>
+        </>
       }
     >
-      <div className="pay-impact">
-        <div role="status" aria-live="polite">
-          <span>Take-home · Preview only</span>
-          <div className="pay-impact-value">
-            {pending ? 'Updating preview…' : failed || !block ? 'No current preview' : <>
-              <strong>{Number(block.delta.net_pay) > 0 ? '+' : ''}{formatCurrency(block.delta.net_pay)}</strong>
-              <span>{formatCurrency(block.baseline.net_pay)} → {formatCurrency(block.scenario.net_pay)}</span>
-            </>}
-          </div>
-        </div>
-        <Segmented variant="toggle" size="sm" ariaLabel="Compare unit" options={UNITS} value={unit} onChange={setUnit} />
-      </div>
       {/* Let the controlled inputs read their native values before re-rendering the
           preview. A capture-phase render can restore the old value before onChange. */}
       <div className="pay-controls"
@@ -405,103 +483,104 @@ export default function TryItPanel({
           if (e.target instanceof HTMLInputElement && e.target.type === 'range') setTyping(false)
         }}
         onMouseUp={() => setTyping(false)} onTouchEnd={() => setTyping(false)}>
-      {group('Retirement', 'trad_401k_pct', 'roth_401k_pct', 'after_tax_401k_pct')}
-      {/* Every ceiling is KNOB_MAX's — the same number the presets clamp to, so a chip can
-          never park a thumb off its own track. */}
-      <SliderBox id="tryit-trad" label="Traditional 401(k)" kind="percent" value={scenario.trad_401k_pct ?? ''} actual={profile.trad_401k_pct} min="0" max={KNOB_MAX.trad_401k_pct} step="0.005" onChange={knob('trad_401k_pct')} />
-      <SliderBox id="tryit-roth" label="Roth 401(k)" kind="percent" value={scenario.roth_401k_pct ?? ''} actual={profile.roth_401k_pct} min="0" max={KNOB_MAX.roth_401k_pct} step="0.005" onChange={knob('roth_401k_pct')} />
-      <SliderBox id="tryit-after" label="After-tax 401(k)" kind="percent" value={scenario.after_tax_401k_pct ?? ''} actual={profile.after_tax_401k_pct} min="0" max={KNOB_MAX.after_tax_401k_pct} step="0.005" onChange={knob('after_tax_401k_pct')} />
-      {group('Other contributions', 'espp_pct', 'hsa_per_check', 'hsa_coverage')}
-      <SliderBox id="tryit-espp" label="ESPP" kind="percent" hint="Plan range: 1–25% of eligible pay" value={scenario.espp_pct ?? ''} actual={profile.espp_pct} min="0" max={ESPP_MAX_PCT} step="0.01" onChange={knob('espp_pct')} />
-      <SliderBox id="tryit-hsa" label="HSA per check" kind="money" value={scenario.hsa_per_check ?? ''} actual={profile.hsa_per_check} min="0" max={KNOB_MAX.hsa_per_check} step="5" onChange={knob('hsa_per_check')} />
-      <div className="slider-box">
-        <div className="slider-box-head">
-          <span>HSA coverage</span>
-        </div>
-        <Segmented
-          variant="toggle"
-          size="sm"
-          ariaLabel="HSA coverage"
-          options={COVERAGE_OPTIONS}
-          value={coverage}
-          onChange={(value) =>
-            sandbox.set(
-              (current) => {
-                const draft = { ...current }
-                // Back on the stored tier is "not a knob any more", not a knob that agrees
-                // with the profile: the URL carries only what DIFFERS from the actual check.
-                if (value === profile.hsa_coverage) delete draft.hsa_coverage
-                else draft.hsa_coverage = value
-                return draft
-              },
-              { immediate: true },
-            )
-          }
-        />
-        {coverage !== profile.hsa_coverage && <button type="button" className="slider-box-actual"
-          onClick={() => sandbox.set(current => { const draft = { ...current }; delete draft.hsa_coverage; return draft }, { immediate: true })}>
-          Reset to {COVERAGE_OPTIONS.find(o => o.value === profile.hsa_coverage)?.label}
-        </button>}
-      </div>
-      {group('Pay and withholding', 'withholding_pct', 'annual_salary', 'pay_periods_per_year')}
-      <SliderBox
-        id="tryit-withholding"
-        label="Withholding"
-        kind="percent"
-        hint="The profile's one all-in rate — express a W-4 change here. The Taxes page's withholding card names the per-check remedy."
-        value={scenario.withholding_pct ?? ''}
-        actual={profile.withholding_pct}
-        min="0"
-        max={KNOB_MAX.withholding_pct}
-        step="0.001"
-        onChange={knob('withholding_pct')}
-      />
-      {/* Both boxes validate through the CODEC's own fence, never a looser Number() test:
-          "200000.", "+200000" and ".5" all pass Number() but are refused on arrival, and a
-          box that accepted one of them would revert to actual without a word. */}
-      <BoxKnob
-        id="tryit-salary"
-        label="Annual salary"
-        kind="money"
-        value={scenario.annual_salary ?? ''}
-        actual={profile.annual_salary}
-        validate={(text) =>
-          acceptKnob('annual_salary', text)
-            ? null
-            : 'Annual salary must be a plain positive amount, like 200000'
-        }
-        onCommit={knob('annual_salary')}
-      />
-      <BoxKnob
-        id="tryit-periods"
-        label="Pay periods per year"
-        kind="plain"
-        value={scenario.pay_periods_per_year ?? ''}
-        actual={String(profile.pay_periods_per_year)}
-        validate={(text) =>
-          acceptKnob('pay_periods_per_year', text)
-            ? null
-            : `pay_periods_per_year must be a whole number between ${MIN_PAY_PERIODS} and ${MAX_PAY_PERIODS}`
-        }
-        onCommit={knob('pay_periods_per_year')}
-      />
-      {/* Behind a disclosure because the match is a POLICY that changes once a year, not a
-          knob to drag — but it is the one input the 415(c) row cannot be reasoned about
-          without, so it is here rather than only on the profile form. The shared primitive
-          (2026-09-13 polish spec §11); the class spans the knob grid (pace.css). */}
-      <Disclosure summary="Employer match (advanced)" className="tryit-disclosure">
-        <div className="sandbox-disclosure-grid">
-          <SliderBox id="tryit-match-rate-1" label="First match rate" kind="percent" value={scenario.match_rate_1 ?? ''} actual={profile.match_rate_1} min="0" max={KNOB_MAX.match_rate_1} step="0.05" onChange={knob('match_rate_1')} />
-          <BoxKnob id="tryit-match-band-1" label="First match band" kind="money" value={scenario.match_band_1 ?? ''} actual={profile.match_band_1} validate={(text) => (acceptKnob('match_band_1', text) ? null : 'First match band must be a plain amount, like 6000')} onCommit={knob('match_band_1')} />
-          <SliderBox id="tryit-match-rate-2" label="Second match rate" kind="percent" value={scenario.match_rate_2 ?? ''} actual={profile.match_rate_2} min="0" max={KNOB_MAX.match_rate_2} step="0.05" onChange={knob('match_rate_2')} />
-          <BoxKnob id="tryit-match-band-2" label="Second match band" kind="money" value={scenario.match_band_2 ?? ''} actual={profile.match_band_2} validate={(text) => (acceptKnob('match_band_2', text) ? null : 'Second match band must be a plain amount, like 11000')} onCommit={knob('match_band_2')} />
-        </div>
-      </Disclosure>
-      <p className="drill-hint">
-        Dental &amp; vision flows through unchanged. Percentages are of gross;{' '}
-        <Link to="/taxes">the Taxes withholding card</Link> says what a rate change does to the
-        year. Coverage tiers: {HSA_TIERS.join(' · ')}.
-      </p>
+        <KnobGroup label="Retirement" expanded count={count('trad_401k_pct', 'roth_401k_pct', 'after_tax_401k_pct')}>
+          {/* Every ceiling is KNOB_MAX's — the same number the presets clamp to, so a chip can
+              never park a thumb off its own track. */}
+          <PaySlider id="tryit-trad" label="Traditional 401(k)" kind="percent" value={scenario.trad_401k_pct ?? ''} actual={profile.trad_401k_pct} min="0" max={KNOB_MAX.trad_401k_pct} step="0.005" onChange={knob('trad_401k_pct')} />
+          <PaySlider id="tryit-roth" label="Roth 401(k)" kind="percent" value={scenario.roth_401k_pct ?? ''} actual={profile.roth_401k_pct} min="0" max={KNOB_MAX.roth_401k_pct} step="0.005" onChange={knob('roth_401k_pct')} />
+          <PaySlider id="tryit-after" label="After-tax 401(k)" kind="percent" value={scenario.after_tax_401k_pct ?? ''} actual={profile.after_tax_401k_pct} min="0" max={KNOB_MAX.after_tax_401k_pct} step="0.005" onChange={knob('after_tax_401k_pct')} />
+        </KnobGroup>
+        <KnobGroup label="Other contributions" expanded count={count('espp_pct', 'hsa_per_check', 'hsa_coverage')}>
+          <PaySlider id="tryit-espp" label="ESPP" kind="percent" hint="Plan range: 1–25% of eligible pay" value={scenario.espp_pct ?? ''} actual={profile.espp_pct} min="0" max={ESPP_MAX_PCT} step="0.01" onChange={knob('espp_pct')} />
+          <PaySlider id="tryit-hsa" label="HSA per check" kind="money" value={scenario.hsa_per_check ?? ''} actual={profile.hsa_per_check} min="0" max={KNOB_MAX.hsa_per_check} step="5" onChange={knob('hsa_per_check')} />
+          <div className="slider-box">
+            <div className="slider-box-head">
+              <span>HSA coverage</span>
+            </div>
+            <Segmented
+              variant="toggle"
+              size="sm"
+              ariaLabel="HSA coverage"
+              options={COVERAGE_OPTIONS}
+              value={coverage}
+              onChange={(value) =>
+                sandbox.set(
+                  (current) => {
+                    const draft = { ...current }
+                    // Back on the stored tier is "not a knob any more", not a knob that agrees
+                    // with the profile: the URL carries only what DIFFERS from the actual check.
+                    if (value === profile.hsa_coverage) delete draft.hsa_coverage
+                    else draft.hsa_coverage = value
+                    return draft
+                  },
+                  { immediate: true },
+                )
+              }
+            />
+            {coverage !== profile.hsa_coverage && <button type="button" className="slider-box-actual"
+              onClick={() => sandbox.set(current => { const draft = { ...current }; delete draft.hsa_coverage; return draft }, { immediate: true })}>
+              Reset to {COVERAGE_OPTIONS.find(o => o.value === profile.hsa_coverage)?.label}
+            </button>}
+          </div>
+        </KnobGroup>
+        <KnobGroup label="Pay and withholding" count={count('withholding_pct', 'annual_salary', 'pay_periods_per_year')}>
+          <PaySlider
+            id="tryit-withholding"
+            label="Withholding"
+            kind="percent"
+            hint="The profile's one all-in rate — express a W-4 change here. The Taxes page's withholding card names the per-check remedy."
+            value={scenario.withholding_pct ?? ''}
+            actual={profile.withholding_pct}
+            min="0"
+            max={KNOB_MAX.withholding_pct}
+            step="0.001"
+            onChange={knob('withholding_pct')}
+          />
+          {/* Both boxes validate through the CODEC's own fence, never a looser Number() test:
+              "200000.", "+200000" and ".5" all pass Number() but are refused on arrival, and a
+              box that accepted one of them would revert to actual without a word. */}
+          <BoxKnob
+            id="tryit-salary"
+            label="Annual salary"
+            kind="money"
+            value={scenario.annual_salary ?? ''}
+            actual={profile.annual_salary}
+            validate={(text) =>
+              acceptKnob('annual_salary', text)
+                ? null
+                : 'Annual salary must be a plain positive amount, like 200000'
+            }
+            onCommit={knob('annual_salary')}
+          />
+          <BoxKnob
+            id="tryit-periods"
+            label="Pay periods per year"
+            kind="plain"
+            value={scenario.pay_periods_per_year ?? ''}
+            actual={String(profile.pay_periods_per_year)}
+            validate={(text) =>
+              acceptKnob('pay_periods_per_year', text)
+                ? null
+                : `pay_periods_per_year must be a whole number between ${MIN_PAY_PERIODS} and ${MAX_PAY_PERIODS}`
+            }
+            onCommit={knob('pay_periods_per_year')}
+          />
+        </KnobGroup>
+        <KnobGroup label="Employer match (advanced)" count={count('match_rate_1', 'match_band_1', 'match_rate_2', 'match_band_2')}>
+            <div className="sandbox-disclosure-grid">
+              <PaySlider id="tryit-match-rate-1" label="First match rate" kind="percent" value={scenario.match_rate_1 ?? ''} actual={profile.match_rate_1} min="0" max={KNOB_MAX.match_rate_1} step="0.05" onChange={knob('match_rate_1')} />
+              <BoxKnob id="tryit-match-band-1" label="First match band" kind="money" value={scenario.match_band_1 ?? ''} actual={profile.match_band_1} validate={(text) => (acceptKnob('match_band_1', text) ? null : 'First match band must be a plain amount, like 6000')} onCommit={knob('match_band_1')} />
+              <PaySlider id="tryit-match-rate-2" label="Second match rate" kind="percent" value={scenario.match_rate_2 ?? ''} actual={profile.match_rate_2} min="0" max={KNOB_MAX.match_rate_2} step="0.05" onChange={knob('match_rate_2')} />
+              <BoxKnob id="tryit-match-band-2" label="Second match band" kind="money" value={scenario.match_band_2 ?? ''} actual={profile.match_band_2} validate={(text) => (acceptKnob('match_band_2', text) ? null : 'Second match band must be a plain amount, like 11000')} onCommit={knob('match_band_2')} />
+            </div>
+        </KnobGroup>
+        <Disclosure summary="How these inputs work">
+          <p className="drill-hint">
+            Dental &amp; vision flows through unchanged. Percentages are of gross;{' '}
+            <Link to="/taxes">the Taxes withholding card</Link> says what a rate change does to the
+            year. Coverage tiers: {HSA_TIERS.join(' · ')}.
+          </p>
+        </Disclosure>
       </div>
     </SandboxPanel>
   )
@@ -555,7 +634,7 @@ function BoxKnob({
     <div className="slider-box">
       <div className="slider-box-head">
         <label htmlFor={id}>{label}</label>
-        {value === '' && <span className="sandbox-badge">actual</span>}
+        {value === '' && <span className="sandbox-badge">From profile</span>}
       </div>
       {/* The wrapper hears the box's blur/Enter; AmountInput's own commit has not reached
           state yet, so `draft` is the TYPED text — which this canonicalizes itself. */}
@@ -575,10 +654,10 @@ function BoxKnob({
           aria-label={label}
           aria-describedby={error !== null ? `${id}-error` : undefined}
           value={draft ?? value}
-          placeholder={actual}
+          placeholder={kind === 'money' ? formatCurrency(actual) : actual}
           onValueChange={setDraft}
         />
-        <button
+        {value !== '' && <button
           type="button"
           className="slider-box-actual"
           onClick={() => {
@@ -586,8 +665,8 @@ function BoxKnob({
             onCommit('', true)
           }}
         >
-          actual {kind === 'money' ? formatCurrency(actual) : actual}
-        </button>
+          Reset to {kind === 'money' ? formatCurrency(actual) : actual}
+        </button>}
       </div>
       {error !== null && (
         <p id={`${id}-error`} className="sandbox-field-error" role="alert">

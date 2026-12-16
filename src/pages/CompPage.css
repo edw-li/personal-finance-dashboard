@@ -441,6 +441,64 @@
   font-size: 0.85rem;
 }
 
+.vest-quote, .vest-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .9rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.vest-quote .drill-hint { margin: 0; }
+.comp-page .vest-missing {
+  padding: .4rem .75rem;
+  margin: .75rem 0;
+  background: color-mix(in srgb, var(--warn) 6%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn) 22%, var(--surface));
+  border-radius: 7px;
+}
+.comp-page :is(.vest-missing, .vest-guide) > summary {
+  font: 500 .84rem/1.35 var(--font-ui);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--link-ink);
+}
+.comp-page .vest-missing > summary { color: var(--warn); }
+.vest-missing .disclosure-body { padding-top: 0; }
+.vest-missing .hint { margin: .35rem 0; }
+.vest-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 29%);
+  align-items: start;
+  gap: var(--section-gap);
+  margin-block: .9rem .55rem;
+}
+.vest-list { min-width: 0; }
+.vest-controls { margin-bottom: .45rem; }
+.vest-controls .segmented { flex-wrap: wrap; }
+.vest-grid h3 { font: 600 .96rem/1.35 var(--font-display); margin: 0; }
+.vest-scroll .row-click { cursor: pointer; }
+.vest-scroll .row-toggle { color: var(--link-ink); scroll-margin-top: 3rem; }
+.vest-scroll tr[aria-current] td { background: var(--accent-wash); color: var(--text); }
+.vest-scroll tr[aria-current] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.vest-detail {
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+  padding: .95rem;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+}
+.vest-detail p { margin: .4rem 0 .75rem; color: var(--ink-secondary); }
+.vest-detail strong { margin-right: .85rem; font: 600 1.2rem var(--font-amount); color: var(--text); }
+.vest-detail ul { margin: 0; padding: .15rem 0 0; border-top: 1px solid var(--rule); }
+.vest-detail li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .55rem; margin-top: .6rem; }
+.vest-detail li i { width: .55rem; height: .55rem; border-radius: 2px; }
+@container page (width <= 900px) {
+  .vest-grid { grid-template-columns: minmax(0, 1fr); }
+  .vest-detail { grid-row: 1; }
+  .vest-scroll .row-toggle { min-height: 2.25rem; }
+}
+
 /* The statement's grants: one bordered row per grant, stacked, each its own small grid — four
    boxes a line where there is room, so a row reads like the statement's grant table. */
 .comp-review-form .comp-grants {

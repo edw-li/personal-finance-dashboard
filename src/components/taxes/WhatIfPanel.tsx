@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ChevronRight, Eye, Layers, Plus, SlidersHorizontal, TrendingUp } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
@@ -9,7 +10,7 @@ import { fetchLimits } from '../../api/limits'
 import { fetchHoldings } from '../../api/portfolio'
 import { runWhatIf } from '../../api/whatif'
 import CompareTable from '../../sandbox/CompareTable'
-import { inverted } from '../../sandbox/DeltaChip'
+import { formatDelta, inverted } from '../../sandbox/DeltaChip'
 import { compareDecimals, trimZeros } from '../../sandbox/decimal'
 import PresetRow from '../../sandbox/PresetRow'
 import SandboxPanel from '../../sandbox/SandboxPanel'
@@ -42,6 +43,8 @@ import type { Tone } from '../../utils/tone'
 import AmountInput from '../AmountInput'
 import ChartCard from '../ChartCard'
 import { SELECTION_UNITS } from '../../charts/selectionUnits'
+import Disclosure from '../Disclosure'
+import SavedTaxYear from './SavedTaxYear'
 import InfoHint from '../InfoHint'
 import { FeedBanner } from '../shell/Feed'
 import StatTile from '../StatTile'
@@ -367,11 +370,21 @@ export default function WhatIfPanel({
     unsoldLots.find((lot) => !scenario.espp.some((e) => e.lot_id === lot.id)) ?? unsoldLots[0]
   const canAddOverride = canAddRow(overrideRows.state, definitions.map((d) => d.key))
 
+  // A new leg may land above the initiating button. Focus only for a direct Add,
+  // never on a deep link, a refresh, or an unrelated preview completing.
+  const focusLeg = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (focusLeg.current === null) return
+    document.getElementById(focusLeg.current)?.focus()
+    focusLeg.current = null
+  }, [scenario.sales.length, scenario.espp.length])
   const addSale = () => {
+    focusLeg.current = `whatif-sale-security-${scenario.sales.length}`
     const holding = nextHolding()
     if (holding !== undefined) patch((s) => ({ ...s, sales: [...s.sales, saleLegFor(holding)] }), true)
   }
   const addEsppSale = () => {
+    focusLeg.current = `whatif-espp-lot-${scenario.espp.length}`
     const lot = nextLot()
     if (lot !== undefined) patch((s) => ({ ...s, espp: [...s.espp, esppLegFor(lot, lots?.current_price ?? null)] }), true)
   }
@@ -428,6 +441,7 @@ export default function WhatIfPanel({
     ...sandbox,
     reset: () => {
       setSearch('')
+      setFormError(null)
       overrideRows.clear()
       sandbox.reset()
     },
@@ -519,6 +533,102 @@ export default function WhatIfPanel({
     sandbox.error === null &&
     formError === null
 
+  const starting = sandbox.empty && rows.length === 0 && sandbox.pins.length === 0
+  const breakdown = useRef<HTMLDivElement>(null)
+  const comparison = result && !previewUnusable && (
+    <CompareTable<TaxSummaryOut>
+      rows={COMPARE_ROWS}
+      baseline={result.baseline}
+      scenario={result.scenario}
+      valueOf={summaryValue}
+      delta={(key) => deltaValue(result.delta, key)}
+      pins={sandbox.pins.map((pin) => ({
+        id: pin.id,
+        label: pin.label,
+        result: pinSide(sandbox.pinResults[pin.id]),
+      }))}
+      onUnpin={sandbox.unpin}
+    />
+  )
+  const readout = !starting && result && !previewUnusable && (
+    <div className="whatif-impact">
+      <div className="sandbox-summary-head">
+        <h2 className="eyebrow"><Eye size={18} aria-hidden="true" />Scenario preview</h2>
+        <button className="sandbox-link whatif-jump" type="button" onClick={() => {
+          breakdown.current?.focus({ preventScroll: true })
+          breakdown.current?.scrollIntoView({ block: 'start' })
+        }}>See breakdown</button>
+        <span className="drill-hint" role="status">
+          {sandbox.busy ? 'Updating preview…' : !settled ? 'Showing the last completed scenario'
+            : unfinished > 0 ? 'Unfinished overrides excluded' : `All edits vs. saved ${year} inputs`}
+        </span>
+      </div>
+      <div className="sandbox-readout" aria-live="polite" aria-busy={sandbox.busy}>
+        <StatTile
+          label="Total tax change"
+          value={formatDelta(result.delta.total_tax, 'money')}
+          delta={`${formatCurrency(result.baseline.totals.total_tax)} → ${formatCurrency(result.scenario.totals.total_tax)}`}
+          tone={inverted(taxTone)}
+          direction={directionOf(taxTone)}
+          hint="Scenario total tax minus baseline — positive means the scenario owes more."
+        />
+        {saleSummary !== null ? (
+          <StatTile
+            label="Net sale cash"
+            value={formatCurrency(saleSummary.net_cash)}
+            delta={
+              Number(saleSummary.proceeds) === 0
+                ? 'no proceeds'
+                : `${formatPct(ratio(saleSummary.net_cash, saleSummary.proceeds), { signed: false })} of proceeds`
+            }
+            tone="neutral"
+            hint={`Proceeds ${taxSaved ? 'plus the tax saved' : 'minus tax due'} — the cash the sales leave you.`}
+          />
+        ) : (
+          <StatTile
+            label="Take-home change"
+            value={formatDelta(result.delta.take_home, 'money')}
+            delta={`${formatCurrencyWhole(result.baseline.totals.take_home)} → ${formatCurrencyWhole(
+              result.scenario.totals.take_home,
+            )}`}
+            tone={takeHomeTone}
+            hint="Scenario take-home minus baseline."
+          />
+        )}
+      </div>
+    </div>
+  )
+
+  const actions = [
+    { label: 'Add sale', icon: TrendingUp, type: 'sale',
+      disabled: legCount >= MAX_LEGS || nextHolding() === undefined,
+      help: held.length === 0 ? 'No holdings available' : 'Choose a holding, shares, price and term' },
+    { label: 'Add ESPP sale', icon: Layers, type: 'lot',
+      disabled: legCount >= MAX_LEGS || nextLot() === undefined,
+      help: unsoldLots.length === 0 ? 'No unsold lots available' : 'Choose a lot, share count and sale date' },
+    { label: 'Add override', icon: SlidersHorizontal, type: 'override',
+      disabled: !canAddOverride,
+      help: definitions.length === 0 ? 'No inputs available' : 'Try a different household input' },
+  ]
+  const shortcuts = (
+    <div className="scenario-start">
+      <h3 className="eyebrow">Contributions</h3>
+      <PresetRow presets={presets.filter(p => p.id.startsWith('max'))} ariaLabel="Contribution presets" />
+      <div className="scenario-investments">
+        <h3 className="eyebrow">Investments</h3>
+        {held.length > 0 && <input className="field-input" type="search" aria-label="Find a holding"
+          placeholder="Ticker or security name" value={search} onChange={event => setSearch(event.target.value)} />}
+      </div>
+      {held.length > 0 && <div className="drill-hint" aria-live="polite">
+        {matches.length === 0 ? 'No holdings match your search.' : sales.length < matches.length
+          ? `Showing ${sales.length} of ${matches.length} positions. Search to narrow the list.`
+          : 'Pick a position to preview a sale. You can adjust shares below.'}
+      </div>}
+      <PresetRow presets={sales} ariaLabel="Sell a holding" />
+      <PresetRow presets={presets.filter(p => p.id === 'realize15')} ariaLabel="Capital gains preset" />
+    </div>
+  )
+
   return (
     <SandboxPanel
       eyebrow={`What-if — ${year}`}
@@ -537,6 +647,7 @@ export default function WhatIfPanel({
         </p>
       }
       compareAlongside
+      summary={readout}
       staleNoun="this scenario"
       skeletonHeight={220}
       initialLoading={initialPhase === 'ready' ? undefined : holdings === null
@@ -549,139 +660,91 @@ export default function WhatIfPanel({
             Nothing was saved, and the stored year is untouched.
           </p>
         ) : (
-          <div className="whatif-result">
-            <div className="whatif-preview-head">
-              <h3 className="eyebrow">Scenario preview</h3>
-              <span className="drill-hint">{sandbox.busy || sandbox.stale || formError ? 'Awaiting valid changes' : 'Compared with saved inputs · ' + year}</span>
-            </div>
-            {/* Every figure is the server's, rendered as it arrived (global rule 9) — the
-                deltas are the endpoint's own subtraction of two quantized summaries. */}
-            {saleSummary !== null ? (
-              // A sale reads in CASH (2026-09-23 spec §W7): "Δ take-home" is an income figure
-              // that never counts the proceeds — a $59.5K qualified lot read "−$11,651". The
-              // totals and the rates stay in the compare table below.
+          <div className="whatif-result" ref={breakdown} tabIndex={-1}>
+            {starting ? (
               <>
-                <div className="kpi-row metric-strip">
-                  <StatTile
-                    label="Proceeds"
-                    value={formatCurrency(saleSummary.proceeds)}
-                    delta={`${salesCount} ${salesCount === 1 ? 'sale' : 'sales'}`}
-                    tone="neutral"
-                    hint="What the shares in this scenario sell for, before tax."
-                  />
-                  <StatTile
-                    label={taxWord}
-                    value={formatCurrency(Math.abs(Number(saleSummary.tax_due)))}
-                    delta={
-                      Number(saleSummary.gain) === 0
-                        ? 'no gain to tax'
-                        : `${formatPct(ratio(saleSummary.tax_due, saleSummary.gain), { signed: false })} of the ${lossBeforeTax ? 'loss' : 'gain'}`
-                    }
-                    tone="neutral"
-                    hint={
-                      taxSaved
-                        ? `The tax the sales take off ${year} as stored — the loss offsets other income.`
-                        : `The tax the sales add to ${year} as stored.`
-                    }
-                  />
-                  <StatTile
-                    label="Net cash"
-                    value={formatCurrency(saleSummary.net_cash)}
-                    delta={
-                      Number(saleSummary.proceeds) === 0
-                        ? 'no proceeds'
-                        : `${formatPct(ratio(saleSummary.net_cash, saleSummary.proceeds), { signed: false })} of proceeds`
-                    }
-                    tone="neutral"
-                    hint={`Proceeds ${taxSaved ? 'plus the tax saved' : 'minus tax due'} — the cash the sales leave you.`}
-                  />
-                  <StatTile
-                    label={afterTaxLoss ? 'After-tax loss' : 'After-tax gain'}
-                    value={formatCurrency(Math.abs(Number(saleSummary.after_tax_gain)))}
-                    delta={`${formatCurrencyWhole(Math.abs(Number(saleSummary.gain)))} ${
-                      lossBeforeTax ? 'loss' : 'gain'
-                    } before tax`}
-                    tone={toneOf(saleSummary.after_tax_gain)}
-                    hint={`The gain — brokerage gains plus ESPP income — ${
-                      taxSaved ? 'plus the tax saved' : 'minus tax due'
-                    }.`}
-                  />
-                </div>
-                {overrideCount > 0 && (
-                  <p className="drill-hint">
-                    {taxWord} counts the sales only; the overrides change the total below.
-                  </p>
-                )}
+                <SavedTaxYear year={year} summary={result.baseline} />
+                <Disclosure summary="Full comparison">{comparison}</Disclosure>
               </>
             ) : (
-              <div className="kpi-row metric-strip">
-                <StatTile
-                  label="Δ total tax"
-                  value={formatCurrency(result.delta.total_tax)}
-                  delta={
-                    taxTone === 'neutral'
-                      ? 'no change'
-                      : `${taxTone === 'positive' ? 'more' : 'less'} tax than ${year} as stored`
-                  }
-                  tone={inverted(taxTone)}
-                  direction={directionOf(taxTone)}
-                  hint="Scenario total tax minus baseline — positive means the scenario owes more."
+              <>
+                {saleSummary !== null ? (
+                  <>
+                    <div className="whatif-cash">
+                      <StatTile
+                        label="Proceeds"
+                        value={formatCurrency(saleSummary.proceeds)}
+                        delta={`${salesCount} ${salesCount === 1 ? 'sale' : 'sales'}`}
+                        tone="neutral"
+                        hint="What the shares in this scenario sell for, before tax."
+                      />
+                      <StatTile
+                        label={taxSaved ? 'Tax saved on sales' : 'Tax due on sales'}
+                        value={formatCurrency(Math.abs(Number(saleSummary.tax_due)))}
+                        delta={
+                          Number(saleSummary.gain) === 0
+                            ? 'no gain to tax'
+                            : `${formatPct(ratio(saleSummary.tax_due, saleSummary.gain), { signed: false })} of the ${lossBeforeTax ? 'loss' : 'gain'}`
+                        }
+                        tone="neutral"
+                        hint={
+                          taxSaved
+                            ? `The tax the sales take off ${year} as stored — the loss offsets other income.`
+                            : `The tax the sales add to ${year} as stored.`
+                        }
+                      />
+                      <StatTile
+                        label={afterTaxLoss ? 'After-tax loss' : 'After-tax gain'}
+                        value={formatCurrency(Math.abs(Number(saleSummary.after_tax_gain)))}
+                        delta={`${formatCurrencyWhole(Math.abs(Number(saleSummary.gain)))} ${
+                          lossBeforeTax ? 'loss' : 'gain'
+                        } before tax`}
+                        tone={toneOf(saleSummary.after_tax_gain)}
+                        hint={`The gain — brokerage gains plus ESPP income — ${
+                          taxSaved ? 'plus the tax saved' : 'minus tax due'
+                        }.`}
+                      />
+                    </div>
+                    {overrideCount > 0 && (
+                      <p className="drill-hint">
+                        {taxWord} and net cash cover sales only. The total tax change includes overrides.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="whatif-rate">
+                    <StatTile
+                      label="Effective rate"
+                      value={`${formatPct(result.baseline.totals.effective_rate, {
+                        signed: false,
+                      })} → ${formatPct(result.scenario.totals.effective_rate, { signed: false })}`}
+                      delta={
+                        rateMove === null
+                          ? undefined
+                          : Math.abs(rateMove) < 0.05
+                            ? 'no change'
+                            : `${formatPoints(Math.abs(rateMove))} ${rateMove > 0 ? 'higher' : 'lower'}`
+                      }
+                      tone="neutral"
+                      hint="Overall effective rate, baseline → scenario."
+                    />
+                  </div>
+                )}
+                <ChartCard
+                  inlineTools
+                  title="Δ by jurisdiction"
+                  hint="Each tax line's scenario minus baseline — bars to the left are less tax."
+                  ariaLabel="Change in tax by jurisdiction, scenario minus baseline"
+                  option={whatIfDeltaBarOption(result.delta)}
+                  empty="Nothing moved — every jurisdiction computes to the stored year."
+                  exportName="whatif-delta"
+                  selectionUnit={SELECTION_UNITS.whatIfDeltaBar}
+                  height={220}
                 />
-                <StatTile
-                  label="Δ take-home"
-                  value={formatCurrency(result.delta.take_home)}
-                  delta={`${formatCurrencyWhole(result.baseline.totals.take_home)} → ${formatCurrencyWhole(
-                    result.scenario.totals.take_home,
-                  )}`}
-                  tone={takeHomeTone}
-                  hint="Scenario take-home minus baseline."
-                />
-                {/* A rate is a level, not a movement: both sides, no arrow — and its second line says
-                    by how many points, still without one (spec §4.4). */}
-                <StatTile
-                  label="Effective rate"
-                  value={`${formatPct(result.baseline.totals.effective_rate, {
-                    signed: false,
-                  })} → ${formatPct(result.scenario.totals.effective_rate, { signed: false })}`}
-                  delta={
-                    rateMove === null
-                      ? undefined
-                      : Math.abs(rateMove) < 0.05
-                        ? 'no change'
-                        : `${formatPoints(Math.abs(rateMove))} ${rateMove > 0 ? 'higher' : 'lower'}`
-                  }
-                  tone="neutral"
-                  hint="Overall effective rate, baseline → scenario."
-                />
-              </div>
+                <h3 className="whatif-breakdown-title">All tax lines</h3>
+                {comparison}
+              </>
             )}
-            {/* The three tiles say how much moved; this says WHERE. One bar per tax line,
-                diverging around zero so the arms mean the same thing, and null — the card's
-                own empty sentence — when nothing moved at all. */}
-            <ChartCard
-              inlineTools
-              title="Δ by jurisdiction"
-              hint="Each tax line's scenario minus baseline — bars to the left are less tax."
-              ariaLabel="Change in tax by jurisdiction, scenario minus baseline"
-              option={whatIfDeltaBarOption(result.delta)}
-              empty="Nothing moved — every jurisdiction computes to the stored year."
-              exportName="whatif-delta"
-              selectionUnit={SELECTION_UNITS.whatIfDeltaBar}
-              height={220}
-            />
-            <CompareTable<TaxSummaryOut>
-              rows={COMPARE_ROWS}
-              baseline={result.baseline}
-              scenario={result.scenario}
-              valueOf={summaryValue}
-              delta={(key) => deltaValue(result.delta, key)}
-              pins={sandbox.pins.map((pin) => ({
-                id: pin.id,
-                label: pin.label,
-                result: pinSide(sandbox.pinResults[pin.id]),
-              }))}
-              onUnpin={sandbox.unpin}
-            />
             {warnings.length > 0 && (
               // Advisory, never an error banner: the scenario RAN — these are the honest
               // asterisks on what it ran with (the engine's own register).
@@ -804,27 +867,6 @@ export default function WhatIfPanel({
       }
     >
       <div className="whatif-controls">
-        {holdings !== null && <div className="scenario-start">
-          <h3 className="eyebrow">Contributions</h3>
-          <PresetRow presets={presets.filter(p => p.id.startsWith('max'))} ariaLabel="Contribution presets" />
-          <div className="scenario-investments">
-            <h3 className="eyebrow">Investments</h3>
-            {held.length > 0 && <input className="field-input" type="search" aria-label="Find a holding"
-              placeholder="Ticker or security name" value={search} onChange={event => setSearch(event.target.value)} />}
-          </div>
-          {held.length > 0 && <div className="drill-hint" aria-live="polite">
-            {matches.length === 0 ? 'No holdings match your search.' : sales.length < matches.length
-              ? `Showing ${sales.length} of ${matches.length} positions. Search to narrow the list.`
-              : 'Pick a position to preview a sale. You can adjust shares below.'}
-          </div>}
-          <PresetRow presets={sales} ariaLabel="Sell a holding" />
-          <PresetRow presets={presets.filter(p => p.id === 'realize15')} ariaLabel="Capital gains preset" />
-        </div>}
-        <p className="drill-hint">
-          Sales are classified at average cost, the app&apos;s only basis method, and ESPP ordinary income
-          lands in Other W2 Income. Long/short is your call: imported transactions carry no dates, so the
-          app cannot verify a holding period. Nothing here is stored.
-        </p>
         <FeedBanner error={feedError} retry={retryFeeds} />
         {/* All three feeds land together (one Promise.all) or none does, so one null is the
             whole "still waiting" question — and a set that FAILED leaves the banner above as
@@ -835,7 +877,7 @@ export default function WhatIfPanel({
         )}
         {holdings !== null && (
           <>
-            <h3 className="eyebrow scenario-edits">Sales and overrides</h3>
+            {starting && <p className="drill-hint">Choose a change to preview against {year}. Nothing is saved.</p>}
             <div className="whatif-legs">
               {/* Position IS the identity here (a leg has no id of its own), and every field is
                   controlled from the URL's scenario — so an index key cannot strand a typed
@@ -845,76 +887,87 @@ export default function WhatIfPanel({
                 const ticker = holding?.ticker ?? `#${leg.security_id}`
                 return (
                   <div key={index} className="whatif-form">
-                    <label htmlFor={`whatif-sale-security-${index}`}>Sell</label>
-                    <select
-                      id={`whatif-sale-security-${index}`}
-                      className="field-input whatif-select"
-                      value={String(leg.security_id)}
-                      onChange={(e) => setSaleSecurity(index, Number(e.target.value))}
-                    >
-                      {/* A link made before the position was sold names an id nobody holds; the
-                          row says so rather than silently reading as another ticker. */}
-                      {holding === undefined && <option value={String(leg.security_id)}>{ticker} (not held)</option>}
-                      {held.map((h) => (
-                        <option key={h.security_id} value={String(h.security_id)}>
-                          {h.ticker}
-                        </option>
-                      ))}
-                    </select>
-                    <DraftInput
-                      ariaLabel={`Sale ${index + 1} shares`}
-                      value={leg.shares}
-                      validate={(text) => {
-                        const shares = text.trim()
-                        // The CODEC's fence, never a looser Number() test: ".5", "+5" and
-                        // "5." all pass Number() but parseSale refuses them on arrival, so a
-                        // box that took one would write an entry the next decode drops — the
-                        // leg would vanish without a word (lane P's BoxKnob, same lesson).
-                        if (shares === '' || !isWireDecimal(shares) || !(Number(shares) > 0))
-                          return `${ticker}: shares must be a number greater than 0, like 12.5`
-                        // The server's own sentence (api/taxes.py's oversell 422) — one vocabulary.
-                        if (holding !== undefined && Number(shares) > Number(holding.shares))
-                          return `selling ${shares} ${ticker} — only ${holding.shares} held`
-                        return null
-                      }}
-                      onCommit={(text, immediate) => setSale(index, { shares: text.trim() }, immediate)}
-                      onInvalid={setFormError}
-                    />
-                    <DraftInput
-                      ariaLabel={`Sale ${index + 1} price`}
-                      placeholder="latest"
-                      value={leg.price ?? ''}
-                      validate={(text) => {
-                        const price = text.trim()
-                        return price !== '' && (!isWireDecimal(price) || !(Number(price) > 0))
-                          ? `${ticker}: price must be a number greater than 0, or blank — like 62.50`
-                          : null
-                      }}
-                      onCommit={(text, immediate) => {
-                        const price = text.trim()
-                        patch(
-                          (s) => ({
-                            ...s,
-                            sales: s.sales.map((row, i) => {
-                              if (i !== index) return row
-                              const next = { ...row }
-                              if (price === '') delete next.price // the omit case: the latest quote
-                              else next.price = price
-                              return next
+                    <div className="whatif-leg-head">
+                      <strong>Sale {index + 1} · {ticker}</strong>
+                      <span>{formatShares(holding?.shares)} held</span>
+                    </div>
+                    <div className="whatif-fields">
+                      <label>
+                        Sell
+                        <select
+                          id={`whatif-sale-security-${index}`}
+                          className="field-input whatif-select"
+                          value={String(leg.security_id)}
+                          onChange={(e) => setSaleSecurity(index, Number(e.target.value))}
+                        >
+                          {/* A link made before the position was sold names an id nobody holds; the
+                              row says so rather than silently reading as another ticker. */}
+                          {holding === undefined && <option value={String(leg.security_id)}>{ticker} (not held)</option>}
+                          {held.map((h) => (
+                            <option key={h.security_id} value={String(h.security_id)}>
+                              {h.ticker}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <DraftInput
+                        label="Shares"
+                        ariaLabel={`Sale ${index + 1} shares`}
+                        value={leg.shares}
+                        validate={(text) => {
+                          const shares = text.trim()
+                          // The CODEC's fence, never a looser Number() test: ".5", "+5" and
+                          // "5." all pass Number() but parseSale refuses them on arrival, so a
+                          // box that took one would write an entry the next decode drops — the
+                          // leg would vanish without a word (lane P's BoxKnob, same lesson).
+                          if (shares === '' || !isWireDecimal(shares) || !(Number(shares) > 0))
+                            return `${ticker}: shares must be a number greater than 0, like 12.5`
+                          // The server's own sentence (api/taxes.py's oversell 422) — one vocabulary.
+                          if (holding !== undefined && Number(shares) > Number(holding.shares))
+                            return `selling ${shares} ${ticker} — only ${holding.shares} held`
+                          return null
+                        }}
+                        onCommit={(text, immediate) => setSale(index, { shares: text.trim() }, immediate)}
+                        onInvalid={setFormError}
+                      />
+                      <DraftInput
+                        label="Price"
+                        ariaLabel={`Sale ${index + 1} price`}
+                        placeholder="latest"
+                        value={leg.price ?? ''}
+                        validate={(text) => {
+                          const price = text.trim()
+                          return price !== '' && (!isWireDecimal(price) || !(Number(price) > 0))
+                            ? `${ticker}: price must be a number greater than 0, or blank — like 62.50`
+                            : null
+                        }}
+                        onCommit={(text, immediate) => {
+                          const price = text.trim()
+                          patch(
+                            (s) => ({
+                              ...s,
+                              sales: s.sales.map((row, i) => {
+                                if (i !== index) return row
+                                const next = { ...row }
+                                if (price === '') delete next.price // the omit case: the latest quote
+                                else next.price = price
+                                return next
+                              }),
                             }),
-                          }),
-                          immediate,
-                        )
-                      }}
-                      onInvalid={setFormError}
-                    />
-                    <Segmented variant="toggle" ariaLabel={`Sale ${index + 1} term`} value={leg.term}
+                            immediate,
+                          )
+                        }}
+                        onInvalid={setFormError}
+                      />
+                    </div>
+                    <span className="whatif-term">Term</span>
+                    <Segmented variant="toggle" size="sm" ariaLabel={`Sale ${index + 1} term`} value={leg.term}
                       onChange={term => setSale(index, { term }, true)}
                       options={[{ value: 'long', label: 'Long' }, { value: 'short', label: 'Short' }]} />
-                    <span className="drill-hint">{formatShares(holding?.shares)} held</span>
+
                     <button
                       type="button"
-                      className="button"
+                      className="sandbox-link whatif-remove"
                       aria-label={`Remove sale ${index + 1}`}
                       onClick={() => removeSale(index)}
                     >
@@ -928,94 +981,104 @@ export default function WhatIfPanel({
                 const saleDay = defaultEsppSaleDate(year, today, lot?.purchase_date)
                 return (
                   <div key={index} className="whatif-form">
-                    <label htmlFor={`whatif-espp-lot-${index}`}>ESPP lot</label>
-                    <select
-                      id={`whatif-espp-lot-${index}`}
-                      className="field-input whatif-select"
-                      value={String(leg.lot_id)}
-                      onChange={(e) => setEsppLot(index, Number(e.target.value))}
-                    >
-                      {lot === undefined && (
-                        <option value={String(leg.lot_id)}>Lot {leg.lot_id} (not available)</option>
-                      )}
-                      {unsoldLots.map((row) => (
-                        <option key={row.id} value={String(row.id)}>
-                          {formatDate(row.purchase_date)} — {formatShares(row.shares)} sh
-                        </option>
-                      ))}
-                    </select>
-                    <DraftInput
-                      ariaLabel={`ESPP sale ${index + 1} price`}
-                      placeholder="latest"
-                      value={leg.sale_price ?? ''}
-                      validate={(text) => {
-                        const price = text.trim()
-                        return price !== '' && (!isWireDecimal(price) || !(Number(price) > 0))
-                          ? `Lot ${lot === undefined ? leg.lot_id : formatDate(lot.purchase_date)}: sale price must be a number greater than 0, or blank — like 150.00`
-                          : null
-                      }}
-                      onCommit={(text, immediate) => {
-                        const price = text.trim()
-                        patch(
-                          (s) => ({
-                            ...s,
-                            espp: s.espp.map((row, i) => {
-                              if (i !== index) return row
-                              const next = { ...row }
-                              if (price === '') delete next.sale_price
-                              else next.sale_price = price
-                              return next
+                    <div className="whatif-leg-head"><strong>ESPP sale {index + 1}</strong></div>
+                    <div className="whatif-fields whatif-lot-fields">
+                      <label>
+                        ESPP lot
+                        <select
+                          id={`whatif-espp-lot-${index}`}
+                          className="field-input whatif-select"
+                          value={String(leg.lot_id)}
+                          onChange={(e) => setEsppLot(index, Number(e.target.value))}
+                        >
+                          {lot === undefined && (
+                            <option value={String(leg.lot_id)}>Lot {leg.lot_id} (not available)</option>
+                          )}
+                          {unsoldLots.map((row) => (
+                            <option key={row.id} value={String(row.id)}>
+                              {formatDate(row.purchase_date)} — {formatShares(row.shares)} sh
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <DraftInput
+                        label="Price"
+                        ariaLabel={`ESPP sale ${index + 1} price`}
+                        placeholder="latest"
+                        value={leg.sale_price ?? ''}
+                        validate={(text) => {
+                          const price = text.trim()
+                          return price !== '' && (!isWireDecimal(price) || !(Number(price) > 0))
+                            ? `Lot ${lot === undefined ? leg.lot_id : formatDate(lot.purchase_date)}: sale price must be a number greater than 0, or blank — like 150.00`
+                            : null
+                        }}
+                        onCommit={(text, immediate) => {
+                          const price = text.trim()
+                          patch(
+                            (s) => ({
+                              ...s,
+                              espp: s.espp.map((row, i) => {
+                                if (i !== index) return row
+                                const next = { ...row }
+                                if (price === '') delete next.sale_price
+                                else next.sale_price = price
+                                return next
+                              }),
                             }),
-                          }),
-                          immediate,
-                        )
-                      }}
-                      onInvalid={setFormError}
-                    />
-                    <DraftInput
-                      ariaLabel={`ESPP sale ${index + 1} shares`}
-                      placeholder="whole lot"
-                      // The lot's own count until one is typed: the default, shown (spec §9).
-                      value={leg.shares ?? (lot === undefined ? '' : trimZeros(lot.shares))}
-                      validate={(text) => {
-                        const shares = text.trim()
-                        if (shares === '') return null // blank is the whole lot
-                        const name = lot === undefined ? String(leg.lot_id) : formatDate(lot.purchase_date)
-                        // The codec's fence (parseEspp), never a looser Number() test.
-                        if (!isWireDecimal(shares) || !(Number(shares) > 0))
-                          return `Lot ${name}: shares must be a number greater than 0, or blank for the whole lot — like 12.5`
-                        // The server's oversell refusal, in this box's words — for THIS leg. A lot
-                        // sold in several legs is judged on their sum by the server, whose 422
-                        // names it: a client sum would deadlock two whole-lot legs.
-                        if (lot !== undefined && compareDecimals(shares, lot.shares) > 0)
-                          return `Lot ${name}: selling ${shares} shares — only ${formatShares(lot.shares)} in the lot`
-                        return null
-                      }}
-                      onCommit={(text, immediate) => {
-                        const shares = text.trim()
-                        // Blank, or the lot's own count, is the default and leaves the URL (decision 17).
-                        const whole = shares === '' || (lot !== undefined && compareDecimals(shares, lot.shares) === 0)
-                        setEsppField(index, 'shares', whole ? undefined : shares, immediate)
-                      }}
-                      onInvalid={setFormError}
-                    />
-                    <input
-                      type="date"
-                      className="field-input"
-                      aria-label={`ESPP sale ${index + 1} date`}
-                      // The default day until another is picked (spec §9). Picking the default
-                      // again, or clearing the box, leaves the URL (decision 12). Never clamped to
-                      // the what-if year: a day past it is the reader's to pick, and the server
-                      // says which year's return counts it.
-                      value={leg.sale_date ?? saleDay}
-                      onChange={(e) => {
-                        const picked = e.target.value
-                        setEsppField(index, 'sale_date', picked === '' || picked === saleDay ? undefined : picked, true)
-                      }}
-                    />
+                            immediate,
+                          )
+                        }}
+                        onInvalid={setFormError}
+                      />
+                      <DraftInput
+                        label="Shares"
+                        ariaLabel={`ESPP sale ${index + 1} shares`}
+                        placeholder="whole lot"
+                        // The lot's own count until one is typed: the default, shown (spec §9).
+                        value={leg.shares ?? (lot === undefined ? '' : trimZeros(lot.shares))}
+                        validate={(text) => {
+                          const shares = text.trim()
+                          if (shares === '') return null // blank is the whole lot
+                          const name = lot === undefined ? String(leg.lot_id) : formatDate(lot.purchase_date)
+                          // The codec's fence (parseEspp), never a looser Number() test.
+                          if (!isWireDecimal(shares) || !(Number(shares) > 0))
+                            return `Lot ${name}: shares must be a number greater than 0, or blank for the whole lot — like 12.5`
+                          // The server's oversell refusal, in this box's words — for THIS leg. A lot
+                          // sold in several legs is judged on their sum by the server, whose 422
+                          // names it: a client sum would deadlock two whole-lot legs.
+                          if (lot !== undefined && compareDecimals(shares, lot.shares) > 0)
+                            return `Lot ${name}: selling ${shares} shares — only ${formatShares(lot.shares)} in the lot`
+                          return null
+                        }}
+                        onCommit={(text, immediate) => {
+                          const shares = text.trim()
+                          // Blank, or the lot's own count, is the default and leaves the URL (decision 17).
+                          const whole = shares === '' || (lot !== undefined && compareDecimals(shares, lot.shares) === 0)
+                          setEsppField(index, 'shares', whole ? undefined : shares, immediate)
+                        }}
+                        onInvalid={setFormError}
+                      />
+                      <label>
+                        Sale date
+                        <input
+                          type="date"
+                          className="field-input"
+                          aria-label={`ESPP sale ${index + 1} date`}
+                          // The default day until another is picked (spec §9). Picking the default
+                          // again, or clearing the box, leaves the URL (decision 12). Never clamped to
+                          // the what-if year: a day past it is the reader's to pick, and the server
+                          // says which year's return counts it.
+                          value={leg.sale_date ?? saleDay}
+                          onChange={(e) => {
+                            const picked = e.target.value
+                            setEsppField(index, 'sale_date', picked === '' || picked === saleDay ? undefined : picked, true)
+                          }}
+                        />
+                      </label>
+                    </div>
                     <button
                       type="button"
-                      className="button"
+                      className="sandbox-link whatif-remove"
                       aria-label={`Remove ESPP sale ${index + 1}`}
                       onClick={() => removeEspp(index)}
                     >
@@ -1032,11 +1095,6 @@ export default function WhatIfPanel({
                   Input overrides
                   <InfoHint text="Absolute replacements applied AFTER the sale legs. An override addresses the household key map — on a married year a per-person line is replaced as one combined figure, the same aggregation the engine applies." />
                 </h3>
-                <p className="drill-hint">
-                  Overrides set a key&apos;s household value for this scenario only. A row starts at the stored
-                  value and joins the scenario once you change it; tick Clear this input to model the input as
-                  cleared (the scenario computes it as 0).
-                </p>
                 <div className="whatif-legs">
                   {rows.map((row, index) => {
                     const key = row.key
@@ -1049,44 +1107,53 @@ export default function WhatIfPanel({
                       // The row's own id, never its key or position: a row keeps its DOM — and the
                       // reader's focus — while it joins or leaves the scenario.
                       <div key={row.id} className="whatif-form">
-                        <label htmlFor={pickerId}>Override</label>
-                        <select
-                          id={pickerId}
-                          className="field-input whatif-select"
-                          value={key ?? ''}
-                          // The picker Add override just made is where the next keystroke belongs.
-                          autoFocus={row.id === overrideRows.state.focusId}
-                          onChange={(e) => overrideRows.choose(row.id, e.target.value)}
-                        >
-                          {key === null && (
-                            <option value="" disabled>
-                              Choose an input…
-                            </option>
-                          )}
-                          {key !== null && !definitions.some((d) => d.key === key) && <option value={key}>{key}</option>}
-                          {definitions.map((d) => (
-                            <option
-                              key={d.key}
-                              value={d.key}
-                              // One row per key: another row's key is shown but cannot be picked.
-                              disabled={rows.some((other) => other.id !== row.id && other.key === d.key)}
+                        <div className="whatif-leg-head"><strong>{label}</strong></div>
+                        <div className="whatif-fields whatif-override-fields">
+                          <label>
+                            Override
+                            <select
+                              id={pickerId}
+                              className="field-input whatif-select"
+                              value={key ?? ''}
+                              // The picker Add override just made is where the next keystroke belongs.
+                              autoFocus={row.id === overrideRows.state.focusId}
+                              onChange={(e) => overrideRows.choose(row.id, e.target.value)}
                             >
-                              {d.label} ({d.key})
-                            </option>
-                          ))}
-                        </select>
-                        <DraftAmount
-                          ariaLabel={`Override ${index + 1} value`}
-                          unit={unit}
-                          value={cleared ? '' : row.draft}
-                          disabled={key === null || cleared}
-                          // Short enough for the 110px box: "choose an input" truncated to "choose an i…".
-                          placeholder={key === null ? 'pick input' : cleared ? 'cleared' : 'amount'}
-                          onCommit={(canonical) => overrideRows.commit(row.id, canonical)}
-                          onInvalid={() =>
-                            setFormError(`${label}: ${INVALID_WORDS[unit]} — or tick “Clear this input”`)
-                          }
-                        />
+                              {key === null && (
+                                <option value="" disabled>
+                                  Choose an input…
+                                </option>
+                              )}
+                              {key !== null && !definitions.some((d) => d.key === key) && <option value={key}>{key}</option>}
+                              {definitions.map((d) => (
+                                <option
+                                  key={d.key}
+                                  value={d.key}
+                                  // One row per key: another row's key is shown but cannot be picked.
+                                  disabled={rows.some((other) => other.id !== row.id && other.key === d.key)}
+                                >
+                                  {d.label} ({d.key})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            New value
+                            <DraftAmount
+                              ariaLabel={`Override ${index + 1} value`}
+                              unit={unit}
+                              value={cleared ? '' : row.draft}
+                              disabled={key === null || cleared}
+                              // Short enough for the 110px box: "choose an input" truncated to "choose an i…".
+                              placeholder={key === null ? 'pick input' : cleared ? 'cleared' : 'amount'}
+                              onCommit={(canonical) => overrideRows.commit(row.id, canonical)}
+                              onInvalid={() =>
+                                setFormError(`${label}: ${INVALID_WORDS[unit]} — or tick “Clear this input”`)
+                              }
+                            />
+                          </label>
+                        </div>
+                        {key !== null && <span className="whatif-stored">Saved {stored === null ? '—' : figureText(unit, stored)}</span>}
                         <label className="whatif-clear">
                           <input
                             type="checkbox"
@@ -1101,7 +1168,7 @@ export default function WhatIfPanel({
                         </label>
                         <button
                           type="button"
-                          className="button"
+                          className="sandbox-link whatif-remove"
                           aria-label={`Remove override ${index + 1}`}
                           onClick={() => overrideRows.remove(row.id)}
                         >
@@ -1123,40 +1190,49 @@ export default function WhatIfPanel({
               </div>
             )}
 
-            {sandbox.empty && rows.length === 0 && (
-              <p className="empty-note">
-                No legs yet — add a sale or an input override to model it against {year}&apos;s stored inputs.
-              </p>
-            )}
-
-            <div className="whatif-actions">
-              <button
-                type="button"
-                className="button"
-                disabled={legCount >= MAX_LEGS || nextHolding() === undefined}
-                onClick={addSale}
-              >
-                Add sale
-              </button>
-              <button
-                type="button"
-                className="button"
-                disabled={legCount >= MAX_LEGS || nextLot() === undefined}
-                onClick={addEsppSale}
-              >
-                Add ESPP sale
-              </button>
-              <button type="button" className="button" disabled={!canAddOverride} onClick={overrideRows.add}>
-                Add override
-              </button>
-              <span className="drill-hint">
-                A blank price uses the latest quote. At most {MAX_LEGS} legs. Edits run as you type.
-              </span>
+            <div className={starting ? 'whatif-starters' : 'whatif-actions'}>
+              {actions.map(({ label, icon: Icon, type, disabled, help }) => (
+                <button key={label} type="button" disabled={disabled} aria-label={label}
+                  onClick={type === 'sale' ? addSale : type === 'lot' ? addEsppSale : overrideRows.add}
+                  className={starting ? 'whatif-choice' : 'button'}>
+                  {starting ? (
+                    <>
+                      <Icon size={20} aria-hidden="true" />
+                      <span>{label}<small>{help}</small></span>
+                      <ChevronRight size={16} aria-hidden="true" />
+                    </>
+                  ) : <><Plus size={14} aria-hidden="true" />{label}</>}
+                </button>
+              ))}
             </div>
             <FeedBanner error={formError} />
+            {legCount > 0 && (
+              <p className="drill-hint">
+                A blank price uses the latest quote. At most {MAX_LEGS} legs. Edits run as you type.
+                {scenario.sales.length > 0 && ' Choose the term carefully. Imported transactions have no dates to verify it.'}
+              </p>
+            )}
+            {starting ? shortcuts : (
+              <Disclosure className="whatif-more" summary="Presets and holding search"
+                key={legCount + rows.length > 1 ? 'multiple' : 'single'}
+                defaultOpen={legCount + rows.length <= 1}>
+                {shortcuts}
+              </Disclosure>
+            )}
+            <Disclosure className="whatif-more" summary="How sales and overrides work">
+              <p className="drill-hint">
+                Sales are classified at average cost, the app&apos;s only basis method, and ESPP ordinary income
+                lands in Other W2 Income. Long/short is your call: imported transactions carry no dates, so the
+                app cannot verify a holding period. Nothing here is stored.
+              </p>
+              <p className="drill-hint">
+                Overrides apply after sales and use household totals. Change the stored amount to include an
+                input, or choose Clear this input to model it as zero. Removing a row cancels the change.
+              </p>
+            </Disclosure>
           </>
         )}
-        {result !== null && !previewUnusable && (
+        {!starting && result !== null && !previewUnusable && (
           <div className="tax-section scenario-moved" aria-busy={sandbox.busy}>
             <h3 className="eyebrow">Inputs this scenario moved</h3>
             {!settled && <p className="drill-hint">Showing the last completed scenario.</p>}
@@ -1187,6 +1263,7 @@ export default function WhatIfPanel({
  *  keystroke commits valid text debounced, blur/Enter commit at once, invalid text raises the
  *  panel's sentence and commits nothing — the URL keeps the last valid scenario. */
 function DraftInput({
+  label,
   ariaLabel,
   placeholder,
   value,
@@ -1194,6 +1271,7 @@ function DraftInput({
   onCommit,
   onInvalid,
 }: {
+  label: string
   ariaLabel: string
   placeholder?: string
   value: string
@@ -1225,19 +1303,21 @@ function DraftInput({
     }
   }
   return (
-    <input
-      aria-label={ariaLabel}
-      className="field-input"
-      inputMode="decimal"
-      placeholder={placeholder}
-      value={draft ?? value}
-      onChange={(e) => {
-        setDraft(e.target.value)
-        push(e.target.value, false)
-      }}
-      onBlur={settle}
-      onKeyDown={onKeyDown}
-    />
+    <label>{label}
+      <input
+        aria-label={ariaLabel}
+        className="field-input"
+        inputMode="decimal"
+        placeholder={placeholder}
+        value={draft ?? value}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          push(e.target.value, false)
+        }}
+        onBlur={settle}
+        onKeyDown={onKeyDown}
+      />
+    </label>
   )
 }
 

@@ -210,7 +210,7 @@ describe('PaycheckPage — Discard draft in the New profile form', () => {
   it("throws an Apply's scenario away: a copy of the latest again, and the dialog's words say so", async () => {
     vi.mocked(previewPaycheck).mockResolvedValue(previewOf(SPRING))
     renderPage('/paycheck?whatif=trad_401k_pct%3A0.2')
-    await screen.findByText('Payroll savings')
+    await screen.findByText('Pay breakdown')
     fireEvent.click(screen.getByRole('button', { name: /^Save as profile effective / }))
     const dialog = await screen.findByRole('dialog', { name: 'New profile' })
     const subtitle = () => dialog.querySelector('.dialog-subtitle')?.textContent

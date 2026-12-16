@@ -476,121 +476,190 @@ form.bracket-person {
   max-width: 62ch;
 }
 
-/* --- what-if panel --- */
-
-/* These are successive parts of one form, not independent sandbox knobs. Keep the
-   explanation, legs, overrides and actions in one full-width grid cell. */
-.whatif-controls {
-  grid-column: 1 / -1;
+/* What-if — the active legs stay ahead of shortcuts, including while the preview runs. */
+.whatif-controls, .whatif-legs, .whatif-fields > *, .whatif-form { min-width: 0; }
+.whatif-legs, .whatif-starters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .7rem;
+}
+.whatif-choice, .whatif-form {
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: .85rem;
+  color: var(--text);
+}
+.whatif-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .75rem;
+  align-items: center;
+  cursor: pointer;
+  text-align: left;
+  font: 600 .92rem var(--font-ui);
+  transition: border-color var(--t-glide) var(--ease-out);
+}
+.whatif-choice small {
+  color: var(--ink-secondary);
+  display: block;
+  margin-top: .15rem;
+  font: 400 .81rem/1.4 var(--font-ui);
+}
+.whatif-choice svg:first-child {
+  background: var(--accent-wash);
+  border-radius: 8px;
+  padding: .55rem;
+  box-sizing: content-box;
+  color: var(--link-ink);
+}
+.whatif-choice:hover:not(:disabled) { border-color: var(--accent); }
+.whatif-choice:disabled { color: var(--muted); cursor: default; }
+.whatif-choice:disabled svg { color: var(--muted); background: none; }
+.whatif-form, .whatif-actions, .whatif-leg-head, .scenario-investments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+}
+.whatif-form { font-size: .82rem; }
+.whatif-leg-head {
+  flex: 1 0 100%;
+  min-width: 0;
+  justify-content: space-between;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.whatif-leg-head strong { color: var(--text); font-size: .92rem; }
+.whatif-fields {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+  margin-block: .25rem;
   min-width: 0;
 }
-
-/* One leg per row, in TaxesPage.css's .new-year-form row treatment — copied by design, not
-   reached into: the two stylesheets are scoped to different screens (the note at the top
-   of this file). No new spacing system; the gaps are this file's own. */
-.whatif-form {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+.whatif-fields label { font-weight: 500; color: var(--ink-secondary); }
+.whatif-fields .field-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: .35rem;
+  padding: .4rem .5rem;
+  min-height: 2.1rem;
+  font-size: .86rem;
 }
-
-.whatif-form label {
-  font-size: 0.72rem;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.whatif-form .field-input {
-  width: 110px;
-}
-
-/* The selects carry a ticker or a whole lot label, so they size to their content instead of
-   the amount boxes' fixed track. */
-.whatif-form .whatif-select {
-  width: auto;
-  min-width: 110px;
-}
-
-.whatif-form .drill-hint {
-  margin: 0;
-}
-
-/* 2026-09-23 spec §B7: clearing an input is an explicit checkbox, never an empty box. Read as a
-   control's label, not as the row's uppercase field caption (the rule above styles those). */
-.whatif-form .whatif-clear {
+.whatif-fields select.field-input { text-align: left; text-overflow: ellipsis; }
+.whatif-lot-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.whatif-lot-fields label:first-child, .whatif-lot-fields label:last-child { grid-column: 1 / -1; }
+.whatif-override-fields { grid-template-columns: minmax(0, 1.6fr) minmax(7rem, 1fr); }
+.whatif-clear { display: inline-flex; gap: .3rem; align-items: center; cursor: pointer; }
+.whatif-clear:has(input:disabled), .whatif-stored, .whatif-term { color: var(--ink-secondary); }
+.whatif-form .whatif-remove { margin-left: auto; color: var(--ink-secondary); }
+.whatif-form .whatif-remove:hover { color: var(--negative); }
+.whatif-form .whatif-override-note { margin: 0; flex-basis: 100%; }
+.whatif-controls .whatif-overrides { margin-top: .8rem; }
+.whatif-overrides h3.eyebrow, .scenario-start h3.eyebrow { font-size: .92rem; margin: 0 0 .55rem; }
+.whatif-actions { margin-block: .85rem .5rem; gap: .35rem; }
+.whatif-actions .button {
+  flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8rem;
-  letter-spacing: normal;
-  text-transform: none;
-  color: var(--text);
-  cursor: pointer;
+  justify-content: center;
+  gap: .25rem;
+  padding: .45rem;
+  font-size: .81rem;
 }
-
-.whatif-form .whatif-clear:has(input:disabled) {
-  color: var(--muted);
-  cursor: default;
+.whatif-controls > .scenario-start, .scenario-investments, .whatif-more, .scenario-moved {
+  margin-top: .95rem;
+  padding-top: .8rem;
+  border-top: 1px solid var(--rule);
 }
-
-/* A row outside the scenario says so on its own line, under the controls it describes. */
-.whatif-form .whatif-override-note {
-  flex-basis: 100%;
-}
-
-/* The override picker is where a row starts (spec §B7), so it has to be seen: sized to its
-   longest option it was ~700px in a ~300px column — past the card's edge, scrolling the page
-   sideways — and .field-input's right alignment then pushed "Choose an input…" out of view
-   (the picker half of audit W3). Capped at its column, read left to right — the track needs a
-   zero minimum, or the grid grows to the select's min-content and 100% means 700px again. */
-.whatif-overrides .whatif-legs {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.whatif-overrides .whatif-form .whatif-select {
-  max-width: 100%;
+.whatif-more { padding-top: .5rem; }
+.scenario-investments .eyebrow { margin: 0; }
+.scenario-investments input.field-input {
+  min-width: 0;
+  flex: 1 1 11rem;
+  font: .83rem var(--font-ui);
   text-align: left;
 }
-
-.whatif-legs {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.whatif-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.whatif-actions .drill-hint {
-  margin: 0;
-}
-
-.whatif-result {
-  margin-top: 1.1rem;
-}
-
-.whatif-result .metric-strip {
-  border-block: 1px solid var(--rule);
-}
-
-.taxes-page .whatif-result .chart-card {
+.scenario-start .chip-row { display: flex; flex-wrap: wrap; gap: .38rem; }
+.scenario-start .chip { white-space: normal; overflow-wrap: anywhere; }
+.whatif-jump.sandbox-link { display: none; }
+.whatif-impact .sandbox-readout[aria-busy=true] { opacity: var(--busy-dim); }
+.whatif-impact .stat-tile, .whatif-result .stat-tile {
+  min-width: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
   padding: 0;
-  background: transparent;
-  border: 0;
 }
-
-.whatif-result > .tax-section, .whatif-controls > .scenario-moved {
-  margin-top: 1.1rem;
+.whatif-impact .stat-tile { padding-inline: clamp(.6rem, 1.45cqi, 1.2rem); }
+.whatif-impact .stat-tile + .stat-tile { border-left: 1px solid var(--rule); }
+.whatif-impact .stat-value-figure {
+  font-size: min(clamp(1.2rem, 1.85vw, 1.75rem), 12cqi);
+  letter-spacing: -.04em;
+  color: var(--text);
 }
-
-.scenario-moved { border-top: 1px solid var(--border); padding-top: 1rem; }
+.whatif-impact .stat-tile:has(.stat-delta-negative) .stat-value-figure { color: var(--negative); }
+.whatif-impact .stat-tile:has(.stat-delta-positive) .stat-value-figure { color: var(--positive); }
+.whatif-impact .stat-delta, .whatif-result .stat-delta { font-size: .8rem; line-height: 1.4; margin-top: .32rem; }
+.whatif-result { scroll-margin-top: calc(var(--sticky-inset, 0px) + 13rem); }
+.whatif-cash {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: .65rem;
+  padding: .65rem .8rem .85rem;
+  border-bottom: 1px solid var(--rule);
+}
+.whatif-cash .stat-value-figure, .whatif-rate .stat-value-figure { font-size: min(1.04rem, 11.5cqi); }
+.whatif-cash .stat-header { margin-bottom: .3rem; }
+.whatif-rate .stat-tile {
+  grid-template-columns: 1fr minmax(9rem, 1fr) auto;
+  align-items: center;
+  gap: .4rem;
+  padding: .65rem 0;
+}
+.whatif-rate :is(.stat-header, .stat-delta) { margin: 0; }
+.whatif-rate .stat-value { align-self: center; }
+.whatif-baseline .sandbox-readout { grid-template-columns: 1.12fr 1.18fr 1fr; }
+.whatif-baseline .sandbox-amount { font-size: clamp(1.05rem, 1.75cqi, 1.45rem); margin-bottom: 0; }
+.whatif-breakdown-title, .whatif-baseline h3 { font-size: .95rem; margin: 1.1rem 0 .65rem; }
+.whatif-baseline dl > div, .whatif-baseline dt {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  font-size: .87rem;
+}
+.whatif-baseline dl > div { justify-content: space-between; border-bottom: 1px solid var(--rule); padding: .6rem 0; }
+.whatif-baseline dt i { width: .5rem; height: .5rem; border-radius: 2px; }
+.whatif-baseline dd { font-family: var(--font-amount); margin: 0; }
+.whatif-composition { display: flex; gap: 2px; overflow: hidden; border-radius: 5px; height: 12px; }
+.taxes-page .whatif-result .chart-card { padding: 0; background: transparent; border: 0; margin-top: 1rem; }
+.whatif-result > .tax-section, .whatif-controls > .scenario-moved { margin-top: 1rem; }
 .scenario-moved .empty-note { padding: .8rem; margin: 0; }
+@container page (width <= 900px) {
+  .whatif-jump.sandbox-link { display: inline-flex; }
+  .whatif-impact .drill-hint { width: 100%; }
+}
+@container page (width < 510px) {
+  .whatif-baseline .sandbox-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .whatif-baseline .sandbox-readout > div:last-child { border-left: 0; }
+  .whatif-override-fields { grid-template-columns: minmax(0, 1fr); }
+  .whatif-rate .stat-tile { grid-template-columns: 1fr minmax(9rem, 1fr); }
+  .whatif-rate .stat-delta { grid-column: 1 / -1; }
+  .whatif-fields .field-input { padding-inline: .32rem; min-height: 2.5rem; }
+  .whatif-form { padding: .65rem; }
+  .whatif-impact .stat-label { font-size: .78rem; }
+  .whatif-impact .stat-delta { font-size: .74rem; }
+  .whatif-actions .button { min-height: 2.45rem; }
+  .whatif-cash { padding-inline: 0; }
+}
+@container page (width < 385px) {
+  .whatif-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .whatif-fields label:first-child { grid-column: 1 / -1; }
+  .whatif-override-fields label:last-child { grid-column: 1 / -1; }
+}
 .whatif-changed {
   display: grid;
   gap: .45rem;
@@ -1348,25 +1417,4 @@ form.bracket-person {
 .tax-filing-note {
   margin: 0.2rem 0 0.9rem;
   font-size: 0.9rem;
-}
-
-.sandbox-card:has(.sandbox-workspace) { container-type: inline-size; }
-.sandbox-workspace { display: grid; gap: 1rem; grid-template-columns: minmax(0,1fr); }
-.sandbox-workspace .sandbox-controls { grid-template-columns: minmax(0,1fr); min-width: 0; }
-.sandbox-preview, .sandbox-preview .metric-strip > * { min-width: 0; }
-.sandbox-preview .whatif-result { margin-top: .75rem; }
-.whatif-preview-head, .scenario-investments { display: flex; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; justify-content: space-between; }
-.scenario-investments, .whatif-controls .scenario-edits { margin-block: 1rem .5rem; padding-top: .9rem; border-top: 1px solid var(--border); }
-.scenario-investments input.field-input { min-width: 0; flex: 1 1 12rem; max-width: 22rem; }
-.whatif-preview-head .eyebrow, .scenario-investments .eyebrow { margin: 0; }
-.scenario-start .chip-row { display: flex; flex-wrap: wrap; gap: .35rem; }
-.scenario-start .chip { white-space: normal; overflow-wrap: anywhere; }
-.sandbox-workspace .whatif-form { padding: .7rem; border-radius: 8px; background: var(--surface-2); }
-.sandbox-workspace .whatif-form :is(input,select) { max-width: 100%; min-width: 0; }
-.sandbox-workspace .whatif-form label { min-width: 0; }
-.sandbox-workspace .whatif-result .metric-strip { grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); }
-@container (min-width: 925px) {
-  .sandbox-workspace { grid-template-columns: minmax(330px, .78fr) minmax(0, 1.22fr); align-items: start; gap: 1.45rem; }
-  .sandbox-preview { padding-left: 1.3rem; border-left: 1px solid var(--border); }
-  .sandbox-preview .whatif-result > .metric-strip { position: sticky; top: var(--sticky-inset, 0px); z-index: 2; background: var(--surface); }
 }

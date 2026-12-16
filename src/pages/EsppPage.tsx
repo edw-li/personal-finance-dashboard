@@ -1,3 +1,4 @@
+import Disclosure from '../components/Disclosure'
 import Dialog from '../components/dialog/Dialog'
 import { useDetailPanel } from '../components/details/DetailPanelProvider'
 import { useFormDialog } from '../components/feedback/useFormDialog'
@@ -1289,7 +1290,7 @@ function ModelerCard({
   const currentPeriod = data?.periods.find(r => r.label === period)?.label ?? data?.periods[0]?.label
   const [sources, setSources] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [action, setAction] = useState<'save' | number | null>(null)
+  const [action, setAction] = useState<'save' | 'preview' | number | null>(null)
   const saving = action !== null
   const toast = useToast()
   const current = useLatest({ onRowsSaved, onRun })
@@ -1369,9 +1370,11 @@ function ModelerCard({
     if (busy || saving) return
     if (data === null || dirtyRows.length === 0) {
       // Nothing to write — the primary is still the way to re-run the chain with the knobs.
-      setAction('save')
+      setAction('preview')
       setError(null)
-      void saveState.run(() => Promise.resolve(current.current.onRun())).finally(() => setAction(null))
+      saveState.clearError()
+      // Never announce “Saved” for a preview. The page owns the modeler's fetch error.
+      void Promise.resolve(current.current.onRun()).finally(() => setAction(null))
       return
     }
     // Validate every dirty row before ANY write (the wizard's validate-then-save order).
@@ -1503,92 +1506,162 @@ function ModelerCard({
       : `a ${Number(shiftPoint(data.discount_pct, 2))}% discount`
 
   return (
-    <section className="card" data-entry-scope="">
-      <h2 className="eyebrow">
-        Purchase model{data === null ? '' : ` — ${data.year}`}
-        <InfoHint
-          text={`What each period buys: your entered base and contribution % chained against the $25k IRS limit, priced at the subscription price of the offering covering its purchase date and ${discountWords} on the lower of it and the FMV.`}
-        />
-      </h2>
-      {data !== null && data.available_years.length > 1 && (
-        <Segmented variant="toggle" ariaLabel="Modeled year" value={String(data.year)} onChange={value => onYearSelect(Number(value))}
-          options={data.available_years.map(value => ({ value: String(value), label: value }))} />
-      )}
-      <h3 className="espp-group-heading">Annual assumptions <small>Preview only</small></h3>
-      <p className="drill-hint">
-        Leave the knobs blank and the model prices each purchase from the offering covering its
-        purchase date, and takes its FMV from the recorded lot, the purchase-day close or — for
-        purchases still ahead — the latest quote. A typed subscription price overrides the whole
-        year; a typed FMV only the purchases still ahead. Base, additional and contribution % are
-        saved per period. Hover or focus a meter bar below for each period&apos;s figures.
-      </p>
-      <form
-        className="espp-form espp-knobs"
-        onSubmit={(e) => {
-          e.preventDefault()
-          saveAndRecalculate()
-        }}
-      >
-        {/* The two prices are kind="plain" by the app-wide scale rule — they stand against
-            5dp columns, where a "$170.79" echo would round the override the chain is run
-            at — while the carry-forward is genuinely 2dp money and keeps the default, "="
-            arithmetic included. The placeholders name what BLANK resolves to; nothing here
-            is ever seeded from the payload (spec §6.2). */}
-        <label>
-          Subscription price
-          <AmountInput
-            kind="plain"
-            value={knobs.subscription}
-            onValueChange={setKnob('subscription')}
-            placeholder="from offerings"
+    <section className="espp-model" data-entry-scope="">
+      <div className="espp-model-head">
+        <h2 className="eyebrow">
+          Purchase model{data === null ? '' : ` — ${data.year}`}
+          <InfoHint
+            text={`What each period buys: your entered base and contribution % chained against the $25k IRS limit, priced at the subscription price of the offering covering its purchase date and ${discountWords} on the lower of it and the FMV.`}
           />
-        </label>
-        <label>
-          Purchase FMV
-          <AmountInput
-            kind="plain"
-            value={knobs.fmv}
-            onValueChange={setKnob('fmv')}
-            placeholder="latest quote"
-          />
-        </label>
-        <label>
-          Carry-forward
-          <AmountInput value={knobs.carry} onValueChange={setKnob('carry')} placeholder="last year's carry" />
-        </label>
-        <div className="espp-form-actions">
-          <BusyButton ref={saveButton}
-            type="submit" className="button button-primary" data-entry-primary=""
-            busy={action === 'save'} inert={working && action !== 'save'}>
-            {'Save & recalculate'}
-          </BusyButton>
-          <SaveStatus state={saveState} />
-          <FeedBanner error={saveState.error ? null : error} />
+        </h2>
+        {data !== null && data.available_years.length > 1 && (
+          <Segmented variant="toggle" ariaLabel="Modeled year" value={String(data.year)} onChange={value => onYearSelect(Number(value))}
+            options={data.available_years.map(value => ({ value: String(value), label: value }))} />
+        )}
+      </div>
+      <div className="espp-model-grid">
+        <div className="card">
+          <h3 className="espp-group-heading">Annual assumptions <small>Preview only</small></h3>
+          <form
+            className="espp-form espp-knobs"
+            onSubmit={(e) => {
+              e.preventDefault()
+              saveAndRecalculate()
+            }}
+          >
+            {/* The two prices are kind="plain" by the app-wide scale rule — they stand against
+                5dp columns, where a "$170.79" echo would round the override the chain is run
+                at — while the carry-forward is genuinely 2dp money and keeps the default, "="
+                arithmetic included. The placeholders name what BLANK resolves to; nothing here
+                is ever seeded from the payload (spec §6.2). */}
+            <div className="espp-assumption">
+              <div>
+                <label htmlFor="espp-model-subscription">Subscription price</label>
+                <small id="espp-model-subscription-help">All purchases this year</small>
+              </div>
+              <AmountInput
+                id="espp-model-subscription"
+                aria-describedby="espp-model-subscription-help"
+                kind="plain"
+                value={knobs.subscription}
+                onValueChange={setKnob('subscription')}
+                placeholder="from offerings"
+              />
+            </div>
+            <div className="espp-assumption">
+              <div>
+                <label htmlFor="espp-model-fmv">Purchase FMV</label>
+                <small id="espp-model-fmv-help">Future purchases only</small>
+              </div>
+              <AmountInput
+                id="espp-model-fmv"
+                aria-describedby="espp-model-fmv-help"
+                kind="plain"
+                value={knobs.fmv}
+                onValueChange={setKnob('fmv')}
+                placeholder="latest quote"
+              />
+            </div>
+            <div className="espp-assumption">
+              <div>
+                <label htmlFor="espp-model-carry">Carry-forward</label>
+                <small id="espp-model-carry-help">From the previous year</small>
+              </div>
+              <AmountInput
+                id="espp-model-carry"
+                aria-describedby="espp-model-carry-help"
+                value={knobs.carry}
+                onValueChange={setKnob('carry')}
+                placeholder="last year's carry"
+              />
+            </div>
+            {/* A what-if, not a setting (2026-12-06 spec §5): off by default, never saved, and its note
+                says whose rule a reset is. */}
+            <label className="espp-reset-toggle">
+              <input
+                type="checkbox"
+                checked={assumeReset}
+                onChange={(e) => onAssumeResetChange(e.target.checked)}
+              />
+              Assume a price reset
+            </label>
+            <div className="espp-form-actions">
+              <BusyButton ref={saveButton} type="submit" className="button button-primary" data-entry-primary=""
+                busy={action === 'save' || action === 'preview'} inert={working && action !== 'save' && action !== 'preview'}>
+                {dirty ? 'Save period changes & recalculate' : 'Recalculate preview'}
+              </BusyButton>
+              <SaveStatus state={saveState} />
+              <FeedBanner error={saveState.error ? null : error} />
+            </div>
+          </form>
+          {dirty && (
+            <p className="espp-warning" role="status">
+              {dirtyRows.length === 1
+                ? `${dirtyRows[0].label} has unsaved edits. Saving updates just this period.`
+                : `Unsaved edits to ${dirtyRows.map(row => row.label).join(', ')}. Saving updates just these periods.`}
+            </p>
+          )}
+          <Disclosure summary="Price sources and reset rules">
+            <p className="drill-hint">
+              Leave the fields blank and the model prices each purchase from the offering covering its
+              purchase date, and takes its FMV from the recorded lot, the purchase-day close or — for
+              purchases still ahead — the latest quote. A typed subscription price covers the whole
+              year and a typed FMV only the purchases still ahead. Base, additional and contribution % are
+              saved per period. Hover or focus a meter bar for each period&apos;s figures.
+            </p>
+            <p className="drill-hint">
+              When a future purchase&apos;s FMV falls below its subscription price, price the later
+              purchases of the year from a new offering at that FMV. Whether a reset happens is your
+              plan&apos;s rule — the plan documents only link to it.
+            </p>
+          </Disclosure>
         </div>
-      </form>
-      {/* A what-if, not a setting (2026-12-06 spec §5): off by default, never saved, and its note
-          says whose rule a reset is. */}
-      <label className="espp-reset-toggle">
-        <input
-          type="checkbox"
-          checked={assumeReset}
-          onChange={(e) => onAssumeResetChange(e.target.checked)}
-        />
-        Assume a price reset
-      </label>
-      <p className="drill-hint">
-        When a future purchase&apos;s FMV falls below its subscription price, price the later
-        purchases of the year from a new offering at that FMV. Whether a reset happens is your
-        plan&apos;s rule — the plan documents only link to it.
-      </p>
-      {assumptionsDirty && !busy && <p className="espp-warning" role="status">Assumptions changed. Recalculate to update the results.</p>}
-      {dirtyRows.length > 0 && (
-        <p className="drill-hint" role="status">
-          {`${dirtyRows.length} ${
-            dirtyRows.length === 1 ? 'period has' : 'periods have'
-            } unsaved edits — the chain below is stale until you save & recalculate.`}
-        </p>
-      )}
+        {data !== null && (
+          <div className="card espp-estimate">
+            <h3 className="espp-group-heading">Purchase estimate · {data.year}</h3>
+            {assumptionsDirty && !busy && <p className="espp-warning" role="status">Assumptions changed. Recalculate to update the results.</p>}
+            {dirty && <p className="espp-warning">This estimate excludes unsaved period edits.</p>}
+            <div className="kpi-row espp-estimates">
+              <StatTile
+                label="Out of pocket"
+                value={formatCurrency(data.totals.out_of_pocket_cost)}
+                hint="Your contributions after the carry-forward — what the purchase actually costs you."
+              />
+              <StatTile
+                label="Shares bought"
+                // '—' on a pre-batch snapshot (formatShares renders the dash for undefined).
+                value={formatShares(data.totals.total_shares)}
+                hint="Every share the chain buys this year, both periods together."
+              />
+              <StatTile
+                label="FMV of shares"
+                value={formatCurrency(data.totals.fmv_of_shares)}
+                hint="The purchased shares valued at the period's fair market value."
+              />
+              <StatTile
+                label="Refunded"
+                value={formatCurrency(data.totals.total_refund)}
+                hint="Cash the cap sent back — nothing carries when a purchase is capped."
+              />
+            </div>
+            {data.totals.contributions_complete === false && (
+              <p className="drill-hint">
+                Out of pocket and Refunded count only the periods whose contributions are known.
+              </p>
+            )}
+            <LimitChainMeter data={data} />
+            <p className="drill-hint">{sourceLine(data)}</p>
+            {/* Advisory, not an error: the chain still ran (net-worth-projection precedent).
+                Rendered generically, never matched on text: the price reset line rides in here
+                too (2026-12-06 spec §5) — the server composes it, so the card adds none. */}
+            {data.warnings.map((warning) => (
+              <p key={warning} className="drill-hint espp-warning">
+                {warning}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
       {/* Outside the data gate: a check is about a stored period, not the chain on screen. */}
       {rateChecks.length > 0 && (
         <ul className="espp-checks espp-warning" aria-label="Rate checks">
@@ -1622,45 +1695,7 @@ function ModelerCard({
         </ul>
       )}
       {data !== null && (
-        <>
-          <p className="drill-hint">{sourceLine(data)}</p>
-          {/* Advisory, not an error: the chain still ran (net-worth-projection precedent).
-              Rendered generically, never matched on text: the price reset line rides in here
-              too (2026-12-06 spec §5) — the server composes it, so the card adds none. */}
-          {data.warnings.map((warning) => (
-            <p key={warning} className="drill-hint espp-warning">
-              {warning}
-            </p>
-          ))}
-          <LimitChainMeter data={data} />
-          <div className="kpi-row">
-            <StatTile
-              label="Out of pocket"
-              value={formatCurrency(data.totals.out_of_pocket_cost)}
-              hint="Your contributions after the carry-forward — what the purchase actually costs you."
-            />
-            <StatTile
-              label="Shares bought"
-              // '—' on a pre-batch snapshot (formatShares renders the dash for undefined).
-              value={formatShares(data.totals.total_shares)}
-              hint="Every share the chain buys this year, both periods together."
-            />
-            <StatTile
-              label="FMV of shares"
-              value={formatCurrency(data.totals.fmv_of_shares)}
-              hint="The purchased shares valued at the period's fair market value."
-            />
-            <StatTile
-              label="Refunded"
-              value={formatCurrency(data.totals.total_refund)}
-              hint="Cash the cap sent back — nothing carries when a purchase is capped."
-            />
-          </div>
-          {data.totals.contributions_complete === false && (
-            <p className="drill-hint">
-              Out of pocket and Refunded count only the periods whose contributions are known.
-            </p>
-          )}
+        <div className="card espp-periods">
           <div className="espp-period-tools">
             <h3 className="espp-group-heading">Purchase periods</h3>
             <Segmented ariaLabel="Period layout" size="sm" variant="toggle"
@@ -1796,9 +1831,9 @@ function ModelerCard({
             </table>
           </div>
           {(dirty || assumptionsDirty) && <div className="espp-period-tools">
-            <span role="status">{dirty ? 'Later periods may change with these inputs.' : 'Annual preview changed.'}</span>
+            <span role="status">{dirty ? `Save changes to ${dirtyRows.map(row => row.label).join(', ')} and recalculate.` : 'Annual preview changed.'}</span>
             <BusyButton type="button" className="button button-primary" busy={saving} inert={busy}
-              onClick={saveAndRecalculate}>{dirty ? 'Save period changes' : 'Recalculate preview'}</BusyButton>
+              onClick={saveAndRecalculate}>{dirty ? 'Save period changes' : 'Update estimate'}</BusyButton>
           </div>}
           {data.periods.some((row) => row.contribution_known === false) && (
             <p className="drill-hint">
@@ -1813,7 +1848,7 @@ function ModelerCard({
               repeat your latest stored period.
             </p>
           )}
-        </>
+        </div>
       )}
     </section>
   )
@@ -2093,7 +2128,8 @@ export default function EsppPage() {
           lotsBusy={lotsBusy}
           modeler={modeler}
           modelerBusy={modelerBusy}
-          modelerDirty={modelerDirty || assumptionsDirty}
+          modelerDirty={modelerDirty}
+          assumptionsDirty={assumptionsDirty}
         />
         <LocalSectionPanel state={views} section="summary">
           {lots !== null && resetWatch !== null && (

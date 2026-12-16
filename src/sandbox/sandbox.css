@@ -211,3 +211,150 @@
 }
 
 .sandbox-pin-form { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+
+/* Paycheck and Taxes use one live summary and one editor. On a narrow page the
+   summary separates from the details, leaving the form immediately below it. */
+.sandbox-workspace {
+  display: grid;
+  grid-template-columns: minmax(345px, .82fr) minmax(0, 1.18fr);
+  gap: var(--section-gap);
+  align-items: start;
+}
+.refined-page .sandbox-workspace > .card {
+  margin: 0;
+  min-width: 0;
+  padding: var(--inset);
+}
+.sandbox-workspace .sandbox-controls {
+  grid-template-columns: minmax(0, 1fr);
+  margin: .85rem 0 0;
+}
+.sandbox-workspace .sandbox-header,
+.sandbox-summary-head, .sandbox-actions, .sandbox-actions .sandbox-apply {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.sandbox-workspace .sandbox-header .eyebrow,
+.sandbox-summary-head .eyebrow { margin: 0; }
+.sandbox-header-actions { flex-wrap: wrap; }
+.sandbox-workspace .sandbox-header-actions .button:first-child,
+.sandbox-link {
+  color: var(--link-ink);
+  font: 500 .82rem/1.4 var(--font-ui);
+  background: none;
+  border: 0;
+  padding: .3rem 0;
+  display: inline-flex;
+  gap: .3rem;
+  align-items: center;
+  cursor: pointer;
+}
+.sandbox-workspace .sandbox-header-actions .button:first-child:disabled { color: var(--muted); cursor: default; }
+.sandbox-link:hover { text-decoration: underline; }
+.sandbox-summary {
+  position: sticky;
+  top: var(--sticky-inset, 0px);
+  padding-block: .4rem;
+  margin-top: -.4rem;
+  z-index: 4;
+  background: var(--surface);
+}
+.sandbox-summary-head .eyebrow { display: inline-flex; align-items: center; gap: .5rem; }
+.sandbox-summary-head svg { color: var(--link-ink); }
+.sandbox-summary .drill-hint { margin: 0; }
+.sandbox-summary[data-short] { position: static; }
+.sandbox-summary:has(details[open]) { max-height: 55dvh; overflow-y: auto; }
+.sandbox-details { min-width: 0; }
+.sandbox-readout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  margin-top: .8rem;
+  padding-block: 1rem;
+  background: linear-gradient(115deg, var(--accent-wash), var(--surface-2));
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  font-size: .82rem;
+  color: var(--ink-secondary);
+  row-gap: .75rem;
+}
+.sandbox-readout > div {
+  min-width: 0;
+  padding-inline: clamp(.65rem, 1.45cqi, 1.2rem);
+  overflow-wrap: anywhere;
+}
+.sandbox-readout > div + div { border-left: 1px solid var(--rule); }
+.sandbox-readout-label { display: flex; align-items: center; gap: .35rem; font-weight: 600; }
+.sandbox-amount {
+  display: block;
+  margin: .3rem 0;
+  font: 600 clamp(1.25rem, 2.1cqi, 1.82rem)/1.25 var(--font-amount);
+  letter-spacing: -.045em;
+  color: var(--text);
+}
+.sandbox-amount small { font-size: .74em; }
+.sandbox-actions { border-top: 1px solid var(--rule); padding-top: .9rem; margin-top: 1rem; }
+.sandbox-actions :is(.sandbox-apply, .sandbox-pins) { margin: 0; }
+.sandbox-actions .sandbox-apply .drill-hint { flex: 1 1 13rem; margin: 0; }
+.sandbox-workspace .compare-table :is(th, td) { font-size: .845rem; padding: .48rem .42rem; }
+.sandbox-workspace .compare-table .delta-chip { background: none; padding: 0; }
+.sandbox-workspace .disclosure > summary {
+  font: 500 .84rem/1.4 var(--font-ui);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--link-ink);
+}
+.sandbox-workspace .disclosure::details-content { transition-duration: var(--t-glide); }
+.sandbox-workspace .disclosure-chevron { transition-duration: var(--t-glide); }
+@container page (width <= 900px) {
+  .sandbox-workspace { grid-template-columns: minmax(0, 1fr); }
+  .sandbox-workspace > .sandbox-preview { display: contents; }
+  .sandbox-summary, .sandbox-details {
+    border: 1px solid var(--rule);
+    border-radius: var(--panel-radius);
+    padding: .8rem;
+    background: var(--surface);
+    margin: 0;
+  }
+  .sandbox-summary {
+    order: -1;
+    container: preview / scroll-state;
+  }
+  .sandbox-readout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-block: .7rem;
+    margin-top: .5rem;
+  }
+  .sandbox-amount { font-size: clamp(.98rem, 4.3cqi, 1.45rem); }
+  .sandbox-workspace :is(input, select, button, summary, [tabindex]) {
+    scroll-margin-block: calc(var(--sticky-inset, 0px) + 14rem) 2rem;
+  }
+  .sandbox-link { min-height: 2.25rem; }
+}
+@container page (width < 350px) {
+  .sandbox-readout > div { padding-inline: .35rem; }
+  .sandbox-readout-label { font-size: .76rem; }
+}
+/* The page scope scrolls away at the same breakpoint as refined.css. */
+@media (max-width: 760px) {
+  .sandbox-workspace { --sticky-inset: 0px; }
+}
+/* Keep the amounts and the selected unit in view when the summary docks.
+   Preserve every control and the full readout while it has keyboard focus. */
+@container preview scroll-state(stuck: top) {
+  .pay-impact:not(:focus-within) .sandbox-summary-head h2,
+  .pay-impact:not(:focus-within) .pay-from span,
+  .whatif-impact:not(:focus-within) .stat-delta,
+  .whatif-impact:not(:focus-within) .sandbox-summary-head h2 { display: none; }
+  .whatif-impact .sandbox-summary-head { flex-wrap: nowrap; }
+  .whatif-impact .whatif-jump { flex: none; order: 1; }
+  .whatif-impact .sandbox-readout, .pay-impact .sandbox-readout { margin-top: .25rem; padding-block: .4rem; }
+}
+@media (max-height: 600px) {
+  .sandbox-summary { position: static; }
+  .sandbox-workspace :is(input, select, button, summary, [tabindex]) {
+    scroll-margin-block: calc(var(--sticky-inset, 0px) + 1rem) 1rem;
+  }
+}

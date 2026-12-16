@@ -297,6 +297,9 @@ describe('WhatIfPanel', () => {
   it('loads the three feeds on first open (once across a close/reopen) and runs the empty scenario for the baseline', async () => {
     mount()
     await openPanel()
+    expect(screen.getByText('Saved 2024 return')).toBeTruthy()
+    expect(screen.queryByText('Δ by jurisdiction')).toBeNull()
+    expect(screen.getByText('Full comparison').closest('details')?.open).toBe(false)
     expect(vi.mocked(fetchHoldings)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(fetchLots)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(fetchLimits)).toHaveBeenCalledWith(2024)
@@ -353,7 +356,7 @@ describe('WhatIfPanel', () => {
     await waitFor(() => expect(lastBody()?.sales[0]?.security_id).toBe(7))
     expect(url()).toBe('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
     expect(screen.getByText('Running the scenario…')).toBeTruthy()
-    expect(screen.queryByText(/No legs yet/)).toBeNull()
+    expect(screen.queryByText(/Choose a change to preview/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add sale' })).toBeNull()
 
     await act(async () => { sale.resolve(resultFixture()) })
@@ -373,7 +376,7 @@ describe('WhatIfPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset to actual' }))
     await formReady()
     expect(url()).toBe('/taxes')
-    expect(screen.getByText(/No legs yet/)).toBeTruthy()
+    expect(screen.getByText(/Choose a change to preview/)).toBeTruthy()
     await act(async () => { sale.resolve(resultFixture()) })
     expect(screen.queryByLabelText('Sale 1 shares')).toBeNull()
     expect(url()).toBe('/taxes')
@@ -388,6 +391,9 @@ describe('WhatIfPanel', () => {
       expect(lastBody()).toEqual({ year: 2024, sales: [{ security_id: 7, shares: '100.0000', price: '62.50', term: 'long' }], espp_sales: [] }),
     )
     expect((screen.getByLabelText('Sell') as HTMLSelectElement).value).toBe('7')
+    expect(document.activeElement).toBe(screen.getByLabelText('Sell'))
+    expect(field('Sale 1 price').closest('label')?.textContent).toContain('Price')
+    expect(field('Sale 1 shares').closest('label')?.textContent).toContain('Shares')
     expect(field('Sale 1 shares').value).toBe('100.0000')
     fireEvent.click(addSale())
     // QQQ is unpriced: no price field, the omit case.
@@ -462,9 +468,9 @@ describe('WhatIfPanel', () => {
       }),
     )
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Δ total tax')
-    expect(tile('Δ total tax').querySelector('.stat-value')?.textContent).toBe('$4,321.00')
-    expect(tile('Δ total tax').querySelector('.stat-delta')?.className).toContain('stat-delta-negative')
+    await screen.findByText('Total tax change')
+    expect(tile('Total tax change').querySelector('.stat-value')?.textContent).toBe('+$4,321.00')
+    expect(tile('Total tax change').querySelector('.stat-delta')?.className).toContain('stat-delta-negative')
     expect(tile('Effective rate').querySelector('.stat-value')?.textContent).toBe('24.7% → 28.1%')
     // The rate's second line (2026-09-25 polish spec §4.4): the points it moved, no glyph — a level,
     // not a movement.
@@ -488,7 +494,7 @@ describe('WhatIfPanel', () => {
 
   // The kpi row's labels in order — the tile() helper finds one tile, this reads the row.
   const kpiLabels = () =>
-    Array.from(document.querySelectorAll('.whatif-result .kpi-row .stat-label-text')).map(
+    Array.from(document.querySelectorAll('.sandbox-preview .stat-label-text')).map(
       (node) => node.textContent?.trim(),
     )
 
@@ -505,12 +511,12 @@ describe('WhatIfPanel', () => {
   it('a sale reads in cash: Proceeds · Tax due · Net cash · After-tax gain, with no Δ take-home (2026-09-23 spec §W7)', async () => {
     vi.mocked(runWhatIf).mockResolvedValue(resultFixture({ sale_summary: SALE_SUMMARY }))
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Net cash')
-    expect(kpiLabels()).toEqual(['Proceeds', 'Tax due', 'Net cash', 'After-tax gain'])
+    await screen.findByText('Net sale cash')
+    expect(kpiLabels()).toEqual(['Total tax change', 'Net sale cash', 'Proceeds', 'Tax due on sales', 'After-tax gain'])
     expect(tile('Proceeds').querySelector('.stat-value')?.textContent).toBe('$59,500.00')
-    expect(tile('Tax due').querySelector('.stat-value')?.textContent).toBe('$11,651.00')
+    expect(tile('Tax due on sales').querySelector('.stat-value')?.textContent).toBe('$11,651.00')
     // Net cash = proceeds − tax due; the after-tax gain = gain − tax due, positive and green.
-    expect(tile('Net cash').querySelector('.stat-value')?.textContent).toBe('$47,849.00')
+    expect(tile('Net sale cash').querySelector('.stat-value')?.textContent).toBe('$47,849.00')
     const gain = tile('After-tax gain')
     expect(gain.querySelector('.stat-value')?.textContent).toBe('$26,599.00')
     expect(gain.querySelector('.stat-delta')?.textContent).toContain('$38,250 gain before tax')
@@ -518,11 +524,11 @@ describe('WhatIfPanel', () => {
     // 2026-09-25 polish spec §4.4: the mixed row's three bare tiles get lines from the payload.
     const line = (label: string) => tile(label).querySelector('.stat-delta')?.textContent
     expect(line('Proceeds')).toBe('1 sale')
-    expect(line('Tax due')).toBe('30.5% of the gain')
-    expect(line('Net cash')).toBe('80.4% of proceeds')
-    expect(screen.queryByText('Δ take-home')).toBeNull()
+    expect(line('Tax due on sales')).toBe('30.5% of the gain')
+    expect(line('Net sale cash')).toBe('80.4% of proceeds')
+    expect(screen.queryByText('Take-home change')).toBeNull()
     // No overrides: tax due IS the whole Δ, so there is nothing to reconcile below.
-    expect(screen.queryByText(/Tax due counts the sales only/)).toBeNull()
+    expect(screen.queryByText(/Tax due and net cash cover sales only/)).toBeNull()
     // The totals and the rates stay in the compare table.
     expect(screen.getByText('Take-home').closest('tr')).toBeTruthy()
   })
@@ -537,26 +543,26 @@ describe('WhatIfPanel', () => {
     }
     vi.mocked(runWhatIf).mockResolvedValue(resultFixture({ sale_summary: LOSS }))
     mount('/taxes?whatif=sale%3A7%3A40&whatif=annual_salary%3A210000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Net cash')
-    expect(kpiLabels()).toEqual(['Proceeds', 'Tax saved', 'Net cash', 'After-tax loss'])
-    expect(tile('Tax saved').querySelector('.stat-value')?.textContent).toBe('$1,200.00')
-    expect(tile('Net cash').querySelector('.stat-value')?.textContent).toBe('$9,200.00')
+    await screen.findByText('Net sale cash')
+    expect(kpiLabels()).toEqual(['Total tax change', 'Net sale cash', 'Proceeds', 'Tax saved on sales', 'After-tax loss'])
+    expect(tile('Tax saved on sales').querySelector('.stat-value')?.textContent).toBe('$1,200.00')
+    expect(tile('Net sale cash').querySelector('.stat-value')?.textContent).toBe('$9,200.00')
     const loss = tile('After-tax loss')
     expect(loss.querySelector('.stat-value')?.textContent).toBe('$2,800.00')
     expect(loss.querySelector('.stat-delta')?.textContent).toContain('$4,000 loss before tax')
     expect(loss.querySelector('.stat-delta')?.className).toContain('stat-delta-negative')
     // The overrides note names the tile it is about.
     expect(
-      screen.getByText('Tax saved counts the sales only; the overrides change the total below.'),
+      screen.getByText('Tax saved and net cash cover sales only. The total tax change includes overrides.'),
     ).toBeTruthy()
   })
 
   it('with overrides beside the sales, says tax due counts the sales only', async () => {
     vi.mocked(runWhatIf).mockResolvedValue(resultFixture({ sale_summary: SALE_SUMMARY }))
     mount('/taxes?whatif=sale%3A7%3A40&whatif=annual_salary%3A210000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Net cash')
+    await screen.findByText('Net sale cash')
     expect(
-      screen.getByText('Tax due counts the sales only; the overrides change the total below.'),
+      screen.getByText('Tax due and net cash cover sales only. The total tax change includes overrides.'),
     ).toBeTruthy()
   })
 
@@ -568,7 +574,7 @@ describe('WhatIfPanel', () => {
       resultFixture({ baseline: summaryFixture(2024, '376543.22', '0.2474'), scenario: summaryFixture(2024, '372222.22', '0.2486') }),
     )
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     expect(tile('Effective rate').querySelector('.stat-value')?.textContent).toBe('24.7% → 24.9%')
     expect(tile('Effective rate').querySelector('.stat-delta')?.textContent).toBe('0.2 pts higher')
     cleanup()
@@ -576,7 +582,7 @@ describe('WhatIfPanel', () => {
       resultFixture({ baseline: summaryFixture(2024, '376543.22', '0.2474'), scenario: summaryFixture(2024, '372222.22', '0.2466') }),
     )
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     expect(tile('Effective rate').querySelector('.stat-value')?.textContent).toBe('24.7% → 24.7%')
     expect(tile('Effective rate').querySelector('.stat-delta')?.textContent).toBe('no change')
     cleanup()
@@ -585,7 +591,7 @@ describe('WhatIfPanel', () => {
       resultFixture({ baseline: summaryFixture(2024, '376543.22', null), scenario: summaryFixture(2024, '372222.22', '0.2466') }),
     )
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     expect(tile('Effective rate').querySelector('.stat-value')?.textContent).toBe('— → 24.7%')
     expect(tile('Effective rate').querySelector('.stat-delta')?.textContent ?? '').toBe('')
   })
@@ -593,9 +599,9 @@ describe('WhatIfPanel', () => {
   it('keeps the three Δ tiles for a scenario with nothing sold', async () => {
     vi.mocked(runWhatIf).mockResolvedValue(resultFixture({ sale_details: [], sale_summary: null }))
     mount('/taxes?whatif=annual_salary%3A210000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Δ total tax')
-    expect(kpiLabels()).toEqual(['Δ total tax', 'Δ take-home', 'Effective rate'])
-    expect(screen.queryByText('Net cash')).toBeNull()
+    await screen.findByText('Total tax change')
+    expect(kpiLabels()).toEqual(['Total tax change', 'Take-home change', 'Effective rate'])
+    expect(screen.queryByText('Net sale cash')).toBeNull()
   })
 
   it('no longer disclaims FICA on ESPP income: the engine leaves it out of the payroll bases (2026-09-23 spec §W6)', async () => {
@@ -673,13 +679,13 @@ describe('WhatIfPanel', () => {
 
   it('keeps the last result under the stale line when a run fails, in the server’s words', async () => {
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     vi.mocked(runWhatIf).mockRejectedValueOnce(new ApiError('unknown input key: nope', 422))
     fireEvent.click(within(screen.getByRole('group', { name: 'Sale 1 term' })).getByRole('button', { name: 'Short' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('unknown input key: nope — this scenario may be showing earlier data.')
-    expect(screen.getByText('Δ total tax')).toBeTruthy()
+    expect(screen.getByText('Total tax change')).toBeTruthy()
   })
 
   it('renders scenario warnings in the advisory register, never as an error', async () => {
@@ -702,11 +708,11 @@ describe('WhatIfPanel', () => {
     await act(async () => {
       fast.resolve(resultFixture({ delta: { ...resultFixture().delta, total_tax: '2222.22' } }))
     })
-    expect(tile('Δ total tax').querySelector('.stat-value')?.textContent).toBe('$2,222.22')
+    expect(tile('Total tax change').querySelector('.stat-value')?.textContent).toBe('+$2,222.22')
     await act(async () => {
       slow.resolve(resultFixture({ delta: { ...resultFixture().delta, total_tax: '1111.11' } }))
     })
-    expect(tile('Δ total tax').querySelector('.stat-value')?.textContent).toBe('$2,222.22')
+    expect(tile('Total tax change').querySelector('.stat-value')?.textContent).toBe('+$2,222.22')
   })
 
   it('surfaces a feed failure without pretending the book is empty, and retries it', async () => {
@@ -939,7 +945,7 @@ describe('WhatIfPanel', () => {
     const apply = () =>
       screen.getByRole('button', { name: 'Apply 1 override to 2024' }) as HTMLButtonElement
     mount('/taxes?whatif=annual_salary%3A250000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     expect((apply().getAttribute('aria-disabled') === 'true')).toBe(false)
     fireEvent.click(addOverride())
@@ -959,7 +965,7 @@ describe('WhatIfPanel', () => {
   // at once, Apply enabled. Every key choice is a fresh one.
   it('choosing another key is a fresh choice: the old override leaves, the new input starts at its stored value', async () => {
     mount('/taxes?whatif=itemized_deduction%3A30000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     fireEvent.change(keyPicker(), { target: { value: 'annual_salary' } })
     expect(url()).toBe('/taxes')
@@ -1042,7 +1048,7 @@ describe('WhatIfPanel', () => {
   // Code review M3: every row's Clear box had the same accessible name.
   it('names each Clear box by its row, keeping the visible words in the name', async () => {
     mount('/taxes?whatif=annual_salary%3A250000&whatif=itemized_deduction%3A30000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     expect(screen.getByRole('checkbox', { name: 'Clear this input (override 1)' })).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: 'Clear this input (override 2)' })).toBeTruthy()
@@ -1077,7 +1083,7 @@ describe('WhatIfPanel', () => {
 
   it('Reset to actual clears every override row, the unfinished ones too', async () => {
     mount('/taxes?whatif=annual_salary%3A250000', { definitions: DEFS, inputs: INPUTS })
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     fireEvent.click(addOverride())
     fireEvent.click(screen.getByRole('button', { name: 'Reset to actual' }))
@@ -1192,7 +1198,7 @@ describe('WhatIfPanel', () => {
 
   it('pins the live scenario and shows it as a compare column; Reset empties the URL', async () => {
     mount('/taxes?whatif=sale%3A7%3A100.0000%3A62.50')
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady() // the label's ticker comes from the holdings feed
     fireEvent.click(screen.getByRole('button', { name: 'Pin this scenario' }))
     // Two doors offer it: the pin row's chip and the compare column's own header.
@@ -1210,7 +1216,7 @@ describe('WhatIfPanel', () => {
     const { onApplyOverrides } = mount('/taxes?whatif=annual_salary%3A210000', {
       definitions: DEFS,
     })
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     expect((applyButton().getAttribute('aria-disabled') === 'true')).toBe(false)
 
@@ -1243,7 +1249,7 @@ describe('WhatIfPanel', () => {
 
   it('Apply hands the overrides and the changed inputs up, and renders only with overrides present', async () => {
     const { onApplyOverrides } = mount('/taxes?whatif=sale%3A7%3A40', { definitions: DEFS })
-    await screen.findByText('Δ total tax')
+    await screen.findByText('Total tax change')
     await formReady()
     expect(screen.queryByRole('button', { name: /^Apply \d+ override/ })).toBeNull()
     fireEvent.click(addOverride())
