@@ -338,7 +338,7 @@ it('draws no marriage rule when the household has no date yet', async () => {
 
 describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
   it('paints instantly from a seeded snapshot and still revalidates', () => {
-    setSnapshot('networth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
+    setSnapshot('net-worth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
     // Never-resolving fetches: whatever is on screen came from the seed alone.
     vi.mocked(fetchTimeseries).mockReturnValue(new Promise(() => {}))
     vi.mocked(fetchSummary).mockReturnValue(new Promise(() => {}))
@@ -357,7 +357,7 @@ describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
   })
 
   it('derives the drill default from the seed — the drill chart is up before any fetch', () => {
-    setSnapshot('networth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
+    setSnapshot('net-worth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
     vi.mocked(fetchTimeseries).mockReturnValue(new Promise(() => {}))
     vi.mocked(fetchSummary).mockReturnValue(new Promise(() => {}))
     renderPage('/net-worth?section=accounts')
@@ -367,7 +367,7 @@ describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
   })
 
   it('a changed revalidation payload updates the page and re-arms the charts', async () => {
-    setSnapshot('networth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
+    setSnapshot('net-worth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
     vi.mocked(fetchTimeseries).mockResolvedValue(
       timeseriesOut({
         owner_series: [{ person_id: 1, name: 'Renamed', values: ['100.00', '150.00'] }],
@@ -381,7 +381,7 @@ describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
   })
 
   it('leaves the charts still when the revalidation payload is identical', async () => {
-    setSnapshot('networth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
+    setSnapshot('net-worth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
     const { container } = renderPage()
     // The dim lifting is the revalidation landing — .finally runs on every resolution.
     await waitFor(() => expect(container.querySelector('.loading-dim.is-loading')).toBeNull())
@@ -444,7 +444,7 @@ describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
   })
 
   it('keys the snapshot by granularity — a quarterly flip is a cache MISS', async () => {
-    setSnapshot('networth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
+    setSnapshot('net-worth:monthly:all:latest', { ts: timeseriesOut(), summary: summaryOut() })
     renderPage()
     await waitFor(() => expect(fetchTimeseries).toHaveBeenCalledWith('monthly', null))
     vi.mocked(fetchTimeseries).mockResolvedValue(timeseriesOut({ months: ['2026-07-01'] }))

@@ -372,7 +372,7 @@ describe('PageFrame', () => {
     // A first visit painted from another page's answer is revalidating as it arrives (busy, not
     // from cache). The dim would veil the charts drawing themselves in, so it waits for the arrival
     // to lapse; a refresh still out by then dims as any other does.
-    it('holds the busy dim back while the page is arriving, and applies it once the arrival has lapsed', () => {
+    it('holds the busy dim back for the refresh the page arrived with, and applies it if that refresh outlasts the arrival', () => {
       vi.useFakeTimers()
       try {
         render(frame({ status: 'ready', busy: true }))
@@ -384,6 +384,27 @@ describe('PageFrame', () => {
       } finally {
         vi.useRealTimers()
       }
+    })
+
+    it('dims at once for a refresh that starts after the page arrived, even inside the arrival window', () => {
+      // The arriving refresh is answered…
+      const { rerender } = render(frame({ status: 'ready', busy: true }))
+      rerender(frame({ status: 'ready', busy: false }))
+      expect(body()?.dataset.arrival).toBe('fresh')
+      expect(document.querySelector('.loading-dim.is-loading')).toBeNull()
+      // …and the reader picks another month straight away: that refresh is theirs, and it dims.
+      rerender(frame({ status: 'ready', busy: true }))
+      expect(body()?.dataset.arrival).toBe('fresh')
+      expect(document.querySelector('.loading-dim.is-loading')).toBeTruthy()
+    })
+
+    it('dims a page that arrived idle as soon as it refreshes, and a cached paint that is revalidating', () => {
+      const { rerender, unmount } = render(frame({ status: 'ready' }))
+      rerender(frame({ status: 'ready', busy: true }))
+      expect(document.querySelector('.loading-dim.is-loading')).toBeTruthy()
+      unmount()
+      render(frame({ status: 'ready', fromCache: true, busy: true }))
+      expect(document.querySelector('.loading-dim.is-loading')).toBeTruthy()
     })
 
     it('waits through the skeleton and marks the render that first has the payload', () => {

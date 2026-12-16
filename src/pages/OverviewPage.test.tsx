@@ -979,8 +979,8 @@ describe('OverviewPage snapshot fan-out', () => {
     renderPage()
     await screen.findByText(HERO)
     await waitFor(() => expect(getSnapshot('spending')).toBeDefined())
-    expect(getSnapshot('networth:monthly:all:latest')).toEqual({ ts: payload.ts, summary: payload.summary })
-    expect(isSeeded('networth:monthly:all:latest')).toBe(true)
+    expect(getSnapshot('net-worth:monthly:all:latest')).toEqual({ ts: payload.ts, summary: payload.summary })
+    expect(isSeeded('net-worth:monthly:all:latest')).toBe(true)
     // The matrix and rollup pair only: coverage is the scope row's, not Spending's snapshot.
     expect(getSnapshot('spending')).toEqual({ matrix: payload.matrix, yearly: payload.yearly })
     expect(isSeeded('spending')).toBe(true)
@@ -991,8 +991,8 @@ describe('OverviewPage snapshot fan-out', () => {
   it("seeds Net worth under the scope's own owner, never the household's key", async () => {
     serve()
     renderPage('/?owner=2')
-    await waitFor(() => expect(getSnapshot('networth:monthly:2:latest')).toBeDefined())
-    expect(getSnapshot('networth:monthly:all:latest')).toBeUndefined()
+    await waitFor(() => expect(getSnapshot('net-worth:monthly:2:latest')).toBeDefined())
+    expect(getSnapshot('net-worth:monthly:all:latest')).toBeUndefined()
   })
 
   // The travelling figure (shell/figureTravel): each headline tile marks its figure once, so the
@@ -1013,13 +1013,13 @@ describe('OverviewPage snapshot fan-out', () => {
 
   it("leaves a destination's own snapshot alone", async () => {
     const own = { ts: timeseriesOut(), summary: summaryOut() }
-    setSnapshot('networth:monthly:all:latest', own)
+    setSnapshot('net-worth:monthly:all:latest', own)
     serve()
     renderPage()
     await screen.findByText(HERO)
     await waitFor(() => expect(getSnapshot('spending')).toBeDefined())
-    expect(getSnapshot('networth:monthly:all:latest')).toBe(own)
-    expect(isSeeded('networth:monthly:all:latest')).toBe(false)
+    expect(getSnapshot('net-worth:monthly:all:latest')).toBe(own)
+    expect(isSeeded('net-worth:monthly:all:latest')).toBe(false)
   })
 
   it('refetches all eleven clients on Refresh', async () => {

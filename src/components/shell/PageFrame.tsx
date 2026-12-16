@@ -111,7 +111,17 @@ export default function PageFrame({
   // because a CSS animation restarts whenever its element is shown again, and a meter that
   // swept on every tab switch would be a tic, not an entrance.
   const [arrival, setArrival] = useState<'waiting' | 'fresh' | 'over'>('waiting')
-  if (hasData && arrival === 'waiting') setArrival(resource.fromCache === true ? 'over' : 'fresh')
+  // Whether the refresh in flight is the one the page ARRIVED with: a first visit painted from
+  // another page's answer (api/pageSnapshots) is revalidating as its charts draw themselves in.
+  // The busy dim over that entrance would veil the arrival and then lift partway through it, so it
+  // is held for that one refresh, until it is answered or the arrival has lapsed. A refresh the
+  // reader starts afterwards (a month, a scope) dims at once, arrival window or not.
+  const [arrivedBusy, setArrivedBusy] = useState(false)
+  if (hasData && arrival === 'waiting') {
+    setArrival(resource.fromCache === true ? 'over' : 'fresh')
+    setArrivedBusy(resource.fromCache !== true && resource.busy === true)
+  }
+  if (arrivedBusy && (resource.busy !== true || arrival === 'over')) setArrivedBusy(false)
   useEffect(() => {
     if (arrival !== 'fresh') return
     // A feed may join the cascade until the window closes; one that lands at its very end still
@@ -207,12 +217,9 @@ export default function PageFrame({
                 )}
               </p>
             )}
-            {/* Dimmed while its figures are being refreshed, except as the page arrives: a first
-                visit painted from another page's answer (api/pageSnapshots) is revalidating while
-                its charts draw themselves in, and a dim over that entrance would veil the arrival
-                and then lift partway through it. A refresh still out when the arrival lapses dims
-                as any other does. */}
-            <div className={`loading-dim${resource.busy && arrival !== 'fresh' ? ' is-loading' : ''}`}>{children}</div>
+            {/* Dimmed while its figures are being refreshed, except for the refresh the page
+                arrived with (arrivedBusy, above). */}
+            <div className={`loading-dim${resource.busy && !arrivedBusy ? ' is-loading' : ''}`}>{children}</div>
           </>
         )}
       </div>
