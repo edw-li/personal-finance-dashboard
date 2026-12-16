@@ -995,6 +995,22 @@ describe('OverviewPage snapshot fan-out', () => {
     expect(getSnapshot('networth:monthly:all:latest')).toBeUndefined()
   })
 
+  // The travelling figure (shell/figureTravel): each headline tile marks its figure once, so the
+  // one figure a link carries is never ambiguous.
+  it('marks each travelling figure on exactly one element', async () => {
+    // Painted from Overview's own cache, so no tile is mid count-up (a counting figure is unmarked).
+    seedOverview(snapshotOf(serve()))
+    const { container } = renderPage()
+    await screen.findByText(HERO)
+    for (const id of ['net-worth', 'portfolio', 'spending']) {
+      const marked = container.querySelectorAll(`[data-figure-travel="${id}"]`)
+      expect(marked).toHaveLength(1)
+      expect(marked[0].classList.contains('stat-value-figure')).toBe(true)
+    }
+    // The name itself is set only for a capture, never at rest.
+    expect(container.querySelector('[data-figure-travelling]')).toBeNull()
+  })
+
   it("leaves a destination's own snapshot alone", async () => {
     const own = { ts: timeseriesOut(), summary: summaryOut() }
     setSnapshot('networth:monthly:all:latest', own)

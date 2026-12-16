@@ -734,6 +734,8 @@ export default function PortfolioPage() {
               <div className="kpi-row kpi-row-dense metric-strip">
                 <StatTile
                   label="Portfolio value"
+                  // The figure Overview's portfolio tile carries here (shell/figureTravel).
+                  travel="portfolio"
                   value={formatCurrency(totals.market_value)}
                   evidence={metricReceipt({ id: 'portfolio_market_value', label: 'Portfolio value', value: totals.market_value,
                     definition: 'Sum of current shares multiplied by each holding’s latest available quote. Holdings without a price remain unpriced; quote dates may differ from the refresh time.',

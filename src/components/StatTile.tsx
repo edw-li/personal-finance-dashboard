@@ -9,6 +9,8 @@ import { parseFigure } from './figure'
 import { MetricInfoButton } from './details/MetricInspector'
 import type { MetricEvidence } from '../types/metrics'
 import { prefersReducedMotion } from './useReducedMotion'
+import { figureArriving, TRAVEL_ATTRIBUTE } from './shell/figureTravel'
+import type { TravelId } from './shell/figureTravel'
 import { MOTION_MS, EASE_OUT, easeInOut } from '../theme/motion'
 import './panels.css'
 
@@ -58,6 +60,7 @@ export default function StatTile({
   preview,
   progress,
   trend,
+  travel,
 }: {
   label: string
   value: string
@@ -85,13 +88,17 @@ export default function StatTile({
    *  none of the tile's layout, so the tile with one is the tile without one wherever it cannot
    *  fit. A tile with a `unit` line never draws one: the unit sits where the trend would. */
   trend?: TileTrendData
+  /** The headline figure that travels between Overview and this page (shell/figureTravel): the
+   *  figure carries the id while it stands still, and a tile mounting as that very figure arrives
+   *  does not count up, because the reader has been looking at the number the whole way. */
+  travel?: TravelId
 }) {
   // Mount-captured on purpose: the settle is a first-paint flourish, and a later prop
   // (a revalidation's new number) must update the tile directly, not restart the count.
   // `settle` is re-evaluated every render but only ever READ on the first one — both
   // initializers below take it, so the zero-frame and the effect still share one predicate
   // while nothing reads `countUpRef.current` during render (react-hooks/refs).
-  const settle = shouldCountUp(countUp) ? countUp : undefined
+  const settle = shouldCountUp(countUp) && !figureArriving(travel, value) ? countUp : undefined
   const countUpRef = useRef(settle)
   const figure = useRef<HTMLSpanElement>(null)
   const previousValue = useRef(value)
@@ -179,7 +186,10 @@ export default function StatTile({
       </div>
       <Value className="stat-value" htmlFor={evidence ? triggerId : undefined}>
         {/* The figure is what .stat-value's container width sizes (panels.css). */}
-        <span ref={figure} className="stat-value-figure">
+        {/* The figure box is what travels (shell/figureTravel): the ink and the transparent string
+            move as one picture, and the digit slots inside it are generated content it carries.
+            Marked only while it stands still, so a count-up in progress is never captured. */}
+        <span ref={figure} className="stat-value-figure" {...(travel !== undefined && !counting ? { [TRAVEL_ATTRIBUTE]: travel } : {})}>
           {rolling === null ? shown : <RollingFigure figure={rolling} text={shown} still={counting} />}
         </span>
         {unit !== undefined && <span className="stat-value-unit"> {unit}</span>}

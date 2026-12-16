@@ -1,0 +1,34 @@
+/* The travelling figure (2026-12-15 design idea 5, figureTravel.ts). The headline tile's figure
+   the reader was looking at on Overview travels to its place on the page they open, through the
+   browser's View Transitions. The name is never in the markup: figureTravel.ts sets the attribute
+   on the one figure being captured, old page first, then the new one, so the name is unique in the
+   document at each capture and absent the rest of the time. No chart carries one. */
+[data-figure-travelling] {
+  view-transition-name: headline-figure;
+}
+
+/* The page under it cross-fades, short, on the house's skeleton-to-content beat rather than the
+   browser's own quarter second: the chart's entrance is already drawing underneath (the new view
+   is live), and a long fade would only veil it. */
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--t-xfade);
+  animation-timing-function: var(--ease-out);
+}
+
+/* The figure moves on the route's own beat: long enough to be followed, short of the chart's. */
+::view-transition-group(headline-figure),
+::view-transition-old(headline-figure),
+::view-transition-new(headline-figure) {
+  animation-duration: var(--t-page);
+}
+
+/* figureTravel.ts starts no transition under reduced motion; this holds even if one is started. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
+}

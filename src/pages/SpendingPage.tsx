@@ -662,6 +662,9 @@ export default function SpendingPage() {
           <div className="kpi-row kpi-row-steady metric-strip">
             <StatTile
               label={`Living spending — ${formatMonth(kpis.month)}`}
+              // The figure Overview's living-spending tile carries here when it is the same month's
+              // (shell/figureTravel compares the strings).
+              travel="spending"
               value={formatCurrency(kpis.total)}
               // T3 (2026-09-13 audit): the month's other outflows are this tile's own second line — tax
               // and transfers, only the ones it had, whole dollars, one line at 1440 (2026-09-25 spec §4.3;

@@ -59,6 +59,7 @@ import {
 } from '../components/portfolio/historyChartOptions'
 import PageFrame from '../components/shell/PageFrame'
 import ScopeBar, { HOUSEHOLD_SNAPSHOT } from '../components/shell/ScopeBar'
+import { useFigureTravel } from '../components/shell/figureTravel'
 import { useScope } from '../components/shell/useScope'
 import { useChartLink } from '../components/useChartLink'
 import type { EChartEventParams } from '../components/EChart'
@@ -219,6 +220,8 @@ export default function OverviewPage() {
   // page only reads it, so there is no local owner state to keep in step.
   const { scope } = useScope({ owner: true })
   const owner = scope.owner
+  // The "Open … →" links carry the headline figure to the page they open (shell/figureTravel).
+  const travel = useFigureTravel()
   useAssistantView({ owner: owner === null ? null : String(owner) })
   const wealthLoader = useCallback(async () => {
     const [summary, ts] = await Promise.all([fetchSummary(owner), fetchTimeseries('monthly', owner)])
@@ -589,6 +592,7 @@ export default function OverviewPage() {
     net_worth: wealth.busy && data.summary === undefined ? <GhostTile hero /> : (
               <StatTile
                 hero
+                travel="net-worth"
                 preview={netIndex >= 0 ? netLink.row(netIndex, { seriesIndex: 0, dataIndex: netIndex }) : undefined}
                 // Named by the day the balances describe, with what the change spans (2026-09-23
                 // spec §T1): "as of Sep 22" + Provisional + "since Sep 1 · 21 days", or
@@ -620,6 +624,7 @@ export default function OverviewPage() {
     portfolio: investments.busy && data.holdings === undefined ? <GhostTile /> : (
               <StatTile
                 label="Portfolio"
+                travel="portfolio"
                 preview={owner === null && perf ? valueLink.row('value', { seriesIndex: 0 }) : undefined}
                 // Holdings hang off accounts, so the scope with none has no portfolio
                 // either — the hero beside it carries the sentence, and a second copy of
@@ -644,6 +649,7 @@ export default function OverviewPage() {
     living_spending: spending.busy && data.matrix === undefined ? <GhostTile /> : (
               <StatTile
                 label="Living spending"
+                travel="spending"
                 preview={spendIndex >= 0 && !cashflowOnly ? spendLink.row(spendIndex, { seriesIndex: 0, dataIndex: spendIndex }) : undefined}
                 badge={reviewState !== undefined && reviewState !== 'closed' ? REVIEW_LABELS[reviewState] : undefined}
                 value={cashflowOnly ? '—' : formatCurrency(stats?.total)}
@@ -717,7 +723,7 @@ export default function OverviewPage() {
         }}
         busy={wealth.busy} error={wealth.error} selectionScopeKey={String(owner)}
         footer={
-          <NavLink className="drill-hint" to="/net-worth">
+          <NavLink className="drill-hint" to="/net-worth" onClick={(event) => travel(event, '/net-worth')}>
             Open net worth →
           </NavLink>
         }
@@ -868,7 +874,7 @@ export default function OverviewPage() {
                   ) : undefined
                 }
                 footer={
-                  <NavLink className="drill-hint" to="/portfolio">
+                  <NavLink className="drill-hint" to="/portfolio" onClick={(event) => travel(event, '/portfolio')}>
                     Open portfolio →
                   </NavLink>
                 }
@@ -910,12 +916,12 @@ export default function OverviewPage() {
                     // link, so the caption row keeps the one line it reserves in every state.
                     <p className="drill-hint chart-footnote-line">
                       <span>{spendFootnote}</span> ·{' '}
-                      <NavLink className="drill-hint" to="/spending">
+                      <NavLink className="drill-hint" to="/spending" onClick={(event) => travel(event, '/spending')}>
                         Open spending →
                       </NavLink>
                     </p>
                   ) : (
-                    <NavLink className="drill-hint" to="/spending">
+                    <NavLink className="drill-hint" to="/spending" onClick={(event) => travel(event, '/spending')}>
                       Open spending →
                     </NavLink>
                   )

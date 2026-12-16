@@ -10,6 +10,7 @@ import { requestPaletteOpen } from './paletteBus'
 import RouteBoundary from './RouteBoundary'
 import { prefetchRoute, warmAllRoutes } from './routeChunks'
 import ShellErrorBoundary from './shell/ShellErrorBoundary'
+import { useFigureLanding, useFigureTravel } from './shell/figureTravel'
 import { navTaskFor, useNavTasks } from './shell/navTasks'
 import SidebarFooter, { getLastSystemStatus } from './shell/SidebarFooter'
 import { usePageTitle } from './usePageTitle'
@@ -50,6 +51,10 @@ function LayoutContent() {
   // after first paint and kept fresh by the cache families the saves already drop. A count a failed
   // read left unknown is asked for again on the next page.
   const navTasks = useNavTasks(pathname)
+  // The headline figure's travel from Overview (shell/figureTravel): the sidebar's links start
+  // it, and the new location's commit is when the browser may take the new picture.
+  const travel = useFigureTravel()
+  useFigureLanding(pathname)
 
   // The nav-reset effect below is deliberately keyed on pathname ONLY: search-param
   // navigations (drill state on Spending/CreditCards/Taxes, useArrivalParam) change
@@ -278,7 +283,10 @@ function LayoutContent() {
                       to={to}
                       end={to === '/'}
                       className="nav-link"
-                      onClick={() => setMenuLocation(null)}
+                      onClick={(event) => {
+                        setMenuLocation(null)
+                        travel(event, to)
+                      }}
                       onMouseEnter={() => prefetchRoute(to)}
                       onFocus={() => prefetchRoute(to)}
                       // The task in words, as the link's whole name ("Monthly update, 3 months to

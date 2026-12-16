@@ -815,6 +815,8 @@ export default function NetWorthPage() {
               <div className="kpi-row kpi-row-steady metric-strip">
                 <StatTile
                   hero
+                  // The figure Overview's net-worth tile carries here (shell/figureTravel).
+                  travel="net-worth"
                   // Named by the day its balances describe, the change by what it covers, and a
                   // Provisional badge on balances typed before their date — the Overview's words
                   // exactly (2026-09-23 spec §T1, §T7).

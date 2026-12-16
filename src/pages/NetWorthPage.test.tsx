@@ -410,6 +410,8 @@ describe('NetWorthPage — snapshot cache (2026-08-27 spec §1)', () => {
 
     // The page has painted from the key now: a second visit is a cached paint with no replay.
     const second = renderPage()
+    // …whose hero figure is the one Overview's net-worth tile travels to, marked once (figureTravel).
+    expect(second.container.querySelectorAll('[data-figure-travel="net-worth"]')).toHaveLength(1)
     expect(second.container.querySelector('.page-skeleton')).toBeNull()
     expect(screen.getAllByTestId('echart').every((el) => el.getAttribute('data-animate') === 'false')).toBe(true)
     expect(second.container.querySelector('.page-frame-body')?.hasAttribute('data-arrival')).toBe(false)
