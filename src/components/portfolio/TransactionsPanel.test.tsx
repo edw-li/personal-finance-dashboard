@@ -1,3 +1,4 @@
+import DetailPanelProvider from '../details/DetailPanelProvider'
 import { useState } from 'react'
 import { undoBatch } from '../../api/lifecycle'
 import { readFileSync } from 'node:fs'
@@ -38,13 +39,13 @@ afterEach(cleanup)
 beforeEach(() => vi.clearAllMocks())
 
 it('reveals an edited transaction and returns Escape to its Edit button', async () => {
-  render(<TransactionsPanel securities={securities} transactions={[importTxn]} onChanged={() => {}} />)
+  render(<DetailPanelProvider><TransactionsPanel securities={securities} transactions={[importTxn]} onChanged={() => {}} /></DetailPanelProvider>)
   const edit = screen.getByRole('button', { name: 'Edit' })
   fireEvent.click(edit)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Account')))
   expect(edit.closest('tr')?.getAttribute('aria-current')).toBe('true')
   fireEvent.keyDown(screen.getByLabelText('Account'), { key: 'Escape' })
-  expect(document.activeElement).toBe(edit)
+  await waitFor(() => expect(document.activeElement).toBe(edit))
   expect(edit.closest('tr')?.classList.contains('is-editing')).toBe(false)
 })
 
@@ -80,6 +81,10 @@ function change(el: HTMLElement, value: string): void {
   fireEvent.change(el, { target: { value } })
 }
 
+function openTransaction() {
+  fireEvent.click(screen.getByRole('button', { name: '+ Add transaction' }))
+}
+
 describe('TransactionsPanel', () => {
   // 2026-09-09 audit item 27: `resolve_portfolio_account` GET-OR-CREATES on the exact string
   // typed here and tags the new row to the primary person. A typo used to mint a second
@@ -96,6 +101,7 @@ describe('TransactionsPanel', () => {
     )
     const options = Array.from(document.querySelectorAll('#txn-account-labels option'))
     expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual(['Schwab', 'Joint Taxable'])
+    openTransaction()
     const box = screen.getByLabelText('Account')
     // The box announces itself, not the sentence under it.
     expect(box.getAttribute('aria-describedby')).toBeNull()
@@ -113,6 +119,7 @@ describe('TransactionsPanel', () => {
     render(
       <TransactionsPanel securities={securities} transactions={[]} accounts={[]} onChanged={() => {}} />,
     )
+    openTransaction()
     fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'Schwab' } })
     expect(
       screen.getByText(
@@ -125,6 +132,7 @@ describe('TransactionsPanel', () => {
     // No roster prop at all — the page's own fetch is still in flight, or it failed. An
     // empty list would raise the warning over every account the household already has.
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={() => {}} />)
+    openTransaction()
     const box = screen.getByLabelText('Account')
     fireEvent.change(box, { target: { value: 'Schwab' } })
     expect(screen.queryByText(/will be created/)).toBeNull()
@@ -146,6 +154,7 @@ describe('TransactionsPanel', () => {
 
   it('split type swaps shares/price inputs for a factor input', () => {
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={() => {}} />)
+    openTransaction()
     expect(screen.getByLabelText(/shares/i)).toBeTruthy()
     change(screen.getByLabelText(/type/i), 'split')
     expect(screen.queryByLabelText(/shares/i)).toBeNull()
@@ -155,13 +164,14 @@ describe('TransactionsPanel', () => {
   it('submits a buy with the typed values and calls onChanged', async () => {
     const onChanged = vi.fn()
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={onChanged} />)
+    openTransaction()
     // The plan's snippet skipped the security select; submit() refuses without it, so
     // the security_id assertion below needs the selection to happen.
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/shares/i), '2')
     change(screen.getByLabelText(/price/i), '150')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(vi.mocked(createTransaction).mock.calls[0][0]).toMatchObject({
       security_id: 1, account: 'Robinhood', type: 'buy', shares: '2', price: '150',
@@ -179,21 +189,22 @@ describe('TransactionsPanel', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // Back to create mode: a stale editingId would PATCH the deleted id on the next save.
     // onChanged is invoked before React commits the reset, so wait for its visible result.
-    expect(await screen.findByRole('button', { name: /add transaction/i })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '+ Add transaction' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /save changes/i })).toBeNull()
   })
 
   it('canonicalizes the wire body with no blur, and leaves blank fees null', async () => {
     const onChanged = vi.fn()
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={onChanged} />)
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/shares/i), '10')
     change(screen.getByLabelText(/price/i), '$1,205.50')
     // No blur is ever fired here — a mouse user who types and clicks Save produces exactly
     // this sequence, so the payload BELT (canonicalAmount in toPayload), not AmountInput's
     // blur commit, is what keeps "$1,205.50" out of a Decimal column.
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(vi.mocked(createTransaction).mock.calls[0][0]).toMatchObject({
       shares: '10', price: '1205.50', fees: null, split_factor: null,
@@ -203,11 +214,12 @@ describe('TransactionsPanel', () => {
   it('ships an =-expression typed into shares verbatim — the belt never evaluates it', async () => {
     const onChanged = vi.fn()
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={onChanged} />)
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/shares/i), '=5*2')
     change(screen.getByLabelText(/price/i), '150')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // What is pinned is the { expressions: false } contract: shares is a 6dp column and the
     // evaluator quantizes to 2dp, so "=1/8" would silently commit 0.13 where 0.125 was meant.
@@ -233,8 +245,9 @@ describe('TransactionsPanel', () => {
   it('never evaluates an =-expression in price — cell AND belt refuse', async () => {
     const onChanged = vi.fn()
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={onChanged} />)
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/shares/i), '3')
     const price = screen.getByLabelText(/price/i) as HTMLInputElement
     // A REAL focus/blur cycle, which a payload-only pin cannot reach: on a money kind the
@@ -245,7 +258,7 @@ describe('TransactionsPanel', () => {
     change(price, '=1200/3')
     act(() => price.blur())
     expect(price.value).toBe('=1200/3') // the cell did not evaluate
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // …and neither did the belt. 1200/3 is exactly 400 here, but the evaluator quantizes
     // every result to 2dp, so letting it near a 4dp column is the bug regardless of this
@@ -255,10 +268,11 @@ describe('TransactionsPanel', () => {
 
   it('split without a factor is refused client-side and focuses the factor', async () => {
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={() => {}} />)
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/type/i), 'split')
-    const add = screen.getByRole('button', { name: /add transaction/i })
+    const add = screen.getByRole('button', { name: 'Add transaction' })
     add.focus()
     fireEvent.click(add)
     expect(screen.getByText(/split factor is required/i)).toBeTruthy()
@@ -270,6 +284,7 @@ describe('TransactionsPanel', () => {
 
   it.each(['Security', 'Account', 'Shares', 'Price'])('focuses the first missing transaction field: %s', async (missing) => {
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={() => {}} />)
+    openTransaction()
     const valid = { Security: '1', Account: 'Robinhood', Shares: '2', Price: '150' }
     for (const [label, value] of Object.entries(valid)) {
       if (label !== missing) change(screen.getByLabelText(label), value)
@@ -324,14 +339,15 @@ describe('TransactionsPanel', () => {
 // per-lot numbers are cleared.
 describe('TransactionsPanel entry session', () => {
   function addOneBuy(): void {
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/date/i), '2026-08-03')
     change(screen.getByLabelText(/shares/i), '2')
     change(screen.getByLabelText(/price/i), '150')
     change(screen.getByLabelText(/fees/i), '1')
     change(screen.getByLabelText(/notes/i), 'first lot')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
   }
 
   /** The panel counts a save until its whole chain has run, and the cue it sets can reach the
@@ -351,7 +367,7 @@ describe('TransactionsPanel entry session', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // The context the next lot shares, still standing…
     expect((screen.getByLabelText(/security/i) as HTMLSelectElement).value).toBe('1')
-    expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('Robinhood')
+    expect((screen.getByLabelText('Account') as HTMLInputElement).value).toBe('Robinhood')
     expect((screen.getByLabelText(/type/i) as HTMLSelectElement).value).toBe('buy')
     expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('2026-08-03')
     // …and everything that describes the LOT, gone.
@@ -371,8 +387,9 @@ describe('TransactionsPanel entry session', () => {
   it('never resurrects the pre-reset text when the caret was still in a numeric box', async () => {
     const onChanged = vi.fn()
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={onChanged} />)
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/shares/i), '2')
     // A REAL focus, not fireEvent.focus: only this moves jsdom's activeElement, and where
     // the caret sits when the save lands is the whole subject here. This form carries no
@@ -382,7 +399,7 @@ describe('TransactionsPanel entry session', () => {
     const price = screen.getByLabelText(/price/i) as HTMLInputElement
     act(() => price.focus())
     change(price, '$1,205.50')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/shares/i)))
     // The focus transfer BLURS the price box synchronously, and its onBlur commit closes
@@ -397,11 +414,12 @@ describe('TransactionsPanel entry session', () => {
   it('carries a split session forward onto the factor box', async () => {
     const onChanged = vi.fn()
     render(<TransactionsPanel securities={securities} transactions={[]} onChanged={onChanged} />)
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/type/i), 'split')
     change(screen.getByLabelText(/factor/i), '4')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // A split form renders no shares box at all, so the focus return has to name the field
     // this type actually starts on — decision 6 is "the FIRST entry field", not "shares".
@@ -416,7 +434,7 @@ describe('TransactionsPanel entry session', () => {
       <TransactionsPanel securities={securities} transactions={[importTxn]} onChanged={onChanged} />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate this buy' }))
-    expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('Schwab')
+    expect((screen.getByLabelText('Account') as HTMLInputElement).value).toBe('Schwab')
     // The focus is queued: React must render the seeded form (a duplicate can flip the
     // type, and with it which numeric boxes exist) before the id can be found — the
     // queueMicrotask idiom AmountInput's Escape-reselect already relies on.
@@ -424,7 +442,7 @@ describe('TransactionsPanel entry session', () => {
     await waitFor(() => expect(document.activeElement).toBe(shares))
     // Focused, so the box shows the raw seed rather than the shares echo.
     expect(shares.value).toBe('10.000000')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // The whole point: editingId stayed null, so this is a NEW row, not an edit of id 7.
     expect(updateTransaction).not.toHaveBeenCalled()
@@ -446,7 +464,7 @@ describe('TransactionsPanel entry session', () => {
     // The stored 0/0 dummies are NOT seeded back into shares/price (startEdit's rule): the
     // payload builder re-emits them, and a split form has nowhere to put them anyway.
     expect(screen.queryByLabelText(/shares/i)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(vi.mocked(createTransaction).mock.calls[0][0]).toMatchObject({
       security_id: 1, type: 'split', split_factor: '10.0000', shares: '0', price: '0', fees: null,
@@ -458,7 +476,7 @@ describe('TransactionsPanel entry session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     expect(screen.getByRole('button', { name: 'Save changes' }).getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Duplicate this buy' }))
-    const add = screen.getByRole('button', { name: 'Add transaction' })
+    const add = await screen.findByRole('button', { name: 'Add transaction' })
     expect(add.getAttribute('aria-disabled')).not.toBe('true')
     fireEvent.click(add)
     await waitFor(() => expect(createTransaction).toHaveBeenCalledOnce())
@@ -474,7 +492,7 @@ describe('TransactionsPanel entry session', () => {
     // The cue names the security as kept; the moment it is changed the sentence is a lie.
     change(screen.getByLabelText(/security/i), '')
     expect(screen.queryByText(/kept/i)).toBeNull()
-    expect(screen.getByRole('button', { name: /add transaction/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add transaction' })).toBeTruthy()
   })
 
   it('keeps the cue and every typed value when the NEXT add fails', async () => {
@@ -493,7 +511,7 @@ describe('TransactionsPanel entry session', () => {
     // failure would read as "your session ended" over a form that still holds it.
     expect(screen.getByText(/security, account and date kept/i)).toBeTruthy()
     expect(screen.getByRole('button', { name: /add another/i })).toBeTruthy()
-    expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('Robinhood')
+    expect((screen.getByLabelText('Account') as HTMLInputElement).value).toBe('Robinhood')
     expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('2026-08-03')
     expect((screen.getByLabelText(/shares/i) as HTMLInputElement).value).toBe('3')
   })
@@ -504,11 +522,12 @@ describe('TransactionsPanel entry session', () => {
     render(
       <TransactionsPanel securities={securities} transactions={[importTxn]} onChanged={() => {}} />,
     )
+    openTransaction()
     change(screen.getByLabelText(/security/i), '1')
-    change(screen.getByLabelText(/account/i), 'Robinhood')
+    change(screen.getByLabelText('Account'), 'Robinhood')
     change(screen.getByLabelText(/shares/i), '2')
     change(screen.getByLabelText(/price/i), '150')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     // The in-flight save's .then closes over editingId as it was at SUBMIT time, so a
     // mid-flight Edit would have its seed wiped by the reset that lands afterwards (and a
     // mid-flight Duplicate the same) — the row buttons are simply shut for the duration.
@@ -517,7 +536,7 @@ describe('TransactionsPanel entry session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete this buy' }))
     expect(screen.queryByRole('button', { name: /save changes/i })).toBeNull()
     // Still the typed row, not the ledger row's 'Schwab' seed.
-    expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('Robinhood')
+    expect((screen.getByLabelText('Account') as HTMLInputElement).value).toBe('Robinhood')
     expect(screen.getByRole('button', { name: 'Edit' }).getAttribute('aria-disabled') === 'true').toBe(true)
     expect(
       screen.getByRole('button', { name: 'Duplicate this buy' }).getAttribute('aria-disabled') === 'true',
@@ -547,9 +566,9 @@ describe('TransactionsPanel entry session', () => {
     await waitFor(() =>
       expect((screen.getByLabelText(/security/i) as HTMLSelectElement).value).toBe(''),
     )
-    expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Account') as HTMLInputElement).value).toBe('')
     expect((screen.getByLabelText(/date/i) as HTMLInputElement).value).toBe('')
-    expect(screen.getByRole('button', { name: /add transaction/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '+ Add transaction' })).toBeTruthy()
     expect(screen.queryByText(/kept/i)).toBeNull()
   })
 })
@@ -668,7 +687,7 @@ describe('TransactionsPanel reorder — the grip column (spec §5)', () => {
   it('says the list is the replay order, and how to change it (spec §8.1)', () => {
     renderLedger()
     expect(screen.getByText(/The list is the order trades are replayed/).textContent).toContain(
-      "The list is the order trades are replayed to work out cost basis and gains — with no dates on the rows, it is the ledger's timeline. Drag a row to move a trade earlier or later.",
+      "The list is the order trades are replayed to work out cost basis and gains. Drag a row to move a trade earlier or later.",
     )
   })
 
@@ -727,11 +746,12 @@ describe('TransactionsPanel reorder — the grip column (spec §5)', () => {
     // A create that never settles: busy stays up for the rest of the test.
     vi.mocked(createTransaction).mockReturnValueOnce(new Promise<never>(() => {}))
     renderLedger()
+    openTransaction()
     change(screen.getByLabelText(/security/i), '2')
     change(screen.getByLabelText('Account'), 'RH Joint Taxable')
     change(screen.getByLabelText(/shares/i), '1')
     change(screen.getByLabelText(/price/i), '400')
-    fireEvent.click(screen.getByRole('button', { name: /add transaction/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
     const handle = grip(VOO_BUY) as HTMLButtonElement
     expect(handle.getAttribute('aria-disabled')).toBe('true')
     expect(handle.disabled).toBe(false)
@@ -1338,4 +1358,31 @@ describe('portfolio.css and reorder.css — the reorderable ledger', () => {
     expect(reorderCss).toMatch(/\.reorder-drop-line \{ position: fixed;/)
     expect(reorderCss).not.toContain('data-reorder-drop')
   })
+})
+
+it('filters by ticker, account and type without moving hidden trades', () => {
+  renderLedger()
+  change(screen.getByLabelText('Search transactions'), ' nvda ')
+  change(screen.getByLabelText('Filter by account'), nvdaSell.account)
+  change(screen.getByLabelText('Filter by type'), 'sell')
+  expect(screen.getByText('1 of 3 trades')).toBeTruthy()
+  expect(grip(NVDA_SELL).getAttribute('aria-disabled')).toBe('true')
+  fireEvent.keyDown(grip(NVDA_SELL), { key: 'Enter' })
+  expect(reorderTransactions).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name: 'Clear filters'}))
+  expect(screen.getByText('3 of 3 trades')).toBeTruthy()
+  expect(grip(VOO_BUY).getAttribute('aria-disabled')).not.toBe('true')
+})
+
+it('restores the add draft after a separate edit is cancelled', async () => {
+  render(<DetailPanelProvider><TransactionsPanel securities={securities} transactions={[importTxn]} onChanged={vi.fn()} /></DetailPanelProvider>)
+  openTransaction()
+  const input = screen.getByLabelText('Account')
+  change(input, 'Work account')
+  fireEvent.click(screen.getByRole('button', {name: 'Close the new transaction form'}))
+  fireEvent.click(screen.getByRole('button', {name: 'Edit'}))
+  expect((input as HTMLInputElement).value).toBe(importTxn.account)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(await screen.findByRole('button', {name: /Add transaction · draft kept/}))
+  expect((input as HTMLInputElement).value).toBe('Work account')
 })

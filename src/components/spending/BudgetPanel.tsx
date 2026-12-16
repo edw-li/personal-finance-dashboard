@@ -8,6 +8,8 @@ import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useConfirm } from '../feedback/confirm'
 import { blurActiveInside, flashElement, refuseField, revealEditor } from '../feedback/reveal'
 import { useLatest } from '../reorder/useLatest'
+import Segmented from '../shell/Segmented'
+import CategoryHistory from './CategoryHistory'
 import Dialog from '../dialog/Dialog'
 import { useAfterDialog } from '../portfolio/useAfterDialog'
 import { ApiError } from '../../api/client'
@@ -99,6 +101,7 @@ export default function BudgetPanel({
   onBudgetsChanged,
   flowsDue,
   onDefaultMonth,
+  onHistory, selectedCategory,
 }: {
   matrix: SpendingMatrix
   /** The month the URL names (a ribbon pick or a deep link), as an index — it always wins.
@@ -115,9 +118,13 @@ export default function BudgetPanel({
   /** Hears the month the card OPENS on with nothing picked (null when it has none) — the Budgets
    *  view's default month for the scope row's Back and Edit (2026-09-23 spec §T8). Never the
    *  picked month: with a pick on screen, Back must still know where "latest" is. */
+  selectedCategory?: number
+  onHistory?: (id: number, month: string) => void
   onDefaultMonth?: (month: string | null) => void
 }) {
   const toast = useToast()
+  const [mode, setMode] = useState<'over' | 'near' | 'all'>('over')
+  const [picked, setPicked] = useState<{ category: number; month: string } | null>(null)
   const [editors, setEditors] = useState<Record<number, EditorState>>({})
   // The one open editor (2026-09-13 polish spec §11/§16): a row's Set/Edit button opens its editor
   // and closes any other. What was typed in a closed editor stays in `editors` (keyed by category),
@@ -257,13 +264,22 @@ export default function BudgetPanel({
         category,
         budget,
         since: since === null ? null : matrix.months[since],
-        progress: budgetProgress(spent, budget),
+        spent, progress: budgetProgress(spent, budget),
       }
     })
   const budgeted = rows.flatMap((row) =>
     row.progress === null ? [] : [{ ...row, progress: row.progress }],
   )
   const unbudgeted = rows.filter((row) => row.progress === null)
+  const near = budgeted.filter(({spent, progress: p}) =>
+    spent !== null && p.budget > 0 && !p.over && p.fillPct >= 90)
+  const ordered = mode === 'all' ? budgeted : mode === 'near' ? near.sort((a,b) => b.progress.fillPct - a.progress.fillPct)
+    : [...budgeted].sort((a,b) => {
+      if (a.spent === null || b.spent === null) return Number(a.spent === null) - Number(b.spent === null)
+      return (b.progress.spent - b.progress.budget) - (a.progress.spent - a.progress.budget)
+    })
+  const selectedId = picked?.month === month ? picked.category : selectedCategory
+  const current = ordered.find(r => r.category.id === selectedId) ?? ordered[0]
   const overCount = budgeted.filter((row) => row.progress.over).length
   // Non-null exactly when this month has no budget in force but another month does.
   const elsewhere = budgeted.length > 0 ? null : budgetsElsewhere(activeBook, monthIndexShown)
@@ -572,12 +588,17 @@ export default function BudgetPanel({
               </BusyButton>
             )}
           </div>
+          <Segmented variant="toggle" size="sm" ariaLabel="Budget order" value={mode} onChange={setMode}
+            options={[{ value: 'over', label: 'Over by most' }, { value: 'near', label: 'Near limit', badge: near.length }, { value: 'all', label: 'All categories' }]} />
+          <div className="budget-workspace">
+          <div>
           <div className="budget-rows">
-            {budgeted.map(({ category, since, progress }) => (
+            {ordered.map(({ category, since, spent, progress }) => (
               <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
                 <div className="budget-row">
                   <span className="budget-label">
-                    <span className="budget-name">{category.name}</span>
+                    <button className="budget-name budget-inspect" type="button" aria-pressed={current?.category.id === category.id}
+                      onClick={() => setPicked({category: category.id, month})}>{category.name}</button>
                     {/* Its effective month (spec §B5): which budget is being read, and from when. */}
                     {since !== null && (
                       <span className="budget-since">since {formatMonth(since)}</span>
@@ -590,7 +611,7 @@ export default function BudgetPanel({
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={Math.round(progress.fillPct)}
-                    aria-valuetext={`${formatCurrency(progress.spent)} of ${formatCurrency(progress.budget)}`}
+                    aria-valuetext={spent === null ? 'No entry' : `${formatCurrency(progress.spent)} of ${formatCurrency(progress.budget)}`}
                   >
                     <div
                       className={`budget-fill${progress.over ? ' is-over' : ''}`}
@@ -601,13 +622,22 @@ export default function BudgetPanel({
                     {progress.over && <span className="budget-overflow-tick" aria-hidden="true" />}
                   </div>
                   <span className={`budget-figures${progress.over ? ' delta-negative' : ''}`}>
-                    {progress.over && <span className="budget-over-label">Over budget</span>}
-                    {`${formatCurrency(progress.spent)} / ${formatCurrency(progress.budget)}`}
+                    {progress.over && <span className="visually-hidden">Over budget</span>}
+                    <b className="budget-gap">{spent === null ? 'No entry' : progress.spent === progress.budget ? 'At budget'
+                      : formatCurrency(Math.abs(progress.spent - progress.budget)) + (progress.over ? ' over' : ' under')}</b>
+                    {`${spent === null ? '—' : formatCurrency(progress.spent)} / ${formatCurrency(progress.budget)}`}
                   </span>
                   {editorToggle(category, 'Edit')}
                 </div>
               </div>
             ))}
+          </div>
+          {mode === 'near' && <p className="drill-hint">{near.length === 0 && 'No categories near the limit. '}Near limit includes 90–100% of a positive budget.</p>}
+          </div>
+          {current && <CategoryHistory matrix={matrix} categoryId={current.category.id} index={monthIndexShown} partial={badge}>
+            {onHistory && <button className="button" type="button" onClick={() => onHistory(current.category.id, month)}>Open history →</button>}
+            <button className="button" type="button" onClick={() => entryFor(current.category.id)?.querySelector<HTMLButtonElement>('.budget-editor-toggle')?.click()}>Edit budget</button>
+          </CategoryHistory>}
           </div>
         </>
       ) : elsewhere !== null ? (

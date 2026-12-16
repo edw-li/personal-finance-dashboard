@@ -202,6 +202,13 @@ export default function PortfolioPage() {
     // caret straight back out of the form.
     recordsTimer.current = setTimeout(() => {
       // Optional-call, like HoldingDetailPanel: jsdom has no scrollIntoView.
+      const add = Array.from(strip.querySelectorAll<HTMLButtonElement>('.form-add'))
+        .find(button => !button.closest('[hidden]'))
+      if (add) {
+        add.scrollIntoView?.({ block: 'nearest' })
+        add.click()
+        return
+      }
       const field = Array.from(strip.querySelectorAll<HTMLElement>('form input:not([type="hidden"]):not([disabled]), form select:not([disabled])'))
         .find((element) => !element.closest('[hidden]'))
       if (field) {

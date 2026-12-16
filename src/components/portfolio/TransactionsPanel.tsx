@@ -11,7 +11,10 @@ import AmountInput from '../AmountInput'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { useEscapeCancel } from '../feedback/reveal'
+import { Copy, Trash2 } from 'lucide-react'
+import Dialog from '../dialog/Dialog'
+import { useFormDialog } from '../feedback/useFormDialog'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useRecordFeedback } from './useRecordFeedback'
 import InfoHint from '../InfoHint'
@@ -239,6 +242,7 @@ export default function TransactionsPanel({
   onChanged: () => void | Promise<void>
 }) {
   const [form, setForm] = useState<FormState>(EMPTY)
+  const [pendingDraft, setPendingDraft] = useState<FormState | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   // True while the form holds a just-saved row's context rather than a blank slate — the
   // one piece of state the carry-forward cue and the submit label read.
@@ -259,7 +263,7 @@ export default function TransactionsPanel({
   const tickerOf = (txn: TransactionOut) => tickers.get(txn.security_id) ?? '?'
 
   // Drag to reorder (2026-09-23 drag-to-reorder spec §5). The LIST ORDER is the cost-basis
-  // replay order — the rows carry no dates, so their order is the ledger's timeline and a drag
+  // replay order — even for dated trades the ledger order is authoritative and a drag
   // re-times a trade. Two layers sit over the page's rows, and only this panel's own reorder
   // requests set either:
   //   pendingOrder — the dropped order, from the moment the grip lets go until the PUT answers
@@ -285,6 +289,15 @@ export default function TransactionsPanel({
   const inScope = (layer: OrderLayer | null) =>
     layer !== null && layer.scope === owner ? layer.rows : null
   const rows = inScope(pendingOrder) ?? inScope(savedOrder) ?? transactions
+  const [query, setQuery] = useState('')
+  const [account, setAccount] = useState('')
+  const [kind, setKind] = useState('')
+  const search = query.trim().toLowerCase()
+  const filtering = !!(account || kind || search)
+  const resetFilters = () => { setQuery(''); setAccount(''); setKind('') }
+  const accountNames = [...new Set(rows.map(row => row.account))].sort()
+  const visible = rows.filter(row => (!account || row.account === account) && (!kind || row.type === kind)
+    && (!search || [tickerOf(row), row.notes].some(value => value?.toLowerCase().includes(search))))
   const rowById = new Map(rows.map((txn) => [txn.id, txn]))
   const { formRef: editorRef, state: saveState, ...feedback } = useRecordFeedback(form, transactions, 'data-transaction-id')
   const editingRef = useLatest(editingId)
@@ -293,12 +306,21 @@ export default function TransactionsPanel({
     if (busy) return
     feedback.focusRow(editingId)
     setEditingId(null)
-    setForm(EMPTY)
+    setForm(pendingDraft ?? EMPTY)
+    setPendingDraft(null)
     feedback.begin(EMPTY)
     setKept(false)
     setError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  const editor = useFormDialog({
+    id: 'portfolio:transaction', formRef: editorRef, editing: editingId !== null,
+    status: saveState.status, dirty: feedback.dirty, onCancelEdit: cancelEdit, stayOpenAfterAdd: true,
+    title: editingId === null ? 'Add transaction' : 'Edit transaction',
+    size: 'l',
+  })
+  const draft = editingId === null && feedback.dirty
+  const gross = form.type !== 'split' && form.shares.trim() && form.price.trim()
+    ? Number(canonicalAmount(form.shares, { expressions: false })) * Number(canonicalAmount(form.price, { expressions: false })) : null
 
   // Undo re-sends the order that stood before the drop (spec §5): the endpoint is not
   // change-logged, so the client holds the previous order — and the scope it was made in. Not
@@ -386,7 +408,7 @@ export default function TransactionsPanel({
     // Any request of the panel in flight — a save, a delete, a reorder — leaves the grips
     // focusable but inert (lane R0 consumer rule 4), so a second drop cannot race the first; so
     // does the page revalidating the rows, so a drop never saves an order about to be replaced.
-    disabled: busy || reloading,
+    disabled: busy || reloading || filtering,
     onCommit: saveOrder,
   })
 
@@ -395,6 +417,7 @@ export default function TransactionsPanel({
     setForm((f) => ({ ...f, [field]: value }))
 
   const startEdit = (txn: TransactionOut) => {
+    if (editingId === null && feedback.dirty) setPendingDraft(form)
     setEditingId(txn.id)
     // The form now describes ONE stored row, not a run of new ones — the create session,
     // and the cue that narrates it, are over.
@@ -411,6 +434,8 @@ export default function TransactionsPanel({
     // common case, and re-picking security/account/type/date by hand was its whole cost.
     setEditingId(null)
     setKept(false)
+    if (editingId === null) editor.open()
+    else queueMicrotask(editor.open)
     setForm(seedFrom(txn))
     // Queued, unlike the save path's direct call below: a duplicate can flip the form's
     // TYPE, and the cell the new type renders does not exist until React re-renders.
@@ -472,8 +497,11 @@ export default function TransactionsPanel({
           } else {
             // An edit is a one-off correction rather than a session: full reset, create mode
             // back, cue down.
+            if (filtering && ((account && account !== form.account.trim()) || (kind && kind !== form.type)
+              || (search && ![tickers.get(Number(form.security_id)), form.notes].some(value => value?.toLowerCase().includes(search))))) resetFilters()
             feedback.focusRow(editingId)
-            setForm(EMPTY)
+            setForm(pendingDraft ?? EMPTY)
+            setPendingDraft(null)
             feedback.saved(EMPTY, saved?.id ?? editingId, true)
             setEditingId(null)
             setKept(false)
@@ -510,13 +538,25 @@ export default function TransactionsPanel({
         Transactions
         <InfoHint text="The buy/sell/split ledger every computed figure stands on. Sheet-imported rows are rewritten by re-imports; rows added here are never touched." />
       </h2>
-      <p className="hint">
-        Rows marked <span className="badge">sheet</span> are owned by the spreadsheet
-        importer: a re-import reverts edits to them and resurrects deletions. Rows added
-        here are never touched by imports. The list is the order trades are replayed to work
-        out cost basis and gains — with no dates on the rows, it is the ledger's timeline.
-        Drag a row to move a trade earlier or later.
-      </p>
+      {rows.length > 0 && (
+        <div className="trade-filters">
+          <input className="field-input" type="search" aria-label="Search transactions" placeholder="Find a ticker or note" value={query} onChange={e => setQuery(e.target.value)} />
+          <select className="field-input" aria-label="Filter by account" value={account} onChange={e => setAccount(e.target.value)}>
+            <option value="">All accounts</option>
+            {account && !accountNames.includes(account) && <option>{account}</option>}
+            {accountNames.map(name => <option key={name}>{name}</option>)}
+          </select>
+          <select className="field-input" aria-label="Filter by type" value={kind} onChange={e => setKind(e.target.value)}>
+            <option value="">All types</option><option value="buy">Buy</option><option value="sell">Sell</option><option value="split">Split</option>
+          </select>
+          <span className="drill-hint" aria-live="polite">{visible.length} of {rows.length} trades</span>
+          {filtering && <button className="button" type="button" onClick={resetFilters}>Clear filters</button>}
+        </div>
+      )}
+      {rows.length > 0 && <p className="drill-hint">{filtering
+        ? 'Clear filters to reorder the full ledger.'
+        : 'The list is the order trades are replayed to work out cost basis and gains. Drag a row to move a trade earlier or later.'}</p>}
+      <Dialog {...editor.dialogProps}>
       {kept && (
         // role=status: the cue appears in the same beat the focus jumps into the shares
         // box, so a screen-reader user would otherwise never learn why the form is still
@@ -529,12 +569,18 @@ export default function TransactionsPanel({
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="entry-form"
+        hidden={!editor.shown}
+        className="entry-form ledger-editor"
         onSubmit={(e) => {
           e.preventDefault()
           submit()
         }}
       >
+        {form.security_id && <div className="trade-preview">
+          <strong>{tickers.get(Number(form.security_id))} · {form.account || 'Choose account'}</strong>
+          {gross !== null && Number.isFinite(gross) && <span>Gross value <b>{formatCurrency(gross)}</b></span>}
+          {editingId !== null && rowById.get(editingId)?.source === 'import' && <span>Reimporting replaces edits to this sheet row.</span>}
+        </div>}
         <label>
           Security
           <select
@@ -654,7 +700,13 @@ export default function TransactionsPanel({
           />
         </label>
         <div className="form-actions">
-          <SaveButton className="button" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
+          {editingId !== null && rowById.has(editingId) && !pendingDraft && <BusyButton type="button" className="button"
+            inert={busy || feedback.dirty} onClick={() => duplicate(rowById.get(editingId)!)}>
+            Duplicate as new
+          </BusyButton>}
+          <FormInsetClose inset={editor} what="new transaction" />
+          <FormInsetDiscard inset={editor} draft={draft} what="new transaction" onDiscard={cancelEdit} />
+          <SaveButton className="button button-primary" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
             {/* The label is the second half of the carry-forward cue: "Add another" is what
                 a form still holding the last row's context is actually about to do. */}
             {editingId !== null ? 'Save changes' : kept ? 'Add another' : 'Add transaction'}
@@ -666,8 +718,11 @@ export default function TransactionsPanel({
           )}
         </div>
       </form>
+      </Dialog>
       {rows.length === 0 ? (
         <p className="empty-note">No transactions yet.</p>
+      ) : visible.length === 0 ? (
+        <p className="empty-note">No trades match these filters.</p>
       ) : (
         <>
           {/* Once per list and outside the table — a <span> is not a valid child of one (lane R0
@@ -680,11 +735,11 @@ export default function TransactionsPanel({
                 <th className="reorder-grip-cell" aria-hidden="true" />
                 <th>Ticker</th><th>Account</th><th>Type</th><th>Date</th>
                 <th className="num">Shares</th><th className="num">Price</th>
-                <th className="num">Fees</th><th>Source</th><th>Notes</th><th />
+                <th className="num">Gross value</th><th className="num">Fees</th><th>Source</th><th>Notes</th><th />
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => (
+              {visible.map((t) => (
                 <tr key={t.id} {...reorder.itemProps(t.id)} data-transaction-id={t.id} className={editingId === t.id ? 'is-editing' : undefined} aria-current={editingId === t.id ? true : undefined}>
                   <td className="reorder-grip-cell">
                     <DragHandle name={rowName(t, tickerOf(t))} {...reorder.handleProps(t.id)} />
@@ -695,11 +750,12 @@ export default function TransactionsPanel({
                   <td>{t.txn_date ? formatDate(t.txn_date) : '—'}</td>
                   <td className="num">{t.type === 'split' ? '—' : formatShares(t.shares)}</td>
                   <td className="num">{t.type === 'split' ? '—' : formatCurrency(t.price)}</td>
+                  <td className="num">{t.type === 'split' ? '—' : formatCurrency(Number(t.price) * Number(t.shares))}</td>
                   <td className="num">{formatCurrency(t.fees)}</td>
                   <td>
                     <span className="badge">{t.source === 'import' ? 'sheet' : 'manual'}</span>
                   </td>
-                  <td className="notes-cell">{t.notes ?? ''}</td>
+                  <td className="notes-cell" title={t.notes ?? undefined}>{t.notes ?? ''}</td>
                   {/* disabled={busy} on all three: submit()'s .then closes over editingId and
                       the form as they were when it fired, so a row action taken mid-flight is
                       undone by the reset that lands after it — a seeded edit silently wiped,
@@ -718,21 +774,23 @@ export default function TransactionsPanel({
                     <BusyButton
                       className="button"
                       type="button"
-                      inert={busy || reorder.active}
+                      inert={busy || reorder.active || draft}
+                      title={draft ? "Finish or discard the saved draft first" : "Duplicate as new"}
                       aria-label={`Duplicate this ${t.type}`}
                       onClick={() => duplicate(t)}
                     >
-                      Duplicate
+                      <Copy size={14} aria-hidden="true" />
                     </BusyButton>
                     <BusyButton
                       className="button"
                       type="button"
                       inert={busy || reorder.active}
                       data-delete
+                      title="Delete transaction"
                       aria-label={`Delete this ${t.type}`}
                       onClick={() => remove(t)}
                     >
-                      Delete
+                      <Trash2 size={14} aria-hidden="true" />
                     </BusyButton>
                   </td>
                 </tr>
@@ -741,6 +799,10 @@ export default function TransactionsPanel({
           </table></TableScroll>
         </>
       )}
+      <FormAddSlot inset={editor} label="+ Add transaction" draftKept={draft && !editor.shown} onOpen={() => feedback.reveal()} />
+      {rows.some(row => row.source === 'import') && <p className="drill-hint">
+        A spreadsheet re-import replaces edits and restores deleted rows marked <span className="badge">sheet</span>. Manual entries stay unchanged.
+      </p>}
     </section>
   )
 }

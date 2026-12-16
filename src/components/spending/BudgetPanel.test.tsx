@@ -964,3 +964,27 @@ describe('the budget editor in its dialog (dialog surfaces spec #13)', () => {
     expect(dialogOf('Budget — Food')).toBe(dialog)
   })
 })
+
+it('ranks real dollar gaps and carries the exact month into category history', () => {
+  const onHistory = vi.fn()
+  const data = { ...matrix, series: matrix.series.map(s => s.category_id === 2 ? { ...s, budgets: [null, '1800'] } : s) }
+  render(<AsInTheApp><BudgetPanel matrix={data} monthIndex={1} onHistory={onHistory} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+  expect(document.querySelector('.budget-inspect')?.textContent).toBe('Rent')
+  expect(document.querySelector('.budget-gap')?.textContent).toBe('$200.00 over')
+  fireEvent.click(screen.getByRole('button', { name: 'Open history →' }))
+  expect(onHistory).toHaveBeenCalledWith(2, matrix.months[1])
+  fireEvent.click(screen.getByRole('button', {name: 'Food'}))
+  fireEvent.click(screen.getByRole('button', { name: 'Open history →' }))
+  expect(onHistory).toHaveBeenLastCalledWith(1, matrix.months[1])
+})
+
+it('distinguishes missing entries from an entered zero against a zero limit', () => {
+  const data = { ...matrix, series: matrix.series.map(s => s.category_id === 1 ? { ...s, budgets: ['0','0'], values: ['0',null] } : s) }
+  render(<AsInTheApp><BudgetPanel matrix={data} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+  expect(screen.getByRole('meter').getAttribute('aria-valuetext')).toBe('No entry')
+  const detail = screen.getByLabelText('Category detail')
+  expect(within(detail).getByText('Missing')).toBeTruthy()
+  expect(within(detail).getByText('$0.00')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /Near limit/ }))
+  expect(screen.queryByRole('meter')).toBeNull()
+})

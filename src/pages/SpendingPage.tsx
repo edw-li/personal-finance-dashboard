@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import CategoryHistory from '../components/spending/CategoryHistory'
+import { isPartialMonth } from '../charts/partial'
 import { PencilLine } from 'lucide-react'
 import { describeError } from '../api/client'
 import { fetchMatrix, fetchYearly } from '../api/spending'
@@ -188,6 +190,16 @@ export default function SpendingPage() {
   // refetch that reshapes the month list cannot mis-target, and a month that vanished (or
   // a garbled param) falls back to the all-months view through the indexOf guard below.
   const { scope, setScope } = useScope({ range: true, month: true })
+  const [params, setParams] = useSearchParams()
+  const categoryParam = params.get('category')
+  const categoryId = categoryParam === null ? undefined : Number(categoryParam)
+  const inspectCategory = (id: number, month: string, section: 'budgets' | 'history' = 'history') => {
+    const next = new URLSearchParams(params)
+    next.set('category', String(id))
+    next.set('month', month.slice(0, 7))
+    next.set('section', section)
+    setParams(next, { replace: section === views.section, preventScrollReset: true })
+  }
   const detailMonth = scope.month
   // replace, not push: setScope's drill-param convention — Back should leave the page,
   // not unwind every pie the user peeked at.
@@ -462,6 +474,11 @@ export default function SpendingPage() {
     })
   }
 
+  const historyId = categoryId !== undefined && heatRows.visible.includes(categoryId) ? categoryId : heatRows.visible[0]
+  const historyMonth = matrix?.months[focusIndex]
+  const historyProgress = flowsDue?.find(flow => flow.month === historyMonth)?.spending
+  const historyBadge = historyMonth && isPartialMonth(historyMonth, today) ? 'Month to date'
+    : historyProgress === 'partial' ? 'Partly entered' : historyProgress === 'missing' ? 'Not entered yet' : null
   const heatmapOpt = useMemo(
     () =>
       matrix === null
@@ -845,6 +862,11 @@ export default function SpendingPage() {
               monthIndex={activeDetail ? detailIndex : null}
               defaultIndex={restingIndex}
               onViewMonth={setDetailMonth}
+              selectedCategory={categoryId}
+              onHistory={(id, month) => {
+                if (heatRows.dormant.includes(id)) setShowDormant(true)
+                inspectCategory(id, month)
+              }}
               onBudgetsChanged={load}
               // A partly entered or missing month reads as such, never as a complete month under
               // budget (2026-09-23 spec §T12).
@@ -958,16 +980,24 @@ export default function SpendingPage() {
             selectionUnit={SELECTION_UNITS.spendingHeatmap}
             csv={matrix === null ? undefined : () => heatmapCsv(matrix, heatmapOrder, nameById, { todayIso: today, flowsDue })}
             height={Math.max(332, heatRows.visible.length * 24 + 142)}
-            selectionAdapter={params => {
-              if (!matrix || !Array.isArray(params.value)) return null
+            onClick={params => {
+              if (!matrix || !Array.isArray(params.value)) return
               const [column, row] = params.value as number[]
-              const categoryId = heatRows.visible[row]
-              if (categoryId === undefined || !matrix.months[column]) return null
-              return { kind: 'heatmap', id: `spending-cell:${matrix.months[column]}:${categoryId}`, period: matrix.months[column], categoryId,
-                label: `${nameById.get(categoryId)} · ${formatMonth(matrix.months[column])}`, scope: 'Household',
-                values: [{ label: 'Entered amount', value: matrix.series.find(series => series.category_id === categoryId)?.values[column] ?? null, unit: 'USD' }],
-                source: { href: `/update?month=${matrix.months[column]}&step=spending`, label: 'Open monthly entries' } }
+              const id = heatRows.visible[row]
+              if (id !== undefined && matrix.months[column]) inspectCategory(id, matrix.months[column])
             }}
+            aside={matrix && historyMonth && historyId !== undefined ? <div className="history-inspector">
+              <select className="field-input" aria-label="Inspect category" value={historyId}
+                onChange={event => inspectCategory(Number(event.target.value), historyMonth)}>
+                {heatRows.visible.map(id => <option key={id} value={id}>{nameById.get(id)}</option>)}
+              </select>
+              <CategoryHistory matrix={matrix} categoryId={historyId} index={focusIndex} partial={historyBadge}
+                onInspect={(id, month) => inspectCategory(id, month)}>
+                <Link className="button" to={`/update?month=${historyMonth}&step=spending`}>Open monthly entries</Link>
+                {matrix.categories.some(c => c.id === historyId && c.is_active) &&
+                  <button className="button" type="button" onClick={() => inspectCategory(historyId, historyMonth, 'budgets')}>View budget →</button>}
+              </CategoryHistory>
+            </div> : undefined}
             onHover={handleHeatmapHover}
             onHoverEnd={handleHeatmapHoverEnd}
             controls={

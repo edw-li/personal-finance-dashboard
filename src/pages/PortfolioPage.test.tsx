@@ -399,7 +399,8 @@ it('focuses the visible record editor and preserves its draft through other view
   fireEvent.change(ticker, { target: { value: 'DRAFT' } })
   fireEvent.click(screen.getByRole('link', { name: 'Open transaction editor' }))
   await waitFor(() => expect(screen.getByRole('tab', { name: 'Transactions' }).getAttribute('aria-selected')).toBe('true'))
-  expect(document.activeElement?.closest('[hidden]')).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(document.getElementById('txn-security')))
+  fireEvent.click(screen.getByRole('button', { name: 'Close the new transaction form' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Securities' }))
@@ -411,6 +412,7 @@ it('opens the transaction editor when Manage follows a dividend arrival', async 
   await screen.findByRole('tab', { name: 'Income', selected: true })
   fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
   expect(await screen.findByRole('tab', { name: 'Transactions', selected: true })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add transaction' }))
   expect(screen.getByRole('combobox', { name: 'Account' }).closest('[hidden]')).toBeNull()
 })
 
