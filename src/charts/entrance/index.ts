@@ -1,6 +1,7 @@
 import type { EChartsOption } from '../echarts'
 import { pinSeriesMotion, unclipSankeyEntrance } from '../motion'
 import { drawings, Scene, type Chart, type Series } from './scene'
+import { layerProgress } from './distance'
 import { drawLines } from './lines'
 import { balanceLayers, drawBalances } from './balances'
 import { drawBars } from './bars'
@@ -9,14 +10,14 @@ import { drawCells, drawPoints, drawSlices } from './details'
 
 const supported = new Set(['line', 'bar', 'sankey', 'pie', 'scatter', 'heatmap', 'treemap'])
 
-// Pronounced timing from the motion study, with durations unlocked. Ratios
-// (proposed ms / original ms) preserve relative timing on other datasets.
-const stretch = {
-  balances: 700 / 615,   // six asset bands, debt, total and end label
-  flow: 785 / 665,       // three stages of one paycheck
-  bars: 575 / 515,       // twelve columns with three segments each
-  slices: 605 / 532.5,   // 45%, 28%, 17%, 10%
-  cells: 385 / 346.25,   // twelve months
+// Consecutive Sankey stages keep their original speed and softer sine curve.
+// Other families retain the pronounced easing and motion study durations.
+const timing = {
+  balances: { scale: 700 / 615 },   // six asset bands, debt, total and end label
+  flow: { easing: layerProgress },
+  bars: { scale: 575 / 515 },       // twelve columns with three segments each
+  slices: { scale: 605 / 532.5 },   // 45%, 28%, 17%, 10%
+  cells: { scale: 385 / 346.25 },   // twelve months
 }
 
 const active = new WeakMap<Chart, () => void>()
@@ -65,16 +66,16 @@ export function prepareScene(chart: Chart, independent: boolean) {
     for (const item of series) {
       switch (item.model.subType) {
         case 'line': settleSymbols(item); break
-        case 'sankey': scene.scaled(stretch.flow, part => drawFlow(part, item)); break
-        case 'pie': scene.scaled(stretch.slices, part => drawSlices(part, item)); break
+        case 'sankey': scene.sequence(timing.flow, part => drawFlow(part, item)); break
+        case 'pie': scene.sequence(timing.slices, part => drawSlices(part, item)); break
         case 'heatmap':
-        case 'treemap': scene.scaled(stretch.cells, part => drawCells(part, item)); break
+        case 'treemap': scene.sequence(timing.cells, part => drawCells(part, item)); break
       }
     }
-    if (series.some(s => s.model.subType === 'bar')) scene.scaled(stretch.bars, part => drawBars(part, series))
+    if (series.some(s => s.model.subType === 'bar')) scene.sequence(timing.bars, part => drawBars(part, series))
     const layers = balanceLayers(series)
     if (layers.length) {
-      scene.scaled(stretch.balances, part => {
+      scene.sequence(timing.balances, part => {
         drawBalances(part, series, layers)
         drawPoints(part, series, true)
       })

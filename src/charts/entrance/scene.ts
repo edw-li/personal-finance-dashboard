@@ -68,6 +68,7 @@ export function drawings(chart: Chart): Series[] {
 
 type Mask = Parameters<Mark['setClipPath']>[0]
 type Paint = (progress: number) => void
+type Timing = { scale?: number; easing?: typeof ease }
 
 /** Only transient drawing properties are modified. Record cleanup at acquisition
  * so even a failure halfway through preparation leaves the real chart intact. */
@@ -76,24 +77,25 @@ export class Scene {
   private readonly cleanup: (() => void)[] = []
   duration = 0
 
+  constructor(private readonly easing = ease) {}
+
   timeline(duration: number, draw: (ms: number) => void) {
     this.duration = Math.max(this.duration, duration)
     this.frames.push(draw)
   }
 
-  /** Stretch the whole sequence, including its stagger, dependent marks and
-   * labels. Each family can keep scheduling in its own local milliseconds. */
-  scaled(factor: number, schedule: (part: Scene) => void) {
-    const part = new Scene()
+  /** Keep a family's timing local, including its dependent marks and labels. */
+  sequence({ scale = 1, easing = this.easing }: Timing, schedule: (part: Scene) => void) {
+    const part = new Scene(easing)
     this.cleanup.push(() => part.clear())
     schedule(part)
-    if (part.duration) this.timeline(part.duration * factor, ms => part.draw(ms / factor))
+    if (part.duration) this.timeline(part.duration * scale, ms => part.draw(ms / scale))
   }
 
   tween(start: number, duration: number, paint: Paint) {
     let last = -1
     this.timeline(start + duration, time => {
-      const fraction = ease((time - start) / duration)
+      const fraction = this.easing((time - start) / duration)
       if (fraction === last) return
       last = fraction
       paint(fraction)

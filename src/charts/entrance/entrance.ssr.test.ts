@@ -219,7 +219,30 @@ describe('entrance rendering against the installed engine', () => {
     scene.clear()
   })
 
-  it('keeps the three-stage paycheck and its staggered destinations within 785 ms', () => {
+  it('uses the original sine curve for a spending ribbon, its destination and label', () => {
+    const { scene, series: [s] } = mount({ series: {
+      type: 'sankey', layoutIterations: 0, orient: 'horizontal', label: { show: true },
+      data: [{ name: 'Pay' }, { name: 'Saved' }],
+      links: [{ source: 'Pay', target: 'Saved', value: 10 }],
+    } })
+    const ribbon = s.model.getData('edge').getItemGraphicEl(0)!
+    const destination = s.model.getData().getItemGraphicEl(1)!
+    const label = destination.getTextContent()!
+    expect(scene.duration).toBe(385)
+    scene.draw(85) // A quarter of a single 340 ms stage, on a straight path.
+    const quarter = rect(ribbon).width
+    scene.draw(295 + 75 / 4)
+    expect(opacity(destination)).toBeCloseTo(0.14645, 4)
+    scene.draw(295 + 90 / 4)
+    expect(opacity(label)).toBeCloseTo(0.14645, 4)
+    scene.draw(340)
+    expect(quarter / rect(ribbon).width).toBeCloseTo(0.14645, 4)
+    scene.clear()
+    expect(ribbon.getClipPath()).toBeFalsy()
+    expect(opacity(label)).toBe(1)
+  })
+
+  it('keeps the three-stage paycheck and its staggered destinations within 665 ms', () => {
     const { scene, series: [s] } = mount({ series: {
       type: 'sankey', layoutIterations: 0, orient: 'horizontal',
       data: ['Gross', 'Taxable', 'After tax', 'Roth', 'ESPP', 'Net'].map(name => ({ name })),
@@ -231,12 +254,14 @@ describe('entrance rendering against the installed engine', () => {
         { source: 'After tax', target: 'Net', value: 15 },
       ],
     } })
-    expect(scene.duration).toBeCloseTo(785)
+    expect(scene.duration).toBe(665)
     const edge = (i: number) => rect(s.model.getData('edge').getItemGraphicEl(i)!).width
-    scene.draw(200)
+    scene.draw(185)
     expect(edge(0)).toBeGreaterThan(0)
     expect(edge(1)).toBe(0)
-    scene.draw(490)
+    scene.draw(200)
+    expect(edge(1)).toBeGreaterThan(0)
+    scene.draw(410)
     expect(edge(2)).toBeGreaterThan(0)
     expect(edge(4)).toBe(0)
     scene.clear()
@@ -261,7 +286,7 @@ describe('entrance rendering against the installed engine', () => {
     scene.draw(375)
     expect(rect(edge(2)).width).toBeGreaterThan(rect(edge(3)).width)
     // Two stages, including the 33ms sibling offset and the final label.
-    expect(scene.duration).toBeCloseTo(747.23, 2)
+    expect(scene.duration).toBe(633)
     scene.clear()
     expect(edge(0).getClipPath()).toBeFalsy()
     expect(opacity(net)).toBe(1)

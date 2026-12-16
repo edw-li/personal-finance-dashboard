@@ -18,7 +18,7 @@ export function stackTime(elapsed: number, duration: number) {
   return 0.52 * elapsed + 0.48 * duration * ease(elapsed / duration)
 }
 
-/** Keep the individual contributions soft so each join doesn't pulse. */
+/** Sine ease-in-out softens the handoff between stack layers and flow stages. */
 export function layerProgress(t: number) {
   return t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2
 }
