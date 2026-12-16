@@ -83,7 +83,7 @@ export default function MarginalPanel({
     <ChartCard
       inlineTools
       title={`Marginal rates — ${summary.year}`}
-      hint="Where this year's taxable income (◆) sits in the bracket ladders, and what the next $1,000 of ordinary income costs. Computed in the browser from the stored tables — nothing here is saved."
+      hint="Where this year's taxable income (◆) sits in the bracket ladders, and what the next $1,000 of ordinary income costs. Bracket boundaries and rates are this year's stored tables for its filing status, computed in the browser — nothing here is saved. Capital gains stack separately and are not on this ladder."
       ariaLabel="Bracket ladder per jurisdiction with this year’s taxable income marked"
       option={model.option}
       empty="No federal or state bracket tables for this year yet — the ladder has nothing to walk. Enter them in Tax tables."
@@ -92,20 +92,15 @@ export default function MarginalPanel({
       csv={() => ladderCsv(model.rows)}
       height={170}
       footer={
+        // The result stays in view; how the ladder is built is standing copy, in the hint above.
         model.parts.length === 0 ? undefined : (
-          <>
-            <p className="marginal-sentence">
-              {`Your next $1,000 of ordinary income costs ${model.parts.join(' + ')}${
-                model.medicareStep === null
-                  ? ''
-                  : ` + ${formatCurrency(model.medicareStep)} additional Medicare (combined wages sit above the top Medicare tier)`
-              }.`}
-            </p>
-            <p className="drill-hint">
-              Bracket boundaries and rates are this year&apos;s stored tables for its filing
-              status. Capital gains stack separately and are not on this ladder.
-            </p>
-          </>
+          <p className="marginal-sentence">
+            {`Your next $1,000 of ordinary income costs ${model.parts.join(' + ')}${
+              model.medicareStep === null
+                ? ''
+                : ` + ${formatCurrency(model.medicareStep)} additional Medicare (combined wages sit above the top Medicare tier)`
+            }.`}
+          </p>
         )
       }
     />

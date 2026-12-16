@@ -157,7 +157,7 @@ export default function CompositionPanel({
     <ChartCard
       inlineTools
       title="Tax composition by year"
-      hint={`Tax composition per year stacked by jurisdiction, with the year's effective rate on each cap. Select a year to open its breakdown.${hasEstimate ? ' The current year is still in progress, so its bar is an estimate, marked (est.).' : ''}`}
+      hint={`Tax composition per year stacked by jurisdiction, with the year's effective rate on each cap. Select a year to open its breakdown and inspect the calculation.${hasEstimate ? ' The current year is still in progress, so its bar is an estimate, marked (est.).' : ''}`}
       ariaLabel="Stacked bar chart of tax by jurisdiction per year, with the effective rate on each cap"
       option={trend}
       empty={flaggedYears.length > 0 ? 'No comparable years yet — every year with stored inputs is missing bracket tables for its filing status.' : 'No years with stored inputs to compare yet.'}
@@ -192,10 +192,11 @@ export default function CompositionPanel({
         />}
       </>}
       onLegendChange={(selected) => setLegendSelected((current) => ({ ...current, ...selected }))}
-      footer={<>
-        {trend !== null && <p className="drill-hint">Select a year to inspect the calculation.</p>}
-        {flaggedYears.length > 0 && <p className="drill-hint">Not charted: {flaggedYears.join(', ')} — no bracket tables for that year's filing status.</p>}
-      </>}
+      // "Select a year" is the hint's own sentence (2026-12-15 calmer chart cards); what stays in view is
+      // the caveat that changes with the book: the years left off the chart, and why.
+      footer={flaggedYears.length > 0
+        ? <p className="drill-hint">Not charted: {flaggedYears.join(', ')} — no bracket tables for that year's filing status.</p>
+        : undefined}
     />
   )
 }

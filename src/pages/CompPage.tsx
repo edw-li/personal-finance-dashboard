@@ -222,7 +222,7 @@ export default function CompPage() {
           <div className="comp-summary">
             <ChartCard inlineTools scrollLegend
               title={TC_CHART_LABEL}
-              hint="Base salary stacked under the unvested equity value each review statement gives — this app's total-comp proxy; the line is the server's own total."
+              hint="Base salary stacked under the unvested equity value each review statement gives — this app's total-comp proxy: the base each review landed on, under an equity value that already includes that review's new grants. The sheet has no TC column, so the proxy stands in for one; the line is the server's own total."
               ariaLabel="Stacked bar chart of base salary and the stated unvested equity value per comp review, with total comp as a line"
               option={trajectory}
               empty="No comp reviews yet — record one in Manage."
@@ -235,20 +235,14 @@ export default function CompPage() {
               // data" would be the one thing the eye is on claiming to be current.
               busy={busy || events === null}
               onLegendChange={(selected) => setTcLegend((current) => ({ ...current, ...selected }))}
+              // How the proxy is built is standing copy, in the hint (2026-12-15 calmer chart cards).
               footer={
                 events !== null && events.length === 0 ? (
                   // The empty sentence names Manage; this is the door (2026-09-13 polish spec §14).
                   <button type="button" className="button" onClick={() => views.setSection('manage')}>
                     Record a comp review in Manage
                   </button>
-                ) : (
-                  <p className="drill-hint">
-                    Total comp as this app defines it: the base each review landed on, stacked under
-                    the unvested equity value its statement gives, which already includes that
-                    review&apos;s new grants (the sheet has no TC column — this is the proxy, and the
-                    line is the server&apos;s own total).
-                  </p>
-                )
+                ) : undefined
               }
             />
             <ReviewAndVests events={events} schedule={schedule} openVesting={() => views.setSection('vesting')} />

@@ -705,7 +705,7 @@ export default function SpendingPage() {
             inlineTools
             scrollLegend
             title={`Monthly entries vs take-home — top ${topIds.length} categories + other`}
-            hint="All categories are stacked here, including living, tax and transfers. Select a month for its separate totals and source entries. Sustainable spend is based on your investable assets and withdrawal-rate setting."
+            hint="All categories are stacked here, including living, tax and transfers. Select a month to open its separate totals, breakdown and source entries. Sustainable spend is based on your investable assets and withdrawal-rate setting."
             ariaLabel="Stacked bar chart of all monthly category entries under the net-pay line"
             option={barsOption}
             empty="No spending recorded yet — enter a month to begin."
@@ -746,22 +746,24 @@ export default function SpendingPage() {
                 </button>
               ) : undefined
             }
+            // "Select a month" is the hint's own sentence (2026-12-15 calmer chart cards); what stays in view
+            // changes with the data: the partial-month footnote and the selected month's figures.
             footer={
-              <>
-                {footnote !== null && <p className="drill-hint">{footnote}</p>}
-                {activeDetail && matrix ? (
-                  <p className="drill-hint">
-                    Total {formatCurrency(matrix.totals[detailIndex])} · Net pay{' '}
-                    {formatCurrency(matrix.net_pay[detailIndex])} · Cash savings{' '}
-                    {matrix.savings_rate[detailIndex] === null
-                      ? '—'
-                      : formatPct(matrix.savings_rate[detailIndex], { signed: false })}{' '}
-                    · Selected month. Choose another bar to compare.
-                  </p>
-                ) : (
-                  <p className="drill-hint">Select a month to open its totals and breakdown.</p>
-                )}
-              </>
+              footnote !== null || (activeDetail && matrix) ? (
+                <>
+                  {footnote !== null && <p className="drill-hint">{footnote}</p>}
+                  {activeDetail && matrix && (
+                    <p className="drill-hint">
+                      Total {formatCurrency(matrix.totals[detailIndex])} · Net pay{' '}
+                      {formatCurrency(matrix.net_pay[detailIndex])} · Cash savings{' '}
+                      {matrix.savings_rate[detailIndex] === null
+                        ? '—'
+                        : formatPct(matrix.savings_rate[detailIndex], { signed: false })}{' '}
+                      · Selected month. Choose another bar to compare.
+                    </p>
+                  )}
+                </>
+              ) : undefined
             }
           />
 
@@ -814,7 +816,7 @@ export default function SpendingPage() {
             <ChartCard
               inlineTools
               title={`Where ${flowPeriod.label} went`}
-              hint="Net pay fanned out across the period's categories, wearing the stacked chart's colors; green Saved is what was left. A deficit period adds a hatched red Drawdown source covering the overspend. Year covers only the months with both take-home and spending entered, so its Saved matches the Overview's cash saved: transfers stay out, and a category whose refunds outweighed its spending flows in as Refunds & credits."
+              hint="Net pay fanned out across the period's categories, wearing the stacked chart's colors; green Saved is what was left. A deficit period adds a hatched red Drawdown source covering the overspend. Hover a node to trace its flows; drill a month on the top chart and this card follows it. Year covers only the months with both take-home and spending entered, so its Saved matches the Overview's cash saved: transfers stay out, and a category whose refunds outweighed its spending flows in as Refunds & credits."
               ariaLabel={`Sankey flow of where ${flowPeriod.label} went, from net pay into categories and savings`}
               // A year short of twelve matched months says which months it is (2026-09-23 spec
               // §C1): its Saved is the Overview's cash saved over those same months.
@@ -843,16 +845,15 @@ export default function SpendingPage() {
                   onChange={setFlowMode}
                 />
               }
+              // What the year's window leaves out, named like the Overview money flow's. How to use the
+              // flow is standing copy, in the hint (2026-12-15 calmer chart cards).
               footer={
-                <>
-                  {/* What the year's window leaves out, named like the Overview money flow's. */}
-                  {flowPeriod.window?.spendingLeftOut && <p className="drill-hint">{flowPeriod.window.spendingLeftOut}</p>}
-                  {flowPeriod.window?.takeHomeLeftOut && <p className="drill-hint">{flowPeriod.window.takeHomeLeftOut}</p>}
-                  <p className="drill-hint">
-                    Hover a node to trace its flows; drill a month on the top chart and this
-                    card follows it.
-                  </p>
-                </>
+                flowPeriod.window?.spendingLeftOut || flowPeriod.window?.takeHomeLeftOut ? (
+                  <>
+                    {flowPeriod.window?.spendingLeftOut && <p className="drill-hint">{flowPeriod.window.spendingLeftOut}</p>}
+                    {flowPeriod.window?.takeHomeLeftOut && <p className="drill-hint">{flowPeriod.window.takeHomeLeftOut}</p>}
+                  </>
+                ) : undefined
               }
             />
           )}
@@ -888,7 +889,7 @@ export default function SpendingPage() {
           <ChartCard
             inlineTools
             title="Savings rate"
-            hint="Two readings of the same month. Total counts the payroll deductions — 401(k), ESPP, HSA — that never reach your take-home; Cash is what was left of the paycheck: (net pay − living spend − tax paid) ÷ net pay. Above the zero line you saved, below it you overspent."
+            hint="Two readings of the same month. Total counts the payroll deductions — 401(k), ESPP, HSA — that never reach your take-home; Cash is what was left of the paycheck: (net pay − living spend − tax paid) ÷ net pay. Transfers to your own accounts are not counted as money gone; tax payments are, on both lines. Above the zero line you saved, below it you overspent."
             ariaLabel="Line chart of the monthly total and cash savings rates around a zero baseline"
             option={savingsOption}
             empty="No months entered yet."
@@ -901,12 +902,6 @@ export default function SpendingPage() {
             zoomWindow={zoomWindow}
             selectionAdapter={params => typeof params.dataIndex === 'number' ? periodSelection(params.dataIndex) : null}
             rowSelection={(_, index) => periodSelection(index)}
-            footer={
-              <p className="drill-hint">
-                Transfers to your own accounts are not counted as money gone; tax payments
-                are, on both lines.
-              </p>
-            }
           />
 
           <section className="card span-6 category-changes">
@@ -981,7 +976,7 @@ export default function SpendingPage() {
             title="Month × category heatmap"
             inlineTools
             independentRangeLabel="Full recorded history"
-            hint="Row: each category on its own 0 → max scale. vs average: orange = above its trailing 12-month average, blue = below (blank until six prior months exist). Absolute: one shared dollar scale. Rows are ordered by all-time total; categories that never spent are hidden until asked for."
+            hint="Row: each category on its own 0 → max scale. vs average: orange = above its trailing 12-month average, blue = below (blank until six prior months exist). Absolute: one shared dollar scale. Blank cells have no entry — or, in vs average, too little history to compare. Select a colored cell to see its amount and month. Rows are ordered by all-time total; categories that never spent are hidden until asked for."
             ariaLabel="Heatmap of spend per category per month"
             option={heatmapOpt}
             empty="No months entered yet."
@@ -1038,14 +1033,11 @@ export default function SpendingPage() {
                 </button>
               ) : undefined
             }
+            // What a blank cell means is standing copy, in the hint (2026-12-15 calmer chart cards); the
+            // partial-month footnote and the rows that are not living spend change with the data.
             footer={
-              !heatmapOpt ? undefined : (
+              !heatmapOpt || (footnote === null && nonLiving.length === 0) ? undefined : (
                 <>
-                  <p className="drill-hint">
-                    {heatmapMode === 'vsAverage'
-                      ? 'Blank cells have no entry or too little history to compare.'
-                      : 'Blank cells have no entry. Select a colored cell to see the amount and month.'}
-                  </p>
                   {footnote !== null && <p className="drill-hint">{footnote}</p>}
                   {nonLiving.length > 0 && (
                     <p className="drill-hint">

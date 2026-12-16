@@ -59,7 +59,7 @@ export default function HeatTreemapCard({ holdings, owner = null, refreshKey = 0
     }
   }
   return <ChartCard inlineTools title="Holding performance · industry coverage"
-    hint="Area is priced market value; color is performance. Fund industries remain unknown. Select a ticker to inspect it."
+    hint="Area is priced market value; color is performance — orange for a loss, blue for a gain, capped at ±50%. Fund industries remain unknown, and unknown industries stay visible. Select a ticker to inspect it."
     ariaLabel="Holdings grouped by known industry and unknown exposure" option={heat} empty="No priced holdings yet."
     exportName="holdings-industry-performance" csv={() => heatTreemapCsv(industryHoldings)} height={360}
     error={classificationError === null ? null : `Industry records unavailable: ${classificationError}`}
@@ -71,6 +71,5 @@ export default function HeatTreemapCard({ holdings, owner = null, refreshKey = 0
       // The tile IS the holding: its dialog's title dot is the colour the tile was drawn in — its performance's (D42).
       // A Table row has no click to read, and carries none.
       return selection === null ? null : withColorOf(selection, event)
-    }} rowSelection={(row) => holdingSelection(String(row[1]))}
-    footer={heat !== null ? <p className="hint">Orange = loss, blue = gain, with color capped at ±50%. Unknown industries remain visible.</p> : undefined} />
+    }} rowSelection={(row) => holdingSelection(String(row[1]))} />
 }

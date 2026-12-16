@@ -2431,8 +2431,12 @@ describe('PaycheckPage — the flow card', () => {
     // The caption says what the colours mean NOW (2026-09-23 spec §C2): net pay is the grey
     // take-home, and the kept lines (Roth, after-tax 401(k), HSA) are not all green, so "green is
     // what you keep" would be wrong. Withholding, Traditional 401(k) and ESPP wear the registry
-    // colours they wear across the app.
-    const caption = screen.getByText(/Gray is the check itself/).textContent ?? ''
+    // colours they wear across the app. The legend is standing copy, so it rides the title's ⓘ
+    // (2026-12-15 calmer chart cards), not a paragraph under the flow.
+    expect(screen.queryByText(/Gray is the check itself/)).toBeNull()
+    fireEvent.focus(screen.getByRole('button', { name: /^About The table's own/ }))
+    const caption = screen.getByRole('tooltip').textContent ?? ''
+    expect(caption).toContain('Gray is the check itself')
     expect(caption).toContain('the net pay that reaches your account')
     expect(caption).toContain('withholding wears the tax color')
     expect(caption).toContain('Traditional 401(k) and ESPP their savings colors')
@@ -2454,6 +2458,9 @@ describe('PaycheckPage — the flow card', () => {
     // is not on the page.
     expect(screen.queryByText(/Gray is the check itself/)).toBeNull()
     expect(screen.queryByText(/Hover a node to trace its flows/)).toBeNull()
+    // Nor does the ⓘ, where the legend lives while there is a chart.
+    fireEvent.focus(screen.getByRole('button', { name: /^About The table's own/ }))
+    expect(screen.getByRole('tooltip').textContent).not.toMatch(/Gray is the check itself|Hover a node/)
   })
 
   it("names the sankey for assistive tech and offers the card's export row", async () => {

@@ -809,7 +809,7 @@ export default function PortfolioPage() {
                 inlineTools
                 scrollLegend
                 actions={<span className="badge">Household</span>}
-                hint="Value vs cost basis, checkpointed weekly after Monday's close. The pinging dot is the live value at the latest prices. Same deposits in VOO invests every inferred contribution in VOO as it lands — the fair comparison. The line above the chart compares like with like: on All, the portfolio against the same deposits in VOO; over a shorter range, against the same money in VOO — the portfolio's value when the range opens, grown at VOO's rate, plus every deposit since. S&P 500 — starting balance only invests just the first week's balance; it stays off until you pick it in the legend. Estimated: contributions inferred from weekly cost-basis changes; dividends excluded on the VOO leg. Dated buys and sells ride the line; the ticks along the bottom mark weeks with logged dividends and older ex-dividend dates of securities held then or now (per-share only — dollar amounts that old are unknowable from undated imports)."
+                hint="Value vs cost basis, checkpointed weekly after Monday's close. The pinging dot is the live value at the latest prices. Same deposits in VOO invests every inferred contribution in VOO as it lands — the fair comparison. The line above the chart compares like with like: on All, the portfolio against the same deposits in VOO; over a shorter range, against the same money in VOO — the portfolio's value when the range opens, grown at VOO's rate, plus every deposit since. S&P 500 — starting balance only invests just the first week's balance and never adds later contributions, which is why it stays off until you pick it in the legend. Estimated: contributions inferred from weekly cost-basis changes; dividends excluded on the VOO leg. Dated buys and sells ride the line; the ticks along the bottom mark weeks with logged dividends and older ex-dividend dates of securities held then or now (per-share only — dollar amounts that old are unknowable from undated imports)."
                 ariaLabel="Line chart of portfolio value against cost basis and benchmark lines, weekly"
                 option={performanceOption}
                 lede={performanceLedeLine === null ? undefined : (
@@ -829,31 +829,22 @@ export default function PortfolioPage() {
                 onDataZoom={onZoomWindow}
                 onWidth={onChartWidth}
                 zoomWindow={zoomWindow}
+                // How the two benchmark legs are built (2026-09-23 spec §C8) is standing copy, so it
+                // rides the hint above (2026-12-15 calmer chart cards); the result line is the lede.
                 footer={
-                  <>
-                    {/* True whether or not there is a history to draw, and only once a chip has
-                      actually narrowed the rest of the page (spec §5 — on All it would be
-                      noise). What the scope row's ⓘ already says is not repeated; what is left
-                      is the part that only makes sense standing on this card — which panels the
-                      chips DO scope, and the dot that goes missing. */}
-                    {owner !== null && (
-                      <p className="hint">
-                        The owner chips scope holdings, allocation, dividends, transactions and
-                        realized gains — not this chart, the sparklines or price refresh, which
-                        always cover the whole household. Person views omit the live price dot
-                        because the history is household-wide.
-                      </p>
-                    )}
-                    {/* Two benchmark legs, one distinction: the contribution-matched line adds
-                      every inferred flow; the other invests only the STARTING balance. Said
-                      here so neither gap reads as outperformance (2026-09-23 spec §C8). */}
+                  /* True whether or not there is a history to draw, and only once a chip has
+                    actually narrowed the rest of the page (spec §5 — on All it would be
+                    noise). What the scope row's ⓘ already says is not repeated; what is left
+                    is the part that only makes sense standing on this card — which panels the
+                    chips DO scope, and the dot that goes missing. */
+                  owner !== null ? (
                     <p className="hint">
-                      Same deposits in VOO adds each inferred contribution to VOO as it lands —
-                      the fair comparison. S&amp;P 500 — starting balance only invests just the
-                      first week&rsquo;s balance; later contributions are not added to it, which
-                      is why it is off until you pick it in the legend.
+                      The owner chips scope holdings, allocation, dividends, transactions and
+                      realized gains — not this chart, the sparklines or price refresh, which
+                      always cover the whole household. Person views omit the live price dot
+                      because the history is household-wide.
                     </p>
-                  </>
+                  ) : undefined
                 }
               />
             </LocalSectionPanel>

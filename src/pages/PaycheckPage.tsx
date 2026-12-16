@@ -289,7 +289,10 @@ function FlowPanel({ data, nodes, link, option }: CheckPreview & { option: Retur
   return (
     <ChartCard inlineTools
       title="Where each check goes"
-      hint="The table's own figures drawn as a flow — gross splits into pre-tax deductions and taxable, taxable into withholding and post-tax, post-tax into contributions and net pay. Amounts match the table exactly."
+      // The node legend rides the hint (2026-12-15 calmer chart cards), and only while there is a chart:
+      // under the empty sentence it would explain node colours and a hover affordance for a sankey that
+      // is not on the page (the table beside it is the surface to read instead).
+      hint={`The table's own figures drawn as a flow — gross splits into pre-tax deductions and taxable, taxable into withholding and post-tax, post-tax into contributions and net pay. Amounts match the table exactly.${option === null ? '' : ' Gray is the check itself — gross, taxable, post-tax — and the net pay that reaches your account. Each colored node is a deduction on its own fixed color: withholding wears the tax color, Traditional 401(k) and ESPP their savings colors, as they do across the app. Hover a node to trace its flows.'}`}
       ariaLabel="Sankey flow of one paycheck from gross to net"
       option={option}
       empty="This profile's deductions exceed pay — see the table."
@@ -307,19 +310,6 @@ function FlowPanel({ data, nodes, link, option }: CheckPreview & { option: Retur
       height={280}
       // Half the summary grid, beside the waterfall it draws (2026-09-13 polish spec §12).
       span={6}
-      // The legend describes the CHART, so it goes when the chart does: under the empty
-      // sentence it was explaining node colours and a hover affordance for a sankey that
-      // is not on the page (the table beside it is the surface to read instead).
-      footer={
-        option === null ? undefined : (
-          <p className="drill-hint">
-            Gray is the check itself — gross, taxable, post-tax — and the net pay that reaches
-            your account. Each colored node is a deduction on its own fixed color: withholding
-            wears the tax color, Traditional 401(k) and ESPP their savings colors, as they do
-            across the app. Hover a node to trace its flows.
-          </p>
-        )
-      }
     />
   )
 }

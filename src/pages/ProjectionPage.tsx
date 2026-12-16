@@ -151,7 +151,7 @@ export default function ProjectionPage() {
             <div className="projection-workspace">
               <div className="projection-chart-area">
                 <ChartCard inlineTools scrollLegend title="Projected investable balance"
-                  hint="The projected line compounds at your assumptions; the bands show the middle 50% and 80% of simulated balances. Select a month for exact values. Reach dates and probabilities stay the same when you change chart dollars."
+                  hint="The projected line compounds at your assumptions; the bands show the middle 50% and 80% of simulated balances. Select a month for exact values. Reach dates and probabilities stay the same when you change chart dollars, and inputs and headline targets stay in starting-month dollars. Growth only excludes contributions, vests and withdrawals. The central line uses a constant assumed return; simulated paths vary around it. Scenarios with the same Horizon (years) setting share the same 500 simulated paths, so a difference between them is what you changed; a later plan-until year only adds months to each path."
                   ariaLabel={`Projected investable balance over the next ${data.years} years`} option={chart} busy={sandbox.busy}
                   empty="Nothing to chart at this horizon." exportName={`projection-${display.display_dollars}-dollars`}
                   csv={() => projectionCsv(display, references)} height={400} fill zoomable
@@ -175,7 +175,10 @@ export default function ProjectionPage() {
                   // Advisory sentences about what the model ran with — the tax-warnings register:
                   // nothing failed, so never an error banner; the card's own muted header strip.
                   lede={data.warnings.length > 0 ? data.warnings.map((warning) => <p key={warning}>{warning}</p>) : undefined}
-                  footer={<p className="drill-hint">{display.display_dollars === 'future' ? 'Future dollars include the modeled price inflation in each month; the target rises by the same factor.' : `Today's dollars express buying power at ${formatMonth(data.start_month)}.`} Inputs and headline targets stay in that starting dollar basis. Growth only excludes contributions, vests and withdrawals. {log ? 'Paths that ran out are drawn at the axis floor. ' : ''}The central line uses a constant assumed return; simulated paths vary around it. Scenarios with the same Horizon (years) setting share the same 500 simulated paths, so a difference between them is what you changed; a later plan-until year only adds months to each path.{unknownPinInflation ? ' A pinned scenario has no inflation assumption, so its future-dollar line is unavailable. Its starting-dollar results remain in the comparison table.' : ''}</p>} />
+                  // The method sentences that never change are the hint's (2026-12-15 calmer chart cards); what
+                  // stays in view follows the chart's own state: the dollar basis on show and its start month, the
+                  // log floor, and a pin the future-dollar line cannot draw.
+                  footer={<p className="drill-hint">{display.display_dollars === 'future' ? 'Future dollars include the modeled price inflation in each month; the target rises by the same factor.' : `Today's dollars express buying power at ${formatMonth(data.start_month)}.`}{log ? ' Paths that ran out are drawn at the axis floor.' : ''}{unknownPinInflation ? ' A pinned scenario has no inflation assumption, so its future-dollar line is unavailable. Its starting-dollar results remain in the comparison table.' : ''}</p>} />
               </div>
               <aside id="projection-assumptions" className="projection-assumptions" tabIndex={-1} aria-label="Planning assumptions controls">
                 <ScenarioPanel sandbox={sandbox} baseline={sandbox.baseline} people={roster} compact />

@@ -51,7 +51,9 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 it('draws the treemap as a plain chart card with its colour key and metric toggle, no accordion', async () => {
   render(<MemoryRouter><HeatTreemapCard holdings={[VOO]} /></MemoryRouter>)
   expect(await screen.findByLabelText('Holdings grouped by known industry and unknown exposure')).toBeTruthy()
-  expect(screen.getByText(/Orange = loss, blue = gain/)).toBeTruthy()
+  // The colour key is standing copy, so it lives behind the title's ⓘ (2026-12-15 calmer chart cards).
+  fireEvent.focus(screen.getByRole('button', { name: /^About Area is priced/ }))
+  expect(screen.getByRole('tooltip').textContent).toContain('orange for a loss, blue for a gain, capped at ±50%')
   expect(screen.getByRole('group', { name: 'Heat metric' })).toBeTruthy()
   expect(document.querySelector('details')).toBeNull()
   expect(fetchClassifications).toHaveBeenCalledTimes(1)

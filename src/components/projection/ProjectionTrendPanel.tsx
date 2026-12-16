@@ -40,7 +40,8 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
   const extended = fit && last && last < addMonths(startMonth, years * 12)
   const hidden = history?.net_worth.filter(v => Number(v) <= 0).length ?? 0
   return <ChartCard inlineTools scrollLegend title="Net worth trend — a curve fitted to your recorded history"
-    hint="A quadratic least-squares fit uses all recorded snapshots in nominal dollars. Equal steps on the log scale represent equal multiples. The span controls only the extension, independently of your planning horizon."
+    // The units the footer used to repeat ("Nominal dollars · Log scale") are named in this hint's first sentence.
+    hint="A quadratic least-squares fit uses all recorded snapshots in nominal dollars, drawn on a log scale. Equal steps on the log scale represent equal multiples. The span controls only the extension, independently of your planning horizon."
     lede={fit ? `The curve uses recorded balances only. ${extended ? 'The dashed extension through ' + formatMonth(addMonths(startMonth, years * 12)) + ' is not a forecast.' : 'The selected horizon ends within recorded history.'}` : undefined}
     ariaLabel={fit && !extended ? 'Net worth history and fitted trend, on a log scale' : fit === null ? 'Net worth history as dots, on a log scale' : `Net worth history with a fitted trend extended ${years} years forward, on a log scale`}
     // A span redraws the fit over a different stretch of time: the old stretch dissolves into the new.
@@ -61,7 +62,6 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
           <span>Recorded − fitted <b>{difference}</b></span>
         </div>
       )}
-      {option && <span>Nominal dollars · Log scale</span>}
       {history && !fit && <span>The polynomial trendline needs at least three snapshots — showing the history alone.</span>}
       {hidden > 0 && <strong role="status">{hidden} recorded {hidden === 1 ? 'value' : 'values'} at or below $0 cannot appear on the log axis. See Table for all values.</strong>}
       <button type="button" className="button" onClick={onPlan}>Planning workspace →</button>
