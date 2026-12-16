@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { flushSync } from 'react-dom'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
@@ -37,6 +37,8 @@ import InfoHint from '../InfoHint'
 import { windowWords } from '../overview/ytd'
 import { useToast } from '../ToastProvider'
 import Disclosure from '../Disclosure'
+import { revealInBox } from '../tableScrollDom'
+import { useScrollEdges } from '../useScrollEdges'
 import BudgetSuggestions from './BudgetSuggestions'
 import { isPartialMonth } from '../../charts/partial'
 import {
@@ -59,6 +61,54 @@ function subscribeLayout(change: () => void) {
 
 function isInlineLayout() {
   return window.matchMedia?.(inlineHistoryQuery).matches ?? false
+}
+
+const VISIBLE_BUDGET_ROWS = 5
+
+function BudgetRows({ children, label, selected, inline }: {
+  children: ReactElement[]
+  label: string
+  selected?: number
+  inline?: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const capped = children.length > VISIBLE_BUDGET_ROWS
+  const order = children.map(row => row.key).join(',')
+  useScrollEdges(ref, capped, 'xy')
+
+  useLayoutEffect(() => {
+    const box = ref.current
+    if (!box || !capped) return
+    const entries = Array.from(box.querySelectorAll<HTMLElement>('.budget-entry'))
+    const active = entries.find(entry => entry.dataset.budgetCategory === String(selected))
+    const expanded = inline ? active : undefined
+    // Wrapped names, density and the effective date can all change a row's height.
+    // On narrow screens allow enough space to read one expanded entry in full.
+    const sample = entries.filter(entry => entry !== expanded).slice(0, VISIBLE_BUDGET_ROWS)
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(box).rowGap) || 0
+      const rows = sample.reduce((h, entry) => h + entry.getBoundingClientRect().height, 0)
+      const height = Math.max(rows + gap * (sample.length - 1), expanded?.getBoundingClientRect().height ?? 0)
+      if (height > 0) box.style.setProperty('--budget-list-height', Math.ceil(height) + 'px')
+    }
+    measure()
+    // A link from History or a new sort can place the selection below the fold.
+    if (active) revealInBox(box, active)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    for (const entry of sample) observer?.observe(entry)
+    if (expanded) observer?.observe(expanded)
+    return () => {
+      observer?.disconnect()
+      box.style.removeProperty('--budget-list-height')
+    }
+  }, [capped, order, selected, inline])
+
+  return (
+    <div ref={ref} className="budget-rows" role={capped ? 'region' : undefined}
+      aria-label={capped ? label : undefined} tabIndex={capped ? 0 : undefined}>
+      {children}
+    </div>
+  )
 }
 
 interface EditorState {
@@ -631,7 +681,7 @@ export default function BudgetPanel({
             options={[{ value: 'over', label: 'Over by most' }, { value: 'near', label: 'Near limit', badge: near.length }, { value: 'all', label: 'All categories' }]} />
           <div className="budget-workspace">
             <div>
-              <div className="budget-rows">
+              <BudgetRows key={month + mode} label="Budgeted categories" selected={current?.category.id} inline={inlineHistory}>
                 {ordered.map(({ category, since, spent, progress }) => (
                   <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
                     <div className="budget-row">
@@ -678,7 +728,7 @@ export default function BudgetPanel({
                     {inlineHistory && current?.category.id === category.id && history}
                   </div>
                 ))}
-              </div>
+              </BudgetRows>
               {mode === 'near' && <p className="drill-hint">{near.length === 0 && 'No categories near the limit. '}Near limit includes 90–100% of a positive budget.</p>}
             </div>
             {!inlineHistory && history}
@@ -736,7 +786,7 @@ export default function BudgetPanel({
             ? `No budget yet (${unbudgeted.length})`
             : `No budget in force for ${formatMonth(month)} (${unbudgeted.length})`
         const rows = (
-          <div className="budget-rows">
+          <BudgetRows label="Categories without a budget">
             {unbudgeted.map(({ category }) => (
               <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
                 <div className="budget-row budget-row-unbudgeted">
@@ -745,7 +795,7 @@ export default function BudgetPanel({
                 </div>
               </div>
             ))}
-          </div>
+          </BudgetRows>
         )
         // A disclosure only while budgets exist above it (spec §11); with none, getting one set IS
         // the card's job, so the list is open and plain.

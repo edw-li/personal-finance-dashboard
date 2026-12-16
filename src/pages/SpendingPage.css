@@ -1,8 +1,13 @@
 /* chip-row/chip moved to panels.css — the net-worth drill-down picker uses them too. */
 
-.yearly-scroll {
-  overflow-x: auto;
+.table-scroll.yearly-scroll { max-height: clamp(16rem, 46vh, 26rem); }
+.yearly-scroll .col-identity {
+  min-width: min(10rem, 37cqi);
+  max-width: min(18rem, 37cqi);
+  overflow-wrap: anywhere;
 }
+.yearly-scroll .num { white-space: nowrap; }
+.yearly-scroll tbody + tbody tr:first-child td { border-top: 1px solid var(--border); }
 
 /* Keep the comparison near the selected row as the list expands. */
 .spending-trends .chart-card:has(.comparison-picker) {

@@ -1058,13 +1058,13 @@ export default function SpendingPage() {
               Yearly rollups
               <InfoHint text="Category totals per calendar year, with Total and Net pay, over every month that has anything entered. Living spend, Tax paid, Transfers and both savings rates cover only the months with BOTH spending and net pay — the Months matched row counts them, which is why those four need not add up to Total." />
             </h2>
-            <div className="yearly-scroll">
+            <TableScroll label="Yearly rollups" className="yearly-scroll">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Category</th>
+                    <th scope="col" className="col-identity">Category</th>
                     {yearly?.years.map((y) => (
-                      <th key={y.year} className="num">
+                      <th scope="col" key={y.year} className="num">
                         {y.year}
                       </th>
                     ))}
@@ -1073,7 +1073,7 @@ export default function SpendingPage() {
                 <tbody>
                   {matrix?.categories.map((category) => (
                     <tr key={category.id}>
-                      <td>
+                      <td className="col-identity">
                         {category.name}
                         {/* The kind is the REASON this row is missing from living spend, so
                             it belongs on the same line as the numbers (spec §1). */}
@@ -1095,9 +1095,10 @@ export default function SpendingPage() {
                     </tr>
                   ))}
                 </tbody>
-                <tfoot>
+                {/* Keep all eight summary rows in the scroll flow. TableScroll pins a single footer. */}
+                <tbody aria-label="Annual totals and savings">
                   <tr>
-                    <td>Living spend</td>
+                    <td className="col-identity">Living spend</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {formatCurrency(y.living_total)}
@@ -1105,7 +1106,7 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td>Tax paid</td>
+                    <td className="col-identity">Tax paid</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {formatCurrency(y.tax_total)}
@@ -1113,7 +1114,7 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td>Transfers</td>
+                    <td className="col-identity">Transfers</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {formatCurrency(y.transfer_total)}
@@ -1121,7 +1122,7 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td style={{ fontWeight: 600 }}>Total</td>
+                    <td className="col-identity" style={{ fontWeight: 600 }}>Total</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num" style={{ fontWeight: 600 }}>
                         {formatCurrency(y.total)}
@@ -1129,7 +1130,7 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td>Net pay</td>
+                    <td className="col-identity">Net pay</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {formatCurrency(y.net_pay_total)}
@@ -1137,7 +1138,7 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td>Savings rate — total</td>
+                    <td className="col-identity">Savings rate — total</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {formatPct(y.total_savings_rate, { signed: false })}
@@ -1145,7 +1146,7 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td>Savings rate — cash</td>
+                    <td className="col-identity">Savings rate — cash</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {formatPct(y.savings_rate, { signed: false })}
@@ -1153,16 +1154,16 @@ export default function SpendingPage() {
                     ))}
                   </tr>
                   <tr>
-                    <td>Months matched</td>
+                    <td className="col-identity">Months matched</td>
                     {yearly?.years.map((y) => (
                       <td key={y.year} className="num">
                         {y.months_matched ?? '—'}
                       </td>
                     ))}
                   </tr>
-                </tfoot>
+                </tbody>
               </table>
-            </div>
+            </TableScroll>
           </div>
           )}
         </LocalSectionPanel>

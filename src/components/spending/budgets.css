@@ -11,6 +11,23 @@
   gap: 0.55rem 0.75rem;
 }
 
+@media screen {
+  .budget-rows[role="region"] {
+    max-height: var(--budget-list-height);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding-right: .45rem;
+    scroll-padding-block: 4px;
+  }
+  .budget-rows[role="region"] .budget-entry { scroll-margin-top: 0; }
+  .budget-rows[role="region"] :focus-visible { outline-offset: -2px; }
+}
+@media screen and (forced-colors: none) {
+  .budget-rows[data-scroll-more~="bottom"] {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+  }
+}
+
 .budget-row {
   display: grid;
   grid-template-columns: subgrid;

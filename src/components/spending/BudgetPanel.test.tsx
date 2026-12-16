@@ -1008,3 +1008,34 @@ it('puts the detail inside the chosen row on small screens and lets it collapse'
     vi.unstubAllGlobals()
   }
 })
+
+it('limits the list to five measured entries, keeping every category and dropping the cap on a short filter', () => {
+  const categories = Array.from({ length: 7 }, (_, i) => ({
+    ...matrix.categories[0], id: i + 1, name: 'Category ' + (i + 1), sort_order: i, slug: 'item-' + i,
+  }))
+  const data = {
+    ...matrix, categories,
+    series: categories.map(({ id }) => ({
+      category_id: id, values: ['0', id <= 5 ? '95' : '30'], budgets: ['100', '100'],
+    })),
+  }
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, 300, this.classList.contains('budget-entry') ? 60 : 0)
+  })
+  try {
+    render(<AsInTheApp><BudgetPanel matrix={data} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+    const list = screen.getByRole('region', { name: 'Budgeted categories' })
+    expect(list.tabIndex).toBe(0)
+    expect(list.style.getPropertyValue('--budget-list-height')).toBe('300px')
+    expect(within(list).getAllByRole('meter')).toHaveLength(7)
+    fireEvent.click(within(list).getByRole('button', { name: 'Category 7' }))
+    expect(screen.getByLabelText('Category detail').textContent).toContain('Category 7')
+    fireEvent.click(screen.getByRole('button', { name: /Near limit/ }))
+    expect(screen.getAllByRole('meter')).toHaveLength(5)
+    expect(screen.queryByRole('region', { name: 'Budgeted categories' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All categories' }))
+    expect(screen.getByLabelText('Category detail').textContent).toContain('Category 7')
+  } finally {
+    rect.mockRestore()
+  }
+})
