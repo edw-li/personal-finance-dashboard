@@ -12,15 +12,18 @@ import { revealInBox } from '../tableScrollDom'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { flashElement, useEscapeCancel } from '../feedback/reveal'
+import Dialog from '../dialog/Dialog'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
+import { useFormDialog } from '../feedback/useFormDialog'
+import { flashElement } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
 import { useRecordFeedback } from './useRecordFeedback'
 import type { DividendOut, SecurityOut } from '../../types/api'
 import { canonicalAmount } from '../../utils/amount'
-import { formatCurrency, formatDate, formatShares } from '../../utils/format'
+import { formatCurrency, formatDate, formatMonth, formatShares } from '../../utils/format'
 import { todayIso } from '../../utils/months'
-import { incomeStats, monthlyIncomeCsv, monthlyIncomeOption } from './dividendChartOptions'
+import { incomeStats, monthlyIncomeCsv, monthlyIncomeOption, monthlyIncomeSums } from './dividendChartOptions'
 import { defaultOpenMonth, entriesLabel, groupDividendsByMonth, monthKeyOf, monthsLabel } from './dividendMonths'
 import { FeedBanner } from '../shell/Feed'
 import './portfolio.css'
@@ -149,6 +152,7 @@ export default function DividendsPanel({
   onChanged: () => void | Promise<void>
 }) {
   const [form, setForm] = useState<FormState>(EMPTY)
+  const [pendingDraft, setPendingDraft] = useState<FormState | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   // True while the form holds a just-saved row's context rather than a blank slate — the
   // one piece of state the carry-forward cue and the submit label read.
@@ -163,17 +167,30 @@ export default function DividendsPanel({
     if (busy) return
     feedback.focusRow(editingId)
     setEditingId(null)
-    setForm(EMPTY)
+    setForm(pendingDraft ?? EMPTY)
+    setPendingDraft(null)
     feedback.begin(EMPTY)
     setKept(false)
     setError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  const editor = useFormDialog({
+    id: 'portfolio:dividend', formRef: editorRef, status: saveState.status,
+    editing: editingId !== null, onCancelEdit: cancelEdit, dirty: feedback.dirty,
+    stayOpenAfterAdd: true, title: editingId === null ? 'Add dividend' : 'Edit dividend',
+    size: 'l',
+  })
+  const draft = editingId === null && feedback.dirty
   const accountNote = newAccountNote(form.account, accounts, primaryName)
   // Only the CHART option is memoized (EChart keys its notMerge setOption on [option], so
   // a fresh object per keystroke in the form below would redraw it); the tiles are plain
   // numbers and memoizing them would buy nothing.
-  const chart = useMemo(() => monthlyIncomeOption(dividends, todayIso()), [dividends])
+  const [selectedMonth, setSelectedMonth] = useState('')
+  const today = todayIso()
+  const income = useMemo(() => monthlyIncomeSums(dividends, today) ?? [], [dividends, today])
+  const index = income.findIndex(item => item.month === selectedMonth)
+  const selected = income[index]
+  const previous = income[index - 1]
+  const chart = useMemo(() => monthlyIncomeOption(dividends, today, selected?.month), [dividends, today, selected?.month])
   const stats = incomeStats(dividends, todayIso())
   // The ledger as months (2026-09-24 table-scroll spec §4): 378 entries on production made this card
   // ~19 screens tall; grouped, it is one line a month inside a capped box.
@@ -212,6 +229,7 @@ export default function DividendsPanel({
     setOpen(next)
   }
   const toggleMonth = (key: string) => {
+    if (selected && monthKeyOf(selected.month) === key && open.has(key)) setSelectedMonth('')
     const next = new Set(open)
     if (next.has(key)) next.delete(key)
     else next.add(key)
@@ -340,7 +358,23 @@ export default function DividendsPanel({
     }
   }, [glides])
 
+  const pickMonth = (month: string) => {
+    setSelectedMonth(month)
+    if (!month) return
+    const key = monthKeyOf(month)
+    if (!months.some(m => m.key === key)) return
+    openMonth(key)
+    requestAnimationFrame(() => {
+      const box = boxRef.current
+      const group = box?.querySelector<HTMLElement>(`tbody[data-month="${key}"]`)
+      if (!box || !group) return
+      const head = parseFloat(box.style.getPropertyValue('--table-head-h')) || 0
+      box.scrollTop += group.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop - head
+    })
+  }
+
   const startEdit = (dividend: DividendOut) => {
+    if (editingId === null && feedback.dirty) setPendingDraft(form)
     // A new edit moves the reader on: an earlier save's reveal is moot (see pendingReveal).
     pendingReveal.current = null
     setEditingId(dividend.id)
@@ -399,7 +433,8 @@ export default function DividendsPanel({
           // An edit is a one-off correction rather than a session: full reset, create mode
           // back, cue down.
           feedback.focusRow(editingId)
-          setForm(EMPTY)
+          setForm(pendingDraft ?? EMPTY)
+          setPendingDraft(null)
           feedback.saved(EMPTY, null, true)
           setEditingId(null)
           setKept(false)
@@ -410,6 +445,7 @@ export default function DividendsPanel({
         // fallback for a response that carries no id — the tests' mocks resolve {} — so an edit
         // still finds its row. The page never moves, so the caret the create path just parked in
         // the amount box stays in view.
+        setSelectedMonth('')
         openMonth(monthKeyOf(body.pay_date))
         const id = typeof saved?.id === 'number' ? saved.id : editingId
         if (id !== null) pendingReveal.current = { id, ledger: dividends, at: performance.now(), focus: editingId !== null }
@@ -442,7 +478,7 @@ export default function DividendsPanel({
       },
       restoredRow: () => feedback.row(dividend.id),
       focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
-        ?? editorRef.current?.querySelector<HTMLButtonElement>('[type="submit"]') ?? null,
+        ?? editor.slotRef.current,
     }).finally(() => setBusy(false))
   }
 
@@ -488,9 +524,25 @@ export default function DividendsPanel({
             selectionUnit={SELECTION_UNITS.dividendIncome}
             csv={() => monthlyIncomeCsv(dividends, todayIso())}
             height={220}
+            onClick={event => {
+              if (event.dataIndex !== undefined && income[event.dataIndex]) pickMonth(income[event.dataIndex].month)
+            }}
+            footer={<div className="dividend-lookup">
+              <select className="field-input" aria-label="Inspect dividend month" value={selected?.month ?? ''}
+                onChange={event => pickMonth(event.target.value)}>
+                <option value="">Inspect a month</option>
+                {income.slice().reverse().map(row => <option key={row.month} value={row.month}>{formatMonth(row.month)}</option>)}
+              </select>
+              <span aria-live="polite">{selected ? <>
+                <strong>{formatCurrency(selected.amount)}</strong>
+                {previous && <> · {selected.amount > previous.amount ? '+' : ''}{formatCurrency(selected.amount - previous.amount)} vs {formatMonth(previous.month)}</>}
+                {!months.some(item => item.key === monthKeyOf(selected.month)) && ' · No recorded entries'}
+              </> : 'Select a month to reveal its ledger entries.'}</span>
+            </div>}
           />
         </>
       )}
+      <Dialog {...editor.dialogProps}>
       {kept && (
         // role=status: the cue appears in the same beat the focus jumps into the amount
         // box, so a screen-reader user would otherwise never learn why the form is still
@@ -503,7 +555,8 @@ export default function DividendsPanel({
       <form
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="entry-form"
+        hidden={!editor.shown}
+        className="entry-form ledger-editor"
         onSubmit={(e) => {
           e.preventDefault()
           submit()
@@ -566,7 +619,9 @@ export default function DividendsPanel({
           <input className="field-input" value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
         </label>
         <div className="form-actions">
-          <SaveButton className="button" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
+          <FormInsetClose inset={editor} what="new dividend" />
+          <FormInsetDiscard inset={editor} draft={draft} what="new dividend" onDiscard={cancelEdit} />
+          <SaveButton className="button button-primary" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
             {/* The label is the second half of the carry-forward cue: "Add another" is what
                 a form still holding the last row's context is actually about to do. */}
             {editingId !== null ? 'Save changes' : kept ? 'Add another' : 'Add dividend'}
@@ -578,6 +633,7 @@ export default function DividendsPanel({
           )}
         </div>
       </form>
+      </Dialog>
       {dividends.length === 0 ? (
         <p className="empty-note">No dividends recorded.</p>
       ) : (
@@ -592,7 +648,10 @@ export default function DividendsPanel({
               <button
                 type="button"
                 className="button"
-                onClick={() => setOpenMonths(allOpen ? new Set() : new Set(months.map((month) => month.key)), false)}
+                onClick={() => {
+                  if (allOpen) setSelectedMonth('')
+                  setOpenMonths(allOpen ? new Set() : new Set(months.map((month) => month.key)), false)
+                }}
               >
                 {allOpen ? 'Collapse all' : 'Expand all'}
               </button>
@@ -619,6 +678,7 @@ export default function DividendsPanel({
                         screen reader's control — its click bubbles here, so one toggle per press. */}
                     <tr
                       className="dividend-month-row"
+                      aria-current={selected && monthKeyOf(selected.month) === month.key ? 'true' : undefined}
                       onClick={(event) => {
                         uncoverMonth(event.currentTarget.closest('tbody'))
                         toggleMonth(month.key)
@@ -712,6 +772,7 @@ export default function DividendsPanel({
           </TableScroll>
         </>
       )}
+      <FormAddSlot inset={editor} label="+ Add dividend" draftKept={draft && !editor.shown} onOpen={() => feedback.reveal()} />
     </section>
   )
 }

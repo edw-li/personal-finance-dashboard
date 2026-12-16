@@ -49,6 +49,7 @@ export function monthlyIncomeCsv(dividends: DividendOut[], todayIso: string): Ex
 export function monthlyIncomeOption(
   dividends: DividendOut[],
   todayIso: string,
+  selectedMonth?: string,
 ): EChartsOption | null {
   const rows = monthlyIncomeSums(dividends, todayIso)
   if (rows === null) return null
@@ -65,7 +66,8 @@ export function monthlyIncomeOption(
         // Investment/dividend income's registry hue (2026-09-23 spec §C2): the money flow's
         // investment-income node and the calendar's ex-dividend chips wear the same one.
         color: ENTITY.investmentIncome,
-        data: rows.map((r) => r.amount),
+        data: rows.map(r => !selectedMonth || r.month === selectedMonth
+          ? r.amount : { value: r.amount, itemStyle: { opacity: 0.5 } }),
       },
     ],
   }

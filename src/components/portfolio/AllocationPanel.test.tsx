@@ -311,3 +311,17 @@ describe('AllocationPanel — the title dot (D42)', () => {
     }
   })
 })
+
+it('plots only saved target percentages against fractional weights and keeps the signed point gap', async () => {
+  vi.mocked(fetchAllocationData).mockResolvedValue({
+    ...DATA, target_set: { id: 1, scope_key: DATA.scope_key, dimension: DATA.by, state: 'active', updated_at: '',
+      targets: [{ key: 'equity', target_pct: '35', tolerance_pp: '2' }] },
+    drift: [{ key: 'equity', label: 'Equity', market_value: '200.00', weight_pct: '0.4', target_pct: '35',
+      tolerance_pp: '2', drift_pp: '5', drift_amount: '25', outside_tolerance: true, has_unpriced: false }],
+  })
+  renderPanel()
+  expect(await screen.findByText('No saved target')).toBeTruthy()
+  expect(document.querySelectorAll('.weight-target')).toHaveLength(1)
+  expect(document.querySelector<HTMLElement>('.weight-target')?.style.left).toBe('35%')
+  expect(document.querySelector('.allocation-gap .outside')?.textContent).toContain('+5.00')
+})

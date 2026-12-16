@@ -126,3 +126,8 @@
 .ledger-editor .form-actions { padding-top: 12px; border-top: 1px solid var(--border); }
 @media (max-width: 850px) { .entry-form.ledger-editor { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 480px) { .entry-form.ledger-editor { grid-template-columns: minmax(0,1fr); } }
+
+.dividend-lookup { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.dividend-lookup select.field-input { width: auto; max-width: 100%; }
+.dividend-month-row[aria-current="true"] > :is(td,th) { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.dividend-month-row[aria-current="true"] th:first-child { box-shadow: inset 3px 0 var(--accent); }

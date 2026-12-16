@@ -202,6 +202,7 @@ describe('DividendsPanel manual entry', () => {
   it('still posts a hand-entered dividend with the typed values', async () => {
     const onChanged = vi.fn()
     renderPanel([], '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     // fireEvent, not user-event: @testing-library/user-event is not a devDependency here
     // (TransactionsPanel.test.tsx's sanctioned substitution).
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
@@ -211,7 +212,7 @@ describe('DividendsPanel manual entry', () => {
     // "…the per-share amount;…", and getByLabelText reads aria-label too, so the loose
     // regex now matches the hint button as well as this field. Same input, named exactly.
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(vi.mocked(createDividend).mock.calls[0][0]).toMatchObject({
       security_id: 1, account: 'Fidelity', pay_date: '2026-08-03', amount: '4.10',
@@ -221,24 +222,26 @@ describe('DividendsPanel manual entry', () => {
   it('canonicalizes a grouped amount at the wire boundary with no blur', async () => {
     const onChanged = vi.fn()
     renderPanel([], '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-08-03' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '1,050' } })
     // Typed and clicked, never blurred — the belt in submit() is what strips the grouping
     // comma a Decimal column would reject.
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(vi.mocked(createDividend).mock.calls[0][0]).toMatchObject({ amount: '1050' })
   })
 
   it('refuses a whitespace-only amount client-side and focuses Amount', async () => {
     renderPanel([])
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-08-03' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '   ' } })
     // Spaces are not a number: the guard trims, matching TransactionsPanel's. Untrimmed it
     // would reach the API as "" and 422 as an opaque pydantic decimal-parse error.
-    const add = screen.getByRole('button', { name: /add dividend/i })
+    const add = screen.getByRole('button', { name: 'Add dividend' })
     add.focus()
     fireEvent.click(add)
     expect(screen.getByText('Security, pay date and amount are required')).toBeTruthy()
@@ -276,7 +279,7 @@ describe('DividendsPanel editing', () => {
     expect(createDividend).not.toHaveBeenCalled()
     // An edit is a one-off correction: the form resets whole, and the security is free again.
     expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('')
-    expect(screen.getByRole('button', { name: /add dividend/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '+ Add dividend' })).toBeTruthy()
   })
 
   it('Cancel abandons the edit and re-arms the create form', () => {
@@ -301,7 +304,7 @@ describe('DividendsPanel editing', () => {
     // The successful one takes the row away — a stale editingId would PATCH a 404 next save.
     fireEvent.click(screen.getByRole('button', { name: 'Delete this dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(screen.getByRole('button', { name: /add dividend/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '+ Add dividend' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /save changes/i })).toBeNull()
   })
 
@@ -336,12 +339,13 @@ describe('DividendsPanel entry session', () => {
   it('keeps security/account/pay date after an add, clears the payment, focuses amount', async () => {
     const onChanged = vi.fn()
     renderPanel([], '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/account/i), { target: { value: 'Fidelity' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-08-03' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
     fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: 'Q3' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect((screen.getByLabelText(/security/i) as HTMLSelectElement).value).toBe('1')
     expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('Fidelity')
@@ -357,6 +361,7 @@ describe('DividendsPanel entry session', () => {
   it('never resurrects the pre-reset amount when the caret was still in the money box', async () => {
     const onChanged = vi.fn()
     renderPanel([], '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-08-03' } })
     // A REAL focus, not fireEvent.focus: only this moves jsdom's activeElement. The form
@@ -366,7 +371,7 @@ describe('DividendsPanel entry session', () => {
     const amount = screen.getByLabelText('Amount') as HTMLInputElement
     act(() => amount.focus())
     fireEvent.change(amount, { target: { value: '$1,050' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // Here the focus target IS the box the caret is in, so today's transfer fires no blur
     // at all and there is nothing to resurrect. The pin is the guard on that coincidence:
@@ -380,10 +385,11 @@ describe('DividendsPanel entry session', () => {
     // A create that never settles: busy stays true for the rest of the test.
     vi.mocked(createDividend).mockReturnValueOnce(new Promise<never>(() => {}))
     renderPanel([dividend()])
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-08-03' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     // The in-flight save's .then closes over editingId as it was at SUBMIT time, so a
     // mid-flight Edit would have its seed wiped by the reset that lands afterwards — the
     // row buttons are simply shut for the duration (TransactionsPanel's rule).
@@ -403,16 +409,17 @@ describe('DividendsPanel entry session', () => {
   it('drops the kept cue when the security changes', async () => {
     const onChanged = vi.fn()
     renderPanel([], '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2026-08-03' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     expect(screen.getByText(/security, account and date kept/i)).toBeTruthy()
     // The cue names the security as kept; the moment it is changed the sentence is a lie.
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '' } })
     expect(screen.queryByText(/kept/i)).toBeNull()
-    expect(screen.getByRole('button', { name: /add dividend/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add dividend' })).toBeTruthy()
   })
 })
 
@@ -627,10 +634,11 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
   it('opens the month an added entry lands in, keeping the caret in the amount box', async () => {
     const onChanged = vi.fn()
     renderPanel(LEDGER, '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2025-12-20' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // openMonth is set in the same continuation that calls onChanged: wait for its commit too.
     await waitFor(() => expect(monthButton('Dec 2025, 1 entry').getAttribute('aria-expanded')).toBe('true'))
@@ -654,10 +662,11 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
     vi.mocked(createDividend).mockResolvedValueOnce(saved)
     const onChanged = vi.fn()
     const view = renderPanel(LEDGER, '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2025-12-20' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
     // Its month is open, but the refetch has not landed: nothing to bring into view yet.
     expect(revealInBox).not.toHaveBeenCalled()
@@ -691,10 +700,11 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
     vi.mocked(createDividend).mockReturnValueOnce(new Promise<DividendOut>((r) => { resolve = r }))
     const onChanged = vi.fn()
     const view = renderPanel(LEDGER, '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2025-12-20' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     // Mid-flight, the page shows another owner's ledger…
     view.rerender(<DividendsPanel securities={securities} dividends={[MARCH]} annualIncome="432.10" onChanged={onChanged} />)
     await act(async () => resolve(saved))
@@ -716,10 +726,11 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
     vi.mocked(createDividend).mockResolvedValueOnce(saved)
     const onChanged = vi.fn()
     const view = renderPanel(LEDGER, '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2025-12-20' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     const june = document.querySelector<HTMLElement>('tr[data-dividend-id="11"]')!
     const deleteButton = within(june).getByRole('button', { name: 'Delete this dividend' }) as HTMLButtonElement
@@ -738,10 +749,11 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
     vi.mocked(createDividend).mockResolvedValueOnce(saved)
     const onChanged = vi.fn()
     const view = renderPanel(LEDGER, '432.10', onChanged)
+    fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
     fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2025-12-20' } })
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-    fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     const june = document.querySelector<HTMLElement>('tr[data-dividend-id="11"]')!
     const editButton = within(june).getByRole('button', { name: 'Edit this dividend' }) as HTMLButtonElement
@@ -763,10 +775,11 @@ describe('DividendsPanel months (2026-09-24 table-scroll spec §4)', () => {
       vi.mocked(createDividend).mockResolvedValueOnce(saved)
       const onChanged = vi.fn()
       const view = renderPanel(LEDGER, '432.10', onChanged)
+      fireEvent.click(screen.getByRole('button', { name: '+ Add dividend' }))
       fireEvent.change(screen.getByLabelText(/security/i), { target: { value: '1' } })
       fireEvent.change(screen.getByLabelText(/pay date/i), { target: { value: '2025-12-20' } })
       fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4.10' } })
-      fireEvent.click(screen.getByRole('button', { name: /add dividend/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Add dividend' }))
       await waitFor(() => expect(onChanged).toHaveBeenCalled())
       now.mockReturnValue(1_000 + REVEAL_WINDOW_MS + 1)
       view.rerender(
@@ -834,4 +847,17 @@ describe('DividendsPanel month glide (2026-09-24 follow-up)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
     expect(shownIds()).toEqual([])
   })
+})
+
+it('opens a requested income month, distinguishes empty months and preserves existing groups', () => {
+  vi.setSystemTime(new Date('2026-08-20T12:00:00'))
+  renderPanel(LEDGER)
+  const picker = screen.getByLabelText('Inspect dividend month')
+  fireEvent.change(picker, { target: { value: '2026-03-01' } })
+  expect(monthButton('Mar 2026, 1 entry').getAttribute('aria-expanded')).toBe('true')
+  expect(monthButton('Jun 2026, 2 entries').getAttribute('aria-expanded')).toBe('true')
+  expect(document.querySelector('.dividend-month-row[aria-current]')?.textContent).toContain('Mar 2026')
+  fireEvent.change(picker, { target: { value: '2026-04-01' } })
+  expect(screen.getByText(/No recorded entries/)).toBeTruthy()
+  expect(document.querySelector('.dividend-month-row[aria-current]')).toBeNull()
 })

@@ -8,7 +8,7 @@ import { errorDetail } from '../../api/client'
 import { withColorOf } from '../../charts/selection'
 import type { AllocationResponse, HoldingOut } from '../../types/api'
 import type { ChartSelection } from '../../types/metrics'
-import { formatCurrency, formatDate, formatPct, formatShares } from '../../utils/format'
+import { formatCurrency, formatDate, formatPct, formatPoints, formatShares } from '../../utils/format'
 import ChartCard from '../ChartCard'
 import { useChartLink, type ChartLink } from '../useChartLink'
 import { useDetailPanel } from '../details/DetailPanelProvider'
@@ -208,6 +208,10 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
   onSelectTicker: (ticker: string) => void
 }) {
   const { coverage } = data
+  const active = data.target_set
+  const targets = new Map(active?.targets.map(t => [t.key, t]))
+  const drift = new Map(data.drift.map(d => [d.key, d]))
+  const outside = data.drift.filter(d => targets.has(d.key) && d.outside_tolerance).length
   // The classify path belongs to the asset-class question alone (P2 review round 1).
   const classifiable = data.by === 'asset_class'
   return <div className="allocation-aside">
@@ -223,6 +227,10 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
       {data.latest_quote_at !== data.as_of ? ` – ${formatDate(data.latest_quote_at)}` : ''}.
       {coverage.unpriced_count > 0 ? ' Missing-price value cannot be estimated from coverage counts.' : ''}
     </p>
+    {active && <div className="allocation-key">
+      <span><i aria-hidden="true" /> Active target</span>
+      <span>{outside} outside tolerance · gaps in percentage points</span>
+    </div>}
     {/* Capped at the donut's height beside it (2026-09-25 polish spec §3.6, PE-20; allocation.css):
         the list scrolls under its pinned header instead of resizing the card by up to 294px. */}
     <TableScroll label="Allocation categories" className="allocation-table-scroll">
@@ -231,6 +239,8 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
         <tbody>{data.slices.map((slice, index) => {
           const sliceIndex = slices.indexOf(slice)
           const color = sliceColor(slice, sliceIndex < 0 ? index : sliceIndex)
+          const target = targets.get(slice.key)
+          const delta = drift.get(slice.key)
           const tickers = [...new Set(slice.members.map(member => member.ticker))].join(' · ')
           return <Fragment key={slice.key}>
             <tr className={slice.is_unknown ? 'allocation-unknown' : undefined}
@@ -243,7 +253,19 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
                 {tickers && <small className="allocation-symbols" title={tickers}>{tickers}</small>}
               </th>
               <td className="num">{formatCurrency(slice.market_value)}</td>
-              <td className="num"><PortfolioWeight value={slice.weight_pct} color={color} /></td>
+              <td className="num">
+                <PortfolioWeight value={slice.weight_pct} color={color} target={target && Number(target.target_pct)} />
+                {active && <small className="allocation-gap">
+                  {!target ? 'No saved target' : <>
+                    <span>{Number(target.target_pct).toLocaleString()}% target · ±{Number(target.tolerance_pp).toLocaleString()} pp</span>
+                    <b className={delta?.outside_tolerance ? 'outside' : undefined}>
+                      {delta?.drift_pp == null ? (delta?.has_unpriced ? 'Missing quote' : 'Gap unavailable')
+                        : formatPoints(Number(delta.drift_pp), { signed: true, decimals: 2 }) +
+                          (delta.outside_tolerance ? ' · outside' : '')}
+                    </b>
+                  </>}
+                </small>}
+              </td>
             </tr>
             {classifiable && slice.is_unknown && slice.members.length > 0 && <tr className="allocation-unknown allocation-classify-row">
               <td colSpan={3}><ClassifyButton count={slice.members.length} onClick={onClassify} /></td>
@@ -252,6 +274,9 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
         })}</tbody>
       </table>
     </TableScroll>
+    {active && data.drift.filter(d => targets.has(d.key) && !data.slices.some(s => d.key === s.key)).map(d =>
+      <p key={d.key} className="hint">{d.label} · {Number(d.target_pct)}% target · {d.has_unpriced ? 'Missing quote' :
+        d.drift_pp === null ? 'Gap unavailable' : formatPoints(Number(d.drift_pp), { signed: true, decimals: 2 })}</p>)}
     {coverage.warnings.map((warning) => <p className="hint" key={warning}>{warning}</p>)}
     {coverage.unpriced_holdings.length > 0 && <Disclosure summary={`Missing quotes (${coverage.unpriced_count})`} className="allocation-missing-quotes">
       {coverage.unpriced_holdings.map((h) => <p key={`${h.security_id}:${h.account}`}>
