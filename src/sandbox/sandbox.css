@@ -237,7 +237,7 @@
   justify-content: space-between;
   gap: .5rem;
 }
-.sandbox-workspace .sandbox-header .eyebrow,
+.sandbox-workspace .sandbox-header .eyebrow { margin: 0; text-wrap: balance; }
 .sandbox-summary-head .eyebrow { margin: 0; }
 .sandbox-header-actions { flex-wrap: wrap; }
 .sandbox-workspace .sandbox-header-actions .button:first-child,

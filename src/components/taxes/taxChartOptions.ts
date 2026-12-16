@@ -571,8 +571,14 @@ export function whatIfDeltaBarOption(delta: WhatIfDelta): EChartsOption | null {
         string | number,
       ],
     },
-    // inverse, so Federal reads on TOP the way the compare rows below order them.
-    yAxis: { type: 'category', data: DELTA_LINES.map(([label]) => label), inverse: true },
+    // Reserve part of the horizontal grid's left gutter for negative amounts.
+    // On a phone, 12% of the plot alone can be narrower than a single label.
+    yAxis: {
+      type: 'category',
+      data: DELTA_LINES.map(([label]) => label),
+      inverse: true,
+      axisLabel: { margin: 42 },
+    },
     series: [
       {
         type: 'bar' as const,
