@@ -20,9 +20,10 @@
 .chart-readout-note { inline-size: var(--readout-note); max-inline-size: 100%; }
 .chart-readout-items {
   display: grid;
-  /* One track per item, each wide enough for a swatch, a short name and both figures: the item count
-     never changes with the column, so neither does the number of rows. */
-  grid-template-columns: repeat(auto-fill, minmax(calc(12px + 11ch + var(--readout-value) + var(--readout-share) + 1.5rem), 1fr));
+  /* One track per item, each wide enough for a swatch, the longest series name and both figures: the
+     item count never changes with the column, so neither does the number of rows. min() lets a card
+     narrower than one whole item keep a single track, where the name ends in an ellipsis. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(12px + var(--readout-name) + var(--readout-value) + var(--readout-share) + 1.5rem)), 1fr));
   gap: .1rem 1.1rem;
 }
 .chart-readout-item {

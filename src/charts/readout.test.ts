@@ -7,7 +7,7 @@ import type { CategoryFold } from './entities'
 import type { EChartsOption } from './echarts'
 import { BAR_MARKS, LINE, grid, monthAxis } from './grammar'
 import { legendFor } from './legend'
-import { LEGEND_ROOM, READOUT_BAND, READOUT_DECALS, READOUT_MAX_SERIES, legendGridTop, readoutAt, readoutPlotOption, readoutSpec, withCanvasLegend } from './readout'
+import { LEGEND_ROOM, READOUT_BAND, READOUT_DECALS, READOUT_MAX_SERIES, READOUT_NAME_CAP, legendGridTop, readoutAt, readoutPlotOption, readoutSpec, withCanvasLegend } from './readout'
 import type { ReadoutSpec } from './readout'
 import { referenceLine } from './reference'
 import { PALETTE } from './theme'
@@ -209,6 +209,17 @@ describe('the reserved widths', () => {
     readoutAt(spec, 0, {})
     readoutAt(spec, 3, { Rent: false })
     expect(spec.widths).toEqual(before)
+  })
+
+  it('hold room for the longest series name, up to a cap, so the row does not cut a name it has room for', () => {
+    const spec = specOf(stackOption())
+    expect(spec.widths.name).toBe(Math.max(...spec.items.map((item) => item.name.length)))
+    expect(spec.widths.name).toBeLessThanOrEqual(READOUT_NAME_CAP)
+    const long = stackOption()
+    const series = (long as { series: { name?: string }[] }).series
+    series[0].name = 'An account with a very long name indeed'
+    // One long name cannot spread every item across the card: past the cap the name is cut.
+    expect(readoutSpec(long)?.widths.name).toBe(READOUT_NAME_CAP)
   })
 })
 

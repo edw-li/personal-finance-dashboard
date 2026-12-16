@@ -143,6 +143,7 @@ export default function ChartReadout({ spec, optionSelected, rest, window, onTog
   const style = {
     '--readout-head': `${widths.head}ch`,
     '--readout-note': `${widths.note}ch`,
+    '--readout-name': `${widths.name}ch`,
     '--readout-value': `${widths.value}ch`,
     '--readout-share': `${widths.share}ch`,
     '--readout-total': `${widths.total}ch`,

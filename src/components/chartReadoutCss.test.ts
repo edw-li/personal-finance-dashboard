@@ -26,7 +26,8 @@ describe('the readout row (chartReadout.css)', () => {
 
   it('gives each figure slot its reserved width, and each item one fixed track, so no column moves the row', () => {
     expect(ruleOf('.chart-readout-item')).toContain('grid-template-columns: 12px minmax(0, 1fr) var(--readout-value) var(--readout-share);')
-    expect(ruleOf('.chart-readout-items')).toContain('var(--readout-value) + var(--readout-share)')
+    // The track holds the longest name whole; a card narrower than one item keeps a single track.
+    expect(ruleOf('.chart-readout-items')).toContain('minmax(min(100%, calc(12px + var(--readout-name) + var(--readout-value) + var(--readout-share) + 1.5rem)), 1fr)')
     expect(ruleOf('.chart-readout-month')).toContain('inline-size: var(--readout-head);')
     expect(ruleOf('.chart-readout-total .chart-readout-figure')).toContain('inline-size: var(--readout-total);')
     // A blank slot keeps its room.

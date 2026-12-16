@@ -207,7 +207,12 @@ export default function PageFrame({
                 )}
               </p>
             )}
-            <div className={`loading-dim${resource.busy ? ' is-loading' : ''}`}>{children}</div>
+            {/* Dimmed while its figures are being refreshed, except as the page arrives: a first
+                visit painted from another page's answer (api/pageSnapshots) is revalidating while
+                its charts draw themselves in, and a dim over that entrance would veil the arrival
+                and then lift partway through it. A refresh still out when the arrival lapses dims
+                as any other does. */}
+            <div className={`loading-dim${resource.busy && arrival !== 'fresh' ? ' is-loading' : ''}`}>{children}</div>
           </>
         )}
       </div>

@@ -73,11 +73,14 @@ export interface ReadoutSpec {
   shares: boolean
   hasNotes: boolean
   /** Reserved widths, in characters, for the longest text each slot holds in ANY column. */
-  widths: { head: number; note: number; value: number; share: number; total: number }
+  widths: { head: number; note: number; name: number; value: number; share: number; total: number }
   /** Internal: the tooltip's options and the option's series, which readoutAt reads. */
   tooltip: AxisTooltipOptions
   series: SeriesLike[]
 }
+
+/** The longest series name the row reserves room for, in characters. */
+export const READOUT_NAME_CAP = 22
 
 export interface ReadoutRow {
   name: string
@@ -164,7 +167,11 @@ export function readoutSpec(option: EChartsOption | null): ReadoutSpec | null {
   const shares = groups.size > 0 && spec.shareOf === true
   const draft: ReadoutSpec = {
     categories, items, unit: spec.unit ?? 'money', shares, hasNotes: notes.size > 0 && items.some((i) => i.kind === 'note'),
-    widths: { head: 0, note: 0, value: 1, share: 0, total: 0 }, tooltip: spec, series,
+    // The name slot is the longest series name, so the row never cuts a name short where there is
+    // room for it (a card with less room than one whole item still ends the name in an ellipsis).
+    // Capped, so one very long account name cannot spread every item across the card.
+    widths: { head: 0, note: 0, name: Math.min(READOUT_NAME_CAP, Math.max(0, ...items.map((i) => i.name.length))), value: 1, share: 0, total: 0 },
+    tooltip: spec, series,
   }
   // Every column, every series shown: the longest text decides each slot, so nothing moves as the
   // reader scrubs. A total over fewer series can only be shorter, bar a sign: the total slot is

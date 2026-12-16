@@ -369,6 +369,23 @@ describe('PageFrame', () => {
       expect(body()?.hasAttribute('data-arrival')).toBe(false)
     })
 
+    // A first visit painted from another page's answer is revalidating as it arrives (busy, not
+    // from cache). The dim would veil the charts drawing themselves in, so it waits for the arrival
+    // to lapse; a refresh still out by then dims as any other does.
+    it('holds the busy dim back while the page is arriving, and applies it once the arrival has lapsed', () => {
+      vi.useFakeTimers()
+      try {
+        render(frame({ status: 'ready', busy: true }))
+        expect(body()?.dataset.arrival).toBe('fresh')
+        expect(document.querySelector('.loading-dim.is-loading')).toBeNull()
+        act(() => { vi.advanceTimersByTime(CASCADE_WINDOW_MS + MOTION_MS.arrive * 1.5) })
+        expect(body()?.hasAttribute('data-arrival')).toBe(false)
+        expect(document.querySelector('.loading-dim.is-loading')).toBeTruthy()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('waits through the skeleton and marks the render that first has the payload', () => {
       const { rerender } = render(frame({ status: 'loading' }))
       // The skeleton is drawn in the same body; it is not an arrival.
