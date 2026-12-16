@@ -59,11 +59,13 @@ vi.mock('../components/EChart', async () => {
       option,
       ariaLabel,
       animateEntrance = true,
+      independentLines = false,
       onWidth,
     }: {
       option: { series?: { name?: string }[]; xAxis?: { axisLabel?: { customValues?: unknown[] } } }
       ariaLabel?: string
       animateEntrance?: boolean
+      independentLines?: boolean
       onWidth?: (width: number) => void
     }) =>
       createElement('div', {
@@ -75,6 +77,8 @@ vi.mock('../components/EChart', async () => {
         onContextMenu: () => onWidth?.(800),
         // A cached paint must render still (2026-08-27 spec §1).
         'data-animate': String(animateEntrance),
+        // Whether each line is drawn along its own length rather than behind one shared front.
+        'data-independent': String(independentLines),
       }),
   }
 })
@@ -536,6 +540,9 @@ it('paints instantly from a seeded snapshot under the household key and revalida
   // allocation panel's two charts take no animateEntrance prop at all (they redraw on
   // their own dimension toggle), so only this one carries the flag.
   expect(screen.getAllByTestId('echart')[0].getAttribute('data-animate')).toBe('false')
+  // Its lines enter one after another, each traced along its own length: a front shared by
+  // value, cost and the benchmark runs at their average pace and staggers nothing.
+  expect(screen.getByLabelText(/Line chart of portfolio value against cost basis/).getAttribute('data-independent')).toBe('true')
 })
 
 it('leaves the charts still when the revalidation payload is identical', async () => {

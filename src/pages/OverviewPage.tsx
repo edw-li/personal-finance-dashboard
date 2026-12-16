@@ -827,6 +827,8 @@ export default function OverviewPage() {
                 onHover={({ seriesIndex, seriesName }: EChartEventParams) => valueLink.fromChart(seriesIndex === 0 || seriesName === 'Live' ? 'value' : undefined)}
                 onHoverEnd={valueLink.clearChart}
                 selectionUnit={SELECTION_UNITS.portfolioHistory}
+                // As on Portfolio: each line along its own length, a beat apart.
+                independentLines
                 onWidth={onPerfWidth}
                 csv={data.history ? () => portfolioHistoryCsv(data.history!, { startingBalance: 'omit' }) : undefined}
                 height={280}

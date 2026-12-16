@@ -817,6 +817,10 @@ export default function PortfolioPage() {
                 csv={history === null ? undefined : () => portfolioHistoryCsv(history)}
                 height={360}
                 zoomable
+                // Value, cost and the benchmark are each drawn along their own length, a beat
+                // apart. Sharing one front paced them by their average length, so the jagged
+                // value line ran fast through its steep weeks and nothing was staggered.
+                independentLines
                 onLegendChange={onLegendChange}
                 onDataZoom={onZoomWindow}
                 onWidth={onChartWidth}

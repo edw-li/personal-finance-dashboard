@@ -115,16 +115,20 @@ vi.mock('../components/EChart', async () => {
       ariaLabel,
       onClick,
       animateEntrance = true,
+      independentLines = false,
       onWidth,
     }: {
       option: { xAxis?: { data?: unknown[]; axisLabel?: { customValues?: unknown[] } }; series?: { type?: string; name?: string; data?: unknown[] }[] } | null
       ariaLabel?: string
       onClick?: (params: { dataIndex?: number }) => void
       animateEntrance?: boolean
+      independentLines?: boolean
       onWidth?: (width: number) => void
     }) =>
       createElement('div', {
         'data-testid': 'echart',
+        // Whether each line is drawn along its own length rather than behind one shared front.
+        'data-independent': String(independentLines),
         // ChartCard hands every mount its house sentence (F11) — the page test reads it.
         'aria-label': ariaLabel,
         'data-categories': (option?.xAxis?.data ?? []).map(d => typeof d === 'object' && d && 'value' in d ? d.value : d).join(','),
@@ -2208,6 +2212,8 @@ describe('OverviewPage — shell frame and owner scope', () => {
     renderAllCharts()
     await screen.findByText(HERO)
     expect(categoriesOf(perfChart())).toContain(livePoint)
+    // As on Portfolio, its lines enter one after another, each along its own length.
+    expect(perfChart().getAttribute('data-independent')).toBe('true')
 
     cleanup()
     renderAllCharts('/?owner=2')
