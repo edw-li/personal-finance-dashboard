@@ -29,7 +29,8 @@ export function drawLines(scene: Scene, series: Series[], independent: boolean) 
       const at = solo ? contour([line.shape.points], box.x, box.x + box.width) : together
       const stagger = visible ? offset(rank++, data.length, 135, 48) : 0
       const start = delay + (solo ? stagger : 0)
-      const duration = grids.size > 1 ? 430 : 500
+      // Lengthen each trace by 20% while keeping the original start offsets.
+      const duration = grids.size > 1 ? 516 : 600
       if ((model.option.step || model.option.smooth) && !area) {
         // A vertical step has length but no x-distance. Let the renderer
         // trace its own stroke so even that part is drawn progressively.

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { contour, ease, offset } from './distance'
+import { contour, ease, layerProgress, offset, stackTime } from './distance'
 
 describe('screen-space chart pacing', () => {
   it('spends 5/8 of the time on the steep 3-4-5 segment and 3/8 on the flat one', () => {
@@ -30,12 +30,25 @@ describe('screen-space chart pacing', () => {
     expect(contour([[2, 0, 1, 1]], 0, 4)).toBeNull()
   })
 
-  it('eases only the ends and bounds even the last start in a large chart', () => {
+  it('uses the pronounced cubic curve symmetrically with no overshoot', () => {
     expect(ease(-1)).toBe(0)
-    expect(ease(0.25)).toBeLessThan(0.25)
+    expect(ease(0.25)).toBe(0.0625)
     expect(ease(0.5)).toBeCloseTo(0.5)
-    expect(ease(0.75)).toBeGreaterThan(0.75)
+    expect(ease(0.75)).toBe(0.9375)
     expect(ease(1.5)).toBe(1)
+  })
+
+  it('varies the speed of the whole stack while retaining soft layer handoffs', () => {
+    expect(stackTime(-10, 400)).toBe(0)
+    expect(stackTime(100, 400)).toBeCloseTo(64)
+    expect(stackTime(200, 400)).toBeCloseTo(200)
+    expect(stackTime(300, 400)).toBeCloseTo(336)
+    expect(stackTime(420, 400)).toBe(400)
+    expect(layerProgress(0.25)).toBeCloseTo(0.14645, 4)
+    expect(layerProgress(0.75)).toBeCloseTo(0.85355, 4)
+  })
+
+  it('bounds even the last start in a large chart', () => {
     expect(offset(0, 1, 120, 40)).toBe(0)
     expect(offset(2, 3, 120, 40)).toBe(80)
     expect(offset(499, 500, 120, 40)).toBeCloseTo(120)

@@ -110,10 +110,48 @@ describe('entrance rendering against the installed engine', () => {
   it('draws step changes vertically and restores the original stroke on cancel', () => {
     const { scene, series } = mount({ ...axes, series: { type: 'line', step: 'end', data: [2, 70, 2] } })
     const line = series[0].line as unknown as InstanceType<typeof echarts.graphic.Polyline>
-    scene.draw(250)
+    scene.draw(150)
+    expect(line.style.strokePercent).toBeCloseTo(0.0625)
+    scene.draw(300)
     expect(line.style.strokePercent).toBeCloseTo(0.5)
+    scene.draw(450)
+    expect(line.style.strokePercent).toBeCloseTo(0.9375)
     scene.clear()
     expect(line.style.strokePercent).toBe(1)
+  })
+
+  it('draws each independent trace in 600 ms without stretching the 48 ms stagger', () => {
+    const series = ['A', 'B', 'C'].map(name => ({
+      type: 'line' as const, name, symbol: 'none', data: [20, 20, 20],
+    }))
+    const { scene, series: drawn } = mount({ ...axes, series }, true)
+    expect(scene.duration).toBe(696)
+    const box = drawn[0].model.coordinateSystem!.getArea!()
+    drawn.forEach(({ line }, index) => {
+      scene.draw(index * 48 + 150)
+      const mask = rect(line!)
+      expect((mask.x + mask.width - box.x) / box.width).toBeCloseTo(0.0625, 4)
+    })
+    scene.clear()
+  })
+
+  it('paces the six-band net worth rise and its end label over 700 ms', () => {
+    const assets = Array.from({ length: 6 }, () => ({
+      type: 'line' as const, stack: 'assets', areaStyle: {}, symbol: 'none', data: [10, 12, 15],
+    }))
+    const { scene, series } = mount({ ...axes, series: [
+      ...assets, { type: 'line', symbol: 'none', data: [60, 72, 90], endLabel: { show: true } },
+    ] })
+    expect(scene.duration).toBeCloseTo(700)
+    const front = (series[0].area!.getClipPath() as InstanceType<typeof echarts.graphic.Polygon>).shape.points
+    scene.draw(0)
+    const zero = front[0][1]
+    const total = zero - series[5].area!.shape.points[1]
+    scene.draw(175)
+    expect((zero - front[0][1]) / total).toBeCloseTo(0.08131, 4)
+    scene.draw(350)
+    expect((zero - front[0][1]) / total).toBeCloseTo(0.65183, 4)
+    scene.clear()
   })
 
   it('keeps a common rising front, grows debt downward and brings in the total last', () => {
@@ -169,6 +207,41 @@ describe('entrance rendering against the installed engine', () => {
     scene.clear()
   })
 
+  it('starts both sides of a diverging bar together, even when the leading series has gaps', () => {
+    const { scene, series } = mount({ ...axes, series: [
+      { type: 'bar', stack: 'spend', data: [null, -20, 30] },
+      { type: 'bar', stack: 'spend', data: [null, 20, 25] },
+    ] })
+    scene.draw(120)
+    const heights = series.map(s => rect(s.model.getData().getItemGraphicEl(1)!).height)
+    expect(heights[0]).toBeGreaterThan(0)
+    expect(heights[0]).toBeCloseTo(heights[1])
+    scene.clear()
+  })
+
+  it('keeps the three-stage paycheck and its staggered destinations within 785 ms', () => {
+    const { scene, series: [s] } = mount({ series: {
+      type: 'sankey', layoutIterations: 0, orient: 'horizontal',
+      data: ['Gross', 'Taxable', 'After tax', 'Roth', 'ESPP', 'Net'].map(name => ({ name })),
+      links: [
+        { source: 'Gross', target: 'Taxable', value: 20 },
+        { source: 'Taxable', target: 'After tax', value: 20 },
+        { source: 'After tax', target: 'Roth', value: 2 },
+        { source: 'After tax', target: 'ESPP', value: 3 },
+        { source: 'After tax', target: 'Net', value: 15 },
+      ],
+    } })
+    expect(scene.duration).toBeCloseTo(785)
+    const edge = (i: number) => rect(s.model.getData('edge').getItemGraphicEl(i)!).width
+    scene.draw(200)
+    expect(edge(0)).toBeGreaterThan(0)
+    expect(edge(1)).toBe(0)
+    scene.draw(490)
+    expect(edge(2)).toBeGreaterThan(0)
+    expect(edge(4)).toBe(0)
+    scene.clear()
+  })
+
   it('waits for the parent flow, including merged sources, and frees the full Sankey viewport', () => {
     const { scene, series: [s] } = mount({ series: {
       type: 'sankey', layoutIterations: 0, orient: 'horizontal',
@@ -187,7 +260,8 @@ describe('entrance rendering against the installed engine', () => {
     expect(opacity(net)).toBe(0)
     scene.draw(375)
     expect(rect(edge(2)).width).toBeGreaterThan(rect(edge(3)).width)
-    expect(scene.duration).toBeLessThan(700)
+    // Two stages, including the 33ms sibling offset and the final label.
+    expect(scene.duration).toBeCloseTo(747.23, 2)
     scene.clear()
     expect(edge(0).getClipPath()).toBeFalsy()
     expect(opacity(net)).toBe(1)

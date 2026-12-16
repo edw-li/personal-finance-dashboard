@@ -3,7 +3,23 @@
 export type Points = ArrayLike<number>
 export type Pace = (fraction: number) => number
 
+/** Cubic ease-in-out, applied to distance along the rendered path. */
 export function ease(t: number) {
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  return t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3
+}
+
+/** Overlapping layers can add up to an almost constant speed. Ease the
+ * common boundary, retaining enough linear time for a smooth handoff. */
+export function stackTime(elapsed: number, duration: number) {
+  if (elapsed <= 0) return 0
+  if (elapsed >= duration) return duration
+  return 0.52 * elapsed + 0.48 * duration * ease(elapsed / duration)
+}
+
+/** Keep the individual contributions soft so each join doesn't pulse. */
+export function layerProgress(t: number) {
   return t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2
 }
 

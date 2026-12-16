@@ -2,12 +2,22 @@ import type { EChartsOption } from '../echarts'
 import { pinSeriesMotion, unclipSankeyEntrance } from '../motion'
 import { drawings, Scene, type Chart, type Series } from './scene'
 import { drawLines } from './lines'
-import { drawBalances } from './balances'
+import { balanceLayers, drawBalances } from './balances'
 import { drawBars } from './bars'
 import { drawFlow } from './flows'
 import { drawCells, drawPoints, drawSlices } from './details'
 
 const supported = new Set(['line', 'bar', 'sankey', 'pie', 'scatter', 'heatmap', 'treemap'])
+
+// Pronounced timing from the motion study, with durations unlocked. Ratios
+// (proposed ms / original ms) preserve relative timing on other datasets.
+const stretch = {
+  balances: 700 / 615,   // six asset bands, debt, total and end label
+  flow: 785 / 665,       // three stages of one paycheck
+  bars: 575 / 515,       // twelve columns with three segments each
+  slices: 605 / 532.5,   // 45%, 28%, 17%, 10%
+  cells: 385 / 346.25,   // twelve months
+}
 
 const active = new WeakMap<Chart, () => void>()
 
@@ -55,16 +65,23 @@ export function prepareScene(chart: Chart, independent: boolean) {
     for (const item of series) {
       switch (item.model.subType) {
         case 'line': settleSymbols(item); break
-        case 'sankey': drawFlow(scene, item); break
-        case 'pie': drawSlices(scene, item); break
+        case 'sankey': scene.scaled(stretch.flow, part => drawFlow(part, item)); break
+        case 'pie': scene.scaled(stretch.slices, part => drawSlices(part, item)); break
         case 'heatmap':
-        case 'treemap': drawCells(scene, item); break
+        case 'treemap': scene.scaled(stretch.cells, part => drawCells(part, item)); break
       }
     }
-    drawBars(scene, series)
-    const balances = drawBalances(scene, series)
-    if (!balances) drawLines(scene, series, independent)
-    drawPoints(scene, series, balances)
+    if (series.some(s => s.model.subType === 'bar')) scene.scaled(stretch.bars, part => drawBars(part, series))
+    const layers = balanceLayers(series)
+    if (layers.length) {
+      scene.scaled(stretch.balances, part => {
+        drawBalances(part, series, layers)
+        drawPoints(part, series, true)
+      })
+    } else {
+      drawLines(scene, series, independent)
+      drawPoints(scene, series, false)
+    }
   } catch {
     // A new renderer or unsupported layout should cost an entrance, never a chart.
     scene.clear()

@@ -73,7 +73,7 @@ export function drawPoints(scene: Scene, series: Series[], balances: boolean) {
         // Do not take over the live quote's own looping opacity animator.
         if (end) scene.appear(mark, end - 35)
       } else if (balances) {
-        scene.fade(mark, end - 100, 85)
+        scene.fade(mark, end - 90, 85)
       } else {
         const start = offset(index, data.count(), 175, 22)
         scene.fade(mark, start + Math.max(0, end - 285), 135)

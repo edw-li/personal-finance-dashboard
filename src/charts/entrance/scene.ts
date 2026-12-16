@@ -81,6 +81,15 @@ export class Scene {
     this.frames.push(draw)
   }
 
+  /** Stretch the whole sequence, including its stagger, dependent marks and
+   * labels. Each family can keep scheduling in its own local milliseconds. */
+  scaled(factor: number, schedule: (part: Scene) => void) {
+    const part = new Scene()
+    this.cleanup.push(() => part.clear())
+    schedule(part)
+    if (part.duration) this.timeline(part.duration * factor, ms => part.draw(ms / factor))
+  }
+
   tween(start: number, duration: number, paint: Paint) {
     let last = -1
     this.timeline(start + duration, time => {
