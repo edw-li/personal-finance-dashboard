@@ -1,7 +1,7 @@
 import type { EChartsOption } from '../echarts'
 import { pinSeriesMotion, unclipSankeyEntrance } from '../motion'
 import { drawings, Scene, type Chart, type Series } from './scene'
-import { smootherstep } from './distance'
+import { layerProgress } from './distance'
 import { drawLines } from './lines'
 import { balanceLayers, drawBalances } from './balances'
 import { drawBars } from './bars'
@@ -10,11 +10,11 @@ import { drawCells, drawPoints, drawSlices } from './details'
 
 const supported = new Set(['line', 'bar', 'sankey', 'pie', 'scatter', 'heatmap', 'treemap'])
 
-// Ratios from the motion study preserve relative timing on other datasets.
-// Only Sankey stages use smootherstep, including their nodes and labels.
+// Consecutive Sankey stages keep their original speed and softer sine curve.
+// Other families retain the pronounced easing and motion study durations.
 const timing = {
   balances: { scale: 700 / 615 },   // six asset bands, debt, total and end label
-  flow: { scale: 785 / 665, easing: smootherstep }, // three stages of one paycheck
+  flow: { easing: layerProgress },
   bars: { scale: 575 / 515 },       // twelve columns with three segments each
   slices: { scale: 605 / 532.5 },   // 45%, 28%, 17%, 10%
   cells: { scale: 385 / 346.25 },   // twelve months
