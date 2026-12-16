@@ -29,11 +29,13 @@ function withholding(flagged: number | null): WithholdingOut {
 afterEach(() => vi.clearAllMocks())
 
 describe('taxDriftItem (2026-09-23 spec §W4)', () => {
-  it('names how many of the year’s inputs differ, and links to the card', () => {
+  it('names how many of the year’s inputs differ, and links to the card on THAT year', () => {
     expect(taxDriftItem(withholding(5), 2026)).toEqual({
       key: 'tax-drift',
       text: '5 of 2026’s tax inputs differ from your records',
-      to: '/taxes?section=summary',
+      // The year rides the link: Taxes opens on its own default year otherwise, and the
+      // comparison card exists on the current year's Summary only.
+      to: '/taxes?section=summary&year=2026',
     })
     expect(taxDriftItem(withholding(1), 2026)?.text).toBe(
       '1 of 2026’s tax inputs differs from your records',

@@ -291,7 +291,9 @@ export function attentionItems(data: AttentionInputs, todayIso: string): Attenti
     items.push({
       key: 'tax-inputs-empty',
       text: `${year}'s tax inputs are empty`,
-      to: '/taxes',
+      // Named, because a bare /taxes opens the newest year that HAS inputs — by definition
+      // not this one.
+      to: `/taxes?year=${year}`,
     })
   }
 

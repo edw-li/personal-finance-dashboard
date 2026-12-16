@@ -33,6 +33,7 @@ import MarginalPanel from '../components/taxes/MarginalPanel'
 import SummaryPanel from '../components/taxes/SummaryPanel'
 import { clearTaxDraft, clearYearDrafts, inputsDraftKey } from '../components/taxes/taxDrafts'
 import type { TaxNavigate } from '../components/taxes/taxSections'
+import { defaultTaxYear, latestTaxYear } from '../components/taxes/taxYears'
 import TaxYearMenu from '../components/taxes/TaxYearMenu'
 import WhatIfPanel from '../components/taxes/WhatIfPanel'
 // TYPE-only, and deliberately its own statement: the page test mocks this module's RUNTIME
@@ -124,11 +125,6 @@ function overrideDefinitions(inputs: TaxInputsOut): OverrideDefinition[] {
   return definitions
 }
 
-function latestOf(years: TaxYearOut[]): TaxYearOut | undefined {
-  // The router already orders by year; reducing makes the page independent of that.
-  return years.length === 0 ? undefined : years.reduce((a, b) => (b.year > a.year ? b : a))
-}
-
 // One snapshot per (year, filing status): the brackets GET names a status, so the same
 // year under a different status is a DIFFERENT payload.
 function detailKey(year: number, filingStatus: FilingStatus): string {
@@ -171,8 +167,8 @@ export default function TaxesPage() {
   // state is "no drill at all", which a selected year cannot express.
   const [searchParams, setSearchParams] = useSearchParams()
   const yearParam = Number(searchParams.get('year'))
-  // A garbled or hand-edited ?year= is nobody's year: null falls back to the latest, the way
-  // a bare /taxes does, rather than banner-ing about a URL nobody typed. Number(null) and
+  // A garbled or hand-edited ?year= is nobody's year: null falls back to the default year, the
+  // way a bare /taxes does, rather than banner-ing about a URL nobody typed. Number(null) and
   // Number('') are both 0, which the > 0 fence sends the same way as NaN.
   const urlYear = Number.isInteger(yearParam) && yearParam > 0 ? yearParam : null
   // The year the page was ARRIVED at, pinned: `loadYears` runs from a mount effect and must
@@ -182,16 +178,19 @@ export default function TaxesPage() {
   // (enterYear), so the missing-year notice below speaks only about the arrival.
   const [arrivalNoted, setArrivalNoted] = useState(true)
 
-  // The seeded selection replicates loadYears' pick (the URL's year, else the latest), and
-  // the seeded detail reads that year's key using ITS OWN filing status from the cached row.
+  // The seeded selection replicates loadYears' pick (the URL's year, else the default year:
+  // the newest one with inputs, see defaultTaxYear), and the seeded detail reads that year's
+  // key using ITS OWN filing status from the cached row.
   const cachedYears = getSnapshot<TaxYearOut[]>('taxes:years')
-  const cachedLatest = cachedYears !== undefined ? latestOf(cachedYears) : undefined
+  // The NEWEST year, inputs or not: it seeds the new-year box below (newest + 1), which must
+  // not offer to create a year that already exists.
+  const cachedLatest = cachedYears !== undefined ? latestTaxYear(cachedYears) : undefined
   // Only a year the cached list actually carries can be seeded — the row is where the
   // filing status the detail snapshot is keyed by comes from.
   const cachedPick =
     cachedYears === undefined
       ? undefined
-      : (cachedYears.find((y) => y.year === arrivalYear) ?? cachedLatest)
+      : (cachedYears.find((y) => y.year === arrivalYear) ?? defaultTaxYear(cachedYears))
   const [years, setYears] = useState<TaxYearOut[]>(cachedYears ?? [])
   // An OBJECT, not a bare number: a fresh identity re-runs the load effect, so selecting
   // the year that is already selected (right after cloning into it) still refetches.
@@ -349,7 +348,7 @@ export default function TaxesPage() {
 
   const selectedYear = selection?.year ?? null
   // A link can name a year this book has no tax year for — the comp follow-ups' "Review 2031
-  // tax inputs" before anyone made 2031. loadYears opens the latest instead and leaves the URL
+  // tax inputs" before anyone made 2031. loadYears opens the default year instead and leaves the URL
   // alone; this says so, rather than showing another year in silence, until a door of the
   // user's own moves the page (enterYear) — or the year is made and the list carries it.
   const missingArrival =
@@ -357,7 +356,7 @@ export default function TaxesPage() {
       ? arrivalYear
       : null
   // "Yet" only for a year after the book's newest: a past year missing is not waiting on anyone.
-  const arrivalAhead = missingArrival !== null && missingArrival > (latestOf(years)?.year ?? missingArrival)
+  const arrivalAhead = missingArrival !== null && missingArrival > (latestTaxYear(years)?.year ?? missingArrival)
   // The selected year's ROW, so the selector reads the same list the chips do — one source
   // for "how is this year filed". A year the list has not caught up with (the optimistic
   // chip a create just pushed) reads as 'single', which is the column's own default.
@@ -519,19 +518,20 @@ export default function TaxesPage() {
         setError(null)
         // Identical list: everything on screen already came from the same seed (spec §1).
         if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(list)) {
-          if (!latestOf(list)) setBusy(false) // seeded-empty case: nothing to load
+          if (!latestTaxYear(list)) setBusy(false) // seeded-empty case: nothing to load
           return
         }
         setYears(list)
-        const latest = latestOf(list)
+        const latest = latestTaxYear(list)
         setNewYear(String(latest ? latest.year + 1 : currentYear()))
         // The preferred year wins when the list carries it; anything else — absent, garbled,
-        // a year that is gone — falls back to the latest and is LEFT in the URL rather than
-        // corrected here. This page writes the param from its own doors only: a write from
+        // a year that is gone — falls back to the default year (the newest with inputs, so a
+        // year that only has next year's tables typed in does not open as a page of zeros) and
+        // is LEFT in the URL rather than corrected here. This page writes the param from its own doors only: a write from
         // a load continuation could land in the same tick as the what-if card's own URL
         // write, and whichever setSearchParams ran last would silently drop the other
         // (useSandbox's "one URL writer per tick").
-        const picked = list.find((y) => y.year === prefer) ?? latest
+        const picked = list.find((y) => y.year === prefer) ?? defaultTaxYear(list)
         if (picked) {
           setSelection({ year: picked.year })
         } else {
@@ -1021,7 +1021,7 @@ export default function TaxesPage() {
     // Seed from the newest year that actually HAS brackets. With none — a fresh database,
     // or a year list imported inputs-first — an empty inputs PUT is what creates the
     // tax_years row (both PUTs auto-create it; that IS the "new year" affordance).
-    const source = latestOf(years.filter((y) => y.bracket_count > 0))
+    const source = latestTaxYear(years.filter((y) => y.bracket_count > 0))
     setCreating(true)
     setCreateError(null)
     const request = source

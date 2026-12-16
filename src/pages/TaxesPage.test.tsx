@@ -1958,6 +1958,45 @@ describe('?year= selected tax year', () => {
     expect(screen.getByText('1999 has no tax year — showing 2024.').getAttribute('role')).toBe('status')
   })
 
+  // Next year's tables are typed in months before that year has an input. A bare /taxes
+  // opens the newest year that HAS inputs (defaultTaxYear), not a return of zeros.
+  it('a bare /taxes opens the newest year with inputs, not a newer year that has only tables', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([year2023, year2024, year2025])
+    renderPage('/taxes')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '2024' }).getAttribute('aria-pressed')).toBe('true'),
+    )
+    expect(screen.getByRole('button', { name: '2025' }).getAttribute('aria-pressed')).toBe('false')
+    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2024)
+    // The empty year's three payloads are not spent on the way past it.
+    expect(vi.mocked(fetchTaxInputs)).not.toHaveBeenCalledWith(2025)
+    // Nothing was asked for, so nothing is said, and the address stays bare.
+    expect(screen.queryByText(/has no tax year/)).toBeNull()
+    expect(screen.getByTestId('location').textContent).toBe('/taxes')
+    // The new-year box still counts from the NEWEST year: 2025 exists, so it offers 2026.
+    expect(newYearInput().value).toBe('2026')
+  })
+
+  it('a link that names the empty year still opens it', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([year2023, year2024, year2025])
+    renderPage('/taxes?year=2025')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '2025' }).getAttribute('aria-pressed')).toBe('true'),
+    )
+    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2025)
+    expect(vi.mocked(fetchTaxInputs)).not.toHaveBeenCalledWith(2024)
+  })
+
+  it('opens the newest year when no year has inputs yet', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([
+      { ...year2023, input_count: 0 }, { ...year2024, input_count: 0 },
+    ])
+    renderPage('/taxes')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '2024' }).getAttribute('aria-pressed')).toBe('true'),
+    )
+  })
+
   it('says so when a link names a year not made yet — the comp follow-ups’ — until the user picks one', async () => {
     renderPage('/taxes?section=inputs&year=2025')
     await waitFor(() =>
@@ -2775,6 +2814,21 @@ describe('TaxesPage — snapshot cache (2026-08-27 spec §1)', () => {
     // Both revalidations still went out.
     expect(vi.mocked(fetchTaxYears)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2024)
+  })
+
+  // The seed replicates the load's pick: the newest year WITH inputs (defaultTaxYear), so a
+  // cached list whose newest year has only its tables does not seed a page of zeros.
+  it('seeds the newest year with inputs from the cached list, before any fetch resolves', () => {
+    setSnapshot('taxes:years', [year2023, year2024, year2025])
+    setSnapshot('taxes:detail:2024:single', detailFor(2024, '77777.77'))
+    pendAll()
+    renderPage('/taxes?section=summary')
+    expect(screen.getByRole('button', { name: '2024' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('$77,777.77')).toBeTruthy()
+    expect(vi.mocked(fetchTaxInputs)).toHaveBeenCalledWith(2024)
+    expect(vi.mocked(fetchTaxInputs)).not.toHaveBeenCalledWith(2025)
+    // The new-year box still counts from the newest year, inputs or not.
+    expect(newYearInput().value).toBe('2026')
   })
 
   it('a changed revalidation summary updates the totals', async () => {

@@ -16,7 +16,9 @@ export function taxDriftItem(withholding: WithholdingOut | null, year: number): 
   return {
     key: 'tax-drift',
     text: `${count} of ${year}’s tax inputs ${count === 1 ? 'differs' : 'differ'} from your records`,
-    to: '/taxes?section=summary',
+    // The year is named: Taxes opens on its own default year otherwise (the newest with inputs),
+    // and the comparison this line is about exists on the current year's Summary only.
+    to: `/taxes?section=summary&year=${year}`,
   }
 }
 

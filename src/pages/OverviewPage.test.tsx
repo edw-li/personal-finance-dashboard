@@ -1341,7 +1341,8 @@ describe('OverviewPage attention strip', () => {
       screen
         .getByRole('link', { name: new RegExp(`${CURRENT_YEAR}'s tax inputs are empty`) })
         .getAttribute('href'),
-    ).toBe('/taxes')
+      // The year is named: a bare /taxes opens the newest year that HAS inputs, never this one.
+    ).toBe(`/taxes?year=${CURRENT_YEAR}`)
     expect(
       screen
         .getByRole('link', { name: /Nightly backup hasn't run recently/ })
@@ -1416,7 +1417,8 @@ describe('OverviewPage tax drift (2026-09-23 spec §W4)', () => {
     const line = within(strip).getByRole('link', {
       name: `5 of ${CURRENT_YEAR}’s tax inputs differ from your records Review`,
     })
-    expect(line.getAttribute('href')).toBe('/taxes?section=summary')
+    // On the year it is about: the comparison card exists on the current year's Summary only.
+    expect(line.getAttribute('href')).toBe(`/taxes?section=summary&year=${CURRENT_YEAR}`)
     expect(vi.mocked(fetchWithholding)).toHaveBeenCalledWith(CURRENT_YEAR)
   })
 
