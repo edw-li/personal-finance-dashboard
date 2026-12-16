@@ -538,7 +538,7 @@ export default function TransactionsPanel({
   }
 
   return (
-    <section className="card">
+    <section className="card trade-ledger">
       <h2 className="eyebrow">
         Transactions
         <InfoHint text="The buy/sell/split ledger every computed figure stands on. Sheet-imported rows are rewritten by re-imports; rows added here are never touched." />
@@ -575,7 +575,7 @@ export default function TransactionsPanel({
         ref={editorRef}
         onChangeCapture={() => { setError(null); saveState.clearError() }}
         hidden={!editor.shown}
-        className="entry-form ledger-editor"
+        className="entry-form ledger-editor trade-editor"
         onSubmit={(e) => {
           e.preventDefault()
           submit()
@@ -672,7 +672,7 @@ export default function TransactionsPanel({
           </label>
         ) : (
           <>
-            <label>
+            <label className="trade-amount">
               Shares
               <AmountInput
                 id="txn-shares"
@@ -681,14 +681,14 @@ export default function TransactionsPanel({
                 onValueChange={set('shares')}
               />
             </label>
-            <label>
+            <label className="trade-amount">
               Price
               {/* kind="plain", not money: price is Numeric(14, 4), so the $-echo would
                   render "$123.46" over a stored 123.4567 and hide two digits — and plain
                   also refuses the 2dp "=" evaluator the belt refuses. */}
               <AmountInput id="txn-price" kind="plain" value={form.price} onValueChange={set('price')} />
             </label>
-            <label>
+            <label className="trade-amount">
               Fees
               {/* The one money box here: fees is Numeric(10, 2), so the $-echo is lossless
                   and "=" arithmetic (a sum of commissions) costs no precision. */}
@@ -705,6 +705,9 @@ export default function TransactionsPanel({
           />
         </label>
         <div className="form-actions">
+          {editingId !== null && (
+            <BusyButton className="button trade-cancel" type="button" inert={busy} onClick={cancelEdit}>Cancel</BusyButton>
+          )}
           {editingId !== null && rowById.has(editingId) && !pendingDraft && <BusyButton type="button" className="button"
             inert={busy || feedback.dirty} onClick={() => duplicate(rowById.get(editingId)!)}>
             Duplicate as new
@@ -718,9 +721,6 @@ export default function TransactionsPanel({
           </SaveButton>
           <SaveStatus state={saveState} />
           <FeedBanner error={error} />
-          {editingId !== null && (
-            <BusyButton className="button" type="button" inert={busy} onClick={cancelEdit}>Cancel</BusyButton>
-          )}
         </div>
       </form>
       </Dialog>
@@ -738,9 +738,9 @@ export default function TransactionsPanel({
             <thead>
               <tr>
                 <th className="reorder-grip-cell" aria-hidden="true" />
-                <th>Ticker</th><th>Account</th><th>Type</th><th>Date</th>
+                <th>Ticker</th><th>Date</th><th>Account</th><th>Type</th>
                 <th className="num">Shares</th><th className="num">Price</th>
-                <th className="num">Gross value</th><th className="num">Fees</th><th>Source</th><th>Notes</th><th />
+                <th className="num">Gross value</th><th className="num">Fees</th><th>Source</th><th>Notes</th><th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -750,9 +750,9 @@ export default function TransactionsPanel({
                     <DragHandle name={rowName(t, tickerOf(t))} {...reorder.handleProps(t.id)} />
                   </td>
                   <td>{tickerOf(t)}</td>
+                  <td>{t.txn_date ? formatDate(t.txn_date) : '—'}</td>
                   <td>{t.account}</td>
                   <td>{t.type === 'split' ? `split ×${t.split_factor ?? '?'}` : t.type}</td>
-                  <td>{t.txn_date ? formatDate(t.txn_date) : '—'}</td>
                   <td className="num">{t.type === 'split' ? '—' : formatShares(t.shares)}</td>
                   <td className="num">{t.type === 'split' ? '—' : formatCurrency(t.price)}</td>
                   <td className="num">{t.type === 'split' ? '—' : formatCurrency(Number(t.price) * Number(t.shares))}</td>

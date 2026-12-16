@@ -763,25 +763,6 @@ export default function WhatIfPanel({
                 </TableScroll>
               </div>
             )}
-            <div className="tax-section">
-              <h3 className="eyebrow">Inputs this scenario moved</h3>
-              {changedInputs.length === 0 ? (
-                <p className="empty-note">Nothing moved — this scenario computes to the stored year.</p>
-              ) : (
-                <ul className="whatif-changed">
-                  {changedInputs.map((changed) => (
-                    // An em dash, not a colon: the label is the definition table's own text
-                    // and often carries a colon already ("LTCG: Brokerage Gain/Loss").
-                    // Each figure in its key's own unit (2026-09-23 spec §W10): "97.53% → 95%",
-                    // "24 → 20" — an absent unit is an older payload's money.
-                    <li key={changed.key}>
-                      {changed.label} — {figureText(changed.unit ?? 'money', changed.before)} →{' '}
-                      {figureText(changed.unit ?? 'money', changed.after)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
           </div>
         )
       }
@@ -1174,6 +1155,28 @@ export default function WhatIfPanel({
             </div>
             <FeedBanner error={formError} />
           </>
+        )}
+        {result !== null && !previewUnusable && (
+          <div className="tax-section scenario-moved" aria-busy={sandbox.busy}>
+            <h3 className="eyebrow">Inputs this scenario moved</h3>
+            {!settled && <p className="drill-hint">Showing the last completed scenario.</p>}
+            {changedInputs.length === 0 ? (
+              <p className="empty-note">Nothing moved — this scenario computes to the stored year.</p>
+            ) : (
+              <ul className="whatif-changed">
+                {changedInputs.map((changed) => (
+                  // An em dash, not a colon: the label is the definition table's own text
+                  // and often carries a colon already ("LTCG: Brokerage Gain/Loss").
+                  // Each figure in its key's own unit (2026-09-23 spec §W10): "97.53% → 95%",
+                  // "24 → 20" — an absent unit is an older payload's money.
+                  <li key={changed.key}>
+                    {changed.label} — {figureText(changed.unit ?? 'money', changed.before)} →{' '}
+                    {figureText(changed.unit ?? 'money', changed.after)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </div>
     </SandboxPanel>

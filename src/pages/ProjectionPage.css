@@ -146,6 +146,26 @@
   .projection-assumptions .sandbox-controls { grid-template-columns: minmax(0, 1fr); }
 }
 
-.trend-notes { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
+.trend-reading {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .7rem 1rem;
+  padding: .85rem 1rem;
+  background: var(--accent-wash);
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.trend-reading b { font-weight: 600; color: var(--text); }
+.trend-reading span { display: flex; flex-wrap: wrap; gap: .25rem .6rem; }
+@container page (width < 840px) {
+  .trend-reading { flex-direction: column; align-items: stretch; }
+  .trend-reading span { justify-content: space-between; }
+}
+.trend-notes { width: 100%; display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
 .trend-notes strong { color: var(--warn); }
 .trend-notes button { margin-inline-start: auto; }

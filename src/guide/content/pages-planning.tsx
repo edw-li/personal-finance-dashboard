@@ -107,7 +107,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         steps: [
           'The trend loads when you first open the tab — the projection never waits for it.',
           'Every monthly net-worth snapshot draws as a dot; the curve is fitted to them — not a forecast.',
-          'The span toggle sets how far the fit runs forward.',
+          'The span toggle sets how far the fit runs forward. The comparison below the chart stays on the latest recorded month when both values are visible on the log scale.',
           'Under three snapshots there is no fit — the dots stay and the footer says why.',
         ],
         to: '/projection?section=trend',

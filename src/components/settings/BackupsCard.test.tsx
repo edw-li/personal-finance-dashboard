@@ -89,7 +89,11 @@ describe('BackupsCard', () => {
     // pass, before fetchSnapshots resolves, so awaiting them waits for nothing and the
     // sync list query below raced the resolution — it usually won, and lost under a loaded
     // full-suite run (2026-09-03 verification).
-    const rows = await screen.findAllByRole('listitem')
+    expect(await screen.findAllByRole('listitem')).toHaveLength(1)
+    const older = screen.getByRole('button', { name: 'Show 1 older snapshot' })
+    expect(older.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(older)
+    const rows = screen.getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     // The local wall clock leads; the UTC file name is the secondary line (spec §B3).
     expect(rows[0].querySelector('.backups-when')?.textContent).toBe(formatDateTime(NEWEST.at))
@@ -101,6 +105,9 @@ describe('BackupsCard', () => {
     // The foreign-schema file is listed (it is on the volume) but offered no restore.
     expect(rows[1].textContent).toContain('different schema — not restorable here')
     expect(screen.getAllByRole('link', { name: 'Restore…' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Show latest only' }))
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryByText(FOREIGN.name)).toBeNull()
   })
 
   it('lists restore points under their own heading, each downloadable and restorable', async () => {
@@ -225,7 +232,8 @@ describe('BackupsCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Snapshot now' }))
     expect(screen.getByRole('button', { name: 'Writing…' })).toBeTruthy()
     await waitFor(() => expect(createSnapshot).toHaveBeenCalledTimes(1))
-    const rows = await screen.findAllByRole('listitem')
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 2 older snapshots' }))
+    const rows = screen.getAllByRole('listitem')
     expect(rows).toHaveLength(3)
     expect(rows[0].textContent).toContain('finance-export-20260904-091500.zip')
     expect(screen.getByText('Snapshot written — finance-export-20260904-091500.zip')).toBeTruthy()
@@ -256,7 +264,8 @@ describe('BackupsCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Download snapshot (.zip)' }))
     expect((await banner()).textContent).toContain('Export timed out')
     // Same reason as the first test: nothing awaited above is gated on the list arriving.
-    expect(await screen.findAllByRole('listitem')).toHaveLength(2)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 1 older snapshot' }))
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
   })
 
   it('shows the rate-limit sentence verbatim when Snapshot now is refused', async () => {

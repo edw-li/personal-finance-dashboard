@@ -194,36 +194,39 @@ export default function BackupsCard({ revision = 0 }: { revision?: number } = {}
       <FeedBanner error={actionError} />
       <FeedBanner error={error} retry={() => load()} retryLabel="Retry loading snapshots" />
       {snapshots === null && error === null && <SettingsGhost height={313} />}
-      {snapshots !== null && (
-        <>
-          <h3 className="eyebrow backups-heading">Snapshots</h3>
-          {snapshots.length === 0 ? (
-            <p className="empty-note">
-              No stored snapshots yet — the nightly job writes the first one at 23:30 PT.
-            </p>
-          ) : (
-            <>
-              <ul className="backups-list">{(allSnapshots ? snapshots : snapshots.slice(0, 3)).map(entry => row(entry, 'snapshot'))}</ul>
-              {snapshots.length > 3 && <button type="button" className="button" aria-expanded={allSnapshots}
-                onClick={() => setAllSnapshots(show => !show)}>{allSnapshots ? 'Show latest three' : 'Show ' + (snapshots.length - 3) + ' older snapshots'}</button>}
-            </>
-          )}
-        </>
-      )}
-      {points !== null && (
-        <>
-          <h3 className="eyebrow backups-heading">
-            Restore points (saved before a restore or import)
-          </h3>
-          {points.length === 0 ? (
-            <p className="empty-note">
-              No restore points yet — one is saved automatically before every restore or import.
-            </p>
-          ) : (
-            <ul className="backups-list">{points.map((entry) => row(entry, 'restore point'))}</ul>
-          )}
-        </>
-      )}
+      <div className="backups-groups">
+        {snapshots !== null && (
+          <div>
+            <h3 className="eyebrow backups-heading">Snapshots</h3>
+            {snapshots.length === 0 ? (
+              <p className="empty-note">
+                No stored snapshots yet — the nightly job writes the first one at 23:30 PT.
+              </p>
+            ) : (
+              <>
+                <ul className="backups-list">{(allSnapshots ? snapshots : snapshots.slice(0, 1)).map(entry => row(entry, 'snapshot'))}</ul>
+                {snapshots.length > 1 && <button type="button" className="button" aria-expanded={allSnapshots}
+                  onClick={() => setAllSnapshots(show => !show)}>{allSnapshots ? 'Show latest only'
+                    : snapshots.length === 2 ? 'Show 1 older snapshot' : 'Show ' + (snapshots.length - 1) + ' older snapshots'}</button>}
+              </>
+            )}
+          </div>
+        )}
+        {points !== null && (
+          <div>
+            <h3 className="eyebrow backups-heading">
+              Restore points (saved before a restore or import)
+            </h3>
+            {points.length === 0 ? (
+              <p className="empty-note">
+                No restore points yet — one is saved automatically before every restore or import.
+              </p>
+            ) : (
+              <ul className="backups-list">{points.map((entry) => row(entry, 'restore point'))}</ul>
+            )}
+          </div>
+        )}
+      </div>
       <p className="settings-note">
         Newest fourteen snapshots kept. Every restore and import first saves a restore point of
         the data it replaces (the newest three are kept) — restoring one is the way back.

@@ -288,6 +288,12 @@
 
 /* --- backups & restore cards (2026-09-03 data-lifecycle spec §7–§8) --- */
 
+.backups-groups { display: grid; grid-template-columns: minmax(0, 1fr); }
+.backups-groups .settings-note { overflow-wrap: anywhere; }
+@container page (width >= 880px) {
+  .backups-groups:has(> div + div) { grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 1.6rem; }
+  .backups-groups > div + div { padding-inline-start: 1.6rem; border-inline-start: 1px solid var(--border); }
+}
 .backups-list {
   list-style: none;
   margin: 0.75rem 0;
@@ -304,7 +310,7 @@
   gap: 0.35rem 0.75rem;
 }
 
-/* Two lists in one card (2026-09-23 spec §B3): snapshots, then restore points. The row leads
+/* Snapshots and restore points. The row leads
    with the local time; the UTC file name is the secondary line; its buttons sit together at the
    row's end. */
 .backups-heading {
@@ -718,7 +724,7 @@
   margin-bottom: 0;
 }
 .settings-planning .settings-card-actions { flex-direction: row-reverse; align-items: center; }
-.settings-planning #plan-assumptions > .settings-field { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+.planning-destinations > .settings-field { border-top: 1px solid var(--border); margin: 0; padding-top: 1rem; }
 .settings-planning .settings-card-form label { max-width: none; min-width: 0; }
 .settings-planning .settings-card-form .field-input { min-width: 0; }
 .limit-year-header, .copy-limits, .sample-heading, .password-header {
@@ -811,7 +817,28 @@
 @container page (width >= 720px) {
   .settings-planning .settings-card-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-planning { grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); }
-  .settings-planning > .planning-destinations { grid-column: 2; grid-row: 1 / span 2; }
+  .settings-planning > .planning-destinations {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    align-content: space-between;
+  }
+  #price-refresh:has(> .system-facts) {
+    display: grid;
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+    gap: .75rem 1.4rem;
+    align-items: start;
+  }
+  #price-refresh > :not(form, dl) { grid-column: 1 / -1; }
+  #price-refresh > .settings-card-form { min-width: 0; margin: 0; grid-template-columns: minmax(0,1fr); }
+  #price-refresh .system-facts {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 1rem;
+    padding-inline-start: 1.4rem;
+    margin: 0;
+    border-inline-start: 1px solid var(--border);
+  }
+  #price-refresh .system-fact:last-child { grid-column: 2; grid-row: 1 / span 3; }
 }
 @media (min-width: 1100px) {
   .settings-health-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }

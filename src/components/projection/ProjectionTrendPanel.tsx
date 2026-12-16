@@ -7,9 +7,9 @@ import ChartCard from '../ChartCard'
 import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import Segmented from '../shell/Segmented'
 import { addMonths } from '../../utils/months'
-import { formatMonth } from '../../utils/format'
+import { formatCurrency, formatMonth } from '../../utils/format'
 import { fitPolyTrend } from './polyTrend'
-import { netWorthProjectionCsv, netWorthProjectionOption } from './projectionChartOptions'
+import { netWorthProjectionCsv, netWorthProjectionOption, trendDifference } from './projectionChartOptions'
 
 const SPANS = [1, 5, 10, 40] as const
 
@@ -32,7 +32,11 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
   }, [retry])
   const fit = useMemo(() => history ? fitPolyTrend(history.months, history.net_worth) : null, [history])
   const option = useMemo(() => history ? netWorthProjectionOption(history, fit, startMonth, years, { selected: legend, width }) : null, [history, fit, startMonth, years, legend, width])
-  const last = history?.months[history.months.length - 1]
+  const lastIndex = (history?.months.length ?? 0) - 1
+  const last = history?.months[lastIndex]
+  const recorded = Number(history?.net_worth[lastIndex])
+  const fitted = last ? fit?.valueAt(last) : undefined
+  const difference = trendDifference(recorded, fitted)
   const extended = fit && last && last < addMonths(startMonth, years * 12)
   const hidden = history?.net_worth.filter(v => Number(v) <= 0).length ?? 0
   return <ChartCard inlineTools scrollLegend title="Net worth trend — a curve fitted to your recorded history"
@@ -47,6 +51,15 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
     controls={<Segmented variant="toggle" size="sm" ariaLabel="Trend span" options={SPANS.map((value) => ({ value: String(value), label: `${value}Y` }))}
       value={String(years)} onChange={(value) => setYears(Number(value))} />}
     footer={<div className="trend-notes">
+      {last && difference !== null && (
+        <div className="trend-reading">
+          <b>{formatMonth(last)} · Last record{history?.provisional?.[lastIndex] ? ' (provisional)' : ''}</b>
+          <span>Recorded <b>{formatCurrency(recorded)}</b></span>
+          <span>Fitted <b>{formatCurrency(fitted)}</b></span>
+          <span>Recorded − fitted <b>{difference}</b></span>
+        </div>
+      )}
+      {option && <span>Nominal dollars · Log scale</span>}
       {history && !fit && <span>The polynomial trendline needs at least three snapshots — showing the history alone.</span>}
       {hidden > 0 && <strong role="status">{hidden} recorded {hidden === 1 ? 'value' : 'values'} at or below $0 cannot appear on the log axis. See Table for all values.</strong>}
       <button type="button" className="button" onClick={onPlan}>Planning workspace →</button>

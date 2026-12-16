@@ -1034,8 +1034,13 @@ export default function SpendingPage() {
               ) : undefined
             }
             footer={
-              nonLiving.length === 0 && footnote === null ? undefined : (
+              !heatmapOpt ? undefined : (
                 <>
+                  <p className="drill-hint">
+                    {heatmapMode === 'vsAverage'
+                      ? 'Blank cells have no entry or too little history to compare.'
+                      : 'Blank cells have no entry. Select a colored cell to see the amount and month.'}
+                  </p>
                   {footnote !== null && <p className="drill-hint">{footnote}</p>}
                   {nonLiving.length > 0 && (
                     <p className="drill-hint">

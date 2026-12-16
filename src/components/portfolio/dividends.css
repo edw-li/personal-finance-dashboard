@@ -41,7 +41,7 @@
 }
 @container page (width >= 560px) {
   .dividend-forecast .stat-tile { grid-template-columns: minmax(0, 1fr) minmax(10rem, 34%); }
-  .dividend-forecast .stat-value { grid-column: 2; grid-row: 1 / span 2; align-self: center; justify-content: end; }
+  .dividend-forecast .stat-value { grid-column: 2; grid-row: 1 / span 2; align-self: center; justify-content: end; text-align: end; }
 }
 @container page (width >= 720px) {
   .dividend-workspace:has(> .chart-card-slot) {

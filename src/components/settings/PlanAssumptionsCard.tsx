@@ -258,28 +258,6 @@ export default function PlanAssumptionsCard() {
           </div>
         </form>
       )}
-      {/* Behind the same gate as the form: the read that fills this list is the read that
-          failed, and an empty list under a heading reads as "nobody has a match". */}
-      {settings !== null && (
-        <div className="settings-field">
-          <span className="eyebrow">Employer 401(k) match</span>
-          <ul className="plan-match-list">
-            {people.map((person) => {
-              const profile = profiles.find((p) => p.in_force && p.person_id === person.id)
-              return (
-                <li key={person.id} className="settings-note">
-                  {person.name}:{' '}
-                  {profile === undefined ? 'no paycheck profile yet' : matchWords(profile)}
-                </li>
-              )
-            })}
-          </ul>
-          <p className="settings-note">
-            Read-only here — the policy is effective-dated on each person&apos;s paycheck profile.{' '}
-            <Link to="/paycheck">Set it on the Paycheck page</Link>
-          </p>
-        </div>
-      )}
     </section>
     <aside className="card planning-destinations" aria-label="Where settings are used">
       <h2 className="eyebrow">Where settings are used</h2>
@@ -306,6 +284,28 @@ export default function PlanAssumptionsCard() {
         </dl>}
         <Link to="/espp">Open ESPP →</Link>
       </div>
+      {/* Behind the same gate as the form: the read that fills this list is the read that
+          failed, and an empty list under a heading reads as "nobody has a match". */}
+      {settings !== null && (
+        <div className="settings-field">
+          <span className="eyebrow">Employer 401(k) match</span>
+          <ul className="plan-match-list">
+            {people.map((person) => {
+              const profile = profiles.find((p) => p.in_force && p.person_id === person.id)
+              return (
+                <li key={person.id} className="settings-note">
+                  {person.name}:{' '}
+                  {profile === undefined ? 'no paycheck profile yet' : matchWords(profile)}
+                </li>
+              )
+            })}
+          </ul>
+          <p className="settings-note">
+            Read-only here — the policy is effective-dated on each person&apos;s paycheck profile.{' '}
+            <Link to="/paycheck">Set it on the Paycheck page</Link>
+          </p>
+        </div>
+      )}
       <p className="planning-usage">Historical trend uses recorded balances independently of these assumptions.</p>
     </aside>
     </>

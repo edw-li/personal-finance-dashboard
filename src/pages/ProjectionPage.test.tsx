@@ -529,6 +529,27 @@ describe('ProjectionPage', () => {
     expect(screen.getAllByTestId('echart')).toHaveLength(2)
   })
 
+  it('keeps the last record beside the fitted value across spans and flags a provisional snapshot', async () => {
+    vi.mocked(fetchTimeseries).mockResolvedValue(timeseries({ provisional: [false, false, true] }))
+    renderPage()
+    await openTrend()
+    const reading = (await screen.findByText('Aug 2026 · Last record (provisional)')).parentElement!
+    expect(reading.textContent).toContain('Recorded $102,010.00')
+    expect(reading.textContent).toContain('Fitted $102,010.00')
+    expect(reading.textContent).toContain('Recorded − fitted $0.00')
+    fireEvent.click(within(screen.getByRole('group', { name: /trend span/i })).getByRole('button', { name: '40Y' }))
+    expect(reading.isConnected).toBe(true)
+    expect(reading.textContent).toContain('Fitted $102,010.00')
+  })
+
+  it('omits the last-record comparison when the latest balance cannot be drawn on the log scale', async () => {
+    vi.mocked(fetchTimeseries).mockResolvedValue(timeseries({ net_worth: ['100000.00', '101000.00', '0.00'] }))
+    renderPage()
+    await openTrend()
+    expect(await screen.findByText(/cannot appear on the log axis/)).toBeTruthy()
+    expect(screen.queryByText(/Last record/)).toBeNull()
+  })
+
   it('draws dots alone and says why under three snapshots', async () => {
     vi.mocked(fetchTimeseries).mockResolvedValue(
       timeseries({
@@ -542,6 +563,7 @@ describe('ProjectionPage', () => {
     await openTrend()
 
     expect(await screen.findByText(/needs at least three snapshots/)).toBeTruthy()
+    expect(screen.queryByText(/Last record/)).toBeNull()
     expect(screen.getAllByTestId('echart')).toHaveLength(2) // the dots still chart
     // The heading a screen reader hears must not promise a curve that is NOT on the canvas.
     expect(screen.getByLabelText('Net worth history as dots, on a log scale')).toBeTruthy()

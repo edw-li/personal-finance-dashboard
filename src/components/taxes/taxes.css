@@ -585,11 +585,15 @@ form.bracket-person {
   border: 0;
 }
 
-.whatif-result > .tax-section {
+.whatif-result > .tax-section, .whatif-controls > .scenario-moved {
   margin-top: 1.1rem;
 }
 
+.scenario-moved { border-top: 1px solid var(--border); padding-top: 1rem; }
+.scenario-moved .empty-note { padding: .8rem; margin: 0; }
 .whatif-changed {
+  display: grid;
+  gap: .45rem;
   margin: 0;
   padding-left: 1.1rem;
 }

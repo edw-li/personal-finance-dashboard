@@ -373,6 +373,13 @@ const HOLLOW_DOT = { color: withAlpha(PALETTE[0], 0), borderColor: PALETTE[0], b
  *  §K2 — lane K computes them; empty for a replayed cache, when every dot draws filled). */
 type SnapshotFlags = Partial<Pick<NetWorthTimeseries, 'provisional' | 'recorded_on'>>
 
+/** The visible last-record reading and the point tooltip use the same log-scale rules and rounding. */
+export function trendDifference(actual: number, fitted: number | undefined): string | null {
+  if (fitted === undefined || !Number.isFinite(fitted) || fitted <= 0 || !Number.isFinite(actual) || actual <= 0) return null
+  const delta = Math.round((actual - fitted) * 100) / 100
+  return (delta > 0 ? '+' : '') + formatCurrency(delta)
+}
+
 /** Split the fit at the last observation. Both segments share a legend and CSV column. */
 export function netWorthProjectionOption(
   history: Pick<NetWorthTimeseries, 'months' | 'net_worth'> & SnapshotFlags,
@@ -408,12 +415,9 @@ export function netWorthProjectionOption(
       omit: p => p.seriesIndex === 2 && p.dataIndex === last,
       rowSuffix: p => (p.dataIndex ?? 0) > last ? '(extended)' : null,
       footer: (index, params) => {
-        const actual = Number(history.net_worth[index])
-        const value = fitted?.[index]
-        if (value === undefined || !Number.isFinite(value) || !(actual > 0)
-          || !NET_WORTH_PROJECTION_SERIES.every(name => params.some(p => p.seriesName === name))) return []
-        const delta = Math.round((actual - value) * 100) / 100
-        return [`Recorded − fitted · ${delta > 0 ? '+' : ''}${formatCurrency(delta)}`]
+        if (!NET_WORTH_PROJECTION_SERIES.every(name => params.some(p => p.seriesName === name))) return []
+        const difference = trendDifference(Number(history.net_worth[index]), fitted?.[index])
+        return difference === null ? [] : ['Recorded − fitted · ' + difference]
       },
     }),
     xAxis: monthAxis(months.map(formatMonth)),

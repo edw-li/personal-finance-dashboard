@@ -84,7 +84,7 @@
   .spending-page .budget-row .button { grid-area: 1 / 2; }
   .spending-page .budget-meter, .spending-page .budget-figures { grid-column: 1 / -1; }
   .spending-page .budget-meter { margin-right: .45rem; }
-  .spending-page .budget-figures { text-align: left; display: flex; flex-wrap: wrap; gap: .35rem; }
+  .spending-page .budget-figures { text-align: left; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
   .spending-page .budget-over-label { order: 1; margin: 0 0 0 auto; }
 }
 
