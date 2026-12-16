@@ -46,6 +46,7 @@ import type { SegmentedOption } from '../components/shell/Segmented'
 import ScopeBar from '../components/shell/ScopeBar'
 import { useScope } from '../components/shell/useScope'
 import StatTile from '../components/StatTile'
+import { portfolioTrend } from '../components/tileTrends'
 import { metricReceipt } from '../utils/metricReceipt'
 import { useArrivalParam, useArrivalValue } from '../components/useArrivalParam'
 import { usePriceRefresh } from '../components/usePriceRefresh'
@@ -752,6 +753,9 @@ export default function PortfolioPage() {
                       : undefined
                   }
                   tone={toneOf(totals.day_change_amount)}
+                  // The year of household checkpoints to this value, as the performance chart draws
+                  // it; a person's value has no history of its own (that chart's rule), so no line.
+                  trend={owner === null && history ? portfolioTrend(history, totals.market_value) : undefined}
                   hint="Market value of every priced holding at the latest quotes."
                   hero
                 />

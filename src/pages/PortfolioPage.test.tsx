@@ -1520,3 +1520,23 @@ describe('PortfolioPage — tiles per view', () => {
     expect(screen.getByText('Portfolio value')).toBeTruthy()
   })
 })
+
+describe('PortfolioPage — the value tile’s trend', () => {
+  const valueTile = async () =>
+    (await screen.findByText('Portfolio value')).closest('.stat-tile') as HTMLElement
+
+  it('draws the household checkpoints to the live value in the household view', async () => {
+    renderPage()
+    const tile = await valueTile()
+    await waitFor(() => expect(tile.querySelector('.stat-trend-line')).not.toBeNull())
+    // Two checkpoints, then the live value the tile states.
+    expect(tile.querySelector('.stat-trend-line')?.getAttribute('d')?.match(/L/g)).toHaveLength(2)
+  })
+
+  it('draws none under a person: the checkpoints are household-wide', async () => {
+    renderPage('/portfolio?owner=1')
+    const tile = await valueTile()
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalled())
+    expect(tile.querySelector('.stat-trend')).toBeNull()
+  })
+})

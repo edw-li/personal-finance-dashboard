@@ -21,6 +21,7 @@ import ScopeBar from '../components/shell/ScopeBar'
 import { useScopeCoverage } from '../components/shell/useScopeCoverage'
 import { useScope } from '../components/shell/useScope'
 import StatTile from '../components/StatTile'
+import { flowTrend } from '../components/tileTrends'
 import useSpendingEvidence from '../components/metrics/useSpendingEvidence'
 import { REVIEW_LABELS } from '../api/monthReview'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
@@ -666,6 +667,8 @@ export default function SpendingPage() {
               // nothing to flag). Neutral tone — a split, not a judgment.
               delta={otherOutflows(matrix?.tax_total?.[focusIndex], matrix?.transfer_total?.[focusIndex])}
               tone="neutral"
+              // Its twelve months through the viewed one, from the series the figure is read from.
+              trend={matrix?.living_total ? flowTrend(matrix.months, matrix.living_total, focusIndex) : undefined}
               badge={reviewState !== undefined && reviewState !== 'closed' ? REVIEW_LABELS[reviewState] : undefined}
               hint="Living categories only. Tax paid from take-home and transfers are shown separately."
               evidence={evidence.metric('living_spending')}
@@ -690,6 +693,7 @@ export default function SpendingPage() {
               value={formatCurrency(kpis.netPay)}
               delta={netPayLine?.text}
               tone={netPayLine?.tone}
+              trend={matrix ? flowTrend(matrix.months, matrix.net_pay, focusIndex) : undefined}
               hint="Take-home pay entered for the viewed month."
               evidence={evidence.metric('net_pay')}
             />

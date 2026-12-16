@@ -1391,3 +1391,39 @@ it('ranks even a flat category against its budget and opens the selected history
   fireEvent.click(rent)
   expect(screen.getByRole('button', { name: 'Rent', pressed: true })).toBeTruthy()
 })
+
+describe('SpendingPage — tile trends', () => {
+  // Four made-up months; the server's default is June, so July (in progress) is not drawn.
+  const four = <T,>(a: T, b: T, c: T, d: T) => [a, b, c, d]
+  const fourMonths = () =>
+    matrixFixture({
+      months: ['2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01'],
+      series: [
+        { category_id: 1, values: four('2000.00', '2000.00', '2000.00', '2000.00'), budgets: four(null, null, null, null) },
+        { category_id: 2, values: four('500.00', '700.00', '600.00', '580.00'), budgets: four(null, null, null, null) },
+        { category_id: 3, values: four('100.00', '0.00', '150.00', '0.00'), budgets: four(null, null, null, null) },
+      ],
+      totals: four('2600.00', '2700.00', '2750.00', '2580.00'),
+      living_total: four('2600.00', '2700.00', '2750.00', '2580.00'),
+      tax_total: four('0.00', '0.00', '0.00', '0.00'), transfer_total: four('0.00', '0.00', '0.00', '0.00'),
+      cash_outflow: four('2600.00', '2700.00', '2750.00', '2580.00'),
+      comparison_average: four(null, '2600.00', '2650.00', '2683.33'), comparison_count: four(0, 1, 2, 3),
+      net_pay: four('5600.00', '5800.00', '6000.00', '6000.00'),
+      savings_rate: four('0.5', '0.53', '0.54', '0.57'),
+      four_pct_rule: four(null, null, null, null),
+      total_budget: four(null, null, null, null),
+      default_month: '2026-06-01',
+      review_state: ['closed', 'closed', 'closed', 'in_progress'],
+    })
+
+  it('draws living spending and net pay as bars through the viewed month', async () => {
+    vi.mocked(fetchMatrix).mockResolvedValue(fourMonths())
+    renderPage()
+    await screen.findByText('Where Jun 2026 went')
+    const bars = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelectorAll('.stat-trend-bar') ?? []
+    expect(bars('Living spending — Jun 2026')).toHaveLength(3)
+    expect(bars('Net pay')).toHaveLength(3)
+    // A rate and an average are not money per month: no trend.
+    expect(screen.getByText('Previous 12 months').closest('.stat-tile')?.querySelector('.stat-trend')).toBeNull()
+  })
+})
