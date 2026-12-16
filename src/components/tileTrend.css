@@ -1,9 +1,11 @@
 /* A headline tile's trend (TileTrend.tsx): the last twelve months in the room right of the figure.
 
-   It takes no room of its own. It is absolutely placed inside .stat-value, which is a size container
-   and so already the containing block of what is positioned in it (layout containment): the label,
-   figure and delta lay out exactly as they do without it, and so does the tile's height. It sits on
-   the value line's right edge and reaches up through the header's bottom margin, never into the
+   It takes no room of its own. It is absolutely placed inside .stat-value: the label, figure and
+   delta lay out exactly as they do without it, and so does the tile's height. .stat-value is made
+   the containing block here, in so many words. It is a size container, but a size container is no
+   longer a positioning context (browsers dropped layout containment from container-type), and left
+   to the next positioned ancestor the trend landed on the delta line, over its text. The trend sits
+   on the value line's right edge and reaches up through the header's bottom margin, never into the
    header itself, so a badge or a long label is never under it.
 
    Its width is whatever the figure leaves. The trend sets its font as the figure's own, so 1ch here is
@@ -11,6 +13,10 @@
    trend starts 1rem past the figure's last digit and goes to the edge, at most 42% of the tile. Under
    4rem that is no trend at all, so it hides (the query on its own width below); a phone keeps today's
    tiles whatever room a tile has. */
+.stat-value:has(> .stat-trend) {
+  position: relative;
+}
+
 .stat-trend {
   container: stat-trend / inline-size;
   position: absolute;
@@ -42,38 +48,39 @@
   overflow: visible;
 }
 
-/* Neutral ink throughout: the delta under the figure keeps the job of saying good or bad. The latest
-   point or bar, the one the figure states, is a little stronger than the year behind it. */
+/* One ink that passes no verdict: the first series blue the page's own charts draw in, never the
+   green or red of a gain or a loss. The delta under the figure keeps the job of saying good or bad.
+   The latest point or bar, the one the figure states, is stronger than the year behind it. */
 .stat-trend-line {
   fill: none;
-  stroke: var(--muted);
+  stroke: var(--chart-1);
   stroke-width: 1.5;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
-  opacity: 0.75;
+  opacity: 0.9;
 }
 
 .stat-trend-area {
-  fill: var(--muted);
-  opacity: 0.1;
+  fill: var(--chart-1);
+  opacity: 0.13;
 }
 
 .stat-trend-now {
   fill: none;
-  stroke: var(--text);
+  stroke: var(--accent);
   stroke-width: 4.5;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
-  opacity: 0.85;
 }
 
 .stat-trend-bar {
-  fill: var(--muted);
-  opacity: 0.35;
+  fill: var(--chart-1);
+  opacity: 0.4;
 }
 
 .stat-trend-bar.is-now {
-  opacity: 0.8;
+  fill: var(--accent);
+  opacity: 1;
 }
 
 /* A split names its parts in order above one segmented bar. The names are generated content, so the
@@ -106,15 +113,17 @@
   height: 0.4rem;
 }
 
+/* Three parts, three of the chart palette's hues: which is which is said by the names above and by
+   their order, so the colours only keep neighbours apart. */
 .stat-trend-part {
   flex-basis: 0;
   border-radius: 2px;
-  background: var(--muted);
+  background: var(--chart-1);
+  opacity: 0.9;
 }
 
-.stat-trend-part[data-part='0'] { opacity: 0.85; }
-.stat-trend-part[data-part='1'] { opacity: 0.55; }
-.stat-trend-part[data-part='2'] { opacity: 0.3; }
+.stat-trend-part[data-part='0'] { background: var(--chart-7); }
+.stat-trend-part[data-part='1'] { background: var(--chart-4); }
 
 @container stat-trend (width < 6.5rem) {
   .stat-trend-split { display: none; }

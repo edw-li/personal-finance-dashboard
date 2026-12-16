@@ -25,8 +25,11 @@ describe('a tile’s trend', () => {
     expect(trend).toContain('right: 0;')
     expect(trend).toContain('bottom: 0;')
     expect(trend).toContain('pointer-events: none;')
-    // Its containing block is .stat-value, a size container (layout containment); the tile itself
-    // must stay out of positioning and containment, or its subgrid would come apart.
+    // Its containing block is .stat-value, and said outright: a size container alone is not one
+    // (browsers took layout containment out of container-type), and without this the trend fell to
+    // the next positioned ancestor and lay over the delta line. The tile itself must stay out of
+    // positioning and containment, or its subgrid would come apart.
+    expect(rule(CSS, '.stat-value:has(> .stat-trend)')).toContain('position: relative;')
     expect(rule(PANELS, '} .stat-value')).toContain('container-type: inline-size;')
     expect(rule(PANELS, '} .stat-tile')).not.toMatch(/position|container/)
   })
@@ -48,10 +51,13 @@ describe('a tile’s trend', () => {
     expect(CSS).toContain('@container page (width < 660px) { .stat-trend { display: none; } }')
   })
 
-  it('stays still and neutral: no motion, and ink only from the theme’s muted tokens', () => {
+  it('stays still and passes no verdict: no motion, and never the ink of a gain or a loss', () => {
     expect(CSS).not.toMatch(/transition|animation/)
     const colours = CSS.match(/(?:fill|stroke|background|color): [^;]+;/g) ?? []
     expect(colours.length).toBeGreaterThan(0)
-    for (const colour of colours) expect(colour).toMatch(/: (none|var\(--(muted|text)\));$/)
+    // Theme tokens only (both palettes define them), and of those only the chart's own series
+    // hues, the accent for the latest mark and muted for the caption.
+    for (const colour of colours) expect(colour).toMatch(/: (none|var\(--(muted|accent|chart-[147])\));$/)
+    expect(CSS).not.toMatch(/--(positive|negative|warn)\b/)
   })
 })
