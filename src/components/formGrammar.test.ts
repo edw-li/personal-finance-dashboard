@@ -66,6 +66,12 @@ describe('the form grammar (panels.css)', () => {
     expect(PANELS.indexOf('.form-rules {')).toBeGreaterThan(Math.max(...bare))
   })
 
+  it('starts search text at the leading edge and separates it from the native clear control', () => {
+    expect(PANELS).toContain('input.field-input[type="search"] { text-align: start; font-family: var(--font-ui, inherit); }')
+    expect(PANELS).toContain('input.field-input[type="search"]::-webkit-search-cancel-button { margin-inline-start: 0.55rem;')
+    expect(PANELS).toMatch(/\.field-input \{[^}]*text-align: right;/)
+  })
+
   it('draws the control band, its label and its larger segmented control', () => {
     expect(PANELS).toContain(
       '.form-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem 0.9rem; margin: 0.35rem 0 1rem; padding: 0.65rem 0.85rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }',
