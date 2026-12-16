@@ -278,7 +278,8 @@ describe('DividendsPanel editing', () => {
     })
     expect(createDividend).not.toHaveBeenCalled()
     // An edit is a one-off correction: the form resets whole, and the security is free again.
-    expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe('')
+    // Waited for: the reset is the save's last step, a tick after the parent hears of the change.
+    await waitFor(() => expect((screen.getByLabelText(/account/i) as HTMLInputElement).value).toBe(''))
     expect(screen.getByRole('button', { name: '+ Add dividend' })).toBeTruthy()
   })
 
