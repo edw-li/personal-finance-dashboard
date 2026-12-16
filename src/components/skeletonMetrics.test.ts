@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CARD_CHROME, CHART_CARD_ROWS, FEED_SKELETON, OWNER_STRIP, SCOPE_ROW, STAT_TILE, chartCardBox, ghostCardBody } from './skeletonMetrics'
+import { CARD_CHROME, CHART_CARD_ROWS, FEED_SKELETON, OWNER_STRIP, READOUT_BLOCK, SCOPE_ROW, STAT_TILE, chartCardBox, ghostCardBody } from './skeletonMetrics'
 
 const CSS = readFileSync(path.join(__dirname, 'panels.css'), 'utf8')
 const SHELL = readFileSync(path.join(__dirname, 'shell', 'shell.css'), 'utf8')
@@ -36,6 +36,10 @@ describe('skeletonMetrics', () => {
     // A real header is not the ghost's stand-in label: charging CARD_CHROME here under-counted a
     // card with controls by 21px and over-counted a bare one by 6.
     expect([chartCardBox(320), chartCardBox(360, { controls: true }), chartCardBox(280, { footer: true })]).toEqual([421, 476, 407])
+    // A card whose legend is the readout row stands that row taller, whatever its plot's height.
+    expect(READOUT_BLOCK).toBe(86)
+    expect(chartCardBox(360, { controls: true, readout: true })).toBe(476 + 86)
+    expect(chartCardBox(660, { controls: true, readout: true })).toBe(776 + 86)
     expect([FEED_SKELETON.paycheckBreakdown, FEED_SKELETON.paycheckProfiles, FEED_SKELETON.compVesting, FEED_SKELETON.compEvents, FEED_SKELETON.compGrants, FEED_SKELETON.esppLots, FEED_SKELETON.esppOfferings, FEED_SKELETON.taxesFiling]).toEqual([396, 333, 41, 285, 418, 790, 276, 750])
   })
   it('pins the scope row and its ghost to ONE height, and leaves `:empty` able to hide the row', () => {

@@ -17,6 +17,7 @@ import type { EChartEventParams } from '../components/EChart'
 import InfoHint from '../components/InfoHint'
 import { FeedBanner } from '../components/shell/Feed'
 import PageFrame from '../components/shell/PageFrame'
+import { READOUT_BLOCK } from '../components/skeletonMetrics'
 import TableScroll from '../components/TableScroll'
 import ScopeBar from '../components/shell/ScopeBar'
 import { useScopeCoverage } from '../components/shell/useScopeCoverage'
@@ -71,6 +72,11 @@ import './SpendingPage.css'
 const MAX_TREND = 3
 const TREND_HEIGHT = 260
 const MOVERS_TOP = 5
+// The body of the ghost that stands in for Overview's first card, "Monthly entries vs take-home",
+// measured in Edge on production data (2026-12-16): the card is 425 tall without its legend readout
+// row, less the 60 a ghost card draws around its body, plus that row. It was a bare 390, which stood
+// 61px short of the card once the readout joined it, so the cards under it dropped as the page landed.
+const MONTHLY_GHOST = 365 + READOUT_BLOCK
 const SECTIONS = [{ id: 'overview', label: 'Overview' }, { id: 'trends', label: 'Trends' }, { id: 'budgets', label: 'Budgets' }, { id: 'history', label: 'History' }] as const
 
 // Spending UP is BAD: the glyph carries which way the number moved, the colour whether
@@ -649,7 +655,7 @@ export default function SpendingPage() {
           tiles: views.section === 'overview' ? { count: 4, steady: true, className: 'metric-strip' } : 0,
           cards: views.section === 'trends'
             ? [{ span: 6, height: 300 }, { span: 6, height: 300 }]
-            : [{ span: 12, height: 390 }, { span: 12, height: 260 }],
+            : [{ span: 12, height: views.section === 'overview' ? MONTHLY_GHOST : 390 }, { span: 12, height: 260 }],
         }}
       >
         {/* The secondary feed's own alert (2026-09-09 audit item 10) — at the top of the

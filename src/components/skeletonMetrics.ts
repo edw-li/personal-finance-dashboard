@@ -37,6 +37,12 @@ export const CHART_CARD_ROWS = {
 } as const
 /** .chart-card-header's own 0.75rem bottom margin — outside the row it sits above. */
 export const HEADER_MARGIN = 12
+/** A chart card's legend readout (ChartReadout: the row under the header that reads the column under
+ *  the pointer), measured in Edge on production data (2026-12-16): its head line, two rows of series
+ *  and its bottom margin. One row on a very wide card (64) and three or four on a narrow one (108,
+ *  130): the rows follow the card's width and the series the data holds, neither of which a ghost
+ *  knows, so it reserves the middle case. */
+export const READOUT_BLOCK = 86
 /** ms — mirrors `--t-xfade` (M2's token, written here as the fallback panels.css carries); only a
  *  timer can say when the fade ends and the veil goes. The test pins the two together. */
 export const XFADE_MS = 180
@@ -48,16 +54,18 @@ export function ghostCardBody(outerHeight: number): number {
 }
 /** A loaded ChartCard's outer box, so a ghost standing in for one can say so out loud. Every term
  *  is a row the card reserves in BOTH states, so the answer holds before the data lands:
- *  frame + header + export row + canvas + the optional footer line. */
+ *  frame + header + export row + canvas + the optional footer line; and, on a card whose legend is
+ *  the readout row, that row at its usual two lines (READOUT_BLOCK). */
 export function chartCardBox(
   canvas: number,
-  opts: { controls?: boolean; footer?: boolean } = {},
+  opts: { controls?: boolean; footer?: boolean; readout?: boolean } = {},
 ): number {
   return (
     CARD_FRAME +
     HEADER_MARGIN +
     (opts.controls === true ? CHART_CARD_ROWS.headerControls : CHART_CARD_ROWS.header) +
     CHART_CARD_ROWS.exportRow +
+    (opts.readout === true ? READOUT_BLOCK : 0) +
     canvas +
     (opts.footer === true ? CHART_CARD_ROWS.caption : 0)
   )

@@ -120,7 +120,10 @@ describe('ghost parity (motion spec §7; 2026-09-25 polish spec §4.6)', () => {
     // grow under the reader when the summary landed.
     // + LEDE_ROW, not a bare literal: the By-group card carries the owner lede now (2026-09-13
     // polish §10), and chartCardBox — a lane-F2 file — has no lede option to ask for.
-    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(360, { controls: true }) + LEDE_ROW)')
+    // The stack's plot is 360px and taller on a tall window (useRoomyHeight), and its legend is the
+    // readout row: the ghost asks for the height the page is about to draw, and for that row.
+    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(stackHeight, { controls: true, readout: true }) + LEDE_ROW)')
+    expect(page('NetWorthPage')).toContain('const stackHeight = useRoomyHeight(STACK_HEIGHT, STACK_RESERVE)')
     expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(255, { controls: true }))')
     expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(280, { footer: true }))')
   })

@@ -137,11 +137,13 @@ const TILE_VIEWS: ReadonlySet<string> = new Set(['overview', 'holdings', 'alloca
 // Performance is this page's first chart row: 360px, and taller on a window with room to spare
 // (useRoomyHeight). The reserve is what the rest of the Overview section needs around that plot at
 // 1280px wide, where the five tiles take two rows: header, scope row, tiles and the card's own rows,
-// with the page's bottom margin. PERFORMANCE_GHOST is the box the section's skeleton has always
-// reserved for the card at that height.
+// with the page's bottom margin. PERFORMANCE_GHOST is the body of the ghost that stands in for the
+// card at that height, measured in Edge on production data (2026-12-16): the card is 476 tall, less
+// the 60 a ghost card draws around its body. It was 446 from before the chart cards lost their notes
+// row and their caption line (2026-12-15), which left the ghost 30px taller than the card.
 const PERFORMANCE_HEIGHT = 360
 const PERFORMANCE_RESERVE = 590
-const PERFORMANCE_GHOST = 446
+const PERFORMANCE_GHOST = 416
 
 export default function PortfolioPage() {
   const performanceHeight = useRoomyHeight(PERFORMANCE_HEIGHT, PERFORMANCE_RESERVE)

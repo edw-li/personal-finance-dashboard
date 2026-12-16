@@ -77,8 +77,8 @@ const GROUP_TILE_HINT = "This group's total in this snapshot and its change sinc
 const LEDE_ROW = 25
 // The stack is this page's first chart row: 360px, and taller on a window with room to spare
 // (useRoomyHeight). The reserve is what the rest of the Overview section needs around that plot at
-// its narrowest desktop layout, where the two cards under the tiles stack: header, scope row, tiles,
-// the card's own rows and the What-moved card under it, with the page's bottom margin.
+// 1280px wide, where the card is at its narrowest beside What moved and its legend row takes the
+// most lines: header, scope row, tiles and the card's own rows, with the page's bottom margin.
 const STACK_HEIGHT = 360
 const STACK_RESERVE = 680
 
@@ -782,7 +782,7 @@ export default function NetWorthPage() {
         } : {
           tiles: { count: 4, hero: true, steady: true, className: 'metric-strip' },
           cards: [
-            { span: 12, height: ghostCardBody(chartCardBox(stackHeight, { controls: true }) + LEDE_ROW) },
+            { span: 12, height: ghostCardBody(chartCardBox(stackHeight, { controls: true, readout: true }) + LEDE_ROW) },
             { span: 12, height: ghostCardBody(chartCardBox(255, { controls: true })) },
           ],
         }}
