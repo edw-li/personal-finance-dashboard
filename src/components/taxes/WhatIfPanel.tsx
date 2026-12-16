@@ -191,6 +191,7 @@ export default function WhatIfPanel({
   }
   // null = the feed has not answered yet (never [] — an empty book is a real answer, and
   // the two say different things under the form).
+  const [search, setSearch] = useState('')
   const [holdings, setHoldings] = useState<HoldingsResponse | null>(null)
   const [lots, setLots] = useState<EsppLotsResponse | null>(null)
   const [limits, setLimits] = useState<LimitsOut | null>(null)
@@ -426,6 +427,7 @@ export default function WhatIfPanel({
   const panelSandbox = {
     ...sandbox,
     reset: () => {
+      setSearch('')
       overrideRows.clear()
       sandbox.reset()
     },
@@ -439,10 +441,15 @@ export default function WhatIfPanel({
         true,
       )
   }
-  const presets = taxPresets(
-    { year, limits, inputs, holdings: holdings === null ? null : held, brackets, summary },
-    applyPreset,
-  )
+  const context = { year, limits, inputs, holdings: holdings === null ? null : held, brackets, summary }
+  const presets = taxPresets(context, applyPreset)
+  const query = search.trim().toLowerCase()
+  const matches = held.filter(h => !query || h.ticker.toLowerCase().includes(query) || h.name?.toLowerCase().includes(query))
+  // Search only the sell shortcuts. The other presets always operate on the complete portfolio.
+  const sales = (query ? taxPresets({ ...context, holdings: matches }, applyPreset) : presets)
+    .filter(p => p.id.startsWith('sell-'))
+    .map(p => legCount < MAX_LEGS || scenario.sales.some(leg => p.id === 'sell-' + leg.security_id)
+      ? p : { ...p, disabled: true, title: 'Remove a sale to make room for another.' })
 
   // A 2xx body is not a SHAPE guarantee (an older server, a proxy that trimmed the payload), and
   // since 2026-09-13 §8 this card is the whole What-if tab — it renders on the tab's first paint,
@@ -529,7 +536,7 @@ export default function WhatIfPanel({
           stored year is never touched.
         </p>
       }
-      presets={holdings === null ? null : <PresetRow presets={presets} />}
+      compareAlongside
       staleNoun="this scenario"
       skeletonHeight={220}
       initialLoading={initialPhase === 'ready' ? undefined : holdings === null
@@ -543,6 +550,10 @@ export default function WhatIfPanel({
           </p>
         ) : (
           <div className="whatif-result">
+            <div className="whatif-preview-head">
+              <h3 className="eyebrow">Scenario preview</h3>
+              <span className="drill-hint">{sandbox.busy || sandbox.stale || formError ? 'Awaiting valid changes' : 'Compared with saved inputs · ' + year}</span>
+            </div>
             {/* Every figure is the server's, rendered as it arrived (global rule 9) — the
                 deltas are the endpoint's own subtraction of two quantized summaries. */}
             {saleSummary !== null ? (
@@ -812,6 +823,22 @@ export default function WhatIfPanel({
       }
     >
       <div className="whatif-controls">
+        {holdings !== null && <div className="scenario-start">
+          <h3 className="eyebrow">Contributions</h3>
+          <PresetRow presets={presets.filter(p => p.id.startsWith('max'))} ariaLabel="Contribution presets" />
+          <div className="scenario-investments">
+            <h3 className="eyebrow">Investments</h3>
+            {held.length > 0 && <input className="field-input" type="search" aria-label="Find a holding"
+              placeholder="Ticker or security name" value={search} onChange={event => setSearch(event.target.value)} />}
+          </div>
+          {held.length > 0 && <div className="drill-hint" aria-live="polite">
+            {matches.length === 0 ? 'No holdings match your search.' : sales.length < matches.length
+              ? `Showing ${sales.length} of ${matches.length} positions. Search to narrow the list.`
+              : 'Pick a position to preview a sale. You can adjust shares below.'}
+          </div>}
+          <PresetRow presets={sales} ariaLabel="Sell a holding" />
+          <PresetRow presets={presets.filter(p => p.id === 'realize15')} ariaLabel="Capital gains preset" />
+        </div>}
         <p className="drill-hint">
           Sales are classified at average cost, the app&apos;s only basis method, and ESPP ordinary income
           lands in Other W2 Income. Long/short is your call: imported transactions carry no dates, so the
@@ -827,6 +854,7 @@ export default function WhatIfPanel({
         )}
         {holdings !== null && (
           <>
+            <h3 className="eyebrow scenario-edits">Sales and overrides</h3>
             <div className="whatif-legs">
               {/* Position IS the identity here (a leg has no id of its own), and every field is
                   controlled from the URL's scenario — so an index key cannot strand a typed

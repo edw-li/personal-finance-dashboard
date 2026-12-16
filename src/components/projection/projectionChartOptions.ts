@@ -379,7 +379,7 @@ export function netWorthProjectionOption(
   fit: PolyTrendFit | null,
   startMonth: string,
   years: number,
-  { selected }: { selected?: Record<string, boolean> } = {},
+  { selected, width = 0 }: { selected?: Record<string, boolean>; width?: number } = {},
 ): EChartsOption | null {
   if (history.months.length < 2) return null
   const months = fit ? projectionMonths(history, startMonth, years) : history.months
@@ -387,6 +387,9 @@ export function netWorthProjectionOption(
   const extension = fit !== null && months.length > last + 1
   const fitted = fit && months.map(m => positive(fit.valueAt(m)))
   const anchor = formatMonth(history.months[last])
+  // Reserve the axis gutter and keep the annotation inside the extension even on a short horizon.
+  const extensionWidth = Math.max(0, width - 112) * (months.length - last - 1) / (months.length - 1)
+  const labelExtension = extensionWidth >= 146 && fitted?.slice(last + 1).some(Number.isFinite)
   // A provisional snapshot's month says why its dot is hollow, beside the month — T1's sentence,
   // the one utils/asOf.ts provisionalNote every net-worth chart shares (folded in at merge).
   const headNote = (index: number) =>
@@ -451,6 +454,8 @@ export function netWorthProjectionOption(
         },
         markArea: {
           silent: true, itemStyle: { color: withAlpha(PALETTE[0], 0.06) },
+          label: { show: !!labelExtension, formatter: 'Extended historical fit', color: MUTED,
+            position: 'insideBottom' as const, fontSize: 12, fontWeight: 600 as const, distance: 12 },
           data: [[{ xAxis: anchor }, { xAxis: formatMonth(months[months.length - 1]) }] as [{ xAxis: string }, { xAxis: string }]],
         },
       }] : []),

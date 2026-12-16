@@ -19,6 +19,7 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const [years, setYears] = useState<number>(10)
+  const [width, setWidth] = useState(0)
   const [legend, setLegend] = useState<Record<string, boolean>>({})
   useEffect(() => {
     let cancelled = false
@@ -30,15 +31,15 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
     return () => { cancelled = true }
   }, [retry])
   const fit = useMemo(() => history ? fitPolyTrend(history.months, history.net_worth) : null, [history])
-  const option = useMemo(() => history ? netWorthProjectionOption(history, fit, startMonth, years, { selected: legend }) : null, [history, fit, startMonth, years, legend])
+  const option = useMemo(() => history ? netWorthProjectionOption(history, fit, startMonth, years, { selected: legend, width }) : null, [history, fit, startMonth, years, legend, width])
   const last = history?.months[history.months.length - 1]
   const extended = fit && last && last < addMonths(startMonth, years * 12)
   const hidden = history?.net_worth.filter(v => Number(v) <= 0).length ?? 0
   return <ChartCard inlineTools scrollLegend title="Net worth trend — a curve fitted to your recorded history"
     hint="A quadratic least-squares fit uses all recorded snapshots in nominal dollars. Equal steps on the log scale represent equal multiples. The span controls only the extension, independently of your planning horizon."
     lede={fit ? `The curve uses recorded balances only. ${extended ? 'The dashed extension through ' + formatMonth(addMonths(startMonth, years * 12)) + ' is not a forecast.' : 'The selected horizon ends within recorded history.'}` : undefined}
-    ariaLabel={fit === null ? 'Net worth history as dots, on a log scale' : `Net worth history with a fitted trend extended ${years} years forward, on a log scale`}
-    option={option} error={error} busy={history === null && error === null}
+    ariaLabel={fit && !extended ? 'Net worth history and fitted trend, on a log scale' : fit === null ? 'Net worth history as dots, on a log scale' : `Net worth history with a fitted trend extended ${years} years forward, on a log scale`}
+    onWidth={setWidth} option={option} error={error} busy={history === null && error === null}
     empty="Not enough monthly snapshots to chart yet." exportName="net-worth-trend" selectionUnit={SELECTION_UNITS.netWorthProjection}
     csv={history ? () => netWorthProjectionCsv(history, fit, startMonth, years) : undefined} height={430} zoomable
     onLegendChange={setLegend}

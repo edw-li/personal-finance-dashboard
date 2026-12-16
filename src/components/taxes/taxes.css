@@ -1358,3 +1358,24 @@ form.bracket-person {
   margin: 0.2rem 0 0.9rem;
   font-size: 0.9rem;
 }
+
+.sandbox-card:has(.sandbox-workspace) { container-type: inline-size; }
+.sandbox-workspace { display: grid; gap: 1rem; grid-template-columns: minmax(0,1fr); }
+.sandbox-workspace .sandbox-controls { grid-template-columns: minmax(0,1fr); min-width: 0; }
+.sandbox-preview, .sandbox-preview .metric-strip > * { min-width: 0; }
+.sandbox-preview .whatif-result { margin-top: .75rem; }
+.whatif-preview-head, .scenario-investments { display: flex; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; justify-content: space-between; }
+.scenario-investments, .whatif-controls .scenario-edits { margin-block: 1rem .5rem; padding-top: .9rem; border-top: 1px solid var(--border); }
+.scenario-investments input.field-input { min-width: 0; flex: 1 1 12rem; max-width: 22rem; }
+.whatif-preview-head .eyebrow, .scenario-investments .eyebrow { margin: 0; }
+.scenario-start .chip-row { display: flex; flex-wrap: wrap; gap: .35rem; }
+.scenario-start .chip { white-space: normal; overflow-wrap: anywhere; }
+.sandbox-workspace .whatif-form { padding: .7rem; border-radius: 8px; background: var(--surface-2); }
+.sandbox-workspace .whatif-form :is(input,select) { max-width: 100%; min-width: 0; }
+.sandbox-workspace .whatif-form label { min-width: 0; }
+.sandbox-workspace .whatif-result .metric-strip { grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); }
+@container (min-width: 925px) {
+  .sandbox-workspace { grid-template-columns: minmax(330px, .78fr) minmax(0, 1.22fr); align-items: start; gap: 1.45rem; }
+  .sandbox-preview { padding-left: 1.3rem; border-left: 1px solid var(--border); }
+  .sandbox-preview .whatif-result > .metric-strip { position: sticky; top: var(--sticky-inset, 0px); z-index: 2; background: var(--surface); }
+}

@@ -413,6 +413,12 @@ function readNw(option: EChartsOption | null) {
 }
 
 describe('netWorthProjectionOption', () => {
+  it('labels the extension only when the shaded area can hold the text', () => {
+    const area = (width: number) => readNw(netWorthProjectionOption(HISTORY, FIT, '2026-08-01', 1, { width })).series[2]
+    expect(area(1000)).toMatchObject({ markArea: { label: { show: true, formatter: 'Extended historical fit' } } })
+    expect(area(200)).toMatchObject({ markArea: { label: { show: false } } })
+  })
+
   it('returns null under two history points', () => {
     expect(
       netWorthProjectionOption(

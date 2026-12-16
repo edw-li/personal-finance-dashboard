@@ -1157,6 +1157,20 @@ describe('WhatIfPanel', () => {
 
   // --- presets, pins, Apply ----------------------------------------------------------------
 
+  it('filters sale shortcuts locally and retains the contribution and reset paths', async () => {
+    mount('/taxes', { definitions: DEFS })
+    await openPanel()
+    const filter = await screen.findByRole('searchbox', { name: 'Find a holding' })
+    fireEvent.change(filter, { target: { value: 'qqq' } })
+    expect(screen.queryByRole('button', {name: 'Sell all VTI'})).toBeNull()
+    expect(screen.getByRole('button', {name: 'Sell all QQQ'})).toBeTruthy()
+    expect(url()).toBe('/taxes')
+    fireEvent.change(filter, { target: { value: 'none-found' } })
+    expect(screen.getByText(/No holdings match/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Max 401(k)' }))
+    expect(url()).toContain('trad_401k_contributions')
+  })
+
   it('presets write knobs immediately; missing data disables a chip with its sentence', async () => {
     mount('/taxes', { definitions: DEFS })
     await openPanel()

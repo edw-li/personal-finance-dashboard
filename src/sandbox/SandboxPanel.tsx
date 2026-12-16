@@ -37,6 +37,8 @@ export interface SandboxPanelProps<S extends object, R> {
   presets?: ReactNode
   children: ReactNode
   compare?: ReactNode
+  /** Keep the input panel beside the live comparison at desktop sizes. */
+  compareAlongside?: boolean
   staleNoun?: string
   skeletonHeight?: number
   /** Hold the first body until the page's controls and initial preview are ready. The page
@@ -62,6 +64,7 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
   presets,
   children,
   compare,
+  compareAlongside = false,
   staleNoun = 'this scenario',
   skeletonHeight = 160,
   initialLoading,
@@ -70,6 +73,18 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
 }: SandboxPanelProps<S, R>) {
   // One truth for "is the card open": the page's state, or the tab-owns-it flag.
   const isOpen = defaultOpen || open
+  const comparison = (
+    <Feed
+      data={sandbox.result}
+      error={sandbox.error}
+      busy={sandbox.busy}
+      staleNoun={staleNoun}
+      skeleton={{ height: skeletonHeight, label: 'Running the scenario…' }}
+    >
+      {() => <>{compare}</>}
+    </Feed>
+  )
+  const controls = <div className="sandbox-controls">{children}</div>
   return (
     <section className="card sandbox-card">
       <div className="sandbox-header">
@@ -104,16 +119,12 @@ export default function SandboxPanel<S extends object, R extends NonNullable<unk
       ) : (
         <>
           {presets}
-          <div className="sandbox-controls">{children}</div>
-          <Feed
-            data={sandbox.result}
-            error={sandbox.error}
-            busy={sandbox.busy}
-            staleNoun={staleNoun}
-            skeleton={{ height: skeletonHeight, label: 'Running the scenario…' }}
-          >
-            {() => <>{compare}</>}
-          </Feed>
+          {compareAlongside ? (
+            <div className="sandbox-workspace">
+              {controls}
+              <div className="sandbox-preview">{comparison}</div>
+            </div>
+          ) : <>{controls}{comparison}</>}
           {!hidePins && <PinRow sandbox={sandbox} />}
           {!sandbox.empty && apply !== undefined && <div className="sandbox-apply">{apply}</div>}
         </>
