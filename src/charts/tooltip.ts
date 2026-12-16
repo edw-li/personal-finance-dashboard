@@ -73,6 +73,16 @@ export function isGrammarTooltip(formatter: unknown): boolean {
   return typeof formatter === 'function' && BRAND.has(formatter)
 }
 
+// The options each axis formatter was built from, keyed the same way as the brand. A chart's
+// readout (charts/readout.ts) prints the tooltip's own rows in the legend, so it reads the very
+// unit, groups, references and notes the formatter prints by, never a copy of them.
+const SPECS = new WeakMap<object, AxisTooltipOptions>()
+
+/** The options `formatter` was built with by axisTooltip; undefined for any other formatter. */
+export function axisTooltipOptions(formatter: unknown): AxisTooltipOptions | undefined {
+  return typeof formatter === 'function' ? SPECS.get(formatter) : undefined
+}
+
 // Token hex → CSS variable. The SEQUENTIAL ramp is the one scale with no variables (12
 // steps, emitted by no palette) and falls back to the hex — its steps stay dark under the
 // light theme, a documented cost (spec §7). The diverging steps do have `--diverge-1…9`
@@ -98,14 +108,20 @@ export function swatch(
   color: unknown,
   { shape = 'square', wash = false }: { shape?: 'square' | 'line'; wash?: boolean } = {},
 ): string {
-  // A token at an alpha (a partial month's faded fill, charts/partial.ts) swatches as its token.
-  const raw = typeof color === 'string' ? color : ''
-  const hex = /^#[0-9a-f]{8}$/i.test(raw) ? raw.slice(0, 7) : raw
-  const paint = CSS_VARS.get(hex.toLowerCase()) ?? (HEX6.test(hex) ? hex : 'var(--muted)')
+  const paint = swatchPaint(color)
   const classes = ['chart-tip-swatch', shape === 'line' ? 'is-line' : '', wash ? 'is-wash' : '']
     .filter(Boolean)
     .join(' ')
   return `<i class="${classes}" style="background:${paint}"></i>`
+}
+
+/** The CSS paint a swatch of `color` wears: its token's variable, so it follows the theme; a
+ *  plain hex as it is; MUTED for anything else. */
+export function swatchPaint(color: unknown): string {
+  // A token at an alpha (a partial month's faded fill, charts/partial.ts) swatches as its token.
+  const raw = typeof color === 'string' ? color : ''
+  const hex = /^#[0-9a-f]{8}$/i.test(raw) ? raw.slice(0, 7) : raw
+  return CSS_VARS.get(hex.toLowerCase()) ?? (HEX6.test(hex) ? hex : 'var(--muted)')
 }
 
 export function formatUnit(unit: TooltipUnit, value: number): string {
@@ -116,7 +132,7 @@ export function formatUnit(unit: TooltipUnit, value: number): string {
 
 // Line rows carry plain numbers (null on a padded category); scatter markers carry a
 // [category, y] pair. Non-finite → the row is dropped (§7: never dashed).
-function finiteValue(value: unknown): number | null {
+export function finiteValue(value: unknown): number | null {
   const raw = Array.isArray(value) ? value[1] : value
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
 }
@@ -211,6 +227,7 @@ export function axisTooltip(options: AxisTooltipOptions = {}) {
     return parts.join('')
   })
 
+  SPECS.set(formatter, options)
   return {
     trigger: 'axis' as const,
     className: 'chart-tip',

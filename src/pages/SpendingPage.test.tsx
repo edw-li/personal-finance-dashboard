@@ -936,7 +936,7 @@ describe('SpendingPage — reviewed-month metrics', () => {
     vi.mocked(fetchMatrix).mockResolvedValue(matrixFixture())
     renderPage()
     await screen.findByText('Where Jul 2026 went')
-    const delta = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
+    const delta = (label: string) => within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
     // 57.0% against June's 54.2%: 2.8 points up, green.
     expect(delta('Savings rate — cash')?.textContent).toBe('▲ 2.8 pts vs Jun')
     expect(delta('Savings rate — cash')?.className).toContain('stat-delta-positive')
@@ -950,7 +950,7 @@ describe('SpendingPage — reviewed-month metrics', () => {
     vi.mocked(fetchMatrix).mockResolvedValue(matrixFixture({ default_month: '2026-06-01', review_state: ['closed', 'in_progress'] }))
     renderPage()
     await screen.findByText('Where Jun 2026 went')
-    const delta = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
+    const delta = (label: string) => within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
     expect(delta('Savings rate — cash')?.textContent).toBe('No May to compare')
     expect(delta('Net pay')?.textContent).toBe('No May to compare')
   })
@@ -961,7 +961,7 @@ describe('SpendingPage — reviewed-month metrics', () => {
     vi.mocked(fetchMatrix).mockResolvedValue(matrixFixture({ net_pay: ['6000.00', '5141.25'], savings_rate: ['0.541666667', '0.5'] }))
     renderPage()
     await screen.findByText('Where Jul 2026 went')
-    const delta = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
+    const delta = (label: string) => within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
     expect(delta('Net pay')?.textContent).toBe('▼ $859 vs Jun')
     expect(delta('Net pay')?.className).toContain('stat-delta-negative')
     expect(delta('Savings rate — cash')?.textContent).toBe('▼ 4.2 pts vs Jun')
@@ -973,7 +973,7 @@ describe('SpendingPage — reviewed-month metrics', () => {
     vi.mocked(fetchMatrix).mockResolvedValue(matrixFixture({ eligible_savings: [false, true] }))
     renderPage()
     await screen.findByText('Where Jul 2026 went')
-    const delta = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
+    const delta = (label: string) => within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
     expect(delta('Savings rate — cash')?.textContent).toBe('No Jun to compare')
     expect(delta('Savings rate — cash')?.className).toContain('stat-delta-neutral')
     // Take-home is a figure either way: June's is still the one to compare with.
@@ -984,7 +984,7 @@ describe('SpendingPage — reviewed-month metrics', () => {
     vi.mocked(fetchMatrix).mockResolvedValue(matrixFixture({ net_pay: ['6000.00', null], savings_rate: ['0.541666667', null] }))
     renderPage()
     await screen.findByText('Where Jul 2026 went')
-    const delta = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
+    const delta = (label: string) => within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile')?.querySelector('.stat-delta')
     expect(delta('Savings rate — cash')?.textContent).toBe('no take-home entered')
     expect(delta('Net pay')?.textContent).toBe('no take-home entered')
     cleanup()
@@ -1451,7 +1451,7 @@ describe('SpendingPage — tile trends', () => {
     vi.mocked(fetchMatrix).mockResolvedValue(fourMonths())
     renderPage()
     await screen.findByText('Where Jun 2026 went')
-    const bars = (label: string) => screen.getByText(label).closest('.stat-tile')?.querySelectorAll('.stat-trend-bar') ?? []
+    const bars = (label: string) => within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile')?.querySelectorAll('.stat-trend-bar') ?? []
     expect(bars('Living spending — Jun 2026')).toHaveLength(3)
     expect(bars('Net pay')).toHaveLength(3)
     // A rate and an average are not money per month: no trend.

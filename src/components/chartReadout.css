@@ -1,0 +1,76 @@
+/* The chart readout (ChartReadout.tsx, charts/readout.ts): the legend row that reads the column under
+   the pointer. Every slot that holds a figure is as wide as the longest figure it holds in ANY column
+   (the --readout-* widths, in characters of the figures' monospace), so nothing moves as the reader
+   scrubs and the block is the same height for every column at any width. */
+.chart-readout { margin: 0 0 .35rem; font-size: .8rem; color: var(--text); }
+.chart-readout-figure,
+.chart-readout-share,
+.chart-readout-month {
+  font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chart-readout-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1.1rem; margin-bottom: .3rem; color: var(--muted); }
+.chart-readout-month { inline-size: var(--readout-head); color: var(--text); font-weight: 600; }
+/* Says the row is resting on the latest column (or the page's month); its room is kept while it is not. */
+.chart-readout-tag { min-inline-size: 8ch; padding: 0 .4rem; border-radius: 999px; background: var(--surface-2); color: var(--accent); font-size: .7rem; text-align: center; }
+.chart-readout [data-blank] { visibility: hidden; }
+.chart-readout-total { display: inline-flex; align-items: baseline; gap: .5rem; }
+.chart-readout-total .chart-readout-figure { inline-size: var(--readout-total); text-align: right; color: var(--text); }
+.chart-readout-note { inline-size: var(--readout-note); max-inline-size: 100%; }
+.chart-readout-items {
+  display: grid;
+  /* One track per item, each wide enough for a swatch, a short name and both figures: the item count
+     never changes with the column, so neither does the number of rows. */
+  grid-template-columns: repeat(auto-fill, minmax(calc(12px + 11ch + var(--readout-value) + var(--readout-share) + 1.5rem), 1fr));
+  gap: .1rem 1.1rem;
+}
+.chart-readout-item {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) var(--readout-value) var(--readout-share);
+  align-items: center;
+  gap: .45rem;
+  margin: 0 -.25rem;
+  padding: .1rem .25rem;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chart-readout-item:hover { background: var(--surface-2); }
+/* A series the canvas legend leaves out reads here but toggles nothing. */
+div.chart-readout-item { cursor: default; }
+div.chart-readout-item:hover { background: none; }
+.chart-readout-item:focus-visible,
+.chart-readout-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chart-readout-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chart-readout-figure { text-align: right; font-weight: 600; }
+.chart-readout-share { text-align: right; color: var(--muted); }
+/* References (a budget, sustainable spend) read as the tooltip's muted reference rows. */
+.chart-readout-item[data-kind='ref'] { color: var(--muted); }
+.chart-readout-item[data-kind='ref'] .chart-readout-figure { font-weight: 400; }
+/* A hidden series keeps its place, visibly off, as the canvas legend greys an item it has hidden. */
+.chart-readout-item[data-off] { color: var(--muted); }
+.chart-readout-item[data-off] .chart-readout-name { text-decoration: line-through; }
+.chart-readout-item[data-off] .chart-readout-swatch { opacity: .3; }
+.chart-readout-annotation { min-block-size: 1lh; margin: .2rem 0 0; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+
+/* The swatches: the tooltip's shapes. Their colours are data, so forced colours keeps them. */
+.chart-readout-swatch { display: inline-block; justify-self: center; inline-size: 12px; block-size: 8px; border-radius: 2px; forced-color-adjust: none; }
+.chart-readout-swatch.is-line { inline-size: 12px; block-size: 2px; border-radius: 1px; }
+.chart-readout-swatch.is-mark { inline-size: 7px; block-size: 7px; border-radius: 1px; transform: rotate(45deg); }
+/* Appearance › Chart patterns: echarts' six default textures (readout.ts READOUT_DECALS, in order), drawn
+   over the colour as the plot draws them over the fill. */
+.chart-readout-swatch[data-decal='0'] { background-image: repeating-linear-gradient(30deg, rgb(0 0 0 / .2) 0 2px, transparent 2px 7px); }
+.chart-readout-swatch[data-decal='1'] { background-image: radial-gradient(circle, rgb(0 0 0 / .2) 0 1.5px, transparent 2px); background-size: 8px 6px; }
+.chart-readout-swatch[data-decal='2'] { background-image: repeating-linear-gradient(-45deg, rgb(0 0 0 / .2) 0 4px, transparent 4px 7px); }
+.chart-readout-swatch[data-decal='3'] { background-image: conic-gradient(rgb(0 0 0 / .2) 25%, transparent 0 50%, rgb(0 0 0 / .2) 0 75%, transparent 0); background-size: 12px 12px; }
+.chart-readout-swatch[data-decal='4'] { background-image: repeating-linear-gradient(45deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 7px), repeating-linear-gradient(-45deg, rgb(0 0 0 / .2) 0 1px, transparent 1px 7px); }
+.chart-readout-swatch[data-decal='5'] { background-image: conic-gradient(from -30deg at 50% 25%, rgb(0 0 0 / .2) 60deg, transparent 0); background-size: 9px 9px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .chart-readout-item { transition: background-color var(--t-fast) var(--ease-out); }
+}

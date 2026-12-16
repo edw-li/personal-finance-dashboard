@@ -1,15 +1,18 @@
 import { Component, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode, Ref } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCcw, Table2 } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
 import { finishEntrance } from '../charts/entrance'
+import { legendGridTop, readoutPlotOption, readoutSpec, withCanvasLegend } from '../charts/readout'
 import type { ZoomWindow } from '../charts/timeZoom'
 import { anchorFromEvent, colorAt, initialZoomWindow, plainColor, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout, withColorOf } from '../charts/selection'
 import type { SelectionAnchor, SelectionUnits } from '../charts/selection'
 import type { ChartSelection } from '../types/metrics'
 import type { ExportTable } from '../utils/download'
 import ChartExportMenu from './ChartExportMenu'
+import ChartReadout from './ChartReadout'
+import type { ReadoutHandle } from './ChartReadout'
 import ChartTable from './ChartTable'
 import ChartZoomHint from './ChartZoomHint'
 import EChart from './EChart'
@@ -26,6 +29,7 @@ import { usePageFrame } from './shell/PageFrame'
 import { inputSince } from './shell/holdPosition'
 import { useLocalSectionVisible } from './shell/localSectionContext'
 import { prefersReducedMotion } from './useReducedMotion'
+import { useChartDecals } from './useChartDecals'
 import './panels.css'
 
 // The one chart mount (chart spec §6): header · hint · controls · tools row · states · chart (the
@@ -127,6 +131,12 @@ export interface ChartCardProps {
   inlineTools?: boolean
   /** Keep a long legend on one line. ECharts only shows the pager if it overflows. */
   scrollLegend?: boolean
+  /** The legend row reads the chart (charts/readout.ts): each series' value — and in a stack its
+   *  share — at the column under the pointer, the column marked by a soft band instead of a floating
+   *  box. At rest it reads the latest column, or `rest`: the page's selected month, as a category
+   *  index. Opted into card by card; an option that cannot carry one (not a category time axis, more
+   *  than eight series) keeps its tooltip whatever this says. */
+  readout?: boolean | { rest?: number | null }
 }
 
 /** A selection's neighbour, as stepFromOption finds it. */
@@ -178,14 +188,26 @@ export default function ChartCard({
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false, scrollLegend = false,
   onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow, independentLines, view,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, onDetailClose, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
+  readout = false,
 }: ChartCardProps) {
   const { fromCache } = usePageFrame()
   // C5: a half-width card fills unless it says otherwise; an aside card never does (above).
   const filled = aside === undefined && (fill ?? span === 6)
+  const patterns = useChartDecals()
+  const readoutOn = readout !== false
+  const readoutRest = typeof readout === 'object' ? readout.rest ?? null : null
+  const spec = useMemo(() => (readoutOn ? readoutSpec(option) : null), [readoutOn, option])
   const plotOption = useMemo(() => {
-    if (!scrollLegend || !option?.legend || Array.isArray(option.legend) || option.legend.type === 'scroll') return option
-    return { ...option, legend: { ...option.legend, type: 'scroll' as const } }
-  }, [option, scrollLegend])
+    const scrolled = !scrollLegend || !option?.legend || Array.isArray(option.legend) || option.legend.type === 'scroll'
+      ? option
+      : { ...option, legend: { ...option.legend, type: 'scroll' as const } }
+    // A readout card's canvas legend is hidden, but an export shows it again: on one line still.
+    return scrolled !== null && spec !== null ? readoutPlotOption(scrolled, spec, { patterns }) : scrolled
+  }, [option, scrollLegend, spec, patterns])
+  // The readout owns the column it reads; the card only relays to it, so a pointer crossing the plot
+  // never re-renders the card (or anything it holds).
+  const readoutRef = useRef<ReadoutHandle>(null)
+  const plotRef = useRef<HTMLDivElement>(null)
   const [tableOpen, setTableOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const activeView = useLocalSectionVisible()
@@ -458,6 +480,28 @@ export default function ChartCard({
     setZoom((current) => ({ ...current, manual: sameZoom(current.baseline, window) ? null : window }))
     onDataZoom?.(window)
   }
+  // The readout's keyboard moves mark their column with the same band the pointer draws: the axis
+  // pointer, shown at the column's x without its (switched off) box. The engine's own event then
+  // tells the readout, exactly as a pointer would.
+  const markColumn = (column: number | null) => {
+    const chart = chartRef.current
+    if (!chart) return
+    if (column === null) {
+      chart.dispatchAction({ type: 'hideTip' })
+      return
+    }
+    const x = chart.convertToPixel({ xAxisIndex: 0 }, column)
+    if (typeof x === 'number') chart.dispatchAction({ type: 'showTip', x, y: chart.getHeight() / 2 })
+  }
+  // A readout item is the legend item: the engine's own toggle, so legendselectchanged, EChart's
+  // remembered picks and a page's onLegendChange mirror all run exactly as for a canvas legend click.
+  const toggleSeries = (name: string) => {
+    chartRef.current?.dispatchAction({ type: 'legendToggleSelect', name })
+  }
+  const relayLegend = (picked: Record<string, boolean>) => {
+    readoutRef.current?.legend(picked)
+    onLegendChange?.(picked)
+  }
   const resetZoom = () => {
     if (!zoom.baseline) return
     chartRef.current?.dispatchAction({ type: 'dataZoom', ...zoom.baseline })
@@ -476,8 +520,45 @@ export default function ChartCard({
       <p className="empty-note">{error ?? empty}</p>
     )
   } else {
+    const optionLegend = option === null || Array.isArray(option.legend) ? undefined : option.legend
     body = (
-      <div className={`loading-dim${busy ? ' is-loading' : ''}${zoomable ? ' chart-plot-zoomable' : ''}`}>
+      <>
+      {spec !== null && (
+        <ChartReadout
+          spec={spec}
+          optionSelected={(optionLegend as { selected?: Record<string, boolean> } | undefined)?.selected}
+          rest={readoutRest}
+          window={zoom.manual ?? zoom.baseline}
+          onToggle={toggleSeries}
+          onMark={markColumn}
+          plotRef={plotRef}
+          title={title}
+          patterns={patterns}
+          handleRef={readoutRef}
+        />
+      )}
+      <div
+        ref={plotRef}
+        className={`loading-dim${busy ? ' is-loading' : ''}${zoomable ? ' chart-plot-zoomable' : ''}${spec !== null ? ' chart-readout-plot' : ''}`}
+        {...(spec !== null
+          ? {
+              // The plot takes the focus so the keyboard can read it: ← → a column, Home and End the
+              // ends of what it shows, Escape back to rest.
+              tabIndex: 0,
+              role: 'group',
+              'aria-label': `${title}. Use the left and right arrow keys to read each column.`,
+              onKeyDown: (event: ReactKeyboardEvent) => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return
+                if (readoutRef.current?.key(event)) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }
+              },
+              onBlur: () => readoutRef.current?.blur(),
+              onPointerDown: (event: ReactPointerEvent) => readoutRef.current?.pointerDown(event.pointerType),
+            }
+          : {})}
+      >
         <EChart
           option={plotOption}
           height={expanded || filled ? 'fill' : height}
@@ -490,7 +571,8 @@ export default function ChartCard({
           onHover={onHover}
           onHoverEnd={onHoverEnd}
           instanceRef={chartRef}
-          onLegendChange={onLegendChange}
+          onLegendChange={spec !== null ? relayLegend : onLegendChange}
+          onAxisHover={spec !== null ? (column) => readoutRef.current?.axis(column) : undefined}
           onDataZoom={handleZoom}
           onWidth={onWidth}
           zoomWindow={zoomWindow}
@@ -498,6 +580,7 @@ export default function ChartCard({
         {/* Over the plot's corner, not in a row of its own: the row it used to keep went to the plot. */}
         {zoomable && <ChartZoomHint zoomed={zoomedOnce} />}
       </div>
+      </>
     )
   }
 
@@ -520,7 +603,9 @@ export default function ChartCard({
               config={{ name: exportName, csv, title, caption }}
               getChart={() => {
                 finishEntrance(chartRef.current)
-                return chartRef.current
+                const chart = chartRef.current
+                // A readout card's canvas draws no legend; its picture still carries one.
+                return chart !== null && spec !== null && option !== null ? withCanvasLegend(chart, legendGridTop(option)) : chart
               }}
               tableShown={showTable}
               onToggleTable={csv === undefined ? undefined : toggleTable}

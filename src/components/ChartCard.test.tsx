@@ -1,6 +1,6 @@
 import { StrictMode, useState } from 'react'
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EChartsOption } from '../charts/echarts'
 import type { DetailPanelRequest } from './details/DetailPanelProvider'
@@ -25,12 +25,17 @@ vi.mock('../charts/selection', async (importOriginal) => {
   }
 })
 
+// The props the card last handed EChart: the readout tests drive its engine-side outlets through them.
+const echartProps = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
 // The engine never draws in jsdom: the page tests' mock shape, so this file pins the CARD.
 vi.mock('./EChart', async () => {
   const { createElement } = await import('react')
   return {
-    default: ({ ariaLabel, animateEntrance = true, group, height, onClick, onDataZoom, onWidth }: { ariaLabel?: string; animateEntrance?: boolean; group?: string; height?: number | 'fill'; onClick?: (params: Record<string, unknown>) => void; onDataZoom?: (window: { startValue: number; endValue: number }) => void; onWidth?: (width: number) => void }) =>
-      createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, 'data-animate': String(animateEntrance), 'data-group': group ?? '', 'data-height': String(height), style: { height }, onClick: () => onClick?.({ ...click.params }), onDoubleClick: () => onDataZoom?.({ startValue: 1, endValue: 2 }), onContextMenu: () => onWidth?.(640) }),
+    default: (props: { ariaLabel?: string; animateEntrance?: boolean; group?: string; height?: number | 'fill'; onClick?: (params: Record<string, unknown>) => void; onDataZoom?: (window: { startValue: number; endValue: number }) => void; onWidth?: (width: number) => void }) => {
+      echartProps.current = props
+      const { ariaLabel, animateEntrance = true, group, height, onClick, onDataZoom, onWidth } = props
+      return createElement('div', { 'data-testid': 'echart', 'aria-label': ariaLabel, 'data-animate': String(animateEntrance), 'data-group': group ?? '', 'data-height': String(height), style: { height }, onClick: () => onClick?.({ ...click.params }), onDoubleClick: () => onDataZoom?.({ startValue: 1, endValue: 2 }), onContextMenu: () => onWidth?.(640) })
+    },
   }
 })
 // The real provider, its `open` recorded. One wrapper per real `open`, so the card's effect deps stay stable.
@@ -70,6 +75,10 @@ import type { ChartSelection } from '../types/metrics'
 import { holdPosition } from './shell/holdPosition'
 import { LocalSectionVisibility } from './shell/localSectionContext'
 import { installRealisticFocus } from '../testing/realisticFocus'
+import { grid, monthAxis } from '../charts/grammar'
+import { legendFor } from '../charts/legend'
+import { READOUT_BAND } from '../charts/readout'
+import { axisTooltip } from '../charts/tooltip'
 
 const OPTION = { series: [] } as EChartsOption
 const base = { title: 'Net worth', hint: 'What it shows.', ariaLabel: 'Line chart of net worth', empty: 'No snapshots yet.', exportName: 'net-worth' }
@@ -1267,5 +1276,107 @@ describe('ChartCard explain dialog (spec §3.4, §10.2)', () => {
       rerender(<StrictMode>{page({ ...august })}</StrictMode>)
       expect(screen.queryByRole('dialog')).toBeNull()
     })
+  })
+})
+
+// The readout (2026-12-15 design review, idea 4): a time-series card's legend row reads the column under the pointer.
+describe('ChartCard readout', () => {
+  const MONTHS = ['Jun 2026', 'Jul 2026', 'Aug 2026']
+  const STACK = {
+    grid: grid(),
+    legend: legendFor(3),
+    tooltip: axisTooltip({ groups: ['Rent', 'Food'], shareOf: true, pointer: 'shadow' }),
+    xAxis: monthAxis(MONTHS, { gap: true }),
+    yAxis: { type: 'value' },
+    series: [
+      { type: 'bar', stack: 's', name: 'Rent', data: [300, 300, 320] },
+      { type: 'bar', stack: 's', name: 'Food', data: [100, 140, 80] },
+      { type: 'line', name: 'Net pay', data: [900, 900, 950] },
+    ],
+  } as unknown as EChartsOption
+  const fakeChart = () => {
+    const calls: unknown[] = []
+    const chart = {
+      calls,
+      dispatchAction: vi.fn((action: unknown) => { calls.push(action) }),
+      setOption: vi.fn((option: unknown) => { calls.push(option) }),
+      getOption: vi.fn(() => ({ animation: 'auto' })),
+      getDataURL: vi.fn(() => { calls.push('snapshot'); return 'data:image/png;base64,X' }),
+      convertToPixel: vi.fn((_finder: unknown, column: number) => 100 + column * 10),
+      getHeight: vi.fn(() => 300),
+    }
+    return { chart, ref: { current: chart as unknown as EChartsInstance } }
+  }
+  const plotOption = () => echartProps.current.option as Record<string, Record<string, unknown>>
+  const item = (name: string) => screen.getByTitle(new RegExp(`^(Hide|Show) ${name}$`))
+
+  it('turns the tooltip off for a readout card and marks the column with the band; other cards keep theirs', () => {
+    render(<ChartCard {...base} option={STACK} readout />)
+    expect(plotOption().tooltip).toMatchObject({ trigger: 'axis', showContent: false, axisPointer: { type: 'shadow', shadowStyle: { color: READOUT_BAND } } })
+    expect(plotOption().legend.show).toBe(false)
+    expect(document.querySelector('.chart-readout-month')?.textContent).toBe('Aug 2026')
+    cleanup()
+    render(<ChartCard {...base} option={STACK} />)
+    expect(plotOption()).toBe(STACK)
+    expect(document.querySelector('.chart-readout')).toBeNull()
+    expect(echartProps.current.onAxisHover).toBeUndefined()
+  })
+
+  it('keeps the tooltip where the option cannot carry a readout', () => {
+    const pie = { tooltip: { trigger: 'item' }, legend: {}, series: [{ type: 'pie', data: [] }] } as unknown as EChartsOption
+    render(<ChartCard {...base} option={pie} readout />)
+    expect(plotOption()).toBe(pie)
+    expect(document.querySelector('.chart-readout')).toBeNull()
+  })
+
+  it("reads the engine's axis pointer, and rests on the page's month when it leaves", () => {
+    render(<ChartCard {...base} option={STACK} readout={{ rest: 0 }} />)
+    const head = () => document.querySelector('.chart-readout-month')?.textContent
+    expect(head()).toBe('Jun 2026')
+    act(() => (echartProps.current.onAxisHover as (c: number | null) => void)(1))
+    expect(head()).toBe('Jul 2026')
+    act(() => (echartProps.current.onAxisHover as (c: number | null) => void)(null))
+    expect(head()).toBe('Jun 2026')
+  })
+
+  it("toggles a series through the engine's own legend action, and mirrors the engine's answer to the page", () => {
+    const { chart, ref } = fakeChart()
+    const onLegendChange = vi.fn()
+    render(<ChartCard {...base} option={STACK} readout instanceRef={ref} onLegendChange={onLegendChange} />)
+    fireEvent.click(item('Food'))
+    expect(chart.dispatchAction).toHaveBeenLastCalledWith({ type: 'legendToggleSelect', name: 'Food' })
+    // EChart's legendselectchanged handler hands the engine's map on through onLegendChange.
+    const selected = { Rent: true, Food: false, 'Net pay': true }
+    act(() => (echartProps.current.onLegendChange as (s: Record<string, boolean>) => void)(selected))
+    expect(onLegendChange).toHaveBeenCalledWith(selected)
+    expect(item('Food').getAttribute('aria-pressed')).toBe('false')
+    expect(item('Rent').textContent).toContain('100.0%')
+  })
+
+  it('lets the plot take the focus: arrows move the band, Escape takes it away', () => {
+    const { chart, ref } = fakeChart()
+    render(<ChartCard {...base} option={STACK} readout instanceRef={ref} />)
+    const plot = document.querySelector('.chart-readout-plot') as HTMLElement
+    expect(plot.tabIndex).toBe(0)
+    expect(plot.getAttribute('aria-label')).toContain('arrow keys')
+    fireEvent.keyDown(plot, { key: 'ArrowLeft' })
+    expect(chart.dispatchAction).toHaveBeenLastCalledWith({ type: 'showTip', x: 110, y: 150 })
+    expect(document.querySelector('.chart-readout-month')?.textContent).toBe('Jul 2026')
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => { plot.dispatchEvent(escape) })
+    expect(escape.defaultPrevented).toBe(true)
+    expect(chart.dispatchAction).toHaveBeenLastCalledWith({ type: 'hideTip' })
+    expect(document.querySelector('.chart-readout-month')?.textContent).toBe('Aug 2026')
+  })
+
+  it('exports a picture that still has its legend', async () => {
+    const { chart, ref } = fakeChart()
+    render(<ChartCard {...base} option={STACK} readout instanceRef={ref} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'PNG' }))
+    const at = chart.calls.indexOf('snapshot')
+    expect(at).toBeGreaterThan(0)
+    expect(chart.calls[at - 1]).toMatchObject({ legend: { show: true }, grid: { top: grid().top } })
+    expect(chart.calls[at + 1]).toMatchObject({ legend: { show: false } })
   })
 })

@@ -887,7 +887,7 @@ describe('NetWorthPage — the tiles follow the grain on screen', () => {
     // A quarter is not a month's story: the tiles say only what the change is since (§T7).
     const hero = tileFor(await screen.findByText('Net worth — as of Jun 1'))
     expect(deltaOf(hero)).toBe('▲ $60 (+35.3%) since Mar 1')
-    expect(deltaOf(tileFor(screen.getByText('Taxable')))).toBe('▲ $15 since Mar 1')
+    expect(deltaOf(tileFor(within(document.querySelector('.kpi-row') as HTMLElement).getByText('Taxable')))).toBe('▲ $15 since Mar 1')
     expect(screen.queryByText(/vs prior/)).toBeNull()
   })
 
@@ -970,7 +970,7 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
     expect(deltaOf(hero)).toBe('▲ $60 (+35.3%) · Jul 1 → Aug 1')
     expect(hero.textContent).not.toContain('Provisional')
     // The group tiles say what their change is since.
-    expect(deltaOf(tileFor(screen.getByText('Liabilities')))).toBe('▼ -$5 since Jul 1')
+    expect(deltaOf(tileFor(within(document.querySelector('.kpi-row') as HTMLElement).getByText('Liabilities')))).toBe('▼ -$5 since Jul 1')
     expect(screen.queryByText(/vs prior|MoM/)).toBeNull()
   })
 
@@ -1226,7 +1226,7 @@ describe('NetWorthPage — tile trends', () => {
     vi.mocked(fetchTimeseries).mockResolvedValue(trendSeries())
     vi.mocked(fetchSummary).mockResolvedValue(summaryOut({ net_worth: '1020.00', groups }))
     renderPage()
-    await screen.findByText('Liabilities')
+    await waitFor(() => tile('Liabilities'))
     expect(ys('Taxable')).toHaveLength(4)
     expect(ys('Pre-tax')).toHaveLength(4)
     // More debt draws lower, agreeing with the ▼ under the figure.
@@ -1245,7 +1245,7 @@ describe('NetWorthPage — tile trends', () => {
       summaryAt('2026-07-01', '2026-06-01', { net_worth: '940.00', groups: [{ group: 'taxable', total: '305.00', mom_delta: '-5.00' }] }),
     )
     renderPage()
-    await screen.findByText('Taxable')
+    await waitFor(() => tile('Taxable'))
     expect(ys('Taxable')).toHaveLength(3)
   })
 })

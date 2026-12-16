@@ -912,6 +912,9 @@ export default function NetWorthPage() {
                   zoomable
                   group="net-worth"
                   onLegendChange={onStackedLegendChange}
+                  // The legend row reads the stack; at rest it reads the month the page shows (the
+                  // chips' month, or the current snapshot), which is the latest column unless one is picked.
+                  readout={{ rest: data !== null && viewedIndex >= 0 && viewedIndex !== months.length - 1 ? viewedIndex : null }}
                   onDataZoom={onZoomWindow}
                   zoomWindow={zoomWindow}
                   lede={

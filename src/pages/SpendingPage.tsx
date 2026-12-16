@@ -739,6 +739,8 @@ export default function SpendingPage() {
             )}
             onHoverEnd={clearBar}
             onLegendChange={onLegendChange}
+            // The legend row reads the stack; at rest the latest month, or the month open in detail.
+            readout={{ rest: activeDetail ? detailIndex : null }}
             onDataZoom={onZoomWindow}
             zoomWindow={zoomWindow}
             actions={

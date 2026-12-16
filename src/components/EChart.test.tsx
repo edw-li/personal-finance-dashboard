@@ -626,6 +626,7 @@ describe('EChart — theme bridge', () => {
       'legendselectchanged',
       'mouseout',
       'mouseover',
+      'updateAxisPointer',
     ])
     // ...and they reach the current props, not a closure captured before the rebuild.
     second.handlers['click']({ name: 'Cash' })
@@ -1099,5 +1100,26 @@ describe('EChart fits month labels to its width', () => {
     render(<EChart ariaLabel="Recent spending" option={monthOption()} />)
     const applied = lastChart().setOption.mock.calls[0][0] as Fitted
     expect(applied.xAxis.axisLabel.formatter('Oct 2025', 0)).toBe('Oct 2025')
+  })
+})
+
+// The readout's outlet (ChartCard `readout`): the engine's own axis-pointer event, held in a ref like the other
+// handlers — it reports a column and never repaints.
+describe('onAxisHover', () => {
+  it("reports the x category under the engine's axis pointer, null when it leaves, and never repaints", () => {
+    const onAxisHover = vi.fn()
+    const { rerender } = render(<EChart option={OPTION} ariaLabel="Readout chart" onAxisHover={onAxisHover} />)
+    const chart = lastChart()
+    const painted = chart.setOption.mock.calls.length
+    chart.handlers.updateAxisPointer({ axesInfo: [{ axisDim: 'y', axisIndex: 0, value: 120 }, { axisDim: 'x', axisIndex: 0, value: 3 }] })
+    chart.handlers.updateAxisPointer({ axesInfo: [] })
+    expect(onAxisHover.mock.calls).toEqual([[3], [null]])
+    // A fresh handler each render is read through the ref: no rebinding, no repaint.
+    const next = vi.fn()
+    rerender(<EChart option={OPTION} ariaLabel="Readout chart" onAxisHover={next} />)
+    chart.handlers.updateAxisPointer({ axesInfo: [{ axisDim: 'x', axisIndex: 0, value: 1 }] })
+    expect(next).toHaveBeenCalledWith(1)
+    expect(chart.setOption.mock.calls.length).toBe(painted)
+    expect(instances).toHaveLength(1)
   })
 })

@@ -69,6 +69,8 @@ export default function CreditLines({ cards, ranks, end, initial, onCard }: {
     zoomWindow={zoom} onDataZoom={setZoom}
     selectionScopeKey={`${mode}:${shown.map(c => c.id).join(',')}`}
     onLegendChange={setLegend} instanceRef={link.instanceRef}
+    // The legend row reads the lines; at rest the latest month, or the month the reader picked.
+    readout={{ rest: month && months.includes(inspected) ? months.indexOf(inspected) : null }}
     onClick={({ dataIndex }) => { if (dataIndex !== undefined && months[dataIndex]) setMonth(months[dataIndex]) }}
     onHover={({ seriesIndex }) => link.fromChart(mode === 'total' || seriesIndex === undefined ? undefined : shown[seriesIndex]?.id)}
     onHoverEnd={link.clearChart}

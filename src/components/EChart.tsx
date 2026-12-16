@@ -64,6 +64,7 @@ export default function EChart({
   onHoverEnd,
   instanceRef,
   onLegendChange,
+  onAxisHover,
   onDataZoom,
   onWidth,
   animateEntrance = true,
@@ -92,6 +93,10 @@ export default function EChart({
    *  name→shown map, COPIED — fed back via legend.selected so notMerge rebuilds keep
    *  the picks. */
   onLegendChange?: (selected: Record<string, boolean>) => void
+  /** The x-axis category under the engine's axis pointer, as it moves (a pointer, a connected
+   *  sibling, a showTip); null when it leaves. Read from the engine's own updateAxisPointer event
+   *  and held in a ref like the other handlers: it never repaints the chart. ChartCard's readout. */
+  onAxisHover?: (column: number | null) => void
   /** Mirrors a ctrl+wheel/drag-pan window into page state, as category-axis indices. */
   onDataZoom?: (window: { startValue: number; endValue: number }) => void
   /** The container's measured width, on mount (before the first paint) and every resize — for an
@@ -156,6 +161,7 @@ export default function EChart({
   const onHoverRef = useRef(onHover)
   const onHoverEndRef = useRef(onHoverEnd)
   const onLegendChangeRef = useRef(onLegendChange)
+  const onAxisHoverRef = useRef(onAxisHover)
   const onDataZoomRef = useRef(onDataZoom)
   const onWidthRef = useRef(onWidth)
   const independentRef = useRef(independentLines)
@@ -186,6 +192,7 @@ export default function EChart({
     onHoverRef.current = onHover
     onHoverEndRef.current = onHoverEnd
     onLegendChangeRef.current = onLegendChange
+    onAxisHoverRef.current = onAxisHover
     onDataZoomRef.current = onDataZoom
     onWidthRef.current = onWidth
     independentRef.current = independentLines
@@ -228,6 +235,14 @@ export default function EChart({
       legendSelectionRef.current = selected
       pendingLegendRef.current = onLegendChangeRef.current !== undefined
       onLegendChangeRef.current?.(selected)
+    })
+    // The category under the axis pointer (a category axis reports its index); none when it leaves.
+    chart.on('updateAxisPointer', (params) => {
+      const handler = onAxisHoverRef.current
+      if (handler === undefined) return
+      const axes = (params as { axesInfo?: { axisDim?: string; value?: unknown }[] }).axesInfo ?? []
+      const x = axes.find((axis) => axis.axisDim === 'x')?.value
+      handler(typeof x === 'number' ? x : null)
     })
     // The live window, read off the engine (the datazoom mirror's source, below).
     const liveZoom = (): ZoomWindow | null => {
