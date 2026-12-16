@@ -1,0 +1,79 @@
+/* Meters on the same clock as charts. A chart draws itself in when a page arrives; the HTML bars
+   beside it (contribution pace, budgets, account movers, portfolio weights, the tax split, a tile's
+   progress) used to stand finished from the first frame. Here they sweep in while the chart draws,
+   and glide when their value changes.
+
+   The sweep is ONE number, --meter-sweep, running 0 to 1 on the track (or the row) and inherited by
+   whatever is drawn on it, so two runs on one track (money in so far, then the projection) share
+   one front and a verdict can wait for its bar. Registered, so it interpolates; its initial value
+   is "arrived", which is what every element outside an arrival reads. */
+@property --meter-sweep { syntax: '<number>'; inherits: true; initial-value: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A value that changes glides to its new length. (The pace runs carry theirs in pace.css, beside
+     the hover transition they already had; the tax split's segments keep refined.css's list.) */
+  :is(.budget-fill, .proportion-track > span, .portfolio-weight-track > span, .category-track > i, .movement-track > div) {
+    transition: width var(--t-roll) var(--ease-in-out);
+  }
+
+  /* Arrival. Gated exactly as the card cascade and the chart entrances are: a fresh payload on a
+     page just come to (PageFrame's data-arrival, which lapses with the cascade window), inside a
+     group that started in the viewport (useStagger's tag), with motion allowed. Each sweep takes
+     two thirds of a chart's entrance and rows start a beat apart, the seventh and later together,
+     so the last bar lands as the chart's line does. */
+  .page-frame-body[data-arrival='fresh'] [data-stagger] :is(.pace-row, .budget-meter, .proportion-track, .portfolio-weight-track, .movement-track, .category-track, .tax-breakdown-bar) {
+    animation: meter-arrive calc(var(--t-arrive) * 0.66) var(--ease-in-out) calc(var(--meter-i, 0) * var(--t-arrive) * 0.055) backwards;
+  }
+
+  @keyframes meter-arrive { from { --meter-sweep: 0; } to { --meter-sweep: 1; } }
+
+  /* The row a meter stands in, counted among its siblings. attr() cannot be read as a number and
+     sibling-index() is not everywhere yet, so six steps are six rules. */
+  .page-frame-body[data-arrival='fresh'] :is(.pace-row, .budget-entry, .category-series > *, li, tr):nth-child(2) { --meter-i: 1; }
+  .page-frame-body[data-arrival='fresh'] :is(.pace-row, .budget-entry, .category-series > *, li, tr):nth-child(3) { --meter-i: 2; }
+  .page-frame-body[data-arrival='fresh'] :is(.pace-row, .budget-entry, .category-series > *, li, tr):nth-child(4) { --meter-i: 3; }
+  .page-frame-body[data-arrival='fresh'] :is(.pace-row, .budget-entry, .category-series > *, li, tr):nth-child(5) { --meter-i: 4; }
+  .page-frame-body[data-arrival='fresh'] :is(.pace-row, .budget-entry, .category-series > *, li, tr):nth-child(6) { --meter-i: 5; }
+  .page-frame-body[data-arrival='fresh'] :is(.pace-row, .budget-entry, .category-series > *, li, tr):nth-child(n+7) { --meter-i: 6; }
+
+  /* A long table sweeps its first ten rows; the rest are simply there. */
+  .page-frame-body[data-arrival='fresh'] [data-stagger] tr:nth-child(n+11) .portfolio-weight-track { animation: none; }
+
+  /* What the sweep uncovers. clip-path and not a width: the fill keeps its true size (hover bands,
+     the glide above and anything that measures it are untouched) and only its drawing is held
+     back. Open above and below, so a hover band taller than the bar is never cut. The rules sit
+     under the same gate, so no clip outlives the arrival. */
+  .page-frame-body[data-arrival='fresh'] [data-stagger] :is(.budget-fill, .proportion-track > span, .portfolio-weight-track > span, .category-track > i, .movement-track > .is-up) {
+    clip-path: inset(-1rem calc((1 - var(--meter-sweep)) * 100%) -1rem 0);
+  }
+
+  /* A fall runs left from the centre line, so it is uncovered from its right edge. */
+  .page-frame-body[data-arrival='fresh'] [data-stagger] .movement-track > .is-down {
+    clip-path: inset(-1rem 0 -1rem calc((1 - var(--meter-sweep)) * 100%));
+  }
+
+  /* The tax split fills its whole track, so the track itself is what sweeps. */
+  .page-frame-body[data-arrival='fresh'] [data-stagger] .tax-breakdown-bar {
+    clip-path: inset(0 calc((1 - var(--meter-sweep)) * 100%) 0 0);
+  }
+
+  /* Contribution pace: one front crosses the track from 0 to where the projection ends
+     (--pace-end, PacePanel). The money already in is uncovered first; the projection carries on
+     from where it stopped; the over-the-limit tick and the verdict come last, which is the order
+     the row is read in. */
+  .page-frame-body[data-arrival='fresh'] [data-stagger] .pace-fill-sofar {
+    clip-path: inset(-1rem calc((1 - min(1, var(--meter-sweep) * var(--pace-end, 100) / max(var(--pace-sofar, 100), 0.01))) * 100%) -1rem 0);
+  }
+
+  .page-frame-body[data-arrival='fresh'] [data-stagger] .pace-fill {
+    clip-path: inset(-1rem calc((1 - clamp(0, (var(--meter-sweep) * var(--pace-end, 100) - var(--pace-sofar, 0)) / max(var(--pace-end, 100) - var(--pace-sofar, 0), 0.01), 1)) * 100%) -1rem 0);
+  }
+
+  .page-frame-body[data-arrival='fresh'] [data-stagger] :is(.pace-overflow-tick, .budget-overflow-tick) {
+    opacity: clamp(0, (var(--meter-sweep) - 0.85) / 0.15, 1);
+  }
+
+  .page-frame-body[data-arrival='fresh'] [data-stagger] .pace-verdict {
+    opacity: clamp(0, (var(--meter-sweep) - 0.7) / 0.3, 1);
+  }
+}

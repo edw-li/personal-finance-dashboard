@@ -61,6 +61,10 @@ describe('OverviewChanges — movements named by date (2026-09-23 spec §T1)', (
     expect(positive.style.left).toBe('50%')
     expect(negative.style.right).toBe('50%')
     expect(negative.style.width).toBe('10%')
+    // Named for the sweep they arrive with: a rise is uncovered rightwards from the centre line,
+    // a fall leftwards (meters.css).
+    expect(positive.className).toBe('is-up')
+    expect(negative.className).toBe('is-down')
   })
 
   it('reads plainly between two final 1sts', () => {

@@ -247,7 +247,11 @@
   .pace-overflow-tick {
     transition:
       transform var(--t-fast) ease,
-      filter var(--t-fast) ease;
+      filter var(--t-fast) ease,
+      /* A changed rate moves only what it changed: the projection glides to its new end, and the
+         money already in stays where it is. */
+      width var(--t-roll) var(--ease-in-out),
+      left var(--t-roll) var(--ease-in-out);
   }
 }
 

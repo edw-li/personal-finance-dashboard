@@ -50,7 +50,8 @@ export default function OverviewChanges({
           <Link to={`/net-worth?section=accounts&month=${data.months[index]}&owner=${ownerToParam(owner)}&drill=${encodeURIComponent(item.slug)}`}>{item.label}</Link>
           <span>{item.change > 0 ? '+' : '−'}{formatCurrency(Math.abs(item.change))}</span>
           <div className="movement-track" aria-hidden="true">
-            <div style={{
+            {/* Which way it runs from the centre line, for the sweep it arrives with (meters.css). */}
+            <div className={item.change > 0 ? 'is-up' : 'is-down'} style={{
               width: `${Math.abs(item.change) / largest * 50}%`,
               [item.change > 0 ? 'left' : 'right']: '50%',
               background: item.change > 0 ? 'var(--positive)' : 'var(--negative)',

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { MouseEvent as ReactMouseEvent } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import type { PaceItem } from '../../types/api'
 import { formatCurrency, formatCurrencyCompact, formatDate } from '../../utils/format'
@@ -225,6 +225,9 @@ function PaceRow({ item }: { item: PaceItem }) {
             // verdict text beside it — neither of which the clamp touches.
             aria-valuenow={Math.min(Math.round(Number(item.ratio) * 100), 100)}
             aria-valuetext={valueText}
+            // Where the two runs end, as plain numbers: on arrival one sweep crosses the track,
+            // and each run needs to know which stretch of that sweep is its own (meters.css).
+            style={{ '--pace-sofar': soFarPct.toFixed(2), '--pace-end': Math.max(projectedPct, soFarPct).toFixed(2) } as CSSProperties}
             // mouseOver/mouseOut, not the enter/leave pair: these bubble, so ONE handler on
             // the track can read which part the pointer is over (ToastProvider's note).
             onMouseOver={show}

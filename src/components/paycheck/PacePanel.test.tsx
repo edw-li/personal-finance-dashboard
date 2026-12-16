@@ -296,6 +296,10 @@ it('draws the year in two segments: what is already in, and where it lands', () 
   // lets a pointer be over exactly one of them.
   expect(projected.style.left).toBe('81.82%')
   expect(projected.style.width).toBe('18.18%')
+  // …and the meter carries both ends as plain numbers, so on arrival ONE front crosses the track:
+  // through the money already in, then on through the projection (meters.css).
+  expect(meter.style.getPropertyValue('--pace-sofar')).toBe('81.82')
+  expect(meter.style.getPropertyValue('--pace-end')).toBe('100.00')
   // One tone, two weights: the run past "so far" is a projection, not a second verdict.
   expect(sofar.className).toBe('pace-fill-sofar is-warn')
   expect(projected.className).toBe('pace-fill is-warn is-projected')

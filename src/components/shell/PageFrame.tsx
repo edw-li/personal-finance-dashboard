@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import PageSkeleton from '../PageSkeleton'
-import { useStagger } from '../useStagger'
+import { CASCADE_WINDOW_MS, useStagger } from '../useStagger'
+import { MOTION_MS } from '../../theme/motion'
 import '../panels.css'
+import '../meters.css'
 import './shell.css'
 import { framePartProps } from './pageFrameParts'
 
@@ -101,6 +103,22 @@ export default function PageFrame({
   const [mountedAt] = useState(() => performance.now())
 
   const hasData = resource.status === 'ready'
+  // Whether this mount is an arrival: a payload the reader has not seen, on a page they have
+  // just come to. Decided once, in the render that first has the payload, so the attribute is
+  // on the body for that payload's first paint and a later revalidation cannot turn a cached
+  // paint into one. meters.css reads it: the bars beside a chart sweep in while the chart draws,
+  // and never again. It lapses with the cascade window (a feed landing inside it still joins),
+  // because a CSS animation restarts whenever its element is shown again, and a meter that
+  // swept on every tab switch would be a tic, not an entrance.
+  const [arrival, setArrival] = useState<'waiting' | 'fresh' | 'over'>('waiting')
+  if (hasData && arrival === 'waiting') setArrival(resource.fromCache === true ? 'over' : 'fresh')
+  useEffect(() => {
+    if (arrival !== 'fresh') return
+    // A feed may join the cascade until the window closes; one that lands at its very end still
+    // gets its whole sweep.
+    const timer = window.setTimeout(() => setArrival('over'), CASCADE_WINDOW_MS + MOTION_MS.arrive * 1.5)
+    return () => window.clearTimeout(timer)
+  }, [arrival])
   // The cascade is the PAYLOAD's, not the skeleton's: tagging waits for `ready`, so the
   // groups measured are the real cards at the positions they actually occupy.
   const bodyRef = useStagger<HTMLDivElement>(hasData)
@@ -163,7 +181,7 @@ export default function PageFrame({
           eye is already on them, so they appear at once. ONE wrapper around all three
           lifecycle branches, not one per branch — the entrance then runs once per page mount
           instead of replaying when the skeleton gives way to the payload. */}
-      <div className="page-frame-body" ref={bodyRef} {...framePartProps('body')}>
+      <div className="page-frame-body" ref={bodyRef} data-arrival={arrival === 'fresh' ? 'fresh' : undefined} {...framePartProps('body')}>
         {/* The whole spec, spread: PageSkeleton owns the defaults, so a prop added there reaches
             every page without a second forwarding list to keep in step. */}
         {showSkeleton && <PageSkeleton {...skeleton} />}

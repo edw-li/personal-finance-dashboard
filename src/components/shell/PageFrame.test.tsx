@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PageFrame, { usePageFrame } from './PageFrame'
 import { framePartSelector } from './pageFrameParts'
+import { CASCADE_WINDOW_MS } from '../useStagger'
+import { MOTION_MS } from '../../theme/motion'
 
 afterEach(() => {
   cleanup()
@@ -336,6 +338,48 @@ describe('PageFrame', () => {
     expect(screen.getByTestId('mounted').textContent).toBe('-Infinity')
   })
 
+  // The meters beside a chart sweep in with it (meters.css) — once, for a payload the reader has
+  // not seen. The body says so with an attribute, and stops saying so when the cascade window is
+  // over, because a CSS animation would otherwise replay every time a tab showed its meters again.
+  describe('data-arrival', () => {
+    const body = () => document.querySelector<HTMLElement>(framePartSelector('body'))
+    const frame = (resource: Parameters<typeof PageFrame>[0]['resource']) => (
+      <PageFrame title="Paycheck" resource={resource}><p>body</p></PageFrame>
+    )
+
+    it('marks a fresh payload, and lets the mark lapse once the cascade window has passed', () => {
+      vi.useFakeTimers()
+      try {
+        render(frame({ status: 'ready' }))
+        expect(body()?.dataset.arrival).toBe('fresh')
+        // Still fresh at the end of the window: a feed that joins the cascade last gets its sweep.
+        act(() => { vi.advanceTimersByTime(CASCADE_WINDOW_MS) })
+        expect(body()?.dataset.arrival).toBe('fresh')
+        act(() => { vi.advanceTimersByTime(MOTION_MS.arrive * 1.5) })
+        expect(body()?.hasAttribute('data-arrival')).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('never marks a payload painted from cache — not even when it is revalidated fresh', () => {
+      const { rerender } = render(frame({ status: 'ready', fromCache: true }))
+      expect(body()?.hasAttribute('data-arrival')).toBe(false)
+      rerender(frame({ status: 'ready', fromCache: false }))
+      expect(body()?.hasAttribute('data-arrival')).toBe(false)
+    })
+
+    it('waits through the skeleton and marks the render that first has the payload', () => {
+      const { rerender } = render(frame({ status: 'loading' }))
+      // The skeleton is drawn in the same body; it is not an arrival.
+      expect(body()?.hasAttribute('data-arrival')).toBe(false)
+      rerender(frame({ status: 'ready' }))
+      expect(body()?.dataset.arrival).toBe('fresh')
+      // A background refresh that is answered from cache later does not take the mark back early.
+      rerender(frame({ status: 'ready', fromCache: true, busy: true }))
+      expect(body()?.dataset.arrival).toBe('fresh')
+    })
+  })
   it('forwards a tiles object to the skeleton, so a page can reserve a delta-less row', () => {
     render(
       <PageFrame title="Credit cards" resource={{ status: 'loading' }} skeleton={{ tiles: { count: 4, delta: false } }}>
