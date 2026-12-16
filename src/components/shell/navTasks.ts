@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { getToken } from '../../api/client'
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, getToken } from '../../api/client'
 import { fetchCoverage } from '../../api/coverage'
 import { getSnapshot, onSnapshotChange, setSnapshot } from '../../api/snapshotCache'
 import { fetchWithholding } from '../../api/taxes'
@@ -77,12 +77,19 @@ export function reviewCount(coverage: CoverageOut | null): number | null {
  * scope row's own coverage read on a month page) updates the mark for free, and the family drop
  * that follows a month review or a tax-input save re-reads it, so the mark clears without a
  * reload. A failed read is silence: no mark, never an error surface in the navigation.
+ *
+ * `page` is where the reader is (the pathname). A read that failed left its count unknown, and on
+ * a slow or restarting server that is every read of the first page; the next page they open asks
+ * again for what is still unknown, and only for that, so a mark that is owed is not lost for the
+ * whole session.
  */
-export function useNavTasks(): NavTaskCounts {
+export function useNavTasks(page?: string): NavTaskCounts {
   const [coverage, setCoverage] = useState<CoverageOut | null>(
     () => getSnapshot<CoverageOut>(COVERAGE_SNAPSHOT) ?? null,
   )
   const [tax, setTax] = useState<TaxFlag | null>(() => getSnapshot<TaxFlag>(TAX_FLAG_SNAPSHOT) ?? null)
+  // The two reads the effect below builds, for the retry after it.
+  const reads = useRef<{ coverage: () => Promise<void>; tax: () => Promise<void> } | null>(null)
 
   useEffect(() => {
     let live = true
@@ -100,11 +107,14 @@ export function useNavTasks(): NavTaskCounts {
         .then((withholding) =>
           setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: withholding.reconciliation?.flagged_count ?? 0 }),
         )
-        .catch(() => {
-          // A 404 (no row for this year yet) is the common case here, and it means no mark too.
-          if (live) setTax(null)
+        .catch((error: unknown) => {
+          // No row for this year yet: nothing can differ from the records. That is an answer, a
+          // clean one, so it is kept like any other and not asked for again on the next page.
+          if (error instanceof ApiError && error.status === 404) setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 0 })
+          else if (live) setTax(null)
         })
     }
+    reads.current = { coverage: readCoverage, tax: readTax }
     const stop = onSnapshotChange((key, value) => {
       if (!live || (key !== COVERAGE_SNAPSHOT && key !== TAX_FLAG_SNAPSHOT)) return
       if (value !== undefined) {
@@ -126,8 +136,27 @@ export function useNavTasks(): NavTaskCounts {
     return () => {
       live = false
       stop()
+      reads.current = null
     }
   }, [])
+
+  // The retry. Skips the arrival (the effect above has just asked) and anything already known.
+  const arrived = useRef(false)
+  useEffect(() => {
+    if (!arrived.current) {
+      arrived.current = true
+      return
+    }
+    const again = reads.current
+    if (again === null || getToken() === null) return
+    const taxKnown = () => getSnapshot<TaxFlag>(TAX_FLAG_SNAPSHOT)?.year === currentYear()
+    if (getSnapshot(COVERAGE_SNAPSHOT) === undefined) {
+      // The tax read waits for this one for the same reason it did on arrival: the server's day.
+      void again.coverage().then(() => (taxKnown() ? undefined : reads.current?.tax()))
+    } else if (!taxKnown()) {
+      void again.tax()
+    }
+  }, [page])
 
   return {
     monthsToReview: reviewCount(coverage),

@@ -47,8 +47,9 @@ function LayoutContent() {
   usePageTitle()
   const mainRef = useRef<HTMLElement>(null)
   // The two task counts the sidebar reports (months to review, tax inputs that differ), read
-  // after first paint and kept fresh by the cache families the saves already drop.
-  const navTasks = useNavTasks()
+  // after first paint and kept fresh by the cache families the saves already drop. A count a failed
+  // read left unknown is asked for again on the next page.
+  const navTasks = useNavTasks(pathname)
 
   // The nav-reset effect below is deliberately keyed on pathname ONLY: search-param
   // navigations (drill state on Spending/CreditCards/Taxes, useArrivalParam) change

@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { invalidateForMutation } from '../../api/client'
+import { ApiError, invalidateForMutation } from '../../api/client'
 import { fetchCoverage } from '../../api/coverage'
 import type { ReviewState } from '../../api/monthReview'
 import { clearSnapshots, getSnapshot, setSnapshot } from '../../api/snapshotCache'
@@ -40,8 +40,8 @@ const FIVE_TO_REVIEW = coverage([
   ['2026-10-01', 'in_progress'], // the month in progress is never a task
 ])
 
-function Probe() {
-  const counts = useNavTasks()
+function Probe({ page }: { page?: string }) {
+  const counts = useNavTasks(page)
   return (
     <p>
       months={String(counts.monthsToReview)} tax={String(counts.taxInputsDiffer)}
@@ -136,6 +136,38 @@ describe('useNavTasks', () => {
     render(<Probe />)
     await flush()
     expect(screen.getByText('months=null tax=null')).toBeTruthy()
+  })
+
+  it('asks again on the next page for a count a failed read left unknown, and only for that', async () => {
+    // The first page lands on a slow server: both reads fail.
+    vi.mocked(fetchCoverage).mockRejectedValueOnce(new Error('timed out'))
+    vi.mocked(fetchWithholding).mockRejectedValueOnce(new Error('timed out'))
+    const { rerender } = render(<Probe page="/" />)
+    await flush()
+    expect(screen.getByText('months=null tax=null')).toBeTruthy()
+    // The reader opens another page; the server answers now.
+    rerender(<Probe page="/spending" />)
+    await flush()
+    expect(screen.getByText('months=5 tax=3')).toBeTruthy()
+    expect(fetchCoverage).toHaveBeenCalledTimes(2)
+    expect(fetchWithholding).toHaveBeenCalledTimes(2)
+    // Both known: later pages ask for nothing.
+    rerender(<Probe page="/taxes" />)
+    rerender(<Probe page="/" />)
+    await flush()
+    expect(fetchCoverage).toHaveBeenCalledTimes(2)
+    expect(fetchWithholding).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes "no tax row for this year" as a clean answer, not a failure to retry', async () => {
+    vi.mocked(fetchWithholding).mockRejectedValue(new ApiError('Not found', 404))
+    const { rerender } = render(<Probe page="/" />)
+    await flush()
+    expect(screen.getByText('months=5 tax=0')).toBeTruthy()
+    expect(getSnapshot(TAX_FLAG_SNAPSHOT)).toEqual({ year: YEAR, count: 0 })
+    rerender(<Probe page="/spending" />)
+    await flush()
+    expect(fetchWithholding).toHaveBeenCalledTimes(1)
   })
 
   it('paints a cached answer at once and takes any later write to the shared key', async () => {
