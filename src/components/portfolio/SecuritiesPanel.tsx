@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import Dialog from '../dialog/Dialog'
+import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
+import { useFormDialog } from '../feedback/useFormDialog'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { blurActiveInside, flashElement, refuseField, revealEditor, useEscapeCancel } from '../feedback/reveal'
+import { blurActiveInside, flashElement, refuseField, revealEditor } from '../feedback/reveal'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useLatest } from '../reorder/useLatest'
 import { useAfterDialog, useAfterDialogShown } from './useAfterDialog'
@@ -49,6 +51,7 @@ export default function SecuritiesPanel({
   onChanged: () => void | Promise<void>
 }) {
   const [form, setForm] = useState<FormState>(EMPTY)
+  const [pendingDraft, setPendingDraft] = useState<FormState | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   // Which row's manual-price mini-form is open (only manual-priced rows offer one).
   const [pricingId, setPricingId] = useState<number | null>(null)
@@ -70,7 +73,8 @@ export default function SecuritiesPanel({
     if (busy) return
     feedback.focusRow(editingId)
     setEditingId(null)
-    setForm(EMPTY)
+    setForm(pendingDraft ?? EMPTY)
+    setPendingDraft(null)
     feedback.begin(EMPTY)
     setError(null)
   }
@@ -83,7 +87,18 @@ export default function SecuritiesPanel({
     setPricingId(null)
     setPriceError(null)
   }
-  useEscapeCancel(editorRef, cancelEdit, editingId !== null && !busy)
+  const editor = useFormDialog({
+    id: 'portfolio:security',
+    formRef: editorRef,
+    editing: editingId !== null,
+    status: saveState.status,
+    dirty: feedback.dirty,
+    onCancelEdit: cancelEdit,
+    title: editingId === null ? 'Add security' : 'Edit security',
+    focusOnOpen: editingId === null ? '#security-ticker' : '#security-name',
+    size: 'm',
+  })
+  const draft = editingId === null && feedback.dirty
 
   // The union and the two booleans are excluded: they have dedicated handlers below
   // (same split as TransactionsPanel's `type`).
@@ -93,6 +108,7 @@ export default function SecuritiesPanel({
       setForm((f) => ({ ...f, [field]: value }))
 
   const startEdit = (security: SecurityOut) => {
+    if (editingId === null && feedback.dirty) setPendingDraft(form)
     setEditingId(security.id)
     const next: FormState = {
       ticker: security.ticker,
@@ -106,14 +122,14 @@ export default function SecuritiesPanel({
     setForm(next)
     feedback.begin(next)
     setError(null)
-    feedback.reveal()
+    feedback.reveal('#security-name')
   }
 
   const submit = () => {
     if (busy) return
     if (!form.ticker.trim() || !form.name.trim()) {
       setError('Ticker and name are required')
-      feedback.reveal(!form.ticker.trim() ? '#security-ticker' : '#security-name')
+      feedback.refuse(!form.ticker.trim() ? '#security-ticker' : '#security-name')
       return
     }
     setBusy(true)
@@ -150,8 +166,9 @@ export default function SecuritiesPanel({
           })
     void saveState.run(() => request.then((saved) => {
       if (editingId !== null) feedback.focusRow(editingId)
-      else editorRef.current?.querySelector<HTMLInputElement>('input')?.focus()
-      setForm(EMPTY)
+      else blurActiveInside(editorRef)
+      setForm(pendingDraft ?? EMPTY)
+      setPendingDraft(null)
       feedback.saved(EMPTY, saved?.id ?? editingId, true)
       setEditingId(null)
       return latest.current.onChanged()
@@ -161,6 +178,8 @@ export default function SecuritiesPanel({
   const remove = (security: SecurityOut) => {
     if (busy) return
     setBusy(true)
+    const index = securities.findIndex(row => row.id === security.id)
+    const neighbour = securities[index + 1] ?? securities[index - 1]
     void deleteWithUndo({
       name: `security ${security.ticker}`,
       row: feedback.row(security.id),
@@ -176,7 +195,8 @@ export default function SecuritiesPanel({
       },
       onRestored: () => latest.current.onChanged(),
       restoredRow: () => feedback.row(security.id),
-      focusAfter: feedback.focusAfterDelete(security.id),
+      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
+        ?? editor.slotRef.current,
     }).finally(() => setBusy(false))
   }
 
@@ -230,99 +250,6 @@ export default function SecuritiesPanel({
         dividend and ex-div date are rewritten by every price refresh for auto-priced
         securities — edit the dividend only on manual-priced ones.
       </p>
-      <form
-        ref={editorRef}
-        onChangeCapture={() => { setError(null); saveState.clearError() }}
-        className="entry-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <label>
-          Ticker
-          {/* .field-input by hand: the shared chrome used to arrive from `.entry-form input`,
-              which is now select-only — every plain text control in this form states it.
-              The two checkboxes below deliberately keep their own `.entry-form
-              input[type='checkbox']` sizing rule instead. */}
-          <input
-            id="security-ticker"
-            className="field-input"
-            value={form.ticker}
-            onChange={(e) => set('ticker')(e.target.value)}
-            disabled={editingId !== null}
-          />
-        </label>
-        <label>
-          Name
-          <input id="security-name" className="field-input" value={form.name} onChange={(e) => set('name')(e.target.value)} />
-        </label>
-        <label>
-          Industry
-          <input className="field-input" value={form.industry} onChange={(e) => set('industry')(e.target.value)} />
-        </label>
-        <label>
-          Holding type
-          {/* dedicated handler: holding_type is a union, the string setter can't write it */}
-          <select
-            value={form.holding_type}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, holding_type: e.target.value as HoldingType }))
-            }
-          >
-            {HOLDING_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {/* Refresh owns annual_dividend/ex_div_date for auto-priced securities (it
-            rewrites both from Yahoo TTM events), so the field is offered only where the
-            edit survives — the same reasoning that keeps ex_div_date out entirely
-            (Task 14 review I2). */}
-        {editingId !== null && form.is_manual_priced && (
-          <label>
-            Annual dividend
-            {/* kind="plain", not money: a 4dp column's $-echo would render "$1.23" over a
-                stored 1.2345 and hide two digits. Verbatim display is the honest one here,
-                and plain also refuses the 2dp "=" evaluator the belt refuses. */}
-            <AmountInput
-              kind="plain"
-              value={form.annual_dividend}
-              onValueChange={set('annual_dividend')}
-            />
-          </label>
-        )}
-        <label>
-          Manual price
-          <input
-            type="checkbox"
-            checked={form.is_manual_priced}
-            onChange={(e) => setForm((f) => ({ ...f, is_manual_priced: e.target.checked }))}
-          />
-        </label>
-        {editingId !== null && (
-          <label>
-            Active
-            <input
-              type="checkbox"
-              checked={form.is_active}
-              onChange={(e) => setForm((f) => ({ ...f, is_active: e.target.checked }))}
-            />
-          </label>
-        )}
-        <div className="form-actions">
-          <SaveButton className="button" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            {editingId !== null ? 'Save changes' : 'Add security'}
-          </SaveButton>
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-          {editingId !== null && (
-            <BusyButton className="button" type="button" inert={busy} onClick={cancelEdit}>Cancel</BusyButton>
-          )}
-        </div>
-      </form>
       {securities.length === 0 ? (
         <p className="empty-note">No securities yet.</p>
       ) : (
@@ -346,7 +273,7 @@ export default function SecuritiesPanel({
                 <td>{s.is_manual_priced ? '✓' : '—'}</td>
                 <td>{s.is_active ? '✓' : '—'}</td>
                 <td className="row-actions">
-                  <BusyButton className="button" data-edit type="button" inert={busy} onClick={() => startEdit(s)}>Edit</BusyButton>
+                  <BusyButton className="button" data-edit type="button" aria-haspopup="dialog" inert={busy} onClick={() => startEdit(s)}>Edit</BusyButton>
                   {s.is_manual_priced && (
                     <BusyButton className="button" data-price type="button" inert={busy} aria-haspopup="dialog"
                       onClick={() => {
@@ -366,6 +293,106 @@ export default function SecuritiesPanel({
           </tbody>
         </table></TableScroll>
       )}
+      <FormAddSlot inset={editor} label="+ Add security" draftKept={draft && !editor.shown}
+        onOpen={() => feedback.reveal('#security-ticker')} />
+      <Dialog {...editor.dialogProps}>
+        <form
+          ref={editorRef}
+          onChangeCapture={() => { setError(null); saveState.clearError() }}
+          hidden={!editor.shown}
+          className="entry-form ledger-editor security-editor"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <label>
+            Ticker
+            {/* .field-input by hand: the shared chrome used to arrive from `.entry-form input`,
+                which is now select-only — every plain text control in this form states it.
+                The two checkboxes below deliberately keep their own `.entry-form
+                input[type='checkbox']` sizing rule instead. */}
+            <input
+              id="security-ticker"
+              className="field-input"
+              value={form.ticker}
+              onChange={(e) => set('ticker')(e.target.value)}
+              disabled={editingId !== null}
+            />
+          </label>
+          <label>
+            Name
+            <input id="security-name" className="field-input" value={form.name} onChange={(e) => set('name')(e.target.value)} />
+          </label>
+          <label>
+            Industry
+            <input className="field-input" value={form.industry} onChange={(e) => set('industry')(e.target.value)} />
+          </label>
+          <label>
+            Holding type
+            {/* dedicated handler: holding_type is a union, the string setter can't write it */}
+            <select
+              value={form.holding_type}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, holding_type: e.target.value as HoldingType }))
+              }
+            >
+              {HOLDING_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {TYPE_LABELS[t]}
+                </option>
+              ))}
+            </select>
+          </label>
+          {/* Refresh owns annual_dividend/ex_div_date for auto-priced securities (it
+              rewrites both from Yahoo TTM events), so the field is offered only where the
+              edit survives — the same reasoning that keeps ex_div_date out entirely
+              (Task 14 review I2). */}
+          {editingId !== null && form.is_manual_priced && (
+            <label>
+              Annual dividend
+              {/* kind="plain", not money: a 4dp column's $-echo would render "$1.23" over a
+                  stored 1.2345 and hide two digits. Verbatim display is the honest one here,
+                  and plain also refuses the 2dp "=" evaluator the belt refuses. */}
+              <AmountInput
+                kind="plain"
+                value={form.annual_dividend}
+                onValueChange={set('annual_dividend')}
+              />
+            </label>
+          )}
+          <label>
+            Manual price
+            <input
+              type="checkbox"
+              checked={form.is_manual_priced}
+              onChange={(e) => setForm((f) => ({ ...f, is_manual_priced: e.target.checked }))}
+            />
+          </label>
+          {editingId !== null && (
+            <label>
+              Active
+              <input
+                type="checkbox"
+                checked={form.is_active}
+                onChange={(e) => setForm((f) => ({ ...f, is_active: e.target.checked }))}
+              />
+            </label>
+          )}
+          <div className="form-actions">
+            <FormInsetClose inset={editor} what="new security" />
+            <FormInsetDiscard inset={editor} draft={draft} what="new security" onDiscard={cancelEdit} />
+            <SaveButton className="button button-primary" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              {editingId !== null ? 'Save changes' : 'Add security'}
+            </SaveButton>
+            <SaveStatus state={saveState} />
+            <FeedBanner error={error} />
+            {editingId !== null && (
+              <BusyButton className="button" type="button" inert={busy} onClick={cancelEdit}>Cancel</BusyButton>
+            )}
+          </div>
+        </form>
+      </Dialog>
       {/* The manual-price form, in a small dialog (2026-12-09 dialog surfaces spec #15; it used to open in
           the row's actions cell). The provider's Escape, the ×, a click outside (D33) and Cancel all
           close it through closePrice — the first three asking first when a typed price would be lost

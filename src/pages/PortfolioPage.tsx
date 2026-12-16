@@ -202,6 +202,16 @@ export default function PortfolioPage() {
     // caret straight back out of the form.
     recordsTimer.current = setTimeout(() => {
       // Optional-call, like HoldingDetailPanel: jsdom has no scrollIntoView.
+      // The Securities destination is shared by the add, edit and manual-price guides.
+      // Land on its list so the add dialog never covers a row the reader came to edit.
+      const securitiesTab = strip.querySelector<HTMLButtonElement>(
+        '[aria-controls="portfolio-records-securities"][aria-selected="true"]',
+      )
+      if (securitiesTab && !securitiesTab.closest('[hidden]')) {
+        securitiesTab.scrollIntoView?.({ block: 'nearest' })
+        securitiesTab.focus()
+        return
+      }
       const add = Array.from(strip.querySelectorAll<HTMLButtonElement>('.form-add'))
         .find(button => !button.closest('[hidden]'))
       if (add) {

@@ -131,3 +131,10 @@
 .dividend-lookup select.field-input { width: auto; max-width: 100%; }
 .dividend-month-row[aria-current="true"] > :is(td,th) { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .dividend-month-row[aria-current="true"] th:first-child { box-shadow: inset 3px 0 var(--accent); }
+
+/* The security form shares the ledger dialog's controls. Its text fields read from the left. */
+.entry-form.security-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.security-editor input.field-input:not([inputmode]) { text-align: start; font-family: var(--font-ui, inherit); }
+.security-editor label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; min-height: 34px; gap: .5rem; }
+.security-editor label input[type="checkbox"] { margin: 0; align-self: center; }
+@media (max-width: 480px) { .entry-form.security-editor { grid-template-columns: minmax(0, 1fr); } }

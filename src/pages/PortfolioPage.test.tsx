@@ -394,9 +394,14 @@ const chip = (label: string) =>
 
 it('focuses the visible record editor and preserves its draft through other views', async () => {
   render(<MemoryRouter initialEntries={['/portfolio?tab=securities']}><PortfolioPage /><Link to="/portfolio?tab=transactions">Open transaction editor</Link></MemoryRouter>)
+  const tab = await screen.findByRole('tab', { name: 'Securities', selected: true })
+  await waitFor(() => expect(document.activeElement).toBe(tab))
+  expect(screen.queryByRole('textbox', { name: 'Ticker' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '+ Add security' }))
   const ticker = await screen.findByRole('textbox', { name: 'Ticker' })
   await waitFor(() => expect(document.activeElement).toBe(ticker))
   fireEvent.change(ticker, { target: { value: 'DRAFT' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Close the new security form' }))
   fireEvent.click(screen.getByRole('link', { name: 'Open transaction editor' }))
   await waitFor(() => expect(screen.getByRole('tab', { name: 'Transactions' }).getAttribute('aria-selected')).toBe('true'))
   await waitFor(() => expect(document.activeElement).toBe(document.getElementById('txn-security')))
@@ -404,6 +409,7 @@ it('focuses the visible record editor and preserves its draft through other view
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
   fireEvent.click(screen.getByRole('tab', { name: 'Securities' }))
+  fireEvent.click(screen.getByRole('button', { name: '+ Add security · draft kept' }))
   expect((screen.getByRole('textbox', { name: 'Ticker' }) as HTMLInputElement).value).toBe('DRAFT')
 })
 

@@ -290,6 +290,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Add or edit a security',
         where: 'Portfolio → Manage → Securities',
         steps: [
+          'Choose **+ Add security** below the table to open the form.',
           'Type the **Ticker**, **Name** and **Industry**, then pick a **Holding type**.',
           'Tick **Manual price** for anything the price feed cannot quote.',
           'Press **Add security**; each row then offers **Edit** and **Delete**.',

@@ -49,7 +49,8 @@ it('focuses the newly created security after its list reloads', async () => {
     const [rows, setRows] = useState<SecurityOut[]>([])
     return <SecuritiesPanel securities={rows} onChanged={() => Promise.resolve().then(() => setRows([manualPriced]))} />
   }
-  render(<Host />)
+  renderWithDialogs(<Host />)
+  fireEvent.click(screen.getByRole('button', { name: '+ Add security' }))
   fireEvent.change(screen.getByLabelText('Ticker'), { target: { value: 'HOUSE' } })
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Primary home' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add security' }))
@@ -60,6 +61,7 @@ it('focuses the newly created security after its list reloads', async () => {
 
 it('focuses the missing security field and the missing manual price', async () => {
   renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '+ Add security' }))
   fireEvent.change(screen.getByLabelText('Ticker'), { target: { value: 'NEW' } })
   const add = screen.getByRole('button', { name: 'Add security' })
   add.focus()
@@ -67,6 +69,7 @@ it('focuses the missing security field and the missing manual price', async () =
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Name')))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New' } })
   expect(screen.queryByText('Ticker and name are required')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Close the new security form' }))
   fireEvent.click(screen.getByRole('button', { name: 'Set price' }))
   await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Price')))
   const savePrice = screen.getByRole('button', { name: 'Save price' })
@@ -98,6 +101,34 @@ const manualPriced: SecurityOut = {
 const manualWithDividend: SecurityOut = { ...manualPriced, annual_dividend: '1.2345' }
 
 describe('SecuritiesPanel', () => {
+  it('keeps a dismissed add draft separate from edits and restores focus to the list', async () => {
+    renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
+    const add = screen.getByRole('button', { name: '+ Add security' })
+    const edit = screen.getByRole('button', { name: 'Edit' })
+    expect(add.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(edit.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(add)
+    const dialog = screen.getByRole('dialog', { name: 'Add security' })
+    const ticker = within(dialog).getByLabelText('Ticker')
+    await waitFor(() => expect(document.activeElement).toBe(ticker))
+    fireEvent.change(ticker, { target: { value: 'NEW' } })
+    fireEvent.keyDown(ticker, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(add))
+    expect(add.textContent).toContain('draft kept')
+    fireEvent.click(edit)
+    const editing = screen.getByRole('dialog', { name: 'Edit security' })
+    expect((within(editing).getByLabelText('Ticker') as HTMLInputElement).disabled).toBe(true)
+    await waitFor(() => expect(document.activeElement).toBe(within(editing).getByLabelText('Name')))
+    fireEvent.click(within(editing).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(edit))
+    fireEvent.click(add)
+    expect((screen.getByLabelText('Ticker') as HTMLInputElement).value).toBe('NEW')
+    fireEvent.click(screen.getByRole('button', { name: 'Discard draft — new security' }))
+    expect((screen.getByLabelText('Ticker') as HTMLInputElement).value).toBe('')
+    expect(createSecurity).not.toHaveBeenCalled()
+  })
+
   it('round-trips the hidden annual dividend when editing an auto-priced security', async () => {
     const onChanged = vi.fn()
     render(<SecuritiesPanel securities={[autoPriced, manualPriced]} onChanged={onChanged} />)
