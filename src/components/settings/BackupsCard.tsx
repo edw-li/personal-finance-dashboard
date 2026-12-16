@@ -1,3 +1,4 @@
+import { SettingStatus } from './SettingsSummary'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError } from '../../api/client'
@@ -73,6 +74,7 @@ function EntryRow({
  * each change reads the volume again, so the new point is listed without a reload.
  */
 export default function BackupsCard({ revision = 0 }: { revision?: number } = {}) {
+  const [allSnapshots, setAllSnapshots] = useState(false)
   const [snapshots, setSnapshots] = useState<SnapshotEntry[] | null>(null)
   const [points, setPoints] = useState<SnapshotEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -169,6 +171,9 @@ export default function BackupsCard({ revision = 0 }: { revision?: number } = {}
 
   return (
     <section className="card span-12" id="backups" role="region" aria-label="Backups & snapshots">
+      <SettingStatus target="?section=data#backups" title="Latest snapshot" action="Browse snapshots"
+        value={error ? 'Unavailable' : !snapshots ? 'Loading…' : !snapshots.length ? 'None yet' : formatDateTime(snapshots[0].at)}
+        attention={!!error} detail={snapshots && !error ? snapshots.length + ' stored' : undefined} />
       <h2 className="eyebrow">
         Backups &amp; snapshots
         <InfoHint text="Nightly at 23:30 PT the app writes its own export ZIP to the data volume and keeps the newest fourteen; each can be restored from the Restore card. Snapshot now writes one immediately. Every restore and import first saves a restore point of the data it replaces — download it or restore it here. The host's database dump is separate and described on the System card." />
@@ -197,7 +202,11 @@ export default function BackupsCard({ revision = 0 }: { revision?: number } = {}
               No stored snapshots yet — the nightly job writes the first one at 23:30 PT.
             </p>
           ) : (
-            <ul className="backups-list">{snapshots.map((entry) => row(entry, 'snapshot'))}</ul>
+            <>
+              <ul className="backups-list">{(allSnapshots ? snapshots : snapshots.slice(0, 3)).map(entry => row(entry, 'snapshot'))}</ul>
+              {snapshots.length > 3 && <button type="button" className="button" aria-expanded={allSnapshots}
+                onClick={() => setAllSnapshots(show => !show)}>{allSnapshots ? 'Show latest three' : 'Show ' + (snapshots.length - 3) + ' older snapshots'}</button>}
+            </>
           )}
         </>
       )}

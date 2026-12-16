@@ -1,3 +1,4 @@
+import { SettingStatus } from './SettingsSummary'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError } from '../../api/client'
@@ -139,6 +140,9 @@ export default function HealthCard() {
 
   return (
     <section ref={cardRef} tabIndex={-1} className="card span-12" id="health" role="region" aria-label="Data health">
+      <SettingStatus target="?section=data#health" title="Health checks"
+        value={error ? 'Unavailable' : !checks ? 'Checking…' : checks.length ? checks.length + ' to review' : 'No issues'}
+        attention={!!error || !!checks?.length} action={error ? 'Retry checks' : 'Review checks'} />
       <h2 className="eyebrow">
         Data health
         {/* The §199A check went with the stored itemized total (2026-09-11 spec §1.4): a
@@ -147,7 +151,7 @@ export default function HealthCard() {
       </h2>
       <FeedBanner error={error} retry={() => load()} retryLabel="Retry the health checks" />
       {checks === null && error === null && <SettingsGhost height={313} />}
-      {checks !== null && checks.length === 0 && <p className="empty-note">All checks pass.</p>}
+      {!error && checks !== null && checks.length === 0 && <p className="empty-note">All checks pass.</p>}
       {checks !== null && checks.length > 0 && (
         <ul className="health-list">
           {checks.map((check) => (

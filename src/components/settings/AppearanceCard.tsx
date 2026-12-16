@@ -30,7 +30,7 @@ const DECALS: { value: 'off' | 'on'; label: string }[] = [
 ]
 
 export default function AppearanceCard() {
-  const { theme, density, setTheme, setDensity } = useTheme()
+  const { theme, resolved, density, setTheme, setDensity } = useTheme()
   const decals = useChartDecals()
   const [landing, setLanding] = useState(() => getLocal('landing_page') ?? '/')
   const [synced, setSynced] = useState(isSynced)
@@ -44,6 +44,7 @@ export default function AppearanceCard() {
       </h2>
       {/* Two by two on a wide card (2026-09-06 spec §3.3): four controls down a single
           column left half the card empty beside them. */}
+      <div className="appearance-layout">
       <div className="settings-fields">
         <div className="settings-field">
           <span className="eyebrow">Theme</span>
@@ -95,6 +96,21 @@ export default function AppearanceCard() {
             ))}
           </select>
         </div>
+      </div>
+      <aside className="appearance-sample" aria-label="Appearance preview" data-density={density} data-patterns={decals}>
+        <div className="sample-heading"><span className="eyebrow">Sample spending</span><b>$1,769.00</b></div>
+        <div className="sample-bar" aria-hidden="true">
+          <i style={{ flex: 900 }} /><i style={{ flex: 770 }} /><i style={{ flex: 99 }} />
+        </div>
+        <table aria-label="Example category amounts">
+          <tbody>
+            <tr><th scope="row">Travel and transit</th><td>$900.00</td></tr>
+            <tr><th scope="row">Dining and grocery</th><td>$770.00</td></tr>
+            <tr><th scope="row">Other</th><td>$99.00</td></tr>
+          </tbody>
+        </table>
+        <p className="settings-note" aria-live="polite">{resolved === 'light' ? 'Light' : 'Dark'} · {density} · patterns {decals ? 'on' : 'off'}</p>
+      </aside>
       </div>
       <p className="settings-note">
         {synced

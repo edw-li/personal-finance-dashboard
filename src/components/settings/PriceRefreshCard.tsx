@@ -1,3 +1,4 @@
+import { RefreshSummary } from './SettingsSummary'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { fetchAppSettings, putAppSettings } from '../../api/settings'
@@ -108,6 +109,7 @@ export default function PriceRefreshCard() {
 
   return (
     <section className="card span-12" id="price-refresh" role="region" aria-label="Price refresh">
+      <RefreshSummary prices={status?.prices} failed={!!loadError || !!refreshError} refreshing={refreshing} />
       <h2 className="eyebrow">
         Price refresh
         <InfoHint text="5-field cron, America/Los_Angeles, day NAMES (e.g. 10 13 * * mon-fri). Applied to the live schedule on save. Must not fire more often than hourly. The Monday run also records the weekly performance point — keep Mondays covered." />

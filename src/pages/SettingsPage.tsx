@@ -39,6 +39,7 @@ import '../theme/refined.css'
 // The settings family sheet, not only the component's: this page renders .settings-note
 // itself, under half its controls.
 import '../components/settings/settings.css'
+import { SettingsSummary } from '../components/settings/SettingsSummary'
 import './SettingsPage.css'
 
 const PAGE_SECTIONS = [{"id":"household","label":"Household"},{"id":"planning","label":"Planning"},{"id":"account","label":"Account"},{"id":"integrations","label":"Integrations"},{"id":"data","label":"Data"}] as const
@@ -52,8 +53,8 @@ const SETTINGS_TARGETS: Record<SettingsSection, [id: string, label: string][]> =
   account: [['appearance', 'Appearance'], ['password', 'Password']],
   integrations: [['price-refresh', 'Price refresh'], ['assistant', 'Assistant'], ['calendar', 'Calendar feed']],
   data: [
-    ['import', 'Import workbook'], ['backups', 'Backups'], ['restore', 'Restore'],
-    ['health', 'Data health'], ['system', 'System'], ['activity', 'Activity'],
+    ['health', 'Data health'], ['activity', 'Activity'], ['backups', 'Backups'],
+    ['system', 'System'], ['import', 'Import workbook'], ['restore', 'Restore'],
   ],
 }
 
@@ -354,7 +355,7 @@ export default function SettingsPage() {
           retry={retryLoad}
           retryLabel="Retry loading settings"
         />
-        {loadedOnce && (
+        {loadedOnce && views.section !== 'integrations' && (
           <nav className="settings-jumps" aria-label="Jump to settings">
             <span>Jump to</span>
             {SETTINGS_TARGETS[views.section].map(([id, label]) => (
@@ -375,8 +376,20 @@ export default function SettingsPage() {
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="planning" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-planning">Planning</h2>
-<LimitsCard />
-<PlanAssumptionsCard /></>}
+<div className="settings-planning span-12">
+  <div className="planning-fields">
+    <LimitsCard />
+    <PlanAssumptionsCard />
+  </div>
+  <aside className="card planning-destinations">
+    <h2 className="eyebrow">Where these settings apply</h2>
+    <Link to="/paycheck">Paycheck →<span>Contribution limits inform the pace for each year.</span></Link>
+    <Link to="/taxes?section=whatif">Taxes · What-if →<span>Contribution shortcuts use the selected tax year’s limits.</span></Link>
+    <Link to="/projection?section=planning">Planning workspace →<span>Withdrawal rate and plan horizon set defaults. A scenario can override them.</span></Link>
+    <Link to="/espp">ESPP →<span>The ticker and discount feed the purchase model.</span></Link>
+    <p className="settings-note">Historical trend uses your recorded balances independently of these assumptions.</p>
+  </aside>
+</div></>}
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="account" className="span-12 card-grid">
 <h2 className="settings-section visually-hidden" id="sec-account">Account</h2>
@@ -435,12 +448,26 @@ export default function SettingsPage() {
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="integrations" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-integrations">Integrations</h2>
-<PriceRefreshCard />
-<AssistantCard />
-<CalendarFeedCard /></>}
+<SettingsSummary label="Integration status">
+  <PriceRefreshCard />
+  <AssistantCard />
+  <CalendarFeedCard />
+</SettingsSummary></>}
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="data" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-data">Data</h2>
+<SettingsSummary label="Data status">
+  <div className="settings-health-pair span-12">
+    <HealthCard />
+    <ActivityCard />
+  </div>
+  <BackupsCard revision={storedRevision} />
+  <SystemCard />
+</SettingsSummary>
+<div className="settings-recovery span-12">
+  <h2 className="eyebrow">Import and recovery</h2>
+  <p className="settings-note">Preview the affected records before confirming an import or restore.</p>
+</div>
 <section className="card span-12" id="import">
                 <h2 className="eyebrow">
                   Import workbook
@@ -509,11 +536,8 @@ export default function SettingsPage() {
                   </p>
                 )}
               </section>
-<BackupsCard revision={storedRevision} />
 <RestoreCard revision={storedRevision} onStoredChanged={storedChanged} />
-<HealthCard />
-<SystemCard />
-<ActivityCard /></>}
+</>}
 </LocalSectionPanel>
 </div>
       </PageFrame>

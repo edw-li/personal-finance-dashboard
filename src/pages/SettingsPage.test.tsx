@@ -1036,7 +1036,7 @@ describe('SettingsPage — task views', () => {
       ['Planning', 'sec-planning', 'limits', 'plan-assumptions'],
       ['Account', 'sec-account', 'appearance', 'password'],
       ['Integrations', 'sec-integrations', 'price-refresh', 'assistant', 'calendar'],
-      ['Data', 'sec-data', 'import', 'backups', 'restore', 'health', 'system', 'activity'],
+      ['Data', 'sec-data', 'health', 'activity', 'backups', 'system', 'import', 'restore'],
     ]
     for (const [label, heading, ...cards] of tasks) {
       fireEvent.click(screen.getByRole('tab', { name: label }))
@@ -1450,4 +1450,31 @@ describe('SettingsPage — loading states (2026-09-13 spec §9)', () => {
     expect(vi.mocked(fetchProfiles)).toHaveBeenCalledTimes(1)
     expect(vi.mocked(fetchLimits)).toHaveBeenCalledTimes(1)
   })
+})
+
+it('summarizes the health and verification results separately from stored snapshots', async () => {
+  vi.mocked(fetchSystemStatus).mockResolvedValue({
+    ...SYSTEM, backup: { last_success_at: '2026-09-04T09:00:00Z', object_key: 'backup', size: '8M' },
+  })
+  renderPage('data')
+  const overview = within(await screen.findByRole('group', { name: 'Data status' }))
+  expect(await overview.findByText('Verification unknown')).toBeTruthy()
+  expect(await overview.findByText('No issues')).toBeTruthy()
+  expect(await overview.findByText('None yet')).toBeTruthy()
+  expect(overview.getByRole('link', { name: /Latest snapshot/ }).getAttribute('href')).toMatch(/#backups$/)
+  expect(overview.getByRole('link', { name: /Database backup/ }).getAttribute('href')).toMatch(/#system$/)
+})
+
+it('keeps partial refresh, configured key and missing feed distinct', async () => {
+  vi.mocked(fetchSystemStatus).mockResolvedValue({
+    ...SYSTEM, prices: { ...SYSTEM.prices, last: { at: '2026-09-02T12:00:00Z', trigger: 'manual',
+      updated: 3, failed: { ABC: 'No price' }, skipped_manual: 0, history_appended: false } },
+  })
+  renderPage('integrations')
+  const overview = within(await screen.findByRole('group', { name: 'Integration status' }))
+  expect(await overview.findByText('Partial refresh')).toBeTruthy()
+  expect(await overview.findByText('Configured')).toBeTruthy()
+  expect(overview.queryByText('Key verified')).toBeNull()
+  expect(await overview.findByText('Not set up')).toBeTruthy()
+  expect(overview.getAllByRole('link')).toHaveLength(3)
 })

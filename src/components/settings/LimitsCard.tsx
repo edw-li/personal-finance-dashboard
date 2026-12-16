@@ -125,8 +125,11 @@ export default function LimitsCard() {
         <InfoHint text="Your own per-year caps. The dashboard ships none of its own — enter the year's published figures and the Paycheck page grades your contributions against them. A blank box means 'not entered', which the pace strip says out loud." />
       </h2>
       {/* Keep the year frozen during a write: its response re-seeds the visible fields. */}
+      <div className="limit-year-header">
       <Segmented variant="toggle" ariaLabel="Limit year" value={String(year)} onChange={value => pickYear(Number(value))}
         options={[thisYear - 1, thisYear, thisYear + 1].map(value => ({ value: String(value), label: value, disabled: busy }))} />
+        <span className="settings-note">Editing limits for <b>{year}</b></span>
+      </div>
       <FeedBanner
         error={loadError}
         retry={() => load(year)}
@@ -162,9 +165,12 @@ export default function LimitsCard() {
           </p>
           <div className="settings-card-actions">
             <SaveButton type="submit" className="button button-primary" state={saveState} aria-disabled={cloneState.status === 'saving'}>Save limits</SaveButton>
-            <BusyButton type="button" className="button" busy={cloneState.status === 'saving'} inert={saveState.status === 'saving'} onClick={clone}>
+            <div className="copy-limits">
+            <BusyButton type="button" className="button" aria-describedby="limit-copy-years" busy={cloneState.status === 'saving'} inert={saveState.status === 'saving'} onClick={clone}>
               {`Clone from ${year - 1}`}
             </BusyButton>
+            <span id="limit-copy-years" className="settings-note">{year - 1} → <b>{year}</b></span>
+            </div>
             <SaveStatus state={saveState} />
             <SaveStatus state={cloneState} />
           </div>

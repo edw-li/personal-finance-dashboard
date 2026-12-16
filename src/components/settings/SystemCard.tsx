@@ -1,3 +1,4 @@
+import { SettingStatus, RefreshSummary } from './SettingsSummary'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { fetchCoverage } from '../../api/coverage'
@@ -183,8 +184,17 @@ export default function SystemCard() {
     // mount-only: a plain function over stable setters (house idiom)
   }, [])
 
+  const backup = snapshot?.status.backup
+  const failed = snapshot?.status.backup_runs?.[0]?.ok === false
+  const backupLabel = error ? 'Unavailable' : !snapshot ? 'Loading…' : failed ? 'Last run failed'
+    : !backup ? 'No result recorded' : backup.verified === true ? 'Verified'
+    : backup.verified === false ? 'Verification failed' : 'Verification unknown'
   return (
     <section className="card span-12" id="system">
+      <SettingStatus target="?section=data#system" title="Database backup" value={backupLabel}
+        attention={!!error || failed || backup?.verified === false} action="Check backup"
+        detail={!error && backup ? 'Last success · ' + formatDateTime(backup.last_success_at) : undefined} />
+      <RefreshSummary data prices={snapshot?.status.prices} failed={!!error} />
       <h2 className="eyebrow">
         System
         <InfoHint text="Operational status: the date each hand-entered feed reaches and what is due or overdue, the nightly backup marker recorded by the backup script — with whether last night's dump restored — and the database's size and migration head. The refresh schedule lives on the Price refresh card; snapshots and downloads on Backups." />

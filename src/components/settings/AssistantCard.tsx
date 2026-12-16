@@ -1,3 +1,4 @@
+import { SettingStatus } from './SettingsSummary'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, describeError } from '../../api/client'
 import {
@@ -63,6 +64,7 @@ export default function AssistantCard() {
   // preserve-manual-memoization on, or a dependency that refetches on every render.
   const adopt = (payload: AssistantSettingsOut) => {
     setSettings(payload)
+    setProbeError(null)
     setModelBox(payload.default_model)
     setKeyBox('') // the box is write-only; the masked state is the placeholder's job
   }
@@ -130,6 +132,13 @@ export default function AssistantCard() {
 
   return (
     <section className="card span-12" id="assistant" role="region" aria-label="Assistant">
+      <SettingStatus target="?section=integrations#assistant" title="Assistant"
+        value={loadError ? 'Unavailable' : !key ? 'Loading…' : !key.configured ? 'No key'
+          : probing ? 'Checking…' : probeError || probe?.key_ok === false ? 'Check failed'
+          : probe?.key_ok === true ? 'Key verified' : 'Configured'}
+        detail={!loadError && key ? key.configured ? 'Default model · ' + settings?.default_model : 'An API key is required.' : undefined}
+        action={loadError ? 'Review settings' : key?.configured ? 'Manage assistant' : 'Set up assistant'}
+        attention={!!loadError || !!probeError || probe?.key_ok === false} />
       <h2 className="eyebrow">
         Assistant
         <InfoHint text="The ✦ assistant is powered by NVIDIA's API catalog under your key. .env's NVIDIA_API_KEY is the baseline; a key saved here overrides it." />

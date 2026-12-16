@@ -1,3 +1,4 @@
+import { SettingStatus } from './SettingsSummary'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createFeedToken, feedUrl, fetchFeedTokens, revokeFeedToken } from '../../api/calendarFeed'
 import { ApiError } from '../../api/client'
@@ -146,6 +147,10 @@ export default function CalendarFeedCard() {
 
   return (
     <section ref={cardRef} className="card span-12" id="calendar" role="region" aria-label="Calendar feed">
+      <SettingStatus target="?section=integrations#calendar" title="Calendar feed"
+        value={error ? 'Unavailable' : !tokens ? 'Loading…' : !tokens.length ? 'Not set up' : tokens.length + (tokens.length === 1 ? ' active link' : ' active links')}
+        detail="Private calendar subscription" action={error ? 'Review feed' : tokens?.length ? 'Manage links' : 'Create a link'}
+        attention={!!error} />
       <h2 className="eyebrow">
         Calendar feed
         <InfoHint text="Subscribe your phone or desktop calendar to the dashboard's events — vests, paydays, deadlines, your own reminders — with amounts. The link is the credential: anyone holding it can read the feed." />
