@@ -1,16 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { EASE_OUT, MOTION_MS } from '../theme/motion'
+import { quietCents } from './figure'
 import type { Figure } from './figure'
 import { prefersReducedMotion } from './useReducedMotion'
 import './rollingFigure.css'
-
-/** A dollar amount to the cent, alone or as a rate ("/yr"): the sign and the cents step back
- *  so the dollars carry the tile. A compact "$1.25M" keeps its decimals at full size: there
- *  they are most of the number. */
-function quietCents({ currency, cents, tail }: Figure): boolean {
-  return currency !== '' && cents?.length === 2 && (tail === '' || tail.startsWith('/'))
-}
 
 function Slot({ digit, on, order, quiet, late }: {
   digit: number

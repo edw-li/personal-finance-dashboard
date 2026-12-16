@@ -1127,3 +1127,71 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
     })
   })
 })
+
+describe('NetWorthPage — tile trends', () => {
+  // Four made-up snapshots, May through August: the tiles' lines are these, ending at the summary.
+  const MONTHS = ['2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01']
+  const four = (...values: string[]) => values
+  const trendSeries = () =>
+    timeseriesOut({
+      months: MONTHS,
+      series: [
+        { account_id: 1, values: four('90.00', '95.00', '100.00', '150.00') },
+        { account_id: 2, values: four('60.00', '65.00', '70.00', '80.00') },
+      ],
+      group_totals: {
+        cash: four('150.00', '160.00', '170.00', '230.00'),
+        pre_tax: four('500.00', '520.00', '540.00', '560.00'),
+        post_tax: four('0.00', '0.00', '0.00', '0.00'),
+        taxable: four('300.00', '310.00', '305.00', '320.00'),
+        equity: four('0.00', '0.00', '0.00', '0.00'),
+        other: four('0.00', '0.00', '0.00', '0.00'),
+        // Signed: the debt grows every month.
+        liability: four('-40.00', '-60.00', '-75.00', '-90.00'),
+      },
+      net_worth: four('910.00', '930.00', '940.00', '1020.00'),
+      mom_pct: [null, null, null, null],
+      notes: [null, null, null, null],
+      owner_series: [],
+    })
+  const groups = [
+    { group: 'taxable' as const, total: '320.00', mom_delta: '15.00' },
+    { group: 'pre_tax' as const, total: '560.00', mom_delta: '20.00' },
+    { group: 'liability' as const, total: '-90.00', mom_delta: '-15.00' },
+  ]
+  const tile = (label: string) =>
+    within(document.querySelector('.kpi-row') as HTMLElement).getByText(label).closest('.stat-tile') as HTMLElement
+  /** The y of each point of a tile's line; y grows DOWN the plot. */
+  const ys = (label: string) =>
+    (tile(label).querySelector('.stat-trend-line')?.getAttribute('d') ?? '')
+      .slice(1)
+      .split('L')
+      .map((pair) => Number(pair.split(',')[1]))
+
+  it('draws the net worth and every group tile from the timeseries, ending at the figure', async () => {
+    vi.mocked(fetchTimeseries).mockResolvedValue(trendSeries())
+    vi.mocked(fetchSummary).mockResolvedValue(summaryOut({ net_worth: '1020.00', groups }))
+    renderPage()
+    await screen.findByText('Liabilities')
+    expect(ys('Taxable')).toHaveLength(4)
+    expect(ys('Pre-tax')).toHaveLength(4)
+    // More debt draws lower, agreeing with the ▼ under the figure.
+    const debt = ys('Liabilities')
+    expect(debt).toEqual([...debt].sort((a, b) => a - b))
+    expect(debt[3]).toBeGreaterThan(debt[0])
+    expect(tile('Liabilities').querySelector('.stat-delta')?.textContent).toContain('▼')
+    const hero = document.querySelector('.kpi-row .stat-tile-hero') as HTMLElement
+    expect(hero.querySelector('.stat-trend-line')?.getAttribute('d')?.match(/L/g)).toHaveLength(3)
+    expect(hero.querySelector('.stat-trend')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('stops at the summary’s own snapshot, never drawing a later one', async () => {
+    vi.mocked(fetchTimeseries).mockResolvedValue(trendSeries())
+    vi.mocked(fetchSummary).mockResolvedValue(
+      summaryAt('2026-07-01', '2026-06-01', { net_worth: '940.00', groups: [{ group: 'taxable', total: '305.00', mom_delta: '-5.00' }] }),
+    )
+    renderPage()
+    await screen.findByText('Taxable')
+    expect(ys('Taxable')).toHaveLength(3)
+  })
+})

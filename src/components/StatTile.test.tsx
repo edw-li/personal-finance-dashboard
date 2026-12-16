@@ -319,6 +319,21 @@ describe('StatTile badge and label unit', () => {
     expect(unit.querySelector('button.info-hint')).toBeTruthy()
   })
 
+  it('draws a trend inside the value line only when given one, and never under a unit', () => {
+    render(<StatTile label="Net worth" value="$1,234.00" />)
+    expect(document.querySelector('.stat-trend')).toBeNull()
+    cleanup()
+    render(<StatTile label="Net worth" value="$1,234.00" delta="$10 since Jan 1" trend={{ kind: 'line', values: [1, 3, 2, 4] }} />)
+    const trend = document.querySelector('.stat-value > .stat-trend')
+    expect(trend?.getAttribute('aria-hidden')).toBe('true')
+    // Decorative: the figure's text and the tile's three lines are what they were.
+    expect(document.querySelector('.stat-value')?.textContent).toBe('$1,234.00')
+    expect(document.querySelector('.stat-tile')?.children).toHaveLength(3)
+    cleanup()
+    render(<StatTile label="Money lasts" value="92.4%" unit="of paths" trend={{ kind: 'line', values: [1, 3, 2, 4] }} />)
+    expect(document.querySelector('.stat-trend')).toBeNull()
+  })
+
   it('renders no badge or reserved badge line without the prop', () => {
     render(<StatTile label="Net worth" value="$1.00" />)
     expect(document.querySelector('.stat-badge')).toBeNull()

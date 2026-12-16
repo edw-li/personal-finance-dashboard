@@ -1,0 +1,121 @@
+/* A headline tile's trend (TileTrend.tsx): the last twelve months in the room right of the figure.
+
+   It takes no room of its own. It is absolutely placed inside .stat-value, which is a size container
+   and so already the containing block of what is positioned in it (layout containment): the label,
+   figure and delta lay out exactly as they do without it, and so does the tile's height. It sits on
+   the value line's right edge and reaches up through the header's bottom margin, never into the
+   header itself, so a badge or a long label is never under it.
+
+   Its width is whatever the figure leaves. The trend sets its font as the figure's own, so 1ch here is
+   one digit of the figure, and --figure-ch (figureWidthCh) is the figure's width in those digits: the
+   trend starts 1rem past the figure's last digit and goes to the edge, at most 42% of the tile. Under
+   4rem that is no trend at all, so it hides (the query on its own width below); a phone keeps today's
+   tiles whatever room a tile has. */
+.stat-trend {
+  container: stat-trend / inline-size;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  font-size: min(clamp(1.1rem, 0.9rem + 0.5vw, 1.45rem), 10.5cqi);
+  width: clamp(0px, 100cqi - var(--figure-ch) * 1ch - 1rem, 42cqi);
+  height: calc(1lh + 0.45rem);
+  pointer-events: none;
+}
+
+/* The hero's figure is set larger (panels.css), and the trend measures in its digits. */
+.stat-tile-hero .stat-trend {
+  font-size: min(clamp(1.5rem, 1rem + 1.1vw, 2.4rem), 12cqi);
+}
+
+@container stat-trend (width < 4rem) {
+  .stat-trend > * { display: none; }
+}
+
+@container page (width < 660px) {
+  .stat-trend { display: none; }
+}
+
+.stat-trend-plot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Neutral ink throughout: the delta under the figure keeps the job of saying good or bad. The latest
+   point or bar, the one the figure states, is a little stronger than the year behind it. */
+.stat-trend-line {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.75;
+}
+
+.stat-trend-area {
+  fill: var(--muted);
+  opacity: 0.1;
+}
+
+.stat-trend-now {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.85;
+}
+
+.stat-trend-bar {
+  fill: var(--muted);
+  opacity: 0.35;
+}
+
+.stat-trend-bar.is-now {
+  opacity: 0.8;
+}
+
+/* A split names its parts in order above one segmented bar. The names are generated content, so the
+   tile's text is still only its figure; under 6.5rem they no longer fit and the split hides whole,
+   since parts without their names say nothing. */
+.stat-trend-split {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.3rem;
+  height: 100%;
+}
+
+.stat-trend-split::before {
+  content: attr(data-caption);
+  overflow: hidden;
+  font-family: system-ui, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 0.65rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-trend-parts {
+  display: flex;
+  gap: 2px;
+  height: 0.4rem;
+}
+
+.stat-trend-part {
+  flex-basis: 0;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.stat-trend-part[data-part='0'] { opacity: 0.85; }
+.stat-trend-part[data-part='1'] { opacity: 0.55; }
+.stat-trend-part[data-part='2'] { opacity: 0.3; }
+
+@container stat-trend (width < 6.5rem) {
+  .stat-trend-split { display: none; }
+}

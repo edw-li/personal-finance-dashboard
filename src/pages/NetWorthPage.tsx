@@ -19,6 +19,7 @@ import { useScopeCoverage } from '../components/shell/useScopeCoverage'
 import Segmented from '../components/shell/Segmented'
 import { useScope } from '../components/shell/useScope'
 import StatTile from '../components/StatTile'
+import { balanceTrend } from '../components/tileTrends'
 import ComparisonPicker from '../components/ComparisonPicker'
 import TableScroll from '../components/TableScroll'
 import { metricReceipt } from '../utils/metricReceipt'
@@ -622,6 +623,11 @@ export default function NetWorthPage() {
   // summary's own dates; an older payload without them reads "vs prior", as it always did.
   const headline = summary === null ? null : netWorthHeadline(summary, flowsDue)
   const groupSince = summary?.previous ? `since ${formatAsOf(summary.previous)}` : 'vs prior'
+  // The tiles' year (TileTrend): the timeseries up to the summary's own snapshot, in this scope and
+  // grain, so each line ends at the figure above it. Group totals stay signed — more debt draws lower.
+  const tileIndex = data === null || !summary?.month ? -1 : data.months.indexOf(summary.month)
+  const tileTrend = (values: readonly (string | null)[] | undefined) =>
+    data === null || values === undefined || tileIndex < 0 ? undefined : balanceTrend(data.months, values, tileIndex)
 
   // A scope that owns nothing (2026-09-09 audit item 11). Judged on the TIMESERIES, which
   // lists the accounts in scope, never on the summary's totals — those are zeros either way,
@@ -837,6 +843,7 @@ export default function NetWorthPage() {
                   // fold zero into positive; ratified Plan 6 Task 8 review — a green "▲ $0.00"
                   // congratulates the user for standing still.
                   tone={toneOf(summary.mom_delta)}
+                  trend={tileTrend(data?.net_worth)}
                   hint="Assets minus liabilities for this snapshot; liabilities are entered as negatives."
                 />
                 {(['taxable', 'pre_tax', 'liability'] as AccountGroup[]).map((group) => {
@@ -858,6 +865,7 @@ export default function NetWorthPage() {
                       // "since Jul 1": the day the balances it compares with describe (§T7).
                       delta={delta === null ? undefined : `${formatCurrencyWhole(delta)} ${groupSince}`}
                       tone={toneOf(delta)}
+                      trend={tileTrend(data?.group_totals[group])}
                       hint={GROUP_TILE_HINT}
                     />
                   )

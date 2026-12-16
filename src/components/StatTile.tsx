@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import InfoHint from './InfoHint'
 import ProportionTrack from './ProportionTrack'
 import RollingFigure from './RollingFigure'
+import TileTrend from './TileTrend'
+import type { TileTrendData } from './TileTrend'
 import { parseFigure } from './figure'
 import { MetricInfoButton } from './details/MetricInspector'
 import type { MetricEvidence } from '../types/metrics'
@@ -55,6 +57,7 @@ export default function StatTile({
   badge,
   preview,
   progress,
+  trend,
 }: {
   label: string
   value: string
@@ -78,6 +81,10 @@ export default function StatTile({
    *  Callers gate it themselves (never on cached paints); the final frame renders
    *  `value` exactly. Additive — omitted means today's static render. */
   countUp?: CountUp
+  /** The figure's last twelve months, drawn small in the room right of it (TileTrend). It takes
+   *  none of the tile's layout, so the tile with one is the tile without one wherever it cannot
+   *  fit. A tile with a `unit` line never draws one: the unit sits where the trend would. */
+  trend?: TileTrendData
 }) {
   // Mount-captured on purpose: the settle is a first-paint flourish, and a later prop
   // (a revalidation's new number) must update the tile directly, not restart the count.
@@ -176,6 +183,7 @@ export default function StatTile({
           {rolling === null ? shown : <RollingFigure figure={rolling} text={shown} still={counting} />}
         </span>
         {unit !== undefined && <span className="stat-value-unit"> {unit}</span>}
+        {trend !== undefined && unit === undefined && <TileTrend trend={trend} figure={value} />}
       </Value>
       {/* Always present, empty without a delta: the line is the row's, not this tile's. */}
       <div className={`stat-delta stat-delta-${tone ?? 'neutral'}`}>

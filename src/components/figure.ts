@@ -30,3 +30,34 @@ export function parseFigure(text: string): Figure | null {
     tail,
   }
 }
+
+/** A dollar amount to the cent, alone or as a rate ("/yr"): the sign and the cents step back
+ *  so the dollars carry the tile. A compact "$1.25M" keeps its decimals at full size: there
+ *  they are most of the number. */
+export function quietCents({ currency, cents, tail }: Figure): boolean {
+  return currency !== '' && cents?.length === 2 && (tail === '' || tail.startsWith('/'))
+}
+
+/** The size the sign and the cents step back to (rollingFigure.css `.is-quiet`), and the room
+ *  the raised currency sign keeps to its right (`.is-raised`, 0.06em: a tenth of a monospace
+ *  digit). Both are pinned against the stylesheet. */
+export const QUIET_SCALE = 0.62
+const RAISED_ROOM_CH = 0.1
+
+/** How wide a tile draws `text`, in digits of its own face: every place of a monospace figure
+ *  is one `ch`, and a quiet one is QUIET_SCALE of that. A string that is not a figure is set as
+ *  plain text, one `ch` a character. The tile's trend keeps clear of this width (TileTrend). */
+export function figureWidthCh(text: string): number {
+  const figure = parseFigure(text)
+  if (figure === null) return text.length
+  const quiet = quietCents(figure) ? QUIET_SCALE : 1
+  const separators = figure.grouped ? Math.floor((figure.digits.length - 1) / 3) : 0
+  return (
+    figure.lead.length +
+    (figure.currency === '' ? 0 : QUIET_SCALE + RAISED_ROOM_CH) +
+    figure.digits.length +
+    separators +
+    (figure.cents === null ? 0 : (1 + figure.cents.length) * quiet) +
+    figure.tail.length * quiet
+  )
+}

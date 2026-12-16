@@ -2839,3 +2839,68 @@ it('folds the money flow by the Spending page\u2019s all-time categories, in the
     )
   })
 })
+
+describe('OverviewPage tile trends', () => {
+  // Fourteen monthly snapshots ending at the summary's Aug 1, a made-up balance climbing 1,000 a
+  // month: the hero's line is the year that ends at its own figure.
+  const TREND_MONTHS = monthsFrom('2025-07-01', 14)
+  const TREND_NET = TREND_MONTHS.map((_, i) => `${1_220_567 + i * 1_000}.00`)
+  const line = (tile: HTMLElement) => tile.querySelector('.stat-trend-line')?.getAttribute('d')?.match(/L/g)?.length
+
+  function taxWithParts(): TaxSummaryOut {
+    const summary = taxSummaryOut(CURRENT_YEAR)
+    const income = (tax: string) => ({ agi: '0.00', taxable_income: '0.00', tax, effective_rate: null })
+    const wage = (tax: string) => ({ w2_income: '0.00', taxable_wages: '0.00', tax, effective_rate: null })
+    return {
+      ...summary,
+      federal: income('80000.00'), state: income('25000.00'),
+      medicare: wage('4000.00'), social_security: wage('12000.00'), disability: wage('2456.78'),
+    }
+  }
+
+  function serveTrends() {
+    return serve({
+      ts: timeseriesOut({ months: TREND_MONTHS, net_worth: TREND_NET, mom_pct: TREND_MONTHS.map(() => null), notes: TREND_MONTHS.map(() => null) }),
+      taxes: { years: [taxWithParts()] },
+    })
+  }
+
+  it('draws each headline tile’s own series: a line for balances, bars for spending, a split for tax', async () => {
+    seedOverview(snapshotOf(serveTrends()))
+    renderPage()
+    await screen.findByText(HERO)
+    // Net worth: Aug 1 2025 through Aug 1 2026, thirteen points, the last the tile's figure.
+    expect(line(tileFor(HERO))).toBe(12)
+    expect(tileFor(HERO).querySelector('.stat-trend')?.getAttribute('aria-hidden')).toBe('true')
+    // Portfolio: the three household checkpoints, then the live value the tile states.
+    expect(line(tileFor('Portfolio'))).toBe(3)
+    // Living spending: twelve complete months through the tile's July, the July bar stronger.
+    const bars = tileFor('Living spending').querySelectorAll('.stat-trend-bar')
+    expect(bars).toHaveLength(12)
+    expect(bars[11].classList.contains('is-now')).toBe(true)
+    // Tax: federal, state and payroll, which add up to the figure.
+    const split = tileFor(/^Estimated tax/).querySelector<HTMLElement>('.stat-trend-split')
+    expect(split?.dataset.caption).toBe('Federal · State · Payroll')
+    expect([...split!.querySelectorAll<HTMLElement>('.stat-trend-part')].map((part) => part.style.flexGrow)).toEqual(['80000', '25000', '18456.78'])
+    // Decorative: every figure reads exactly as it did.
+    expect(valueOf(tileFor(HERO))).toBe('$1,234,567.00')
+    expect(valueOf(tileFor(/^Estimated tax/))).toBe('$123,456.78')
+  })
+
+  it('draws no portfolio line under a person: its history is household-wide', async () => {
+    seedOverview(snapshotOf(serveTrends()), 1)
+    renderPage('/?owner=1')
+    await screen.findByText(HERO)
+    expect(tileFor('Portfolio').querySelector('.stat-trend')).toBeNull()
+    // The person's own net worth series still draws.
+    expect(line(tileFor(HERO))).toBe(12)
+  })
+
+  it('draws no net-worth line when the timeseries does not hold the tile’s month', async () => {
+    // The default fixture's months end at the real current month, not the summary's Aug 1.
+    seedOverview(snapshotOf(serve()))
+    renderPage()
+    await screen.findByText(HERO)
+    expect(tileFor(HERO).querySelector('.stat-trend')).toBeNull()
+  })
+})

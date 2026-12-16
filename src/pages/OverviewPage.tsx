@@ -63,6 +63,7 @@ import { useChartLink } from '../components/useChartLink'
 import type { EChartEventParams } from '../components/EChart'
 import { useChartDecals } from '../components/useChartDecals'
 import StatTile from '../components/StatTile'
+import { balanceTrend, portfolioTrend, spendTrend, taxSplit } from '../components/tileTrends'
 import useOverviewResource from '../components/overview/useOverviewResource'
 import useSpendingEvidence from '../components/metrics/useSpendingEvidence'
 import { FeedBanner } from '../components/shell/Feed'
@@ -566,6 +567,13 @@ export default function OverviewPage() {
   const valueLink = useChartLink<string>(perf)
   const netIndex = data.ts?.months.indexOf(summary?.month ?? '') ?? -1
   const spendIndex = data.matrix?.months.slice(-RECENT_SPEND_MONTHS).indexOf(stats?.month ?? '') ?? -1
+  // Each tile's last twelve months, from what this page already holds (TileTrend). Net worth's
+  // line is the scope's own series, ending at the tile's month. The portfolio's checkpoints are
+  // household-wide, so under a person it has none (the performance card's rule above). Spending's
+  // bars end at the tile's month, its absences gaps. The tax split is the tile's own estimate.
+  const netTrend = emptyScopeNote === null && data.ts && netIndex >= 0 ? balanceTrend(data.ts.months, data.ts.net_worth, netIndex) : undefined
+  const portfolioLine = emptyScopeNote === null && owner === null && data.history && totals?.market_value != null ? portfolioTrend(data.history, totals.market_value) : undefined
+  const spendBars = data.matrix && !cashflowOnly ? spendTrend(data.matrix, stats?.month, notEntered) : undefined
   const tileElements = {
     net_worth: wealth.busy && data.summary === undefined ? <GhostTile hero /> : (
               <StatTile
@@ -591,6 +599,7 @@ export default function OverviewPage() {
                 // numbers that were never there.
                 delta={emptyScopeNote !== null ? emptyScopeNote : headline?.delta}
                 tone={emptyScopeNote !== null ? 'neutral' : toneOf(summary?.mom_delta)}
+                trend={netTrend}
                 hint="Assets minus liabilities from your latest balances, dated by when they describe, with the change since the balances before them."
                 // The receipt stands on the as-of date, and says why a provisional snapshot is one
                 // (2026-09-23 spec §T1, §0.4(e)).
@@ -616,6 +625,7 @@ export default function OverviewPage() {
                     : undefined
                 }
                 tone={emptyScopeNote !== null ? 'neutral' : toneOf(totals?.day_change_amount)}
+                trend={portfolioLine}
                 hint="Market value of every priced holding at the latest quotes, and the latest move vs the prior close."
                 evidence={data.holdings ? metricReceipt({ id: 'portfolio_value', label: 'Portfolio value', value: totals?.market_value ?? null, definition: 'Shares held multiplied by available prices. Missing quotes are excluded from priced value; quote dates can differ from refresh time.', scope: owner ?? 'Household', as_of: asOf, source_link: `/portfolio${owner === null ? '' : `?owner=${owner}`}`, completeness: (totals?.unpriced_count ?? 0) > 0 ? 'mixed' : 'complete', warnings: (totals?.unpriced_count ?? 0) > 0 ? [`${totals!.unpriced_count} holdings have no price.`] : [], components: [{ label: 'Unpriced holdings', value: totals?.unpriced_count ?? 0, unit: 'count' }] }) : undefined}
               />
@@ -629,6 +639,7 @@ export default function OverviewPage() {
                 delta={owner === null ? spendDelta?.text : [spendDelta?.text, 'Household'].filter(Boolean).join(' · ')}
                 tone={spendDelta?.tone}
                 direction={spendDelta?.direction}
+                trend={spendBars}
                 hint={spendingHint}
                 evidence={spendingEvidence.metric('living_spending')}
               />
@@ -638,6 +649,7 @@ export default function OverviewPage() {
                 label={taxLabel}
                 value={tax === null ? '—' : formatCurrency(tax.totals.total_tax)}
                 delta={tax ? `${formatPct(tax.totals.effective_rate, { signed: false })} effective rate · Household` : undefined}
+                trend={tax ? taxSplit(tax) : undefined}
                 hint="Estimated tax liability from the existing tax engine, for the year named in the label."
                 evidence={tax ? metricReceipt({ id: 'estimated_tax', label: `Estimated tax for ${tax.year}`, value: tax.totals.total_tax, definition: 'Tax-engine estimate using the saved income, deductions, filing status and tax tables for this year.', source_link: `/taxes?year=${tax.year}`, as_of: null, completeness: 'estimate', components: [{ label: 'Gross income', value: tax.totals.gross_income, unit: 'USD' }, { label: 'Effective tax rate', value: tax.totals.effective_rate, unit: 'ratio' }] }) : undefined}
               />
