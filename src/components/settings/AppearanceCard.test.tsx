@@ -10,39 +10,38 @@ beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 describe('AppearanceCard', () => {
-  it('shows the current choices and writes them through the provider', () => {
-    render(
-      <ThemeProvider>
-        <AppearanceCard />
-      </ThemeProvider>,
-    )
-    expect(screen.getByRole('region', { name: 'Appearance' })).toBeTruthy()
-    // Four fields in a two-by-two grid (spec §3.3), not a 420px column with half a card of
-    // air beside it.
-    expect(document.querySelector('.settings-fields')?.querySelectorAll('.settings-field')).toHaveLength(4)
-    expect(screen.getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Light' }))
-    expect(document.documentElement.dataset.theme).toBe('light')
-    expect(localStorage.getItem('finance.theme')).toBe('light')
-    fireEvent.click(screen.getByRole('button', { name: 'Compact' }))
-    expect(document.documentElement.dataset.density).toBe('compact')
-    expect(localStorage.getItem('finance.density')).toBe('compact')
-    // The card must READ BACK from the provider, not just write to it: a hard-coded
-    // `value` would still flip the html attributes above while leaving the pressed state
-    // stuck on the defaults.
-    expect(screen.getByRole('button', { name: 'Light' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByRole('button', { name: 'Compact' }).getAttribute('aria-pressed')).toBe(
-      'true',
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'On' }))
-    expect(localStorage.getItem('finance.chartDecals')).toBe('on')
+  it('previews all three settings locally, then applies them together', () => {
+    render(<ThemeProvider><AppearanceCard /></ThemeProvider>)
     const example = screen.getByLabelText('Appearance preview')
+    const apply = screen.getByRole('button', { name: 'Apply appearance' }) as HTMLButtonElement
+    expect(screen.getByRole('region', { name: 'Appearance' })).toBeTruthy()
+    expect(example.textContent).toContain('Sample preview')
+    expect(example.querySelectorAll('.sample-bar i')).toHaveLength(6)
+    expect(apply.disabled).toBe(true)
+    for (const name of ['Light', 'Compact', 'On']) fireEvent.click(screen.getByRole('button', { name }))
+    expect(example.dataset.previewTheme).toBe('light')
     expect(example.dataset.patterns).toBe('true')
     expect(example.dataset.density).toBe('compact')
     expect(example.textContent).toContain('Light · compact · patterns on')
-    expect(screen.getByRole('button', { name: 'On' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Off' }).getAttribute('aria-pressed')).toBe('false')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.dataset.density).toBe('comfortable')
+    for (const key of ['theme', 'density', 'chartDecals']) expect(localStorage.getItem('finance.' + key)).toBeNull()
+    expect(apply.disabled).toBe(false)
+    fireEvent.click(apply)
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.dataset.density).toBe('compact')
+    expect(localStorage.getItem('finance.theme')).toBe('light')
+    expect(localStorage.getItem('finance.density')).toBe('compact')
+    expect(localStorage.getItem('finance.chartDecals')).toBe('on')
+    expect(apply.disabled).toBe(true)
+  })
+
+  it('resets the preview to the current choices without saving a draft', () => {
+    render(<ThemeProvider><AppearanceCard /></ThemeProvider>)
+    for (const name of ['Light', 'Compact', 'On', 'Reset']) fireEvent.click(screen.getByRole('button', { name }))
+    expect(screen.getByLabelText('Appearance preview').textContent).toContain('Dark · comfortable · patterns off')
+    expect(screen.getByRole('button', { name: 'Dark' }).getAttribute('aria-pressed')).toBe('true')
+    expect(localStorage.getItem('finance.theme')).toBeNull()
   })
 
   it('carries the anchor id the palette jumps to', () => {
@@ -65,7 +64,7 @@ describe('AppearanceCard', () => {
     fireEvent.change(select, { target: { value: '/net-worth' } })
     expect(localStorage.getItem('finance.landingPage')).toBe('/net-worth')
     expect(
-      screen.getByText('Remembered in this browser; synced to your account once signed in.'),
+      screen.getByText('Remembered in this browser and synced to your account once signed in.'),
     ).toBeTruthy()
   })
 

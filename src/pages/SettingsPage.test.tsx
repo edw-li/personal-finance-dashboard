@@ -451,6 +451,7 @@ describe('SettingsPage — lifecycle', () => {
 describe('SettingsPage — password', () => {
   it('refuses a new/confirm mismatch without spending a request', async () => {
     renderPage('account')
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password' }))
     await screen.findByLabelText('Current password')
 
     fillPasswords('old-pw', 'new-pw-12345', 'new-pw-12346')
@@ -462,6 +463,7 @@ describe('SettingsPage — password', () => {
 
   it('changes the password, clears all three boxes and says so', async () => {
     renderPage('account')
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password' }))
     await screen.findByLabelText('Current password')
 
     fillPasswords('old-pw', 'new-pw-12345', 'new-pw-12345')
@@ -484,6 +486,7 @@ describe('SettingsPage — password', () => {
   it('renders a rejected password change verbatim and keeps the boxes', async () => {
     vi.mocked(changePassword).mockRejectedValue(new ApiError('Current password is incorrect', 400))
     renderPage('account')
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password' }))
     await screen.findByLabelText('Current password')
 
     fillPasswords('wrong-pw', 'new-pw-12345', 'new-pw-12345')
@@ -509,6 +512,7 @@ describe('SettingsPage — password', () => {
     await waitFor(() => expect(saveButton().getAttribute('aria-busy') === 'true').toBe(true))
     // Two cards, two flags: a settings save must not lock the password form.
     fireEvent.click(screen.getByRole('tab', { name: 'Account' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password' }))
     await screen.findByLabelText('Current password')
     expect(pwButton().getAttribute('aria-busy') === 'true').toBe(false)
     await act(async () => {
@@ -881,6 +885,7 @@ describe('SettingsPage — xlsx import', () => {
     await screen.findByLabelText('Withdrawal rate (% / year)')
     expect(saveButton().disabled).toBe(false)
     fireEvent.click(screen.getByRole('tab', { name: 'Account' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Change password' }))
     await screen.findByLabelText('Current password')
     expect(pwButton().disabled).toBe(false)
 

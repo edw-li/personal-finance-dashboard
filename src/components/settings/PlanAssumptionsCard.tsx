@@ -186,6 +186,7 @@ export default function PlanAssumptionsCard() {
   }
 
   return (
+    <>
     <section className="card span-12" id="plan-assumptions" role="region" aria-label="Plan assumptions">
       <h2 className="eyebrow">
         Plan assumptions
@@ -280,5 +281,33 @@ export default function PlanAssumptionsCard() {
         </div>
       )}
     </section>
+    <aside className="card planning-destinations" aria-label="Where settings are used">
+      <h2 className="eyebrow">Where settings are used</h2>
+      <div className="planning-usage">
+        <strong>Contribution limits</strong>
+        <p>Paycheck tracks progress against each year’s limits. Tax scenarios use the limits for the selected tax year.</p>
+        <Link to="/paycheck">View Paycheck →</Link>
+        <Link to="/taxes?section=whatif">Open tax scenarios →</Link>
+      </div>
+      <div>
+        <strong>Projection · Planning workspace</strong>
+        <p>Scenarios start from these saved defaults and can override them.</p>
+        {settings && <dl>
+          <div><dt>Withdrawal rate</dt><dd>{boxesFor(settings).swr}%</dd></div>
+          <div><dt>Plan until</dt><dd>{settings.plan_until_year ?? 'End of horizon'}</dd></div>
+        </dl>}
+        <Link to="/projection?section=planning">Open planning workspace →</Link>
+      </div>
+      <div>
+        <strong>ESPP · Purchase model</strong>
+        {settings && <dl>
+          <div><dt>Security</dt><dd>{settings.espp_ticker || 'Not configured'}</dd></div>
+          <div><dt>Discount</dt><dd>{boxesFor(settings).discount}%</dd></div>
+        </dl>}
+        <Link to="/espp">Open ESPP →</Link>
+      </div>
+      <p className="planning-usage">Historical trend uses recorded balances independently of these assumptions.</p>
+    </aside>
+    </>
   )
 }

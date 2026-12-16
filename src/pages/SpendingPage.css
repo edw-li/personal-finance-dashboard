@@ -62,6 +62,7 @@
   border-top: 1px solid var(--rule);
   padding-block: .65rem;
 }
+.spending-page .budget-workspace .budget-entry { padding-block: .3rem; border-top: 0; }
 .spending-page .budget-name { font-weight: 500; font-size: .9rem; }
 .spending-page .budget-figures { font: .85rem var(--font-amount); }
 .spending-page .budget-over-label {

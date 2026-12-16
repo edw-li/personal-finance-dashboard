@@ -419,9 +419,9 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Change theme, density and landing page',
         where: 'Settings → Account → Appearance',
         steps: [
-          'Pick a **Theme**, a **Density**, **Chart patterns**, and a **Landing page**.',
-          '**System** follows the operating system.',
-          'They paint in this browser at once and follow your account at the next sign-in elsewhere.',
+          'Try **Theme**, **Density** and **Chart patterns** in the sample preview. **System** follows your operating system.',
+          'Press **Apply appearance** to update the dashboard, or **Reset** to discard the preview.',
+          'The **Landing page** choice takes effect immediately.',
         ],
         to: '/settings?section=account#appearance',
         keywords: ['theme', 'dark mode', 'light mode', 'density', 'landing page', 'appearance'],
@@ -431,8 +431,8 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Change the password',
         where: 'Settings → Account → Password',
         steps: [
-          'Type **Current password**, then **New password** and **Confirm new password**; press **Change password**.',
-          'Every other device is signed out; this one stays signed in.',
+          'Open **Change password**. Enter **Current password**, **New password** and **Confirm new password**.',
+          'Press **Change password** to save. Other devices sign out and this device stays signed in.',
         ],
         to: '/settings?section=account#password',
         keywords: ['password', 'sign out devices'],

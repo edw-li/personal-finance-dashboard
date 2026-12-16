@@ -77,6 +77,7 @@ export default function SettingsPage() {
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Password form state — three boxes that never survive a successful submit.
+  const [passwordOpen, setPasswordOpen] = useState(false)
   const [currentPw, setCurrentPw] = useState('')
   const [newPw, setNewPw] = useState('')
   const [confirmPw, setConfirmPw] = useState('')
@@ -377,29 +378,30 @@ export default function SettingsPage() {
 <LocalSectionPanel state={views} section="planning" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-planning">Planning</h2>
 <div className="settings-planning span-12">
-  <div className="planning-fields">
-    <LimitsCard />
-    <PlanAssumptionsCard />
-  </div>
-  <aside className="card planning-destinations">
-    <h2 className="eyebrow">Where these settings apply</h2>
-    <Link to="/paycheck">Paycheck →<span>Contribution limits inform the pace for each year.</span></Link>
-    <Link to="/taxes?section=whatif">Taxes · What-if →<span>Contribution shortcuts use the selected tax year’s limits.</span></Link>
-    <Link to="/projection?section=planning">Planning workspace →<span>Withdrawal rate and plan horizon set defaults. A scenario can override them.</span></Link>
-    <Link to="/espp">ESPP →<span>The ticker and discount feed the purchase model.</span></Link>
-    <p className="settings-note">Historical trend uses your recorded balances independently of these assumptions.</p>
-  </aside>
+  <LimitsCard />
+  <PlanAssumptionsCard />
 </div></>}
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="account" className="span-12 card-grid">
 <h2 className="settings-section visually-hidden" id="sec-account">Account</h2>
 <AppearanceCard />
 {loadedOnce && <section className="card span-12" id="password">
-                <h2 className="eyebrow">
-                  Password
-                  <InfoHint text="Changes your login password and signs out every other device; this one stays signed in." />
-                </h2>
+                <div className="password-header">
+                  <div>
+                    <h2 className="eyebrow">
+                      Password
+                      <InfoHint text="Changes your login password and signs out every other device. This device stays signed in." />
+                    </h2>
+                    <p className="settings-note">Update your sign-in credentials.</p>
+                  </div>
+                  <button type="button" className="button" aria-expanded={passwordOpen}
+                    aria-controls="password-fields" disabled={pwState.status === 'saving'}
+                    onClick={() => setPasswordOpen(!passwordOpen)}>
+                    {passwordOpen ? 'Hide form' : 'Change password'}
+                  </button>
+                </div>
                 <form
+                  id="password-fields" hidden={!passwordOpen}
                   className="settings-form"
                   onSubmit={(e) => {
                     e.preventDefault()

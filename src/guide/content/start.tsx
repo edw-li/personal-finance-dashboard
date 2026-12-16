@@ -124,7 +124,7 @@ export const START_CARDS: GuideCard[] = [
         id: 'setup-appearance',
         title: 'Pick a theme and a landing page',
         where: 'Settings → Account → Appearance',
-        steps: ['Choose **Theme**, **Density** and **Landing page**.', 'Works before any data exists.'],
+        steps: ['Choose **Theme** and **Density**, then press **Apply appearance**. Choose **Landing page** separately.', 'Works before any data exists.'],
         to: '/settings?section=account#appearance',
       },
       {
