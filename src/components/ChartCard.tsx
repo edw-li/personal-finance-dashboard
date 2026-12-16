@@ -28,8 +28,8 @@ import { useLocalSectionVisible } from './shell/localSectionContext'
 import { prefersReducedMotion } from './useReducedMotion'
 import './panels.css'
 
-// The one chart mount (chart spec §6): header · hint · controls · export row · states · chart ·
-// zoom hint · table twin · footer. It never rewrites series — helpers inside builders carry
+// The one chart mount (chart spec §6): header · hint · controls · tools row · states · chart (the
+// zoom hint lies over its corner) · table twin · footer. It never rewrites series — helpers inside builders carry
 // everything data-shaped; this carries chrome and lifecycle. `animateEntrance` comes from the
 // frame's context, so no page passes it. The shell `Segmented` renders every control a caller
 // hands in; scope controls (range, owner, month) belong to the ScopeBar, never here.
@@ -65,7 +65,8 @@ export interface ChartCardProps {
   controls?: ReactNode
   /** Rare: the drill-in's "All months" button, a Retry. */
   actions?: ReactNode
-  /** Drill-hint paragraph(s), pickers. */
+  /** What changes with the data — a result line, a warning, a caveat — and pickers or links. A
+   *  standing note on how to read the chart belongs in `hint` instead (2026-12-15 calmer chart cards). */
   footer?: ReactNode
   /** A header strip under the title: the movers card's "from → to" line (spec §4.2). */
   lede?: ReactNode
@@ -75,7 +76,7 @@ export interface ChartCardProps {
   aside?: ReactNode
   /** Frame the plot column with its own legend while preserving chart tools and expansion. */
   renderPlot?: (plot: ReactNode) => ReactNode
-  /** Renders ChartZoomHint; the option carries the dataZoom. */
+  /** Lays ChartZoomHint over the plot; the option carries the dataZoom. */
   zoomable?: boolean
   /** echarts.connect group for same-axis siblings. */
   group?: string
@@ -231,6 +232,9 @@ export default function ChartCard({
   if (zoom.scope !== selectionScopeKey || (!sameZoom(initialZoom, zoom.baseline) && !sameZoom(initialZoom, zoom.manual))) {
     setZoom({ baseline: initialZoom, manual: null, scope: selectionScopeKey })
   }
+  // Whether the reader has zoomed this chart since it mounted: the touch "Pinch to zoom" line has
+  // done its job then, and goes for good. A page preset's window is not the reader's gesture.
+  const [zoomedOnce, setZoomedOnce] = useState(false)
   // The export menu needs the live instance. A caller's ref is honoured (SpendingPage
   // dispatches highlights into its bars); otherwise the card keeps its own. Either way the
   // object handed to EChart is stable — a fresh one would re-init the chart every render.
@@ -450,6 +454,7 @@ export default function ChartCard({
   // A row of the Table twin: the generic card's units reach its numbers too (review minor 2).
   const inspectRow = (next: ChartSelection) => inspect(next, null, 'row')
   const handleZoom = (window: ZoomWindow) => {
+    if (!sameZoom(zoom.baseline, window)) setZoomedOnce(true)
     setZoom((current) => ({ ...current, manual: sameZoom(current.baseline, window) ? null : window }))
     onDataZoom?.(window)
   }
@@ -472,7 +477,7 @@ export default function ChartCard({
     )
   } else {
     body = (
-      <div className={`loading-dim${busy ? ' is-loading' : ''}`}>
+      <div className={`loading-dim${busy ? ' is-loading' : ''}${zoomable ? ' chart-plot-zoomable' : ''}`}>
         <EChart
           option={plotOption}
           height={expanded || filled ? 'fill' : height}
@@ -490,20 +495,25 @@ export default function ChartCard({
           onWidth={onWidth}
           zoomWindow={zoomWindow}
         />
+        {/* Over the plot's corner, not in a row of its own: the row it used to keep went to the plot. */}
+        {zoomable && <ChartZoomHint zoomed={zoomedOnce} />}
       </div>
     )
   }
 
   // Keep the toolbar slot in every state so loading a chart never moves the plot.
+  // The tools are quiet icons (2026-12-15 calmer chart cards, the owner's call: icons only), each named
+  // as its words named it and with those words as its tooltip. Reset zoom comes and goes, so it sits
+  // FIRST: in a row packed to the right edge, the icons the reader has learned never shift for it.
   const tools = (
     <div className="chart-card-row chart-card-row-export">
       {option !== null && (
         <div className="chart-card-utility">
           {independentRangeLabel && <span className="chart-independent-range">{independentRangeLabel}</span>}
-          {allowExpand && !inDialog && <button type="button" className="button" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} onClick={expanded ? closeExpanded : () => setExpanded(true)}>{expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}{expanded ? 'Close expanded chart' : 'Expand'}</button>}
-          {zoomable && zoom.manual && <button type="button" className="button chart-reset-zoom" onClick={resetZoom}><RotateCcw size={13} aria-hidden="true" />Reset zoom</button>}
+          {zoomable && zoom.manual && <button type="button" className="button chart-tool chart-reset-zoom" aria-label="Reset zoom" title="Reset zoom" onClick={resetZoom}><RotateCcw size={16} aria-hidden="true" /></button>}
+          {allowExpand && !inDialog && <button type="button" className="button chart-tool" data-chart-collapse={expanded || undefined} aria-label={expanded ? `Close expanded ${title}` : `Expand ${title}`} title={expanded ? 'Close expanded chart' : 'Expand'} onClick={expanded ? closeExpanded : () => setExpanded(true)}>{expanded ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}</button>}
           {inDialog
-            ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}><Table2 size={13} aria-hidden="true" />Table</button>
+            ? csv !== undefined && <button type="button" className="button chart-tool" aria-pressed={showTable} aria-label="Table" title={showTable ? 'Hide table' : 'Show table'} onClick={toggleTable}><Table2 size={16} aria-hidden="true" /></button>
             : <ChartExportMenu
               config={{ name: exportName, csv, title, caption }}
               getChart={() => {
@@ -558,9 +568,6 @@ export default function ChartCard({
         : body}
       {/* Expanded, the card sits in a native modal dialog: a chart inside its selection is in one too. */}
       {selected && (!panel || expanded) && <div className="chart-inline-selection"><InDialogContext.Provider value={inDialog || expanded}>{selectionContent}</InDialogContext.Provider></div>}
-      {zoomable && (
-        <div className="chart-card-row chart-card-row-zoom">{option !== null && <ChartZoomHint />}</div>
-      )}
       {table && <ChartTable table={table} caption={`${title} — data table`} selectedId={!panel || expanded || dialogUp ? selected?.id : undefined} onSelect={inspectRow}
         rowSelection={rowSelection ?? ((row, index) => selectionFromRow(table, row, index, exportName, selectionUnit))} />}
       {footer !== undefined && <div className="chart-card-row chart-card-row-caption">{footer}</div>}

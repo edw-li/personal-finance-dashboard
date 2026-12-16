@@ -25,14 +25,14 @@ export const OWNER_STRIP = 41
  *  --m-header-controls reserves for the very same control inside a chart card. */
 export const SCOPE_ROW = 30
 /** Rows a ChartCard reserves whether or not the option landed — mirrored as --m-header-row /
- *  --m-header-controls / --m-export-row / --m-zoom-row / --m-caption-row in panels.css, which the
- *  test pins. The two header rows are min-heights on the REAL header, so a card with small controls
- *  and a card with none still agree with the box this module reports. */
+ *  --m-header-controls / --m-export-row / --m-caption-row in panels.css, which the test pins. The two
+ *  header rows are min-heights on the REAL header, so a card with small controls and a card with none
+ *  still agree with the box this module reports. The zoom caption has no row: it lies over the plot
+ *  (2026-12-15 calmer chart cards), so a zoomable card is no taller than any other. */
 export const CHART_CARD_ROWS = {
   header: 15, // .chart-card-header with only the eyebrow: its line box
   headerControls: 30, // …with a .segmented control row beside it
-  exportRow: 34, // .chart-export's segmented row (30) + the 0.25rem that used to be its margin
-  zoom: 21, // .chart-zoom-hint: 0.7rem × 1.5 + its 0.25rem top margin
+  exportRow: 34, // .chart-export's segmented row (30) + the 0.25rem that used to be its margin; the 32px icon tools fit it
   caption: 26, // one .drill-hint footer line + its 0.5rem margin
 } as const
 /** .chart-card-header's own 0.75rem bottom margin — outside the row it sits above. */
@@ -48,10 +48,10 @@ export function ghostCardBody(outerHeight: number): number {
 }
 /** A loaded ChartCard's outer box, so a ghost standing in for one can say so out loud. Every term
  *  is a row the card reserves in BOTH states, so the answer holds before the data lands:
- *  frame + header + export row + canvas + the optional zoom caption and footer line. */
+ *  frame + header + export row + canvas + the optional footer line. */
 export function chartCardBox(
   canvas: number,
-  opts: { controls?: boolean; zoomable?: boolean; footer?: boolean } = {},
+  opts: { controls?: boolean; footer?: boolean } = {},
 ): number {
   return (
     CARD_FRAME +
@@ -59,7 +59,6 @@ export function chartCardBox(
     (opts.controls === true ? CHART_CARD_ROWS.headerControls : CHART_CARD_ROWS.header) +
     CHART_CARD_ROWS.exportRow +
     canvas +
-    (opts.zoomable === true ? CHART_CARD_ROWS.zoom : 0) +
     (opts.footer === true ? CHART_CARD_ROWS.caption : 0)
   )
 }

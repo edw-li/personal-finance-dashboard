@@ -191,7 +191,7 @@ describe('ChartCard reserved rows (motion spec §7)', () => {
   const full = { ...base, height: 280, zoomable: true, controls: <button>Monthly</button>, footer: <p className="drill-hint">Click a bar.</p> }
   // jsdom lays nothing out, so "did it move?" is asked of what the card DECLARES: an inline height,
   // or a --m-* row whose px value panels.css fixes (Task 1 pins the two together).
-  const ROW_PX: Record<string, number> = { 'chart-card-row-export': CHART_CARD_ROWS.exportRow, 'chart-card-row-zoom': CHART_CARD_ROWS.zoom, 'chart-card-row-caption': CHART_CARD_ROWS.caption }
+  const ROW_PX: Record<string, number> = { 'chart-card-row-export': CHART_CARD_ROWS.exportRow, 'chart-card-row-caption': CHART_CARD_ROWS.caption }
   const reserved = (el: Element): number =>
     parseFloat((el as HTMLElement).style.height || '0') ||
     Array.from(el.classList).map((cls) => ROW_PX[cls]).find((px) => px !== undefined) ||
@@ -200,19 +200,94 @@ describe('ChartCard reserved rows (motion spec §7)', () => {
     const card = () => document.querySelector('section.chart-card') as HTMLElement
     const { rerender } = render(<ChartCard {...full} option={null} busy />)
     const loading = rows()
-    expect(loading).toEqual(['chart-card-row chart-card-row-export', 'chart-card-row chart-card-row-zoom', 'chart-card-row chart-card-row-caption'])
+    // No zoom row (2026-12-15 calmer chart cards): the caption lies over the plot, so its old row went to the plot.
+    expect(loading).toEqual(['chart-card-row chart-card-row-export', 'chart-card-row chart-card-row-caption'])
     expect(document.querySelector('.chart-card-header .chart-card-controls')).toBeTruthy()
     expect((document.querySelector('.chart-card-skeleton') as HTMLElement).style.height).toBe('280px')
-    expect(reserved(card())).toBe(280 + CHART_CARD_ROWS.exportRow + CHART_CARD_ROWS.zoom + CHART_CARD_ROWS.caption)
+    expect(reserved(card())).toBe(280 + CHART_CARD_ROWS.exportRow + CHART_CARD_ROWS.caption)
     rerender(<ChartCard {...full} option={OPTION} />)
     expect(rows()).toEqual(loading) // same rows, same order — only their CONTENTS arrive with the data
-    expect(reserved(card())).toBe(280 + CHART_CARD_ROWS.exportRow + CHART_CARD_ROWS.zoom + CHART_CARD_ROWS.caption)
+    expect(reserved(card())).toBe(280 + CHART_CARD_ROWS.exportRow + CHART_CARD_ROWS.caption)
     expect(document.querySelector('.chart-card-row-export .chart-export')).toBeTruthy()
-    expect(document.querySelector('.chart-card-row-zoom .chart-zoom-hint')).toBeTruthy()
+    expect(document.querySelector('.loading-dim.chart-plot-zoomable > .chart-zoom-hint')).toBeTruthy()
   })
   it('reserves only the rows the card actually declares', () => {
     render(<ChartCard {...base} option={null} busy />) // no zoom, no footer
     expect(rows()).toEqual(['chart-card-row chart-card-row-export'])
+  })
+})
+
+// 2026-12-15 calmer chart cards: the tools are icons only, the owner's call. Each keeps the name its words
+// gave it, wears those words as a tooltip, and shows no text; chartToolsCss.test.ts pins how they look.
+describe('ChartCard icon tools', () => {
+  const zoomed = { xAxis: { type: 'category', data: ['Jul', 'Aug', 'Sep'] }, series: [{ type: 'line', data: [1, 2, 3] }], dataZoom: [{ type: 'inside', startValue: 0 }] } as EChartsOption
+  const csv = () => ({ headers: ['Month', 'Net worth'], rows: [['Aug', '1.00']] })
+  const tool = (name: string) => screen.getByRole('button', { name })
+  const expectIcon = (button: HTMLElement, tooltip: string) => {
+    expect(button.textContent).toBe('')
+    expect(button.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+    expect(button.getAttribute('title')).toBe(tooltip)
+    expect(button.classList.contains('chart-tool')).toBe(true)
+  }
+
+  it('names every tool as before, with no visible text and its words as the tooltip', () => {
+    render(<ChartCard {...base} option={zoomed} csv={csv} zoomable />)
+    expectIcon(tool('Expand Net worth'), 'Expand')
+    expectIcon(tool('Table'), 'Show table')
+    expectIcon(tool('Export'), 'Export')
+    fireEvent.doubleClick(screen.getByTestId('echart'))
+    expectIcon(tool('Reset zoom'), 'Reset zoom')
+    fireEvent.click(tool('Table'))
+    expect(tool('Table').getAttribute('title')).toBe('Hide table')
+    // No word of the old labels is left in the row for a sighted reader to find.
+    expect(document.querySelector('.chart-card-utility')?.textContent).toBe('')
+  })
+
+  it('puts Reset zoom first, so the tools already there keep their places when it appears', () => {
+    render(<ChartCard {...base} option={zoomed} zoomable />)
+    const names = () => Array.from(document.querySelectorAll('.chart-card-utility button')).map((b) => b.getAttribute('aria-label'))
+    const before = names()
+    fireEvent.doubleClick(screen.getByTestId('echart'))
+    expect(names()).toEqual(['Reset zoom', ...before])
+  })
+
+  it('wears the same icons expanded: Close is an icon named for the chart', () => {
+    render(<ChartCard {...base} option={OPTION} />)
+    fireEvent.click(tool('Expand Net worth'))
+    expectIcon(tool('Close expanded Net worth'), 'Close expanded chart')
+    expectIcon(tool('Export'), 'Export')
+  })
+
+  it('inside a dialog, offers the Table toggle as an icon too', () => {
+    render(<InDialogContext.Provider value={true}><ChartCard {...base} option={OPTION} csv={csv} /></InDialogContext.Provider>)
+    expectIcon(tool('Table'), 'Show table')
+    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
+  })
+})
+
+// The zoom caption (2026-12-15 calmer chart cards) lies over the plot rather than in a row; panels.css shows it on
+// hover or keyboard focus, and on touch until the first zoom, which the card marks on it.
+describe('ChartCard zoom hint', () => {
+  const zoomed = { xAxis: { type: 'category', data: ['Jul', 'Aug', 'Sep'] }, series: [{ type: 'line', data: [1, 2, 3] }], dataZoom: [{ type: 'inside', startValue: 0 }] } as EChartsOption
+  const hint = () => document.querySelector('.chart-zoom-hint') as HTMLElement | null
+
+  it('sits inside the plot frame, not in a row of its own, and only on a zoomable card', () => {
+    const { rerender } = render(<ChartCard {...base} option={zoomed} zoomable />)
+    expect(hint()?.parentElement?.classList.contains('chart-plot-zoomable')).toBe(true)
+    expect(hint()?.parentElement?.querySelector('[data-testid="echart"]')).toBeTruthy()
+    expect(document.querySelector('.chart-card-row-zoom')).toBeNull()
+    rerender(<ChartCard {...base} option={zoomed} />)
+    expect(hint()).toBeNull()
+    expect(document.querySelector('.chart-plot-zoomable')).toBeNull()
+  })
+
+  it('marks the hint after the first zoom so the touch line goes, and keeps it gone after a reset', () => {
+    render(<ChartCard {...base} option={zoomed} zoomable />)
+    expect(hint()?.hasAttribute('data-zoomed')).toBe(false)
+    fireEvent.doubleClick(screen.getByTestId('echart'))
+    expect(hint()?.hasAttribute('data-zoomed')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }))
+    expect(hint()?.hasAttribute('data-zoomed')).toBe(true)
   })
 })
 

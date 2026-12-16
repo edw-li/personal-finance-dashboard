@@ -787,12 +787,91 @@ input.field-input[type="search"]::-webkit-search-cancel-button {
   font-size: 0.8rem;
 }
 
-/* The inside-zoom caption (2026-08-25 spec §2f) — muted, small, under the canvas. */
+/* ── Chart tools (2026-12-15 calmer chart cards) ──────────────────────── */
+/* Expand, Reset zoom, Table and the Export trigger are icons only, the owner's call: on a page of four
+   charts, twelve labelled buttons competed with the data. Quiet at rest — a muted glyph, no border, no
+   fill — and lit only on hover, keyboard focus or while pressed/open. Every state keeps the same box,
+   so nothing in the row moves when one lights. A fine pointer gets a 32px square; a finger gets 44px,
+   and the card's reserved tools row grows with it (--m-export-row, below) so the plot does not move
+   as the tools land. Four parts to the selector on purpose: refined.css styles every .button at up to
+   that weight (the pressed wash, the hover lift), and these rules must win in any load order. */
+.chart-card .chart-card-utility .button.chart-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+/* The wash and ink are refined.css's; the fallbacks serve the Expand dialog, which sits in the top
+   layer outside the page that defines them. */
+.chart-card .chart-card-utility .button.chart-tool:is(:hover, :focus-visible),
+.chart-card .chart-card-utility .button.chart-tool:is([aria-pressed='true'], [aria-expanded='true']) {
+  border-color: transparent;
+  background: var(--accent-wash, color-mix(in srgb, var(--accent) 12%, var(--surface)));
+  box-shadow: none;
+  color: var(--link-ink, var(--text));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chart-card .chart-card-utility .button.chart-tool {
+    transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+  }
+}
+
+@media (pointer: coarse) {
+  .chart-card .chart-card-utility .button.chart-tool {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+}
+
+/* The inside-zoom caption (2026-08-25 spec §2f), laid over the plot's bottom-right corner instead of
+   holding a row of its own (2026-12-15 calmer chart cards). It never takes a pointer, so the chart's
+   tooltip and drag still reach the canvas under it. A mouse reader sees it while the plot is hovered
+   or while keyboard focus is anywhere in the card; ChartZoomHint.tsx carries both wordings. */
+.chart-plot-zoomable {
+  position: relative;
+}
+
 .chart-zoom-hint {
-  margin: 0.25rem 0 0;
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  margin: 0;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
   color: var(--muted);
   font-size: 0.7rem;
-  text-align: right;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+@media (hover: hover) {
+  .chart-plot-zoomable:hover > .chart-zoom-hint {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.chart-card:has(:focus-visible) .chart-zoom-hint {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chart-zoom-hint {
+    transition: opacity var(--t-fast) var(--ease-out), visibility var(--t-fast) var(--ease-out);
+  }
 }
 
 /* ── Popover surface (2026-09-13 polish §11) ─────────────────── */
@@ -1064,8 +1143,15 @@ input.field-input[type="search"]::-webkit-search-cancel-button {
   --m-header-row: 15px;
   --m-header-controls: 30px;
   --m-export-row: 34px;
-  --m-zoom-row: 21px;
   --m-caption-row: 26px;
+}
+
+/* A finger's tools are 44px squares (Chart tools, above): the slot they land in is reserved that tall
+   from the first paint, so the plot under it never drops when the data arrives. */
+@media (pointer: coarse) {
+  .chart-card {
+    --m-export-row: 44px;
+  }
 }
 
 /* flow-root, not overflow:hidden: a block formatting context keeps the child's margins INSIDE the
@@ -1084,10 +1170,6 @@ input.field-input[type="search"]::-webkit-search-cancel-button {
    that no skeleton reserved. Zeroed here, the reserved row IS the spacing. */
 .chart-card-row-export .chart-export {
   margin: 0;
-}
-
-.chart-card-row-zoom {
-  min-height: var(--m-zoom-row);
 }
 
 .chart-card-row-caption {
@@ -1786,7 +1868,11 @@ input.field-input[type="search"]::-webkit-search-cancel-button {
 }
 
 .chart-zoom-hint .zoom-touch { display: none; }
+/* Touch has no hover to reveal the caption, so the short pinch line stands over the plot until the
+   reader's first zoom on this chart (ChartCard marks it data-zoomed), then goes for that mount. */
 @media (pointer: coarse) {
   .chart-zoom-hint .zoom-mouse { display: none; }
   .chart-zoom-hint .zoom-touch { display: inline; }
+  .chart-zoom-hint:not([data-zoomed]) { opacity: 1; visibility: visible; }
+  .chart-zoom-hint[data-zoomed] { display: none; }
 }

@@ -145,20 +145,8 @@
 .refined-page .chart-card-header { align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .4rem; }
 .refined-page .chart-card-controls { max-width: 100%; }
 .refined-page .chart-card-controls .segmented { flex-wrap: wrap; }
-.refined-page .chart-card-utility .chart-export { margin-left: 0; }
-:is(.refined-page, .dialog) .chart-card-utility { justify-content: flex-end; gap: .2rem; }
-:is(.refined-page, .dialog) .chart-card-utility .button:not(:disabled, [aria-disabled="true"], [aria-expanded="true"], [aria-pressed="true"]) {
-  background: transparent;
-  border-color: transparent;
-  color: var(--ink-secondary);
-}
-:is(.refined-page, .dialog) .chart-card-utility .button:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) {
-  box-shadow: none;
-  background: var(--accent-wash);
-  color: var(--link-ink);
-  border-color: transparent;
-}
-.refined-page .chart-card-utility .button { padding-inline: .4rem; }
+/* The chart card's icon tools (2026-12-15 calmer chart cards) style themselves in panels.css, quiet
+   at rest in every surface; nothing here restyles them. */
 .refined-page label.stat-value { cursor: pointer; }
 .refined-page .stat-tile:has(label.stat-value:hover, .metric-info-button:focus-visible) .stat-value-figure,
 .refined-page .stat-tile:has(label.stat-value:hover) .metric-info-button {
@@ -177,15 +165,6 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .refined-page .stat-value-figure { transition: color var(--t-fast) ease; }
-}
-.refined-page .chart-card-utility .button {
-  display: inline-flex;
-  align-items: center;
-  gap: .32rem;
-  border-radius: 6px;
-}
-@container page (max-width: 460px) {
-  .refined-page .chart-card-utility .button > svg { display: none; }
 }
 
 /* Preview is transient. The inset edge of a selected row stays after pointer exit. */
@@ -477,7 +456,7 @@
   .refined-page { padding: .75rem; --density-card-pad: .8rem; }
   .refined-page .page-frame-header h1 { font-size: 1.4rem; }
   .refined-page :is(.page-frame-actions .button, .segmented button, .local-section-nav [role=tab],
-    .chart-card-utility .button, .overview-show-all, .scope-bar .chip) { min-height: 40px; }
+    .overview-show-all, .scope-bar .chip) { min-height: 40px; }
   .refined-page .scope-owner-select { width: auto; text-align: left; min-height: 40px; max-width: min(50vw, 13rem); }
   .refined-page .field-input { font-size: 1rem; }
   .refined-page .table-scroll { scroll-padding-block: 3rem; }

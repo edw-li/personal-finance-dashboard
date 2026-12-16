@@ -773,13 +773,13 @@ export default function NetWorthPage() {
         }}
         skeleton={views.section === 'accounts' ? {
           cards: [
-            { span: 12, height: ghostCardBody(chartCardBox(280, { zoomable: true, footer: true })) },
+            { span: 12, height: ghostCardBody(chartCardBox(280, { footer: true })) },
             { span: 12, height: 280 },
           ],
         } : {
           tiles: { count: 4, hero: true, steady: true, className: 'metric-strip' },
           cards: [
-            { span: 12, height: ghostCardBody(chartCardBox(360, { controls: true, zoomable: true }) + LEDE_ROW) },
+            { span: 12, height: ghostCardBody(chartCardBox(360, { controls: true }) + LEDE_ROW) },
             { span: 12, height: ghostCardBody(chartCardBox(255, { controls: true })) },
           ],
         }}

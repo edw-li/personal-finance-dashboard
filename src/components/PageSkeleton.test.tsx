@@ -120,9 +120,9 @@ describe('ghost parity (motion spec §7; 2026-09-25 polish spec §4.6)', () => {
     // grow under the reader when the summary landed.
     // + LEDE_ROW, not a bare literal: the By-group card carries the owner lede now (2026-09-13
     // polish §10), and chartCardBox — a lane-F2 file — has no lede option to ask for.
-    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(360, { controls: true, zoomable: true }) + LEDE_ROW)')
+    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(360, { controls: true }) + LEDE_ROW)')
     expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(255, { controls: true }))')
-    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(280, { zoomable: true, footer: true }))')
+    expect(page('NetWorthPage')).toContain('ghostCardBody(chartCardBox(280, { footer: true }))')
   })
 
   it('exports the one ghost tile so a page can ghost a single slot of a mixed row', () => {

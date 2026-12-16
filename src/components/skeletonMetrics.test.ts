@@ -14,7 +14,9 @@ describe('skeletonMetrics', () => {
     expect(CSS).toContain(`--m-header-row: ${CHART_CARD_ROWS.header}px`)
     expect(CSS).toContain(`--m-header-controls: ${CHART_CARD_ROWS.headerControls}px`)
     expect(CSS).toContain(`--m-export-row: ${CHART_CARD_ROWS.exportRow}px`)
-    expect(CSS).toContain(`--m-zoom-row: ${CHART_CARD_ROWS.zoom}px`)
+    // The zoom caption lies over the plot now (2026-12-15 calmer chart cards): no row, no twin.
+    expect(CSS).not.toContain('--m-zoom-row')
+    expect(CHART_CARD_ROWS).not.toHaveProperty('zoom')
     expect(CSS).toContain(`--m-caption-row: ${CHART_CARD_ROWS.caption}px`)
     // The tile has no CSS twin any more (2026-09-25 polish §4.6: ghosts stand in the real lines);
     // STAT_TILE is the measured one-delta tile at 1440, for card ghosts standing in for a tile row.
@@ -33,7 +35,7 @@ describe('skeletonMetrics', () => {
     expect([ghostCardBody(491), ghostCardBody(20)]).toEqual([491 - CARD_CHROME, 0])
     // A real header is not the ghost's stand-in label: charging CARD_CHROME here under-counted a
     // card with controls by 21px and over-counted a bare one by 6.
-    expect([chartCardBox(320), chartCardBox(360, { controls: true, zoomable: true }), chartCardBox(280, { zoomable: true, footer: true })]).toEqual([421, 497, 428])
+    expect([chartCardBox(320), chartCardBox(360, { controls: true }), chartCardBox(280, { footer: true })]).toEqual([421, 476, 407])
     expect([FEED_SKELETON.paycheckBreakdown, FEED_SKELETON.paycheckProfiles, FEED_SKELETON.compVesting, FEED_SKELETON.compEvents, FEED_SKELETON.compGrants, FEED_SKELETON.esppLots, FEED_SKELETON.esppOfferings, FEED_SKELETON.taxesFiling]).toEqual([396, 333, 41, 285, 418, 790, 276, 750])
   })
   it('pins the scope row and its ghost to ONE height, and leaves `:empty` able to hide the row', () => {

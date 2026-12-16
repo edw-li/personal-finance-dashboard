@@ -112,7 +112,8 @@ export default function ChartExportMenu({
   const csv = config.csv
   return (
     <div className="chart-export" role="group" aria-label={`Export ${config.name}`}>
-      {onToggleTable !== undefined && <button type="button" className="button" aria-pressed={tableShown === true} onClick={onToggleTable}><Table2 size={13} aria-hidden="true" />Table</button>}
+      {/* Icons only (2026-12-15 calmer chart cards): the words they wore are their names and tooltips. */}
+      {onToggleTable !== undefined && <button type="button" className="button chart-tool" aria-pressed={tableShown === true} aria-label="Table" title={tableShown === true ? 'Hide table' : 'Show table'} onClick={onToggleTable}><Table2 size={16} aria-hidden="true" /></button>}
       <div ref={menuRef} className="chart-export-menu" onKeyDown={(event) => {
         if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); triggerRef.current?.focus() }
         if (!open || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -122,9 +123,9 @@ export default function ChartExportMenu({
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
         items[next]?.focus()
       }}>
-        <button ref={triggerRef} type="button" className="button" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} onClick={() => setOpen((value) => !value)} onKeyDown={(event) => {
+        <button ref={triggerRef} type="button" className="button chart-tool" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} aria-label="Export" title="Export" onClick={() => setOpen((value) => !value)} onKeyDown={(event) => {
           if (!open && ['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); setOpen(true) }
-        }}><Download size={13} aria-hidden="true" />Export</button>
+        }}><Download size={16} aria-hidden="true" /></button>
         {open && <div id={menuId} className="chart-export-popover" role="menu" aria-label={`Export ${config.title}`}>
           <button type="button" role="menuitem" autoFocus onClick={() => finish(png)}>PNG</button>
           <button type="button" role="menuitem" onClick={() => finish(() => { void copy() })}>Copy image</button>
