@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { echarts, registerThemeVersion } from '../charts/echarts'
 import type { EChartsOption } from '../charts/echarts'
-import { canStage, finishEntrance, layoutOption, settleStillLines, startEntrance } from '../charts/entrance'
+import { canStage, entranceRunning, finishEntrance, layoutOption, settleStillLines, startEntrance, suspendEntrance } from '../charts/entrance'
 import { fitMonthAxes, hasMonthAxes, monthAxesKey, monthAxesPatch } from '../charts/monthLabels'
 import { defaultCursor, hasSankey, pinSeriesMotion, quiesceRipples, unclipSankeyEntrance } from '../charts/motion'
 import { lightFromDark, recolorOption } from '../charts/recolor'
@@ -147,6 +147,7 @@ export default function EChart({
   const onLegendChangeRef = useRef(onLegendChange)
   const onDataZoomRef = useRef(onDataZoom)
   const onWidthRef = useRef(onWidth)
+  const independentRef = useRef(independentLines)
   const legendSelectionRef = useRef<Record<string, boolean>>({})
   const pendingLegendRef = useRef(false)
   const manualZoomRef = useRef<ZoomWindow | null>(null)
@@ -172,6 +173,7 @@ export default function EChart({
     onLegendChangeRef.current = onLegendChange
     onDataZoomRef.current = onDataZoom
     onWidthRef.current = onWidth
+    independentRef.current = independentLines
   })
 
   // The width, reported in the mount's own commit, before the held first paint (code re-review
@@ -257,9 +259,12 @@ export default function EChart({
     // top of the CSS motion — the resize is a refit, not a scene change.
     const observer = new ResizeObserver(() => {
       if (el.clientWidth !== chart.getWidth() || el.clientHeight !== chart.getHeight()) {
-        finishEntrance(chart)
+        // A card that changes size while its chart is still arriving (a feed that lands late and
+        // reflows the page) carries the entrance on at the new size, from the same instant.
+        const carried = suspendEntrance(chart)
         chart.resize({ animation: { duration: 0 } })
         refit()
+        if (carried !== null) startEntrance(chart, independentRef.current, carried)
       }
       onWidthRef.current?.(el.clientWidth)
     })
@@ -376,8 +381,14 @@ export default function EChart({
       zoomWindow !== undefined &&
       live.startValue === zoomWindow.startValue &&
       live.endValue === zoomWindow.endValue
+    // …and not while the chart is still arriving. A window that changes then was not picked by
+    // the reader (their click on a range chip ends the entrance before it gets here): it is the
+    // saved range landing with a late preferences feed. The morph would end the entrance a few
+    // frames in, so that change takes the rebuild below, which carries the entrance on at the
+    // new window.
     if (
       (!reducedMotion || echo) &&
+      (echo || !entranceRunning(chart)) &&
       zoomWindow !== undefined &&
       lastStrippedRef.current !== null &&
       lastStrippedRef.current === stripped
@@ -404,13 +415,15 @@ export default function EChart({
       }
       // The new window's label set, merged — never a notMerge rebuild, which would cut the morph.
       if (labelSets !== lastLabelSetsRef.current) {
-        finishEntrance(chart)
+        // Labels refitted to a width that changed mid-entrance: the lines keep arriving.
+        const carried = suspendEntrance(chart)
         chart.setOption({
           xAxis: xAxesOf(option).map((axis) => ({
             axisLabel: { customValues: axis.axisLabel?.customValues ?? null },
           })),
         })
         lastLabelSetsRef.current = labelSets
+        if (carried !== null) startEntrance(chart, independentLines, carried)
       }
       return
     }
@@ -440,7 +453,12 @@ export default function EChart({
     const still = reducedMotion ? { animation: false } : entrance ? null : { animationDuration: 0 }
     const painted = still === null ? base : pinSeriesMotion(base, still)
     const apply = () => {
-      finishEntrance(chart)
+      // A repaint that lands while the entrance is still drawing was not asked for by the reader
+      // (one they caused ends the entrance first, at their click): a feed arrived late, or the
+      // page rebuilt its option around it. The new picture carries on from the same instant.
+      // Finishing here instead cut the entrance to a few frames whenever a second feed landed
+      // just behind the first, which on a slow connection is every visit.
+      const carried = suspendEntrance(chart)
       // A still paint that creates a sankey's view — none on this instance yet (paintedRef is reset
       // with every init) — paints the sankey unanimated: echarts would otherwise leave its entrance
       // clip stuck, cutting the flow off on the right (charts/motion.ts, unclipSankeyEntrance).
@@ -459,7 +477,7 @@ export default function EChart({
       liveZoomRef.current = keepManualZoom ? manualZoomRef.current : null
       hasMonthAxesRef.current = hasMonthAxes(painted)
       const fitted = fitMonthAxes(shown, containerRef.current?.clientWidth ?? 0, liveZoomRef.current)
-      const stage = entrance && !reducedMotion && canStage(chart, shown)
+      const stage = (entrance || carried !== null) && !reducedMotion && canStage(chart, shown)
       chart.setOption(
         {
           ...(stage ? layoutOption(fitted.option as EChartsOption) : fitted.option as EChartsOption),
@@ -478,7 +496,7 @@ export default function EChart({
         },
         { notMerge: true },
       )
-      if (stage) startEntrance(chart, independentLines)
+      if (stage) startEntrance(chart, independentLines, carried ?? 0)
       else if (!reducedMotion && !entrance) settleStillLines(chart, shown)
       paintedRef.current = painted
       fitKeyRef.current = fitted.key

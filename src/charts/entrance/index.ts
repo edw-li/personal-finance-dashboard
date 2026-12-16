@@ -20,10 +20,28 @@ const timing = {
   cells: { scale: 385 / 346.25 },   // twelve months
 }
 
-const active = new WeakMap<Chart, () => void>()
+const active = new WeakMap<Chart, { stop: () => void; started: number }>()
 
 export function finishEntrance(chart: Chart | null) {
-  if (chart) active.get(chart)?.()
+  if (chart) active.get(chart)?.stop()
+}
+
+/** Whether the chart is still arriving. */
+export function entranceRunning(chart: Chart | null) {
+  return chart !== null && active.has(chart)
+}
+
+/** End a running entrance so the chart can be repainted or resized, and say how far in it was.
+ * Nothing the reader did caused such a repaint (a feed that landed late, a refit), so the caller
+ * hands the answer back to startEntrance and the new picture carries on from the same instant;
+ * left at finishEntrance, the chart snapped to its finished state a few frames into its entrance.
+ * null when no entrance was running: one the reader ended, by pointing or pressing, stays ended. */
+export function suspendEntrance(chart: Chart | null): number | null {
+  const running = chart ? active.get(chart) : undefined
+  if (!running) return null
+  const elapsed = performance.now() - running.started
+  running.stop()
+  return elapsed
 }
 
 export function canStage(chart: Chart, option: EChartsOption) {
@@ -91,19 +109,26 @@ export function prepareScene(chart: Chart, independent: boolean) {
 }
 
 /** Reuse the renderer's frame loop; no React renders, layout reads or setOption
- * calls per frame. Pointer capture completes geometry before canvas hit testing. */
-export function startEntrance(chart: Chart, independent: boolean) {
+ * calls per frame. Pointer capture completes geometry before canvas hit testing.
+ * `from` is how far into the entrance to begin: what suspendEntrance returned. */
+export function startEntrance(chart: Chart, independent: boolean, from = 0) {
   finishEntrance(chart)
   if (document.hidden) return
   const scene = prepareScene(chart, independent)
   if (!scene.duration) return
   const zr = chart.getZr()
+  if (from >= scene.duration) {
+    // The entrance it carries on from had all but ended: show the picture whole.
+    scene.clear()
+    zr.refreshImmediately(true)
+    return
+  }
   const host = chart.getDom()
   const card = host.closest('.chart-card') ?? host
-  const started = performance.now()
+  const started = performance.now() - Math.max(0, from)
   const events = ['pointermove', 'pointerdown', 'touchstart', 'wheel'] as const
   const stop = () => {
-    if (active.get(chart) !== stop) return
+    if (active.get(chart)?.stop !== stop) return
     active.delete(chart)
     clearTimeout(timer)
     zr.animation.off('frame', frame)
@@ -123,8 +148,8 @@ export function startEntrance(chart: Chart, independent: boolean) {
     try { scene.draw(elapsed) } catch { stop() }
   }
   // Even an engine put to sleep during a tab switch must not retain a mask.
-  const timer = window.setTimeout(stop, scene.duration + 100)
-  active.set(chart, stop)
+  const timer = window.setTimeout(stop, scene.duration - Math.max(0, from) + 100)
+  active.set(chart, { stop, started })
   zr.animation.on('frame', frame)
   chart.on('updated', stop)
   chart.on('highlight', stop)

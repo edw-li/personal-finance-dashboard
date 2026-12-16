@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SVGRenderer } from 'echarts/renderers'
 import { echarts, type EChartsOption } from '../echarts'
-import { canStage, finishEntrance, layoutOption, prepareScene, startEntrance } from './index'
+import { canStage, finishEntrance, layoutOption, prepareScene, startEntrance, suspendEntrance } from './index'
 import { drawings, type Chart, type Mark } from './scene'
 
 echarts.use([SVGRenderer])
@@ -73,6 +73,64 @@ describe('entrance rendering against the installed engine', () => {
     doc.hidden = true
     startEntrance(chart, false)
     expect(path.getClipPath()).toBeFalsy()
+  })
+
+  // A second feed that lands just behind the first repaints the chart a few frames into its
+  // entrance. The repaint is not the reader's doing, so the entrance carries on from where it was.
+  it('carries a suspended entrance on from the same instant, on whatever the chart now shows', () => {
+    const { scene, series } = mount(lines)
+    const whole = scene.duration
+    expect(whole).toBeGreaterThan(500)
+    scene.clear()
+    vi.useFakeTimers()
+    const card = new EventTarget()
+    const host = Object.assign(new EventTarget(), { closest: () => card })
+    const win = Object.assign(new EventTarget(), { setTimeout })
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }))
+    vi.spyOn(chart, 'getDom').mockReturnValue(host as unknown as HTMLElement)
+    vi.spyOn(chart.getZr(), 'refreshImmediately').mockImplementation(() => {})
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+
+    // Nothing running: nothing to carry, and a repaint then is a still one.
+    expect(suspendEntrance(chart)).toBeNull()
+
+    startEntrance(chart, false)
+    const width = () => rect(series[0].line!).width
+    clock.mockReturnValue(1240)
+    chart.getZr().animation.trigger('frame')
+    const reached = width()
+    expect(reached).toBeGreaterThan(0)
+
+    // Suspended 240ms in: the masks are gone (the chart is free to repaint) and the time is kept.
+    expect(suspendEntrance(chart)).toBe(240)
+    expect(series[0].line!.getClipPath()).toBeFalsy()
+    expect(suspendEntrance(chart)).toBeNull()
+
+    // Carried on a moment later: the tip is where it was, not back at the start…
+    clock.mockReturnValue(1245)
+    startEntrance(chart, false, 240)
+    expect(width()).toBe(reached)
+    clock.mockReturnValue(1245 + 200)
+    chart.getZr().animation.trigger('frame')
+    expect(width()).toBeGreaterThan(reached)
+    // …and ends on the original's schedule: 240ms were already spent before the repaint.
+    clock.mockReturnValue(1245 + whole - 240 - 1)
+    chart.getZr().animation.trigger('frame')
+    expect(series[0].line!.getClipPath()).toBeTruthy()
+    clock.mockReturnValue(1245 + whole - 240)
+    chart.getZr().animation.trigger('frame')
+    expect(series[0].line!.getClipPath()).toBeFalsy()
+    expect(vi.getTimerCount()).toBe(0)
+
+    // One that had all but ended has nothing left to play: the picture is simply whole.
+    startEntrance(chart, false, 5000)
+    expect(series[0].line!.getClipPath()).toBeFalsy()
+    expect(suspendEntrance(chart)).toBeNull()
+    // And one the reader ended, by pointing at the chart, stays ended for the repaint after it.
+    startEntrance(chart, false)
+    host.dispatchEvent(new Event('pointermove'))
+    expect(suspendEntrance(chart)).toBeNull()
   })
 
   it('keeps comparison dates aligned and restores all geometry on early exit', () => {
@@ -161,6 +219,65 @@ describe('entrance rendering against the installed engine', () => {
     expect(drawings(chart)).toHaveLength(1)
     expect(rect(drawings(chart)[0].line!).width).toBeGreaterThan(0)
     next.clear()
+  })
+
+  // The performance chart's shape: a jagged valuation over its wash, a flat cost line, a
+  // benchmark between them. Behind one shared front they are paced by their average length, so
+  // the jagged one runs fast wherever it is steeper than the others; on its own, each tip
+  // covers its own rendered path at the eased pace, whatever the path does on the way.
+  it('traces each independent line at one pace along its own rendered length, the wash with it', () => {
+    const weeks = Array.from({ length: 40 }, (_, i) => `W${i}`)
+    // Calm for its first half, volatile for its second: steep only where the other two are not.
+    const jagged = weeks.map((_, i) => 40 + i + (i % 2 ? 1 : -1) * (i < 20 ? 2 : 30))
+    const option: EChartsOption = {
+      grid: axes.grid,
+      xAxis: { type: 'category', data: weeks, boundaryGap: false },
+      yAxis: { type: 'value', min: 0, max: 120 },
+      series: [
+        { name: 'Value', type: 'line', symbol: 'none', areaStyle: { opacity: 0.12 }, data: jagged },
+        { name: 'Cost', type: 'line', symbol: 'none', data: weeks.map((_, i) => 40 + i * 0.5) },
+        { name: 'Benchmark', type: 'line', symbol: 'none', data: weeks.map((_, i) => 40 + i + (i % 3) * 4) },
+      ],
+    }
+    /** How far along its own path a line's tip is, 0…1, at one instant of the scene. */
+    const travelled = (line: Mark) => {
+      const { points } = (line as unknown as { shape: { points: ArrayLike<number> } }).shape
+      const mask = rect(line)
+      const tip = mask.x + mask.width
+      let total = 0, reached = 0
+      for (let i = 2; i < points.length; i += 2) {
+        const [x0, y0, x1, y1] = [points[i - 2], points[i - 1], points[i], points[i + 1]]
+        const length = Math.hypot(x1 - x0, y1 - y0)
+        total += length
+        reached += length * Math.min(1, Math.max(0, (tip - x0) / (x1 - x0)))
+      }
+      return reached / total
+    }
+    const eased = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3)
+    const instants = [90, 180, 270, 330, 420, 510]
+
+    const together = mount(option)
+    const shared = instants.map(ms => { together.scene.draw(ms); return travelled(together.series[0].line!) })
+    // One front for three lines: the jagged one is off its own pace by several percent of its length.
+    expect(Math.max(...shared.map((at, i) => Math.abs(at - eased(instants[i] / 600))))).toBeGreaterThan(0.03)
+    together.scene.clear()
+    chart.dispose()
+
+    const { scene, series } = mount(option, true)
+    expect(scene.duration).toBe(696)
+    series.forEach(({ line, area }, index) => {
+      for (const ms of instants) {
+        scene.draw(index * 48 + ms)
+        // Each on its own path, 48ms after the line before it.
+        expect(travelled(line!)).toBeCloseTo(eased(ms / 600), 6)
+        if (area) expect(rect(area).width).toBe(rect(line!).width)
+      }
+    })
+    // Mid-flight the three tips stand at three different dates: none waits for another.
+    scene.draw(300)
+    const tips = series.map(({ line }) => rect(line!).width)
+    expect(new Set(tips.map(width => Math.round(width))).size).toBe(3)
+    scene.clear()
   })
 
   it('draws step changes vertically and restores the original stroke on cancel', () => {
