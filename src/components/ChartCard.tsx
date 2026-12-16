@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode, Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, RotateCcw, Table2 } from 'lucide-react'
 import type { EChartsOption } from '../charts/echarts'
+import { finishEntrance } from '../charts/entrance'
 import type { ZoomWindow } from '../charts/timeZoom'
 import { anchorFromEvent, colorAt, initialZoomWindow, plainColor, sameZoom, selectionFromOption, selectionFromRow, stepFromOption, withChartAbout, withColorOf } from '../charts/selection'
 import type { SelectionAnchor, SelectionUnits } from '../charts/selection'
@@ -39,6 +40,7 @@ export interface ChartCardHandle {
 }
 
 export interface ChartCardProps {
+  independentLines?: boolean
   ref?: Ref<ChartCardHandle>
   /** Eyebrow, sentence case. */
   title: string
@@ -170,7 +172,7 @@ class LetGo extends Component<LetGoProps> {
 export default function ChartCard({
   ref, title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside, renderPlot,
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false, scrollLegend = false,
-  onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow,
+  onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow, independentLines,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, onDetailClose, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
 }: ChartCardProps) {
   const { fromCache } = usePageFrame()
@@ -308,6 +310,7 @@ export default function ChartCard({
   // The chart heading is a stable return target for a canvas click. Table
   // inspections and steps retain the focused control through the provider.
   const inspect = (next: ChartSelection, anchor: SelectionAnchor | null, from: InspectFrom) => {
+    finishEntrance(chartRef.current)
     setInspection({ scope: selectionScopeKey, value: next, anchor })
     onSelectionChange?.(next)
     shownKey.current = `${selectionScopeKey}\n${next.id}`
@@ -472,6 +475,7 @@ export default function ChartCard({
           height={expanded || filled ? 'fill' : height}
           ariaLabel={ariaLabel}
           animateEntrance={!fromCache}
+          independentLines={independentLines}
           group={group}
           onClick={handleClick}
           onHover={onHover}
@@ -498,7 +502,10 @@ export default function ChartCard({
             ? csv !== undefined && <button type="button" className="button" aria-pressed={showTable} onClick={toggleTable}><Table2 size={13} aria-hidden="true" />Table</button>
             : <ChartExportMenu
               config={{ name: exportName, csv, title, caption }}
-              getChart={() => chartRef.current}
+              getChart={() => {
+                finishEntrance(chartRef.current)
+                return chartRef.current
+              }}
               tableShown={showTable}
               onToggleTable={csv === undefined ? undefined : toggleTable}
             />}

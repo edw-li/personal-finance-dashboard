@@ -990,6 +990,7 @@ export default function NetWorthPage() {
                   onHoverEnd={accountLink.clearChart}
                   empty="No accounts selected."
                   exportName="net-worth-accounts"
+                  independentLines
                   selectionUnit={SELECTION_UNITS.netWorthDrill}
                   csv={data === null ? undefined : () => netWorthDrillCsv(data, drill)}
                   height={280}

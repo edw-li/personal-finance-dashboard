@@ -2259,7 +2259,7 @@ describe('OverviewPage — shell frame and owner scope', () => {
   // Code re-review 2: the page's data merges four feeds that land independently. The spending
   // feed landing after the investments used to hand the performance chart a new, byte-identical
   // option — and the chart repainted it already-drawn, cutting the entrance it had just begun.
-  it("keeps the performance chart's option when another of the page's feeds lands", async () => {
+  it('keeps the performance and net worth entrances intact when spending arrives later', async () => {
     const payload = serve()
     let landSpending: (matrix: typeof payload.matrix) => void = () => {}
     vi.mocked(fetchMatrix).mockImplementation(() => new Promise((resolve) => { landSpending = resolve }))
@@ -2267,10 +2267,28 @@ describe('OverviewPage — shell frame and owner scope', () => {
     const perf = () => screen.getByLabelText(/Line chart of portfolio value against cost basis/)
     await waitFor(() => expect(perf().getAttribute('data-series')).toContain('Portfolio value'))
     const drawn = perf().getAttribute('data-option')
+    const trend = () => screen.getByLabelText(/Line chart of net worth at every monthly snapshot/)
+    const trendDrawn = trend().getAttribute('data-option')
+    expect(trendDrawn).toBeTruthy()
     expect(screen.queryByLabelText(/Bar chart of living spending/)).toBeNull()
     await act(async () => landSpending(payload.matrix))
     await screen.findByLabelText(/Bar chart of living spending/)
     expect(perf().getAttribute('data-option')).toBe(drawn)
+    expect(trend().getAttribute('data-option')).toBe(trendDrawn)
+  })
+
+  it('keeps the spending bars intact while investment data catches up', async () => {
+    const payload = serve()
+    const late = deferred<HoldingsResponse>()
+    vi.mocked(fetchHoldings).mockReturnValue(late.promise)
+    renderAllCharts()
+    const bars = () => screen.getByLabelText(/Bar chart of living spending/)
+    await screen.findByLabelText(/Bar chart of living spending/)
+    const first = bars().getAttribute('data-option')
+    expect(first).toBeTruthy()
+    await act(async () => late.resolve(payload.holdings))
+    await screen.findByLabelText(/Line chart of portfolio value against cost basis/)
+    expect(bars().getAttribute('data-option')).toBe(first)
   })
 
   it('draws the portfolio against the same deposits in VOO only — no starting-balance line', async () => {

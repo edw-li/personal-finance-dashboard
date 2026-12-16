@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { echarts, registerThemeVersion } from '../charts/echarts'
 import type { EChartsOption } from '../charts/echarts'
+import { canStage, finishEntrance, layoutOption, settleStillLines, startEntrance } from '../charts/entrance'
 import { fitMonthAxes, hasMonthAxes, monthAxesKey, monthAxesPatch } from '../charts/monthLabels'
 import { defaultCursor, hasSankey, pinSeriesMotion, quiesceRipples, unclipSankeyEntrance } from '../charts/motion'
 import { lightFromDark, recolorOption } from '../charts/recolor'
@@ -64,6 +65,7 @@ export default function EChart({
   onDataZoom,
   onWidth,
   animateEntrance = true,
+  independentLines = false,
   zoomWindow,
   group,
 }: {
@@ -97,6 +99,8 @@ export default function EChart({
    *  entrance dance — 2026-08-27 spec §1). Default true. Merged after the page's
    *  option, exactly like the reduced-motion force. */
   animateEntrance?: boolean
+  /** Separate histories can have their own clock. Comparisons share the date at the tip. */
+  independentLines?: boolean
   /** The resolved target window for the option's dataZoom (timeZoom's resolvedWindow).
    *  When set, an option change that differs ONLY in its dataZoom is applied as an
    *  animated dataZoom ACTION on the live instance instead of a notMerge rebuild —
@@ -198,6 +202,7 @@ export default function EChart({
     chart.on('mouseout', () => onHoverEndRef.current?.())
     chart.on('globalout', () => onHoverEndRef.current?.())
     chart.on('legendselectchanged', (params) => {
+      finishEntrance(chart)
       // Copied, not aliased: echarts mutates its own map on the next toggle.
       const selected = {
         ...(params as { selected: Record<string, boolean> }).selected,
@@ -230,6 +235,7 @@ export default function EChart({
       chart.setOption({ xAxis: monthAxesPatch(painted, el.clientWidth, liveZoomRef.current) } as EChartsOption)
     }
     chart.on('datazoom', () => {
+      finishEntrance(chart)
       // The event's own payload is percent-based (and batch-shaped from inside zooms);
       // the RESOLVED category-axis indices live on the option — read them back, once.
       const window = liveZoom()
@@ -251,6 +257,7 @@ export default function EChart({
     // top of the CSS motion — the resize is a refit, not a scene change.
     const observer = new ResizeObserver(() => {
       if (el.clientWidth !== chart.getWidth() || el.clientHeight !== chart.getHeight()) {
+        finishEntrance(chart)
         chart.resize({ animation: { duration: 0 } })
         refit()
       }
@@ -259,6 +266,7 @@ export default function EChart({
     observer.observe(el)
     return () => {
       observer.disconnect()
+      finishEntrance(chart)
       chart.dispose()
       chartRef.current = null
       lastStrippedRef.current = null
@@ -386,6 +394,7 @@ export default function EChart({
           current.startValue !== zoomWindow.startValue ||
           current.endValue !== zoomWindow.endValue
         ) {
+          finishEntrance(chart)
           chart.dispatchAction({
             type: 'dataZoom',
             startValue: zoomWindow.startValue,
@@ -395,6 +404,7 @@ export default function EChart({
       }
       // The new window's label set, merged — never a notMerge rebuild, which would cut the morph.
       if (labelSets !== lastLabelSetsRef.current) {
+        finishEntrance(chart)
         chart.setOption({
           xAxis: xAxesOf(option).map((axis) => ({
             axisLabel: { customValues: axis.axisLabel?.customValues ?? null },
@@ -430,6 +440,7 @@ export default function EChart({
     const still = reducedMotion ? { animation: false } : entrance ? null : { animationDuration: 0 }
     const painted = still === null ? base : pinSeriesMotion(base, still)
     const apply = () => {
+      finishEntrance(chart)
       // A still paint that creates a sankey's view — none on this instance yet (paintedRef is reset
       // with every init) — paints the sankey unanimated: echarts would otherwise leave its entrance
       // clip stuck, cutting the flow off on the right (charts/motion.ts, unclipSankeyEntrance).
@@ -448,9 +459,10 @@ export default function EChart({
       liveZoomRef.current = keepManualZoom ? manualZoomRef.current : null
       hasMonthAxesRef.current = hasMonthAxes(painted)
       const fitted = fitMonthAxes(shown, containerRef.current?.clientWidth ?? 0, liveZoomRef.current)
+      const stage = entrance && !reducedMotion && canStage(chart, shown)
       chart.setOption(
         {
-          ...(fitted.option as EChartsOption),
+          ...(stage ? layoutOption(fitted.option as EChartsOption) : fitted.option as EChartsOption),
           ...(legends ? { legend: legends.map((legend) => ({ ...legend, selected: { ...rememberedLegend, ...legend.selected } })) } : {}),
           ...(keepManualZoom && manualZoomRef.current && zooms ? { dataZoom: zooms.map((zoom) => ({ ...zoom, ...manualZoomRef.current })) } : {}),
           // Decals ride echarts' aria component; its own label generation is OFF because it
@@ -466,6 +478,8 @@ export default function EChart({
         },
         { notMerge: true },
       )
+      if (stage) startEntrance(chart, independentLines)
+      else if (!reducedMotion && !entrance) settleStillLines(chart, shown)
       paintedRef.current = painted
       fitKeyRef.current = fitted.key
       paintedOnceRef.current = true
@@ -491,7 +505,7 @@ export default function EChart({
     // useMemo their options. `themeVersion` cannot move without `resolved` today
     // (ThemeProvider bumps it only when the palette changes); it is listed because the
     // init effect keys on it, and the two must not drift.
-  }, [option, animateEntrance, zoomWindow, resolved, themeVersion, reducedMotion, decals, clickable])
+  }, [option, animateEntrance, independentLines, zoomWindow, resolved, themeVersion, reducedMotion, decals, clickable])
 
   return (
     <div

@@ -1,0 +1,121 @@
+import type { EChartsOption } from '../echarts'
+import { pinSeriesMotion, unclipSankeyEntrance } from '../motion'
+import { drawings, Scene, type Chart, type Series } from './scene'
+import { drawLines } from './lines'
+import { drawBalances } from './balances'
+import { drawBars } from './bars'
+import { drawFlow } from './flows'
+import { drawCells, drawPoints, drawSlices } from './details'
+
+const supported = new Set(['line', 'bar', 'sankey', 'pie', 'scatter', 'heatmap', 'treemap'])
+
+const active = new WeakMap<Chart, () => void>()
+
+export function finishEntrance(chart: Chart | null) {
+  if (chart) active.get(chart)?.()
+}
+
+export function canStage(chart: Chart, option: EChartsOption) {
+  const series = Array.isArray(option.series) ? option.series : [option.series]
+  return typeof chart.getZr === 'function' && chart.getWidth() > 0 && chart.getHeight() > 0 &&
+    option.animation !== false && series.some(s => s?.type && s.animation !== false && supported.has(s.type))
+}
+
+/** Give the engine its final layout once. Subsequent zoom, legend and universal
+ * transitions retain their own update durations. */
+export function layoutOption(option: EChartsOption) {
+  const still = { animationDuration: 0, animationDelay: 0 }
+  return unclipSankeyEntrance(pinSeriesMotion({ ...option, ...still }, still))
+}
+
+// LineView independently starts a 200ms zoom even for a 0ms entrance.
+// Settle that zoom before pacing each symbol or showing a cached result.
+function settleSymbols({ model }: Series) {
+  if (model.subType !== 'line') return
+  model.getData().eachItemGraphicEl(mark => {
+    mark.stopAnimation(undefined, true)
+    mark.traverse(child => child.getTextContent()?.stopAnimation(undefined, true))
+  })
+}
+
+export function settleStillLines(chart: Chart, option: EChartsOption) {
+  const series = Array.isArray(option.series) ? option.series : [option.series]
+  if (typeof chart.getZr !== 'function' || !series.some(s => s?.type === 'line')) return
+  try {
+    drawings(chart).forEach(settleSymbols)
+  } catch {
+    // Other renderers may not expose individual symbols.
+  }
+}
+
+export function prepareScene(chart: Chart, independent: boolean) {
+  const scene = new Scene()
+  try {
+    const series = drawings(chart).filter(s => s.model.subType === 'sankey' || s.model.option.animation !== false)
+    for (const item of series) {
+      switch (item.model.subType) {
+        case 'line': settleSymbols(item); break
+        case 'sankey': drawFlow(scene, item); break
+        case 'pie': drawSlices(scene, item); break
+        case 'heatmap':
+        case 'treemap': drawCells(scene, item); break
+      }
+    }
+    drawBars(scene, series)
+    const balances = drawBalances(scene, series)
+    if (!balances) drawLines(scene, series, independent)
+    drawPoints(scene, series, balances)
+  } catch {
+    // A new renderer or unsupported layout should cost an entrance, never a chart.
+    scene.clear()
+  }
+  return scene
+}
+
+/** Reuse the renderer's frame loop; no React renders, layout reads or setOption
+ * calls per frame. Pointer capture completes geometry before canvas hit testing. */
+export function startEntrance(chart: Chart, independent: boolean) {
+  finishEntrance(chart)
+  if (document.hidden) return
+  const scene = prepareScene(chart, independent)
+  if (!scene.duration) return
+  const zr = chart.getZr()
+  const host = chart.getDom()
+  const card = host.closest('.chart-card') ?? host
+  const started = performance.now()
+  const events = ['pointermove', 'pointerdown', 'touchstart', 'wheel'] as const
+  const stop = () => {
+    if (active.get(chart) !== stop) return
+    active.delete(chart)
+    clearTimeout(timer)
+    zr.animation.off('frame', frame)
+    chart.off('updated', stop)
+    chart.off('highlight', stop)
+    for (const event of events) host.removeEventListener(event, stop, { capture: true })
+    card.removeEventListener('focusin', stop, { capture: true })
+    card.removeEventListener('click', stop, { capture: true })
+    document.removeEventListener('visibilitychange', stop)
+    window.removeEventListener('beforeprint', stop)
+    scene.clear()
+    zr.refreshImmediately(true)
+  }
+  const frame = () => {
+    const elapsed = performance.now() - started
+    if (elapsed >= scene.duration) return stop()
+    try { scene.draw(elapsed) } catch { stop() }
+  }
+  // Even an engine put to sleep during a tab switch must not retain a mask.
+  const timer = window.setTimeout(stop, scene.duration + 100)
+  active.set(chart, stop)
+  zr.animation.on('frame', frame)
+  chart.on('updated', stop)
+  chart.on('highlight', stop)
+  for (const event of events) host.addEventListener(event, stop, { capture: true, passive: true })
+  card.addEventListener('focusin', stop, true)
+  card.addEventListener('click', stop, true)
+  document.addEventListener('visibilitychange', stop)
+  window.addEventListener('beforeprint', stop)
+  frame()
+  // setOption flushes a canvas synchronously. Replace that first frame before paint.
+  zr.refreshImmediately(true)
+}

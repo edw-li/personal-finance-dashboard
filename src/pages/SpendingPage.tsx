@@ -923,6 +923,7 @@ export default function SpendingPage() {
             option={trendOpt}
             empty={`Pick up to ${MAX_TREND} categories.`}
             exportName="category-trends"
+            independentLines
             selectionUnit={SELECTION_UNITS.spendingTrends}
             csv={matrix === null ? undefined : () => categoryTrendCsv(matrix, trend, nameById)}
             height={TREND_HEIGHT}

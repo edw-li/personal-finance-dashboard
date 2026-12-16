@@ -1,0 +1,210 @@
+// @vitest-environment node
+// Drive real ECharts views at chosen instants, without a wall clock or a DOM.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SVGRenderer } from 'echarts/renderers'
+import { echarts, type EChartsOption } from '../echarts'
+import { canStage, finishEntrance, layoutOption, prepareScene, startEntrance } from './index'
+import { drawings, type Chart, type Mark } from './scene'
+
+echarts.use([SVGRenderer])
+let chart: Chart
+afterEach(() => {
+  finishEntrance(chart)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  chart?.dispose()
+})
+
+function mount(option: EChartsOption, independent = false) {
+  chart = echarts.init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 320 })
+  chart.setOption(layoutOption(option))
+  const scene = prepareScene(chart, independent)
+  const series = drawings(chart)
+  return { scene, series }
+}
+
+const axes = {
+  grid: { left: 10, top: 10, right: 10, bottom: 10 },
+  xAxis: { type: 'category' as const, data: ['A', 'B', 'C'], boundaryGap: false },
+  yAxis: { type: 'value' as const, min: -50, max: 100 },
+}
+const lines: EChartsOption = {
+  ...axes,
+  series: [
+    { name: 'One', type: 'line', data: [1, 1, 90] },
+    { name: 'Two', type: 'line', data: [1, 60, 60] },
+  ],
+}
+const rect = (mark: Mark) => (mark.getClipPath() as InstanceType<typeof echarts.graphic.Rect>).shape
+const opacity = (mark: Mark) => (mark as InstanceType<typeof echarts.graphic.Rect>).style.opacity
+
+describe('entrance rendering against the installed engine', () => {
+  it('finishes immediately on interaction, print, tab switch or a stopped renderer clock', () => {
+    const { scene, series } = mount(lines)
+    scene.clear()
+    vi.useFakeTimers()
+    const card = new EventTarget()
+    const host = Object.assign(new EventTarget(), { closest: () => card })
+    const doc = Object.assign(new EventTarget(), { hidden: false })
+    const win = Object.assign(new EventTarget(), { setTimeout })
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+    vi.spyOn(chart, 'getDom').mockReturnValue(host as unknown as HTMLElement)
+    vi.spyOn(chart.getZr(), 'refreshImmediately').mockImplementation(() => {})
+    const path = series[0].line!
+    const finishers = [
+      () => host.dispatchEvent(new Event('pointermove')),
+      () => host.dispatchEvent(new Event('touchstart')),
+      () => host.dispatchEvent(new Event('wheel')),
+      () => card.dispatchEvent(new Event('focusin')),
+      () => doc.dispatchEvent(new Event('visibilitychange')),
+      () => win.dispatchEvent(new Event('beforeprint')),
+      () => finishEntrance(chart),
+      () => vi.advanceTimersByTime(1000),
+    ]
+    for (const finish of finishers) {
+      startEntrance(chart, true)
+      expect(path.getClipPath()).toBeTruthy()
+      finish()
+      expect(!!path.getClipPath(), finish.toString()).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+    doc.hidden = true
+    startEntrance(chart, false)
+    expect(path.getClipPath()).toBeFalsy()
+  })
+
+  it('keeps comparison dates aligned and restores all geometry on early exit', () => {
+    const { scene, series } = mount(lines)
+    const [a, b] = series.map(s => s.line!)
+    expect(canStage(chart, lines)).toBe(true)
+    expect(canStage(chart, { ...lines, animation: false })).toBe(false)
+    scene.draw(55)
+    expect(opacity(a)).toBeGreaterThan(opacity(b)!)
+    scene.draw(240)
+    expect(rect(a).width).toBeGreaterThan(0)
+    expect(rect(b).width).toBe(rect(a).width)
+    scene.clear()
+    scene.clear()
+    expect(a.getClipPath()).toBeFalsy()
+    expect(b.getClipPath()).toBeFalsy()
+    expect(opacity(b)).toBe(1)
+    expect(chart.getOption().series).toMatchObject([{ data: [1, 1, 90] }, { data: [1, 60, 60] }])
+  })
+
+  it('gives independent paths separate starts and ignores legend-hidden series', () => {
+    const { scene, series } = mount(lines, true)
+    scene.draw(32)
+    expect(rect(series[0].line!).width).toBeGreaterThan(0)
+    expect(rect(series[1].line!).width).toBe(0)
+    scene.clear()
+    chart.setOption({ legend: { selected: { One: false } } })
+    const next = prepareScene(chart, true)
+    next.draw(32)
+    expect(drawings(chart)).toHaveLength(1)
+    expect(rect(drawings(chart)[0].line!).width).toBeGreaterThan(0)
+    next.clear()
+  })
+
+  it('draws step changes vertically and restores the original stroke on cancel', () => {
+    const { scene, series } = mount({ ...axes, series: { type: 'line', step: 'end', data: [2, 70, 2] } })
+    const line = series[0].line as unknown as InstanceType<typeof echarts.graphic.Polyline>
+    scene.draw(250)
+    expect(line.style.strokePercent).toBeCloseTo(0.5)
+    scene.clear()
+    expect(line.style.strokePercent).toBe(1)
+  })
+
+  it('keeps a common rising front, grows debt downward and brings in the total last', () => {
+    const { scene, series } = mount({ ...axes, series: [
+      { type: 'line', stack: 'assets', areaStyle: {}, data: [15, 30, 40] },
+      { type: 'line', stack: 'assets', areaStyle: {}, data: [30, 15, 12] },
+      { type: 'line', areaStyle: {}, data: [-15, -8, -12] },
+      { type: 'line', data: [30, 37, 40] },
+    ] })
+    const edge = (i: number) => (series[i].area!.getClipPath() as InstanceType<typeof echarts.graphic.Polygon>).shape.points[0][1]
+    scene.draw(0)
+    const zero = edge(0)
+    scene.draw(115)
+    expect(edge(0)).toBeLessThan(zero)
+    expect(edge(0)).toBeGreaterThan(series[0].area!.shape.points[1])
+    expect(edge(0)).toBe(edge(1))
+    expect(edge(2)).toBeGreaterThan(zero)
+    expect(opacity(series[3].line!)).toBe(0)
+    scene.draw(scene.duration)
+    expect(edge(0)).toBeCloseTo(series[1].area!.shape.points[1])
+    expect(opacity(series[3].line!)).toBe(1)
+    scene.clear()
+    expect(series.every(s => !s.area?.getClipPath())).toBe(true)
+  })
+
+  it('does not clip away a negative owner folded back across a positive balance', () => {
+    const { scene, series } = mount({ ...axes, series: [
+      { type: 'line', stack: 'owner', stackStrategy: 'all', areaStyle: {}, data: [15, 30, 40] },
+      { type: 'line', stack: 'owner', stackStrategy: 'all', areaStyle: {}, data: [-10, 15, -12] },
+    ] })
+    scene.draw(55)
+    expect(series[1].area!.getClipPath()).toBeFalsy()
+    expect(opacity(series[0].area!)).toBeGreaterThan(opacity(series[1].area!)!)
+    scene.clear()
+  })
+
+  it.each([false, true])('joins signed stack segments on both sides of zero (horizontal %s)', horizontal => {
+    const { scene, series } = mount({ ...axes, ...(horizontal && { xAxis: axes.yAxis, yAxis: axes.xAxis }), series: [
+      { type: 'bar', stack: 'spend', data: [40, -20, null] },
+      { type: 'bar', stack: 'spend', data: [30, -18, 0] },
+    ] })
+    const size = (i: number, j: number) => rect(series[i].model.getData().getItemGraphicEl(j)!)[horizontal ? 'width' : 'height']
+    scene.draw(80)
+    for (const i of [0, 1]) {
+      expect(size(0, i)).toBeGreaterThan(0)
+      expect(size(1, i)).toBe(0)
+    }
+    scene.draw(245)
+    expect(size(1, 0)).toBeGreaterThan(0)
+    const filled = size(0, 0)
+    scene.draw(scene.duration)
+    expect(size(0, 0)).toBe(filled)
+    scene.clear()
+  })
+
+  it('waits for the parent flow, including merged sources, and frees the full Sankey viewport', () => {
+    const { scene, series: [s] } = mount({ series: {
+      type: 'sankey', layoutIterations: 0, orient: 'horizontal',
+      data: ['A', 'B', 'Gross', 'Tax', 'Net'].map(name => ({ name })),
+      links: [
+        { source: 'A', target: 'Gross', value: 8 }, { source: 'B', target: 'Gross', value: 2 },
+        { source: 'Gross', target: 'Tax', value: 3 }, { source: 'Gross', target: 'Net', value: 7 },
+      ],
+    } })
+    const edge = (i: number) => s.model.getData('edge').getItemGraphicEl(i)!
+    const net = s.model.getData().getItemGraphicEl(4)!
+    expect(s.group.getClipPath()).toBeFalsy()
+    scene.draw(100)
+    expect(rect(edge(0)).width).toBeGreaterThan(rect(edge(1)).width)
+    expect(rect(edge(2)).width).toBe(0)
+    expect(opacity(net)).toBe(0)
+    scene.draw(375)
+    expect(rect(edge(2)).width).toBeGreaterThan(rect(edge(3)).width)
+    expect(scene.duration).toBeLessThan(700)
+    scene.clear()
+    expect(edge(0).getClipPath()).toBeFalsy()
+    expect(opacity(net)).toBe(1)
+  })
+
+  it('sweeps slices in their own angular bounds, skipping zero-size wedges', () => {
+    const { scene, series: [s] } = mount({ series: { type: 'pie', data: [3, 0, 7] } })
+    const slice = (i: number) => s.model.getData().getItemGraphicEl(i)!
+    const arc = (i: number) => {
+      const shape = (slice(i).getClipPath() as InstanceType<typeof echarts.graphic.Sector>).shape
+      return shape.endAngle - shape.startAngle
+    }
+    scene.draw(85)
+    expect(arc(0)).toBeGreaterThan(0)
+    expect(slice(1).getClipPath()).toBeFalsy()
+    expect(arc(2)).toBe(0)
+    scene.clear()
+    expect(slice(2).getClipPath()).toBeFalsy()
+  })
+})

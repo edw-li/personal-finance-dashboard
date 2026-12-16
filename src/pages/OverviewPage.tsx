@@ -318,10 +318,9 @@ export default function OverviewPage() {
     loadFlow(flowYear)
   }
 
-  // The only memoized values on the page — EChart keys its setOption effect on [option],
-  // so a fresh object every render would redraw all three charts on every keystroke
-  // elsewhere. Everything else below is a plain const.
-  const nwTrend = useMemo(() => (data.ts ? netWorthTrendOption(data.ts) : null), [data])
+  // The feeds settle independently. An unrelated response must not rebuild
+  // an identical option and interrupt the visible chart mid-entrance.
+  const nwTrend = useMemo(() => (data.ts ? netWorthTrendOption(data.ts) : null), [data.ts])
   // The ping is derived from the OWNER-FILTERED holdings, but /portfolio/history is
   // household-wide by design (see the fetch above), so under a person scope plotting their
   // total at the end of the household series draws a fake cliff. PortfolioPage has carried
@@ -360,7 +359,7 @@ export default function OverviewPage() {
   // and a fresh Set every render would redraw that chart on every keystroke elsewhere.
   const notEntered = useMemo(
     () => (data.matrix && data.coverage ? notEnteredMonths(data.matrix, data.coverage) : new Set<string>()),
-    [data],
+    [data.matrix, data.coverage],
   )
   // The month in progress is drawn as such (2026-09-23 spec §C5): judged against the product's
   // today, hatched or faded by Appearance › Chart patterns.
@@ -383,7 +382,7 @@ export default function OverviewPage() {
             flowsDue: data.coverage?.time?.flows_due,
           })
         : null,
-    [data, notEntered, spendToday, patterns, inspectedMonth, stats?.month],
+    [data.matrix, data.coverage, notEntered, spendToday, patterns, inspectedMonth, stats?.month],
   )
   // The bars' '*', said in words under the card (code review 13): which kind of partial it marks.
   const spendFootnote = data.matrix
