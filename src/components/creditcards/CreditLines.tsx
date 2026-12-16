@@ -61,6 +61,8 @@ export default function CreditLines({ cards, ranks, end, initial, onCard }: {
   return <ChartCard inlineTools scrollLegend title="Credit line history"
     hint="Limits use each month’s last event. Totals cover active cards in this view with recorded limits. Hiding a line changes visibility only."
     ariaLabel={mode === 'total' ? 'Total credit limit over time' : 'Step chart of credit limits over time per card, with the total'}
+    // Total, per card and the picked cards are different sets of lines on one time axis.
+    view={mode}
     option={option} exportName="credit-lines" selectionUnit={SELECTION_UNITS.creditLine}
     empty={mode === 'selected' && list.length ? 'Select a card to inspect its history.' : "No limit history yet — open a card's details and add its opening credit line."}
     csv={() => table} height={300} zoomable

@@ -41,6 +41,9 @@ export interface ChartCardHandle {
 
 export interface ChartCardProps {
   independentLines?: boolean
+  /** The value of this card's own mode control, when changing it draws a DIFFERENT picture (new
+   *  series, a new scale): the plot then dissolves to the new view instead of cutting (EChart). */
+  view?: string
   ref?: Ref<ChartCardHandle>
   /** Eyebrow, sentence case. */
   title: string
@@ -172,7 +175,7 @@ class LetGo extends Component<LetGoProps> {
 export default function ChartCard({
   ref, title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside, renderPlot,
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false, scrollLegend = false,
-  onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow, independentLines,
+  onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow, independentLines, view,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, onDetailClose, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
 }: ChartCardProps) {
   const { fromCache } = usePageFrame()
@@ -476,6 +479,7 @@ export default function ChartCard({
           ariaLabel={ariaLabel}
           animateEntrance={!fromCache}
           independentLines={independentLines}
+          view={view}
           group={group}
           onClick={handleClick}
           onHover={onHover}

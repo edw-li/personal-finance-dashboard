@@ -43,6 +43,8 @@ export default function ProjectionTrendPanel({ startMonth, onPlan }: { startMont
     hint="A quadratic least-squares fit uses all recorded snapshots in nominal dollars. Equal steps on the log scale represent equal multiples. The span controls only the extension, independently of your planning horizon."
     lede={fit ? `The curve uses recorded balances only. ${extended ? 'The dashed extension through ' + formatMonth(addMonths(startMonth, years * 12)) + ' is not a forecast.' : 'The selected horizon ends within recorded history.'}` : undefined}
     ariaLabel={fit && !extended ? 'Net worth history and fitted trend, on a log scale' : fit === null ? 'Net worth history as dots, on a log scale' : `Net worth history with a fitted trend extended ${years} years forward, on a log scale`}
+    // A span redraws the fit over a different stretch of time: the old stretch dissolves into the new.
+    view={String(years)}
     onWidth={setWidth} option={option} error={error} busy={history === null && error === null}
     empty="Not enough monthly snapshots to chart yet." exportName="net-worth-trend" selectionUnit={SELECTION_UNITS.netWorthProjection}
     csv={history ? () => netWorthProjectionCsv(history, fit, startMonth, years) : undefined} height={430} zoomable

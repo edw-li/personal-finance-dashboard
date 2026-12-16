@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { echarts, registerThemeVersion } from '../charts/echarts'
 import type { EChartsOption } from '../charts/echarts'
+import { dissolve, endDissolve, holdPicture } from '../charts/dissolve'
 import { canStage, entranceRunning, finishEntrance, layoutOption, settleStillLines, startEntrance, suspendEntrance } from '../charts/entrance'
 import { fitMonthAxes, hasMonthAxes, monthAxesKey, monthAxesPatch } from '../charts/monthLabels'
 import { defaultCursor, hasSankey, pinSeriesMotion, quiesceRipples, unclipSankeyEntrance } from '../charts/motion'
@@ -66,6 +67,7 @@ export default function EChart({
   onWidth,
   animateEntrance = true,
   independentLines = false,
+  view,
   zoomWindow,
   group,
 }: {
@@ -101,6 +103,14 @@ export default function EChart({
   animateEntrance?: boolean
   /** Separate histories can have their own clock. Comparisons share the date at the tip. */
   independentLines?: boolean
+  /** Which of its alternative pictures the option draws: the value of a chart-local mode control
+   *  (by group / by owner / share %). A repaint that arrives with a different view dissolves from
+   *  the old picture to the new (charts/dissolve.ts) instead of cutting; what the two share holds
+   *  still. It is compared with the view of the LAST PAINT, so a view whose data arrives later
+   *  dissolves when its picture does, not when the control was pressed. Leave it unset where the
+   *  engine already morphs the change (same series, new data): two motions on one change is one
+   *  too many. Scope changes are not views. */
+  view?: string
   /** The resolved target window for the option's dataZoom (timeZoom's resolvedWindow).
    *  When set, an option change that differs ONLY in its dataZoom is applied as an
    *  animated dataZoom ACTION on the live instance instead of a notMerge rebuild —
@@ -148,6 +158,10 @@ export default function EChart({
   const onDataZoomRef = useRef(onDataZoom)
   const onWidthRef = useRef(onWidth)
   const independentRef = useRef(independentLines)
+  // The latest view, and the view of the picture last painted: a paint whose view differs from the
+  // one on screen is a change of view (see `view`).
+  const viewRef = useRef(view)
+  const paintedViewRef = useRef<string | undefined>(undefined)
   const legendSelectionRef = useRef<Record<string, boolean>>({})
   const pendingLegendRef = useRef(false)
   const manualZoomRef = useRef<ZoomWindow | null>(null)
@@ -174,6 +188,7 @@ export default function EChart({
     onDataZoomRef.current = onDataZoom
     onWidthRef.current = onWidth
     independentRef.current = independentLines
+    viewRef.current = view
   })
 
   // The width, reported in the mount's own commit, before the held first paint (code re-review
@@ -272,6 +287,7 @@ export default function EChart({
     return () => {
       observer.disconnect()
       finishEntrance(chart)
+      endDissolve(el)
       chart.dispose()
       chartRef.current = null
       lastStrippedRef.current = null
@@ -413,6 +429,8 @@ export default function EChart({
           })
         }
       }
+      // The window morphs; whatever view it belongs to is the one on screen from here.
+      paintedViewRef.current = viewRef.current
       // The new window's label set, merged — never a notMerge rebuild, which would cut the morph.
       if (labelSets !== lastLabelSetsRef.current) {
         // Labels refitted to a width that changed mid-entrance: the lines keep arriving.
@@ -478,6 +496,15 @@ export default function EChart({
       hasMonthAxesRef.current = hasMonthAxes(painted)
       const fitted = fitMonthAxes(shown, containerRef.current?.clientWidth ?? 0, liveZoomRef.current)
       const stage = (entrance || carried !== null) && !reducedMotion && canStage(chart, shown)
+      // A new VIEW of a chart that is standing finished and on screen: keep the picture it shows,
+      // to dissolve from. Never over an entrance (first paint, or one carried on above), never
+      // under reduced motion, and never for the first paint of a rebuilt instance.
+      const leaving =
+        viewRef.current !== paintedViewRef.current && !stage && !entrance && !reducedMotion &&
+        paintedRef.current !== null && visibleRef.current
+          ? holdPicture(chart)
+          : null
+      paintedViewRef.current = viewRef.current
       chart.setOption(
         {
           ...(stage ? layoutOption(fitted.option as EChartsOption) : fitted.option as EChartsOption),
@@ -498,6 +525,7 @@ export default function EChart({
       )
       if (stage) startEntrance(chart, independentLines, carried ?? 0)
       else if (!reducedMotion && !entrance) settleStillLines(chart, shown)
+      if (leaving !== null) dissolve(chart, leaving)
       paintedRef.current = painted
       fitKeyRef.current = fitted.key
       paintedOnceRef.current = true

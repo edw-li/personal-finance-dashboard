@@ -884,6 +884,9 @@ export default function NetWorthPage() {
                         : 'Stacked area chart of asset groups over time with liabilities and net worth as lines'
                   }
                   option={stackedOption}
+                  // Group ↔ owner share the axes and the net-worth line, which hold still while the
+                  // bands change; share % changes the scale, and the whole plot dissolves.
+                  view={stackBy}
                   instanceRef={groupLink.instanceRef}
                   onHover={({ seriesName }) => groupLink.fromChart(stackBy === 'owner' ? undefined : seriesName)}
                   onHoverEnd={groupLink.clearChart}
@@ -944,6 +947,8 @@ export default function NetWorthPage() {
                     // accounts is the one reading a screen-reader user cannot check.
                     ariaLabel={`Horizontal bar chart of how each ${moversBy === 'account' ? 'account' : 'account group'} moved net worth from the prior ${priorNoun} to this one`}
                     option={moversOption}
+                    // Groups and accounts are different bars: one set dissolves into the other.
+                    view={moversBy}
                     onHover={({ dataIndex }) => {
                       const name = dataIndex === undefined ? undefined : movers[dataIndex]?.groupLabel
                       if (name) groupLink.fromChart(name, groupMark(name))
