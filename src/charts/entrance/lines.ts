@@ -1,5 +1,5 @@
 import { contour, ease, offset, type Pace } from './distance'
-import type { Box, Scene, Series } from './scene'
+import type { Box, Mark, Scene, Series } from './scene'
 
 /** A comparison shares one x coordinate. Independent histories and small multiples
  * get their own pace. Sample only the geometry that made it through legend and zoom. */
@@ -22,7 +22,7 @@ export function drawLines(scene: Scene, series: Series[], independent: boolean) 
     const together = independent ? null : contour(data.map(s => s.line!.shape.points), box.x, box.x + box.width)
     let rank = 0
     for (const item of group) {
-      const { line, area, model } = item
+      const { line, area, model, markers } = item
       if (!line) continue
       const visible = data.includes(item)
       const solo = independent && visible
@@ -37,10 +37,12 @@ export function drawLines(scene: Scene, series: Series[], independent: boolean) 
         const onset = start + offset(group.indexOf(item), group.length, 120, 35)
         scene.stroke(line, onset, duration)
         model.getData().eachItemGraphicEl(mark => scene.fade(mark, onset + duration - 55, 85))
+        scene.fade(markers, onset + duration - 55, 85)
         continue
       }
       if (!at) {
         scene.fade(item.group, start, 240)
+        scene.fade(markers, start, 240)
         continue
       }
       // Valuation vs cost, a benchmark or a projected scenario should never
@@ -54,15 +56,13 @@ export function drawLines(scene: Scene, series: Series[], independent: boolean) 
   }
 }
 
-function trace(scene: Scene, { line, area, model }: Series, box: Box, start: number, duration: number, at: Pace) {
+function trace(scene: Scene, { line, area, model, markers }: Series, box: Box, start: number, duration: number, at: Pace) {
   const bounds = { x: box.x - 4, y: box.y - 8, width: box.width + 8, height: box.height + 16 }
   if (line) scene.reveal(line, bounds, start, duration, at)
   if (line) scene.labels(line, start + duration - 60)
   if (area) scene.reveal(area, bounds, start, duration, at)
   // A provisional dot or a category marker appears as the tip reaches it.
-  const data = model.getData()
-  if (data.count() > 600) return
-  data.eachItemGraphicEl(mark => {
+  const arrive = (mark: Mark) => {
     if (!Number.isFinite(mark.x)) return
     let lo = 0, hi = 1
     for (let i = 0; i < 9; i++) {
@@ -71,5 +71,12 @@ function trace(scene: Scene, { line, area, model }: Series, box: Box, start: num
       else hi = mid
     }
     scene.fade(mark, Math.max(0, start + duration * hi - 35), 85)
-  })
+  }
+  // So does a marker pinned to the trace (the latest value's dot on the Overview's trend). It is
+  // the markPoint component's drawing, not the series', so without this it sat finished at the
+  // end of an empty plot while the line was still on its way to it.
+  markers?.children().forEach(arrive)
+  const data = model.getData()
+  if (data.count() > 600) return
+  data.eachItemGraphicEl(arrive)
 }

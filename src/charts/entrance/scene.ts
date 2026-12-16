@@ -10,6 +10,7 @@ export type Path = Mark & { shape: { points: Points; stackedOnPoints?: Points } 
 /** The only bridge into ECharts' post-layout models. Keep private view fields
  * out of the option builders. Unsupported views simply keep their final paint. */
 interface DrawnSeries {
+  id: string
   seriesIndex: number
   subType: string
   option: {
@@ -41,20 +42,48 @@ export interface Series {
   group: Group
   line?: Path
   area?: Path
+  /** The series' markPoint symbols. They are drawn by the markPoint component's view, outside
+   *  the series' own group, so nothing that paces `group` reaches them. */
+  markers?: Group
+  /** The series' markLine lines (the dashed bridge to a live quote), drawn by the markLine
+   *  component's view for the same reason. */
+  connectors?: Group
+}
+
+interface MarkerView {
+  markerGroupMap?: { get(seriesId: string): { group?: Group } | undefined }
 }
 
 interface Renderer {
-  getModel(): { eachSeries(fn: (s: DrawnSeries) => void): void }
+  getModel(): { eachSeries(fn: (s: DrawnSeries) => void): void; getComponent?(mainType: string): unknown }
   getViewOfSeriesModel(series: DrawnSeries): { group?: Group } | undefined
+  getViewOfComponentModel?(component: unknown): MarkerView | undefined
+}
+
+/** One marker view per kind serves every series; it keeps a drawing group per series id. Absent
+ *  (no such marker in the option, or an engine that moved these fields) means no markers. */
+function markerView(renderer: Renderer, kind: 'markPoint' | 'markLine'): MarkerView | undefined {
+  try {
+    const component = renderer.getModel().getComponent?.(kind)
+    return component ? renderer.getViewOfComponentModel?.(component) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export function drawings(chart: Chart): Series[] {
   const renderer = chart as unknown as Renderer
   const result: Series[] = []
+  const points = markerView(renderer, 'markPoint')
+  const lines = markerView(renderer, 'markLine')
   renderer.getModel().eachSeries(model => {
     const group = renderer.getViewOfSeriesModel(model)?.group
     if (!group || group.ignore) return
     const drawing: Series = { model, group }
+    const markers = points?.markerGroupMap?.get(model.id)?.group
+    if (markers && !markers.ignore) drawing.markers = markers
+    const connectors = lines?.markerGroupMap?.get(model.id)?.group
+    if (connectors && !connectors.ignore) drawing.connectors = connectors
     if (model.subType === 'line') {
       group.traverse(mark => {
         if (mark.type === 'ec-polyline') drawing.line = mark as Path

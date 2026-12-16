@@ -63,9 +63,13 @@ export function drawCells(scene: Scene, { model }: Series) {
 
 export function drawPoints(scene: Scene, series: Series[], balances: boolean) {
   const end = scene.duration
-  for (const { model } of series) {
+  for (const { model, connectors } of series) {
     const kind = model.subType
     if (kind !== 'scatter' && kind !== 'effectScatter') continue
+    // The dashed bridge from a trace's end to its live quote is a markLine, drawn outside the
+    // series: left alone it hung finished at the far edge while the trace was still on its way.
+    // It arrives just before the point it leads to.
+    if (end) scene.fade(connectors, end - 120, 85)
     const data = model.getData()
     if (data.count() > 600) continue
     data.eachItemGraphicEl((mark, index) => {

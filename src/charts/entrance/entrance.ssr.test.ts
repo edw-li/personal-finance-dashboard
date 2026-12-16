@@ -93,6 +93,62 @@ describe('entrance rendering against the installed engine', () => {
     expect(chart.getOption().series).toMatchObject([{ data: [1, 1, 90] }, { data: [1, 60, 60] }])
   })
 
+  it('brings a marker pinned to the trace in as the tip reaches it, never ahead of the line', () => {
+    const marked: EChartsOption = {
+      ...axes,
+      series: [{
+        type: 'line', name: 'Net worth', symbol: 'none', data: [10, 40, 90],
+        markPoint: { silent: true, symbol: 'circle', symbolSize: 10, label: { show: false }, data: [{ name: 'Latest', coord: [2, 90] }] },
+      }],
+    }
+    const { scene, series } = mount(marked)
+    const markers = series[0].markers!
+    expect(markers).toBeTruthy()
+    const dots: Mark[] = []
+    markers.traverse(mark => { if (!mark.isGroup) dots.push(mark) })
+    expect(dots.length).toBeGreaterThan(0)
+    // The line has barely started: the dot at its far end is not there yet.
+    scene.draw(60)
+    for (const dot of dots) expect(opacity(dot)).toBe(0)
+    scene.draw(scene.duration / 2)
+    for (const dot of dots) expect(opacity(dot)).toBe(0)
+    scene.draw(scene.duration)
+    for (const dot of dots) expect(opacity(dot)).toBe(1)
+    // An early exit leaves the marker as the engine drew it.
+    scene.draw(60)
+    scene.clear()
+    for (const dot of dots) expect(opacity(dot) ?? 1).toBe(1)
+  })
+
+  it('holds the dashed bridge to a live quote back until the trace has arrived', () => {
+    const live: EChartsOption = {
+      ...axes,
+      series: [
+        { type: 'line', name: 'Value', symbol: 'none', data: [10, 40, null] },
+        {
+          type: 'effectScatter', name: 'Live', data: [['C', 60]],
+          markLine: {
+            silent: true, symbol: 'none', label: { show: false }, lineStyle: { type: 'dashed', width: 2 },
+            data: [[{ coord: ['B', 40] }, { coord: ['C', 60] }]],
+          },
+        },
+      ],
+    }
+    const { scene, series } = mount(live)
+    const connectors = series.find(s => s.model.subType === 'effectScatter')!.connectors!
+    expect(connectors).toBeTruthy()
+    const dashes: Mark[] = []
+    connectors.traverse(mark => { if (!mark.isGroup && (mark as { style?: unknown }).style) dashes.push(mark) })
+    expect(dashes.length).toBeGreaterThan(0)
+    scene.draw(60)
+    for (const dash of dashes) expect(opacity(dash)).toBe(0)
+    scene.draw(scene.duration)
+    for (const dash of dashes) expect(opacity(dash) ?? 1).toBe(1)
+    scene.draw(60)
+    scene.clear()
+    for (const dash of dashes) expect(opacity(dash) ?? 1).toBe(1)
+  })
+
   it('gives independent paths separate starts and ignores legend-hidden series', () => {
     const { scene, series } = mount(lines, true)
     scene.draw(32)
