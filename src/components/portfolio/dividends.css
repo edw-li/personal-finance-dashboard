@@ -14,24 +14,69 @@
   margin: 0;
 }
 
-/* Fixed columns (2026-09-24 follow-up): the automatic layout sized every column from the rows on
-   screen, so opening or folding a month moved the column headings — by up to 55px at 1440 on production.
-   Each column's share is its widest content (all 378 production entries measured in Edge) plus a
-   manual entry's longer " · entered pay date" and "manual" badge, a five-figure amount and a
-   six-decimal share count; the notes take what is left. min-width is those widths summed (924px, so
-   58rem): narrower than that, the box scrolls sideways as before rather than squeezing a column. */
-.dividend-table {
-  table-layout: fixed;
-  min-width: 58rem;
+/* Keep the chart and the ledger in the same sightline, with the forward estimate
+   separate from the two recorded measures. The page container excludes the sidebar. */
+.dividend-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.dividend-workspace > .chart-card-slot { grid-column: auto; }
+.dividend-ledger { min-width: 0; container: ledger / inline-size; }
+.dividend-ledger .card-title-row { flex-wrap: wrap; gap: .5rem; margin-bottom: 0; }
+.dividend-ledger .form-add-row { margin: 0; }
+.dividend-recorded { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
+.dividend-recorded .stat-tile { padding: .5rem 0; border: 0; color: var(--text); }
+.dividend-recorded .stat-delta { display: none; }
+.dividend-forecast, .dividend-explanation { grid-column: 1 / -1; }
+.dividend-explanation.hint { margin-block: 0; }
+.chart-card .dividend-lookup {
+  justify-content: space-between;
+  gap: .5rem;
+  width: 100%;
+  padding: .5rem .7rem;
+  background: var(--accent-wash);
+  border-radius: 8px;
+  color: var(--text);
+}
+@container page (width >= 560px) {
+  .dividend-forecast .stat-tile { grid-template-columns: minmax(0, 1fr) minmax(10rem, 34%); }
+  .dividend-forecast .stat-value { grid-column: 2; grid-row: 1 / span 2; align-self: center; justify-content: end; }
+}
+@container page (width >= 720px) {
+  .dividend-workspace:has(> .chart-card-slot) {
+    grid-template-columns: minmax(0, 1.4fr) minmax(355px, 1fr);
+  }
+  .dividend-ledger .dividend-scroll { max-height: 22rem; }
 }
 
-.dividend-table > thead th:nth-child(1) { width: 9%; }    /* Ticker */
-.dividend-table > thead th:nth-child(2) { width: 12%; }   /* Account */
-.dividend-table > thead th:nth-child(3) { width: 20%; }   /* Recorded date */
-.dividend-table > thead th:nth-child(4) { width: 9%; }    /* Amount, and each month's total */
-.dividend-table > thead th:nth-child(5) { width: 8.5%; }  /* Source */
-.dividend-table > thead th:nth-child(6) { width: 16%; }   /* Per share */
-.dividend-table > thead th:nth-child(8) { width: 15.5%; } /* Edit · Delete */
+/* Fixed columns keep the month sums aligned with each entry. Secondary details
+   wrap below the ticker and amount so all fields fit in the side panel. */
+.dividend-table { table-layout: fixed; }
+.dividend-table > thead th:nth-child(2) { width: 28%; }
+.dividend-table > thead th:last-child { width: 6.1rem; }
+.dividend-table.port-table :is(td,th) { white-space: normal; overflow-wrap: anywhere; padding-inline: .35rem; }
+.dividend-table .dividend-month-toggle { flex-wrap: wrap; row-gap: 2px; text-align: left; }
+.dividend-table .dividend-month-count { font-size: .74rem; }
+.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; gap: .3rem; }
+.dividend-table .row-actions .button { padding: .35rem; margin: 0; }
+.dividend-table .row-actions [data-delete] { display: inline-flex; color: var(--muted); }
+.dividend-table .row-actions [data-delete]:hover { color: var(--negative); }
+.dividend-source, .dividend-basis, .dividend-notes {
+  display: block;
+  color: var(--muted);
+  font-size: .75rem;
+  margin-top: .18rem;
+}
+@container ledger (width < 340px) {
+  .dividend-table > thead th:last-child { width: 3.35rem; }
+  .dividend-table > thead th:nth-child(2) { width: 31%; }
+  .dividend-table .row-actions .dividend-cell { flex-direction: column; }
+  .dividend-month-count { flex-basis: 100%; }
+}
+@container page (width < 430px) {
+  .dividend-recorded .stat-value-figure { font-size: 1.1rem; }
+}
 
 /* …and the box keeps its scrollbar's lane whether or not the ledger overflows: folded down to its month
    lines the ledger fits the box, the scrollbar went, the table gained its 15px and every column above
@@ -56,7 +101,7 @@
    and vanishing in one frame. A table row cannot be given a height, but the block inside each of its
    cells can, so the glide runs that block's height (0 ↔ auto, which needs interpolate-size) with the
    cell's vertical padding and hairline — a folded row is truly flat — and fades the row as a whole
-   (one fade a row, not eight). DividendsPanel marks a month's first rows (GLIDE_ROWS) is-entering from
+   (one fade per row). DividendsPanel marks a month's first rows (GLIDE_ROWS) is-entering from
    the toggle that opens it until its transitions end, and is-leaving from the toggle that folds it
    until they end and the rows unmount; the clip holds each row's content to its height meanwhile. A
    month that renders open without a toggle — the first paint, a refetch, a save, Expand all — does not
@@ -194,11 +239,11 @@
   }
 }
 
-/* Entries read as their month's children: the Ticker column steps in (component-row's 1.6rem), the
+/* Entries read as their month's children: the Ticker column steps in under the chevron, the
    header with it so the column still lines up. */
 .dividend-table > thead th:first-child,
 .dividend-table > tbody > tr:not(.dividend-month-row) > td:first-child {
-  padding-left: 1.6rem;
+  padding-left: .7rem;
 }
 
 /* An entry row sits under TWO pinned lines — the column header and its month's line — so a Tab, a

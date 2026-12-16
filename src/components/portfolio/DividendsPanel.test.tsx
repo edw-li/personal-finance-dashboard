@@ -852,7 +852,11 @@ describe('DividendsPanel month glide (2026-09-24 follow-up)', () => {
 it('opens a requested income month, distinguishes empty months and preserves existing groups', () => {
   vi.setSystemTime(new Date('2026-08-20T12:00:00'))
   renderPanel(LEDGER)
-  const picker = screen.getByLabelText('Inspect dividend month')
+  const picker = screen.getByLabelText('Inspect dividend month') as HTMLSelectElement
+  const ledger = screen.getByRole('region', { name: 'Dividend ledger' })
+  expect(ledger.parentElement?.querySelector(':scope > .chart-card-slot')?.contains(picker)).toBe(true)
+  expect(ledger.contains(screen.getByRole('region', { name: 'Dividends by month' }))).toBe(true)
+  expect(picker.value).toBe('2026-06-01')
   fireEvent.change(picker, { target: { value: '2026-03-01' } })
   expect(monthButton('Mar 2026, 1 entry').getAttribute('aria-expanded')).toBe('true')
   expect(monthButton('Jun 2026, 2 entries').getAttribute('aria-expanded')).toBe('true')

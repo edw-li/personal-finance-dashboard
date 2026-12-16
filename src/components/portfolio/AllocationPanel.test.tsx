@@ -99,6 +99,20 @@ describe('AllocationPanel — one card', () => {
 
   // 2026-09-25 polish spec §3.6 (PE-20): the ranked list scrolls in a capped box under a pinned header
   // instead of growing the card by up to 294px when the breakdown has many categories.
+  it('presents the priced total and a direct editor shortcut even with no active target', async () => {
+    const actual = await vi.importActual<typeof import('../details/DetailPanelProvider')>('../details/DetailPanelProvider')
+    vi.mocked(useDetailPanel).mockImplementation(actual.useDetailPanel)
+    render(<MemoryRouter><DetailPanelProvider><AllocationPanel holdings={[]} onSelectTicker={vi.fn()} /></DetailPanelProvider></MemoryRouter>)
+    const trigger = await screen.findByRole('button', { name: /Set allocation targets/ })
+    expect(document.querySelector('.allocation-figure .allocation-total')?.textContent).toContain('Priced total')
+    expect(document.querySelectorAll('.allocation-legend > div')).toHaveLength(2)
+    expect(document.querySelector('.weight-target')).toBeNull()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Allocation targets — Asset class' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close editor' }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
   it('puts the ranked list in a named, capped table box inside the aside', async () => {
     renderPanel()
     await screen.findByLabelText('Portfolio allocation by asset class')

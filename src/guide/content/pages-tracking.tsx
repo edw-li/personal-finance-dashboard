@@ -315,8 +315,9 @@ export const TRACKING_CARDS: GuideCard[] = [
       {
         id: 'portfolio-dividend',
         title: 'Log a dividend',
-        where: 'Portfolio → Income → Dividends',
+        where: 'Portfolio → Income → Dividend ledger',
         steps: [
+          'Press **+ Add dividend** to open the entry form.',
           'Pick the **Security**, type the **Account**, then the **Pay date** and the **Amount**.',
           'Press **Add dividend** — security, account and date stay for the next payment.',
           'Type your own rows only for manual-priced holdings and history older than the refresh window.',

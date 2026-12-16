@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import type { Ref, RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
@@ -29,7 +29,12 @@ function sameTargets(a: AllocationTarget[], b: AllocationTarget[]): boolean {
     && row.target_pct === b[index].target_pct && row.tolerance_pp === b[index].tolerance_pp)
 }
 
-export default function AllocationTargetEditor({ data, owner, onChanged, onClassify, unclassifiedCount = 0 }: {
+export interface AllocationTargetHandle {
+  open: (from: HTMLButtonElement) => void
+}
+
+export default function AllocationTargetEditor({ data, owner, onChanged, onClassify, unclassifiedCount = 0, ref }: {
+  ref?: Ref<AllocationTargetHandle>
   data: AllocationData; owner: OwnerScope; onChanged: () => void
   /** The Security classifications card's focusUnclassified(), when the page has one. */
   onClassify?: () => void
@@ -69,7 +74,8 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     afterDialog(focusTrigger)
   }
   const cancel = () => { landOnTrigger(); setEditing(false) }
-  const openEditor = () => {
+  const openEditor = (from: HTMLButtonElement) => {
+    trigger.current = from
     flushSync(() => {
       if (freshNext.current) {
         freshNext.current = false
@@ -80,6 +86,7 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
     // Reveal the first target's cell even when the complete target table is taller than the dialog.
     revealEditor(formRoot.current?.querySelector('tbody input')?.closest('td') ?? formRoot.current)
   }
+  useImperativeHandle(ref, () => ({ open: openEditor }))
   const classify = onClassify && (() => {
     classifying.current = true
     try {
@@ -93,14 +100,14 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   return <section className="card allocation-targets" aria-label="Allocation targets">
     <div className="card-title-row">
       <h2 className="eyebrow">Your allocation targets</h2>
-      <button ref={trigger} className="button" aria-haspopup="dialog" onClick={openEditor}>
+      <button className="button" aria-haspopup="dialog" onClick={event => openEditor(event.currentTarget)}>
         {saved ? 'Edit targets' : 'Set targets'}
       </button>
     </div>
     <p className="hint">Targets are your planning choices. Drift uses {formatCurrency(data.total_market_value)} in priced holdings
       {data.as_of ? ` · quotes from ${formatDate(data.as_of)}` : ''}. Positive drift means above target.</p>
     {data.draft_target_set && <p className="hint">An unfinished draft is saved. Current drift still uses your active targets.</p>}
-    {/* The trigger comes first: its ref is the dialog's returnTo, read as the dialog opens. A save's close says
+    {/* The trigger that opened the editor receives focus on return, including the chart shortcut. A save's close says
         it saved (2026-12-09 dialog polish spec §6.1) — never a close while the save is still on the wire: Classify
         puts the dialog layer away whatever it holds, and an earlier save's Undo closes it too. */}
     <Dialog id="portfolio:allocation-targets" open={editing} title={`Allocation targets — ${dimension}`} size="m" keepMounted

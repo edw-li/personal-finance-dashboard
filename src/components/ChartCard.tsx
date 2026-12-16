@@ -68,6 +68,8 @@ export interface ChartCardProps {
    *  spec §12). The body becomes `.chart-card-body.chart-card-with-aside`, one column under 900px of
    *  CARD width (the card is the container-query root). */
   aside?: ReactNode
+  /** Frame the plot column with its own legend while preserving chart tools and expansion. */
+  renderPlot?: (plot: ReactNode) => ReactNode
   /** Renders ChartZoomHint; the option carries the dataZoom. */
   zoomable?: boolean
   /** echarts.connect group for same-axis siblings. */
@@ -166,7 +168,7 @@ class LetGo extends Component<LetGoProps> {
 }
 
 export default function ChartCard({
-  ref, title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside,
+  ref, title, hint, ariaLabel, option, empty, exportName, csv, caption, height = 320, controls, actions, footer, lede, aside, renderPlot,
   zoomable = false, group, busy = false, error = null, span = 12, fill, reserveControls = false, inlineTools = false, scrollLegend = false,
   onClick, onHover, onHoverEnd, instanceRef, onLegendChange, onDataZoom, onWidth, zoomWindow,
   selectionAdapter, selectionUnit, shareOf, rowSelection, selection, onSelectionChange, onDetailClose, renderSelection, selectionScopeKey = '', independentRangeLabel, allowExpand = true,
@@ -541,7 +543,7 @@ export default function ChartCard({
         <p className="chart-card-error" role="status">{error}</p>
       )}
       {aside !== undefined
-        ? <div className="chart-card-body chart-card-with-aside"><div className="chart-card-plot">{body}</div><div className="chart-card-aside">{aside}</div></div>
+        ? <div className="chart-card-body chart-card-with-aside"><div className="chart-card-plot">{renderPlot ? renderPlot(body) : body}</div><div className="chart-card-aside">{aside}</div></div>
         : body}
       {/* Expanded, the card sits in a native modal dialog: a chart inside its selection is in one too. */}
       {selected && (!panel || expanded) && <div className="chart-inline-selection"><InDialogContext.Provider value={inDialog || expanded}>{selectionContent}</InDialogContext.Provider></div>}

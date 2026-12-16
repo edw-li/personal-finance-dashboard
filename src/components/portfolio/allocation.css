@@ -13,7 +13,7 @@
 .allocation-coverage-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .allocation-aside .hint { margin: 0; }
 .allocation-ranked-table th:first-child { white-space: normal; }
-.allocation-category-button { display: inline-flex; align-items: center; gap: 8px; background: transparent; color: var(--text); border: 0; font: inherit; padding: 5px 0; cursor: pointer; text-align: left; }
+.allocation-category-button { display: inline-flex; align-items: center; gap: 8px; background: transparent; color: var(--text); border: 0; font: inherit; padding: 2px 0; cursor: pointer; text-align: left; }
 .allocation-category-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 .allocation-category-button:hover { text-decoration: underline; }
 .allocation-symbols {
@@ -85,7 +85,7 @@
 .classification-source { color: var(--muted); font-size: 12px; }
 
 /* The aside's ghost while the first payload is in flight (P2 review round 5) — same grid as the
-   real aside, so the card is two columns from the first paint and the donut never jumps left. */
+   real aside, so the card is two columns from the first paint and the donut stays in place. */
 .allocation-aside-ghost { gap: 10px; }
 
 /* The ranked list beside the donut (2026-09-25 polish spec §3.6, PE-20): exactly the plot's height —
@@ -95,9 +95,9 @@
    above it — but never below a few rows (review): min-content is then the aside's own lines plus that
    floor, so when those lines grow (more caveats, the Missing quotes list open) the aside grows with
    them instead of spilling past the card. Only while the aside sits BESIDE the plot: stacked under it (a
-   card under 900px, the dock open) the box keeps TableScroll's own cap, and in the Expand dialog,
+   card under 700px, the dock open) the box keeps TableScroll's own cap, and in the Expand dialog,
    outside the slot, the aside is its old self. */
-@container (min-width: 900px) {
+@container (min-width: 700px) {
   .chart-card-slot .allocation-aside {
     display: flex;
     flex-direction: column;
@@ -111,12 +111,107 @@
   }
 }
 
-.allocation-key { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--muted); font-size: 12px; }
+/* The ranked weights lead on wide cards. On narrow screens the summary
+   precedes the rows. The loading placeholder occupies the same grid cell. */
+@container (min-width: 700px) {
+  .chart-card-with-aside:has(.allocation-aside) {
+    grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
+  }
+  .chart-card-aside:has(> .allocation-aside) { grid-area: 1 / 1; }
+  .chart-card-with-aside:has(.allocation-aside) > .chart-card-plot { grid-area: 1 / 2; }
+}
+.chart-card-header:has(.allocation-toolbar) { border-bottom: 1px solid var(--border); padding-bottom: .7rem; }
+.chart-card-header:has(.allocation-toolbar) .chart-card-controls { margin-inline: auto; max-width: 100%; }
+.allocation-toolbar, .allocation-toolbar .segmented { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+
+.allocation-figure {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  background: var(--surface-2);
+  border-radius: 10px;
+  container: allocation-figure / inline-size;
+}
+.allocation-figure-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  position: absolute;
+  inset: .85rem 1rem auto;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.allocation-figure-heading strong { color: var(--text); }
+.allocation-figure-heading span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.allocation-ring { min-width: 0; position: relative; }
+.allocation-total {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+  text-align: center;
+  font-size: .74rem;
+  pointer-events: none;
+}
+.allocation-total strong { display: block; font-weight: 600; font-size: clamp(.82rem, 3.6cqi, 1.22rem); color: var(--text); }
+.allocation-legend { padding-right: .8rem; max-height: 15rem; overflow: auto; min-width: 0; }
+.allocation-legend > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .45rem;
+  align-items: center;
+  padding-block: .45rem;
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+.allocation-legend b { font-variant-numeric: tabular-nums; font-weight: 500; }
+@container allocation-figure (width < 345px) {
+  .allocation-legend { display: none; }
+  .allocation-ring { grid-column: 1 / -1; }
+}
+.chart-expanded-dialog .allocation-figure { flex: 1; min-height: 290px; }
+.chart-expanded-dialog .allocation-ring { height: 100%; display: flex; flex-direction: column; }
+.chart-expanded-dialog .allocation-footer button { display: none; }
+.allocation-footer, .allocation-review {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  width: 100%;
+  gap: .6rem;
+  align-items: center;
+  font-size: .835rem;
+}
+.allocation-footer { border-top: 1px solid var(--border); padding-top: .8rem; color: var(--muted); }
+.allocation-footer .button { color: var(--link-ink); border-color: transparent; background: none; }
+.allocation-footer .button:hover { background: var(--surface-2); }
+.allocation-review strong { font-weight: 600; }
+
+/* The row provides the full 0–100% scale. The three cells retain their
+   column headers and exact amounts even for a position outside the scale. */
+.allocation-ranked-table tbody tr { position: relative; }
+.allocation-ranked-table tbody tr > :is(td, th) { padding-top: .3rem; }
+.allocation-ranked-table tbody tr:has(.portfolio-weight-track) > :is(td,th) { padding-bottom: 1.45rem; }
+.allocation-ranked-table .portfolio-weight-track {
+  position: absolute;
+  inset: auto 8px .65rem;
+  overflow: visible;
+  height: 5px;
+  border-radius: 4px;
+}
+.allocation-ranked-table .portfolio-weight-track > span { border-radius: inherit; }
+.allocation-key { display: inline-block; font-weight: 400; margin-left: .45rem; font-size: .75rem; }
 .allocation-key i, .portfolio-weight-track .weight-target { display: inline-block; width: 2px; height: 12px; background: var(--text); }
 .allocation-key i { vertical-align: middle; margin-inline: 4px; }
-.allocation-key + .allocation-table-scroll .portfolio-weight { width: 100%; }
-.allocation-ranked-table .portfolio-weight-track:has(.weight-target) { position: relative; overflow: visible; height: 5px; margin-block: 3px; }
 .portfolio-weight-track .weight-target { position: absolute; top: 50%; transform: translate(-50%,-50%); box-shadow: 0 0 0 1px var(--surface); }
-.allocation-gap { display: grid; gap: 2px; font-size: 11px; color: var(--muted); margin-top: 4px; }
-.allocation-gap b { font-size: 12px; font-weight: 500; color: var(--text); }
+.allocation-gap { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .15rem .5rem; font: .75rem var(--font-ui); color: var(--muted); margin-top: 4px; }
+.allocation-gap b { font-weight: 500; color: var(--text); }
 .allocation-gap .outside { color: var(--warn); }
+
+@container (width < 520px) {
+  .allocation-ranked-table { table-layout: fixed; }
+  .allocation-ranked-table.port-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; padding-inline: .24rem; }
+  .allocation-category-button { max-width: 100%; gap: 4px; }
+  .allocation-symbols { max-width: 100%; margin-inline-start: 0; }
+  .allocation-key { margin-left: 0; }
+}

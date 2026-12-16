@@ -12,8 +12,13 @@ describe('the dividend ledger by month (dividends.css)', () => {
   // The automatic layout sized every column from the rows on screen, so opening or folding a month
   // moved the column headings; the box's scrollbar coming and going with the fold rescaled them too.
   it('fixes its columns and keeps the scrollbar lane, so no fold moves a heading', () => {
-    expect(CSS).toContain('.dividend-table { table-layout: fixed; min-width: 58rem; }')
+    expect(CSS).toContain('.dividend-table { table-layout: fixed; }')
     expect(CSS).toContain('.table-scroll.dividend-scroll { scrollbar-gutter: stable; }')
+  })
+
+  it('places a readable ledger beside the chart only when both panels fit', () => {
+    expect(CSS).toContain('@container page (width >= 720px) { .dividend-workspace:has(> .chart-card-slot) { grid-template-columns: minmax(0, 1.4fr) minmax(355px, 1fr); }')
+    expect(CSS).toContain('@container ledger (width < 340px)')
   })
 
   it('glides only where the browser can interpolate to auto and the reader allows motion', () => {

@@ -1505,7 +1505,7 @@ describe('PortfolioPage — tiles per view', () => {
     expect(screen.queryByText('Portfolio value')).toBeNull()
     // The Dividends card's own tiles are the Income row (Trailing 12-mo / YTD / Projected).
     const income = screen.getByRole('tabpanel', { name: 'Income' })
-    expect(within(income).getByRole('heading', { name: /Dividends/ })).toBeTruthy()
+    expect(within(income).getByRole('heading', { name: /Dividend ledger/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'Manage' }))
     expect(pageTiles()).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Allocation' }))

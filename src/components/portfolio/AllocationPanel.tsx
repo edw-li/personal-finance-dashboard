@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ALLOCATION_DIMENSIONS, displayLabel, fetchAllocationData, fetchClassifications, fetchEmployerExposure,
 } from '../../api/allocation'
@@ -8,7 +8,7 @@ import { errorDetail } from '../../api/client'
 import { withColorOf } from '../../charts/selection'
 import type { AllocationResponse, HoldingOut } from '../../types/api'
 import type { ChartSelection } from '../../types/metrics'
-import { formatCurrency, formatDate, formatPct, formatPoints, formatShares } from '../../utils/format'
+import { formatCurrency, formatCurrencyCompact, formatDate, formatPct, formatPoints, formatShares } from '../../utils/format'
 import ChartCard from '../ChartCard'
 import { useChartLink, type ChartLink } from '../useChartLink'
 import { useDetailPanel } from '../details/DetailPanelProvider'
@@ -17,7 +17,7 @@ import Segmented from '../shell/Segmented'
 import SelectionDetail from '../details/SelectionDetail'
 import TableScroll from '../TableScroll'
 import PortfolioWeight from './PortfolioWeight'
-import AllocationTargetEditor from './AllocationTargetEditor'
+import AllocationTargetEditor, { type AllocationTargetHandle } from './AllocationTargetEditor'
 import ClassificationEditor from './ClassificationEditor'
 import type { ClassificationEditorHandle } from './ClassificationEditor'
 import ClassifyButton from './ClassifyButton'
@@ -53,6 +53,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
   const [selection, setSelection] = useState<ChartSelection | null>(null)
   const closeSelection = useCallback(() => setSelection(null), [])
   const classificationsCard = useRef<ClassificationEditorHandle>(null)
+  const targetEditor = useRef<AllocationTargetHandle>(null)
   const detailPanel = useDetailPanel()
   const dataKey = `${owner ?? 'household'}:${dimension}`
   const scopeLabel = ownerScopeLabel(owner)
@@ -119,9 +120,9 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
     ], source: { href: scopedSource(), label: 'Open holdings' },
     context: { dimension, owner, classification: slice.is_unknown ? displayLabel(slice.key, 'Unknown', data?.by ?? dimension) : 'Classified', pricedDenominator: data?.total_market_value ?? null },
   })
+  const targetKeys = new Set(data?.target_set?.targets.map(target => target.key))
+  const outside = data?.drift.filter(row => targetKeys.has(row.key) && row.outside_tolerance).length ?? 0
   return <div className="allocation-workspace">
-    <div className="allocation-toolbar"><Segmented ariaLabel="Allocation dimension" variant="toggle" options={ALLOCATION_DIMENSIONS}
-      value={dimension} onChange={(next) => { setSelection(null); setDimension(next) }} /></div>
     {error && <p className="error-banner" role="alert">Could not load allocation: {error}. <button className="button" onClick={refresh}>Retry</button></p>}
     {/* ONE card (W1): the ranked table is the donut's legend, riding the ChartCard aside, so
         there is no twin card to stretch to the canvas height. */}
@@ -130,14 +131,28 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
       ariaLabel={`Portfolio allocation by ${dimension.replace('_', ' ')}`} option={option}
       empty={data?.slices.some((s) => Number(s.market_value) < 0) ? 'Review negative positions in the table before using allocation weights.' : 'No priced holdings yet.'}
       exportName={`allocation-${dimension}`} csv={data ? () => exposureCsv(data) : undefined}
-      height={330} busy={data === null && error === null} error={error}
+      controls={<div className="allocation-toolbar"><Segmented ariaLabel="Allocation dimension" variant="toggle" options={ALLOCATION_DIMENSIONS}
+        value={dimension} onChange={(next) => { setSelection(null); setDimension(next) }} /></div>}
+      renderPlot={plot => data && option
+        ? <AllocationFigure scope={scopeLabel} total={data.total_market_value} slices={slices} by={data.by}>{plot}</AllocationFigure>
+        : plot}
+      footer={data && <div className="allocation-footer">
+        <span>{data.target_set
+          ? `${outside} outside tolerance · gaps in percentage points`
+          : 'No active targets for this view'}</span>
+        <button type="button" className="button" aria-haspopup="dialog"
+          onClick={event => targetEditor.current?.open(event.currentTarget)}>
+          {data.draft_target_set ? 'Resume target draft' : data.target_set ? 'Edit allocation targets' : 'Set allocation targets'} →
+        </button>
+      </div>}
+      height={356} busy={data === null && error === null} error={error}
       instanceRef={link.instanceRef}
       onHover={({ dataIndex }) => link.fromChart(dataIndex === undefined ? undefined : slices[dataIndex]?.key)}
       onHoverEnd={link.clearChart}
       caption={data ? `${scopeLabel} · priced book ${formatCurrency(data.total_market_value)} · ${formatDate(data.as_of)}` : undefined}
       aside={data
         ? <AllocationAside data={data} link={link} slices={slices}
-            onSelect={(slice) => setSelection(sliceSelection(slice))} onClassify={classify} onSelectTicker={onSelectTicker} />
+            onSelect={(slice) => setSelection(sliceSelection(slice))} onSelectTicker={onSelectTicker} />
         : error === null ? <AllocationAsideGhost /> : undefined}
       selection={selection} onSelectionChange={setSelection} selectionScopeKey={dataKey}
       onDetailClose={closeSelection}
@@ -163,6 +178,12 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
           </div>}
         </>
       }} />
+    {classifiable && unknownSlice && unknownSlice.members.length > 0 && (
+      <div className="card allocation-review">
+        <span><strong>{formatCurrency(unknownSlice.market_value)} unclassified</strong> · {formatPct(unknownSlice.weight_pct, { signed: false })} of priced value</span>
+        <ClassifyButton count={unknownSlice.members.length} onClick={classify} />
+      </div>
+    )}
     {classificationError && <p className="error-banner">Classification records unavailable: {classificationError} <button className="button" onClick={refresh}>Retry</button></p>}
     {/* Directly after the allocation card, before the targets (spec §13). */}
     <ClassificationEditor ref={classificationsCard} classifications={classificationRows} onChanged={() => { refresh(); onClassificationsChanged?.() }}
@@ -174,7 +195,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
         const key = matches.find(index => slices[index].key === link.active) ?? matches[0]
         return link.row(slices[key].key, { seriesIndex: 0, dataIndex: matches })
       }} />
-    {data && <AllocationTargetEditor key={dataKey} data={data} owner={owner} onChanged={refresh}
+    {data && <AllocationTargetEditor ref={targetEditor} key={dataKey} data={data} owner={owner} onChanged={refresh}
       onClassify={classify} unclassifiedCount={unknownSlice?.members.length ?? 0} />}
     {employer?.owner === owner ? <EmployerPanel value={employer.data} onSelectTicker={onSelectTicker} /> : employerError?.owner === owner
       ? <p className="error-banner">Employer exposure unavailable: {employerError.message} <button className="button" onClick={refresh}>Retry</button></p> : null}
@@ -182,7 +203,7 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
 }
 
 // The aside's own ghost (P2 review round 5). Without it the card's body went from one column to
-// two the moment the payload landed — the donut jumped left under the reader. Bars only: the
+// two the moment the payload landed — the donut moved on screen. Bars only: the
 // coverage sentence and the ranked rows are the answer, and a ghost never pretends to know it.
 function AllocationAsideGhost() {
   return <div className="allocation-aside allocation-aside-ghost" aria-hidden="true">
@@ -196,24 +217,43 @@ function sliceColor(slice: ExposureSlice, index: number) {
   return slice.is_unknown ? 'var(--other-series)' : `var(--chart-${index % 8 + 1})`
 }
 
-// The donut's legend AND its table (spec §12 `aside`): coverage line, priced-book line, the
-// ranked categories (each name a button that selects the slice), the coverage warnings and the
-// Missing-quotes disclosure. The Unclassified row carries the classify action beneath it.
-function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, slices }: {
+// A visual key beside the ring. The table is the accessible, interactive equivalent.
+function AllocationFigure({ scope, total, slices, by, children }: {
+  scope: string
+  total: AllocationData['total_market_value']
+  slices: ExposureSlice[]
+  by: AllocationDimension
+  children: ReactNode
+}) {
+  return <div className="allocation-figure">
+    <div className="allocation-figure-heading"><strong>Priced holdings</strong><span>{scope}</span></div>
+    <div className="allocation-ring">
+      {children}
+      <div className="allocation-total" title={formatCurrency(total)}>
+        <strong>{formatCurrencyCompact(total)}</strong>Priced total
+      </div>
+    </div>
+    <div className="allocation-legend" aria-hidden="true">
+      {slices.map((slice, index) => <div key={slice.key}>
+        <i className="allocation-category-swatch" style={{ backgroundColor: sliceColor(slice, index) }} />
+        <span>{displayLabel(slice.key, slice.label, by)}</span>
+        <b>{formatPct(slice.weight_pct, { signed: false })}</b>
+      </div>)}
+    </div>
+  </div>
+}
+
+function AllocationAside({ data, onSelect, onSelectTicker, link, slices }: {
   data: AllocationData
   link: ChartLink<string>
   slices: ExposureSlice[]
   onSelect: (slice: ExposureSlice) => void
-  onClassify: () => void
   onSelectTicker: (ticker: string) => void
 }) {
   const { coverage } = data
   const active = data.target_set
   const targets = new Map(active?.targets.map(t => [t.key, t]))
   const drift = new Map(data.drift.map(d => [d.key, d]))
-  const outside = data.drift.filter(d => targets.has(d.key) && d.outside_tolerance).length
-  // The classify path belongs to the asset-class question alone (P2 review round 1).
-  const classifiable = data.by === 'asset_class'
   return <div className="allocation-aside">
     <p className="allocation-coverage-line">
       <b>{coverage.priced_count} of {coverage.holding_count}</b> holdings priced ·{' '}
@@ -227,23 +267,22 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
       {data.latest_quote_at !== data.as_of ? ` – ${formatDate(data.latest_quote_at)}` : ''}.
       {coverage.unpriced_count > 0 ? ' Missing-price value cannot be estimated from coverage counts.' : ''}
     </p>
-    {active && <div className="allocation-key">
-      <span><i aria-hidden="true" /> Active target</span>
-      <span>{outside} outside tolerance · gaps in percentage points</span>
-    </div>}
+
     {/* Capped at the donut's height beside it (2026-09-25 polish spec §3.6, PE-20; allocation.css):
         the list scrolls under its pinned header instead of resizing the card by up to 294px. */}
     <TableScroll label="Allocation categories" className="allocation-table-scroll">
       <table className="port-table allocation-ranked-table">
-        <thead><tr><th scope="col">Category</th><th scope="col" className="num">Value</th><th scope="col" className="num">Weight</th></tr></thead>
+        <thead><tr><th scope="col">Category</th><th scope="col" className="num">Value</th>
+          <th scope="col" className="num">Portfolio weight
+            {active && <span className="allocation-key"><i aria-hidden="true" /> Active target</span>}
+          </th></tr></thead>
         <tbody>{data.slices.map((slice, index) => {
           const sliceIndex = slices.indexOf(slice)
           const color = sliceColor(slice, sliceIndex < 0 ? index : sliceIndex)
           const target = targets.get(slice.key)
           const delta = drift.get(slice.key)
           const tickers = [...new Set(slice.members.map(member => member.ticker))].join(' · ')
-          return <Fragment key={slice.key}>
-            <tr className={slice.is_unknown ? 'allocation-unknown' : undefined}
+          return <tr key={slice.key} className={slice.is_unknown ? 'allocation-unknown' : undefined}
               {...(sliceIndex >= 0 && link.row(slice.key, { seriesIndex: 0, dataIndex: sliceIndex }))}>
               <th scope="row">
                 <button type="button" className="allocation-category-button" onClick={() => onSelect(slice)}>
@@ -267,10 +306,6 @@ function AllocationAside({ data, onSelect, onClassify, onSelectTicker, link, sli
                 </small>}
               </td>
             </tr>
-            {classifiable && slice.is_unknown && slice.members.length > 0 && <tr className="allocation-unknown allocation-classify-row">
-              <td colSpan={3}><ClassifyButton count={slice.members.length} onClick={onClassify} /></td>
-            </tr>}
-          </Fragment>
         })}</tbody>
       </table>
     </TableScroll>

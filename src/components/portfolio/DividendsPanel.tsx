@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent as ReactFocusEvent, ReactNode } from 'react'
 import { createDividend, deleteDividend, updateDividend } from '../../api/portfolio'
@@ -184,13 +184,9 @@ export default function DividendsPanel({
   // Only the CHART option is memoized (EChart keys its notMerge setOption on [option], so
   // a fresh object per keystroke in the form below would redraw it); the tiles are plain
   // numbers and memoizing them would buy nothing.
-  const [selectedMonth, setSelectedMonth] = useState('')
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null)
   const today = todayIso()
   const income = useMemo(() => monthlyIncomeSums(dividends, today) ?? [], [dividends, today])
-  const index = income.findIndex(item => item.month === selectedMonth)
-  const selected = income[index]
-  const previous = income[index - 1]
-  const chart = useMemo(() => monthlyIncomeOption(dividends, today, selected?.month), [dividends, today, selected?.month])
   const stats = incomeStats(dividends, todayIso())
   // The ledger as months (2026-09-24 table-scroll spec §4): 378 entries on production made this card
   // ~19 screens tall; grouped, it is one line a month inside a capped box.
@@ -209,6 +205,10 @@ export default function DividendsPanel({
     setSeeded(true)
     setOpen(new Set([firstOpen]))
   }
+  const index = income.findIndex(item => selectedMonth === null ? monthKeyOf(item.month) === firstOpen : item.month === selectedMonth)
+  const selected = income[index]
+  const previous = income[index - 1]
+  const chart = useMemo(() => monthlyIncomeOption(dividends, today, selected?.month), [dividends, today, selected?.month])
   const allOpen = months.every((month) => open.has(month.key))
   // The months gliding open or shut. Only a month line's own toggle glides; Expand all and Collapse all
   // change at once (GLIDE_ROWS says why), stopping any glide under way, and a month that opens any other
@@ -229,7 +229,8 @@ export default function DividendsPanel({
     setOpen(next)
   }
   const toggleMonth = (key: string) => {
-    if (selected && monthKeyOf(selected.month) === key && open.has(key)) setSelectedMonth('')
+    if (!open.has(key)) setSelectedMonth(income.find(row => monthKeyOf(row.month) === key)?.month ?? '')
+    else if (selected && monthKeyOf(selected.month) === key) setSelectedMonth('')
     const next = new Set(open)
     if (next.has(key)) next.delete(key)
     else next.add(key)
@@ -483,23 +484,23 @@ export default function DividendsPanel({
   }
 
   return (
-    <section className="card">
-      <h2 className="eyebrow">
-        Dividends
-        <InfoHint text="The dividend log. Refreshes write auto rows from real events — shares held on the ex-date × the per-share amount; manual entry covers manual-priced holdings and older history." />
-      </h2>
-      <p className="hint">
-        Refreshes log dividends automatically for auto-priced tickers — rows marked{' '}
-        <span className="badge">auto</span> are rewritten by refreshes, and deleting one
-        brings it back next run. Manual entry remains for manual-priced holdings and
-        history older than the refresh window. Auto amounts are recorded on the ex-date.
-      </p>
-      {(chart || stats.trailing12 !== null) && (
-        <>
-          <div className="kpi-row">
+    <div className="dividend-workspace">
+      {stats.trailing12 !== null && (
+        <ChartCard
+          inlineTools
+          title="Monthly dividend income"
+          hint="Dividend entries by recorded month over the trailing two years, quiet months at zero. Automatic records use ex-date estimates; manual records use the entered pay date."
+          ariaLabel="Bar chart of dividend income per month over the trailing two years"
+          option={chart}
+          empty="No dividends in the trailing two years."
+          exportName="dividends"
+          selectionUnit={SELECTION_UNITS.dividendIncome}
+          csv={() => monthlyIncomeCsv(dividends, todayIso())}
+          height={240}
+          lede={<div className="dividend-recorded">
             <StatTile
               label="Trailing 12-mo income"
-              value={stats.trailing12 === null ? '—' : formatCurrency(stats.trailing12)}
+              value={formatCurrency(stats.trailing12)}
               hint="Dividend entries in the last 12 months, including the current one. Automatic entries are ex-date estimates; manual entries use the entered pay date."
             />
             <StatTile
@@ -507,272 +508,285 @@ export default function DividendsPanel({
               value={stats.ytd === null ? '—' : formatCurrency(stats.ytd)}
               hint="Dividend entries this calendar year. Automatic entries use ex-date and do not confirm payment."
             />
-            <StatTile
-              label="Projected annual income"
-              value={annualIncome === null ? '—' : formatCurrency(annualIncome)}
-              hint="Each holding's trailing-12-month dividend rate × shares held, summed."
-            />
-          </div>
-          <ChartCard
-            inlineTools
-            title="Monthly dividend income"
-            hint="Dividend entries by recorded month over the trailing two years, quiet months at zero. Automatic records use ex-date estimates; manual records use the entered pay date."
-            ariaLabel="Bar chart of dividend income per month over the trailing two years"
-            option={chart}
-            empty="No dividends in the trailing two years."
-            exportName="dividends"
-            selectionUnit={SELECTION_UNITS.dividendIncome}
-            csv={() => monthlyIncomeCsv(dividends, todayIso())}
-            height={220}
-            onClick={event => {
-              if (event.dataIndex !== undefined && income[event.dataIndex]) pickMonth(income[event.dataIndex].month)
-            }}
-            footer={<div className="dividend-lookup">
-              <select className="field-input" aria-label="Inspect dividend month" value={selected?.month ?? ''}
-                onChange={event => pickMonth(event.target.value)}>
-                <option value="">Inspect a month</option>
-                {income.slice().reverse().map(row => <option key={row.month} value={row.month}>{formatMonth(row.month)}</option>)}
-              </select>
-              <span aria-live="polite">{selected ? <>
-                <strong>{formatCurrency(selected.amount)}</strong>
-                {previous && <> · {selected.amount > previous.amount ? '+' : ''}{formatCurrency(selected.amount - previous.amount)} vs {formatMonth(previous.month)}</>}
-                {!months.some(item => item.key === monthKeyOf(selected.month)) && ' · No recorded entries'}
-              </> : 'Select a month to reveal its ledger entries.'}</span>
-            </div>}
-          />
-        </>
+          </div>}
+          onClick={event => {
+            if (event.dataIndex !== undefined && income[event.dataIndex]) pickMonth(income[event.dataIndex].month)
+          }}
+          footer={<div className="dividend-lookup">
+            <select className="field-input" aria-label="Inspect dividend month" value={selected?.month ?? ''}
+              onChange={event => pickMonth(event.target.value)}>
+              <option value="">Inspect a month</option>
+              {income.slice().reverse().map(row => <option key={row.month} value={row.month}>{formatMonth(row.month)}</option>)}
+            </select>
+            <span aria-live="polite">{selected ? <>
+              <strong>{formatCurrency(selected.amount)}</strong>
+              {previous && <> · {selected.amount > previous.amount ? '+' : ''}{formatCurrency(selected.amount - previous.amount)} vs {formatMonth(previous.month)}</>}
+              {!months.some(item => item.key === monthKeyOf(selected.month)) && ' · No recorded entries'}
+            </> : 'Select a month to reveal its ledger entries.'}</span>
+          </div>}
+        />
       )}
-      <Dialog {...editor.dialogProps}>
-      {kept && (
-        // role=status: the cue appears in the same beat the focus jumps into the amount
-        // box, so a screen-reader user would otherwise never learn why the form is still
-        // full (InputsForm's live-region idiom). No new colors or motion — plain
-        // .drill-hint, per decision 7.
-        <p className="drill-hint" role="status" aria-live="polite">
-          Security, account and date kept — enter the next payment.
-        </p>
-      )}
-      <form
-        ref={editorRef}
-        onChangeCapture={() => { setError(null); saveState.clearError() }}
-        hidden={!editor.shown}
-        className="entry-form ledger-editor"
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <label>
-          Security
-          {/* disabled while editing: DividendUpdate carries no security_id, so the ticker a
-              stored payment belongs to is not editable — TransactionsPanel's rule. */}
-          <select
-            id="div-security"
-            value={form.security_id}
-            disabled={editingId !== null}
-            onChange={(e) => {
-              // The cue claims the security was kept; the moment it is changed the
-              // sentence stops being true, so it comes down with the change.
-              setKept(false)
-              setForm((f) => ({ ...f, security_id: e.target.value }))
-            }}
-          >
-            <option value="">Select…</option>
-            {securities.map((s) => (
-              <option key={s.id} value={s.id}>{s.ticker}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Account
-          {/* .field-input by hand: the shared chrome used to arrive from `.entry-form input`,
-              which is now select-only — every plain text control in this form states it. */}
-          {/* aria-label, not the wrapping label's text: the note below is a describedby, so
-              the box keeps announcing "Account" rather than the whole sentence. */}
-          <input className="field-input" list={accounts === null ? undefined : 'div-account-labels'} aria-label="Account" aria-describedby={accountNote === null ? undefined : 'div-account-note'} value={form.account} onChange={(e) => setForm((f) => ({ ...f, account: e.target.value }))} />
-          {/* Completions, not a fence: a genuinely new account is a legal thing to type, so
-              the box stays free text and the note below owns the consequence. No roster, no
-              list at all — an empty one is a dropdown arrow that opens on nothing. */}
-          {accounts !== null && (
-            <datalist id="div-account-labels">
-              {accounts.map((label) => (
-                <option key={label} value={label} />
-              ))}
-            </datalist>
-          )}
-          {accountNote !== null && (
-            <p className="hint" id="div-account-note">
-              {accountNote}
-            </p>
-          )}
-        </label>
-        <label>
-          Pay date
-          <input id="div-pay-date" className="field-input" type="date" value={form.pay_date} onChange={(e) => setForm((f) => ({ ...f, pay_date: e.target.value }))} />
-        </label>
-        <label>
-          Amount
-          <AmountInput id="div-amount" value={form.amount} onValueChange={(next) => setForm((f) => ({ ...f, amount: next }))} />
-        </label>
-        <label className="notes-field">
-          Notes
-          <input className="field-input" value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
-        </label>
-        <div className="form-actions">
-          <FormInsetClose inset={editor} what="new dividend" />
-          <FormInsetDiscard inset={editor} draft={draft} what="new dividend" onDiscard={cancelEdit} />
-          <SaveButton className="button button-primary" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
-            {/* The label is the second half of the carry-forward cue: "Add another" is what
-                a form still holding the last row's context is actually about to do. */}
-            {editingId !== null ? 'Save changes' : kept ? 'Add another' : 'Add dividend'}
-          </SaveButton>
-          <SaveStatus state={saveState} />
-          <FeedBanner error={error} />
-          {editingId !== null && (
-            <BusyButton className="button" type="button" inert={busy} onClick={cancelEdit}>Cancel</BusyButton>
-          )}
+      <section className="card dividend-ledger" aria-label="Dividend ledger">
+        <div className="card-title-row">
+          <h2 className="eyebrow">
+            Dividend ledger
+            <InfoHint text="The dividend log. Refreshes write auto rows from real events — shares held on the ex-date × the per-share amount; manual entry covers manual-priced holdings and older history." />
+          </h2>
+          <FormAddSlot inset={editor} label="+ Add dividend" draftKept={draft && !editor.shown} onOpen={() => feedback.reveal()} />
         </div>
-      </form>
-      </Dialog>
-      {dividends.length === 0 ? (
-        <p className="empty-note">No dividends recorded.</p>
-      ) : (
-        <>
-          <div className="dividend-months-bar">
-            <p className="hint">
-              {monthsLabel(months.length)} · {entriesLabel(dividends.length)}
-            </p>
-            {/* The find-in-page door: a folded month's rows are not rendered, so Ctrl+F reaches only
-                what is open (spec §4.2). A single month has nothing to fold. */}
-            {months.length > 1 && (
-              <button
-                type="button"
-                className="button"
-                onClick={() => {
-                  if (allOpen) setSelectedMonth('')
-                  setOpenMonths(allOpen ? new Set() : new Set(months.map((month) => month.key)), false)
-                }}
-              >
-                {allOpen ? 'Collapse all' : 'Expand all'}
-              </button>
+        <Dialog {...editor.dialogProps}>
+        {kept && (
+          // role=status: the cue appears in the same beat the focus jumps into the amount
+          // box, so a screen-reader user would otherwise never learn why the form is still
+          // full (InputsForm's live-region idiom). No new colors or motion — plain
+          // .drill-hint, per decision 7.
+          <p className="drill-hint" role="status" aria-live="polite">
+            Security, account and date kept — enter the next payment.
+          </p>
+        )}
+        <form
+          ref={editorRef}
+          onChangeCapture={() => { setError(null); saveState.clearError() }}
+          hidden={!editor.shown}
+          className="entry-form ledger-editor"
+          onSubmit={(e) => {
+            e.preventDefault()
+            submit()
+          }}
+        >
+          <label>
+            Security
+            {/* disabled while editing: DividendUpdate carries no security_id, so the ticker a
+                stored payment belongs to is not editable — TransactionsPanel's rule. */}
+            <select
+              id="div-security"
+              value={form.security_id}
+              disabled={editingId !== null}
+              onChange={(e) => {
+                // The cue claims the security was kept; the moment it is changed the
+                // sentence stops being true, so it comes down with the change.
+                setKept(false)
+                setForm((f) => ({ ...f, security_id: e.target.value }))
+              }}
+            >
+              <option value="">Select…</option>
+              {securities.map((s) => (
+                <option key={s.id} value={s.id}>{s.ticker}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Account
+            {/* .field-input by hand: the shared chrome used to arrive from `.entry-form input`,
+                which is now select-only — every plain text control in this form states it. */}
+            {/* aria-label, not the wrapping label's text: the note below is a describedby, so
+                the box keeps announcing "Account" rather than the whole sentence. */}
+            <input className="field-input" list={accounts === null ? undefined : 'div-account-labels'} aria-label="Account" aria-describedby={accountNote === null ? undefined : 'div-account-note'} value={form.account} onChange={(e) => setForm((f) => ({ ...f, account: e.target.value }))} />
+            {/* Completions, not a fence: a genuinely new account is a legal thing to type, so
+                the box stays free text and the note below owns the consequence. No roster, no
+                list at all — an empty one is a dropdown arrow that opens on nothing. */}
+            {accounts !== null && (
+              <datalist id="div-account-labels">
+                {accounts.map((label) => (
+                  <option key={label} value={label} />
+                ))}
+              </datalist>
+            )}
+            {accountNote !== null && (
+              <p className="hint" id="div-account-note">
+                {accountNote}
+              </p>
+            )}
+          </label>
+          <label>
+            Pay date
+            <input id="div-pay-date" className="field-input" type="date" value={form.pay_date} onChange={(e) => setForm((f) => ({ ...f, pay_date: e.target.value }))} />
+          </label>
+          <label>
+            Amount
+            <AmountInput id="div-amount" value={form.amount} onValueChange={(next) => setForm((f) => ({ ...f, amount: next }))} />
+          </label>
+          <label className="notes-field">
+            Notes
+            <input className="field-input" value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
+          </label>
+          <div className="form-actions">
+            <FormInsetClose inset={editor} what="new dividend" />
+            <FormInsetDiscard inset={editor} draft={draft} what="new dividend" onDiscard={cancelEdit} />
+            <SaveButton className="button button-primary" type="submit" state={saveState} inert={busy && saveState.status !== 'saving'}>
+              {/* The label is the second half of the carry-forward cue: "Add another" is what
+                  a form still holding the last row's context is actually about to do. */}
+              {editingId !== null ? 'Save changes' : kept ? 'Add another' : 'Add dividend'}
+            </SaveButton>
+            <SaveStatus state={saveState} />
+            <FeedBanner error={error} />
+            {editingId !== null && (
+              <BusyButton className="button" type="button" inert={busy} onClick={cancelEdit}>Cancel</BusyButton>
             )}
           </div>
-          <TableScroll className="dividend-scroll" label="Dividends by month" ref={boxRef}>
-            <table className="port-table dividend-table">
-              <thead>
-                <tr>
-                  <th>Ticker</th><th>Account</th><th>Recorded date</th>
-                  <th className="num">Amount</th><th>Source</th>
-                  <th className="num">Per share</th><th>Notes</th><th />
-                </tr>
-              </thead>
-              {months.map((month) => {
-                const isOpen = open.has(month.key)
-                const glide = glides.get(month.key)
-                const totalId = `dividend-month-total-${month.key}`
-                return (
-                  // One row group per month inside ONE table: the column grid stays shared, so the
-                  // amounts line up down the whole ledger.
-                  <tbody key={month.key} data-month={month.key}>
-                    {/* The whole line toggles for the mouse; the button is the keyboard's and the
-                        screen reader's control — its click bubbles here, so one toggle per press. */}
-                    <tr
-                      className="dividend-month-row"
-                      aria-current={selected && monthKeyOf(selected.month) === month.key ? 'true' : undefined}
-                      onClick={(event) => {
-                        uncoverMonth(event.currentTarget.closest('tbody'))
-                        toggleMonth(month.key)
-                      }}
-                    >
-                      <th scope="rowgroup" colSpan={3}>
-                        {/* Named "Sep 2026, 40 entries" — the comma is for the ear alone; without it
-                            the name runs "2026 40" together — and described by the month's total,
-                            which the toggle would otherwise never say. */}
-                        <button
-                          type="button"
-                          className="dividend-month-toggle"
-                          aria-expanded={isOpen}
-                          aria-describedby={totalId}
-                          onFocus={onLineFocus}
-                        >
-                          <ChevronRight size={14} aria-hidden="true" className="dividend-month-chevron" />
-                          <span className="dividend-month-label">{month.label}</span>
-                          <span className="visually-hidden">,</span>{' '}
-                          <span className="dividend-month-count">{entriesLabel(month.rows.length)}</span>
-                        </button>
-                      </th>
-                      <td className="num" id={totalId}>{formatCurrency(month.totalCents / 100)}</td>
-                      <td colSpan={4} />
-                    </tr>
-                    {(isOpen || glide === 'leave') &&
-                      (glide === undefined ? month.rows : month.rows.slice(0, GLIDE_ROWS)).map((d) => (
-                        // inert while folding: the rows are on their way out, so for the length of the
-                        // glide neither a Tab nor a screen reader finds them.
-                        <tr
-                          key={d.id}
-                          data-dividend-id={d.id}
-                          aria-current={editingId === d.id ? true : undefined}
-                          className={(editingId === d.id ? 'is-editing ' : '') + (
-                            glide === 'enter' ? 'dividend-entry is-entering'
-                              : glide === 'leave' ? 'dividend-entry is-leaving'
-                                : 'dividend-entry'
-                          )}
-                          inert={glide === 'leave'}
-                        >
-                          <Cell>{tickers.get(d.security_id) ?? '?'}</Cell>
-                          <Cell>{d.account ?? '—'}</Cell>
-                          <Cell>{formatDate(d.pay_date)}<span className="sub">{d.source === 'auto' ? ' · ex-date' : ' · entered pay date'}</span></Cell>
-                          <Cell className="num">{formatCurrency(d.amount)}</Cell>
-                          <Cell><span className="badge">{d.source === 'auto' ? 'auto' : 'manual'}</span></Cell>
-                          <Cell className="num">
-                            {d.per_share === null ? '—' : formatCurrency(d.per_share)}
-                            {d.shares_held !== null && (
-                              <span className="sub"> × {formatShares(d.shares_held)}</span>
+        </form>
+        </Dialog>
+        {dividends.length === 0 ? (
+          <p className="empty-note">No dividends recorded.</p>
+        ) : (
+          <>
+            <div className="dividend-months-bar">
+              <p className="hint">
+                {monthsLabel(months.length)} · {entriesLabel(dividends.length)}
+              </p>
+              {/* The find-in-page door: a folded month's rows are not rendered, so Ctrl+F reaches only
+                  what is open (spec §4.2). A single month has nothing to fold. */}
+              {months.length > 1 && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    if (allOpen) setSelectedMonth('')
+                    setOpenMonths(allOpen ? new Set() : new Set(months.map((month) => month.key)), false)
+                  }}
+                >
+                  {allOpen ? 'Collapse all' : 'Expand all'}
+                </button>
+              )}
+            </div>
+            <TableScroll className="dividend-scroll" label="Dividends by month" ref={boxRef}>
+              <table className="port-table dividend-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Security · date</th>
+                    <th scope="col" className="num">Amount</th>
+                    <th scope="col"><span className="visually-hidden">Actions</span></th>
+                  </tr>
+                </thead>
+                {months.map((month) => {
+                  const isOpen = open.has(month.key)
+                  const glide = glides.get(month.key)
+                  const totalId = `dividend-month-total-${month.key}`
+                  return (
+                    // One row group per month inside ONE table: the column grid stays shared, so the
+                    // amounts line up down the whole ledger.
+                    <tbody key={month.key} data-month={month.key}>
+                      {/* The whole line toggles for the mouse; the button is the keyboard's and the
+                          screen reader's control — its click bubbles here, so one toggle per press. */}
+                      <tr
+                        className="dividend-month-row"
+                        aria-current={selected && monthKeyOf(selected.month) === month.key ? 'true' : undefined}
+                        onClick={(event) => {
+                          uncoverMonth(event.currentTarget.closest('tbody'))
+                          toggleMonth(month.key)
+                        }}
+                      >
+                        <th scope="rowgroup">
+                          {/* Named "Sep 2026, 40 entries" — the comma is for the ear alone; without it
+                              the name runs "2026 40" together — and described by the month's total,
+                              which the toggle would otherwise never say. */}
+                          <button
+                            type="button"
+                            className="dividend-month-toggle"
+                            aria-expanded={isOpen}
+                            aria-describedby={totalId}
+                            onFocus={onLineFocus}
+                          >
+                            <ChevronRight size={14} aria-hidden="true" className="dividend-month-chevron" />
+                            <span className="dividend-month-label">{month.label}</span>
+                            <span className="visually-hidden">,</span>{' '}
+                            <span className="dividend-month-count">{entriesLabel(month.rows.length)}</span>
+                          </button>
+                        </th>
+                        <td className="num" id={totalId}>{formatCurrency(month.totalCents / 100)}</td>
+                        <td />
+                      </tr>
+                      {(isOpen || glide === 'leave') &&
+                        (glide === undefined ? month.rows : month.rows.slice(0, GLIDE_ROWS)).map((d) => (
+                          // inert while folding: the rows are on their way out, so for the length of the
+                          // glide neither a Tab nor a screen reader finds them.
+                          <tr
+                            key={d.id}
+                            data-dividend-id={d.id}
+                            aria-current={editingId === d.id ? true : undefined}
+                            className={(editingId === d.id ? 'is-editing ' : '') + (
+                              glide === 'enter' ? 'dividend-entry is-entering'
+                                : glide === 'leave' ? 'dividend-entry is-leaving'
+                                  : 'dividend-entry'
                             )}
-                          </Cell>
-                          <Cell className="notes-cell">{d.notes ?? ''}</Cell>
-                          {/* disabled={busy} on both: submit()'s .then closes over editingId and the
-                              form as they were when it fired, so a row action taken mid-flight is
-                              undone by the reset that lands after it — a seeded edit silently wiped,
-                              or worse, a PATCH aimed at whatever editingId the closure still holds.
-                              Shutting the row for the duration of a save is the cheap fix. */}
-                          <Cell className="row-actions">
-                            {/* aria-label: a row button named just "Edit"/"Delete" tells a
-                                screen-reader user nothing about what it acts on. Delete needs it
-                                MORE since the delete went instant (2026-08-25 polish §8): the
-                                confirm() sentence that used to name the row before anything
-                                happened is gone, so the button is the last chance to say it. */}
-                            <BusyButton
-                              className="button"
-                              type="button"
-                              inert={busy}
-                              data-edit
-                              aria-label="Edit this dividend"
-                              onClick={() => startEdit(d)}
-                            >
-                              Edit
-                            </BusyButton>
-                            <BusyButton
-                              className="button"
-                              type="button"
-                              inert={busy}
-                              data-delete
-                              aria-label="Delete this dividend"
-                              onClick={() => remove(d)}
-                            >
-                              Delete
-                            </BusyButton>
-                          </Cell>
-                        </tr>
-                      ))}
-                  </tbody>
-                )
-              })}
-            </table>
-          </TableScroll>
-        </>
+                            inert={glide === 'leave'}
+                          >
+                            <Cell>
+                              <b>{tickers.get(d.security_id) ?? '?'}</b> · {formatDate(d.pay_date)}
+                              <span className="dividend-source">
+                                <span>{d.source === 'auto' ? 'auto' : 'manual'}</span>
+                                {d.source === 'auto' ? ' · ex-date' : ' · entered pay date'}
+                                {d.account && <> · {d.account}</>}
+                              </span>
+                              {d.notes && <span className="dividend-notes">{d.notes}</span>}
+                            </Cell>
+                            <Cell className="num">
+                              {formatCurrency(d.amount)}
+                              <span className="dividend-basis">
+                                <span className="visually-hidden">Per share </span>
+                                <span>{d.per_share === null ? '—' : formatCurrency(d.per_share)}</span>
+                                {d.shares_held !== null && <span> × {formatShares(d.shares_held)}</span>}
+                              </span>
+                            </Cell>
+                            {/* disabled={busy} on both: submit()'s .then closes over editingId and the
+                                form as they were when it fired, so a row action taken mid-flight is
+                                undone by the reset that lands after it — a seeded edit silently wiped,
+                                or worse, a PATCH aimed at whatever editingId the closure still holds.
+                                Shutting the row for the duration of a save is the cheap fix. */}
+                            <Cell className="row-actions">
+                              {/* aria-label: a row button named just "Edit"/"Delete" tells a
+                                  screen-reader user nothing about what it acts on. Delete needs it
+                                  MORE since the delete went instant (2026-08-25 polish §8): the
+                                  confirm() sentence that used to name the row before anything
+                                  happened is gone, so the button is the last chance to say it. */}
+                              <BusyButton
+                                className="button"
+                                type="button"
+                                inert={busy}
+                                data-edit
+                                aria-label="Edit this dividend"
+                                onClick={() => startEdit(d)}
+                              >
+                                Edit
+                              </BusyButton>
+                              <BusyButton
+                                className="button"
+                                type="button"
+                                inert={busy}
+                                data-delete
+                                aria-label="Delete this dividend"
+                                title="Delete this dividend"
+                                onClick={() => remove(d)}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                              </BusyButton>
+                            </Cell>
+                          </tr>
+                        ))}
+                    </tbody>
+                  )
+                })}
+              </table>
+            </TableScroll>
+          </>
+        )}
+      </section>
+      {stats.trailing12 !== null && (
+        <div className="dividend-forecast">
+          <StatTile
+            label="Projected annual income"
+            value={annualIncome === null ? '—' : formatCurrency(annualIncome)}
+            delta="Estimate at current rates, separate from recorded entries."
+            hint="Each holding's trailing-12-month dividend rate × shares held, summed."
+          />
+        </div>
       )}
-      <FormAddSlot inset={editor} label="+ Add dividend" draftKept={draft && !editor.shown} onOpen={() => feedback.reveal()} />
-    </section>
+      <p className="hint dividend-explanation">
+        Refreshes log dividends automatically for auto-priced tickers — rows marked{' '}
+        <span className="badge">auto</span> are rewritten by refreshes, and deleting one
+        brings it back next run. Manual entry remains for manual-priced holdings and
+        history older than the refresh window. Auto amounts are recorded on the ex-date.
+      </p>
+    </div>
   )
 }

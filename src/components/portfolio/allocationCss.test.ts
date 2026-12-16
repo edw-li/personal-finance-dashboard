@@ -15,8 +15,14 @@ describe('the Allocation aside beside the donut (allocation.css)', () => {
   // nothing spills past the card.
   it('holds the aside at the plot height, the list flexing above a floor, the aside never below its content', () => {
     expect(CSS).toContain(
-      '@container (min-width: 900px) { .chart-card-slot .allocation-aside { display: flex; flex-direction: column; height: var(--chart-h); min-height: min-content; } .chart-card-slot .allocation-aside > .allocation-table-scroll { flex: 1 1 0; min-height: 10rem; } }',
+      '@container (min-width: 700px) { .chart-card-slot .allocation-aside { display: flex; flex-direction: column; height: var(--chart-h); min-height: min-content; } .chart-card-slot .allocation-aside > .allocation-table-scroll { flex: 1 1 0; min-height: 10rem; } }',
     )
+  })
+
+  it('puts the wider table before the ring at desktop widths without moving other charts', () => {
+    expect(CSS).toContain('.chart-card-with-aside:has(.allocation-aside) { grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr); }')
+    expect(CSS).toContain('.chart-card-aside:has(> .allocation-aside) { grid-area: 1 / 1; }')
+    expect(CSS).toContain('.chart-card-with-aside:has(.allocation-aside) > .chart-card-plot { grid-area: 1 / 2; }')
   })
 
   // The floor makes Missing quotes' own release redundant: an open list grows the aside by itself.
