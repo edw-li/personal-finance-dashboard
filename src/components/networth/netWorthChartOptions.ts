@@ -3,7 +3,7 @@
 // in NetWorthPage (it reads page state); only the parts worth unit-testing live here.
 import type { EChartsOption } from '../../charts/echarts'
 import { personSlot, slotColor } from '../../charts/entities'
-import { BAR_MARKS, LINE, STACK_WASH, cents, grid, moneyAxis, monthAxis, partialItemStyle, pctAxis } from '../../charts/grammar'
+import { BAR_MARKS, LINE, OVERLAY_WASH, STACK_WASH, cents, grid, moneyAxis, monthAxis, partialItemStyle, pctAxis } from '../../charts/grammar'
 import { FOCUS, legendFor } from '../../charts/legend'
 import { GROUP_COLORS, GROUP_LABELS, GROUP_ORDER, INK, MUTED, OTHER_SERIES_COLOR } from '../../charts/theme'
 import { MARK_LINE_LABEL, MARK_LINE_STYLE, anchorMonthLabel } from '../../charts/markLine'
@@ -255,6 +255,9 @@ export function netWorthStackOption({
           {
             ...stackMember(GROUP_LABELS.liability, '', GROUP_COLORS.liability, ts.group_totals.liability.map(Number)),
             stack: undefined,
+            // Not a member of the stack: it lies across the asset bands from zero, so it keeps the
+            // see-through wash and its own edge (grammar.ts OVERLAY_WASH).
+            ...OVERLAY_WASH,
             ...(material ? {} : { lineStyle: { width: 0 }, areaStyle: { opacity: 0 }, showSymbol: false }),
           },
         ]

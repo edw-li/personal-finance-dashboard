@@ -197,8 +197,18 @@ export const LINE = {
 
 /** The house visible-axis wash under a primary line (net-worth trend, portfolio value). */
 export const WASH = { areaStyle: { opacity: 0.12 } }
-/** A stacked-area member: hairline stroke, half-opaque fill (the net-worth stack). */
-export const STACK_WASH = { lineStyle: { width: 1 }, areaStyle: { opacity: 0.5 } }
+/** A stacked-area member (the net-worth stack): filled near full strength, so a band reads as the
+ *  colour its legend swatch and the bars one card over show (at half strength over the dark card
+ *  amber came out olive and pink maroon), with a hairline of the card's own colour between bands,
+ *  the edge BAR_MARKS gives a stacked bar. 85% and no more: Share % is fill from edge to edge and
+ *  must not become a wall, and the grid still shows through enough to read a level. The legend's
+ *  swatch is unaffected by the stroke: theme.ts draws it as a filled roundRect from the series
+ *  colour, never from this line. */
+export const STACK_WASH = { lineStyle: { width: 1, color: SURFACE }, areaStyle: { opacity: 0.85 } }
+/** An area laid OVER a stack instead of in it (net worth's liabilities, drawn from zero across the
+ *  asset bands): see-through, so the bands under it stay readable, and edged in its own colour,
+ *  since that edge is the level the reader is after. */
+export const OVERLAY_WASH = { lineStyle: { width: 1 }, areaStyle: { opacity: 0.5 } }
 
 /** Display-only rounding for DERIVED chart geometry — a stack segment, a running remainder,
  *  a rate × 100. Float arithmetic on the server's cent-quantized strings leaves dust

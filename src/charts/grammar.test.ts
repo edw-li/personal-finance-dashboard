@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { INK, MUTED, SURFACE } from './theme'
 import {
-  BAR_MARKS, GRID_VARIANTS, LINE, MONEY_GRID, STACK_WASH, WASH, capLabel, cents, compactMoney,
+  BAR_MARKS, GRID_VARIANTS, LINE, MONEY_GRID, OVERLAY_WASH, STACK_WASH, WASH, capLabel, cents, compactMoney,
   dateAxis, grid, isGridVariant, moneyAxis, monthAxis, niceStep, pctAxis, percentLabel, robustMax, roundTo, stagger,
 } from './grammar'
 
@@ -75,10 +75,13 @@ describe('marks', () => {
       emphasis: { focus: 'series', itemStyle: { borderColor: INK } },
     })
   })
-  it('LINE, WASH and STACK_WASH are the line-chart literals', () => {
+  it('LINE, WASH, STACK_WASH and OVERLAY_WASH are the line-chart literals', () => {
     expect(LINE).toEqual({ type: 'line', symbol: 'none', lineStyle: { width: 2 }, emphasis: { focus: 'series' } })
     expect(WASH).toEqual({ areaStyle: { opacity: 0.12 } })
-    expect(STACK_WASH).toEqual({ lineStyle: { width: 1 }, areaStyle: { opacity: 0.5 } })
+    // A band is filled near full strength so it matches its legend swatch, and edged in the card's
+    // colour as a stacked bar is; an area laid over the stack stays see-through with its own edge.
+    expect(STACK_WASH).toEqual({ lineStyle: { width: 1, color: SURFACE }, areaStyle: { opacity: 0.85 } })
+    expect(OVERLAY_WASH).toEqual({ lineStyle: { width: 1 }, areaStyle: { opacity: 0.5 } })
   })
   it('capLabel is the waterfall/cap direct-label block with the caller formatter', () => {
     const f = (p: { dataIndex: number }) => `#${p.dataIndex}`

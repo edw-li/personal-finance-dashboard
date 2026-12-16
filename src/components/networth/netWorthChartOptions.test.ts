@@ -58,7 +58,7 @@ describe('marriageMarkLine', () => {
 // ── The three builders lifted out of NetWorthPage (charts C2) ────────────────────────────
 import { tooltipRows } from '../../testing/tooltipRows'
 import { GRID_VARIANTS, compactMoney, partialItemStyle, percentLabel } from '../../charts/grammar'
-import { GROUP_COLORS, INK, MUTED, PALETTE } from '../../charts/theme'
+import { GROUP_COLORS, INK, MUTED, PALETTE, SURFACE } from '../../charts/theme'
 import type { AccountGroup, AccountOut, NetWorthTimeseries, PersonOut } from '../../types/api'
 import { liabilitiesMaterial, netWorthStackOption } from './netWorthChartOptions'
 
@@ -101,7 +101,7 @@ interface SeriesLike {
   stack?: string
   color?: string
   z?: number
-  lineStyle?: { width?: number }
+  lineStyle?: { width?: number; color?: string }
   areaStyle?: { opacity?: number }
   emphasis?: { focus?: string }
   markLine?: unknown
@@ -126,8 +126,11 @@ describe('netWorthStackOption — By group', () => {
     ])
     expect(option.series.slice(0, 6).every((s) => s.stack === 'assets')).toBe(true)
     expect(option.series[0].color).toBe(GROUP_COLORS.cash)
-    expect(option.series[0].lineStyle).toEqual({ width: 1 })
-    expect(option.series[0].areaStyle).toEqual({ opacity: 0.5 })
+    // Bands at near full strength with the card's hairline between them (2026-12-15 idea 10)…
+    expect(option.series.slice(0, 6).every((s) => s.lineStyle?.color === SURFACE && s.lineStyle.width === 1 && s.areaStyle?.opacity === 0.85)).toBe(true)
+    // …and liabilities, which lies over them, see-through and edged in its own colour.
+    expect(option.series[6].lineStyle).toEqual({ width: 1 })
+    expect(option.series[6].areaStyle).toEqual({ opacity: 0.5 })
     expect(option.series[0].emphasis).toEqual({ focus: 'series' }) // §9
     expect(option.series[6].stack).toBeUndefined()
     expect(option.series[7]).toMatchObject({ color: INK, z: 10, lineStyle: { width: 2.5 } })
