@@ -57,9 +57,9 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Look at a past profile',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'In **Timeline**, expand a change to compare it with the previous profile for that person.',
-          'For a side-by-side view, select **Full table** and use **Jump to** to find pay, contributions, withholding, benefits or notes.',
-          'Press a row’s date chip — the page moves to **Summary** and reads that profile.',
+          'The table starts with the profile in effect selected. Choose another row to compare it with the previous profile for that person.',
+          'Choose **Hide comparison** for more table space. Use **Jump to** to find pay, contributions, withholding, benefits or notes.',
+          'Choose the **Effective** date to open that profile in **Summary**.',
           'Press **Show the current profile** to return to the one in force today.',
         ],
         to: '/paycheck?section=profiles',

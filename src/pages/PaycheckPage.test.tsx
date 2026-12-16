@@ -405,16 +405,60 @@ vi.mock('../api/lifecycle', () => ({ undoBatch: vi.fn().mockResolvedValue({}) })
 
 const confirmSpy = vi.spyOn(window, 'confirm')
 
-it('summarizes consecutive profiles, keeping the full comparison table available', async () => {
+it('opens the full table on the current profile and separates comparing from following its date', async () => {
   renderPage('/paycheck?section=profiles')
-  const edit = await screen.findByRole('button', { name: 'Edit the profile effective Jan 1, 2026' })
-  const summary = edit.closest('tr')!.querySelector('summary')!
-  expect(summary.textContent).toContain('$162,000.00 → $188,930.00')
-  fireEvent.click(summary)
-  expect(summary.parentElement!.textContent).toContain('10% → 13%')
-  fireEvent.click(screen.getByRole('button', { name: 'Full table' }))
+  const current = await screen.findByRole('radio', { name: 'Compare profile effective Jan 1, 2026' })
+  const first = screen.getByRole('radio', { name: 'Compare profile effective Jan 1, 2025' })
+  expect((current as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Timeline' })).toBeNull()
   expect(screen.getByRole('group', { name: 'Jump to profile columns' })).toBeTruthy()
-  expect(document.querySelector('.paycheck-scroll .profile-differences')).toBeNull()
+  const panel = screen.getByLabelText('Profile comparison')
+  expect(panel.textContent).toContain('$162,000.00')
+  expect(panel.textContent).toContain('$188,930.00')
+  expect(panel.textContent).toContain('+$26,930.00')
+  expect(panel.textContent).toContain('+3 pp')
+  expect(panel.textContent).toContain('−4 pp')
+  const requests = vi.mocked(fetchBreakdown).mock.calls.length
+  fireEvent.click(first.closest('tr')!.querySelector('td.num')!)
+  expect(panel.textContent).toContain('Initial profile')
+  expect((first as HTMLInputElement).checked).toBe(true)
+  expect(vi.mocked(fetchBreakdown).mock.calls).toHaveLength(requests)
+  fireEvent.click(screen.getByRole('button', { name: 'Hide comparison' }))
+  expect(screen.queryByLabelText('Profile comparison')).toBeNull()
+  fireEvent.click(current)
+  expect(screen.getByLabelText('Profile comparison').textContent).toContain('What changed')
+  fireEvent.click(screen.getByRole('button', { name: 'Show the breakdown for Jan 1, 2025' }))
+  expect((current as HTMLInputElement).checked).toBe(true)
+  await waitFor(() => expect(vi.mocked(fetchBreakdown).mock.calls.at(-1)?.[0]).toBe(profile2025.id))
+})
+
+it('compares each person against the immediately earlier date and distinguishes a missing rate from zero', async () => {
+  vi.mocked(fetchProfiles).mockResolvedValueOnce([
+    { ...profile2026, id: 3, in_force: false, effective_date: '2090-01-01' },
+    { ...profile2026, fed_withholding_pct: '0.000000000' },
+    { ...profile2025, id: 4, person_id: 2, annual_salary: '999.00', effective_date: '2025-12-01' },
+    profile2025,
+  ])
+  renderPage('/paycheck?section=profiles')
+  const panel = await screen.findByLabelText('Profile comparison')
+  expect(panel.textContent).toContain('Jan 1, 2026 vs Jan 1, 2025')
+  expect(panel.textContent).not.toContain('$999.00')
+  const rate = within(panel).getByText('Federal withholding').closest('div')!
+  expect(rate.textContent).toContain('Not entered')
+  expect(rate.textContent).toContain('0%')
+  expect(rate.querySelector('.profile-delta')).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Compare profile effective Jan 1, 2090' }))
+  expect(panel.textContent).toContain('Jan 1, 2090 vs Jan 1, 2026')
+})
+
+it('labels unchanged consecutive profiles without fabricating a delta', async () => {
+  vi.mocked(fetchProfiles).mockResolvedValueOnce([
+    profile2026, { ...profile2026, id: 4, in_force: false, effective_date: '2025-06-01' },
+  ])
+  renderPage('/paycheck?section=profiles')
+  const panel = await screen.findByLabelText('Profile comparison')
+  expect(panel.textContent).toContain('No settings changed')
+  expect(panel.querySelector('.profile-delta')).toBeNull()
 })
 
 it('focuses a newly created profile after its list reloads', async () => {
@@ -719,7 +763,7 @@ describe('PaycheckPage — the waterfall', () => {
     expect(
       await screen.findByText('paycheck profile not found — choose an available row in Profiles.'),
     ).toBeTruthy()
-    expect(screen.getByText('$188,930.00')).toBeTruthy()
+    expect(screen.getByText('$188,930.00', { selector: '.paycheck-scroll td' })).toBeTruthy()
   })
 
   it('keeps a breakdown failure off the profiles table', async () => {
@@ -730,7 +774,7 @@ describe('PaycheckPage — the waterfall', () => {
     // earlier waterfall for one to be about.
     expect(await screen.findByText("Couldn't load the breakdown — the server had a problem (HTTP 503)")).toBeTruthy()
     // Independent loads: the table answered and is untouched.
-    expect(screen.getByText('$188,930.00')).toBeTruthy()
+    expect(screen.getByText('$188,930.00', { selector: '.paycheck-scroll td' })).toBeTruthy()
   })
 
   it('says the breakdown may be behind when a RELOAD fails, and keeps it on screen', async () => {
@@ -2281,7 +2325,7 @@ describe('PaycheckPage — loading', () => {
     expect(await screen.findByText("Couldn't load the profiles — the server had a problem (HTTP 503)")).toBeTruthy()
     // One banner for the page needs no disambiguating label (motion spec §9).
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('$188,930.00')).toBeTruthy()
+    expect(await screen.findByText('$188,930.00', { selector: '.paycheck-scroll td' })).toBeTruthy()
     expect(screen.queryByText("Couldn't load the profiles — the server had a problem (HTTP 503)")).toBeNull()
   })
 
@@ -2306,7 +2350,7 @@ describe('PaycheckPage — loading', () => {
         "Couldn't load the profiles — the server had a problem (HTTP 503). Showing earlier data for the profiles.",
       ),
     ).toBeTruthy()
-    expect(screen.getByText('$188,930.00')).toBeTruthy()
+    expect(screen.getByText('$188,930.00', { selector: '.paycheck-scroll td' })).toBeTruthy()
     // The draft rode out the failed reload in the parked form, and the slot still says so.
     expect(field('Notes').value).toBe('half-typed profile')
     expect(newProfileSlot().textContent).toBe('+ New profile · draft kept')

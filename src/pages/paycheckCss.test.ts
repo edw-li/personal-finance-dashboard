@@ -167,9 +167,8 @@ describe('PaycheckPage.css — the history’s rows move (2026-12-09 dialog poli
     expect(declarationsFor('.paycheck-scroll .data-table:has(td.row-actions) th:last-child')).toContain(
       'box-shadow: -1px 0 0 transparent;',
     )
-    // The actions cells are flex boxes, not table cells: their own hairline (panels.css) was always
-    // drawn, and nothing here reaches it.
-    expect(declarationsFor('.paycheck-page .row-actions')).toContain('display: flex;')
+    // Pinned actions fill the row even when a date carries a second status line.
+    expect(declarationsFor('.paycheck-page .row-actions')).toContain('display: table-cell;')
     expect(() => declarationsFor('.paycheck-scroll .data-table td.row-actions')).toThrow()
   })
 })

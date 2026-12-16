@@ -1,4 +1,4 @@
-import Segmented from '../components/shell/Segmented'
+import { ArrowRight, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { todayIso } from '../utils/months'
 import BusyButton from '../components/feedback/BusyButton'
 import { SaveButton } from '../components/feedback/SaveButton'
@@ -555,13 +555,22 @@ const PROFILE_FIELDS: Record<Exclude<keyof ProfileFormState, 'effective_date'>, 
   hsa_dependents: 'Dependents', notes: 'Notes',
 }
 
-function ProfileChanges({ value, previous, draft = false }: {
-  value: ProfileFormState
-  previous?: PaycheckProfileOut
-  draft?: boolean
-}) {
+type ProfileField = keyof typeof PROFILE_FIELDS
+
+function profileDelta(key: ProfileField, before: string, after: string) {
+  if (key === 'notes' || key === 'hsa_coverage' || !before || !after) return null
+  const difference = Number(after) - Number(before)
+  if (!Number.isFinite(difference) || difference === 0) return null
+  const sign = difference > 0 ? '+' : '−'
+  const amount = Math.abs(difference)
+  if (key.endsWith('_pct') || key.startsWith('match_rate')) return sign + Number(amount.toFixed(7)) + ' pp'
+  if (key === 'pay_periods_per_year' || key === 'hsa_dependents') return sign + amount
+  return sign + formatCurrency(amount)
+}
+
+function profileRows(value: ProfileFormState, previous?: PaycheckProfileOut) {
   const before = previous && formFrom(previous)
-  const rows = (Object.keys(PROFILE_FIELDS) as (keyof typeof PROFILE_FIELDS)[]).map(key => {
+  return (Object.keys(PROFILE_FIELDS) as ProfileField[]).map(key => {
     const percent = key.endsWith('_pct') || key.startsWith('match_rate')
     const format = (raw: string) => {
       if (raw === '' || raw == null) return 'Not entered'
@@ -576,21 +585,56 @@ function ProfileChanges({ value, previous, draft = false }: {
     const now = format(value[key])
     return { key, label: PROFILE_FIELDS[key], was, now, changed: was !== now }
   })
+}
+
+function DraftChanges({ value, previous }: { value: ProfileFormState; previous?: PaycheckProfileOut }) {
+  const rows = profileRows(value, previous)
   const changes = rows.filter(r => r.changed)
   const same = rows.filter(r => !r.changed)
-  const first = changes[0]
   return <details className="profile-differences">
-    <summary>{draft ? `Review settings · ${changes.length} changed · ${same.length} unchanged` :
-      !previous ? 'Initial profile' : first ?
-        `${first.label}${first.key === 'notes' ? ' changed' : ' · ' + first.was + ' → ' + first.now}${changes.length > 1 ? ' · +' + (changes.length - 1) + ' more' : ''}` :
-        'No field changes'}</summary>
-    {previous && <p>Compared with {formatDate(previous.effective_date)}{draft && value.effective_date && value.effective_date !== previous.effective_date &&
+    <summary>{`Review settings · ${changes.length} changed · ${same.length} unchanged`}</summary>
+    {previous && <p>Compared with {formatDate(previous.effective_date)}{value.effective_date && value.effective_date !== previous.effective_date &&
       ` · Takes effect ${formatDate(value.effective_date)}`}</p>}
     <dl>{changes.map(row => <div key={row.key}>
       <dt>{row.label}</dt><dd>{previous && <>{row.was} → </>}{row.now}</dd>
     </div>)}</dl>
-    {draft && same.length > 0 && <p>Unchanged · {same.map(r => r.label).join(', ')}</p>}
+    {same.length > 0 && <p>Unchanged · {same.map(r => r.label).join(', ')}</p>}
   </details>
+}
+
+function ProfileComparison({ profile, previous }: { profile: PaycheckProfileOut; previous?: PaycheckProfileOut }) {
+  const value = formFrom(profile)
+  const before = previous && formFrom(previous)
+  const changes = previous ? profileRows(value, previous).filter(row => row.changed) : []
+  return (
+    <aside className="profile-comparison" aria-label="Profile comparison" id="profile-comparison">
+      <div aria-live="polite" aria-atomic="true">
+        <h3 className="form-card-title">{previous ? 'What changed' : 'Initial profile'}</h3>
+        <p className="profile-comparison-date">
+          {previous ? `${formatDate(profile.effective_date)} vs ${formatDate(previous.effective_date)}`
+            : `Effective ${formatDate(profile.effective_date)}`}
+        </p>
+        {!previous ? <p className="drill-hint">This is the first profile for this person.</p>
+          : changes.length === 0 ? <p className="drill-hint">No settings changed since the previous profile.</p>
+          : <span className="visually-hidden">{changes.length} changed settings</span>}
+      </div>
+      {before && changes.length > 0 && (
+        <dl key={profile.id} className="profile-comparison-list" tabIndex={0} aria-label="Changed settings">
+          {changes.map(({ key, label, was, now }) => {
+            const delta = profileDelta(key, before[key], value[key])
+            return (
+              <div key={key}>
+                <dt>{label}{delta && <span className="profile-delta">{delta}</span>}</dt>
+                <dd><span>{was}</span> <span aria-hidden="true">→</span><span className="visually-hidden"> to </span> <strong>{now}</strong></dd>
+              </div>
+            )
+          })}
+        </dl>
+      )}
+      {changes.some(row => row.key.endsWith('_pct') || row.key.startsWith('match_rate')) &&
+        <p className="drill-hint">Rate changes are in percentage points (pp).</p>}
+    </aside>
+  )
 }
 
 function ProfilesPanel({
@@ -628,14 +672,18 @@ function ProfilesPanel({
   openOnMount?: boolean
 }) {
   const latest = latestOf(profiles)
-  const [historyMode, setHistoryMode] = useState<'timeline' | 'table'>('timeline')
+  // Inspection is independent of the profile pinned in Summary. Choose by id so a
+  // refresh cannot move the comparison onto a different row, or across people.
+  const [inspection, setInspection] = useState<number | null>(null)
+  const [comparisonOpen, setComparisonOpen] = useState(true)
   const today = todayIso()
-  const prevById = new Map<number, PaycheckProfileOut | undefined>()
-  const byPerson = new Map<number, PaycheckProfileOut>()
-  for (const p of [...profiles].sort((a,b) => a.effective_date.localeCompare(b.effective_date))) {
-    prevById.set(p.id, byPerson.get(p.person_id))
-    byPerson.set(p.person_id, p)
-  }
+  const earliest = profiles.reduce<PaycheckProfileOut | undefined>((first, p) =>
+    !first || p.effective_date < first.effective_date ? p : first, undefined)
+  const inForce = profiles.find(profile => profile.in_force)
+  const compared = profiles.find(profile => profile.id === inspection) ?? inForce
+    ?? latestOf(profiles.filter(profile => profile.effective_date <= today)) ?? earliest
+  const previous = compared && latestOf(profiles.filter(profile =>
+    profile.person_id === compared.person_id && profile.effective_date < compared.effective_date))
   // Seeded from the FIRST payload and never re-seeded: the panel is not remounted on a
   // reload, so a replaced `profiles` array cannot clobber typed work (TaxesPage's editors).
   const [form, setForm] = useState<ProfileFormState>(() => initialForm ?? newProfileForm(latest))
@@ -662,6 +710,25 @@ function ProfilesPanel({
   // hook; a null ref (no rows yet, no table) is a no-op.
   const scrollRef = useRef<HTMLDivElement>(null)
   useScrollEdges(scrollRef)
+  function revealComparison() {
+    requestAnimationFrame(() => {
+      const table = scrollRef.current
+      const panel = document.getElementById('profile-comparison')
+      if (!table || !panel || !panel.offsetWidth) return
+      const bounds = panel.getBoundingClientRect()
+      // Bring a stacked comparison into view after a choice, leaving the table in reach.
+      if (bounds.top >= table.getBoundingClientRect().bottom && bounds.bottom > window.innerHeight) {
+        panel.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
+      }
+    })
+  }
+
+  function inspect(id: number) {
+    setInspection(id)
+    setComparisonOpen(true)
+    revealComparison()
+  }
+
   function jumpToColumns(group: string) {
     const viewport = scrollRef.current
     const column = viewport?.querySelector(`th[data-group="${group}"]`)
@@ -1010,160 +1077,182 @@ function ProfilesPanel({
     <section className="card">
       <h2 className="eyebrow">
         Profile history
-        <InfoHint text="One profile per comp change; the breakdown uses the profile in force today unless a row is pinned. Percentages are entered as percents (13 = 13%) and stored as fractions with nine decimal places; withholding is a tax rather than a contribution, so it is not part of the 100% check." />
+        <InfoHint text="A new profile starts as a copy of the latest one. Summary uses the profile in force today unless a date is pinned. Percentages are entered as percents (13 = 13%) and stored as fractions with nine decimal places; withholding is a tax rather than a contribution, so it is not part of the 100% check." />
       </h2>
-      {/* Two sentences (2026-09-13 polish spec §14; audit C7): the percent/fraction rule the
-          intro used to repeat lives in the heading's hint, once. They are the card's rules line
-          (2026-12-08 manage tabs redesign spec §1.5) as they stand: they already fit. */}
       <p className="drill-hint form-rules">
-        One row per comp change, newest first. A new profile starts as a copy of the latest
-        one — change what moved and give it the date it takes effect on.
+        One row per comp change, newest first. Select a row to compare it with the previous profile.
+        Choose its effective date to open Summary.
       </p>
-      {/* The scroller renders before its first row: useScrollEdges reads the ref ONCE, at
-          mount, so a wrapper that only appears with the first row would never arm (lead note,
-          2026-09-13). Empty, it is a zero-height `overflow-x: auto` box. */}
-      {profiles.length > 0 && <Segmented variant="toggle" size="sm" ariaLabel="Profile history view"
-        options={[{ value: 'timeline', label: 'Timeline' }, { value: 'table', label: 'Full table' }]}
-        value={historyMode} onChange={setHistoryMode} />}
-      {profiles.length > 0 && historyMode === 'table' && <div className="profile-jumps" role="group" aria-label="Jump to profile columns">
-        <span>Jump to</span>
-        {['Pay', 'Contributions', 'Withholding', 'Benefits', 'Notes'].map(group => (
-          <button key={group} type="button" onClick={() => jumpToColumns(group)}>{group}</button>
-        ))}
-      </div>}
-      <div className="paycheck-scroll" data-history={historyMode} ref={scrollRef} tabIndex={profiles.length && historyMode === 'table' ? 0 : undefined}
-        role="region" aria-label="Profile history columns">
-        {profiles.length > 0 && (
-          <table className="data-table">
-            <thead>
-              <tr>
-                {/* Sticky left, the actions sticky right (panels.css, spec §7): the identity and
-                    the row's controls frame a scrollable middle at every width. */}
-                <th className="col-identity">Effective</th>
-                <th data-group="Pay" className="num">Salary</th>
-                <th className="num">Periods</th>
-                <th data-group="Contributions" className="num">Traditional</th>
-                <th className="num">Roth</th>
-                <th className="num">After-tax</th>
-                <th className="num">ESPP</th>
-                <th data-group="Withholding" className="num">Withholding</th>
-                <th className="num">Withholding (fed)</th>
-                <th className="num">Withholding (state)</th>
-                <th data-group="Benefits" className="num">Dental &amp; vision</th>
-                <th className="num">HSA</th>
-                <th>HSA coverage</th>
-                <th data-group="Notes">Notes</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {profiles.map((profile) => (
-                <tr
-                  key={profile.id} data-profile-id={profile.id} aria-current={editingId === profile.id ? true : undefined}
-                  className={profile.id === editingId ? 'is-editing' : undefined}
-                >
-                  <td className="col-identity">
-                    {/* The date cell IS the selector: pressing it moves the waterfall
-                        above to this profile. `shownId` comes from the breakdown payload,
-                        so the server's own default is what lights up on arrival. */}
-                    <button
-                      type="button"
-                      className={profile.id === shownId ? 'chip active' : 'chip'}
-                      aria-pressed={profile.id === shownId}
-                      aria-label={`Show the breakdown for ${formatDate(profile.effective_date)}`}
-                      onClick={() => onSelect(profile.id)}
-                    >
-                      {formatDate(profile.effective_date)}
-                    </button>
-                    {historyMode === 'timeline' && <>
-                      <span className="profile-when" data-current={profile.in_force || undefined}>
-                        {profile.in_force ? 'In effect' : profile.effective_date > today ? 'Future' : profile.in_force === false ? 'Previous' : 'Status pending'}
-                        {pinnedId === profile.id && ' · Pinned'}
-                      </span>
-                      <ProfileChanges value={formFrom(profile)} previous={prevById.get(profile.id)} />
-                    </>}
-                  </td>
-                  <td className="num">{formatCurrency(profile.annual_salary)}</td>
-                  <td className="num">{profile.pay_periods_per_year}</td>
-                  <td className="num">{formatPct(profile.trad_401k_pct, { signed: false })}</td>
-                  <td className="num">{formatPct(profile.roth_401k_pct, { signed: false })}</td>
-                  <td className="num">
-                    {formatPct(profile.after_tax_401k_pct, { signed: false })}
-                  </td>
-                  <td className="num">{formatPct(profile.espp_pct, { signed: false })}</td>
-                  <td className="num">
-                    {formatPct(profile.withholding_pct, { signed: false })}
-                  </td>
-                  {/* An em dash on a null, by formatPct's own rule — never "0.0%": these
-                      two are unentered until a paystub says otherwise, and a confident zero
-                      would read as a rate somebody typed. */}
-                  <td className="num">
-                    {formatPct(profile.fed_withholding_pct, { signed: false })}
-                  </td>
-                  <td className="num">
-                    {formatPct(profile.state_withholding_pct, { signed: false })}
-                  </td>
-                  <td className="num">{formatCurrency(profile.dental_vision_per_check)}</td>
-                  <td className="num">{formatCurrency(profile.hsa_per_check)}</td>
-                  {/* The stored tier in the plan's words. The map is total over the union,
-                      so the `??` only ever answers a payload from a newer server. */}
-                  <td>{COVERAGE_LABELS.get(profile.hsa_coverage) ?? profile.hsa_coverage}</td>
-                  {/* The cell ellipsises a long note (PaycheckPage.css), so the full text
-                      is the hover title — `undefined`, never null, or React would render a
-                      literal title="null" on every unnoted row. */}
-                  <td className="paycheck-notes-cell" title={profile.notes ?? undefined}>
-                    {profile.notes ?? '—'}
-                  </td>
-                  <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Edit the profile effective ${formatDate(
-                        profile.effective_date,
-                      )}`}
-                      aria-haspopup="dialog"
-                      data-edit inert={busy} onClick={() => startEdit(profile)}
-                    >
-                      Edit
-                    </BusyButton>
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete the profile effective ${formatDate(
-                        profile.effective_date,
-                      )}`}
-                      disabled={busy}
-                      data-delete onClick={() => remove(profile)}
-                    >
-                      Delete
-                    </BusyButton>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-      {/* A SIBLING of the scroller, not a child of it: fifteen columns overflow the strip,
-          and a control parked at the end of a horizontally scrolled one is a control the
-          user has to go looking for sideways. It belongs to the table as a whole. */}
-      {profiles.length > 0 && pinnedId !== null && (
-        <button
-          type="button"
-          className="button paycheck-current"
-          aria-label="Show the current profile"
-          onClick={onShowCurrent}
-        >
-          Show the current profile
-        </button>
+      {profiles.length > 0 && (
+        <div className="profile-toolbar">
+          <div className="profile-jumps" role="group" aria-label="Jump to profile columns">
+            <span>Jump to</span>
+            {['Pay', 'Contributions', 'Withholding', 'Benefits', 'Notes'].map(group => (
+              <button key={group} type="button" onClick={() => jumpToColumns(group)}>{group}</button>
+            ))}
+          </div>
+          <button type="button" className="button profile-compare-toggle"
+            aria-expanded={comparisonOpen} aria-controls={comparisonOpen ? 'profile-comparison' : undefined}
+            onClick={() => {
+              if (!comparisonOpen) revealComparison()
+              setComparisonOpen(open => !open)
+            }}>
+            {comparisonOpen ? <PanelRightClose size={15} aria-hidden="true" /> : <PanelRightOpen size={15} aria-hidden="true" />}
+            {comparisonOpen ? 'Hide comparison' : 'Show comparison'}
+          </button>
+        </div>
       )}
-      {/* "+ New profile" (2026-12-08 manage tabs redesign spec §1.1, §3.1): the slot under the
-          history. It opens the form in a dialog and always stays, behind the scrim while the dialog
-          is open: Close, Escape and × hand the caret back to it, from a dialog a remount opened too
-          (an Apply's, the Summary's "Add a profile").
-          While the form holds an unsaved add draft it reads "+ New profile · draft kept". The
-          dialog's opening focus puts the caret on the date — the box an Edit focuses too (spec §1.2). */}
-      <FormAddSlot inset={dialog} label="+ New profile" draftKept={feedback.dirty && editingId === null} />
+      <div className="profile-workspace" data-open={!!compared && comparisonOpen}>
+        <div className="profile-ledger">
+          {/* The scroll-edge observer needs the scroller mounted even when the list is empty. */}
+          <div className="paycheck-scroll" ref={scrollRef} tabIndex={profiles.length ? 0 : undefined}
+            role="region" aria-label="Profile history columns">
+            {profiles.length > 0 && (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    {/* Sticky left, the actions sticky right (panels.css, spec §7): the identity and
+                        the row's controls frame a scrollable middle at every width. */}
+                    <th className="col-identity">Effective</th>
+                    <th data-group="Pay" className="num">Salary</th>
+                    <th className="num">Periods</th>
+                    <th data-group="Contributions" className="num">Traditional</th>
+                    <th className="num">Roth</th>
+                    <th className="num">After-tax</th>
+                    <th className="num">ESPP</th>
+                    <th data-group="Withholding" className="num">Withholding</th>
+                    <th className="num">Withholding (fed)</th>
+                    <th className="num">Withholding (state)</th>
+                    <th data-group="Benefits" className="num">Dental &amp; vision</th>
+                    <th className="num">HSA</th>
+                    <th>HSA coverage</th>
+                    <th data-group="Notes">Notes</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {profiles.map((profile) => (
+                    <tr
+                      key={profile.id} data-profile-id={profile.id} aria-current={editingId === profile.id ? true : undefined}
+                      className={profile.id === editingId ? 'is-editing' : undefined}
+                      data-compared={compared?.id === profile.id || undefined}
+                      onClick={event => {
+                        // Following the date link, operating on a record, and copying text are
+                        // independent of choosing a row to compare.
+                        if ((event.target as Element).closest('button, input, a, .row-actions')) return
+                        if (window.getSelection()?.isCollapsed === false) return
+                        inspect(profile.id)
+                      }}
+                    >
+                      <td className="col-identity">
+                        <div className="profile-identity">
+                          <input type="radio" name="compare-profile" checked={compared?.id === profile.id}
+                            aria-label={`Compare profile effective ${formatDate(profile.effective_date)}`}
+                            onChange={() => inspect(profile.id)}
+                            onClick={() => { if (compared?.id === profile.id) inspect(profile.id) }} />
+                          <button
+                            type="button"
+                            className="profile-summary-link"
+                            aria-pressed={profile.id === shownId}
+                            aria-label={`Show the breakdown for ${formatDate(profile.effective_date)}`}
+                            aria-description="Opens the Summary tab"
+                            title="Open in Summary"
+                            onClick={() => onSelect(profile.id)}
+                          >
+                            {formatDate(profile.effective_date)}<ArrowRight size={13} aria-hidden="true" />
+                          </button>
+                          {(profile.in_force || profile.effective_date > today || pinnedId === profile.id) && (
+                            <span className="profile-when" data-current={profile.in_force || undefined}>
+                              {[profile.in_force ? 'In effect' : profile.effective_date > today ? 'Future' : null,
+                                pinnedId === profile.id ? 'Pinned in Summary' : null].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="num">{formatCurrency(profile.annual_salary)}</td>
+                      <td className="num">{profile.pay_periods_per_year}</td>
+                      <td className="num">{formatPct(profile.trad_401k_pct, { signed: false })}</td>
+                      <td className="num">{formatPct(profile.roth_401k_pct, { signed: false })}</td>
+                      <td className="num">
+                        {formatPct(profile.after_tax_401k_pct, { signed: false })}
+                      </td>
+                      <td className="num">{formatPct(profile.espp_pct, { signed: false })}</td>
+                      <td className="num">
+                        {formatPct(profile.withholding_pct, { signed: false })}
+                      </td>
+                      {/* An em dash on a null, by formatPct's own rule — never "0.0%": these
+                          two are unentered until a paystub says otherwise, and a confident zero
+                          would read as a rate somebody typed. */}
+                      <td className="num">
+                        {formatPct(profile.fed_withholding_pct, { signed: false })}
+                      </td>
+                      <td className="num">
+                        {formatPct(profile.state_withholding_pct, { signed: false })}
+                      </td>
+                      <td className="num">{formatCurrency(profile.dental_vision_per_check)}</td>
+                      <td className="num">{formatCurrency(profile.hsa_per_check)}</td>
+                      {/* The stored tier in the plan's words. The map is total over the union,
+                          so the `??` only ever answers a payload from a newer server. */}
+                      <td>{COVERAGE_LABELS.get(profile.hsa_coverage) ?? profile.hsa_coverage}</td>
+                      {/* The cell ellipsises a long note (PaycheckPage.css), so the full text
+                          is the hover title — `undefined`, never null, or React would render a
+                          literal title="null" on every unnoted row. */}
+                      <td className="paycheck-notes-cell" title={profile.notes ?? undefined}>
+                        {profile.notes ?? '—'}
+                      </td>
+                      <td className="row-actions">
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Edit the profile effective ${formatDate(
+                            profile.effective_date,
+                          )}`}
+                          aria-haspopup="dialog"
+                          data-edit inert={busy} onClick={() => startEdit(profile)}
+                        >
+                          Edit
+                        </BusyButton>
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete the profile effective ${formatDate(
+                            profile.effective_date,
+                          )}`}
+                          disabled={busy}
+                          data-delete onClick={() => remove(profile)}
+                        >
+                          Delete
+                        </BusyButton>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {/* A SIBLING of the scroller, not a child of it: fifteen columns overflow the strip,
+              and a control parked at the end of a horizontally scrolled one is a control the
+              user has to go looking for sideways. It belongs to the table as a whole. */}
+          {profiles.length > 0 && pinnedId !== null && (
+            <button
+              type="button"
+              className="button paycheck-current"
+              aria-label="Show the current profile"
+              onClick={onShowCurrent}
+            >
+              Show the current profile
+            </button>
+          )}
+          {/* "+ New profile" (2026-12-08 manage tabs redesign spec §1.1, §3.1): the slot under the
+              history. It opens the form in a dialog and always stays, behind the scrim while the dialog
+              is open: Close, Escape and × hand the caret back to it, from a dialog a remount opened too
+              (an Apply's, the Summary's "Add a profile").
+              While the form holds an unsaved add draft it reads "+ New profile · draft kept". The
+              dialog's opening focus puts the caret on the date — the box an Edit focuses too (spec §1.2). */}
+          <FormAddSlot inset={dialog} label="+ New profile" draftKept={feedback.dirty && editingId === null} />
+        </div>
+        {compared && comparisonOpen && <ProfileComparison profile={compared} previous={previous} />}
+      </div>
       {/* The form in a large dialog (2026-12-09 dialog surfaces spec §4 row #10). Never unmounted: closed,
           it waits in the provider's hidden holder with its own `hidden` set (spec §10.1 C7), so its
           draft, its refs and its listeners stay where they are. The dialog's header carries the title
@@ -1342,7 +1431,7 @@ function ProfilesPanel({
               onChange={(e) => set('notes')(e.target.value)}
             />
           </label>
-          {shown && (latest || editingId !== null) && <ProfileChanges draft value={form}
+          {shown && (latest || editingId !== null) && <DraftChanges value={form}
             previous={editingId !== null ? profiles.find(p => p.id === editingId) : latest} />}
           <div className="paycheck-form-actions form-inset-foot">
             <SaveButton type="submit" className="button button-primary" state={saveState} inert={busy && saveState.status !== 'saving'}>

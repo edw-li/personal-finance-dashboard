@@ -143,13 +143,21 @@
 }
 
 /* ── Profiles ──────────────────────────────────────────────────────── */
+.profile-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-block: .85rem;
+}
+.profile-compare-toggle { margin-left: auto; }
 .profile-jumps { display: none; }
-.profile-jumps:has(+ .paycheck-scroll[data-scroll-more]) {
+.profile-toolbar:has(+ .profile-workspace .paycheck-scroll[data-scroll-more]) .profile-jumps {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: .35rem;
-  margin-block: .6rem;
   color: var(--muted);
   font-size: .8rem;
 }
@@ -188,8 +196,7 @@
 
 /* Separate borders paint a pinned table cell's outer box-shadow, which the collapsed table never drew
    (measured in Edge): the identity column and the actions header would grow hairlines they never
-   had. The actions cells are flex boxes (.paycheck-page .row-actions below), not table cells, so
-   their hairline was always drawn and still is. The two shadows stay, transparent: panels.css's
+   had. The actions retain their own hairline to separate them from the sliding columns. The two shadows stay, transparent: panels.css's
    boxes, so the pinned cells render as they did. With `none` instead, Edge drew the identity
    column's text with subpixel rather than grayscale antialiasing (measured at 1440px, both themes).
    (0,3,1) and (0,4,2) outrank panels.css's (0,2,1) and (0,3,2). */
@@ -230,8 +237,8 @@
 }
 
 .paycheck-page .row-actions {
-  display: flex;
-  gap: 0.4rem;
+  display: table-cell;
+  vertical-align: middle;
 }
 
 .paycheck-page .row-actions .button {
@@ -289,20 +296,67 @@
    validation error's line of its own is the grammar's (.form-inset-foot .error-banner). */
 .paycheck-form-actions .button { white-space: nowrap; }
 
-.paycheck-scroll[data-history=timeline] { margin-top: .7rem; overflow: visible; }
-.paycheck-scroll[data-history=timeline] table,
-.paycheck-scroll[data-history=timeline] tbody { display: block; min-width: 0; width: 100%; }
-.paycheck-scroll[data-history=timeline] thead,
-.paycheck-scroll[data-history=timeline] td:not(.col-identity):not(.row-actions) { display: none; }
-.paycheck-scroll[data-history=timeline] tbody tr {
-  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: .5rem;
-  padding-block: .8rem; border-bottom: 1px solid var(--rule);
+.profile-workspace { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1rem; }
+.profile-ledger { min-width: 0; }
+.profile-comparison {
+  min-width: 0;
+  padding: .95rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+  scroll-margin-block: calc(var(--sticky-inset, 0px) + .75rem) .75rem;
 }
-.paycheck-scroll[data-history=timeline] .data-table tr td {
-  position: static; width: auto; max-width: none; box-shadow: none; border: 0;
-  white-space: normal; padding: .25rem; background: transparent;
+.profile-comparison-date { margin: .3rem 0 0; color: var(--ink-secondary); font-size: .79rem; }
+.profile-comparison .drill-hint { margin: .55rem 0 0; }
+.profile-comparison-list { margin: .75rem 0 0; max-height: min(49vh, 28rem); overflow-y: auto; }
+.profile-comparison-list > div { border-top: 1px solid var(--border); padding: .65rem .2rem; }
+.profile-comparison-list dt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem .6rem;
+  font: 600 .8rem var(--font-ui);
 }
-.profile-when { font: 500 .82rem var(--font-ui); color: var(--ink-secondary); margin-inline-start: .6rem; }
+.profile-comparison-list dd {
+  margin: .25rem 0 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem .45rem;
+  color: var(--ink-secondary);
+  font: .8rem var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.profile-comparison-list dd strong { color: var(--text); font-weight: 600; }
+.profile-delta { font-variant-numeric: tabular-nums; color: var(--link-ink); }
+@container page (min-width: 800px) {
+  .profile-workspace[data-open=true] { grid-template-columns: minmax(0, 1fr) clamp(18rem, 27cqw, 22rem); }
+  .profile-comparison { position: sticky; top: calc(var(--sticky-inset, 0px) + .75rem); }
+}
+
+/* Selection and hover reach the pinned cells too. Keep the action cell the full row height. */
+.paycheck-scroll .row-actions button + button { margin-left: .4rem; }
+.paycheck-scroll tbody tr { cursor: pointer; }
+.paycheck-scroll tbody td.row-actions { cursor: auto; }
+.paycheck-scroll tbody tr:not([data-compared]):hover > td { background: var(--surface-2); }
+.paycheck-scroll tbody tr[data-compared] > td { background: var(--accent-wash); }
+.paycheck-scroll tbody tr[data-compared] > td.col-identity { box-shadow: inset 3px 0 var(--accent); }
+.profile-identity { display: grid; grid-template-columns: auto 1fr; gap: .1rem .35rem; align-items: center; }
+.profile-identity input { accent-color: var(--accent); cursor: pointer; margin: 0; width: 1rem; height: 1rem; }
+.profile-summary-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  background: none;
+  color: var(--link-ink);
+  border: 0;
+  padding: .15rem 0;
+  font: 500 .82rem var(--font-ui);
+  cursor: pointer;
+}
+.profile-summary-link:hover, .profile-summary-link:focus-visible { text-decoration: underline; text-underline-offset: .18rem; }
+.profile-when { grid-column: 2; font-size: .72rem; color: var(--ink-secondary); max-width: 8rem; white-space: normal; }
 .profile-when[data-current] { color: var(--positive); }
 .profile-differences { grid-column: 1 / -1; font: 400 .85rem var(--font-ui); overflow-wrap: anywhere; margin-top: .3rem; }
 .profile-differences summary { padding-block: .4rem; cursor: pointer; color: var(--link-ink); }
@@ -311,8 +365,20 @@
 .profile-differences dl { margin-block: .5rem; }
 .profile-differences dl div { display: flex; flex-wrap: wrap; gap: .35rem; padding: .5rem; justify-content: space-between; border-top: 1px solid var(--rule); }
 .profile-differences dd { margin: 0; font-family: var(--font-amount); }
-@container page (max-width: 600px) {
-  .paycheck-scroll[data-history=timeline] tbody tr { grid-template-columns: minmax(0,1fr); gap: 0; }
-  .paycheck-scroll[data-history=table] .data-table th:last-child,
-  .paycheck-scroll[data-history=table] .data-table td:last-child { position: static; }
+@container page (width < 800px) {
+  .paycheck-scroll .data-table th:last-child,
+  .paycheck-scroll .data-table td:last-child { position: static; }
+  .paycheck-scroll[data-scroll-more] td.row-actions::before,
+  .paycheck-scroll[data-scroll-more] th:last-child::before { content: none; }
+  .paycheck-scroll .data-table th.col-identity, .paycheck-scroll .data-table td.col-identity { padding-inline: .45rem; }
+  .profile-identity input { width: 1.15rem; height: 1.15rem; }
+  .profile-summary-link { min-height: 2.1rem; }
+  .profile-jumps button, .profile-compare-toggle { min-height: 2.25rem; }
+  .profile-compare-toggle { margin-left: 0; }
+  .profile-workspace[data-open=true] .paycheck-scroll { max-height: 43vh; }
+  .profile-comparison-list { max-height: min(36vh, 20rem); }
+  .profile-workspace[data-open=true] .paycheck-scroll thead th {
+    position: sticky; top: 0; background: var(--surface); z-index: 2;
+  }
+  .profile-workspace[data-open=true] .paycheck-scroll thead th.col-identity { z-index: 3; }
 }
