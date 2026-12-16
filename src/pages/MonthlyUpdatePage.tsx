@@ -1888,7 +1888,7 @@ function MonthlyUpdateWizard() {
                     {/* The form grammar's bar (spec §3.1): its label, then the people as its larger
                         segmented control. useEntryHeaders presses the person on screen (aria-current,
                         matched on data-entry-owner) from the frame that writes the context label. No
-                        sliding indicator: the pressed button paints itself, as on the Tax tables bar. */}
+                        sliding indicator: the scroll spy paints its current location directly. */}
                     {ownerSections.length > 1 && <nav className="entry-owner-jumps" aria-label="Jump to a person's balances">
                       <span className="form-bar-label">Jump to</span>
                       <SegmentedGroup variant="toggle" className="form-tabs" animateIndicator={false}>

@@ -84,11 +84,16 @@ describe('the Tax tables cards (taxes.css)', () => {
     expect(CSS).toContain('@container brackets (width < 23rem) { .bracket-table { table-layout: fixed; }')
     expect(CSS).toContain('.bracket-table th:last-child { width: 2.25rem; }')
     expect(CSS).toContain('.bracket-table .field-input { width: 100%;')
+    expect(CSS).toContain('.bracket-table .field-input:not(:focus) { font-size: clamp(.75rem, 4.5cqi, .85rem); }')
   })
 
-  // The pressed tab's paint and its focus ring are the form grammar's now (formGrammar.test.ts). The
-  // group still draws no sliding indicator, nothing here addresses the tabs without `.segmented`, and
-  // a tab's mark keeps its own ink off the accent fill.
+  it('keeps the shared raised card surfaces and stack spacing for both Inputs and Tax tables', () => {
+    expect(CSS).not.toContain('.form-column > .form-card')
+    expect(CSS).not.toContain('.form-card + .form-card')
+    expect(CSS).not.toContain('.form-column + .form-column')
+  })
+
+  // The shell supplies the highlight and keyboard focus ring.
   it('keeps the tab’s mark its own, and the tabs addressed only through .segmented', () => {
     expect(CSS).not.toContain('.segmented-indicator')
     expect(CSS).not.toMatch(/(^|[^.\w-])\.bracket-status-tabs/)
@@ -155,6 +160,7 @@ describe('the filing status as a dialog (taxes.css)', () => {
 describe('the Taxes → Inputs cards (taxes.css)', () => {
   it('aligns each label and box and highlights the row on focus and hover', () => {
     expect(CSS).toContain('.tax-input-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px; align-items: center; gap: 0.1rem 0.5rem; }')
+    expect(CSS).toContain('.tax-input-label label, .tax-input-label .tax-input-name { font-size: 0.82rem; overflow-wrap: anywhere; }')
     expect(CSS).toContain('.tax-input-row:focus-within, .tax-input-row:hover { background: var(--fill); border-radius: 4px; }')
     expect(CSS).toContain(
       '.tax-input-note { grid-column: 1; grid-row: 2; min-width: 0; color: var(--muted); font-size: 0.72rem; line-height: 1.35; }',

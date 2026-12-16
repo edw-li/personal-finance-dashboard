@@ -104,9 +104,7 @@
 .tax-input-label label,
 .tax-input-label .tax-input-name {
   font-size: 0.82rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* A line's note, under its name: a computed line's formula, or the server label's own aside
@@ -167,32 +165,6 @@
   gap: 0.35rem;
 }
 
-/* The section provides the outer surface. Separate the groups within it
-   without framing each set of fields, keeping two independent reading columns. */
-.taxes-page .form-columns {
-  gap: 1.5rem;
-}
-
-.taxes-page .form-column > .form-card {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.taxes-page .form-card + .form-card {
-  border-top: 1px solid var(--rule);
-  padding-top: 1rem;
-}
-
-@container page (width < 900px) {
-  .taxes-page .form-columns { gap: 1rem; }
-  .taxes-page .form-column + .form-column {
-    border-top: 1px solid var(--rule);
-    padding-top: 1rem;
-  }
-}
-
 .tax-card-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 120px;
@@ -223,11 +195,11 @@
   justify-self: start;
 }
 
+@container page (width < 430px) {
+  .taxes-page .form-card { padding-inline: .65rem; }
+}
+
 @container page (width < 490px) {
-  .tax-card .tax-input-label :is(label, .tax-input-name) {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
   .tax-card.is-split :is(.tax-card-head, .tax-input-row) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: .35rem;
@@ -442,6 +414,9 @@
   .bracket-table .field-input {
     width: 100%;
     padding-inline: .25rem;
+  }
+  /* Fit formatted amounts in the inset table. Preserve the full mobile size for editing. */
+  .bracket-table .field-input:not(:focus) {
     font-size: clamp(.75rem, 4.5cqi, .85rem);
   }
 }
@@ -798,9 +773,21 @@ form.bracket-person {
   margin-left: 0.5rem;
 }
 
-/* The status bar (2026-12-08 redesign spec §2.2) is the form grammar's band since the input pages
-   redesign (panels.css .form-bar, .form-bar-head, .form-bar-label, .segmented.form-tabs — the pressed
-   status in the accent, its focus rung in its own ink). What is the page's own: a tab's mark. */
+/* Keep labels the same width as the indicator moves. A spinner can wrap a long
+   status label on narrow screens, so reserve the spinner's space inside the padding. */
+.taxes-page .segmented.bracket-status-tabs > button.busy-button {
+  font-weight: 500;
+}
+
+.taxes-page .segmented.bracket-status-tabs > button > .busy-spinner {
+  position: absolute;
+  left: .15rem;
+  margin: 0;
+}
+
+@container page (width < 700px) {
+  .segmented.bracket-status-tabs > button { flex: 1 0 100%; }
+}
 
 /* A tab's mark: "this year's status", or a dashed "not set up". Outlined in its own ink, so it
    reads on the accent fill as well as off it; the parentheses a reader hears are visually hidden. */

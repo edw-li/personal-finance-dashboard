@@ -1122,13 +1122,11 @@ export default function BracketsEditor({
           <span className="form-bar-label bracket-status-label">Tables for status</span>
           <InfoHint text="Which status' tables this card's Saves rewrite. The year's own filing status — the tables the engine walks — is changed with Change… in the scope row at the top of the page." />
         </span>
-        {/* No sliding indicator: the pressed tab's ink is the accent's own, which on the bare bar
-            would blink out while an indicator slid under it — so each button paints its own fill,
-            in the frame it is pressed. */}
+        {/* One sliding selection follows the loaded tables. A declined switch or a
+            failed load leaves it on the status that is still being edited. */}
         <SegmentedGroup
           variant="toggle"
           className="form-tabs bracket-status-tabs"
-          animateIndicator={false}
           role="group"
           aria-label="Tables for status"
         >
@@ -1136,7 +1134,7 @@ export default function BracketsEditor({
             <BusyButton
               key={status}
               type="button"
-              className={status === activeStatus ? 'button active' : 'button'}
+              className={status === activeStatus ? 'active' : undefined}
               aria-pressed={status === activeStatus}
               busy={tabBusy && tabAction === status}
               inert={tabBusy || saving !== null}

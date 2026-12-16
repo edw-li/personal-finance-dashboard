@@ -1990,13 +1990,13 @@ describe('BracketsEditor — the 2026-12-08 redesign', () => {
     expect(tabNamed('Married filing jointly (this year’s status)')).toBeTruthy()
   })
 
-  it('paints the pressed tab itself: the status bar slides no indicator under it', () => {
+  it('uses one sliding highlight for the loaded status, keeping the label on a transparent button', () => {
     render(<BracketsEditor brackets={bracketsFixture()} onSaved={vi.fn()} />)
     const group = screen.getByRole('group', { name: 'Tables for status' })
-    // The pressed tab's ink is the accent's own (panels.css .form-tabs): on the bare bar, while an
-    // indicator slid under it, it would blink out. formGrammar.test.ts pins the paint.
-    expect(group.querySelector('.segmented-indicator')).toBeNull()
-    expect(group.classList.contains('segmented-sliding')).toBe(false)
+    expect(group.querySelectorAll('.segmented-indicator')).toHaveLength(1)
+    expect(group.classList.contains('segmented-sliding')).toBe(true)
+    expect(group.querySelector('button.active[aria-pressed="true"]')).toBeTruthy()
+    expect(group.querySelector('button.button')).toBeNull()
   })
 
   it('says under each table what the engine applies it to', () => {

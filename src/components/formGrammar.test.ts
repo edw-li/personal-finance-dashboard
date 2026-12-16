@@ -84,24 +84,18 @@ describe('the form grammar (panels.css)', () => {
   // whatever order the sheets load in. A scroll-spy's aria-current="location" counts as pressed too.
   it('paints the pressed tab in the accent, in the accent’s own ink, and rings its focus in that ink', () => {
     expect(PANELS).toContain(
-      '.segmented.form-tabs button.active, .segmented.form-tabs button[aria-current="location"] { background: var(--accent); color: var(--on-accent); }',
+      '.segmented.form-tabs:not(.segmented-sliding) button.active, .segmented.form-tabs button[aria-current="location"] { background: var(--accent); color: var(--on-accent); }',
     )
     expect(PANELS).toContain(
-      '.segmented.form-tabs button.active:focus-visible, .segmented.form-tabs button[aria-current="location"]:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }',
+      '.segmented.form-tabs:not(.segmented-sliding) button.active:focus-visible, .segmented.form-tabs button[aria-current="location"]:focus-visible { outline-color: var(--on-accent); outline-offset: -4px; }',
     )
     expect(PANELS).not.toMatch(/(^|[^.\w-])\.form-tabs/)
   })
 
-  // The guard: a group left sliding (SegmentedGroup's default) has shell.css clear its pressed
-  // button's fill once the indicator is placed, at (0,3,1) from the later sheet — the pressed rule
-  // above loses that tie, and --on-accent ink lands on the indicator's --fill. The indicator goes,
-  // and the fill comes back at (0,4,1), so a caller that forgets animateIndicator={false} still
-  // draws a legible pressed tab.
-  it('keeps the pressed tab’s fill in a group a caller forgot to stop sliding', () => {
-    expect(PANELS).toContain('.segmented-sliding.form-tabs > .segmented-indicator { display: none; }')
-    expect(PANELS).toContain(
-      '.segmented-sliding.form-tabs[data-indicator-ready] > button.active { background: var(--accent); }',
-    )
+  it('leaves an animated status selector free to use the shared indicator and keyboard focus ring', () => {
+    expect(PANELS).not.toContain('.segmented-sliding.form-tabs > .segmented-indicator { display: none; }')
+    expect(PANELS).not.toContain('.segmented-sliding.form-tabs[data-indicator-ready] > button.active')
+    expect(PANELS).not.toContain('.segmented.form-tabs button.active')
   })
 
   it('tints the sub-card with the accent, with a head row, a title and a pill', () => {

@@ -1523,14 +1523,9 @@
   margin: 0;
 }
 
-/* The control band: a label naming what the control is FOR, its hint beside it, then the control.
-   .form-tabs is the band's larger .segmented, the pressed button in the accent, painted by the
-   button itself at the tabs' own weight, so a press never shifts the others. Each rule names
-   .segmented as well, so it outranks shell.css's and this sheet's `.segmented button` whatever order
-   they load in. aria-current="location" is a scroll-spy's pressed button (the Monthly update's
-   Jump to bar). A group drawn this way still passes animateIndicator={false}: its pressed button
-   paints its own fill, so there is nothing for an indicator to slide under — the two guard rules
-   after the focus ring only catch a caller that forgets. */
+/* The tabs share size and wrapping. Sliding controls keep the shell's indicator
+   and text colours, so the label stays readable while the highlight travels.
+   Static controls such as Monthly update's scroll spy paint their own selection. */
 .form-bar {
   display: flex;
   align-items: center;
@@ -1584,7 +1579,7 @@
 
 /* The pressed tab in the accent, its ink --on-accent (the primary button's pair: 6.0:1 dark, 5.1:1
    light). */
-.segmented.form-tabs button.active,
+.segmented.form-tabs:not(.segmented-sliding) button.active,
 .segmented.form-tabs button[aria-current="location"] {
   background: var(--accent);
   color: var(--on-accent);
@@ -1593,25 +1588,10 @@
 /* Its focus ring. shell.css rings a segmented button in the accent, 2px inside its edge, and that
    ring vanishes on the accent fill (1:1). So the pressed tab is ringed in its own ink, inset so a
    band of accent frames it (6.0:1 dark, 5.1:1 light). */
-.segmented.form-tabs button.active:focus-visible,
+.segmented.form-tabs:not(.segmented-sliding) button.active:focus-visible,
 .segmented.form-tabs button[aria-current="location"]:focus-visible {
   outline-color: var(--on-accent);
   outline-offset: -4px;
-}
-
-/* The guard. The grammar's pressed paint is the tab's own fill, so a sliding indicator would hide
-   it: SegmentedGroup slides by default (.segmented-sliding), and once its indicator is placed
-   shell.css clears the pressed button's fill for it, with
-   `.segmented-sliding[data-indicator-ready] > button.active` (0,3,1) — a tie with the pressed rule
-   above that the later sheet wins — leaving --on-accent ink on the indicator's --fill, unreadable.
-   These two make the group safe even when a caller forgets animateIndicator={false}: no
-   indicator, and the fill put back at (0,4,1). */
-.segmented-sliding.form-tabs > .segmented-indicator {
-  display: none;
-}
-
-.segmented-sliding.form-tabs[data-indicator-ready] > button.active {
-  background: var(--accent);
 }
 
 /* A sub-card: the accent in its border, so it reads as the page's own figures rather than one more
