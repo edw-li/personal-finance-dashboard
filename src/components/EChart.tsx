@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { echarts, registerThemeVersion } from '../charts/echarts'
 import type { EChartsOption } from '../charts/echarts'
+import { easeBlur } from '../charts/blur'
 import { dissolve, endDissolve, holdPicture } from '../charts/dissolve'
 import { canStage, entranceRunning, finishEntrance, layoutOption, settleStillLines, startEntrance, suspendEntrance } from '../charts/entrance'
 import { fitMonthAxes, hasMonthAxes, monthAxesKey, monthAxesPatch } from '../charts/monthLabels'
@@ -456,7 +457,8 @@ export default function EChart({
     // Builders stay theme-blind (charts/recolor.ts). Dark is the identity.
     const themed =
       resolved === 'light' ? (recolorOption(option, lightFromDark) as EChartsOption) : option
-    const pointed = clickable ? themed : defaultCursor(themed)
+    // Hovering one series fades the rest to half, not echarts' tenth (charts/blur.ts).
+    const pointed = easeBlur(clickable ? themed : defaultCursor(themed))
     const base = reducedMotion ? quiesceRipples(pointed) : pointed
     // The mount's ONE entrance: the first paint animates in, and everything after it — a
     // revalidation, a scope change, the theme re-init that rebuilds the instance — repaints
