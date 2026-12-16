@@ -104,11 +104,11 @@ describe('snapshotCache', () => {
   // once on the destination's first visit, which still counts as an arrival there.
   describe('seeds', () => {
     it('stores a seed under the key and marks it unseen', () => {
-      expect(seedSnapshot('networth:monthly:all:latest', { n: 1 })).toBe(true)
-      expect(getSnapshot('networth:monthly:all:latest')).toEqual({ n: 1 })
-      expect(isSeeded('networth:monthly:all:latest')).toBe(true)
+      expect(seedSnapshot('net-worth:monthly:all:latest', { n: 1 })).toBe(true)
+      expect(getSnapshot('net-worth:monthly:all:latest')).toEqual({ n: 1 })
+      expect(isSeeded('net-worth:monthly:all:latest')).toBe(true)
       // A first visit on a seed is an arrival, not a cached paint.
-      expect(paintedBefore('networth:monthly:all:latest')).toBe(false)
+      expect(paintedBefore('net-worth:monthly:all:latest')).toBe(false)
     })
 
     it("never replaces the destination page's own answer", () => {

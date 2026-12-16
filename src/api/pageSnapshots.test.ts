@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { invalidateForMutation } from './client'
 import { netWorthKey, SPENDING_SNAPSHOT, seedNetWorth, seedSpending } from './pageSnapshots'
 import { clearSnapshots, getSnapshot, isSeeded, setSnapshot } from './snapshotCache'
 import type { NetWorthSnapshot, SpendingSnapshot } from './pageSnapshots'
@@ -11,10 +12,23 @@ const spending = { matrix: { months: ['2026-01-01'] }, yearly: { years: [] } } a
 
 describe('page snapshot keys', () => {
   it('spells the net-worth key by grain, owner and viewed month', () => {
-    expect(netWorthKey('monthly', null, null)).toBe('networth:monthly:all:latest')
-    expect(netWorthKey('quarterly', 2, '2026-03-01')).toBe('networth:quarterly:2:2026-03-01')
-    expect(netWorthKey('monthly', 'joint', null)).toBe('networth:monthly:joint:latest')
+    expect(netWorthKey('monthly', null, null)).toBe('net-worth:monthly:all:latest')
+    expect(netWorthKey('quarterly', 2, '2026-03-01')).toBe('net-worth:quarterly:2:2026-03-01')
+    expect(netWorthKey('monthly', 'joint', null)).toBe('net-worth:monthly:joint:latest')
     expect(SPENDING_SNAPSHOT).toBe('spending')
+  })
+
+  // The key used to be spelled `networth:`, a family no save names, so a balance save left the
+  // page's old snapshot standing and the next visit opened on it. A seed would have done the same.
+  it('sits in the family a balance save drops, as a seed for it does', () => {
+    setSnapshot(netWorthKey('monthly', null, null), wealth)
+    seedNetWorth(2, wealth)
+    setSnapshot(SPENDING_SNAPSHOT, spending)
+    invalidateForMutation('/net-worth/snapshots')
+    expect(getSnapshot(netWorthKey('monthly', null, null))).toBeUndefined()
+    expect(getSnapshot(netWorthKey('monthly', 2, null))).toBeUndefined()
+    expect(isSeeded(netWorthKey('monthly', 2, null))).toBe(false)
+    expect(getSnapshot(SPENDING_SNAPSHOT)).toBeUndefined()
   })
 })
 

@@ -23,13 +23,14 @@ export interface NetWorthSnapshot {
 }
 
 /** Keyed by the fetch parameters: flipping granularity, owner or the VIEWED month is a different
- *  snapshot. `null` month is "the latest", the summary asked for without a month. */
+ *  snapshot. `null` month is "the latest", the summary asked for without a month. The prefix is the
+ *  family client.ts's invalidation map names, so a balance save drops every one of these. */
 export function netWorthKey(
   granularity: 'monthly' | 'quarterly',
   owner: OwnerScope,
   month: string | null,
 ): string {
-  return `networth:${granularity}:${owner ?? 'all'}:${month ?? 'latest'}`
+  return `net-worth:${granularity}:${owner ?? 'all'}:${month ?? 'latest'}`
 }
 
 /** Spending's page snapshot: the matrix and the yearly rollup, neither of which takes a parameter. */
