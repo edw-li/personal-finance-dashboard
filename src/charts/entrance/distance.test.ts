@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { contour, ease, layerProgress, offset, stackTime } from './distance'
+import { contour, ease, layerProgress, offset, smootherstep, stackTime } from './distance'
 
 describe('screen-space chart pacing', () => {
   it('spends 5/8 of the time on the steep 3-4-5 segment and 3/8 on the flat one', () => {
@@ -36,6 +36,16 @@ describe('screen-space chart pacing', () => {
     expect(ease(0.5)).toBeCloseTo(0.5)
     expect(ease(0.75)).toBe(0.9375)
     expect(ease(1.5)).toBe(1)
+  })
+
+  it('clamps smootherstep before and after each symmetric Sankey stage', () => {
+    expect(smootherstep(-1)).toBe(0)
+    expect(smootherstep(0)).toBe(0)
+    expect(smootherstep(0.25)).toBe(0.103515625)
+    expect(smootherstep(0.5)).toBe(0.5)
+    expect(smootherstep(0.75)).toBe(0.896484375)
+    expect(smootherstep(1)).toBe(1)
+    expect(smootherstep(1.5)).toBe(1)
   })
 
   it('varies the speed of the whole stack while retaining soft layer handoffs', () => {
