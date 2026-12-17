@@ -143,6 +143,14 @@ describe('ConnectionsCard — the head (§11.1)', () => {
     expect(await screen.findByText('A read is already running.')).toBeTruthy()
   })
 
+  it('reads the card again after a read that failed or timed out: the server may have finished it', async () => {
+    vi.mocked(syncConnections).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Read balances now' }))
+    expect(await screen.findByText('the request timed out')).toBeTruthy()
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+  })
+
   it('banners a failed load and reads again on Retry', async () => {
     vi.mocked(fetchConnections).mockRejectedValue(new ApiError('Not available', 503))
     mount()
@@ -242,13 +250,27 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
     expect(await screen.findByText('No logins yet. Add one to start reading balances.')).toBeTruthy()
   })
 
-  it('keeps the login and says why when the provider cannot be reached', async () => {
-    vi.mocked(removeConnection).mockRejectedValue(new ApiError('Plaid could not be reached. The login was kept.', 422))
+  it('keeps the login and says why when the provider cannot be reached, then reads the card again', async () => {
+    // The server's real answer: a coded 502 (spec §10.2).
+    vi.mocked(removeConnection).mockRejectedValue(
+      new ApiError('Plaid could not be reached. The login was kept.', 502, 'provider_unavailable'),
+    )
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Example Bank' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Remove login' }))
     expect(await screen.findByText('Plaid could not be reached. The login was kept.')).toBeTruthy()
     expect(screen.getByRole('rowheader', { name: /^Example Bank/ })).toBeTruthy()
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+  })
+
+  it('reads the card again after a remove that timed out: the server may have removed it', async () => {
+    vi.mocked(removeConnection).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Example Bank' }))
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [] }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove login' }))
+    expect(await screen.findByText('the request timed out')).toBeTruthy()
+    expect(await screen.findByText('No logins yet. Add one to start reading balances.')).toBeTruthy()
   })
 })
 

@@ -128,7 +128,11 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
         if (result.ok) toast.success(result.text)
         else toast.error(result.text)
       })
-      .catch((err: unknown) => toast.error(failureWords(err)))
+      .catch((err: unknown) => {
+        toast.error(failureWords(err))
+        // A read that failed or timed out may still have finished on the server: show what it has.
+        void load()
+      })
       .finally(() => setSyncing(false))
   }
 

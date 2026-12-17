@@ -87,8 +87,10 @@ export default function LoginsTable({
       toast.success(`Removed the ${login.institution_name} login`)
       await onChanged()
     } catch (err) {
-      // A 502: the provider could not be reached, and the login was kept (spec §10.2).
+      // A 502: the provider could not be reached, and the login was kept (spec §10.2). A timeout or a
+      // lost answer may hide a remove the server finished: show what it has.
       toast.error(failureWords(err))
+      await onChanged()
     } finally {
       setRemoving(null)
     }
