@@ -82,7 +82,8 @@ export function sourceMark(row: ProposalRow | undefined, box: string): SourceMar
       }
     }
     if (row.source === 'estimated') {
-      const from = row.label === null ? '' : ` from the ${row.label}`
+      // The label is the institution; what was read from it is the plan's one total.
+      const from = row.label === null ? '' : ` from the ${row.label} total`
       return {
         kind: 'mark',
         text: 'Estimated',

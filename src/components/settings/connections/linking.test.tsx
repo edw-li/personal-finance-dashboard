@@ -238,18 +238,34 @@ describe('Add a login — Plaid (§11.3)', () => {
     expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
   })
 
-  it('does not offer to save again after a refusal that trying again cannot change', async () => {
+  it.each([
+    ['the limit', new ApiError('All 10 lifetime Plaid logins are used.', 409, 'plaid_limit_reached')],
+    // Plaid itself said no (a public token it does not accept): it would say no again.
+    ['a refusal by Plaid', new ApiError('Plaid did not accept this sign-in. Start again.', 502, 'provider_error')],
+  ])('does not offer to save again after %s, which trying again cannot change', async (_what, refusal) => {
     stubPlaid()
-    vi.mocked(exchangePlaidToken).mockRejectedValue(
-      new ApiError('All 10 lifetime Plaid logins are used.', 409, 'plaid_limit_reached'),
-    )
+    vi.mocked(exchangePlaidToken).mockRejectedValue(refusal)
     mount()
     await startAdd(/A bank or credit card/)
     await waitFor(() => expect(opened).toHaveLength(1))
     opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    expect(await screen.findByText('All 10 lifetime Plaid logins are used.')).toBeTruthy()
+    expect(await screen.findByText(refusal.message)).toBeTruthy()
     expect(screen.queryByText('You signed in, but the login was not saved')).toBeNull()
     expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to save again when Plaid could not be reached, in the server’s own words', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken)
+      .mockRejectedValueOnce(new ApiError('Plaid could not be reached; try again in a minute.', 502, 'provider_unavailable'))
+      .mockResolvedValueOnce(login({ id: 8, institution_name: 'Example Bank' }))
+    mount()
+    await startAdd(/A bank or credit card/)
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
+    expect(await screen.findByText(/Plaid could not be reached; try again in a minute\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
+    expect(await screen.findByText('Linked Example Bank. Choose what each account fills.')).toBeTruthy()
   })
 
   it('posts nothing when the reader leaves Link', async () => {

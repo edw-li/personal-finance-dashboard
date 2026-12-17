@@ -80,8 +80,8 @@ const row = (over: Partial<ProposalRow> & Pick<ProposalRow, 'account_id' | 'sour
 const ROWS: ProposalRow[] = [
   row({ account_id: 1, source: 'synced', value: '1234.56', reading_date: '2026-08-01', label: 'Example Bank' }),
   row({ account_id: 2, source: 'carried', value: '2000.00', note: 'No reading yet from Example Brokerage' }),
-  row({ account_id: 4, source: 'estimated', value: '650.00', reading_date: '2026-08-02', label: 'Example Plan total' }),
-  row({ account_id: 5, source: 'estimated', value: '420.00', reading_date: '2026-08-02', label: 'Example Plan total' }),
+  row({ account_id: 4, source: 'estimated', value: '650.00', reading_date: '2026-08-02', label: 'Example Plan' }),
+  row({ account_id: 5, source: 'estimated', value: '420.00', reading_date: '2026-08-02', label: 'Example Plan' }),
   row({ account_id: 6, source: 'rule', value: '-4950.00', label: 'Changes by 50.00 each month' }),
 ]
 const proposal = (over: Partial<MonthProposal> = {}): MonthProposal => ({

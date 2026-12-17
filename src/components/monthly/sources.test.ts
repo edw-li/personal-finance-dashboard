@@ -97,7 +97,7 @@ describe('sourceMark (spec §12.2)', () => {
 
   it('marks an estimate and a rule', () => {
     expect(sourceMark(row({
-      account_id: 2, source: 'estimated', value: '81234.10', reading_date: '2027-01-01', label: 'Example Plan total',
+      account_id: 2, source: 'estimated', value: '81234.10', reading_date: '2027-01-01', label: 'Example Plan',
     }), '81234.10')).toEqual({
       kind: 'mark', text: 'Estimated', description: 'Estimated from the Example Plan total read Jan 1',
     })

@@ -90,7 +90,12 @@ export function useLinking(reload: () => Promise<void>) {
           continue
         }
         // A refusal says the same thing however often it is asked; only a failure is worth repeating.
-        const failed = !(err instanceof ApiError) || err.status === 0 || err.status === 429 || err.status >= 500
+        // `provider_error` is Plaid's own refusal (a public token it does not accept), 502 or not.
+        const failed =
+          !(err instanceof ApiError) ||
+          err.status === 0 ||
+          err.status === 429 ||
+          (err.status >= 500 && err.code !== 'provider_error')
         if (!failed) throw err
         const retry = await ask({
           anchor,

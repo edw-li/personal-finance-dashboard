@@ -613,7 +613,7 @@ a derived parent, a step of zero or without an amount, or an amount on `carry_fo
     {"account_id": 12, "source": "synced", "value": "1500.25", "reading_date": "2027-01-01",
      "label": "Example Bank", "note": null, "stored": "1500.25"},
     {"account_id": 33, "source": "estimated", "value": "81234.10", "reading_date": "2027-01-01",
-     "label": "Example Plan total", "note": null, "stored": "81234.10"},
+     "label": "Example Plan", "note": null, "stored": "81234.10"},
     {"account_id": 40, "source": "rule", "value": "17950.00", "reading_date": null,
      "label": "Changes by -50.00 each month", "note": null, "stored": null},
     {"account_id": 21, "source": "carried", "value": "0.00", "reading_date": null, "label": null,
