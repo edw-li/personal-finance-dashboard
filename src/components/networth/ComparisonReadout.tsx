@@ -148,7 +148,7 @@ export default function ComparisonReadout({ rows, limit, changeHeader, onRemove,
       {shown.length === 0 ? (
         <p className="drill-hint">No accounts selected. Select a row or search to compare.</p>
       ) : (
-        <table className="data-table">
+        <table className="data-table" aria-labelledby={headingId}>
           <thead>
             <tr>
               <th>Account</th>
@@ -162,7 +162,9 @@ export default function ComparisonReadout({ rows, limit, changeHeader, onRemove,
             {shown.map(({ row, gone }) => {
               const index = rows.findIndex((r) => r.id === row.id)
               return (
-                <tr key={row.id} data-account={row.id} {...(gone || rowLink === undefined ? {} : rowLink(row.id))}>
+                // A leaving row is drawn from its last figures (`seen`), and is inert: nothing in it
+                // can be reached or pressed twice while it rolls up.
+                <tr key={row.id} data-account={row.id} inert={gone} {...(gone || rowLink === undefined ? {} : rowLink(row.id))}>
                   <td className="networth-compare-name">
                     <span className="networth-drill-swatch" aria-hidden="true" style={{ background: row.color }} />
                     {row.name}
@@ -171,7 +173,7 @@ export default function ComparisonReadout({ rows, limit, changeHeader, onRemove,
                   <td className="num" data-caption="Change">{row.change}</td>
                   <td className="num">{row.pct}</td>
                   <td className="networth-compare-remove">
-                    <button type="button" aria-label={`Remove ${row.name}`} title={`Remove ${row.name}`} disabled={gone}
+                    <button type="button" aria-label={`Remove ${row.name}`} title={`Remove ${row.name}`}
                       onClick={() => { caret.current = index; onRemove(row.id) }}>
                       <X size={13} aria-hidden="true" />
                     </button>

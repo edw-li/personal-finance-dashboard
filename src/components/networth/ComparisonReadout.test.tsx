@@ -87,6 +87,11 @@ describe('ComparisonReadout (2026-12-16 secondary tabs spec §2)', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Accounts to compare' }))
   })
 
+  it('names its table by its heading', () => {
+    renderReadout([ALPHA])
+    expect(screen.getByRole('table', { name: 'Accounts to compare' })).toBeTruthy()
+  })
+
   describe('with row motion (a browser that animates)', () => {
     const animate = vi.fn()
     beforeEach(() => {
@@ -110,9 +115,22 @@ describe('ComparisonReadout (2026-12-16 secondary tabs spec §2)', () => {
       const leaving = document.querySelector('tr[data-account="1"]')
       expect(leaving?.hasAttribute('data-leaving')).toBe(true)
       expect(collapseOut).toHaveBeenCalledWith(leaving)
-      expect(screen.getByRole('button', { name: 'Remove Alpha Checking' })).toHaveProperty('disabled', true)
+      // Inert while it leaves: its Remove cannot be reached or pressed twice.
+      expect(leaving?.hasAttribute('inert')).toBe(true)
       act(() => vi.advanceTimersByTime(MOTION_MS.glide))
       expect(document.querySelector('tr[data-account="1"]')).toBeNull()
+    })
+
+    it('draws a leaving row from its last figures, whatever the data does meanwhile', () => {
+      const { rerender, props } = renderReadout([ALPHA, BETA])
+      rerender(<ComparisonReadout {...props} rows={[BETA]} />)
+      // A new month lands while Alpha rolls up: Beta's figures change, Alpha is in no row any more.
+      rerender(<ComparisonReadout {...props} rows={[{ ...BETA, balance: '$950.00' }]} />)
+      const leaving = document.querySelector('tr[data-account="1"]') as HTMLElement
+      expect([...leaving.querySelectorAll('td')].slice(0, 3).map((td) => td.textContent))
+        .toEqual(['Alpha Checking', '$1,200.00', '+$200.00'])
+      expect(leaving.textContent).not.toContain('undefined')
+      expect(document.querySelector('tr[data-account="2"] td:nth-child(2)')?.textContent).toBe('$950.00')
     })
 
     it('brings a leaving row straight back when it is picked again', () => {
@@ -123,7 +141,7 @@ describe('ComparisonReadout (2026-12-16 secondary tabs spec §2)', () => {
       expect(growIn).not.toHaveBeenCalled()
       const back = document.querySelector('tr[data-account="1"]')
       expect(back?.hasAttribute('data-leaving')).toBe(false)
-      expect(screen.getByRole('button', { name: 'Remove Alpha Checking' })).toHaveProperty('disabled', false)
+      expect(back?.hasAttribute('inert')).toBe(false)
     })
   })
 })
