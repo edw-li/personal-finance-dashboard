@@ -299,15 +299,13 @@ async function walkGroup(options) {
     }
     const rows = await tileRows(page)
     assertTiles(id, rows, options.width === 1440 && ['overview', 'networth', 'spending'].includes(name))
-    const expectedSecondLines = name === 'taxes'
-      ? (rows.some(row => row.tiles.some(tile => tile.label === 'Projected tax'))
-          ? ['Projected tax'] : ['Federal balance', 'California balance', 'Payroll taxes'])
-      : requiredSecondLines[name]
+    // Taxes' Will I owe? card draws no tiles since 2026-12-16 (secondary tabs spec §1.9), so it names none.
+    const expectedSecondLines = requiredSecondLines[name]
     if (expectedSecondLines) {
       const tiles = rows.flatMap(row => row.tiles).filter(tile => expectedSecondLines.includes(tile.label))
-      check(id, 'Named §4.4 tiles render real second lines (or the current withholding split)', expectedSecondLines.every(label => tiles.some(tile => tile.label === label && tile.deltaLines > 0 && !!tile.delta?.trim())),
-        { expected: expectedSecondLines, tiles: tiles.map(({ label, delta, deltaLines, contentGap }) => ({ label, delta, deltaLines, contentGap })), withholdingVariant: name === 'taxes' ? expectedSecondLines.length === 1 ? 'combined' : 'jurisdiction split; Projected tax is not rendered' : undefined },
-        { bareTiles: baseline.mixedBareTiles[name === 'taxes' ? 'withholding' : name], blankBand: baseline.mixedTileBlankBand })
+      check(id, 'Named §4.4 tiles render real second lines', expectedSecondLines.every(label => tiles.some(tile => tile.label === label && tile.deltaLines > 0 && !!tile.delta?.trim())),
+        { expected: expectedSecondLines, tiles: tiles.map(({ label, delta, deltaLines, contentGap }) => ({ label, delta, deltaLines, contentGap })) },
+        { bareTiles: baseline.mixedBareTiles[name], blankBand: baseline.mixedTileBlankBand })
     }
     const expectedRows = { overview: 1, networth: 1, spending: 1, projection: 1, calendar: 1, portfolio: 1, espp: 1, paycheck: 1, cards: 1, taxes: 1, 'tax-whatif': 1, 'tax-whatif-sale': 1, vesting: 1, income: 1, 'update-review': 1 }
     if (expectedRows[name]) check(id, 'Expected real tile row arrived (absence is a coverage failure)', rows.length >= expectedRows[name] && rows.every(row => row.tiles.every(tile => !tile.ghost)), rows.map(row => ({ layout: row.layout, height: row.h })))

@@ -20,7 +20,7 @@ export const baseline = {
   mixedTileBlankBand: [35, 58],
   // Measured-before table in the L2 as-built record, line2382; Portfolio includes
   // Realized gains, which the approved scope explicitly leaves bare.
-  mixedBareTiles: { spending: 2, projection: 1, calendar: 2, espp: 2, portfolio: 2, withholding: 1, whatif: [3, 1], review: 1 },
+  mixedBareTiles: { spending: 2, projection: 1, calendar: 2, espp: 2, portfolio: 2, whatif: [3, 1], review: 1 },
   calendarTileBottomSpread: 22,
   settingsEditFormTop: [-54, -280],
   cardEditFormTop: -186,
@@ -34,8 +34,7 @@ export const baseline = {
   },
 }
 
-// Named §4.4 additions. Taxes uses a combined or jurisdiction-split withholding row;
-// smoke records and verifies the branch that the copied book actually renders.
+// Named §4.4 additions. Taxes' withholding tiles left with the 2026-12-16 Will I owe? redesign.
 export const requiredSecondLines = {
   spending: ['Savings rate — cash', 'Net pay'],
   projection: ['FI ratio'],
