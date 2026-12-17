@@ -15,6 +15,7 @@ import {
   readWords,
   ruleWords,
   rulesTitle,
+  sameAccountWords,
   targetWords,
   typeWords,
   unplacedSentence,
@@ -101,6 +102,20 @@ describe('the accounts table’s words (§10.2)', () => {
   it('says the provider’s type in words', () => {
     expect(typeWords(feedAccount(8, { subtype: 'credit_card', kind: 'credit' }))).toBe('credit card')
     expect(typeWords(feedAccount(8, { subtype: null, kind: 'credit' }))).toBe('credit')
+  })
+
+  it('says an account is also linked through another login, and what that means', () => {
+    expect(sameAccountWords(feedAccount(7))).toBeNull()
+    expect(sameAccountWords(feedAccount(11, { counts: false, same_as: 7 }))).toBe(
+      'Also linked through another login, so its transactions are counted once, from that one.',
+    )
+    // Switched off by the reader's own word reads the same: it is not counted from here.
+    expect(sameAccountWords(feedAccount(11, { counts: false, by_default: false, same_as: 7 }))).toBe(
+      'Also linked through another login, so its transactions are counted once, from that one.',
+    )
+    expect(sameAccountWords(feedAccount(11, { counts: true, by_default: false, same_as: 7 }))).toBe(
+      'Also linked through another login and counted from both. Turn one off if they are the same account.',
+    )
   })
 
   it('says what has been read, the login’s feed first', () => {

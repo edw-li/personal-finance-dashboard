@@ -88,7 +88,9 @@ three rules are added.
 9. **No per-row suggestion chips** (phase 1 spec §3.9). Figures arrive filled, with a quiet mark; there is one
    bulk action.
 10. **Money is counted once.** A transfer between the reader's own accounts, a card payment (either side), and
-    money coming in that is not pay are not spending.
+    money coming in that is not pay are not spending. One real account reached through two logins (a joint
+    account under both partners' logins, a bank linked again after its login was removed) is counted from one
+    of them (§6.1).
 11. **Every placement says who made it**: the reader, one of the reader's rules, or the category list (and
     whether that line was suggested or chosen).
 12. **Inactive means untouched.** With no linked login that carries transactions, every screen and every save
@@ -355,6 +357,29 @@ investment, loan). A savings account's traffic is almost all transfers, and its 
 reader's row in `spending_feed_accounts` overrides the default either way. An external account marked
 `is_gone` keeps counting for the transactions it already has.
 
+**One real account under two logins.** Each login stores its own copy of an account's transactions, so the
+same purchase can be stored twice: a joint account that appears under both partners' logins, or a bank that
+is linked again after its login was removed (the removed login's stored rows keep counting, §5.2, and the new
+login pulls the same history). Two external accounts are *the same account* when they sit under different
+Plaid logins of this environment and share the institution id, the type (kind and subtype, whatever their
+case) and the last digits (`mask`); an account with no mask, or under a login with no institution id, is
+never matched, and two accounts under one login are two accounts whatever they share. Of the accounts that
+are the same, one comes first: a live login's before a removed login's, then the login linked first. The
+others *stand behind* it (`feed_accounts.standing_behind`):
+
+- by default an account standing behind does not count (`counting_by_account`), so the purchase is summed
+  once, the proposal, the list, the card and the recorder all reading the same answer;
+- it still counts for the days before any account ahead of it has a stored transaction
+  (`feed_accounts.fills_before`, carried in the placing context as `fills`): there it is the only record, so a
+  removed login keeps explaining the months before the new login's history begins, and nothing is lost by
+  linking again. While no account ahead has stored anything, all of its transactions count;
+- the reader's word wins: switched on, it counts in full (two accounts that only look alike); switched off,
+  not at all. If an account ahead of it was switched off by the reader, it does not fill either: a real
+  account the reader does not want counted is not counted through another login.
+
+What this cannot see is an account whose two views carry different last digits (an authorised user's card
+has its own number). There the reader turns one of them off on the Connections page; the README says so.
+
 ### 6.2 Totals
 
 For a set of placed transactions:
@@ -576,7 +601,7 @@ The Connections page's Spending card in one read.
   "accounts": [
     {"connection_account_id": 7, "connection_id": 2, "institution_name": "Example Bank",
      "name": "Everyday Checking", "mask": "1234", "kind": "depository", "subtype": "checking",
-     "counts": true, "by_default": true, "transactions": 412,
+     "counts": true, "by_default": true, "same_as": null, "transactions": 412,
      "oldest_on": "2025-01-03", "newest_on": "2026-12-16"}
   ],
   "feeds": [
@@ -598,7 +623,9 @@ The Connections page's Spending card in one read.
 
 - `active` is §7.1's.
 - `accounts`: every external account of every Plaid login of this environment that is not removed, in the
-  logins' order. `by_default` is true when no row overrides the type's default.
+  logins' order. `by_default` is true when no row overrides the type's default. `same_as` is the
+  `connection_account_id` of the account this one stands behind (§6.1), null for an account that is nobody's
+  double; such an account has `counts` false by default and keeps its switch.
 - `label` is the code in words: the primary, then the detailed code without the primary's prefix, underscores
   as spaces, sentence case ("Rent and utilities · Gas and electricity"); `primary_label` is the first half.
   The list is ordered by primary, then by detailed code.
@@ -773,7 +800,10 @@ A table, one row per external account (§9.1 `accounts`): the login and account 
 Checking ··1234"), its type, a checkbox **Counts as spending** (saved on change; one save in flight at a time,
 the latest winning, as the Fills control does), and what has been read ("412 since Jan 3, 2025", "None yet",
 "History still arriving", "This login does not share transactions"). A feed's failure sentence is shown under
-its accounts.
+its accounts. An account that stands behind the same account of another login (§6.1) says so under its name,
+quietly: "Also linked through another login, so its transactions are counted once, from that one."; once the
+reader has turned it on, "Also linked through another login and counted from both. Turn one off if they are
+the same account."
 
 ### 10.3 How Plaid's categories become yours
 

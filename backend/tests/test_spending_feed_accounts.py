@@ -1,6 +1,9 @@
 """Which external accounts count as spending (2026-12-17 spending from transactions spec §6.1):
-the default by type, the reader's override either way, and the answer for every account a
-stored transaction can hang from, gone ones and removed logins included. Invented names only."""
+the default by type, the reader's override either way, the answer for every account a stored
+transaction can hang from, gone ones and removed logins included, and one real account seen
+through two logins counting once. Invented names only."""
+
+from datetime import date
 
 import pytest
 from sqlalchemy import select
@@ -10,10 +13,12 @@ from app.services.connections.feed_accounts import (
     COUNTING_SUBTYPES,
     counting_by_account,
     default_counts,
+    fills_before,
     set_counts,
+    standing_behind,
 )
-from tests.connections_factories import external, login
-from tests.spending_feed_factories import counts
+from tests.connections_factories import configure_plaid, external, login
+from tests.spending_feed_factories import bank_txn, counts
 
 
 def test_the_counting_subtypes_are_the_specs():
@@ -162,3 +167,245 @@ async def test_set_counts_over_an_existing_row_flips_it(db):
     await db.commit()
     rows = (await db.execute(select(SpendingFeedAccount))).scalars().all()
     assert [(row.connection_account_id, row.counts) for row in rows] == [(checking.id, False)]
+
+
+# --- one real account under two logins: money is counted once (§6.1) -----------------------
+
+JUNE_1 = date(2026, 6, 1)
+SEPT_1 = date(2026, 9, 1)
+
+
+@pytest.fixture
+def production(monkeypatch):
+    # The logins below are Plaid production ones; on the dev default (sandbox) none is read.
+    configure_plaid(monkeypatch)
+
+
+async def _bank(db, external_id: str, *, institution_id: str | None = "ins_example", **kwargs):
+    row = await login(db, external_id, **kwargs)
+    row.institution_id = institution_id
+    await db.flush()
+    return row
+
+
+async def _joint(
+    db,
+    bank,
+    external_id: str,
+    *,
+    mask: str | None = "1234",
+    kind: str = "depository",
+    subtype: str | None = "checking",
+):
+    row = await external(db, bank, external_id, kind=kind, name="Joint Checking")
+    row.subtype, row.mask = subtype, mask
+    await db.flush()
+    return row
+
+
+async def test_the_same_account_under_two_logins_counts_once(db, production):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1")
+    second = await _joint(db, sam, "b-1")
+    own = await _joint(db, sam, "b-2", mask="9876")
+
+    assert await standing_behind(db) == {second.id: first.id}
+    answer = await counting_by_account(db)
+    assert (answer[first.id], answer[second.id], answer[own.id]) == (True, False, True)
+    # Nothing stored under the first yet: the one behind is the only record, for now.
+    assert await fills_before(db) == {second.id: None}
+
+    await bank_txn(db, first, spent_on=SEPT_1, amount="5.00")
+    await bank_txn(db, first, spent_on=date(2026, 10, 3), amount="6.00")
+    await bank_txn(db, second, spent_on=JUNE_1, amount="7.00")
+    # From the day the first one's record begins, the one behind adds nothing.
+    assert await fills_before(db) == {second.id: SEPT_1}
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"mask": "9876"},
+        {"mask": None},
+        {"mask": "  "},
+        {"subtype": "savings"},
+        {"kind": "credit"},
+    ],
+)
+async def test_accounts_that_differ_are_two_accounts(db, production, other):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    await _joint(db, alex, "a-1")
+    await _joint(db, sam, "b-1", **other)
+    assert await standing_behind(db) == {}
+    assert await fills_before(db) == {}
+
+
+async def test_no_mask_or_no_institution_is_never_matched(db, production):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1", mask=None)
+    second = await _joint(db, sam, "b-1", mask=None)
+    elsewhere = await _bank(db, "item-3", institution_id="ins_other")
+    third = await _joint(db, elsewhere, "c-1")
+    unknown = await _bank(db, "item-4", institution_id=None)
+    fourth = await _joint(db, unknown, "d-1")
+    nowhere = await _bank(db, "item-5", institution_id=None)
+    fifth = await _joint(db, nowhere, "e-1")
+
+    assert await standing_behind(db) == {}
+    answer = await counting_by_account(db)
+    assert all(answer[row.id] for row in (first, second, third, fourth, fifth))
+
+
+async def test_type_and_last_digits_match_whatever_their_case_and_spacing(db, production):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1", kind="Depository", subtype="Checking", mask="1234 ")
+    second = await _joint(db, sam, "b-1", kind="depository", subtype="checking", mask=" 1234")
+    assert await standing_behind(db) == {second.id: first.id}
+
+
+async def test_two_accounts_under_one_login_are_two_accounts(db, production):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1")
+    twin = await _joint(db, alex, "a-2")
+    second = await _joint(db, sam, "b-1")
+
+    # The twin under the same login is its own account; the other login's stands behind the
+    # first.
+    assert await standing_behind(db) == {second.id: first.id}
+    answer = await counting_by_account(db)
+    assert (answer[first.id], answer[twin.id], answer[second.id]) == (True, True, False)
+
+
+async def test_a_live_login_comes_before_a_removed_one_whenever_it_was_linked(db, production):
+    """The bank linked again after its login was removed: the new login is the record from
+    the day its history begins, and the removed one's rows fill the days before."""
+    gone = await _bank(db, "item-1", status="removed")
+    again = await _bank(db, "item-2")
+    old = await _joint(db, gone, "a-1")
+    new = await _joint(db, again, "b-1")
+    await bank_txn(db, old, spent_on=JUNE_1, amount="5.00")
+    await bank_txn(db, new, spent_on=SEPT_1, amount="6.00")
+
+    assert await standing_behind(db) == {old.id: new.id}
+    answer = await counting_by_account(db)
+    assert (answer[new.id], answer[old.id]) == (True, False)
+    assert await fills_before(db) == {old.id: SEPT_1}
+
+
+async def test_among_removed_logins_the_one_linked_first_comes_first(db, production):
+    one = await _bank(db, "item-1", status="removed")
+    two = await _bank(db, "item-2", status="removed")
+    first = await _joint(db, one, "a-1")
+    second = await _joint(db, two, "b-1")
+    assert await standing_behind(db) == {second.id: first.id}
+
+
+async def test_a_login_in_need_of_repair_still_comes_first(db, production):
+    broken = await _bank(db, "item-1", status="needs_reconnect")
+    well = await _bank(db, "item-2")
+    first = await _joint(db, broken, "a-1")
+    second = await _joint(db, well, "b-1")
+    assert await standing_behind(db) == {second.id: first.id}
+
+
+async def test_the_other_environment_and_other_providers_are_never_matched(db, production):
+    alex = await _bank(db, "item-1")
+    sandbox = await _bank(db, "item-2", environment="sandbox")
+    brokerage = await _bank(db, "auth-3", provider="snaptrade")
+    first = await _joint(db, alex, "a-1")
+    second = await _joint(db, sandbox, "b-1")
+    third = await _joint(db, brokerage, "c-1")
+
+    assert await standing_behind(db) == {}
+    answer = await counting_by_account(db)
+    assert (answer[first.id], answer[second.id], answer[third.id]) == (True, True, True)
+
+
+async def test_without_production_settings_production_logins_are_never_matched(db):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    await _joint(db, alex, "a-1")
+    await _joint(db, sam, "b-1")
+    assert await standing_behind(db) == {}
+
+
+async def test_the_readers_word_on_the_one_behind_wins(db, production):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1")
+    second = await _joint(db, sam, "b-1")
+    await bank_txn(db, first, spent_on=SEPT_1, amount="5.00")
+
+    # Switched on: the reader says they are two accounts, and it counts in full.
+    await set_counts(db, second.id, True)
+    assert (await counting_by_account(db))[second.id] is True
+    assert await fills_before(db) == {}
+    assert await standing_behind(db) == {second.id: first.id}  # still said on the card
+
+    # Switched off: not counted for any day.
+    await set_counts(db, second.id, False)
+    assert (await counting_by_account(db))[second.id] is False
+    assert await fills_before(db) == {}
+
+    await set_counts(db, second.id, None)
+    assert (await counting_by_account(db))[second.id] is False
+    assert await fills_before(db) == {second.id: SEPT_1}
+
+
+async def test_an_account_the_reader_switched_off_is_not_counted_through_another_login(
+    db, production
+):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1")
+    second = await _joint(db, sam, "b-1")
+    await set_counts(db, first.id, False)
+
+    answer = await counting_by_account(db)
+    assert (answer[first.id], answer[second.id]) == (False, False)
+    assert await fills_before(db) == {}
+
+    # The first switched on by the reader's own word is the same as the default.
+    await set_counts(db, first.id, True)
+    assert await fills_before(db) == {second.id: None}
+
+
+async def test_a_type_that_does_not_count_fills_nothing(db, production):
+    alex = await _bank(db, "item-1")
+    sam = await _bank(db, "item-2")
+    first = await _joint(db, alex, "a-1", subtype="savings")
+    second = await _joint(db, sam, "b-1", subtype="savings")
+    assert await standing_behind(db) == {second.id: first.id}
+    answer = await counting_by_account(db)
+    assert (answer[first.id], answer[second.id]) == (False, False)
+    assert await fills_before(db) == {}
+    # Switched on by the reader, the first counts; the one behind still does not.
+    await set_counts(db, first.id, True)
+    answer = await counting_by_account(db)
+    assert (answer[first.id], answer[second.id]) == (True, False)
+    assert await fills_before(db) == {}
+
+
+async def test_three_logins_each_fill_only_the_days_nobody_ahead_holds(db, production):
+    one = await _bank(db, "item-1")
+    two = await _bank(db, "item-2")
+    three = await _bank(db, "item-3", status="removed")
+    first = await _joint(db, one, "a-1")
+    second = await _joint(db, two, "b-1")
+    third = await _joint(db, three, "c-1")
+    await bank_txn(db, first, spent_on=SEPT_1, amount="5.00")
+    await bank_txn(db, second, spent_on=JUNE_1, amount="6.00")
+    await bank_txn(db, third, spent_on=date(2026, 1, 5), amount="7.00")
+
+    assert await standing_behind(db) == {second.id: first.id, third.id: first.id}
+    # The second fills June to August; the third only what is older than the second's record.
+    assert await fills_before(db) == {second.id: SEPT_1, third.id: JUNE_1}
+
+    # With the second switched off by the reader, nothing behind it fills either.
+    await set_counts(db, second.id, False)
+    assert await fills_before(db) == {}

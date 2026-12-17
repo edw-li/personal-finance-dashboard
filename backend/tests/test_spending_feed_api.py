@@ -38,6 +38,7 @@ ACCOUNT_KEYS = {
     "subtype",
     "counts",
     "by_default",
+    "same_as",
     "transactions",
     "oldest_on",
     "newest_on",
@@ -250,6 +251,7 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "subtype": "checking",
             "counts": True,
             "by_default": True,
+            "same_as": None,
             "transactions": 6,
             "oldest_on": "2026-10-15",
             "newest_on": "2026-12-12",
@@ -264,6 +266,7 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "subtype": None,
             "counts": True,
             "by_default": True,
+            "same_as": None,
             "transactions": 3,
             "oldest_on": "2026-11-20",
             "newest_on": "2026-12-10",
@@ -278,6 +281,7 @@ async def test_the_card_answers_the_contract(auth_client, db, plaid):
             "subtype": "savings",
             "counts": False,
             "by_default": True,
+            "same_as": None,
             "transactions": 1,
             "oldest_on": "2026-09-01",
             "newest_on": "2026-09-01",
@@ -524,6 +528,40 @@ async def test_the_account_switch_overrides_the_default_and_null_returns_to_it(
 
     body = (await auth_client.put(f"{BASE}/accounts/{savings.id}", json={"counts": True})).json()
     assert (body["counts"], body["by_default"]) == (True, False)
+
+
+async def test_the_same_account_under_a_second_login_is_listed_standing_behind_the_first(
+    auth_client, db, plaid
+):
+    bank, checking, _, _ = await bank_with_accounts(db)
+    other = await login(db, "item-2", institution="Example Bank")
+    bank.institution_id = other.institution_id = "ins_example"
+    double = await external(db, other, "b-1", name="Everyday Checking")
+    double.subtype, double.mask = "checking", "1234"
+    await feed(db, bank)
+    await feed(db, other)
+    await bank_txn(db, checking, spent_on=date(2026, 12, 1), amount="10.00")
+    await bank_txn(db, double, spent_on=date(2026, 12, 1), amount="10.00")
+    await db.commit()
+
+    card = (await auth_client.get(BASE)).json()
+    by_id = {row["connection_account_id"]: row for row in card["accounts"]}
+    assert by_id[checking.id]["same_as"] is None
+    assert (by_id[checking.id]["counts"], by_id[checking.id]["by_default"]) == (True, True)
+    listed = by_id[double.id]
+    assert (listed["counts"], listed["by_default"], listed["same_as"]) == (False, True, checking.id)
+    # Its own stored transaction is still said on its row; the card counts the purchase once.
+    assert listed["transactions"] == 1
+    assert card["counts"]["transactions"] == 1
+
+    # The reader says they are two accounts: it counts, and the card still says whose double
+    # it would be.
+    body = (await auth_client.put(f"{BASE}/accounts/{double.id}", json={"counts": True})).json()
+    assert (body["counts"], body["by_default"], body["same_as"]) == (True, False, checking.id)
+    assert (await auth_client.get(BASE)).json()["counts"]["transactions"] == 2
+
+    body = (await auth_client.put(f"{BASE}/accounts/{double.id}", json={"counts": None})).json()
+    assert (body["counts"], body["by_default"], body["same_as"]) == (False, True, checking.id)
 
 
 async def test_the_account_switch_needs_a_plaid_account_of_a_live_login_here(

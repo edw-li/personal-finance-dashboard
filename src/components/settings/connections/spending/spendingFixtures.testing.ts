@@ -34,6 +34,7 @@ export function feedAccount(id: number, overrides: Partial<SpendingFeedAccount> 
     subtype: 'checking',
     counts: true,
     by_default: true,
+    same_as: null,
     transactions: 412,
     oldest_on: '2025-01-03',
     newest_on: '2026-12-16',

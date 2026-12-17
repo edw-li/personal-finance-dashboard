@@ -27,6 +27,9 @@ class SpendingFeedAccountOut(BaseModel):
     subtype: str | None
     counts: bool
     by_default: bool  # no reader's word overrides the type's default
+    # The account this one stands behind: the same real account under another login, counted
+    # there (spec §6.1). Null for an account that is nobody's double.
+    same_as: int | None = None
     transactions: int
     oldest_on: date | None
     newest_on: date | None

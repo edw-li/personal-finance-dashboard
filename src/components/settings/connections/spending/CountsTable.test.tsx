@@ -89,6 +89,41 @@ describe('CountsTable — what each account is and has read', () => {
     mount()
     expect(document.querySelectorAll('.connections-note-row')).toHaveLength(0)
   })
+
+  it('says under its name that an account is also linked through another login and counted once', () => {
+    mount(spending({
+      accounts: [
+        feedAccount(7, { connection_id: 2 }),
+        feedAccount(11, { connection_id: 3, counts: false, same_as: 7 }),
+      ],
+      feeds: [feed({ connection_id: 2 }), feed({ connection_id: 3 })],
+    }))
+    const first = rowOf(7).querySelector('td') as HTMLElement
+    expect(first.textContent).toBe('Example Bank · Everyday Checking ··1234')
+    expect(first.querySelector('.settings-note')).toBeNull()
+    const double = rowOf(11).querySelector('td') as HTMLElement
+    expect(double.querySelector('.connections-account-stack')).not.toBeNull()
+    expect(double.querySelector('.settings-note')?.textContent).toBe(
+      'Also linked through another login, so its transactions are counted once, from that one.',
+    )
+    // Its box is off, and stays the reader's to turn on; its name is still the switch's name.
+    const checkbox = within(rowOf(11)).getByRole('checkbox') as HTMLInputElement
+    expect(checkbox.checked).toBe(false)
+    expect(checkbox.getAttribute('aria-label')).toBe('Example Bank · Everyday Checking ··1234 counts as spending')
+  })
+
+  it('says so when the reader counts both', () => {
+    mount(spending({
+      accounts: [
+        feedAccount(7, { connection_id: 2 }),
+        feedAccount(11, { connection_id: 3, counts: true, by_default: false, same_as: 7 }),
+      ],
+      feeds: [feed({ connection_id: 2 }), feed({ connection_id: 3 })],
+    }))
+    expect(rowOf(11).querySelector('.settings-note')?.textContent).toBe(
+      'Also linked through another login and counted from both. Turn one off if they are the same account.',
+    )
+  })
 })
 
 describe('CountsTable — the switch saves on change', () => {

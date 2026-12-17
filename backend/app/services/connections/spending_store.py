@@ -21,7 +21,7 @@ nothing here writes or commits.
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -44,7 +44,7 @@ from app.models import (
     SpendingSyncMonth,
 )
 from app.services import clock
-from app.services.connections.feed_accounts import counting_by_account
+from app.services.connections.feed_accounts import counting_by_account, fills_before
 from app.services.connections.placing import MapRow, Placement, Rule, Txn, place
 from app.services.connections.spending_proposal import FeedFact, SpendingProposal, build_proposal
 from app.services.connections.store import _login_is_read, _of_this_environment
@@ -62,6 +62,9 @@ class PlacingContext:
     people: frozenset[int]
     counts: Mapping[int, bool]  # connection_account_id -> counts
     owners: Mapping[int, int | None]  # connection_account_id -> the login's person
+    # An account standing behind the same real account under another login -> the day before
+    # which its own transactions still count (None: all of them, for now). feed_accounts.py.
+    fills: Mapping[int, date | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,7 @@ async def load_context(db: AsyncSession) -> PlacingContext:
         people=people,
         counts=await counting_by_account(db),
         owners=owners,
+        fills=await fills_before(db),
     )
 
 
@@ -155,15 +159,26 @@ def place_row(ctx: PlacingContext, row: BankTransaction) -> Placement:
     account_id = row.connection_account_id
     return place(
         as_txn(row),
-        # Every stored row's account exists (the foreign key cascades), so the fallback is
-        # never read; were it, not counting is the side that cannot inflate a month.
-        counts=True if account_id is None else ctx.counts.get(account_id, False),
+        counts=True if account_id is None else _counts_on(ctx, account_id, row.spent_on),
         owner_person_id=None if account_id is None else ctx.owners.get(account_id),
         rules=ctx.rules,
         category_map=ctx.category_map,
         categories=ctx.categories,
         people=ctx.people,
     )
+
+
+def _counts_on(ctx: PlacingContext, account_id: int, day: date) -> bool:
+    """Whether a transaction of this account on this day counts. Every stored row's account
+    exists (the foreign key cascades), so the fallback is never read; were it, not counting is
+    the side that cannot inflate a month. An account standing behind the same real account
+    under another login counts only for the days before that one's record begins."""
+    if ctx.counts.get(account_id, False):
+        return True
+    if account_id not in ctx.fills:
+        return False
+    before = ctx.fills[account_id]
+    return before is None or day < before
 
 
 def _next_month(month: date) -> date:

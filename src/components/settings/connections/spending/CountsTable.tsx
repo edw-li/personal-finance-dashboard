@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { errorDetail } from '../../../../api/client'
 import { putSpendingAccount, type SpendingFeed, type SpendingFeedAccount } from '../../../../api/spendingFeed'
 import { useLatest } from '../../../reorder/useLatest'
-import { accountName, readWords, typeWords } from './spendingWords'
+import { accountName, readWords, sameAccountWords, typeWords } from './spendingWords'
 import { useLatestSave } from './useLatestSave'
 
 /** The accounts in their logins' order, one group per login, each with its login's feed. */
@@ -28,6 +28,7 @@ function byLogin(accounts: readonly SpendingFeedAccount[], feeds: readonly Spend
  * Plaid logins list — the login and the account, its type, whether its transactions count, and what
  * has been read. The switch saves on change, one save at a time with the latest choice winning; a
  * refusal puts it back and says why beside it. A feed's failure is said once, under its login's rows.
+ * An account that is also linked through another login says so under its name: it is counted once.
  */
 export default function CountsTable({
   accounts,
@@ -84,9 +85,20 @@ export default function CountsTable({
               const shown = saves.shown(key)
               const refusal = refusals[id] ?? null
               const name = accountName(account)
+              const double = sameAccountWords(account)
               return (
                 <tr key={id} data-spending-account={id}>
-                  <td className="col-identity">{name}</td>
+                  <td className="col-identity">
+                    {double === null ? (
+                      name
+                    ) : (
+                      // The cell stays a table cell: its two lines stack inside (the logins table's grammar).
+                      <div className="connections-account-stack">
+                        <span>{name}</span>
+                        <span className="settings-note">{double}</span>
+                      </div>
+                    )}
+                  </td>
                   <td>{typeWords(account)}</td>
                   <td>
                     <span className="connections-fills">

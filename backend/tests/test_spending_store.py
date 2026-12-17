@@ -333,6 +333,128 @@ async def test_the_proposal_never_counts_a_row_on_an_account_that_does_not_count
     assert month.proposal.accounts == 1
 
 
+# --- one real account under two logins is counted once (§6.1) ------------------------------
+
+
+async def joint_books(db, *, first_status: str = "active"):
+    """Groceries, and one joint checking account (same bank, same last digits) under Alex's
+    login and under Sam's, both feeds read on the morning of Dec 6."""
+    groceries = await category(db, "Groceries")
+    await map_row(db, "FOOD_AND_DRINK_GROCERIES", target="category", category_id=groceries.id)
+    alex = await person(db, "Alex")
+    sam = await person(db, "Sam")
+    one = await login(db, "item-1", person_id=alex.id, status=first_status)
+    two = await login(db, "item-2", person_id=sam.id)
+    one.institution_id = two.institution_id = "ins_example"
+    first = await checking_of(db, one, "a-1", name="Joint Checking")
+    second = await checking_of(db, two, "b-1", name="Joint Checking")
+    first.mask = second.mask = "1234"
+    await feed(db, one, read_at=READ)
+    await feed(db, two, read_at=READ)
+    await db.flush()
+    return groceries, first, second
+
+
+async def test_a_joint_account_under_two_logins_is_summed_once(db):
+    groceries, first, second = await joint_books(db)
+    mine = [
+        await bank_txn(db, first, spent_on=date(2026, 11, day), amount=amount)
+        for day, amount in ((3, "20.00"), (14, "35.50"), (28, "9.25"))
+    ]
+    for day, amount in ((3, "20.00"), (14, "35.50"), (28, "9.25")):
+        await bank_txn(db, second, spent_on=date(2026, 11, day), amount=amount)
+    await db.commit()
+
+    ctx = await load_context(db)
+    assert {row.id for row, _ in await placed_month(db, ctx, NOV)} == {row.id for row in mine}
+    assert {row.id for row, _ in await placed_all(db, ctx)} == {row.id for row in mine}
+    month = await month_of(db)
+    assert [(line.category_id, line.value, line.count) for line in month.proposal.lines] == [
+        (groceries.id, D("64.75"), 3)
+    ]
+    assert (month.proposal.transactions, month.proposal.accounts) == (3, 1)
+    assert month.proposal.active is True and month.proposal.waiting == []
+
+
+async def test_the_one_behind_fills_only_the_days_before_the_firsts_record_begins(db):
+    groceries, first, second = await joint_books(db)
+    # The first login's history begins on Nov 10; the second's reaches back further.
+    on_first = [
+        await bank_txn(db, first, spent_on=date(2026, 11, 10), amount="10.00"),
+        await bank_txn(db, first, spent_on=date(2026, 11, 20), amount="20.00"),
+    ]
+    early = await bank_txn(db, second, spent_on=date(2026, 11, 3), amount="3.00")
+    october = await bank_txn(db, second, spent_on=date(2026, 10, 12), amount="12.00")
+    await bank_txn(db, second, spent_on=date(2026, 11, 10), amount="10.00")
+    await bank_txn(db, second, spent_on=date(2026, 11, 20), amount="20.00")
+    await db.commit()
+
+    ctx = await load_context(db)
+    assert ctx.fills == {second.id: date(2026, 11, 10)}
+    ids = {row.id for row, _ in await placed_month(db, ctx, NOV)}
+    assert ids == {early.id, *(row.id for row in on_first)}
+    assert {row.id for row, _ in await placed_month(db, ctx, date(2026, 10, 1))} == {october.id}
+    month = await month_of(db)
+    assert [(line.value, line.count) for line in month.proposal.lines] == [(D("33.00"), 3)]
+    # Take-home of the one behind keeps its own login's person.
+    assert place_row(ctx, early) == Placement("category", groceries.id, None, "suggested")
+
+
+async def test_a_bank_linked_again_after_its_login_was_removed_counts_each_month_once(db):
+    """The removed login's rows keep explaining the months before the new login's history;
+    where both hold a month, only the new login's rows count."""
+    groceries, old, new = await joint_books(db, first_status="removed")
+    before = await bank_txn(db, old, spent_on=date(2026, 9, 9), amount="90.00")
+    await bank_txn(db, old, spent_on=date(2026, 11, 3), amount="20.00")
+    await bank_txn(db, old, spent_on=date(2026, 11, 14), amount="35.50")
+    again = [
+        await bank_txn(db, new, spent_on=date(2026, 10, 2), amount="15.00"),
+        await bank_txn(db, new, spent_on=date(2026, 11, 3), amount="20.00"),
+        await bank_txn(db, new, spent_on=date(2026, 11, 14), amount="35.50"),
+        await bank_txn(db, new, spent_on=date(2026, 11, 29), amount="4.00"),
+    ]
+    await db.commit()
+
+    ctx = await load_context(db)
+    assert (ctx.counts[new.id], ctx.counts[old.id]) == (True, False)
+    assert ctx.fills == {old.id: date(2026, 10, 2)}
+    assert {row.id for row, _ in await placed_all(db, ctx)} == {
+        before.id,
+        *(row.id for row in again),
+    }
+    month = await month_of(db)
+    assert [(line.value, line.count) for line in month.proposal.lines] == [(D("59.50"), 3)]
+
+
+async def test_before_the_first_login_has_stored_anything_the_one_behind_is_the_record(db):
+    _, first, second = await joint_books(db)
+    only = await bank_txn(db, second, spent_on=date(2026, 11, 3), amount="20.00")
+    await db.commit()
+    ctx = await load_context(db)
+    assert ctx.fills == {second.id: None}
+    assert {row.id for row, _ in await placed_month(db, ctx, NOV)} == {only.id}
+
+
+async def test_the_readers_switch_on_the_one_behind_counts_it_in_full(db):
+    """Two accounts that only look alike: the reader says so and both count."""
+    _, first, second = await joint_books(db)
+    rows = [
+        await bank_txn(db, first, spent_on=date(2026, 11, 3), amount="20.00"),
+        await bank_txn(db, second, spent_on=date(2026, 11, 3), amount="20.00"),
+    ]
+    await set_counts(db, second.id, True)
+    await db.commit()
+    ctx = await load_context(db)
+    assert ctx.fills == {}
+    assert {row.id for row, _ in await placed_month(db, ctx, NOV)} == {row.id for row in rows}
+
+    # And switched off, neither its early days nor anything else of it counts.
+    await set_counts(db, second.id, False)
+    await db.commit()
+    ctx = await load_context(db)
+    assert {row.id for row, _ in await placed_month(db, ctx, NOV)} == {rows[0].id}
+
+
 # --- feeds ---------------------------------------------------------------------------------
 
 

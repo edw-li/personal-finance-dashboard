@@ -42,7 +42,7 @@ from app.schemas.spending_feed import (
     SpendingFeedOut,
     SpendingRuleOut,
 )
-from app.services.connections.feed_accounts import default_counts
+from app.services.connections.feed_accounts import counting_by_account, standing_behind
 from app.services.connections.placing import Placement
 from app.services.connections.spending_proposal import is_active
 from app.services.connections.spending_store import (
@@ -175,6 +175,8 @@ async def _accounts(db: AsyncSession, *, only: int | None = None) -> list[Spendi
             )
         ).tuples()
     }
+    counting = await counting_by_account(db)
+    behind = await standing_behind(db)
     out = []
     for row, institution_name, override in rows:
         count, oldest, newest = stored.get(row.id, (0, None, None))
@@ -187,8 +189,9 @@ async def _accounts(db: AsyncSession, *, only: int | None = None) -> list[Spendi
                 mask=row.mask,
                 kind=row.kind,
                 subtype=row.subtype,
-                counts=default_counts(row.kind, row.subtype) if override is None else override,
+                counts=counting.get(row.id, False),
                 by_default=override is None,
+                same_as=behind.get(row.id),
                 transactions=count,
                 oldest_on=oldest,
                 newest_on=newest,

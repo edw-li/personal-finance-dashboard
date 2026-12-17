@@ -61,6 +61,15 @@ export function accountName(account: SpendingFeedAccount): string {
   return `${account.institution_name} · ${account.name}${account.mask ? ` ··${account.mask}` : ''}`
 }
 
+/** Under an account that is also linked through another login (§10.2): why its box is off, or, once
+ *  the reader has turned it on, what that means. Null for an account that is nobody's double. */
+export function sameAccountWords(account: SpendingFeedAccount): string | null {
+  if (account.same_as === null || account.same_as === undefined) return null
+  return account.counts
+    ? 'Also linked through another login and counted from both. Turn one off if they are the same account.'
+    : 'Also linked through another login, so its transactions are counted once, from that one.'
+}
+
 /** "checking", "credit card": the provider's own type, as the logins table says it. */
 export function typeWords(account: SpendingFeedAccount): string {
   return (account.subtype ?? account.kind).replace(/_/g, ' ')
