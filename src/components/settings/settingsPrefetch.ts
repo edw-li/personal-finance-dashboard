@@ -1,5 +1,6 @@
 import { fetchAssistantSettings } from '../../api/assistant'
 import { fetchFeedTokens } from '../../api/calendarFeed'
+import { fetchConnections } from '../../api/connections'
 import { fetchCoverage } from '../../api/coverage'
 import { fetchHousehold } from '../../api/household'
 import {
@@ -39,6 +40,7 @@ export const WARM = {
   systemStatus: 'system-status',
   assistant: 'assistant-settings',
   feedTokens: 'feed-tokens',
+  connections: 'connections',
   snapshots: 'snapshots',
   restorePoints: 'restore-points',
   health: 'health',
@@ -110,6 +112,7 @@ export const WRITERS: Record<string, SettingsSection[]> = {
   [WARM.systemStatus]: ['integrations', 'data'],
   [WARM.assistant]: ['integrations'],
   [WARM.feedTokens]: ['integrations'],
+  [WARM.connections]: ['integrations'],
   [WARM.snapshots]: ['data'],
   [WARM.restorePoints]: ['data'],
   [WARM.health]: ['data'],
@@ -144,6 +147,10 @@ const LOADERS: Record<SettingsSection, (prime: Prime) => void> = {
   },
   account: () => {},
   integrations: (prime) => {
+    // Account connections reads the roster and the household too, for its targets and its owners.
+    prime(WARM.connections, fetchConnections)
+    prime(WARM.accounts, fetchAccounts)
+    prime(WARM.household, fetchHousehold)
     prime(WARM.systemStatus, fetchSystemStatus)
     prime(WARM.appSettings, fetchAppSettings)
     prime(WARM.assistant, fetchAssistantSettings)

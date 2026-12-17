@@ -31,6 +31,14 @@ export type PlaidLinkOutcome =
 
 export const PLAID_SCRIPT_FAILED = "Plaid's sign-in window could not be loaded. Check the connection and try again."
 
+/** The script did not arrive (blocked, offline, or it defined no Plaid): the card offers Retry. */
+export class PlaidScriptError extends Error {
+  constructor() {
+    super(PLAID_SCRIPT_FAILED)
+    this.name = 'PlaidScriptError'
+  }
+}
+
 function plaidGlobal(): PlaidGlobal | undefined {
   return (window as { Plaid?: PlaidGlobal }).Plaid
 }
@@ -49,7 +57,7 @@ function loadScript(): Promise<PlaidGlobal> {
     const fail = () => {
       script.remove()
       loading = null
-      reject(new Error(PLAID_SCRIPT_FAILED))
+      reject(new PlaidScriptError())
     }
     script.addEventListener('load', () => {
       const plaid = plaidGlobal()

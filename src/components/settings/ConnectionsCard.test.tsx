@@ -1,0 +1,382 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/client'
+
+vi.mock('../../api/connections', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/connections')>()),
+  fetchConnections: vi.fn(),
+  syncConnections: vi.fn(),
+  putConnectionSettings: vi.fn(),
+  putAccountRule: vi.fn(),
+  deleteAccountRule: vi.fn(),
+  patchConnection: vi.fn(),
+  removeConnection: vi.fn(),
+  putAccountMapping: vi.fn(),
+  createPlaidLinkToken: vi.fn(),
+  exchangePlaidToken: vi.fn(),
+  snaptradePortal: vi.fn(),
+  reconcileSnaptrade: vi.fn(),
+  refreshConnection: vi.fn(),
+}))
+vi.mock('../../api/netWorth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/netWorth')>()),
+  fetchAccounts: vi.fn(),
+}))
+vi.mock('../../api/household', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/household')>()),
+  fetchHousehold: vi.fn(),
+}))
+import {
+  deleteAccountRule,
+  fetchConnections,
+  patchConnection,
+  putAccountRule,
+  putConnectionSettings,
+  removeConnection,
+  syncConnections,
+} from '../../api/connections'
+import { fetchHousehold } from '../../api/household'
+import { fetchAccounts } from '../../api/netWorth'
+import { setServerToday } from '../../utils/productToday'
+import { ConfirmProvider } from '../feedback/confirm'
+import ToastProvider from '../ToastProvider'
+import ConnectionsCard from './ConnectionsCard'
+import { ACCOUNTS, PEOPLE, external, login, overview } from './connections/fixtures.testing'
+import { resetWarmForTests } from './settingsPrefetch'
+
+// The Account connections card (2026-12-17 spec §11) in each state, from a stubbed GET /connections.
+// Invented institutions and figures only.
+
+const at = (y: number, m: number, d: number, h = 6, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
+
+function mount() {
+  return render(
+    <MemoryRouter>
+      <ToastProvider>
+        <ConfirmProvider>
+          <ConnectionsCard />
+        </ConfirmProvider>
+      </ToastProvider>
+    </MemoryRouter>,
+  )
+}
+
+const card = () => screen.getByRole('region', { name: 'Account connections' })
+
+beforeEach(() => {
+  resetWarmForTests()
+  vi.mocked(fetchConnections).mockResolvedValue(overview())
+  vi.mocked(fetchAccounts).mockResolvedValue(ACCOUNTS)
+  vi.mocked(fetchHousehold).mockResolvedValue({ people: PEOPLE, marriage_date: null })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
+
+describe('ConnectionsCard — the head (§11.1)', () => {
+  it('says how many accounts update on their own, and when the last and next reads are', async () => {
+    setServerToday('2027-01-01')
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      last_run: { at: at(2027, 1, 1), trigger: 'scheduled', ok: true, duration_ms: 800, connections: [], month: null, error: null },
+      next_run_at: at(2027, 1, 2),
+    }))
+    mount()
+    expect(await screen.findByText(
+      '4 of 6 accounts update on their own. Last read today at 6:00 AM; next read tomorrow at 6:00 AM.',
+    )).toBeTruthy()
+    expect(document.getElementById('connections')).not.toBeNull()
+  })
+
+  it('names the missing variables and links to the guide when nothing is configured', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      providers: {
+        plaid: { configured: false, missing: ['PLAID_CLIENT_ID', 'PLAID_SECRET'] },
+        snaptrade: { configured: false, missing: ['SNAPTRADE_CLIENT_ID', 'SNAPTRADE_CONSUMER_KEY'] },
+      },
+      connections: [],
+    }))
+    mount()
+    expect(await screen.findByText('Not set up on this server.')).toBeTruthy()
+    for (const name of ['PLAID_CLIENT_ID', 'PLAID_SECRET', 'SNAPTRADE_CLIENT_ID', 'SNAPTRADE_CONSUMER_KEY']) {
+      expect(within(card()).getByText(name).tagName).toBe('CODE')
+    }
+    expect(within(card()).getByRole('link', { name: /How account connections work/ }).getAttribute('href')).toBe(
+      '/guide#ref-account-connections',
+    )
+    expect(screen.queryByRole('button', { name: /Read balances now/ })).toBeNull()
+  })
+
+  it('reads every login now and says how many were read', async () => {
+    vi.mocked(syncConnections).mockResolvedValue({
+      at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, month: null, error: null,
+      connections: [{ connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: true, accounts: 1, error: null }],
+    })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Read balances now' }))
+    expect(await screen.findByText('Read 1 login')).toBeTruthy()
+    expect(syncConnections).toHaveBeenCalledTimes(1)
+    expect(fetchConnections).toHaveBeenCalledTimes(2)
+  })
+
+  it('names a login that now needs the reader after a partial read', async () => {
+    vi.mocked(syncConnections).mockResolvedValue({
+      at: at(2027, 1, 1), trigger: 'manual', ok: false, duration_ms: 900, month: null, error: null,
+      connections: [
+        { connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: false, accounts: 0, error: 'Sign in again' },
+        { connection_id: 2, provider: 'snaptrade', institution_name: 'Example Brokerage', ok: true, accounts: 1, error: null },
+      ],
+    })
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ status: 'needs_reconnect' })] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    expect(await screen.findByText('Read 1 of 2 logins: Example Bank needs you to sign in again')).toBeTruthy()
+  })
+
+  it('says a busy read in the server’s own words', async () => {
+    vi.mocked(syncConnections).mockRejectedValue(new ApiError('A read is already running.', 409, 'sync_busy'))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Read balances now' }))
+    expect(await screen.findByText('A read is already running.')).toBeTruthy()
+  })
+
+  it('banners a failed load and reads again on Retry', async () => {
+    vi.mocked(fetchConnections).mockRejectedValue(new ApiError('Not available', 503))
+    mount()
+    expect(await screen.findByText(/Couldn't load the account connections/)).toBeTruthy()
+    vi.mocked(fetchConnections).mockResolvedValue(overview())
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading the account connections' }))
+    expect(await screen.findByRole('button', { name: 'Read balances now' })).toBeTruthy()
+  })
+})
+
+describe('ConnectionsCard — the logins (§11.2)', () => {
+  it('says there are no logins yet when the server is set up but nothing is linked', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [] }))
+    mount()
+    expect(await screen.findByText('No logins yet. Add one to start reading balances.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add a login' })).toBeTruthy()
+  })
+
+  it('words each status, with the error’s sentence and a consent that ends within 30 days', async () => {
+    setServerToday('2027-01-01')
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [
+        login({ id: 1, institution_name: 'Example Bank', consent_expires_at: at(2027, 1, 20, 12) }),
+        login({ id: 2, institution_name: 'Example Card', status: 'needs_reconnect', accounts: [] }),
+        login({ id: 3, institution_name: 'Example Brokerage', provider: 'snaptrade', status: 'error', status_detail: 'The brokerage did not answer.', accounts: [] }),
+      ],
+    }))
+    mount()
+    const table = await screen.findByRole('table', { name: 'Logins and their accounts' })
+    const row = (name: string) => within(table).getByRole('rowheader', { name: new RegExp(`^${name}`) }).closest('tr') as HTMLElement
+    expect(within(row('Example Bank')).getByText('Reading daily')).toBeTruthy()
+    expect(within(row('Example Bank')).getByText('Consent ends Jan 20, 2027')).toBeTruthy()
+    expect(within(row('Example Bank')).getByText('Plaid')).toBeTruthy()
+    const card2 = within(row('Example Card')).getByText('Needs you to sign in again')
+    expect(card2.className).toContain('needs-attention')
+    // Reconnect only when it needs it, beside its kebab; always in the kebab.
+    expect(within(row('Example Card')).getByRole('button', { name: 'Reconnect Example Card' })).toBeTruthy()
+    expect(within(row('Example Bank')).queryByRole('button', { name: 'Reconnect Example Bank' })).toBeNull()
+    expect(within(row('Example Bank')).getByRole('button', { name: 'Sign in to Example Bank again' })).toBeTruthy()
+    expect(within(row('Example Brokerage')).getByText('Could not be read: The brokerage did not answer.')).toBeTruthy()
+    expect(within(row('Example Brokerage')).getByText('SnapTrade')).toBeTruthy()
+  })
+
+  it('lists each login’s accounts with mask, type, the value read and when', async () => {
+    setServerToday('2027-01-01')
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [login({
+        accounts: [
+          external(7, { last_balance_at: at(2027, 1, 1) }),
+          external(8, { name: 'Old Card', mask: '9876', kind: 'credit', subtype: 'credit_card', is_gone: true, last_balance: '42.10' }),
+        ],
+      })],
+    }))
+    mount()
+    const table = await screen.findByRole('table', { name: 'Logins and their accounts' })
+    const checking = table.querySelector('[data-external="7"]') as HTMLElement
+    expect(checking.textContent).toContain('Everyday Checking ··1234')
+    expect(checking.textContent).toContain('checking')
+    expect(checking.textContent).toContain('$1,500.25')
+    expect(checking.textContent).toContain('today at 6:00 AM')
+    const gone = table.querySelector('[data-external="8"]') as HTMLElement
+    expect(within(gone).getByText('No longer listed')).toBeTruthy()
+    // It keeps its control.
+    expect(within(gone).getByRole('combobox', { name: 'What Old Card ··9876 fills' })).toBeTruthy()
+    expect(gone.textContent).toContain('credit card')
+  })
+
+  it('asks a newly linked login to choose what each account fills, and preselects nothing', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ accounts: [external(7)] })] }))
+    mount()
+    expect(await screen.findByText('Choose what each account fills.')).toBeTruthy()
+    // The dashboard has an "Everyday Checking" too; the select still says Nothing yet.
+    const select = screen.getByRole('combobox', { name: 'What Everyday Checking ··1234 fills' }) as HTMLSelectElement
+    expect(select.value).toBe('unmapped')
+    expect(select.selectedOptions[0].textContent).toBe('Nothing yet')
+  })
+
+  it('saves whose login it is on change', async () => {
+    vi.mocked(patchConnection).mockResolvedValue(login({ person_id: 2 }))
+    mount()
+    const select = await screen.findByRole('combobox', { name: 'Whose login is Example Bank' }) as HTMLSelectElement
+    expect([...select.options].map((option) => option.textContent)).toEqual(['Joint', 'Alex', 'Sam'])
+    expect(select.value).toBe('1')
+    fireEvent.change(select, { target: { value: '' } })
+    await waitFor(() => expect(patchConnection).toHaveBeenCalledWith(1, { person_id: null }))
+  })
+
+  it('removes a Plaid login after a confirmation that says the slot is spent for good', async () => {
+    vi.mocked(removeConnection).mockResolvedValue(undefined)
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Example Bank' }))
+    expect(await screen.findByText(/Removing does not give the login back: Plaid counts it for good\./)).toBeTruthy()
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove login' }))
+    await waitFor(() => expect(removeConnection).toHaveBeenCalledWith(1))
+    expect(await screen.findByText('Removed the Example Bank login')).toBeTruthy()
+    expect(await screen.findByText('No logins yet. Add one to start reading balances.')).toBeTruthy()
+  })
+
+  it('keeps the login and says why when the provider cannot be reached', async () => {
+    vi.mocked(removeConnection).mockRejectedValue(new ApiError('Plaid could not be reached. The login was kept.', 422))
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Example Bank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove login' }))
+    expect(await screen.findByText('Plaid could not be reached. The login was kept.')).toBeTruthy()
+    expect(screen.getByRole('rowheader', { name: /^Example Bank/ })).toBeTruthy()
+  })
+})
+
+describe('ConnectionsCard — how each account updates (§11.4)', () => {
+  const table = () => screen.findByRole('table', { name: 'How each account updates' })
+  const rowOf = (id: number) => document.querySelector(`[data-coverage="${id}"]`) as HTMLElement
+
+  it('lists every account in the roster’s order and grouping with its mechanism in words', async () => {
+    mount()
+    const coverage = await table()
+    expect(within(coverage).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual([
+      'Cash', 'Pre-tax', 'Taxable', 'Liabilities',
+    ])
+    const cells = (row: Element) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent)
+    expect([...coverage.querySelectorAll('[data-coverage]')].map(cells)).toEqual([
+      ['Everyday Checking', 'Example Bank'],
+      ['Rainy Day Savings', 'Typed each month'],
+      ['Example Plan', 'Sum of its components'],
+      ['Plan Traditional', 'Estimated from Example Plan Total'],
+      ['Plan Match', 'Estimated from Example Plan Total'],
+      ['Example Brokerage', 'Typed each month'],
+      ['Example Loan', 'Changes by −$50.00 each month'],
+    ])
+    expect(screen.getByText('4 of 6 update on their own')).toBeTruthy()
+    // Only manual and rule rows have a kebab.
+    expect(within(rowOf(12)).queryByRole('button')).toBeNull()
+    expect(within(rowOf(30)).queryByRole('button')).toBeNull()
+    expect(within(rowOf(13)).getByRole('button', { name: 'More actions for Rainy Day Savings' })).toBeTruthy()
+  })
+
+  it('keeps a typed account the same each month, and the count in the head follows', async () => {
+    vi.mocked(putAccountRule).mockResolvedValue({ account_id: 13, kind: 'carry_forward', amount: null })
+    mount()
+    await table()
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ counts: { accounts: 6, synced: 1, estimated: 2, rule: 2, manual: 1 } }))
+    fireEvent.click(within(rowOf(13)).getByRole('button', { name: 'Keep Rainy Day Savings the same each month' }))
+    await waitFor(() => expect(putAccountRule).toHaveBeenCalledWith(13, { kind: 'carry_forward' }))
+    expect(await screen.findByText('5 of 6 update on their own')).toBeTruthy()
+    expect(screen.getByText(/^5 of 6 accounts update on their own\./)).toBeTruthy()
+  })
+
+  it('changes an account by a signed amount each month through a small dialog', async () => {
+    vi.mocked(putAccountRule).mockResolvedValue({ account_id: 21, kind: 'monthly_step', amount: '-25.00' })
+    mount()
+    await table()
+    fireEvent.click(within(rowOf(21)).getByRole('button', { name: 'Change Example Brokerage by an amount each month' }))
+    const box = await screen.findByLabelText('Change each month')
+    fireEvent.change(box, { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }))
+    expect(await screen.findByText('Use an amount other than zero.')).toBeTruthy()
+    expect(putAccountRule).not.toHaveBeenCalled()
+    fireEvent.change(box, { target: { value: '-25.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }))
+    await waitFor(() => expect(putAccountRule).toHaveBeenCalledWith(21, { kind: 'monthly_step', amount: '-25.00' }))
+    await waitFor(() => expect(screen.queryByLabelText('Change each month')).toBeNull())
+  })
+
+  it('opens the step dialog on the stored amount and keeps a refusal beside it', async () => {
+    vi.mocked(putAccountRule).mockRejectedValue(new ApiError('Example Loan is not an account the rules can follow.', 422))
+    mount()
+    await table()
+    fireEvent.click(within(rowOf(40)).getByRole('button', { name: 'Change Example Loan by an amount each month' }))
+    const box = await screen.findByLabelText('Change each month') as HTMLInputElement
+    expect(box.value).toBe('-50.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }))
+    expect(await screen.findByText('Example Loan is not an account the rules can follow.')).toBeTruthy()
+    expect(screen.getByLabelText('Change each month')).toBeTruthy()
+  })
+
+  it('types a rule account by hand again by deleting its rule', async () => {
+    vi.mocked(deleteAccountRule).mockResolvedValue(undefined)
+    mount()
+    await table()
+    expect(within(rowOf(13)).queryByRole('button', { name: 'Type Rainy Day Savings each month' })).toBeNull()
+    fireEvent.click(within(rowOf(40)).getByRole('button', { name: 'Type Example Loan each month' }))
+    await waitFor(() => expect(deleteAccountRule).toHaveBeenCalledWith(40))
+    expect(fetchConnections).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('ConnectionsCard — recording and recent reads (§11.5, §11.6)', () => {
+  it('saves the recording switch and says what it does', async () => {
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false })
+    mount()
+    const toggle = await screen.findByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+    expect(screen.getByText(/It never changes a month you have typed in or closed\./)).toBeTruthy()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(putConnectionSettings).toHaveBeenCalledWith({ auto_record: false }))
+    await waitFor(() => expect(toggle.checked).toBe(false))
+  })
+
+  it('puts the switch back when the save is refused', async () => {
+    vi.mocked(putConnectionSettings).mockRejectedValue(new ApiError('Could not save the setting.', 422))
+    mount()
+    const toggle = await screen.findByRole('switch') as HTMLInputElement
+    fireEvent.click(toggle)
+    expect(await screen.findByText('Could not save the setting.')).toBeTruthy()
+    expect(toggle.checked).toBe(true)
+  })
+
+  it('lists recent reads: when, what started it, logins read, what failed and why, and the month', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      runs: [{
+        at: '2027-01-01T14:00:00+00:00', trigger: 'scheduled', ok: false, duration_ms: 1200, error: null,
+        connections: [
+          { connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: true, accounts: 1, error: null },
+          { connection_id: 2, provider: 'plaid', institution_name: 'Example Card', ok: false, accounts: 0, error: 'The bank asked for a new sign-in.' },
+        ],
+        month: { month: '2027-01-01', action: 'recorded', detail: 'Recorded Jan 2027 from linked accounts', batch_id: null },
+      }],
+    }))
+    mount()
+    const reads = await screen.findByText('Recent reads')
+    const list = reads.closest('details') as HTMLElement
+    expect(list.textContent).toContain('Daily read · 1 of 2 logins read')
+    expect(within(list).getByText('Example Card: The bank asked for a new sign-in.')).toBeTruthy()
+    expect(within(list).getByText('Recorded Jan 2027 from linked accounts')).toBeTruthy()
+  })
+})
+
+describe('ConnectionsCard — nothing computed, nothing secret', () => {
+  it('shows only figures the server sent and keeps nothing in storage', async () => {
+    mount()
+    await screen.findByRole('table', { name: 'Logins and their accounts' })
+    // The one figure in this overview, as sent.
+    expect(card().textContent).toContain('$1,500.25')
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+  })
+})

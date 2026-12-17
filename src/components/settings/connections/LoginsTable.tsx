@@ -1,0 +1,224 @@
+import { useState } from 'react'
+import { errorDetail } from '../../../api/client'
+import {
+  patchConnection,
+  removeConnection,
+  type ConnectionAccountOut,
+  type ConnectionOut,
+  type CoverageRowOut,
+} from '../../../api/connections'
+import type { AccountOut, PersonOut } from '../../../types/api'
+import { formatCurrency } from '../../../utils/format'
+import RowActions from '../../RowActions'
+import BusyButton from '../../feedback/BusyButton'
+import { useConfirm } from '../../feedback/confirm'
+import { useToast } from '../../ToastProvider'
+import FillsControl from './FillsControl'
+import { directTargets, splitTargets } from './targets'
+import { consentWords, statusWords, whenWords } from './words'
+
+const PROVIDER_LABELS = { plaid: 'Plaid', snaptrade: 'SnapTrade' } as const
+
+/** "checking", "credit card": the provider's own type, as it names it. */
+function typeWords(external: ConnectionAccountOut): string {
+  return (external.subtype ?? external.kind).replace(/_/g, ' ')
+}
+
+/**
+ * The logins (2026-12-17 account connections spec §11.2): one row group per login — the institution,
+ * its provider, whose login, its status and its last read, with Reconnect and Remove — and under it
+ * the accounts the provider lists, each with its "Fills" control. The figures are the server's, as read.
+ */
+export default function LoginsTable({
+  logins,
+  people,
+  accounts,
+  coverage,
+  busyLogin,
+  onReconnect,
+  onAccountSaved,
+  onChanged,
+}: {
+  logins: ConnectionOut[]
+  people: PersonOut[]
+  accounts: AccountOut[]
+  coverage: CoverageRowOut[]
+  /** The login a reconnect is running for. */
+  busyLogin: number | null
+  onReconnect: (login: ConnectionOut) => void
+  onAccountSaved: (saved: ConnectionAccountOut) => void
+  /** A login changed or went: read the overview again. */
+  onChanged: () => Promise<void>
+}) {
+  const [pendingPerson, setPendingPerson] = useState<Record<number, string>>({})
+  const [removing, setRemoving] = useState<number | null>(null)
+  const ask = useConfirm()
+  const toast = useToast()
+  const accountsById = new Map(accounts.map((account) => [account.id, account]))
+
+  const changePerson = (login: ConnectionOut, value: string) => {
+    setPendingPerson((current) => ({ ...current, [login.id]: value }))
+    patchConnection(login.id, { person_id: value === '' ? null : Number(value) })
+      .then(() => onChanged())
+      .catch((err: unknown) => toast.error(errorDetail(err)))
+      .finally(() =>
+        setPendingPerson((current) => {
+          const next = { ...current }
+          delete next[login.id]
+          return next
+        }),
+      )
+  }
+
+  const remove = async (login: ConnectionOut, anchor: HTMLElement) => {
+    const accepted = await ask({
+      anchor,
+      title: `Remove the ${login.institution_name} login?`,
+      body:
+        login.provider === 'plaid'
+          ? 'Its accounts stop updating; balances already recorded stay. Removing does not give the login back: Plaid counts it for good.'
+          : 'Its accounts stop updating; balances already recorded stay.',
+      confirmLabel: 'Remove login',
+    })
+    if (!accepted) return
+    setRemoving(login.id)
+    try {
+      await removeConnection(login.id)
+      toast.success(`Removed the ${login.institution_name} login`)
+      await onChanged()
+    } catch (err) {
+      // A 502: the provider could not be reached, and the login was kept (spec §10.2).
+      toast.error(errorDetail(err))
+    } finally {
+      setRemoving(null)
+    }
+  }
+
+  return (
+    <div className="settings-scroll connections-logins" role="region" aria-label="Logins" tabIndex={0}>
+      <table className="data-table connections-table" aria-label="Logins and their accounts">
+        <thead>
+          <tr>
+            <th className="col-identity">Login or account</th>
+            <th>Whose login, or what it fills</th>
+            <th>Status, or the last value read</th>
+            <th>Last read</th>
+            <th><span className="visually-hidden">Actions</span></th>
+          </tr>
+        </thead>
+        {logins.map((login) => {
+          const status = statusWords(login)
+          const consent = consentWords(login)
+          const locked = busyLogin !== null || removing !== null
+          const needsReconnect = login.status === 'needs_reconnect'
+          const unchosen = login.accounts.some((external) => !external.is_gone && external.mapping.mode === 'unmapped')
+          const reconnectButton = (label: string) => (
+            <BusyButton
+              type="button"
+              className="button"
+              aria-label={`Reconnect ${login.institution_name}`}
+              busy={busyLogin === login.id}
+              inert={locked && busyLogin !== login.id}
+              onClick={() => onReconnect(login)}
+            >
+              {label}
+            </BusyButton>
+          )
+          return (
+            <tbody key={login.id} data-login={login.id}>
+              <tr className="connections-login-row">
+                <th scope="rowgroup" className="col-identity">
+                  {login.institution_name}
+                  <span className="badge">{PROVIDER_LABELS[login.provider]}</span>
+                  {login.environment === 'sandbox' && <span className="badge">Sandbox</span>}
+                </th>
+                <td>
+                  <select
+                    className="field-input"
+                    aria-label={`Whose login is ${login.institution_name}`}
+                    value={pendingPerson[login.id] ?? (login.person_id === null ? '' : String(login.person_id))}
+                    disabled={pendingPerson[login.id] !== undefined}
+                    onChange={(event) => changePerson(login, event.target.value)}
+                  >
+                    <option value="">Joint</option>
+                    {people.map((person) => (
+                      <option key={person.id} value={String(person.id)}>{person.name}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <span className={status.attention ? 'connections-status needs-attention' : 'connections-status'}>
+                    {status.text}
+                  </span>
+                  {consent !== null && <span className="connections-consent">{consent}</span>}
+                </td>
+                <td>{login.last_synced_at === null ? 'Not read yet' : `Last read ${whenWords(login.last_synced_at)}`}</td>
+                <td className="row-actions">
+                  <RowActions
+                    name={login.institution_name}
+                    locked={locked}
+                    busy={removing === login.id}
+                    primary={needsReconnect ? reconnectButton('Reconnect') : undefined}
+                    danger={
+                      <BusyButton
+                        type="button"
+                        className="button"
+                        aria-label={`Remove ${login.institution_name}`}
+                        inert={locked}
+                        onClick={(event) => void remove(login, event.currentTarget)}
+                      >
+                        Remove
+                      </BusyButton>
+                    }
+                  >
+                    <BusyButton
+                      type="button"
+                      className="button"
+                      aria-label={`Sign in to ${login.institution_name} again`}
+                      inert={locked}
+                      onClick={() => onReconnect(login)}
+                    >
+                      Reconnect
+                    </BusyButton>
+                  </RowActions>
+                </td>
+              </tr>
+              {unchosen && (
+                <tr className="connections-note-row">
+                  <td colSpan={5} className="drill-hint">Choose what each account fills.</td>
+                </tr>
+              )}
+              {login.accounts.map((external) => (
+                <tr key={external.id} data-external={external.id} className="connections-account-row">
+                  <td className="col-identity connections-account">
+                    <span>
+                      {external.name}
+                      {external.mask && <span className="connections-mask"> ··{external.mask}</span>}
+                    </span>
+                    {external.is_gone && <span className="badge">No longer listed</span>}
+                    <span className="settings-note">{typeWords(external)}</span>
+                  </td>
+                  <td>
+                    <FillsControl
+                      external={external}
+                      directTargets={directTargets(accounts, coverage, logins, external.id)}
+                      splitTargets={splitTargets(accounts, coverage, logins, external.id)}
+                      accountsById={accountsById}
+                      onSaved={onAccountSaved}
+                    />
+                  </td>
+                  <td className="num">
+                    {formatCurrency(external.last_balance)}
+                    {external.currency !== null && external.currency !== 'USD' && ` ${external.currency}`}
+                  </td>
+                  <td>{external.last_balance_at === null ? '—' : whenWords(external.last_balance_at)}</td>
+                  <td />
+                </tr>
+              ))}
+            </tbody>
+          )
+        })}
+      </table>
+    </div>
+  )
+}
