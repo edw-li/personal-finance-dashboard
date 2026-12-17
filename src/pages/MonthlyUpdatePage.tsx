@@ -12,6 +12,7 @@ import {
 } from '../api/netWorth'
 import { fetchCoverage } from '../api/coverage'
 import { fetchHousehold } from '../api/household'
+import { getMonthProposal, type MonthProposal } from '../api/monthProposal'
 import { undoBatch } from '../api/lifecycle'
 import {
   deleteSpendingMonth,
@@ -83,6 +84,16 @@ import {
   type FlowsPart,
 } from '../components/monthly/parts'
 import { restoreParts } from '../components/monthly/restore'
+import {
+  differsSentence,
+  prefillFrom,
+  readingsToUse,
+  recordedSentence,
+  sourceMark,
+  summarySentence,
+  untouchedFills,
+  usableProposal,
+} from '../components/monthly/sources'
 import { monthStory, type NextSnapshot } from '../components/monthly/story'
 import InfoHint from '../components/InfoHint'
 import { useToast } from '../components/ToastProvider'
@@ -534,6 +545,14 @@ function MonthlyUpdateWizard() {
   const [flowsBase, setFlowsBase] = useState<{ month: string; part: FlowsPart; waiting?: boolean } | null>(null)
   // A draft was restored over each part's seed this load — the banners' flags (spec §M6).
   const [restoredParts, setRestoredParts] = useState({ balances: false, flows: false })
+  // Where each balance comes from (2026-12-17 account connections spec §12): the month proposal,
+  // filed under the load that asked for it, so another month's (or an older load's) never marks
+  // this one. Server-derived like `matrix`, never part of a draft; absent, the step is today's.
+  const [proposal, setProposal] = useState<{ load: LoadedMonth; data: MonthProposal } | null>(null)
+  // The seed a late proposal may still fill (spec §12.1): this load's, while the month has no
+  // snapshot, no draft was restored and no save has started. A ref, set in the same callback as the
+  // seed, because the answer can land before the render that puts the seed on screen.
+  const prefillSeed = useRef<BalancesPart | null>(null)
   // The kebab on the Balances and Spending steps' heads (2026-09-13 polish spec §11): each part's
   // delete lives in a popover, so opening it never pushes the step's footer down the page.
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -783,6 +802,33 @@ function MonthlyUpdateWizard() {
         // dimmed card gives way to this month's. Same batch as the setters above.
         setSeeded(loaded)
         setLoading(false)
+
+        // The month proposal (2026-12-17 account connections spec §12), asked once per load and only
+        // now, so it can never hold the first paint. Any failure — a 404 from an older backend
+        // included — or an inactive answer leaves the step exactly as it is above.
+        prefillSeed.current = thisMonth.exists || restored.restored.balances ? null : balancesSeed
+        void getMonthProposal(month).then(usableProposal, () => null).then((answer) => {
+          if (cancelled || answer === null) return
+          setProposal({ load: loaded, data: answer })
+          // §12.1: a month with no snapshot is seeded from readings, estimates and rules as if that
+          // were the 1st before's seed — the dirty reference included, so an untouched prefill files
+          // no draft and blocks nothing. The answer lands after the seed is on screen, so it fills
+          // only the boxes still holding their seed; a typed box keeps its figure and is the draft.
+          if (prefillSeed.current !== balancesSeed) return
+          prefillSeed.current = null
+          const fills = prefillFrom(
+            answer,
+            visibleAccounts.filter((a) => a.is_active && !seedDerivation.has(a.id)).map((a) => a.id),
+          )
+          if (Object.keys(fills).length === 0) return
+          setBalancesBase({
+            month,
+            part: { ...balancesSeed, balances: deriveParents(seedDerivation, { ...seededBalances, ...fills }) },
+          })
+          setBalances((current) =>
+            deriveParents(seedDerivation, { ...current, ...untouchedFills(current, seededBalances, fills) }),
+          )
+        })
       })
       .catch((err: unknown) => {
         if (cancelled) return
@@ -1120,6 +1166,8 @@ function MonthlyUpdateWizard() {
     // early balances (spec §M4): the Save is enabled clean for nothing else.
     const confirmedBalances = kind === 'balances' && !balancesDirty && monthExisted
     savingMonth.current = loaded
+    // A proposal still on its way no longer seeds this month: the reader is saving what is on screen.
+    prefillSeed.current = null
     // Each part as submitted — the response keeps any typing done while it was in flight.
     const submitted = { ...currentRaw.current }
     setSavingAction(kind)
@@ -1592,6 +1640,19 @@ function MonthlyUpdateWizard() {
     fillBalances({ [accountId]: canon.startsWith('-') ? canon.slice(1) : `-${canon}` })
   }
 
+  // The month proposal for the seed on screen (2026-12-17 account connections spec §12) — null when
+  // inactive, failed or still on its way, and then nothing below renders anything new.
+  const sources = proposal !== null && seeded !== null && proposal.load === seeded && seeded.month === month
+    ? proposal.data
+    : null
+  const sourceRows = new Map((sources?.rows ?? []).map((row) => [row.account_id, row]))
+  // §12.3: on a month that has a snapshot, the rows whose stored figure a newer reading differs
+  // from — filled by **Use the readings** through fillBalances, exactly as typing them would be.
+  const readingFills = sources !== null && monthExisted && sources.summary.differs > 0
+    ? readingsToUse(sources, balances, new Set(accounts.filter((a) => !isReadOnlyRow(a)).map((a) => a.id)))
+    : {}
+  const readingCount = Object.keys(readingFills).length
+
   // Live subtotal + its prior twin for ANY row set (components excluded, exactly like net
   // worth) — one helper now serves the per-group rows and the per-owner section above them.
   // DELIBERATE scope divergence, not an oversight: prevNetWorth (and so the footer's "vs
@@ -1849,6 +1910,28 @@ function MonthlyUpdateWizard() {
                 {confirmBanner(month, balancesMeta.recorded_on)}
               </p>
             )}
+            {/* Where the figures came from (2026-12-17 account connections spec §12.3): one line
+                while a proposal is active, the job's note on a month it recorded, and the one bulk
+                action. Additions only — nothing above or below moves for them. */}
+            {sources !== null && summarySentence(sources.summary, month) !== null && (
+              <p className="entry-sources">{summarySentence(sources.summary, month)}</p>
+            )}
+            {sources !== null && sources.recorded_automatically && monthExisted && (
+              <p className="part-note">{recordedSentence(balancesMeta.recorded_on ?? month)}</p>
+            )}
+            {readingCount > 0 && (
+              <div className="part-note entry-readings">
+                <span>{differsSentence(readingCount)}</span>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={phase === 'beyond'}
+                  onClick={() => fillBalances(readingFills)}
+                >
+                  Use the readings
+                </button>
+              </div>
+            )}
             {/* One table, not a card per group: cells sit in a single visual column so the
                 Phase 1 Enter/arrow protocol (DOM order = this GROUP_ORDER walk) goes straight
                 down, the way the sheet's muscle memory expects (spec §4.2). */}
@@ -1943,6 +2026,10 @@ function MonthlyUpdateWizard() {
                               // legitimately go positive after a refund, so Next/Save stay enabled and
                               // the rules line above the table states the sign convention.
                               const cue = !readOnly && account.group === 'liability' && committed(value) > 0
+                              // Spec §12.2: the quiet source mark, while the box holds the proposal's
+                              // value — else the row's note. The box's description, never its name.
+                              const mark = readOnly ? null : sourceMark(sourceRows.get(account.id), value)
+                              const markId = `bal-${account.id}-source`
                               return (
                                 <Fragment key={account.id}>
                                   <tr
@@ -1976,6 +2063,24 @@ function MonthlyUpdateWizard() {
                                           )}
                                         </label>
                                       )}
+                                      {/* Outside the label, so the box's name stays exactly the
+                                          account's. A mark reads short on screen and whole to a
+                                          screen reader; a note reads the same to both. */}
+                                      {mark !== null && (
+                                        <span
+                                          id={markId}
+                                          className={`entry-source${mark.kind === 'note' ? ' entry-source-note' : ''}`}
+                                        >
+                                          {mark.kind === 'mark' ? (
+                                            <>
+                                              <span aria-hidden="true">{mark.text}</span>
+                                              <span className="visually-hidden">{` ${mark.description}`}</span>
+                                            </>
+                                          ) : (
+                                            mark.text
+                                          )}
+                                        </span>
+                                      )}
                                     </td>
                                     <td className="num entry-ref">
                                       {prior === undefined ? '—' : formatCurrency(prior)}
@@ -2003,6 +2108,7 @@ function MonthlyUpdateWizard() {
                                           // A month beyond next month takes no balances yet
                                           // (2026-09-23 spec §M3) — its banner says when.
                                           disabled={phase === 'beyond'}
+                                          aria-describedby={mark === null ? undefined : markId}
                                           value={value}
                                           onValueChange={(typed) =>
                                             // Spec §5: a component's keystroke IS its parent's

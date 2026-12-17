@@ -45,7 +45,7 @@ const marked = (row: ProposalRow): row is ProposalRow & { value: string } =>
 export function prefillFrom(proposal: MonthProposal, ids: Iterable<number>): Record<number, string> {
   const wanted = new Set(ids)
   return Object.fromEntries(
-    proposal.rows.filter((row) => wanted.has(row.account_id) && marked(row)).map((row) => [row.account_id, row.value]),
+    proposal.rows.filter((row) => wanted.has(row.account_id) && marked(row)).map((row) => [row.account_id, row.value as string]),
   )
 }
 

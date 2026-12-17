@@ -61,6 +61,26 @@ describe('MonthlyUpdatePage.css — the Balances step (2026-12-08 input pages re
     expect(declarationsFor('.entry-balances .entry-cue-row td')).toContain('padding-block: 0 0.4rem;')
   })
 
+  // 2026-12-17 account connections spec §12.2–§12.3: the source mark is quiet text beside the name —
+  // muted, smaller, never wrapped apart; a note says why a row was not read, in the advisory --warn
+  // and in words. The summary line is the as-of line's register; the bulk action rides a part note.
+  it('sets the source marks, the summary line and Use the readings in tokens', () => {
+    const mark = declarationsFor('.entry-balances .entry-source')
+    expect(mark).toContain('margin-inline-start: 0.5rem;')
+    expect(mark).toContain('font-size: 0.75rem;')
+    expect(mark).toContain('color: var(--muted);')
+    expect(mark).toContain('white-space: nowrap;')
+    const note = declarationsFor('.entry-balances .entry-source-note')
+    expect(note).toContain('color: var(--warn);')
+    expect(note).toContain('white-space: normal;')
+    const line = declarationsFor('.entry-sources')
+    expect(line).toContain('color: var(--muted);')
+    expect(line).toContain('font-size: 0.85rem;')
+    const readings = declarationsFor('.entry-readings')
+    expect(readings).toContain('display: flex;')
+    expect(readings).toContain('flex-wrap: wrap;')
+  })
+
   it('spaces the rules line and the Notes box', () => {
     expect(declarationsFor('.monthly-update-page .form-rules')).toContain('margin-bottom: 0.75rem;')
     expect(declarationsFor('.meta-row.entry-notes')).toContain('margin: 0.9rem 0 0;')
