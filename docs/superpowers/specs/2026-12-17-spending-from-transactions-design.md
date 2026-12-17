@@ -890,18 +890,26 @@ its own load, beside the phase 1 proposal. A failed or inactive proposal changes
 - **The job recorded the month and nobody has saved it since** (`recorded_automatically`). The stored figures
   are the starting values, and the boxes show the proposal's: each line's value, 0.00 for a category that has
   a stored amount and no line any more, and take-home by the rule above (the stored take-home where the
-  proposal cannot fill it). If a transaction was placed since the job wrote, the step is therefore already
-  changed and its Save is on; if not, nothing differs and the Confirm button stands.
+  proposal cannot fill it). A household member no pay deposit names keeps their stored figure: the job
+  writes 0.00 for someone without pay (§8), and the transactions know nothing of them. If a transaction was
+  placed since the job wrote, the step is therefore already changed and its Save is on; if not, nothing
+  differs and the Confirm button stands.
 - **Any other month** (the reader's own figures). The boxes show what is stored, as today. Nothing is filled.
 
 The Spending step's primary button stays quiet today unless something changed. It is also on, now, when the
 month has no stored spending and the proposal filled at least one box (the phase 1 Balances rule,
-`monthExisted === false`). While the first proposal for such a month is on its way the button waits, bounded
-by the request's own timeout, and the boxes are seeded when it lands unless the reader has typed.
+`monthExisted === false`). The button never waits for the proposal: a household with nothing linked asks
+for one on every visit too, and a figure typed (or a draft restored) before the answer must save at once.
+A save made before the answer lands writes what the reader typed; the late answer is dropped and the
+proposal is asked for again after the save, and again after a save that fails. The boxes are seeded when
+the first answer lands unless the reader has typed.
 
 After every spending save, and after the transactions dialog closes having changed anything, the wizard reads
-the month, its review and the proposal again. A box the reader has not touched since the last seed follows the
-new proposal; a box the reader typed in keeps the reader's figure.
+the proposal again (a month the job refreshed meanwhile answers the next save with the usual revision
+refusal and its Reload). Every answer is laid over what the server stores, never over an earlier seed: a
+take-home the transactions no longer support goes back to blank rather than staying as a figure nobody
+entered. A box the reader has not touched since the last seed follows the new proposal; a box the reader
+typed in keeps the reader's figure.
 
 ### 11.2 Marks
 
@@ -909,8 +917,9 @@ Beside the category name, while the box equals the proposal line's value: a quie
 transactions" (one: "1 transaction"), accessible name "November Groceries: 31 transactions, show them". It
 opens the dialog (§11.4) on that category. Typing a different amount removes it; typing the same amount back
 restores it. Under the take-home boxes, while they equal the proposal's: "From 4 pay deposits", the same kind
-of button, opening the dialog on take-home. These are marks that open a list, not suggestions: there is still
-no per-row "apply" (§3.9).
+of button (accessible name "From 4 pay deposits: November take-home, show them"), opening the dialog on
+take-home. For a person no deposit names, a blank box and 0 both count as equal. These are marks that open a
+list, not suggestions: there is still no per-row "apply" (§3.9).
 
 The table gets the class `entry-spending`; the marks reuse the `entry-source` look under it.
 
@@ -923,14 +932,24 @@ Shown only where they describe the boxes (the first two cases of §11.1):
   The button then opens the dialog on them.
 - When pay deposits have no person and the household has two or more people: "2 pay deposits have no person
   yet." The take-home boxes stay as they were until each has one.
-- Each `waiting` sentence, as a quiet note.
+- When a line is for a category the step does not show: "2 transactions are in a category that is no longer
+  active."
+- Each `waiting` sentence, once, as a quiet note (two logins at one bank give the same sentence).
 - When the job recorded the month: "Recorded automatically on Dec 5 from your transactions. Add anything they
   miss and save, or confirm it's complete." This replaces the "saved during {Month}" banner, which would be
-  untrue of it.
+  untrue of it. The date is the job's own (`recorded_on`); without one the note has no date. A save by hand
+  or a Confirm drops the note at once.
 
-For a month with the reader's own figures and `summary.differs` above zero, not closed: "3 categories differ
-from your transactions." and **Use the transactions**, which fills those boxes (a draft, exactly as if typed)
-and saves nothing. A closed month offers nothing.
+**Review transactions** opens the dialog on the first of these that applies: what still needs a category,
+take-home (pay deposits without a person), the one retired category, the whole month.
+
+For a month with the reader's own figures, not closed, one row: "3 categories differ from your transactions."
+when `summary.differs` is above zero, with **Use the transactions**; "4 transactions still need a category."
+in the attention tone when some do, whether or not anything differs; and **Review transactions** beside
+them. With neither sentence the row is not shown. **Use the transactions** fills the category boxes that
+still hold their stored figure (a draft, exactly as if typed) and saves nothing; a box the reader has typed
+in this visit is left as typed, and with nothing left to fill the button is not offered. A closed month
+offers nothing.
 
 ### 11.4 The transactions dialog (`src/components/banktransactions/`)
 
@@ -953,17 +972,36 @@ both this dialog and the Spending page use:
   closes or the row is changed again: "Always put Example Market in Groceries?" and **Always**. Pressing it
   saves the rule and says how many others moved ("Moved 6 other Example Market transactions.").
 - **Add a transaction** opens a small form dialog: date (within the month), description, amount, where it
-  goes. A transaction added by hand shows "Added by hand" where the account would be and has **Edit** and
-  **Remove** in its kebab.
+  goes. The line under the amount says how it is read and follows the choice of where: "Money spent is
+  positive; a refund is negative.", and for take-home "Pay received is positive; pay taken back is
+  negative." (the form sends pay received as money in, the negative amount §6.2 sums; editing shows it the
+  same way round). A transaction added by hand shows "Added by hand" where the account would be and has
+  **Edit** and **Remove** in its kebab, both in the menu: the actions column is pinned, and a button beside
+  the kebab would cover the amounts on a phone. Remove asks beside the kebab and gives the caret back to it.
 - The table sits in a capped scroll box (`TableScroll`); 200 rows a page with **Show more**.
+- A write that answers after the reader changed the filter, the search or the month re-reads the list now
+  shown and carries nothing of the earlier one into it. When the first read of a new month fails, the
+  earlier month's rows are cleared, not left to act on.
+- The list is given every category, retired ones included, so a transaction in one reads by its name; only
+  the active ones are offered.
 
-Closing the dialog returns focus to what opened it. The dialog holds no unsaved state (every change saves as
-it is made), so it never asks "Discard your changes?".
+Closing the dialog returns focus to what opened it; if the re-read that follows takes that control away (a
+mark whose box no longer equals its line), the caret goes to the category's box, or to the first take-home
+box. The dialog holds no unsaved state (every change saves as it is made), so it never asks "Discard your
+changes?"; while a placement, a rule or a removal is on the wire it cannot be closed, so its opener always
+learns of the write.
 
 ### 11.5 What does not change
 
 The save and its revision check, drafts, the Confirm button, the zero-confirmation box, paste, the Typical and
-Budget columns, Review and the close, and every existing sentence except the one banner named in §11.3.
+Budget columns, and every existing sentence except the one banner named in §11.3.
+
+Review and the close change in one respect. Figures seeded from the transactions on a month with nothing
+stored, which nobody has typed over or saved, are not entered: Review does not count them as present, the
+spending and take-home confirmations cannot be ticked over them, and the close is held with "{Month}'s
+spending is filled in from your transactions but not saved yet — save it on the Spending step." (after
+any balances reason, which is said first). A Review save never writes spending, as before; only the
+Spending step's Save does.
 
 ## 12. The Spending page
 
