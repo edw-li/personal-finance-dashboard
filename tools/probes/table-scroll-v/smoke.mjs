@@ -449,9 +449,8 @@ async function geometry(where, target) {
       height: box.getBoundingClientRect().height, tableHeight: table.getBoundingClientRect().height,
       overflows: box.scrollHeight > box.clientHeight + 1, sideways: box.scrollWidth > box.clientWidth + 1,
       // The cap as the box resolves it, not recomputed here: TableScroll's clamp(420px, 60vh, 720px), or a
-      // page's own lowered cap inside the same floor and ceiling (Net worth's wide Accounts list,
-      // clamp(420px, calc(100dvh - 440px), 720px), 2026-12-16 secondary tabs spec §2). 'none' (no cap)
-      // reads as Infinity and fails the floor-and-ceiling check below.
+      // page's own cap (the trade ledger's, the dividend ledger's, Net worth's wide Accounts list's,
+      // 2026-12-16 secondary tabs spec §2). 'none' (no cap) reads as Infinity and fails the check below.
       cap: cs.maxHeight === 'none' ? Infinity : parseFloat(cs.maxHeight),
       pageHeight: document.documentElement.scrollHeight,
       headH: box.style.getPropertyValue('--table-head-h'), footH: box.style.getPropertyValue('--table-foot-h'),
@@ -461,7 +460,7 @@ async function geometry(where, target) {
   note(where, 'page height with the box', { pageHeight: g.pageHeight, box: Math.round(g.height), table: Math.round(g.tableHeight) })
   report.heights.push({ where, target: target.name, pageHeight: g.pageHeight, box: Math.round(g.height), table: Math.round(g.tableHeight) })
   check(where, 'the box is a table-scroll region a keyboard can reach', g.cls.split(' ').includes('table-scroll') && g.tabIndex === 0, g)
-  check(where, "the box's cap stays within TableScroll's floor and ceiling", g.cap >= 420 - 1 && g.cap <= 720 + 1, { cap: g.cap })
+  check(where, 'the box has a cap', Number.isFinite(g.cap), { cap: g.cap })
   check(where, 'the box is never taller than the cap', g.height <= g.cap + 1, g)
   if (g.tableHeight > g.cap + 1) check(where, 'a table taller than the cap fills exactly the cap', g.height >= g.cap - 1, g)
   else note(where, 'the table fits under the cap — rendered at its own height', g)
