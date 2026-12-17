@@ -39,10 +39,11 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
   const seqRef = useRef(0)
 
   // A plain function over stable setters, called from the effect, Retry and every write (the house
-  // idiom). Only the newest read is applied: a write's re-read outranks an older one still out.
-  const load = (): Promise<void> => {
+  // idiom). Only the newest read is applied: a write's re-read outranks an older one still out. It
+  // sets no state before its answer, so the effect may call it; `load` is the same read shown as
+  // under way (the dimmed card, or the ghost after a failed first read).
+  const read = (): Promise<void> => {
     const seq = ++seqRef.current
-    setBusy(true)
     return Promise.all([fetchSpendingFeed(), fetchCategories()])
       .then(([card, categories]) => {
         if (seq !== seqRef.current) return
@@ -57,9 +58,14 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
       })
   }
 
+  const load = (): Promise<void> => {
+    setBusy(true)
+    return read()
+  }
+
   useEffect(() => {
-    void load()
-    // `load` is a plain function over stable setters (house idiom): the page's re-read is the trigger.
+    void read()
+    // `read` is a plain function over stable setters (house idiom): the page's re-read is the trigger.
   }, [refreshKey])
 
   /** The card with one account, or one list row, replaced by the server's answer for it: shown at
