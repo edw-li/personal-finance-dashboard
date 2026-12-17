@@ -156,6 +156,10 @@ export default function TransactionsTable({
   const waiting = useRef(new Map<number, string>())
   // Only the newest read may land.
   const seq = useRef(0)
+  // What the list shows now, for writes that land later: the query, whether its first read has landed,
+  // how many rows are on screen and whether Show more is on the wire. Kept by the reads and the effect,
+  // never by a render, so a write sent under an earlier render still reads the current list.
+  const live = useRef({ query, landed: false, reach: 0, more: false })
   const latest = useLatest({ onLoaded, onChanged })
   const ask = useConfirm()
 
@@ -164,6 +168,11 @@ export default function TransactionsTable({
   if (asked !== query) {
     setAsked(query)
     setBusy(true)
+  }
+
+  const setReach = (reach: number) => {
+    live.current.reach = reach
+    setLoaded(reach)
   }
 
   /** Reads the first `reach` rows. Fresh: the list starts over; else what the reader wrote stays put. */
@@ -177,48 +186,72 @@ export default function TransactionsTable({
         const items = pages.reduce<BankTransaction[]>((all, part) => appendNew(all, part.items), [])
         if (fresh) {
           kept.current = new Map()
+          live.current.landed = true
           setNotes({})
           setRows(items)
         } else {
           const own = new Map(kept.current)
           setRows((previous) => merge(previous, items, own))
         }
-        setLoaded(items.length)
+        setReach(items.length)
         setData(pages[0])
         setError(null)
         latest.current.onLoaded?.(pages[0])
       })
       .catch((err: unknown) => {
-        if (mine === seq.current) setError(describeError(err, 'the transactions'))
+        if (mine !== seq.current) return
+        setError(describeError(err, 'the transactions'))
+        // A list that never arrived leaves nothing of the one before it to act on.
+        if (fresh) {
+          kept.current = new Map()
+          setNotes({})
+          setRows([])
+          setData(null)
+          setReach(0)
+        }
       })
       .finally(() => {
         if (mine === seq.current) setBusy(false)
       })
   }
-  // The effect reads through the latest `read`, so only a new query asks again.
+  // The effect reads through the latest `read`, so only a new query asks again. The rows written to
+  // under the last query are forgotten here, before its list is gone, not when the new one lands.
   const reader = useLatest(read)
   useEffect(() => {
+    live.current = { query, landed: false, reach: 0, more: false }
+    kept.current = new Map()
     reader.current(query, PAGE_SIZE, true)
   }, [query, reader])
 
-  const refresh = () => read(query, loaded, false)
+  /** After a write: the list now shown, read again. Its first read not yet landed was asked before the
+   *  write, so it is asked again; else the rows on screen, and the page Show more is fetching. */
+  const refresh = () => {
+    const now = live.current
+    if (!now.landed) read(now.query, PAGE_SIZE, true)
+    else read(now.query, now.reach + (now.more ? PAGE_SIZE : 0), false)
+  }
   const changed = () => latest.current.onChanged?.()
 
   const showMore = () => {
     if (more) return
     setMore(true)
     const mine = seq.current
-    fetchBankTransactions({ ...query, limit: PAGE_SIZE, offset: loaded })
+    const now = live.current
+    now.more = true
+    fetchBankTransactions({ ...now.query, limit: PAGE_SIZE, offset: now.reach })
       .then((next) => {
         if (mine !== seq.current) return
         setRows((previous) => appendNew(previous, next.items))
-        setLoaded((count) => count + next.items.length)
+        setReach(now.reach + next.items.length)
         setData(next)
       })
       .catch((err: unknown) => {
         if (mine === seq.current) setError(describeError(err, 'the next transactions'))
       })
-      .finally(() => setMore(false))
+      .finally(() => {
+        now.more = false
+        setMore(false)
+      })
   }
 
   const note = (id: number, value: RowNote | null) =>
@@ -234,18 +267,23 @@ export default function TransactionsTable({
       delete next[id]
       return next
     })
-  const replace = (saved: BankTransaction) => {
-    kept.current.set(saved.id, saved)
+  /** The server's answer for a row; kept in view (see merge) only while the list it was written in is
+   *  still the one shown. Says whether it is. */
+  const replace = (saved: BankTransaction, sentUnder: TransactionsQuery) => {
+    const here = live.current.query === sentUnder
+    if (here) kept.current.set(saved.id, saved)
     setRows((current) => current.map((row) => (row.id === saved.id ? saved : row)))
+    return here
   }
 
   const send = (row: BankTransaction, value: string) => {
     inFlight.current.add(row.id)
     const where = decodeWhere(value)
+    const sentUnder = live.current.query
     placeBankTransaction(row.id, { ...where, remember: false })
       .then(({ transaction }) => {
         inFlight.current.delete(row.id)
-        replace(transaction)
+        const here = replace(transaction, sentUnder)
         changed()
         const next = waiting.current.get(row.id)
         waiting.current.delete(row.id)
@@ -254,8 +292,9 @@ export default function TransactionsTable({
           return
         }
         settle(row.id)
-        // The offer stands for a placement the reader made, never for a choice cleared.
-        note(row.id, transaction.rule_offer !== null && where.target !== null ? { offer: { where, offer: transaction.rule_offer } } : null)
+        // The offer stands for a placement the reader made, never for a choice cleared, and only in the
+        // list it was made in.
+        note(row.id, here && transaction.rule_offer !== null && where.target !== null ? { offer: { where, offer: transaction.rule_offer } } : null)
         refresh()
       })
       .catch((err: unknown) => {
@@ -268,7 +307,7 @@ export default function TransactionsTable({
         }
         // Back to what the server holds, and why under the row.
         settle(row.id)
-        note(row.id, { message: { text: errorDetail(err), tone: 'error' } })
+        if (live.current.query === sentUnder) note(row.id, { message: { text: errorDetail(err), tone: 'error' } })
       })
   }
 
@@ -286,14 +325,16 @@ export default function TransactionsTable({
   const always = (row: BankTransaction, where: Where, offer: RuleOffer) => {
     if (alwaysBusy !== null) return
     setAlwaysBusy(row.id)
+    const sentUnder = live.current.query
     placeBankTransaction(row.id, { ...where, remember: true })
       .then(({ transaction, also_placed }) => {
-        replace(transaction)
-        note(row.id, { message: { text: movedWords(offer.label, also_placed), tone: 'info' } })
+        if (replace(transaction, sentUnder)) note(row.id, { message: { text: movedWords(offer.label, also_placed), tone: 'info' } })
         changed()
         refresh()
       })
-      .catch((err: unknown) => note(row.id, { offer: { where, offer }, message: { text: errorDetail(err), tone: 'error' } }))
+      .catch((err: unknown) => {
+        if (live.current.query === sentUnder) note(row.id, { offer: { where, offer }, message: { text: errorDetail(err), tone: 'error' } })
+      })
       .finally(() => setAlwaysBusy(null))
   }
 
@@ -305,11 +346,12 @@ export default function TransactionsTable({
       confirmLabel: 'Remove transaction',
     }).then((yes) => {
       if (!yes) return
+      const sentUnder = live.current.query
       removeBankTransaction(row.id)
         .then(() => {
           kept.current.delete(row.id)
           setRows((current) => current.filter((candidate) => candidate.id !== row.id))
-          setLoaded((count) => Math.max(0, count - 1))
+          if (live.current.query === sentUnder && live.current.landed) setReach(Math.max(0, live.current.reach - 1))
           changed()
           refresh()
         })
@@ -318,7 +360,8 @@ export default function TransactionsTable({
   }
 
   const onSaved = (saved: BankTransaction) => {
-    kept.current.set(saved.id, saved)
+    // Kept in view only in its own month: one that lands after the list moved to another is not carried over.
+    if (saved.spent_on.slice(0, 7) === live.current.query.month.slice(0, 7)) kept.current.set(saved.id, saved)
     changed()
     refresh()
   }

@@ -34,6 +34,7 @@ afterEach(() => {
 })
 
 interface HostProps {
+  month?: string
   state?: TransactionState
   categoryId?: number | null
   takeHome?: boolean
@@ -42,14 +43,14 @@ interface HostProps {
   onLoaded?: (page: BankTransactionsPage) => void
 }
 
-function Host({ state: initialState = 'all', categoryId: initialCategory = null, takeHome: initialTakeHome = false, people = PEOPLE, onChanged, onLoaded }: HostProps) {
+function Host({ month = '2026-11-01', state: initialState = 'all', categoryId: initialCategory = null, takeHome: initialTakeHome = false, people = PEOPLE, onChanged, onLoaded }: HostProps) {
   const [state, setState] = useState<TransactionState>(initialState)
   const [categoryId, setCategoryId] = useState<number | null>(initialCategory)
   const [takeHome, setTakeHome] = useState(initialTakeHome)
   return (
     <ConfirmProvider>
       <TransactionsTable
-        month="2026-11-01"
+        month={month}
         categories={CATEGORIES}
         people={people}
         state={state}
@@ -77,6 +78,22 @@ function answer(...pages: BankTransactionsPage[]) {
 function answerAlways(p: BankTransactionsPage) {
   fetched.mockResolvedValue(p)
 }
+
+type Placed = { transaction: BankTransaction; also_placed: number }
+
+/** A promise the test settles when it chooses. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {}
+  let reject: (reason: unknown) => void = () => {}
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+/** Lets every answer already given land. */
+const settle = () => act(async () => {})
 
 const rowOf = (name: string) => screen.getByText(name, { selector: '.txn-name' }).closest('tr') as HTMLElement
 const selectFor = (name: string) => within(rowOf(name)).getByRole('combobox') as HTMLSelectElement
@@ -493,5 +510,186 @@ describe('transactions added by hand', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 1))
     expect(await screen.findByText('Cash for the school fair')).toBeTruthy()
+  })
+})
+
+describe('a write that answers after the list moved on', () => {
+  const placedIn = (row: BankTransaction, categoryId: number): BankTransaction => ({
+    ...row,
+    decided: true,
+    placement: { target: 'category', category_id: categoryId, person_id: null, how: 'you', rule_id: null },
+  })
+  const fewer = { all: 143, unplaced: 3, not_counted: 21, counted: 119 }
+
+  it('re-reads the tab now shown, not the one the placement was made on', async () => {
+    const row = txn()
+    const hardware = unplaced()
+    fetched.mockImplementation(async (query) =>
+      query?.state === 'unplaced' ? page([hardware], { counts: fewer }) : page([row]),
+    )
+    const pending = deferred<Placed>()
+    placed.mockImplementationOnce(() => pending.promise)
+    render(<Host />)
+    await screen.findByText('Example Market')
+    fireEvent.change(selectFor('Example Market'), { target: { value: 'category:5' } })
+    fireEvent.click(screen.getByRole('button', { name: /^To place/ }))
+    await screen.findByText('Example Hardware')
+    const before = fetched.mock.calls.length
+    await act(async () => pending.resolve({ transaction: placedIn(row, 5), also_placed: 0 }))
+    await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 1))
+    expect(lastQuery()).toMatchObject({ state: 'unplaced' })
+    await settle()
+    // The list and the counts are the To place tab's; the row placed on All is not carried over.
+    expect(screen.queryByText('Example Market')).toBeNull()
+    expect(screen.queryByText(/^Always put/)).toBeNull()
+    expect(screen.getByRole('button', { name: /^To place/ }).textContent).toBe('To place 3')
+  })
+
+  it('reads the new tab again when the placement answers before the new tab’s first read', async () => {
+    const row = txn()
+    const hardware = unplaced()
+    const firstRead = deferred<BankTransactionsPage>()
+    let unplacedReads = 0
+    fetched.mockImplementation((query) => {
+      if (query?.state !== 'unplaced') return Promise.resolve(page([row]))
+      unplacedReads += 1
+      return unplacedReads === 1 ? firstRead.promise : Promise.resolve(page([hardware], { counts: fewer }))
+    })
+    const pending = deferred<Placed>()
+    placed.mockImplementationOnce(() => pending.promise)
+    render(<Host />)
+    await screen.findByText('Example Market')
+    fireEvent.change(selectFor('Example Market'), { target: { value: 'category:5' } })
+    fireEvent.click(screen.getByRole('button', { name: /^To place/ }))
+    await waitFor(() => expect(unplacedReads).toBe(1))
+    await act(async () => pending.resolve({ transaction: placedIn(row, 5), also_placed: 0 }))
+    // The first read was asked before the write landed: the tab is read again, from its first page.
+    await waitFor(() => expect(unplacedReads).toBe(2))
+    expect(lastQuery()).toMatchObject({ state: 'unplaced', offset: 0 })
+    await screen.findByText('Example Hardware')
+    // The older answer lands last and is ignored.
+    await act(async () => firstRead.resolve(page([row, hardware])))
+    expect(screen.queryByText('Example Market')).toBeNull()
+    expect(screen.getByRole('button', { name: /^To place/ }).textContent).toBe('To place 3')
+  })
+
+  it('re-reads the search now typed, not the one the placement was made under', async () => {
+    const row = txn()
+    const diner = txn({ merchant: 'Example Diner' })
+    fetched.mockImplementation(async (query) => (query?.q === 'diner' ? page([diner]) : page([row])))
+    const pending = deferred<Placed>()
+    placed.mockImplementationOnce(() => pending.promise)
+    render(<Host />)
+    await screen.findByText('Example Market')
+    fireEvent.change(selectFor('Example Market'), { target: { value: 'category:5' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search transactions' }), { target: { value: 'diner' } })
+    await screen.findByText('Example Diner', {}, { timeout: SEARCH_DEBOUNCE_MS + 1000 })
+    await waitFor(() => expect(screen.queryByText('Example Market')).toBeNull())
+    const before = fetched.mock.calls.length
+    await act(async () => pending.resolve({ transaction: placedIn(row, 5), also_placed: 0 }))
+    await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 1))
+    expect(lastQuery()).toMatchObject({ q: 'diner' })
+    await settle()
+    expect(screen.queryByText('Example Market')).toBeNull()
+    expect(screen.queryByText(/^Always put/)).toBeNull()
+  })
+
+  it('re-reads the month now shown, and leaves the earlier month’s row out of it', async () => {
+    const row = txn()
+    const october = txn({ merchant: 'Example Diner', spent_on: '2026-10-03', posted_on: '2026-10-04' })
+    fetched.mockImplementation(async (query) =>
+      query?.month === '2026-10-01' ? page([october], { month: '2026-10-01' }) : page([row]),
+    )
+    const pending = deferred<Placed>()
+    placed.mockImplementationOnce(() => pending.promise)
+    const { rerender } = render(<Host />)
+    await screen.findByText('Example Market')
+    fireEvent.change(selectFor('Example Market'), { target: { value: 'category:5' } })
+    rerender(<Host month="2026-10-01" />)
+    await screen.findByText('Example Diner')
+    const before = fetched.mock.calls.length
+    await act(async () => pending.resolve({ transaction: placedIn(row, 5), also_placed: 0 }))
+    await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 1))
+    expect(lastQuery()).toMatchObject({ month: '2026-10-01' })
+    await settle()
+    expect(screen.queryByText('Example Market')).toBeNull()
+    expect(screen.queryByText(/^Always put/)).toBeNull()
+  })
+
+  it('loses no rows when a placement answers while Show more is on the wire', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => txn({ id: 60_000 + i, merchant: `Example Stall ${i + 1}` }))
+    const firstPage = page(many.slice(0, 200), { total: 250 })
+    const secondPage = page(many.slice(200), { total: 250 })
+    const more = deferred<BankTransactionsPage>()
+    let secondReads = 0
+    fetched.mockImplementation((query) => {
+      if ((query?.offset ?? 0) === 0) return Promise.resolve(firstPage)
+      secondReads += 1
+      return secondReads === 1 ? more.promise : Promise.resolve(secondPage)
+    })
+    const pending = deferred<Placed>()
+    placed.mockImplementationOnce(() => pending.promise)
+    render(<Host />)
+    await screen.findByText('Example Stall 200')
+    fireEvent.change(selectFor('Example Stall 5'), { target: { value: 'category:5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await act(async () => pending.resolve({ transaction: placedIn(many[4], 5), also_placed: 0 }))
+    await act(async () => more.resolve(secondPage))
+    await settle()
+    await waitFor(() => expect(screen.getAllByRole('combobox')).toHaveLength(250))
+    expect(screen.getByText('Example Stall 250')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
+  it('loses no rows when a placement made before Show more answers after it', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => txn({ id: 61_000 + i, merchant: `Example Booth ${i + 1}` }))
+    const firstPage = page(many.slice(0, 200), { total: 250 })
+    const secondPage = page(many.slice(200), { total: 250 })
+    fetched.mockImplementation(async (query) => ((query?.offset ?? 0) === 0 ? firstPage : secondPage))
+    const pending = deferred<Placed>()
+    placed.mockImplementationOnce(() => pending.promise)
+    render(<Host />)
+    await screen.findByText('Example Booth 200')
+    fireEvent.change(selectFor('Example Booth 5'), { target: { value: 'category:5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await screen.findByText('Example Booth 250')
+    const before = fetched.mock.calls.length
+    await act(async () => pending.resolve({ transaction: placedIn(many[4], 5), also_placed: 0 }))
+    await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 2))
+    expect(fetched.mock.calls.slice(before).map(([query]) => query?.offset)).toEqual([0, 200])
+    await settle()
+    expect(screen.getAllByRole('combobox')).toHaveLength(250)
+  })
+})
+
+describe('the month', () => {
+  it('reads a new month from its first page and shows only its rows', async () => {
+    const october = txn({ merchant: 'Example Diner', spent_on: '2026-10-03', posted_on: '2026-10-04' })
+    fetched.mockImplementation(async (query) =>
+      query?.month === '2026-10-01' ? page([october], { month: '2026-10-01' }) : page([txn()]),
+    )
+    const { rerender } = render(<Host />)
+    await screen.findByText('Example Market')
+    rerender(<Host month="2026-10-01" />)
+    await screen.findByText('Example Diner')
+    expect(lastQuery()).toEqual({ month: '2026-10-01', state: 'all', limit: PAGE_SIZE, offset: 0 })
+    expect(screen.queryByText('Example Market')).toBeNull()
+  })
+
+  it('leaves no earlier month’s rows to act on when the new month’s read fails', async () => {
+    const october = txn({ merchant: 'Example Diner', spent_on: '2026-10-03', posted_on: '2026-10-04' })
+    answer(page([txn()]))
+    const { rerender } = render(<Host />)
+    await screen.findByText('Example Market')
+    fetched.mockRejectedValueOnce(new ApiError('', 503))
+    rerender(<Host month="2026-10-01" />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain("Couldn't load the transactions")
+    expect(screen.queryByText('Example Market')).toBeNull()
+    expect(screen.queryAllByRole('combobox')).toHaveLength(0)
+    answer(page([october], { month: '2026-10-01' }))
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    await screen.findByText('Example Diner')
+    expect(lastQuery()).toMatchObject({ month: '2026-10-01', offset: 0 })
   })
 })
