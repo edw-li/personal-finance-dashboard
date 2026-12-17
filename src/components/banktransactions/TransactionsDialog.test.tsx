@@ -133,6 +133,22 @@ describe('the transactions dialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenLastCalledWith(false))
   })
 
+  it('stacks the add form over the list, and Escape puts away only the form', async () => {
+    render(<Opener onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '31 transactions' }))
+    const list = await screen.findByRole('dialog', { name: 'November transactions' })
+    await within(list).findByText('Example Market')
+    const add = within(list).getByRole('button', { name: 'Add a transaction' })
+    add.focus()
+    fireEvent.click(add)
+    const form = await screen.findByRole('dialog', { name: 'Add a transaction' })
+    expect(within(form).getByLabelText('Description')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a transaction' })).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'November transactions' })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a transaction' }))
+  })
+
   it('names a month outside the server’s year with its year', async () => {
     function Old() {
       return (
