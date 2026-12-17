@@ -1,0 +1,77 @@
+"""What every provider client answers with (spec §6.1), whatever service it talks to.
+
+The sync reads only these types, so a provider's own vocabulary stops at its module. Messages on the errors
+are written for the reader of the Settings card: they never carry a token, a key, a request detail or a
+balance, because the sync stores them as a login's status sentence.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+CENTS = Decimal("0.01")
+# balance_readings.balance is Numeric(14,2): anything at or past 10^12 cannot be stored, and no real account
+# holds it, so such a number is a malformed answer rather than a balance.
+MAX_ABS_BALANCE = Decimal("1e12")
+
+
+@dataclass(frozen=True)
+class ProviderAccount:
+    external_id: str
+    name: str
+    official_name: str | None
+    mask: str | None
+    kind: str  # lowercased provider type
+    subtype: str | None
+    currency: str | None
+    balance: Decimal | None  # raw; None when the provider reports none
+    as_of: datetime | None
+
+
+@dataclass(frozen=True)
+class ProviderLogin:
+    """One login as the provider describes it now."""
+
+    external_id: str
+    institution_id: str | None
+    institution_name: str
+    needs_reconnect: bool
+    detail: str | None
+    consent_expires_at: datetime | None
+    accounts: tuple[ProviderAccount, ...]
+
+
+class ProviderError(Exception):
+    """A provider refused or failed. `message` is safe to show the reader and to store."""
+
+    def __init__(self, code: str, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+class ReconnectRequired(ProviderError):
+    """The reader must sign in to the institution again."""
+
+
+class ProviderUnavailable(ProviderError):
+    """Network, timeout, 5xx or rate limit: nothing is wrong with the login; try again later."""
+
+
+def parse_money(value: object) -> Decimal | None:
+    """A provider's amount as exact cents, or None when it is not a usable number.
+
+    Floats go through str() so 0.1 + 0.2 arrives as 0.30 rather than its binary expansion. None, never zero,
+    for anything else: a zero would be recorded as a real balance of nothing.
+    """
+    # bool is an int subclass; a True balance is a malformed answer, not one dollar.
+    if isinstance(value, bool) or not isinstance(value, int | float | str | Decimal):
+        return None
+    try:
+        amount = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    if not amount.is_finite() or abs(amount) >= MAX_ABS_BALANCE:
+        return None
+    return amount.quantize(CENTS, rounding=ROUND_HALF_UP)
