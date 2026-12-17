@@ -145,6 +145,15 @@ export function syncResult(run: SyncRunOut, logins: readonly ConnectionOut[]): {
   return { ok: false, text: `Read ${read} of ${total} logins: ${failures.join('; ')}` }
 }
 
+/** `text` as a sentence of its own: a capital first, and one full stop at the end — never a second
+ *  after a sentence that already has one. */
+export function asSentence(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed === '') return trimmed
+  const capital = trimmed[0].toUpperCase() + trimmed.slice(1)
+  return /[.!?…]$/.test(capital) ? capital : `${capital}.`
+}
+
 /** A failure in words. The connections routes answer a provider's failure with a coded sentence
  *  written for the reader ("Example Bank could not be reached. The login was kept."), and it is said
  *  as it is — even on a 502, where the app's usual wording would hide it behind "the server had a

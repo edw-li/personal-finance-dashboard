@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../api/client'
@@ -35,6 +36,7 @@ import ToastProvider from '../../ToastProvider'
 import ConnectionsCard from '../ConnectionsCard'
 import { resetWarmForTests } from '../settingsPrefetch'
 import { ACCOUNTS, PEOPLE, login, overview } from './fixtures.testing'
+import { getPendingSignIn, resetPendingSignInForTests } from './pendingSignIn'
 import { PLAID_SCRIPT_URL, resetPlaidLinkForTests } from './plaidLink'
 import { RETURNING_KEY } from './returning'
 
@@ -68,6 +70,17 @@ function mount(returning = false) {
   )
 }
 
+function Host() {
+  const [shown, setShown] = useState(true)
+  return (
+    <>
+      <button type="button" onClick={() => setShown(false)}>Hide the card</button>
+      <button type="button" onClick={() => setShown(true)}>Show the card</button>
+      {shown && <ConnectionsCard />}
+    </>
+  )
+}
+
 const scripts = () => document.querySelectorAll(`script[src="${PLAID_SCRIPT_URL}"]`)
 
 async function startAdd(choice: RegExp, person?: string) {
@@ -77,8 +90,16 @@ async function startAdd(choice: RegExp, person?: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 }
 
+/** Add a bank login and finish Plaid's window with a sign-in at Example Bank. */
+async function signIn(person?: string) {
+  await startAdd(/A bank or credit card/, person)
+  await waitFor(() => expect(opened).toHaveLength(1))
+  opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
+}
+
 beforeEach(() => {
   resetWarmForTests()
+  resetPendingSignInForTests()
   opened = []
   // A queue of one-time answers a failed test left behind must not answer the next test.
   vi.mocked(exchangePlaidToken).mockReset()
@@ -93,6 +114,7 @@ afterEach(() => {
   vi.clearAllMocks()
   vi.unstubAllGlobals()
   resetPlaidLinkForTests()
+  resetPendingSignInForTests()
   delete (window as { Plaid?: unknown }).Plaid
   document.head.querySelectorAll('script').forEach((script) => script.remove())
   sessionStorage.clear()
@@ -161,19 +183,19 @@ describe('Add a login — Plaid (§11.3)', () => {
     await waitFor(() => expect(createPlaidLinkToken).toHaveBeenCalledWith({ mode: 'investment' }))
   })
 
-  it('asks before a second login at one institution, and posts again with confirm_duplicate', async () => {
+  it('holds a second login at one institution until the reader says, and posts again with confirm_duplicate', async () => {
     stubPlaid()
     vi.mocked(exchangePlaidToken)
       .mockRejectedValueOnce(new ApiError('Already linked', 409, 'duplicate_institution', { connection_id: 1 }))
       .mockResolvedValueOnce(login({ id: 6 }))
     mount()
-    await startAdd(/A bank or credit card/)
-    await waitFor(() => expect(opened).toHaveLength(1))
-    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    expect(await screen.findByText('You already have a login at Example Bank. Link another one?')).toBeTruthy()
-    expect(screen.getByText('It uses another Plaid login.')).toBeTruthy()
+    await signIn()
+    const region = await screen.findByRole('region', { name: 'Sign-in not saved yet' })
+    expect(within(region).getByText('You signed in at Example Bank, where you already have a login.')).toBeTruthy()
+    expect(within(region).getByText('Saving it uses another of your 10 Plaid logins. Discarding it uses nothing.')).toBeTruthy()
+    expect(within(region).getByRole('button', { name: 'Discard this sign-in' })).toBeTruthy()
     expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Link another login' }))
+    fireEvent.click(within(region).getByRole('button', { name: 'Save it as another login' }))
     await waitFor(() => expect(exchangePlaidToken).toHaveBeenCalledTimes(2))
     expect(vi.mocked(exchangePlaidToken).mock.calls[1][0]).toEqual({
       public_token: 'public-test',
@@ -182,90 +204,169 @@ describe('Add a login — Plaid (§11.3)', () => {
       person_id: null,
       confirm_duplicate: true,
     })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sign-in not saved yet' })).toBeNull())
   })
 
-  it('posts nothing more when the reader declines the second login', async () => {
+  it('keeps the sign-in through Escape, a press outside, and the card leaving and coming back', async () => {
     stubPlaid()
-    vi.mocked(exchangePlaidToken).mockRejectedValue(
-      new ApiError('Already linked', 409, 'duplicate_institution', { connection_id: 1 }),
+    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Request timed out', 0))
+    const page = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <ConfirmProvider>
+            <Host />
+          </ConfirmProvider>
+        </ToastProvider>
+      </MemoryRouter>,
     )
-    mount()
-    await startAdd(/A bank or credit card/)
-    await waitFor(() => expect(opened).toHaveLength(1))
-    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add a login' }).getAttribute('aria-busy')).not.toBe('true'))
-    expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
+    await signIn()
+    const notSaved = 'You signed in at Example Bank, but the login is not saved yet. The request timed out.'
+    expect(await screen.findByText(notSaved)).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.pointerDown(document.body)
+    fireEvent.mouseDown(document.body)
+    expect(screen.getByText(notSaved)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the card' }))
+    expect(screen.queryByText(notSaved)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the card' }))
+    expect(await screen.findByText(notSaved)).toBeTruthy()
+    expect(getPendingSignIn()?.state).toBe('failed')
+    // Held in memory only: nothing is written where a later visitor could read it.
+    expect(JSON.stringify({ ...localStorage })).not.toContain('public-test')
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain('public-test')
+    expect(window.location.href).not.toContain('public-test')
+    page.unmount()
   })
 
-  it('offers to save again when the sign-in worked but the save failed, without a second sign-in', async () => {
+  it('posts the same body again on Try saving again, without a second sign-in', async () => {
     stubPlaid()
     vi.mocked(exchangePlaidToken)
       .mockRejectedValueOnce(new ApiError('Bad gateway', 502))
       .mockRejectedValueOnce(new ApiError('Request failed', 0))
       .mockResolvedValueOnce(login({ id: 7, institution_name: 'Example Bank' }))
     mount()
-    await startAdd(/A bank or credit card/, '2')
-    await waitFor(() => expect(opened).toHaveLength(1))
-    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    expect(await screen.findByText('You signed in, but the login was not saved')).toBeTruthy()
-    expect(screen.getByText(/Starting over may use another Plaid login/)).toBeTruthy()
+    await signIn('2')
+    expect(await screen.findByText(
+      'You signed in at Example Bank, but the login is not saved yet. The server had a problem (HTTP 502).',
+    )).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
     await waitFor(() => expect(exchangePlaidToken).toHaveBeenCalledTimes(2))
-    // A second failure asks again: the reader decides when to stop, never the card.
     fireEvent.click(await screen.findByRole('button', { name: 'Try saving again' }))
     await waitFor(() => expect(exchangePlaidToken).toHaveBeenCalledTimes(3))
     const calls = vi.mocked(exchangePlaidToken).mock.calls
     expect(calls[1][0]).toEqual(calls[0][0])
     expect(calls[2][0]).toEqual(calls[0][0])
+    expect(calls[0][0]).toMatchObject({ person_id: 2, confirm_duplicate: false })
     expect(await screen.findByText('Linked Example Bank. Choose what each account fills.')).toBeTruthy()
-    // One sign-in, one link token: only the save was repeated.
+    expect(getPendingSignIn()).toBeNull()
     expect(opened).toHaveLength(1)
     expect(createPlaidLinkToken).toHaveBeenCalledTimes(1)
   })
 
-  it('reads the card again when the reader gives up on saving, in case the server did save it', async () => {
+  it('says while a save is running, with nothing to press', async () => {
     stubPlaid()
-    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Bad gateway', 502))
+    let answer: (value: ReturnType<typeof login>) => void = () => {}
+    vi.mocked(exchangePlaidToken).mockReturnValue(new Promise((resolve) => { answer = resolve }))
     mount()
-    await startAdd(/A bank or credit card/)
-    await waitFor(() => expect(opened).toHaveLength(1))
-    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    await screen.findByText('You signed in, but the login was not saved')
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
-    expect(await screen.findByText('the server had a problem (HTTP 502)')).toBeTruthy()
-    expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
+    await signIn()
+    const region = await screen.findByRole('region', { name: 'Sign-in not saved yet' })
+    expect(within(region).getByText('Saving your Example Bank login…')).toBeTruthy()
+    expect(within(region).queryAllByRole('button')).toHaveLength(0)
+    answer(login({ id: 9 }))
+    expect(await screen.findByText('Linked Example Bank. Choose what each account fills.')).toBeTruthy()
+  })
+
+  it('a sentence that already ends in a full stop is not given a second', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken).mockRejectedValue(
+      new ApiError('Plaid could not be reached; try again in a minute.', 502, 'provider_unavailable'),
+    )
+    mount()
+    await signIn()
+    expect(await screen.findByText(
+      'You signed in at Example Bank, but the login is not saved yet. Plaid could not be reached; try again in a minute.',
+    )).toBeTruthy()
   })
 
   it.each([
     ['the limit', new ApiError('All 10 lifetime Plaid logins are used.', 409, 'plaid_limit_reached')],
-    // Plaid itself said no (a public token it does not accept): it would say no again.
-    ['a refusal by Plaid', new ApiError('Plaid did not accept this sign-in. Start again.', 502, 'provider_error')],
-  ])('does not offer to save again after %s, which trying again cannot change', async (_what, refusal) => {
+    ['a refusal by Plaid', new ApiError('Plaid did not accept this sign-in.', 502, 'provider_error')],
+    ['a refused body', new ApiError('That person is unknown.', 422)],
+  ])('holds the sign-in after %s too, and says why', async (_what, refusal) => {
     stubPlaid()
     vi.mocked(exchangePlaidToken).mockRejectedValue(refusal)
     mount()
-    await startAdd(/A bank or credit card/)
-    await waitFor(() => expect(opened).toHaveLength(1))
-    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    expect(await screen.findByText(refusal.message)).toBeTruthy()
-    expect(screen.queryByText('You signed in, but the login was not saved')).toBeNull()
+    await signIn()
+    const region = await screen.findByRole('region', { name: 'Sign-in not saved yet' })
+    expect(within(region).getByText(new RegExp(refusal.message.replace(/[.]/g, '\\.')))).toBeTruthy()
+    expect(within(region).getByRole('button', { name: 'Try saving again' })).toBeTruthy()
+    expect(within(region).getByRole('button', { name: 'Discard this sign-in' })).toBeTruthy()
+  })
+
+  it('treats a failed save as saved when the fresh overview shows the new login', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    await screen.findByRole('button', { name: 'Add a login' })
+    // The server saved it; only its answer was lost. The next read lists it.
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [login(), login({ id: 11, institution_name: 'example bank' })],
+    }))
+    await signIn()
+    expect(await screen.findByText('Linked Example Bank. Choose what each account fills.')).toBeTruthy()
+    expect(getPendingSignIn()).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Sign-in not saved yet' })).toBeNull()
+  })
+
+  it('does not take a login that already existed at sign-in for the one just made', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    await signIn()
+    // Login 1 is Example Bank too, but it was there before the sign-in.
+    await screen.findByRole('button', { name: 'Try saving again' })
+    expect(fetchConnections).toHaveBeenCalledTimes(2)
+    expect(getPendingSignIn()?.state).toBe('failed')
+  })
+
+  it('asks before discarding, keeps the sign-in when the question is dismissed, and drops it on Discard', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    await signIn()
+    const discard = await screen.findByRole('button', { name: 'Discard this sign-in' })
+    fireEvent.click(discard)
+    expect(await screen.findByText('Discard this sign-in?')).toBeTruthy()
+    expect(screen.getByText(
+      'Plaid counts a login only once it is saved, so discarding uses nothing. To link it later you would sign in again.',
+    )).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByText('Discard this sign-in?')).toBeNull())
+    expect(getPendingSignIn()).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard this sign-in' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(getPendingSignIn()).toBeNull())
+    expect(screen.queryByRole('region', { name: 'Sign-in not saved yet' })).toBeNull()
     expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
   })
 
-  it('offers to save again when Plaid could not be reached, in the server’s own words', async () => {
+  it('keeps Add a login quiet while a sign-in is held, and guards a page reload', async () => {
     stubPlaid()
-    vi.mocked(exchangePlaidToken)
-      .mockRejectedValueOnce(new ApiError('Plaid could not be reached; try again in a minute.', 502, 'provider_unavailable'))
-      .mockResolvedValueOnce(login({ id: 8, institution_name: 'Example Bank' }))
+    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Request timed out', 0))
     mount()
-    await startAdd(/A bank or credit card/)
-    await waitFor(() => expect(opened).toHaveLength(1))
-    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
-    expect(await screen.findByText(/Plaid could not be reached; try again in a minute\./)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
-    expect(await screen.findByText('Linked Example Bank. Choose what each account fills.')).toBeTruthy()
+    await signIn()
+    await screen.findByRole('button', { name: 'Try saving again' })
+    const add = screen.getByRole('button', { name: 'Add a login' })
+    expect(add.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(add)
+    expect(screen.queryByRole('dialog', { name: 'Add a login' })).toBeNull()
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+    resetPendingSignInForTests()
+    const after = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(after)
+    expect(after.defaultPrevented).toBe(false)
   })
 
   it('posts nothing when the reader leaves Link', async () => {

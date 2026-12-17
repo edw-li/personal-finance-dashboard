@@ -16,9 +16,12 @@ import BusyButton from '../feedback/BusyButton'
 import { FeedBanner } from '../shell/Feed'
 import { useToast } from '../ToastProvider'
 import '../panels.css'
+import { useLatest } from '../reorder/useLatest'
 import AddLoginDialog from './connections/AddLoginDialog'
 import CoverageTable from './connections/CoverageTable'
 import LoginsTable from './connections/LoginsTable'
+import { usePendingSignIn } from './connections/pendingSignIn'
+import PendingSignInNotice from './connections/PendingSignInNotice'
 import RecentReads from './connections/RecentReads'
 import RecordingSwitch from './connections/RecordingSwitch'
 import { useLinking } from './connections/useLinking'
@@ -83,8 +86,23 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
       })
   }
   const reload = () => load().then(() => undefined)
-  const linking = useLinking(reload)
+  const latestOverview = useLatest(overview)
+  const linking = useLinking(load, () => latestOverview.current?.connections ?? [])
   const { reconcile } = linking
+  const pending = usePendingSignIn()
+
+  // A held sign-in that clears — saved, or discarded — changes the logins: read them again. The caret,
+  // if it was in the region that just went, goes to Add a login.
+  const wasPending = useRef(pending !== null)
+  useEffect(() => {
+    const was = wasPending.current
+    wasPending.current = pending !== null
+    if (!was || pending !== null) return
+    void load()
+    const active = document.activeElement
+    if (active === null || active === document.body) addRef.current?.focus()
+    // `load` is a plain function over stable setters (house idiom): the clearing is the trigger.
+  }, [pending])
 
   useEffect(() => {
     void load(true)
@@ -178,7 +196,8 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
                 className="button"
                 aria-haspopup="dialog"
                 busy={linking.linking === 'add'}
-                inert={linkBusy && linking.linking !== 'add'}
+                // A held sign-in is saved or discarded first: a second sign-in would replace it.
+                inert={(linkBusy && linking.linking !== 'add') || (pending !== null && linking.linking !== 'add')}
                 onClick={() => setAdding(true)}
               >
                 Add a login
@@ -197,6 +216,14 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
             retry={linking.scriptFailed ?? undefined}
             retryLabel="Retry opening Plaid"
           />
+          {pending !== null && (
+            <PendingSignInNotice
+              pending={pending}
+              onRetry={linking.retryPending}
+              onSaveAnother={linking.saveAnother}
+              onDiscard={(anchor) => void linking.discardPending(anchor)}
+            />
+          )}
           {overview.connections.length === 0 ? (
             <p className="empty-note">No logins yet. Add one to start reading balances.</p>
           ) : (
@@ -228,10 +255,7 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
             people={people}
             returnTo={addRef}
             onClose={() => setAdding(false)}
-            onContinue={(choice, personId) => {
-              const anchor = addRef.current
-              if (anchor !== null) linking.addLogin(choice, personId, anchor)
-            }}
+            onContinue={(choice, personId) => linking.addLogin(choice, personId)}
           />
         </>
       )}

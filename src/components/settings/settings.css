@@ -863,6 +863,19 @@
 .connections-sentence { margin: 0; flex: 1 1 24rem; color: var(--text); }
 .connections-head .settings-card-actions { margin: 0; }
 .connections-unset > p { margin: 0 0 0.5rem; }
+/* A Plaid sign-in not saved yet: a standing region above the logins, never a popover. */
+.connections-pending {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+}
+.connections-pending:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.connections-pending-words > p { margin: 0; }
+.connections-pending-words > p + p { margin-top: 0.25rem; }
+.connections-pending .settings-card-actions { margin: 0; }
 
 /* The logins table: a login heads its row group and its accounts sit under it, indented like the
    roster's components; a status that needs the reader wears the stale amber, its words carrying it. */

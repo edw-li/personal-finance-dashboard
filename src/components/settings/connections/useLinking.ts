@@ -7,10 +7,18 @@ import {
   refreshConnection,
   snaptradePortal,
   type ConnectionOut,
+  type ConnectionsOverviewOut,
 } from '../../../api/connections'
 import { useConfirm } from '../../feedback/confirm'
 import { useToast } from '../../ToastProvider'
 import { PlaidScriptError, openPlaidLink } from './plaidLink'
+import {
+  clearPendingSignIn,
+  getPendingSignIn,
+  holdPendingSignIn,
+  updatePendingSignIn,
+  type PendingSignIn,
+} from './pendingSignIn'
 import { markReturning, snaptradeReturnUrl } from './returning'
 import { failureWords } from './words'
 
@@ -20,13 +28,33 @@ export type LoginChoice = 'bank' | 'investment' | 'snaptrade'
 /** Which link is running: a new login, or the reconnect of login `id`. */
 export type Linking = 'add' | 'reconcile' | number | null
 
+const linkedSentence = (institution: string) => `Linked ${institution}. Choose what each account fills.`
+
+/** Whether `logins` (a fresh overview) holds the held sign-in, saved: a Plaid login that was not
+ *  there at sign-in, at the same institution. A sign-in Plaid named no institution for takes any new
+ *  Plaid login — there is only ever one held. */
+function savedAfterAll(held: PendingSignIn, logins: readonly ConnectionOut[]): boolean {
+  const name = held.body.institution_name?.trim().toLowerCase() ?? null
+  return logins.some(
+    (login) =>
+      login.provider === 'plaid' &&
+      !held.knownIds.includes(login.id) &&
+      (name === null || login.institution_name.trim().toLowerCase() === name),
+  )
+}
+
 /**
  * The card's three ways to a provider (2026-12-17 account connections spec §11.3): Plaid Link in a
  * popup, SnapTrade's portal by a full-page redirect and back, and the reconcile that asks the server
- * what arrived. Plaid lifetime logins are scarce, so nothing is posted unless Link succeeded, and a
- * second login at one institution is asked about before it is spent. `reload` re-reads the overview.
+ * what arrived. Plaid lifetime logins are scarce and counted when the server saves one, so nothing is
+ * posted unless Link succeeded, and a second login at one institution waits for the reader's word.
+ * A sign-in Link reported is held (pendingSignIn.ts) until it is saved or discarded. `reload` re-reads
+ * the overview and answers it; `knownLogins` is the overview's logins as the card holds them now.
  */
-export function useLinking(reload: () => Promise<void>) {
+export function useLinking(
+  reload: () => Promise<ConnectionsOverviewOut | null>,
+  knownLogins: () => readonly ConnectionOut[],
+) {
   const [linking, setLinking] = useState<Linking>(null)
   // A script that would not load says so in the card and offers Retry, which runs the same link again.
   const [scriptFailed, setScriptFailed] = useState<(() => void) | null>(null)
@@ -55,71 +83,81 @@ export function useLinking(reload: () => Promise<void>) {
       .finally(() => setLinking(null))
   }
 
-  const addPlaid = async (mode: 'bank' | 'investment', personId: number | null, anchor: HTMLElement) => {
-    const { link_token } = await createPlaidLinkToken({ mode })
-    const outcome = await openPlaidLink(link_token)
-    // Leaving Link saves nothing and spends nothing.
-    if (outcome.kind === 'exit') return
-    const body = {
-      public_token: outcome.publicToken,
-      institution_id: outcome.institution?.id ?? null,
-      institution_name: outcome.institution?.name ?? null,
-      person_id: personId,
-      confirm_duplicate: false,
-    }
-    // The sign-in is done and cannot be undone, so the save is the part that may be repeated: a
-    // second question for a second login at one institution, and the same post again when the server
-    // or the network failed. Starting over would mean signing in again, perhaps on another of the ten.
-    let confirmDuplicate = false
-    let created: ConnectionOut | null = null
-    while (created === null) {
-      try {
-        created = await exchangePlaidToken({ ...body, confirm_duplicate: confirmDuplicate })
-      } catch (err) {
-        if (err instanceof ApiError && err.code === 'duplicate_institution' && !confirmDuplicate) {
-          const institution = outcome.institution?.name ?? 'this institution'
-          const another = await ask({
-            anchor,
-            title: `You already have a login at ${institution}. Link another one?`,
-            body: 'It uses another Plaid login.',
-            confirmLabel: 'Link another login',
-            tone: 'default',
-          })
-          if (!another) return
-          confirmDuplicate = true
-          continue
-        }
-        // A refusal says the same thing however often it is asked; only a failure is worth repeating.
-        // `provider_error` is Plaid's own refusal (a public token it does not accept), 502 or not.
-        const failed =
-          !(err instanceof ApiError) ||
-          err.status === 0 ||
-          err.status === 429 ||
-          (err.status >= 500 && err.code !== 'provider_error')
-        if (!failed) throw err
-        const retry = await ask({
-          anchor,
-          title: 'You signed in, but the login was not saved',
-          body: `Reason: ${failureWords(err)}. Starting over may use another Plaid login, so try saving again first.`,
-          confirmLabel: 'Try saving again',
-          cancelLabel: 'Stop',
-          tone: 'default',
-        })
-        if (!retry) {
-          // The server may have saved it before the answer was lost: show what it has.
-          await reload()
-          throw err
-        }
+  /** Post the held sign-in. Every outcome is kept in the store, never in a question that a stray
+   *  Escape could answer: saved clears it, a duplicate waits for the reader, anything else waits with
+   *  its reason. After a failure the overview is read again, because the server may have saved it and
+   *  only its answer was lost (a timeout, a dropped connection, Plaid refusing a repeated token). */
+  const savePending = async (confirmDuplicate?: boolean) => {
+    const held = getPendingSignIn()
+    if (held === null || held.state === 'saving') return
+    const confirm = confirmDuplicate ?? held.confirmDuplicate
+    updatePendingSignIn({ state: 'saving', reason: null, confirmDuplicate: confirm })
+    try {
+      const created = await exchangePlaidToken({ ...held.body, confirm_duplicate: confirm })
+      // The card reads the overview again as the held sign-in clears (whichever card is mounted then).
+      clearPendingSignIn()
+      toast.success(linkedSentence(created.institution_name))
+    } catch (err) {
+      const fresh = await reload()
+      if (fresh !== null && savedAfterAll(held, fresh.connections)) {
+        clearPendingSignIn()
+        toast.success(linkedSentence(held.institution))
+        return
+      }
+      if (err instanceof ApiError && err.code === 'duplicate_institution' && !confirm) {
+        updatePendingSignIn({ state: 'duplicate', reason: null })
+      } else {
+        updatePendingSignIn({ state: 'failed', reason: failureWords(err) })
       }
     }
-    toast.success(`Linked ${created.institution_name}. Choose what each account fills.`)
-    await reload()
   }
 
-  const addLogin = (choice: LoginChoice, personId: number | null, anchor: HTMLElement) => {
-    const start = () => addLogin(choice, personId, anchor)
+  const addPlaid = async (mode: 'bank' | 'investment', personId: number | null) => {
+    const { link_token } = await createPlaidLinkToken({ mode })
+    const outcome = await openPlaidLink(link_token)
+    // Leaving Link saves nothing and uses nothing.
+    if (outcome.kind === 'exit') return
+    // From here the sign-in is held until it is saved or the reader discards it. Plaid counts a
+    // login only when the server saves it; starting over would cost the reader another sign-in, and a
+    // second login only if the server had saved the first without the browser hearing of it.
+    holdPendingSignIn({
+      body: {
+        public_token: outcome.publicToken,
+        institution_id: outcome.institution?.id ?? null,
+        institution_name: outcome.institution?.name ?? null,
+        person_id: personId,
+      },
+      institution: outcome.institution?.name ?? 'your bank',
+      state: 'failed',
+      confirmDuplicate: false,
+      reason: null,
+      at: Date.now(),
+      knownIds: knownLogins().map((login) => login.id),
+    })
+    await savePending(false)
+  }
+
+  /** The reader's explicit Discard, asked first beside the button that asked. A dismissed question
+   *  keeps the sign-in. */
+  const discardPending = async (anchor: HTMLElement): Promise<boolean> => {
+    const discard = await ask({
+      anchor,
+      title: 'Discard this sign-in?',
+      body: 'Plaid counts a login only once it is saved, so discarding uses nothing. To link it later you would sign in again.',
+      confirmLabel: 'Discard',
+      tone: 'danger',
+    })
+    if (!discard || getPendingSignIn() === null) return false
+    clearPendingSignIn()
+    return true
+  }
+
+  const addLogin = (choice: LoginChoice, personId: number | null) => {
+    // A second sign-in would replace the one held: save or discard that first.
+    if (getPendingSignIn() !== null) return
+    const start = () => addLogin(choice, personId)
     if (choice === 'snaptrade') run('add', () => leaveForSnaptrade(), start)
-    else run('add', () => addPlaid(choice, personId, anchor), start)
+    else run('add', () => addPlaid(choice, personId), start)
   }
 
   const reconnect = (login: ConnectionOut) => {
@@ -151,5 +189,14 @@ export function useLinking(reload: () => Promise<void>) {
     }, () => reconcile())
   }
 
-  return { linking, scriptFailed, addLogin, reconnect, reconcile }
+  return {
+    linking,
+    scriptFailed,
+    addLogin,
+    reconnect,
+    reconcile,
+    retryPending: () => void savePending(),
+    saveAnother: () => void savePending(true),
+    discardPending,
+  }
 }
