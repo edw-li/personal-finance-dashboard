@@ -209,6 +209,59 @@ describe('settings.css', () => {
   })
 })
 
+// Account connections (2026-12-17 spec §11). jsdom draws nothing, so the rules the card leans on are
+// pinned here: statuses in words AND the stale amber, failures in the negative ink, the switch read
+// left to right, a shut choice still legible, and the two tables' heading rows back in the flow.
+describe('settings.css — Account connections', () => {
+  it('wears tokens for every status: amber for what needs the reader, negative for what failed', () => {
+    expect(declarationsFor(settings, '.connections-status.needs-attention')).toContain('color: var(--warn);')
+    expect(declarationsFor(settings, '.connections-consent')).toContain('color: var(--warn);')
+    expect(declarationsFor(settings, '.connections-run-failure')).toContain('color: var(--negative);')
+  })
+
+  it('puts the login and group heading rows back in the flow', () => {
+    for (const selector of [
+      '.connections-table .connections-login-row > th',
+      '.data-table.connections-coverage-table tbody > tr.accounts-group-row > th',
+    ]) {
+      const rule = declarationsFor(settings, selector)
+      expect(rule).toContain('position: static;')
+      expect(rule).toContain('box-shadow: none;')
+    }
+  })
+
+  it('reads the switch left to right and keeps a shut choice legible and focusable in sight', () => {
+    const toggle = declarationsFor(settings, '.connections-switch')
+    expect(toggle).toContain('flex-direction: row;')
+    expect(toggle).toContain('align-items: center;')
+    expect(declarationsFor(settings, ".connections-choice[aria-disabled='true']")).toContain('opacity: 0.7;')
+    expect(declarationsFor(settings, '.connections-choice:has(input:focus-visible)')).toContain('outline: 2px solid var(--accent);')
+    expect(declarationsFor(settings, '.connections-runs > summary:focus-visible')).toContain('outline: 2px solid var(--accent);')
+  })
+
+  it('wraps Fills onto lines rather than overflowing the row', () => {
+    expect(declarationsFor(settings, '.connections-fills')).toContain('flex-wrap: wrap;')
+    expect(declarationsFor(settings, '.connections-table select.field-input')).toContain('max-width: 16rem;')
+  })
+
+  it('stacks the split rows on a narrow sheet', () => {
+    expect(declarationsFor(settings, '.connections-split-row')).toContain(
+      'grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;',
+    )
+    expect(stripComments(settings)).toMatch(
+      /@container \(width < 520px\) \{\s*\.connections-split-row \{ grid-template-columns: minmax\(0, 1fr\); \}/,
+    )
+  })
+
+  it('draws the section with colour tokens only', () => {
+    const start = settings.indexOf('/* --- Account connections')
+    expect(start).toBeGreaterThan(0)
+    const section = stripComments(settings.slice(start))
+    expect(section).toContain('.connections-head')
+    expect(section).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i)
+  })
+})
+
 /** CSS in a formatting-proof form: comments gone, one quote style, whitespace collapsed, and no
  *  space around the punctuation a reformat moves — `,` `>` `{` `}` `;`, and after a `:`. A selector
  *  and a declaration go through the same function, so they compare like for like. */
