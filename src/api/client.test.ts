@@ -240,18 +240,24 @@ describe('api — snapshot invalidation', () => {
   })
 
   // spending-from-transactions spec §9.8: a placement changes no stored figure, so the other
-  // pages keep their instant paint; the rest of /connections is still an unknown path.
-  it.each(['/connections/transactions/7', '/connections/spending/rules'])(
-    'a write to %s drops the spending family only',
+  // pages keep their instant paint; the rest of /connections is still an unknown path. It can
+  // move what needs the reader (an account switched off, the last row placed), so the sidebar's
+  // connections count, cached in the connections family, goes too and is read again.
+  it.each(['/connections/transactions/7', '/connections/spending/rules', '/connections/spending/accounts/7'])(
+    'a write to %s drops the spending and connections families only',
     async (path) => {
       setSnapshot('spending:overview', 1)
+      setSnapshot('connections:attention', { count: 2 })
       setSnapshot('overview', 1)
       setSnapshot('net-worth:monthly:all', 1)
+      setSnapshot('shell:prefs', 1)
       mockFetchOk()
       await api(path, { method: 'POST', body: '{}' })
       expect(getSnapshot('spending:overview')).toBeUndefined()
+      expect(getSnapshot('connections:attention')).toBeUndefined()
       expect(getSnapshot('overview')).toBe(1)
       expect(getSnapshot('net-worth:monthly:all')).toBe(1)
+      expect(getSnapshot('shell:prefs')).toBe(1)
     },
   )
 

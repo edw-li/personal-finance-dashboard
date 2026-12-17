@@ -317,6 +317,22 @@ describe('useNavTasks — the Connections count', () => {
     expect(screen.getByText('connections=0')).toBeTruthy()
   })
 
+  // The two connections prefixes the cache maps by name (spending-from-transactions spec §9.8): a
+  // placement on the Spending page or a write on the Spending card can move what needs the reader.
+  it.each(['/connections/transactions/9001', '/connections/spending/accounts/7'])(
+    'reads it again after a write to %s, which drops the connections family by name',
+    async (path) => {
+      vi.mocked(fetchConnectionsAttention).mockResolvedValue({ count: 1 })
+      render(<Probe />)
+      await flush()
+      expect(screen.getByText('connections=1')).toBeTruthy()
+      vi.mocked(fetchConnectionsAttention).mockResolvedValue({ count: 0 })
+      await act(async () => invalidateForMutation(path))
+      expect(fetchConnectionsAttention).toHaveBeenCalledTimes(2)
+      expect(screen.getByText('connections=0')).toBeTruthy()
+    },
+  )
+
   it('is left alone by a save that cannot have moved it', async () => {
     render(<Probe />)
     await flush()

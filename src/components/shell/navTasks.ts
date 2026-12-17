@@ -27,8 +27,10 @@ interface TaxFlag {
 export const TAX_FLAG_SNAPSHOT = 'taxes:nav-flagged'
 
 /** How many things on the Connections page need the reader, as the server counts them (the list
- *  Data health and the page's own notice say). No write is mapped to this family: a connections
- *  write is an unmapped path, which wipes the whole cache, and the wipe is what re-reads it. The
+ *  Data health and the page's own notice say). Dropping it is what re-reads it: most connections
+ *  writes are unmapped paths, which wipe the whole cache, and the two that are mapped (placing a
+ *  transaction under /connections/transactions, and the Spending card's writes under
+ *  /connections/spending, api/client MUTATION_FAMILIES) drop this `connections` family by name. The
  *  Connections page also writes it from every overview it loads, so the mark and the page's notice
  *  are one answer. */
 export const CONNECTIONS_ATTENTION_SNAPSHOT = 'connections:attention'

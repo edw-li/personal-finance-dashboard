@@ -141,9 +141,12 @@ const MUTATION_FAMILIES: [prefix: string, families: string[]][] = [
   ['/prefs', ['shell']],
   // Placing a transaction, a rule, the category list and the "counts as spending" switch move
   // no stored dashboard figure (spending-from-transactions spec §9.8), and the reader may place
-  // twenty in a row: only the spending family goes. Every OTHER /connections write still wipes.
-  ['/connections/transactions', ['spending']],
-  ['/connections/spending', ['spending']],
+  // twenty in a row: only the spending family goes, and the connections family with it — the
+  // sidebar's count of what needs the reader (shell/navTasks) can move with a switch or the last
+  // row placed, and dropping it is what has the shell read it again. Every OTHER /connections
+  // write still wipes.
+  ['/connections/transactions', ['spending', 'connections']],
+  ['/connections/spending', ['spending', 'connections']],
 ]
 
 /** Targeted invalidation for a mutation's path. A path NOT in the map above — /household,
