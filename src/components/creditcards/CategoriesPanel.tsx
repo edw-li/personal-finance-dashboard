@@ -620,6 +620,7 @@ export default function CategoriesPanel({
                           <BusyButton
                             type="button"
                             className="button"
+                            data-delete
                             aria-label={`Delete ${category.name}`}
                             inert={busy || rowBusy.has(category.id) || reorder.active}
                             onClick={() => remove(category)}

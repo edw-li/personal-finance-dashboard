@@ -42,8 +42,6 @@
 }
 .roster-table .row-toggle:hover { text-decoration: underline; }
 .roster-table [data-archived] .badge { color: var(--ink-secondary); background: var(--surface-2); }
-/* The roster's own "More actions" popover gave way to the shared RowActions menu (rowActions.css,
-   2026-12-16 secondary tabs UX spec §3.2), on the roster and the reward categories alike. */
 
 /* Keep the drag handle and actions in the flow, with labels on the facts that wrap below. */
 @container page (max-width: 780px) {

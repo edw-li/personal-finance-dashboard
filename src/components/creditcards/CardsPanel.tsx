@@ -665,6 +665,7 @@ export default function CardsPanel({
                           <BusyButton
                             type="button"
                             className="button"
+                            data-delete
                             aria-label={`Delete ${card.name}`}
                             inert={busy || rowBusy.has(card.id) || reorder.active}
                             onClick={() => remove(card)}
