@@ -2296,3 +2296,30 @@ it('opens both ledgers through the add slots and preserves a draft across anothe
   expect(createLot).not.toHaveBeenCalled()
   expect(createOffering).not.toHaveBeenCalled()
 })
+
+// 2026-12-16 secondary tabs spec §5: the Lots tab says how many stored rows the checks flag —
+// lots with warnings plus offerings with warnings.
+describe('EsppPage — the Lots tab’s badge (2026-12-16 secondary tabs §5)', () => {
+  it('counts flagged lots and offerings, heard as the tab’s description', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(lotsResponse({
+      lots: [lot({ warnings: ['A test warning', 'Another test warning'] }), lot({ id: 4, warnings: ['A test warning'] }), lot({ id: 5, warnings: [] })],
+    }))
+    vi.mocked(fetchOfferings).mockResolvedValue([{ ...septOffering, warnings: ['A test advisory'] }])
+    renderPage('/espp?section=summary')
+    const tab = await screen.findByRole('tab', { name: 'Lots', description: '3 checks to review' })
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('3 to review')
+    expect(tab.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
+  })
+
+  it('shows no badge when nothing is flagged, or while the lists load', async () => {
+    renderPage('/espp?section=summary')
+    await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalled())
+    await screen.findByRole('tab', { name: 'Lots' })
+    expect(document.querySelector('.local-section-badge')).toBeNull()
+    cleanup()
+    vi.mocked(fetchLots).mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetchOfferings).mockReturnValue(new Promise(() => {}))
+    renderPage('/espp?section=summary')
+    expect(screen.getByRole('tab', { name: 'Lots' }).querySelector('.local-section-badge')).toBeNull()
+  })
+})

@@ -2119,9 +2119,17 @@ export default function EsppPage() {
     else if (modelerError !== null) runModeler()
   }
 
+  // The Lots tab's "N to review" (2026-12-16 secondary tabs §5): the stored lots and offerings the
+  // checks flag — the rows the two "checks" lists show. A list still loading counts nothing.
+  const checks = (lots?.lots.filter((lot) => (lot.warnings ?? []).length > 0).length ?? 0)
+    + (offerings?.filter((offering) => (offering.warnings ?? []).length > 0).length ?? 0)
+  const tabBadges = checks > 0 ? {
+    lots: { text: `${checks} to review`, tone: 'warn' as const, description: `${checks} ${checks === 1 ? 'check' : 'checks'} to review` },
+  } : undefined
+
   return (
     <div className="page espp-page refined-page">
-      <PageFrame title="ESPP" sections={<LocalSectionNav state={views} label="ESPP views" />} resource={{ status: 'ready' }}>
+      <PageFrame title="ESPP" sections={<LocalSectionNav state={views} label="ESPP views" badges={tabBadges} />} resource={{ status: 'ready' }}>
         <FeedBanner error={loadBanner} retry={retryFailedLoads} />
         <PositionStrip
           lots={lots}
