@@ -48,7 +48,8 @@ export const READOUT_BLOCK = 86
  *  Edge at 1600 (default density): the .networth-compare box was 118 with its column head on ONE line
  *  of the refined head type (0.825rem × 1.35 = 17.8); the head now wraps to two lines at 1.2 (2 × 15.84
  *  = 31.7), +13.9; and the box's own 0.9rem top margin, 14.4, sits outside that box. The parts are
- *  COMPARE_READOUT_PARTS, pinned by the test; the sum is still to be re-measured in a browser. */
+ *  COMPARE_READOUT_PARTS, pinned by the test. Re-measured in Edge (2026-12-17): the drill card's ghost
+ *  stands 537 against the loaded card's 538 stacked at 1280, and 718 against 718 wide at 1600×1000. */
 export const COMPARE_READOUT_PARTS = { margin: 14.4, measuredBox: 118, secondHeadLine: 13.9 } as const
 export const COMPARE_READOUT = Math.round(
   COMPARE_READOUT_PARTS.margin + COMPARE_READOUT_PARTS.measuredBox + COMPARE_READOUT_PARTS.secondHeadLine,

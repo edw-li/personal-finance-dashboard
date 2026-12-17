@@ -48,6 +48,10 @@ describe('skeletonMetrics', () => {
     // Net worth's Accounts drill card, 537 with its lede (25) and read-out, against 538 measured at 1280.
     expect(chartCardBox(280, { inlineTools: true })).toBe(40 + 12 + CHART_CARD_ROWS.exportRow + 280)
     expect(chartCardBox(280, { inlineTools: true }) + 25 + COMPARE_READOUT).toBe(537)
+    // The page's call (LEDE_ROW is 25 there): the ghost BODY, which PageSkeleton draws inside its 60px of
+    // card chrome, so the ghost card stands 537 — against the loaded card's 538 measured stacked at
+    // 1280 in Edge (2026-12-17), one selected account.
+    expect(ghostCardBody(chartCardBox(280, { inlineTools: true }) + 25 + COMPARE_READOUT)).toBe(537 - CARD_CHROME)
     // Controls set the header row whatever inlineTools says.
     expect(chartCardBox(360, { controls: true, inlineTools: true })).toBe(chartCardBox(360, { controls: true }))
     expect([FEED_SKELETON.paycheckBreakdown, FEED_SKELETON.paycheckProfiles, FEED_SKELETON.compVesting, FEED_SKELETON.compEvents, FEED_SKELETON.compGrants, FEED_SKELETON.esppLots, FEED_SKELETON.esppOfferings, FEED_SKELETON.taxesFiling]).toEqual([396, 333, 41, 285, 418, 790, 276, 750])
