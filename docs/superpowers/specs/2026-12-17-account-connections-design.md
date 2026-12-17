@@ -63,7 +63,8 @@ authenticates with the signing in §6.2 and lists zero connections.
 ## 3. Rules that hold everywhere
 
 1. **The machine never certifies.** Automatic writes create or fill balances only. Review marks, the close, and
-   spending are the reader's.
+   spending are the reader's. (Phase 2 lets the job fill a month's spending amounts too, still without
+   certifying anything: [`2026-12-17-spending-from-transactions-design.md`](2026-12-17-spending-from-transactions-design.md) §3.)
 2. **Typed figures are never overwritten.** The job writes a month only when that month has no balances at
    all, and fills late readings only into rows it wrote itself and nobody has touched since (§9). Everything
    else is offered in the wizard, never applied.
@@ -957,7 +958,8 @@ is. Invented figures and names only.
 
 ## 15. Out of scope
 
-Spending and transactions (phase 2). Entering provider keys in Settings. Plaid webhooks and real-time balance
+Spending and transactions (phase 2, now its own record:
+[`2026-12-17-spending-from-transactions-design.md`](2026-12-17-spending-from-transactions-design.md)). Entering provider keys in Settings. Plaid webhooks and real-time balance
 refresh. Linking from a phone browser. Holdings and positions. Cards readable only from a phone app. A Content-Security-Policy for nginx
 (none exists today; adding one unattended risks blocking the app, so it is left as a follow-up to do with the
 Plaid script's origin allowed).
