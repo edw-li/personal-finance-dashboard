@@ -65,15 +65,17 @@ export function ghostCardBody(outerHeight: number): number {
 /** A loaded ChartCard's outer box, so a ghost standing in for one can say so out loud. Every term
  *  is a row the card reserves in BOTH states, so the answer holds before the data lands:
  *  frame + header + export row + canvas + the optional footer line; and, on a card whose legend is
- *  the readout row, that row at its usual two lines (READOUT_BLOCK). */
+ *  the readout row, that row at its usual two lines (READOUT_BLOCK). `inlineTools` (with no
+ *  controls): the eyebrow sits IN the tools row (ChartCard `inlineTools`), so there is no header row of
+ *  its own — counting both stood Net worth's Accounts ghost 14px over its card (measured 2026-12-16). */
 export function chartCardBox(
   canvas: number,
-  opts: { controls?: boolean; footer?: boolean; readout?: boolean } = {},
+  opts: { controls?: boolean; footer?: boolean; readout?: boolean; inlineTools?: boolean } = {},
 ): number {
   return (
     CARD_FRAME +
     HEADER_MARGIN +
-    (opts.controls === true ? CHART_CARD_ROWS.headerControls : CHART_CARD_ROWS.header) +
+    (opts.controls === true ? CHART_CARD_ROWS.headerControls : opts.inlineTools === true ? 0 : CHART_CARD_ROWS.header) +
     CHART_CARD_ROWS.exportRow +
     (opts.readout === true ? READOUT_BLOCK : 0) +
     canvas +

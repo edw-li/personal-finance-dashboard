@@ -44,6 +44,12 @@ describe('skeletonMetrics', () => {
     // one-line column head, the second head line, and the box's own top margin outside it.
     expect(COMPARE_READOUT_PARTS).toEqual({ margin: 14.4, measuredBox: 118, secondHeadLine: 13.9 })
     expect(COMPARE_READOUT).toBe(146)
+    // A card whose eyebrow sits in its tools row has no header row of its own (ChartCard inlineTools):
+    // Net worth's Accounts drill card, 537 with its lede (25) and read-out, against 538 measured at 1280.
+    expect(chartCardBox(280, { inlineTools: true })).toBe(40 + 12 + CHART_CARD_ROWS.exportRow + 280)
+    expect(chartCardBox(280, { inlineTools: true }) + 25 + COMPARE_READOUT).toBe(537)
+    // Controls set the header row whatever inlineTools says.
+    expect(chartCardBox(360, { controls: true, inlineTools: true })).toBe(chartCardBox(360, { controls: true }))
     expect([FEED_SKELETON.paycheckBreakdown, FEED_SKELETON.paycheckProfiles, FEED_SKELETON.compVesting, FEED_SKELETON.compEvents, FEED_SKELETON.compGrants, FEED_SKELETON.esppLots, FEED_SKELETON.esppOfferings, FEED_SKELETON.taxesFiling]).toEqual([396, 333, 41, 285, 418, 790, 276, 750])
   })
   it('pins the scope row and its ghost to ONE height, and leaves `:empty` able to hide the row', () => {

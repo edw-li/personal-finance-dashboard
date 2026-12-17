@@ -802,10 +802,10 @@ export default function NetWorthPage() {
         }}
         skeleton={views.section === 'accounts' ? {
           cards: [
-            // The drill card: its plot, the lede over it, and its selection read-out under it (2026-12-16
-            // secondary tabs spec §2); wide, NetWorthPage.css stands the two ghosts side by side, ending
-            // on one line as the cards do.
-            { span: 12, height: ghostCardBody(chartCardBox(280) + LEDE_ROW + COMPARE_READOUT) },
+            // The drill card (2026-12-16 secondary tabs spec §2): frame 40 + header margin 12 + the tools
+            // row its eyebrow sits in 34 + the plot 280, the lede 25, the read-out 146 = 537 (538 measured
+            // stacked at 1280). Wide, NetWorthPage.css stands both ghosts at the accounts card's height.
+            { span: 12, height: ghostCardBody(chartCardBox(280, { inlineTools: true }) + LEDE_ROW + COMPARE_READOUT) },
             { span: 12, height: 280 },
           ],
         } : {
