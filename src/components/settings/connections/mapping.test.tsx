@@ -42,6 +42,22 @@ function mount() {
 const plan = external(9, {
   name: 'Example Plan Total', mask: null, kind: 'investment', subtype: '401k', last_balance: '81234.10',
 })
+/** The overview the server answers after each save: account 7 as the last save left it. */
+function followSaves() {
+  vi.mocked(putAccountMapping).mockImplementation(async () => {
+    throw new Error('no answer queued')
+  })
+  vi.mocked(fetchConnections).mockImplementation(async () => {
+    const answers = vi.mocked(putAccountMapping).mock.results.filter((result) => result.type === 'return')
+    let held = external(7)
+    for (const result of answers) {
+      const saved = await (result.value as Promise<ReturnType<typeof external>>).catch(() => null)
+      if (saved !== null && saved.id === 7) held = saved
+    }
+    return overview({ connections: [login({ accounts: [held, plan] })] })
+  })
+}
+
 const fills = (name: string) => screen.findByRole('combobox', { name: `What ${name} fills` }) as Promise<HTMLSelectElement>
 
 beforeEach(() => {
@@ -107,14 +123,16 @@ describe('Fills (§11.2)', () => {
     fireEvent.change(await fills('Everyday Checking ··1234'), { target: { value: '12' } })
     await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'direct', account_id: 12 }))
     await waitFor(async () => expect((await fills('Everyday Checking ··1234')).value).toBe('12'))
-    expect(screen.getByLabelText('Stored as negative')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Everyday Checking ··1234 stored as negative' })).toBeTruthy()
   })
 
   it('ignores and unmaps', async () => {
+    followSaves()
     vi.mocked(putAccountMapping).mockResolvedValue(external(7, { mapping: { mode: 'ignored', account_id: null, invert_sign: false, members: [] } }))
     mount()
     fireEvent.change(await fills('Everyday Checking ··1234'), { target: { value: 'ignored' } })
     await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'ignored' }))
+    await waitFor(async () => expect((await fills('Everyday Checking ··1234')).value).toBe('ignored'))
     vi.mocked(putAccountMapping).mockResolvedValue(external(7))
     fireEvent.change(await fills('Everyday Checking ··1234'), { target: { value: 'unmapped' } })
     await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'unmapped' }))
@@ -133,6 +151,78 @@ describe('Fills (§11.2)', () => {
     await waitFor(() => expect(select.value).toBe('unmapped'))
   })
 
+  it('saves one choice at a time, the latest winning, and the select keeps the caret meanwhile', async () => {
+    // Windows fires change on every arrow key in a closed select: 12, then 13, then 21 in a row.
+    followSaves()
+    let answer: (saved: ReturnType<typeof external>) => void = () => {}
+    vi.mocked(putAccountMapping)
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      .mockImplementationOnce(async (_id, body) => external(7, {
+        mapping: { mode: 'direct', account_id: (body as { account_id: number }).account_id, invert_sign: false, members: [] },
+      }))
+    mount()
+    const select = await fills('Everyday Checking ··1234')
+    select.focus()
+    fireEvent.change(select, { target: { value: '12' } })
+    fireEvent.change(select, { target: { value: '13' } })
+    fireEvent.change(select, { target: { value: '21' } })
+    expect(select.disabled).toBe(false)
+    expect(document.activeElement).toBe(select)
+    expect(select.value).toBe('21')
+    expect(putAccountMapping).toHaveBeenCalledTimes(1)
+    expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'direct', account_id: 12 })
+    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }))
+    await waitFor(() => expect(putAccountMapping).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(putAccountMapping).mock.calls[1]).toEqual([7, { mode: 'direct', account_id: 21 }])
+    await waitFor(() => expect(select.value).toBe('21'))
+    expect(document.activeElement).toBe(select)
+  })
+
+  it('saves nothing more when the latest choice is what the server already holds', async () => {
+    followSaves()
+    let answer: (saved: ReturnType<typeof external>) => void = () => {}
+    vi.mocked(putAccountMapping).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    mount()
+    const select = await fills('Everyday Checking ··1234')
+    fireEvent.change(select, { target: { value: '12' } })
+    fireEvent.change(select, { target: { value: '13' } })
+    fireEvent.change(select, { target: { value: '12' } })
+    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }))
+    await waitFor(() => expect(select.value).toBe('12'))
+    expect(putAccountMapping).toHaveBeenCalledTimes(1)
+  })
+
+  it('puts back the last value the server accepted when a later choice is refused, and ties the refusal to the select', async () => {
+    followSaves()
+    let answer: (saved: ReturnType<typeof external>) => void = () => {}
+    vi.mocked(putAccountMapping)
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      .mockRejectedValueOnce(new ApiError('Example Loan cannot be filled from a checking account.', 422))
+    mount()
+    const select = await fills('Everyday Checking ··1234')
+    fireEvent.change(select, { target: { value: '12' } })
+    fireEvent.change(select, { target: { value: '40' } })
+    answer(external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } }))
+    const refusal = await screen.findByText('Example Loan cannot be filled from a checking account.')
+    await waitFor(() => expect(select.value).toBe('12'))
+    expect(refusal.id).not.toBe('')
+    expect(select.getAttribute('aria-describedby')).toBe(refusal.id)
+    expect(select.getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('names the account in the sign box and in Edit split', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      connections: [login({ accounts: [
+        { ...plan, mapping: { mode: 'split', account_id: null, invert_sign: false, members: [
+          { account_id: 33, kind: 'pre_tax' }, { account_id: 34, kind: 'employer_match' },
+        ] } },
+      ] })],
+    }))
+    mount()
+    expect(await screen.findByRole('checkbox', { name: 'Example Plan Total stored as negative' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Edit split for Example Plan Total' })).toBeTruthy()
+  })
+
   it('flips the stored sign of a linked account', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({
       connections: [login({ accounts: [external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: false, members: [] } })] })],
@@ -140,18 +230,18 @@ describe('Fills (§11.2)', () => {
     const saved = external(7, { mapping: { mode: 'direct', account_id: 12, invert_sign: true, members: [] } })
     vi.mocked(putAccountMapping).mockResolvedValue(saved)
     mount()
-    const box = await screen.findByLabelText('Stored as negative') as HTMLInputElement
+    const box = await screen.findByRole('checkbox', { name: 'Everyday Checking ··1234 stored as negative' }) as HTMLInputElement
     vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ accounts: [saved] })] }))
     expect(box.checked).toBe(false)
     fireEvent.click(box)
     await waitFor(() => expect(putAccountMapping).toHaveBeenCalledWith(7, { mode: 'direct', account_id: 12, invert_sign: true }))
-    await waitFor(() => expect((screen.getByLabelText('Stored as negative') as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((screen.getByRole('checkbox', { name: 'Everyday Checking ··1234 stored as negative' }) as HTMLInputElement).checked).toBe(true))
   })
 
   it('hides the sign box for an account that fills nothing', async () => {
     mount()
     await fills('Everyday Checking ··1234')
-    expect(screen.queryByLabelText('Stored as negative')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /stored as negative/ })).toBeNull()
   })
 })
 

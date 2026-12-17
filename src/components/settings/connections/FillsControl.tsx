@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { errorDetail } from '../../../api/client'
 import {
   putAccountMapping,
@@ -6,6 +6,8 @@ import {
   type ConnectionAccountOut,
 } from '../../../api/connections'
 import type { AccountOut } from '../../../types/api'
+import BusyButton from '../../feedback/BusyButton'
+import { useLatest } from '../../reorder/useLatest'
 import SplitDialog from './SplitDialog'
 import { splitKindLabel } from './split'
 import type { TargetGroup } from './targets'
@@ -19,8 +21,9 @@ function valueOf(mapping: ConnectionAccountOut['mapping']): string {
 
 /**
  * "Fills" (2026-12-17 account connections spec §11.2): which dashboard account an external account
- * fills — nothing yet, ignored, one account, or a split. Saved on change. A refusal is the server's own
- * sentence, said beside the control, and the control goes back to what is stored.
+ * fills — nothing yet, ignored, one account, or a split. Saved on change, one save at a time with the
+ * latest choice winning. A refusal is the server's own sentence, said beside the control and tied to
+ * it, and the control goes back to the last value the server accepted.
  */
 export default function FillsControl({
   external,
@@ -35,22 +38,54 @@ export default function FillsControl({
   accountsById: ReadonlyMap<number, AccountOut>
   onSaved: (saved: ConnectionAccountOut) => void
 }) {
-  const [pending, setPending] = useState<string | null>(null)
+  // What the select shows while a save is in flight or waiting: the reader's latest choice.
+  const [shown, setShown] = useState<string | null>(null)
   const [pendingInvert, setPendingInvert] = useState<boolean | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [splitOpen, setSplitOpen] = useState(false)
   const selectRef = useRef<HTMLSelectElement>(null)
+  const refusalId = useId()
+  // Single flight: one save on the wire, and the latest choice made meanwhile waits for it. Windows
+  // fires change on every arrow key and typed letter in a closed select, and each is not a save.
+  const inFlight = useRef(false)
+  const waiting = useRef<string | null>(null)
   const { mapping } = external
   const stored = valueOf(mapping)
-  const busy = pending !== null || pendingInvert !== null
+  const latestStored = useLatest(stored)
+  const busy = shown !== null || pendingInvert !== null
   const name = `${external.name}${external.mask ? ` ··${external.mask}` : ''}`
 
-  const save = (body: AccountMappingIn, after: () => void) => {
+  const save = (body: AccountMappingIn): Promise<ConnectionAccountOut | null> => {
     setRefusal(null)
-    putAccountMapping(external.id, body)
-      .then(onSaved)
-      .catch((err: unknown) => setRefusal(errorDetail(err)))
-      .finally(after)
+    return putAccountMapping(external.id, body)
+      .then((saved) => {
+        onSaved(saved)
+        return saved
+      })
+      .catch((err: unknown) => {
+        setRefusal(errorDetail(err))
+        return null
+      })
+  }
+
+  const send = (value: string) => {
+    inFlight.current = true
+    // invert_sign is left out of a direct mapping, so the stored flag stays (spec §10.3).
+    const body: AccountMappingIn =
+      value === 'unmapped' || value === 'ignored' ? { mode: value } : { mode: 'direct', account_id: Number(value) }
+    void save(body).then((saved) => {
+      inFlight.current = false
+      // What the server holds now: its answer, or — refused — what it held before.
+      const held = saved === null ? latestStored.current : valueOf(saved.mapping)
+      const next = waiting.current
+      waiting.current = null
+      if (next !== null && next !== held) {
+        send(next)
+        return
+      }
+      // Done: the select shows the server's value again (the overview has the answer by now).
+      setShown(null)
+    })
   }
 
   const choose = (value: string) => {
@@ -58,20 +93,26 @@ export default function FillsControl({
       setSplitOpen(true)
       return
     }
-    setPending(value)
-    // invert_sign is left out of a direct mapping, so the stored flag stays (spec §10.3).
-    const body: AccountMappingIn =
-      value === 'unmapped' || value === 'ignored' ? { mode: value } : { mode: 'direct', account_id: Number(value) }
-    save(body, () => setPending(null))
+    setShown(value)
+    if (inFlight.current) {
+      waiting.current = value
+      return
+    }
+    if (value === stored) {
+      setShown(null)
+      return
+    }
+    send(value)
   }
 
   const invert = (checked: boolean) => {
+    if (busy) return
     setPendingInvert(checked)
     const body: AccountMappingIn =
       mapping.mode === 'split'
         ? { mode: 'split', invert_sign: checked, members: mapping.members }
         : { mode: 'direct', account_id: mapping.account_id as number, invert_sign: checked }
-    save(body, () => setPendingInvert(null))
+    void save(body).then(() => setPendingInvert(null))
   }
 
   // A stored target the list no longer offers (it became a derived parent, or was retired) still shows
@@ -88,9 +129,12 @@ export default function FillsControl({
         ref={selectRef}
         className="field-input"
         aria-label={`What ${name} fills`}
-        value={pending ?? stored}
-        disabled={busy}
+        value={shown ?? stored}
+        // Never disabled: a save in flight keeps the select in the tab order and under the caret, and a
+        // change made meanwhile waits its turn.
+        aria-busy={shown !== null || undefined}
         aria-invalid={refusal !== null || undefined}
+        aria-describedby={refusal !== null ? refusalId : undefined}
         onChange={(event) => choose(event.target.value)}
       >
         <option value="unmapped">Nothing yet</option>
@@ -108,16 +152,28 @@ export default function FillsControl({
         </option>
       </select>
       {mapping.mode === 'split' && (
-        <button type="button" className="button" aria-haspopup="dialog" disabled={busy} onClick={() => setSplitOpen(true)}>
+        <BusyButton
+          type="button"
+          className="button"
+          aria-haspopup="dialog"
+          aria-label={`Edit split for ${name}`}
+          inert={busy}
+          onClick={() => setSplitOpen(true)}
+        >
           Edit split…
-        </button>
+        </BusyButton>
       )}
       {linked && (
         <label className="connections-invert">
           <input
             type="checkbox"
+            aria-label={`${name} stored as negative`}
             checked={pendingInvert ?? mapping.invert_sign}
-            disabled={busy}
+            // Quiet, not disabled, while a save runs: it keeps its place in the tab order.
+            aria-disabled={busy || undefined}
+            onClick={(event) => {
+              if (busy) event.preventDefault()
+            }}
             onChange={(event) => invert(event.target.checked)}
           />
           Stored as negative
@@ -130,7 +186,9 @@ export default function FillsControl({
             .join(', ')}
         </span>
       )}
-      {refusal !== null && <span role="alert" className="save-status save-status-error">{refusal}</span>}
+      {refusal !== null && (
+        <span id={refusalId} role="alert" className="save-status save-status-error">{refusal}</span>
+      )}
       <SplitDialog
         open={splitOpen}
         external={external}
