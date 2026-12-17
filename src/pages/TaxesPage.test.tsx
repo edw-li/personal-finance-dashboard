@@ -17,6 +17,8 @@ import type {
 } from '../types/api'
 import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
+import { currentYear } from '../utils/months'
+import { TAX_FLAG_SNAPSHOT } from '../components/shell/navTasks'
 import TaxesPage from './TaxesPage'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { expectInDocumentOrder } from '../testing/domOrder'
@@ -4283,5 +4285,39 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     await tabsIdle()
     expect(pressed('Married filing jointly')).toBe('true')
     expect(pressed('Married filing separately')).toBe('false')
+  })
+})
+
+// 2026-12-16 secondary tabs spec §5: the Inputs tab says how many inputs differ, from the count
+// the shell already cached — never a request of the page's own.
+describe('TaxesPage — the Inputs tab’s badge (2026-12-16 secondary tabs §5)', () => {
+  const year = currentYear()
+  const row = (y: number): TaxYearOut => ({ year: y, notes: null, input_count: 21, bracket_count: 42, filing_status: 'single' })
+
+  it('shows "N differ" on Inputs for the current year, heard as the tab’s description', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([row(year - 1), row(year)])
+    setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 3 })
+    renderPage(`/taxes?section=summary&year=${year}`)
+    const tab = await screen.findByRole('tab', { name: 'Inputs', description: '3 inputs differ from your records' })
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('3 differ')
+    // The shell's re-read after a save lands in the same snapshot, and the badge follows it.
+    act(() => setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 1 }))
+    expect(screen.getByRole('tab', { name: 'Inputs', description: '1 input differs from your records' })).toBe(tab)
+    act(() => setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 0 }))
+    expect(tab.querySelector('.local-section-badge')).toBeNull()
+    expect(tab.hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('shows no badge on another year, or for a count read in another year', async () => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([row(year - 1), row(year)])
+    setSnapshot(TAX_FLAG_SNAPSHOT, { year, count: 3 })
+    renderPage(`/taxes?section=summary&year=${year - 1}`)
+    await readyInputs()
+    expect(screen.getByRole('tab', { name: 'Inputs' }).querySelector('.local-section-badge')).toBeNull()
+    cleanup()
+    setSnapshot(TAX_FLAG_SNAPSHOT, { year: year - 1, count: 3 })
+    renderPage(`/taxes?section=summary&year=${year}`)
+    await readyInputs()
+    expect(document.querySelector('.local-section-badge')).toBeNull()
   })
 })

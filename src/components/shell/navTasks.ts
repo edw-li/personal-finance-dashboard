@@ -15,7 +15,7 @@ import { COVERAGE_SNAPSHOT } from './snapshotKeys'
 
 /** The tax comparison's flagged count, for the year it was read in (the withholding GET answers
  *  the current year only, so an answer from before a New Year rollover is not this year's). */
-interface TaxFlag {
+export interface TaxFlag {
   year: number
   count: number
 }
