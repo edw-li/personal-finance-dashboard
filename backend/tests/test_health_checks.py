@@ -1,10 +1,13 @@
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
+from sqlalchemy import select
+
 from app.models import (
     Account,
     AccountBalance,
     AppSetting,
+    ConnectionAccount,
     LatestPrice,
     MonthlyCashflow,
     MonthlySpending,
@@ -13,6 +16,7 @@ from app.models import (
     SpendingCategory,
 )
 from app.services import clock
+from app.services.connections.attention import attention_sentences
 from app.services.connections.runs import record_run
 from app.services.coverage import load_coverage
 from app.services.health_checks import (
@@ -33,7 +37,8 @@ from app.services.health_checks import (
     run_checks,
 )
 from app.services.snapshot import snapshots_dir
-from tests.connections_factories import external, login
+from tests.connections_factories import configure_plaid, external, login
+from tests.spending_feed_factories import counts, feed
 
 NOW = datetime(2026, 9, 4, 12, 0, tzinfo=UTC)
 
@@ -655,3 +660,142 @@ async def test_connections_warn_when_the_newest_read_did_not_finish(db):
     await record_run(db, {"at": NOW.isoformat(), "ok": True, "error": None})
     await db.commit()
     assert (await check_connections(db, now=NOW)).severity == "ok"
+
+
+# --- transactions (2026-12-17 spending-from-transactions spec §9.7) -------------------------
+
+
+async def reading_transactions(
+    db, monkeypatch, external_id: str = "item-1", *, kind: str = "credit", **feed_values
+):
+    """A working login of the server's Plaid environment with one account (a card counts by
+    default) and a feed row as given."""
+    configure_plaid(monkeypatch)
+    bank = await linked(db, external_id, institution=feed_values.pop("institution", "Example Bank"))
+    await external(db, bank, f"{external_id}-a", kind=kind)
+    await feed(db, bank, **feed_values)
+    await db.commit()
+    return bank
+
+
+FAILED = "Plaid answered with an error (HTTP 503)."
+
+
+async def test_transactions_not_read_for_three_days_after_a_failure_warn(db, monkeypatch):
+    await reading_transactions(db, monkeypatch, read_at=NOW - timedelta(hours=73), detail=FAILED)
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.count) == ("warn", 1)
+    assert check.detail == "Example Bank's transactions were last read 3 days ago."
+    assert await attention_sentences(db, now=NOW) == [
+        "Example Bank's transactions were last read 3 days ago"
+    ]
+
+
+async def test_transactions_never_read_with_a_failure_warn_at_once(db, monkeypatch):
+    await reading_transactions(db, monkeypatch, status="waiting", cursor=None, detail=FAILED)
+    assert await attention_sentences(db, now=NOW) == [
+        "Example Bank's transactions have not been read since it was linked"
+    ]
+
+
+async def test_transactions_read_within_three_days_say_nothing(db, monkeypatch):
+    await reading_transactions(db, monkeypatch, read_at=NOW - timedelta(hours=72), detail=FAILED)
+    assert await attention_sentences(db, now=NOW) == []
+    await reading_transactions(
+        db,
+        monkeypatch,
+        "item-2",
+        institution="Sample Bank",
+        read_at=NOW - timedelta(hours=72, minutes=1),
+        detail=FAILED,
+    )
+    assert await attention_sentences(db, now=NOW) == [
+        "Sample Bank's transactions were last read 3 days ago"
+    ]
+
+
+async def test_an_old_read_without_a_failure_says_nothing(db, monkeypatch):
+    """No sentence on the feed means its last try worked: nothing new was there to read."""
+    await reading_transactions(db, monkeypatch, read_at=NOW - timedelta(days=9))
+    assert await attention_sentences(db, now=NOW) == []
+
+
+async def test_a_login_that_does_not_share_transactions_says_nothing(db, monkeypatch):
+    await reading_transactions(
+        db,
+        monkeypatch,
+        status="none",
+        cursor=None,
+        detail="This login does not share transactions.",
+    )
+    assert await attention_sentences(db, now=NOW) == []
+
+
+async def test_a_login_with_no_counting_account_says_nothing(db, monkeypatch):
+    # A savings account does not count by default; the reader may switch a card off too.
+    await reading_transactions(db, monkeypatch, kind="depository", read_at=None, detail=FAILED)
+    assert await attention_sentences(db, now=NOW) == []
+    card = await reading_transactions(
+        db, monkeypatch, "item-2", institution="Sample Bank", read_at=None, detail=FAILED
+    )
+    account_row = (
+        await db.execute(
+            select(ConnectionAccount).where(ConnectionAccount.connection_id == card.id)
+        )
+    ).scalar_one()
+    await counts(db, account_row, False)
+    await db.commit()
+    assert await attention_sentences(db, now=NOW) == []
+    # A checking account counts by default.
+    checking = await reading_transactions(
+        db,
+        monkeypatch,
+        "item-3",
+        kind="depository",
+        institution="Third Bank",
+        read_at=None,
+        detail=FAILED,
+    )
+    account_row = (
+        await db.execute(
+            select(ConnectionAccount).where(ConnectionAccount.connection_id == checking.id)
+        )
+    ).scalar_one()
+    account_row.subtype = "checking"
+    await db.commit()
+    assert await attention_sentences(db, now=NOW) == [
+        "Third Bank's transactions have not been read since it was linked"
+    ]
+
+
+async def test_a_login_of_the_other_environment_or_removed_says_nothing(db, monkeypatch):
+    bank = await reading_transactions(db, monkeypatch, read_at=None, detail=FAILED)
+    bank.environment = "sandbox"
+    await db.commit()
+    assert await attention_sentences(db, now=NOW) == []
+    bank.environment = "production"
+    bank.status = "removed"
+    await db.commit()
+    assert await attention_sentences(db, now=NOW) == []
+
+
+async def test_a_login_already_warning_for_itself_says_nothing_more(db, monkeypatch):
+    """Not pulled while it cannot be read: its own sentence says why."""
+    bank = await reading_transactions(db, monkeypatch, read_at=None, detail=FAILED)
+    bank.status = "needs_reconnect"
+    await db.commit()
+    assert await attention_sentences(db, now=NOW) == ["Example Bank needs you to sign in again"]
+
+
+async def test_transactions_sentences_follow_the_login_sentences(db, monkeypatch):
+    first = await reading_transactions(db, monkeypatch, read_at=None, detail=FAILED)
+    await linked(db, "item-2", institution="Sample Bank", status="error")
+    await external(db, first, "a-9", name="Holiday Fund", mode="direct", is_gone=True)
+    await record_run(db, {"at": NOW.isoformat(), "ok": False, "error": "It stopped."})
+    await db.commit()
+    assert await attention_sentences(db, now=NOW) == [
+        "Sample Bank could not be read",
+        "Example Bank's transactions have not been read since it was linked",
+        "Example Bank no longer lists Holiday Fund, which fills a dashboard account",
+        "The last read did not finish",
+    ]
