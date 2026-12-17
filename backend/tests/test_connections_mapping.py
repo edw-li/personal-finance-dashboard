@@ -1,0 +1,397 @@
+"""What each external account fills and which accounts follow a rule (2026-12-17 account
+connections spec §10.3, §14 "API"). Each refusal has its own sentence: the Settings card shows
+it as is. Invented names and figures only."""
+
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from app.models import AccountRule, ConnectionAccount, ConnectionSplitMember
+from app.services.connections import mapping
+from app.services.connections.mapping import NotFound, Refused
+from tests.connections_factories import account, external, login
+
+
+async def members_of(db, row_id: int) -> list[tuple[int, str]]:
+    rows = await db.execute(
+        select(ConnectionSplitMember.account_id, ConnectionSplitMember.kind)
+        .where(ConnectionSplitMember.connection_account_id == row_id)
+        .order_by(ConnectionSplitMember.account_id)
+    )
+    return list(rows.tuples().all())
+
+
+async def fresh(db, row_id: int) -> ConnectionAccount:
+    return await db.get(ConnectionAccount, row_id, populate_existing=True)
+
+
+@pytest.fixture
+async def book(db):
+    """A login with two external accounts, and the dashboard accounts they may fill."""
+    checking = await account(db, "Everyday Checking", sort_order=1)
+    card = await account(db, "Rewards Card", group="credit", sort_order=2)
+    plan = await account(db, "Example Plan", group="retirement", sort_order=3)
+    pre_tax = await account(
+        db, "Plan Pre-tax", group="retirement", sort_order=4, is_component=True, parent=plan
+    )
+    roth = await account(
+        db, "Plan Roth", group="retirement", sort_order=5, is_component=True, parent=plan
+    )
+    match = await account(
+        db, "Plan Match", group="retirement", sort_order=6, is_component=True, parent=plan
+    )
+    closed = await account(db, "Old Savings", sort_order=7, is_active=False)
+    bank = await login(db, "item-1")
+    ext_checking = await external(db, bank, "a-1")
+    ext_card = await external(db, bank, "c-1", kind="credit", name="Rewards Card")
+    ext_plan = await external(db, bank, "p-1", kind="investment", name="Example Plan")
+    await db.commit()
+    return {
+        "checking": checking,
+        "card": card,
+        "plan": plan,
+        "pre_tax": pre_tax,
+        "roth": roth,
+        "match": match,
+        "closed": closed,
+        "login": bank,
+        "ext_checking": ext_checking,
+        "ext_card": ext_card,
+        "ext_plan": ext_plan,
+    }
+
+
+async def refused(coroutine) -> str:
+    with pytest.raises(Refused) as caught:
+        await coroutine
+    return caught.value.message
+
+
+# --- direct --------------------------------------------------------------------------------
+
+
+async def test_direct_points_the_external_account_at_one_dashboard_account(db, book):
+    row = await mapping.set_mapping(
+        db, book["ext_checking"].id, mode="direct", account_id=book["checking"].id
+    )
+    await db.commit()
+    row = await fresh(db, row.id)
+    assert (row.mapping_mode, row.account_id, row.invert_sign) == (
+        "direct",
+        book["checking"].id,
+        False,
+    )
+
+
+async def test_an_omitted_invert_sign_keeps_the_stored_flag_and_a_given_one_is_saved(db, book):
+    card = book["ext_card"]
+    assert card.invert_sign is True  # a credit account's default
+    await mapping.set_mapping(db, card.id, mode="direct", account_id=book["card"].id)
+    assert (await fresh(db, card.id)).invert_sign is True
+    await mapping.set_mapping(
+        db, card.id, mode="direct", account_id=book["card"].id, invert_sign=False
+    )
+    assert (await fresh(db, card.id)).invert_sign is False
+    await mapping.set_mapping(db, card.id, mode="direct", account_id=book["card"].id)
+    assert (await fresh(db, card.id)).invert_sign is False
+
+
+async def test_several_external_accounts_may_fill_one_dashboard_account(db, book):
+    await mapping.set_mapping(
+        db, book["ext_checking"].id, mode="direct", account_id=book["checking"].id
+    )
+    await mapping.set_mapping(
+        db, book["ext_card"].id, mode="direct", account_id=book["checking"].id
+    )
+    await db.commit()
+    targets = (
+        await db.execute(
+            select(ConnectionAccount.account_id).where(ConnectionAccount.mapping_mode == "direct")
+        )
+    ).scalars()
+    assert list(targets) == [book["checking"].id, book["checking"].id]
+
+
+async def test_an_unknown_external_account_is_not_found(db, book):
+    with pytest.raises(NotFound):
+        await mapping.set_mapping(db, 9999, mode="ignored")
+
+
+async def test_direct_needs_an_account(db, book):
+    message = await refused(mapping.set_mapping(db, book["ext_checking"].id, mode="direct"))
+    assert message == "Choose the dashboard account this account fills."
+
+
+async def test_an_unknown_dashboard_account_is_refused(db, book):
+    message = await refused(
+        mapping.set_mapping(db, book["ext_checking"].id, mode="direct", account_id=9999)
+    )
+    assert message == "There is no dashboard account 9999."
+
+
+async def test_an_inactive_dashboard_account_is_refused(db, book):
+    message = await refused(
+        mapping.set_mapping(
+            db, book["ext_checking"].id, mode="direct", account_id=book["closed"].id
+        )
+    )
+    assert message == "Old Savings is inactive: reactivate it first, or choose another account."
+
+
+async def test_a_derived_parent_is_refused(db, book):
+    message = await refused(
+        mapping.set_mapping(db, book["ext_plan"].id, mode="direct", account_id=book["plan"].id)
+    )
+    assert message == "Example Plan is the sum of its components: link the components instead."
+
+
+async def test_direct_onto_a_member_of_a_split_is_refused(db, book):
+    await mapping.set_mapping(
+        db,
+        book["ext_plan"].id,
+        mode="split",
+        members=[(book["pre_tax"].id, "pre_tax"), (book["match"].id, "employer_match")],
+    )
+    message = await refused(
+        mapping.set_mapping(
+            db, book["ext_checking"].id, mode="direct", account_id=book["pre_tax"].id
+        )
+    )
+    assert message == (
+        "Plan Pre-tax is part of a split: an account filled by a split cannot also be filled "
+        "directly."
+    )
+
+
+async def test_an_external_account_of_a_removed_login_is_refused(db, book):
+    book["login"].status = "removed"
+    await db.commit()
+    message = await refused(mapping.set_mapping(db, book["ext_checking"].id, mode="ignored"))
+    assert message == "This account belongs to a removed login."
+
+
+async def test_an_unknown_mode_is_refused(db, book):
+    message = await refused(mapping.set_mapping(db, book["ext_checking"].id, mode="mirror"))
+    assert message == ("Unknown mapping 'mirror': choose direct, split, ignored or unmapped.")
+
+
+# --- split ---------------------------------------------------------------------------------
+
+
+async def test_a_split_stores_its_members_and_no_direct_account(db, book):
+    row = await mapping.set_mapping(
+        db,
+        book["ext_plan"].id,
+        mode="split",
+        members=[(book["roth"].id, "roth"), (book["pre_tax"].id, "pre_tax")],
+        invert_sign=False,
+    )
+    await db.commit()
+    row = await fresh(db, row.id)
+    assert (row.mapping_mode, row.account_id) == ("split", None)
+    assert await members_of(db, row.id) == [
+        (book["pre_tax"].id, "pre_tax"),
+        (book["roth"].id, "roth"),
+    ]
+
+
+async def test_a_split_saved_again_replaces_its_members(db, book):
+    plan = book["ext_plan"].id
+    await mapping.set_mapping(
+        db, plan, mode="split", members=[(book["pre_tax"].id, "pre_tax"), (book["roth"].id, "roth")]
+    )
+    await mapping.set_mapping(
+        db,
+        plan,
+        mode="split",
+        members=[(book["pre_tax"].id, "pre_tax"), (book["match"].id, "employer_match")],
+    )
+    await db.commit()
+    assert await members_of(db, plan) == [
+        (book["pre_tax"].id, "pre_tax"),
+        (book["match"].id, "employer_match"),
+    ]
+
+
+async def test_a_split_needs_two_members(db, book):
+    message = await refused(
+        mapping.set_mapping(
+            db, book["ext_plan"].id, mode="split", members=[(book["pre_tax"].id, "pre_tax")]
+        )
+    )
+    assert message == "A split needs at least two accounts."
+
+
+async def test_a_split_names_each_member_once(db, book):
+    message = await refused(
+        mapping.set_mapping(
+            db,
+            book["ext_plan"].id,
+            mode="split",
+            members=[(book["pre_tax"].id, "pre_tax"), (book["pre_tax"].id, "roth")],
+        )
+    )
+    assert message == "Plan Pre-tax is named twice in the split."
+
+
+async def test_a_split_member_kind_must_be_known(db, book):
+    message = await refused(
+        mapping.set_mapping(
+            db,
+            book["ext_plan"].id,
+            mode="split",
+            members=[(book["pre_tax"].id, "pre_tax"), (book["roth"].id, "bonus")],
+        )
+    )
+    assert message == (
+        "Unknown kind 'bonus': choose pre_tax, roth, after_tax, employer_match or none."
+    )
+
+
+async def test_a_split_member_that_is_already_a_direct_target_is_refused(db, book):
+    await mapping.set_mapping(
+        db, book["ext_checking"].id, mode="direct", account_id=book["roth"].id
+    )
+    message = await refused(
+        mapping.set_mapping(
+            db,
+            book["ext_plan"].id,
+            mode="split",
+            members=[(book["pre_tax"].id, "pre_tax"), (book["roth"].id, "roth")],
+        )
+    )
+    assert message == "Plan Roth is already filled directly by a linked account."
+
+
+async def test_a_split_member_of_another_split_is_refused(db, book):
+    await mapping.set_mapping(
+        db,
+        book["ext_plan"].id,
+        mode="split",
+        members=[(book["pre_tax"].id, "pre_tax"), (book["roth"].id, "roth")],
+    )
+    message = await refused(
+        mapping.set_mapping(
+            db,
+            book["ext_checking"].id,
+            mode="split",
+            members=[(book["roth"].id, "roth"), (book["match"].id, "employer_match")],
+        )
+    )
+    assert message == "Plan Roth is already part of another split."
+
+
+async def test_split_members_are_checked_like_direct_targets(db, book):
+    assert (
+        await refused(
+            mapping.set_mapping(
+                db,
+                book["ext_plan"].id,
+                mode="split",
+                members=[(book["pre_tax"].id, "pre_tax"), (9999, "roth")],
+            )
+        )
+        == "There is no dashboard account 9999."
+    )
+    assert (
+        await refused(
+            mapping.set_mapping(
+                db,
+                book["ext_plan"].id,
+                mode="split",
+                members=[(book["pre_tax"].id, "pre_tax"), (book["plan"].id, "roth")],
+            )
+        )
+        == "Example Plan is the sum of its components: link the components instead."
+    )
+
+
+# --- changing mode -------------------------------------------------------------------------
+
+
+async def test_changing_mode_clears_what_the_old_mode_held(db, book):
+    plan = book["ext_plan"].id
+    await mapping.set_mapping(
+        db, plan, mode="split", members=[(book["pre_tax"].id, "pre_tax"), (book["roth"].id, "roth")]
+    )
+    # Its own split's member may become its direct target: the old split goes with the change.
+    await mapping.set_mapping(db, plan, mode="direct", account_id=book["pre_tax"].id)
+    assert await members_of(db, plan) == []
+    assert (await fresh(db, plan)).account_id == book["pre_tax"].id
+    await mapping.set_mapping(db, plan, mode="ignored")
+    row = await fresh(db, plan)
+    assert (row.mapping_mode, row.account_id) == ("ignored", None)
+    await mapping.set_mapping(
+        db, plan, mode="split", members=[(book["pre_tax"].id, "pre_tax"), (book["roth"].id, "roth")]
+    )
+    await mapping.set_mapping(db, plan, mode="unmapped")
+    await db.commit()
+    assert await members_of(db, plan) == []
+    assert (await fresh(db, plan)).mapping_mode == "unmapped"
+
+
+# --- rules ---------------------------------------------------------------------------------
+
+
+async def test_a_carry_forward_rule_has_no_amount(db, book):
+    rule = await mapping.set_rule(db, book["checking"].id, kind="carry_forward", amount=None)
+    await db.commit()
+    assert (rule.account_id, rule.kind, rule.amount) == (book["checking"].id, "carry_forward", None)
+
+
+async def test_a_monthly_step_keeps_its_signed_amount_in_cents_and_replaces_a_rule(db, book):
+    await mapping.set_rule(db, book["card"].id, kind="carry_forward", amount=None)
+    rule = await mapping.set_rule(
+        db, book["card"].id, kind="monthly_step", amount=Decimal("-50.004")
+    )
+    await db.commit()
+    stored = await db.get(AccountRule, book["card"].id, populate_existing=True)
+    assert (rule.kind, stored.kind, stored.amount) == (
+        "monthly_step",
+        "monthly_step",
+        Decimal("-50.00"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "amount", "sentence"),
+    [
+        ("monthly_step", None, "A monthly change needs an amount."),
+        (
+            "monthly_step",
+            Decimal("0.001"),
+            "A monthly change of zero is no change: use Stays the same.",
+        ),
+        ("carry_forward", Decimal("10"), "Stays the same takes no amount."),
+        ("doubling", None, "Unknown rule 'doubling': choose carry_forward or monthly_step."),
+        ("monthly_step", Decimal("1e15"), "The amount is too large."),
+    ],
+)
+async def test_a_rule_is_refused_with_its_sentence(db, book, kind, amount, sentence):
+    assert (
+        await refused(mapping.set_rule(db, book["card"].id, kind=kind, amount=amount)) == sentence
+    )
+
+
+async def test_a_rule_needs_an_account_that_is_not_a_derived_parent(db, book):
+    assert (
+        await refused(mapping.set_rule(db, 9999, kind="carry_forward", amount=None))
+        == "There is no dashboard account 9999."
+    )
+    assert (
+        await refused(mapping.set_rule(db, book["plan"].id, kind="carry_forward", amount=None))
+        == "Example Plan is the sum of its components: link the components instead."
+    )
+    assert (
+        await refused(mapping.set_rule(db, book["closed"].id, kind="carry_forward", amount=None))
+        == "Old Savings is inactive: reactivate it first, or choose another account."
+    )
+
+
+async def test_deleting_a_rule_also_succeeds_when_none_exists(db, book):
+    await mapping.set_rule(db, book["card"].id, kind="carry_forward", amount=None)
+    await mapping.delete_rule(db, book["card"].id)
+    await mapping.delete_rule(db, book["card"].id)
+    await db.commit()
+    assert await db.get(AccountRule, book["card"].id, populate_existing=True) is None
