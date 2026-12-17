@@ -47,13 +47,19 @@ export default function TransactionsView({
   /** Every category, as the page already holds them. */
   categories: CategoryOut[]
 }) {
-  const [people, setPeople] = useState<PersonOut[]>([])
+  // The household's people: take-home is placed for one of them, so the list waits for them. A failure
+  // says so with a retry, never a take-home with nobody to place it for.
+  const [people, setPeople] = useState<PersonOut[] | null>(null)
+  const [householdError, setHouseholdError] = useState<string | null>(null)
+  const [householdAttempt, setHouseholdAttempt] = useState(0)
   useEffect(() => {
     fetchHousehold()
-      .then((household) => setPeople(household.people))
-      // No household: take-home is offered as one entry, which is still a true choice.
-      .catch(() => {})
-  }, [])
+      .then((household) => {
+        setPeople(household.people)
+        setHouseholdError(null)
+      })
+      .catch((err: unknown) => setHouseholdError(describeError(err, 'the household')))
+  }, [householdAttempt])
 
   // From the probe, then from every first page the list reads.
   const [bounds, setBounds] = useState<Bounds | null>(null)
@@ -92,6 +98,9 @@ export default function TransactionsView({
   const atFirst = shown === null || bounds === null || bounds.first === null || shown <= bounds.first
   const atLast = shown === null || bounds === null || bounds.last === null || shown >= bounds.last
   const update = shown === null ? null : updateLinkWords(shown)
+  // A month the address names outside the bounds steps straight back inside them.
+  const previous = shown === null ? null : bounds?.last != null && shown > bounds.last ? bounds.last : addMonths(shown, -1)
+  const next = shown === null ? null : bounds?.first != null && shown < bounds.first ? bounds.first : addMonths(shown, 1)
 
   return (
     <section className="card span-12 spending-transactions">
@@ -104,7 +113,7 @@ export default function TransactionsView({
               className="button"
               aria-label="Previous month"
               inert={atFirst}
-              onClick={() => onMonth(addMonths(shown, -1))}
+              onClick={() => previous !== null && onMonth(previous)}
             >
               <ChevronLeft size={15} aria-hidden="true" />
             </BusyButton>
@@ -116,7 +125,7 @@ export default function TransactionsView({
               className="button"
               aria-label="Next month"
               inert={atLast}
-              onClick={() => onMonth(addMonths(shown, 1))}
+              onClick={() => next !== null && onMonth(next)}
             >
               <ChevronRight size={15} aria-hidden="true" />
             </BusyButton>
@@ -130,8 +139,16 @@ export default function TransactionsView({
           setAttempt((count) => count + 1)
         }}
       />
-      {shown === null ? (
-        probeError === null && <SkeletonCard height={320} label="Loading transactions…" />
+      <FeedBanner
+        error={householdError}
+        retry={() => {
+          setHouseholdError(null)
+          setHouseholdAttempt((count) => count + 1)
+        }}
+        retryLabel="Retry the household"
+      />
+      {shown === null || people === null ? (
+        probeError === null && householdError === null && <SkeletonCard height={320} label="Loading transactions…" />
       ) : (
         <>
           <TransactionsTable
