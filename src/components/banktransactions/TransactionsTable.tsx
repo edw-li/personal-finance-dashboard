@@ -531,19 +531,10 @@ export default function TransactionsTable({
                             {hasHand && (
                               <td className="row-actions">
                                 {row.source === 'hand' && (
+                                  // Edit is in the menu with Remove, not beside the kebab: this column is
+                                  // pinned, and a primary's reserved space in it covered the amounts on a phone.
                                   <RowActions
                                     name={rowName}
-                                    primary={
-                                      <BusyButton
-                                        type="button"
-                                        className="button"
-                                        aria-label={`Edit ${rowName}`}
-                                        aria-haspopup="dialog"
-                                        onClick={() => setEditing(row)}
-                                      >
-                                        Edit
-                                      </BusyButton>
-                                    }
                                     danger={
                                       <BusyButton
                                         type="button"
@@ -554,7 +545,17 @@ export default function TransactionsTable({
                                         Remove
                                       </BusyButton>
                                     }
-                                  />
+                                  >
+                                    <BusyButton
+                                      type="button"
+                                      className="button"
+                                      aria-label={`Edit ${rowName}`}
+                                      aria-haspopup="dialog"
+                                      onClick={() => setEditing(row)}
+                                    >
+                                      Edit
+                                    </BusyButton>
+                                  </RowActions>
                                 )}
                               </td>
                             )}

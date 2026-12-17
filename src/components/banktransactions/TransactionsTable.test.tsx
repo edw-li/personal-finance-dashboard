@@ -485,6 +485,18 @@ describe('transactions added by hand', () => {
     expect(within(rowOf('Example Market')).queryByRole('button', { name: /More actions/ })).toBeNull()
   })
 
+  it('keeps both actions in the kebab, so the pinned column is the kebab alone and leaves the amounts in view on a phone', async () => {
+    answerAlways(page([txn(), byHand()]))
+    render(<Host />)
+    await screen.findByText('Example Market')
+    const hand = rowOf('Cash at the farmers market')
+    const menu = hand.querySelector('.row-action-menu') as HTMLElement
+    expect(within(menu).getByRole('button', { name: 'Edit Cash at the farmers market, Nov 12' })).toBeTruthy()
+    expect(within(menu).getByRole('button', { name: 'Remove Cash at the farmers market, Nov 12' })).toBeTruthy()
+    // No action sits beside the kebab: a primary's space is reserved in every row of the pinned column.
+    expect(hand.querySelector('.row-action-primary')).toBeNull()
+  })
+
   it('removes one after the house confirm, and re-reads', async () => {
     const hand = byHand()
     const onChanged = vi.fn()
