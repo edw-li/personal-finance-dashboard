@@ -1,0 +1,183 @@
+/* ── Quiet rows (2026-12-16 secondary tabs UX spec §3) ─────────────────────────────────────────────
+   RowActions' sheet. At rest a row shows one quiet kebab; its primary action ("Edit") appears on row
+   hover or keyboard focus inside the row, its space always reserved so nothing moves, and always under
+   (hover: none). The kebab's native popover menu holds the rest, the destructive action last in
+   --negative ink. Weights: refined.css styles every .button at up to (0,4,0) (its hover, pressed and
+   open washes), panels.css's table rules and portfolio.css's bare `.row-actions button` (globally
+   bundled) reach these buttons too — so the kebab and item rules carry four parts at rest and five in
+   a lit state, and win in any load order. */
+
+/* The actions cell is a real table cell (spec §3.1): no `display: flex` on the td, which stepped the
+   hairlines of the rows beside it. It takes no more width than its group needs. */
+td.row-actions:has(> .row-actions-group) {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.row-actions-group {
+  --row-action-shown: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+/* The row takes the hover wash while hovered, focused within or while its menu is open — the pinned
+   actions cell too (--accent-wash is opaque, so a pinned cell stays opaque over the columns scrolled
+   beneath it). A row in edit, lifted by a drag or leaving keeps its own ground. */
+tbody > tr:has(> td > .row-actions-group):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-reorder='lifted'], [data-leaving]) > td {
+  background: var(--accent-wash);
+}
+
+/* The primary: there for the pointer and the keyboard, silent otherwise — opacity only, so its space
+   stays reserved. --row-action-shown is 0 at rest and 1 where the primary shows; a quiet primary
+   (aria-disabled, feedback.css's half ink) shows at half of it. */
+tbody > tr:is(:hover, :focus-within, :has(.row-action-menu:popover-open)) .row-actions-group {
+  --row-action-shown: 1;
+}
+
+@media (hover: none) {
+  .row-actions-group {
+    --row-action-shown: 1;
+  }
+}
+
+.row-actions-group > .button.row-action-primary {
+  opacity: var(--row-action-shown);
+}
+
+.row-actions-group > .button.row-action-primary[aria-disabled='true']:not([aria-busy='true']) {
+  opacity: calc(var(--row-action-shown) * 0.5);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row-actions-group > .button.row-action-primary {
+    transition: opacity var(--t-fast) var(--ease-out);
+  }
+}
+
+/* The kebab: a chart tool's quiet icon square (panels.css .chart-tool, 2026-12-15 calmer chart
+   cards) at 28px — a muted glyph, no border, no fill until hover, keyboard focus or open. */
+.row-actions-group > .button.busy-button.row-action-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+/* The row's hover lights the glyph only; the kebab's own hover and keyboard focus wash its square. */
+tbody > tr:hover .row-actions-group > .button.busy-button.row-action-more {
+  color: var(--link-ink, var(--text));
+}
+
+.row-actions-group > .button.busy-button.row-action-more:is(:hover, :focus-visible) {
+  border-color: transparent;
+  background: var(--accent-wash);
+  color: var(--link-ink, var(--text));
+}
+
+.row-actions-group > .button.busy-button.row-action-more:has(+ .row-action-menu:popover-open) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  color: var(--text);
+}
+
+/* Busy: the spinner takes the glyph's place in the square. */
+.row-actions-group > .button.busy-button.row-action-more[aria-busy='true'] .busy-button-label {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row-actions-group > .button.busy-button.row-action-more {
+    transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+  }
+}
+
+/* The menu: the card roster's popover box (CreditCardsPage.css, which it replaces), its items as menu
+   rows. Only where the Popover API is: without it the items stay inline after the primary (below). */
+@supports selector(:popover-open) {
+  .row-action-menu:popover-open {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 7.5rem;
+    padding: 0.3rem;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    box-shadow: 0 5px 15px rgb(var(--shadow));
+  }
+
+  .row-actions-group > .row-action-menu > .button.row-action-item {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 2.1rem;
+    margin: 0;
+    padding: 0.4rem 0.65rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .row-actions-group > .row-action-menu > .button.row-action-item:is(:hover, :focus-visible) {
+    background: var(--accent-wash);
+  }
+
+  .row-actions-group > .row-action-menu > .button.row-action-item.row-action-danger {
+    color: var(--negative);
+  }
+
+  .row-action-separator {
+    height: 1px;
+    margin: 0.2rem 0.35rem;
+    background: var(--rule, var(--border));
+  }
+
+  /* Anchored under the kebab, its right edge on the kebab's, flipping where there is no room.
+     Without anchor positioning RowActions places it (placeRowMenu). */
+  @supports (position-area: bottom span-left) {
+    .row-action-menu:popover-open {
+      inset: auto;
+      margin: 0.25rem 0;
+      position-area: bottom span-left;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      justify-self: end;
+    }
+  }
+}
+
+/* Without the Popover API the rows look as they did: the items inline after the primary, the kebab
+   and the separator gone, the primary always there. */
+@supports not selector(:popover-open) {
+  .row-actions-group > .button.busy-button.row-action-more,
+  .row-action-separator {
+    display: none;
+  }
+
+  .row-action-menu {
+    display: inline-flex;
+    gap: 0.3rem;
+  }
+
+  .row-actions-group {
+    --row-action-shown: 1;
+  }
+}
