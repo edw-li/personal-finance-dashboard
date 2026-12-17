@@ -641,6 +641,26 @@ describe('SpendingPage — snapshot cache (2026-08-27 spec §1)', () => {
   })
 })
 
+// The ghost a loading view stands while the matrix is out (2026-12-16 secondary tabs §0.6): Budgets is ONE
+// card, measured at 589px in Edge on live data (a ghost card draws 60 around its body); History keeps two.
+describe('SpendingPage — loading ghosts', () => {
+  const ghosts = () => Array.from(document.querySelectorAll<HTMLElement>('.page-skeleton .skeleton-body'), (body) => body.style.height)
+
+  it('stands one Budgets card at the loaded card’s height', () => {
+    vi.mocked(fetchMatrix).mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetchYearly).mockReturnValue(new Promise(() => {}))
+    renderPage('/spending?section=budgets')
+    expect(ghosts()).toEqual(['529px'])
+  })
+
+  it('keeps History’s two ghosts', () => {
+    vi.mocked(fetchMatrix).mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetchYearly).mockReturnValue(new Promise(() => {}))
+    renderPage('/spending?section=history')
+    expect(ghosts()).toEqual(['390px', '260px'])
+  })
+})
+
 describe('SpendingPage — legend + zoom persistence (2026-08-25 spec §2e)', () => {
   it('keeps legend toggles across an option rebuild — the budget-line reset bug dies', async () => {
     renderPage()

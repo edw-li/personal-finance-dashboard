@@ -78,6 +78,11 @@ const MOVERS_TOP = 5
 // row, less the 60 a ghost card draws around its body, plus that row. It was a bare 390, which stood
 // 61px short of the card once the readout joined it, so the cards under it dropped as the page landed.
 const MONTHLY_GHOST = 365 + READOUT_BLOCK
+// The body of the Budgets view's one ghost card, measured in Edge on production data (2026-12-17): the
+// loaded view is ONE card, 589 tall at 1600 (side by side, the five-row capped list, the meters' key on
+// one line, "No budget yet" closed), less the 60 a ghost card draws around its body. It shared History's
+// two ghosts before (390 + 260), which stood 786px where one 589px card lands (secondary tabs §0.6).
+const BUDGETS_GHOST = 529
 const SECTIONS = [{ id: 'overview', label: 'Overview' }, { id: 'trends', label: 'Trends' }, { id: 'budgets', label: 'Budgets' }, { id: 'history', label: 'History' }] as const
 
 // Spending UP is BAD: the glyph carries which way the number moved, the colour whether
@@ -673,7 +678,9 @@ export default function SpendingPage() {
           tiles: views.section === 'overview' ? { count: 4, steady: true, className: 'metric-strip' } : 0,
           cards: views.section === 'trends'
             ? [{ span: 6, height: 300 }, { span: 6, height: 300 }]
-            : [{ span: 12, height: views.section === 'overview' ? MONTHLY_GHOST : 390 }, { span: 12, height: 260 }],
+            : views.section === 'budgets'
+              ? [{ span: 12, height: BUDGETS_GHOST }]
+              : [{ span: 12, height: views.section === 'overview' ? MONTHLY_GHOST : 390 }, { span: 12, height: 260 }],
         }}
       >
         {/* The secondary feed's own alert (2026-09-09 audit item 10) — at the top of the
