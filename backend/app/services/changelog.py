@@ -41,9 +41,11 @@ CHANGE_SOURCE_HEADER = "X-Change-Source"
 # What a client may CLAIM as the source: the health card's repair delete says `repair`;
 # anything else — including nothing — is `ui`.
 HEADER_SOURCES = frozenset({"ui", "repair"})
-# What undo accepts: row-level batches from the UI, a repair, or an earlier undo. Summary
-# batches (import, restore) and derived writes (scheduler) refuse with SUMMARY_REFUSAL.
-UNDOABLE_SOURCES = frozenset({"ui", "repair", "undo"})
+# What undo accepts: row-level batches from the UI, a repair, an earlier undo, or the job's
+# automatic month record (2026-12-17 account connections spec §9), which writes rows through
+# the same write_balances a typed save does and so can be undone from Activity like one.
+# Summary batches (import, restore) refuse with SUMMARY_REFUSAL.
+UNDOABLE_SOURCES = frozenset({"ui", "repair", "undo", "scheduler"})
 
 SUMMARY_REFUSAL = "This change is a summary and cannot be undone — restore a snapshot instead"
 OVERLAP_REFUSAL = "Later changes touched these rows — undo those first"

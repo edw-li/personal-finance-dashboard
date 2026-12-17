@@ -19,9 +19,10 @@ from app.services.changelog import (
 def test_vocabularies():
     assert HEADER_SOURCES == frozenset({"ui", "repair"})
     # An undo is itself reversible (spec §9 UI: "an undo is itself reversible"), so `undo`
-    # joins ui and repair here; summaries (import, restore) and derived writes (scheduler)
-    # refuse with the summary sentence.
-    assert UNDOABLE_SOURCES == frozenset({"ui", "repair", "undo"})
+    # joins ui and repair here, and so does the automatic month record (2026-12-17 account
+    # connections spec §9: `scheduler` rows are row-level writes like a typed save);
+    # summaries (import, restore) refuse with the summary sentence.
+    assert UNDOABLE_SOURCES == frozenset({"ui", "repair", "undo", "scheduler"})
     assert CHANGE_BATCH_HEADER == "X-Change-Batch"
 
 
