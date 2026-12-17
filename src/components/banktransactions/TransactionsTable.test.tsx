@@ -17,6 +17,7 @@ vi.mock('../../api/bankTransactions', () => ({
 }))
 import {
   addBankTransaction,
+  editBankTransaction,
   fetchBankTransactions,
   placeBankTransaction,
   removeBankTransaction,
@@ -224,6 +225,20 @@ describe('paging', () => {
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 
+  it('starts again from the first page when the search changes', async () => {
+    answer(page(many(200), { total: 250 }), page(many(50, 200), { total: 250 }))
+    render(<Host />)
+    await screen.findByText('Example Shop 200')
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await screen.findByText('Example Shop 250')
+    answer(page(many(3), { total: 3 }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search transactions' }), { target: { value: 'shop' } })
+    await waitFor(() => expect(lastQuery()).toEqual({ month: '2026-11-01', state: 'all', q: 'shop', limit: PAGE_SIZE, offset: 0 }), { timeout: SEARCH_DEBOUNCE_MS + 1000 })
+    await waitFor(() => expect(screen.queryByText('Example Shop 250')).toBeNull())
+    expect(screen.getAllByRole('combobox')).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
   it('keeps the reader’s place when a write lands while more pages are shown', async () => {
     const firstPage = many(200)
     const secondPage = many(50, 200)
@@ -341,6 +356,17 @@ describe('the rule offer', () => {
     expect(await screen.findByText('Saved the rule.')).toBeTruthy()
   })
 
+  it('keeps the offer and says why when the rule is refused', async () => {
+    const row = txn()
+    const after = { ...row, decided: true, placement: { target: 'category' as const, category_id: 5, person_id: null, how: 'you' as const, rule_id: null } }
+    await placeAndSee(row, 'category:5', after)
+    await screen.findByText('Always put Example Market in Dining?')
+    placed.mockRejectedValueOnce(new ApiError('This transaction offers no rule.', 422, 'nothing_to_remember'))
+    fireEvent.click(screen.getByRole('button', { name: 'Always' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('This transaction offers no rule.')
+    expect(screen.getByText('Always put Example Market in Dining?')).toBeTruthy()
+  })
+
   it('asks never to count a merchant left out', async () => {
     const row = unplaced()
     const after = { ...row, decided: true, placement: { target: 'not_counted' as const, category_id: null, person_id: null, how: 'you' as const, rule_id: null } }
@@ -411,6 +437,36 @@ describe('transactions added by hand', () => {
     await waitFor(() => expect(removeBankTransaction).toHaveBeenCalledWith(hand.id))
     await waitFor(() => expect(screen.queryByText('Cash at the farmers market')).toBeNull())
     expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('saves an edit through the row’s own id and re-reads', async () => {
+    const hand = byHand()
+    const onChanged = vi.fn()
+    answerAlways(page([hand]))
+    vi.mocked(editBankTransaction).mockResolvedValue({ ...hand, description: 'Cash for the bake sale' })
+    render(<Host onChanged={onChanged} />)
+    await screen.findByText('Cash at the farmers market')
+    const before = fetched.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Cash at the farmers market, Nov 12' }))
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Cash for the bake sale' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save transaction' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(editBankTransaction).mock.calls[0][0]).toBe(hand.id)
+    await waitFor(() => expect(fetched.mock.calls.length).toBe(before + 1))
+  })
+
+  it('says why under the row when a removal is refused, and keeps the row', async () => {
+    const hand = byHand()
+    answerAlways(page([hand]))
+    vi.mocked(removeBankTransaction).mockRejectedValue(new ApiError('This transaction came from your bank.', 409, 'not_yours'))
+    const onChanged = vi.fn()
+    render(<Host onChanged={onChanged} />)
+    await screen.findByText('Cash at the farmers market')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cash at the farmers market, Nov 12' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove transaction' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('This transaction came from your bank.')
+    expect(screen.getByText('Cash at the farmers market')).toBeTruthy()
+    expect(onChanged).not.toHaveBeenCalled()
   })
 
   it('opens Edit on the row and Add from the toolbar, each write re-reading the list', async () => {
