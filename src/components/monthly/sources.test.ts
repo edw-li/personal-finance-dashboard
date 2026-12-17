@@ -148,13 +148,23 @@ describe('readingsToUse (spec §12.3)', () => {
     row({ account_id: 7, source: 'synced', value: '700.00', stored: '1.00' }),
   ])
 
-  it('fills the editable rows whose stored figure differs from a reading, estimate or rule', () => {
+  it('fills the editable rows whose stored figure differs from a reading or an estimate', () => {
     const boxes = { 1: '1400.00', 2: '200.00', 3: '310.00', 4: '41.00', 5: '5.00', 6: '1.00', 7: '700' }
-    expect(readingsToUse(p, boxes, new Set([1, 2, 3, 4, 5, 7]))).toEqual({ 1: '1500.25', 3: '300.00' })
+    expect(readingsToUse(p, boxes, new Set([1, 2, 3, 4, 5, 7]))).toEqual({ 1: '1500.25' })
+  })
+
+  it('never offers a rule: a rule seeds an empty month, and a stored figure outranks it', () => {
+    const ruleOnly = proposal([row({ account_id: 3, source: 'rule', value: '300.00', stored: '310.00' })])
+    expect(readingsToUse(ruleOnly, { 3: '310.00' }, new Set([3]))).toEqual({})
+  })
+
+  it('offers an estimate as it does a reading', () => {
+    const estimated = proposal([row({ account_id: 2, source: 'estimated', value: '200.00', stored: '180.00' })])
+    expect(readingsToUse(estimated, { 2: '180.00' }, new Set([2]))).toEqual({ 2: '200.00' })
   })
 
   it('has nothing left once the boxes hold the readings', () => {
-    expect(readingsToUse(p, { 1: '1500.25', 3: '300' }, new Set([1, 3]))).toEqual({})
+    expect(readingsToUse(p, { 1: '1500.25' }, new Set([1, 3]))).toEqual({})
   })
 })
 

@@ -731,10 +731,11 @@ Above the table, one line when the proposal is active: "29 read from your accoun
 carried from Dec 1." When the month has a snapshot and `summary.differs` is above zero: "5 accounts have a
 newer reading than what is entered." and **Use the readings**. It fills those rows' boxes (a draft, exactly as
 if typed: dirty state, derived parents, Δ column and the save all behave as for typing) and saves nothing by
-itself.
+itself. Only synced and estimated rows are offered: a rule seeds a month that has no figure yet and never
+argues with a stored one. A closed month offers nothing, because its figures were confirmed.
 
-When the job recorded the month (`recorded_automatically`), the step says so once: "Recorded automatically on
-Jan 1. Check the figures, then confirm."
+When the job recorded the month (`recorded_automatically`) and the month is not closed, the step says so
+once: "Recorded automatically on Jan 1. Check the figures, then confirm."
 
 ### 12.4 What does not change
 

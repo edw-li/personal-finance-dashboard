@@ -40,6 +40,10 @@ export function sameCents(box: string, value: string | null): boolean {
 const marked = (row: ProposalRow): row is ProposalRow & { value: string } =>
   MARKED.has(row.source) && row.value !== null && isAmount(row.value)
 
+/** The sources that are something read from an institution. A rule is not: it seeds a month that
+ *  has no figure yet, and never argues with one the reader stored. */
+const READ: ReadonlySet<ProposalSource> = new Set(['synced', 'estimated'])
+
 /** The values that seed a month with no snapshot (spec §12.1), for the given rows only: the page
  *  hands it the rows that take a box, so a derived parent is never seeded here. */
 export function prefillFrom(proposal: MonthProposal, ids: Iterable<number>): Record<number, string> {
@@ -102,7 +106,7 @@ export function summarySentence(summary: ProposalSummary, month: string): string
 }
 
 /** What **Use the readings** fills (spec §12.3): the editable rows whose stored figure differs from
- *  a reading, an estimate or a rule, and whose box does not hold that value already. */
+ *  a reading or an estimate made from one, and whose box does not hold that value already. */
 export function readingsToUse(
   proposal: MonthProposal,
   boxes: Record<number, string>,
@@ -110,7 +114,7 @@ export function readingsToUse(
 ): Record<number, string> {
   return Object.fromEntries(
     proposal.rows
-      .filter((row) => editable.has(row.account_id) && marked(row) && row.stored !== null)
+      .filter((row) => editable.has(row.account_id) && READ.has(row.source) && marked(row) && row.stored !== null)
       .filter((row) => !sameCents(row.stored as string, row.value) && !sameCents(boxes[row.account_id] ?? '', row.value))
       .map((row) => [row.account_id, row.value as string]),
   )

@@ -387,6 +387,36 @@ describe('the summary line and Use the readings (spec §12.3)', () => {
     expect(screen.getByRole('textbox', { name: 'Example Checking', description: 'Read from Example Bank on Aug 1' })).toBeTruthy()
   })
 
+  it('offers nothing for a rule, and nothing on a closed month', async () => {
+    const stored = { 1: '1200.00', 2: '2000.00', 4: '650.00', 5: '420.00', 6: '-4900.00' } as Record<number, string>
+    withAugustStored(Object.entries(stored).map(([id, balance]) => ({ account_id: Number(id), balance })))
+    // Only the loan's rule differs from what is stored: a rule is not a reading.
+    vi.mocked(getMonthProposal).mockResolvedValue(proposal({
+      rows: ROWS.map((r) => ({ ...r, stored: r.account_id === 1 ? '1234.56' : stored[r.account_id] ?? null })),
+      summary: { synced: 1, estimated: 2, rule: 1, carried: 1, none: 0, differs: 1 },
+    }))
+    const first = renderPage()
+    await screen.findByText(/read from your accounts/)
+    expect(screen.queryByText(/newer reading/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Use the readings' })).toBeNull()
+    first.unmount()
+
+    // A closed month with a reading that differs, and the job's record: its figures were confirmed.
+    clearSnapshots()
+    vi.mocked(monthReviewApi.fetchMonthReview).mockImplementation(async month => ({ ...reviewFixture(month), state: 'closed' }))
+    vi.mocked(getMonthProposal).mockResolvedValue(proposal({
+      recorded_automatically: true,
+      rows: ROWS.map((r) => ({ ...r, stored: stored[r.account_id] ?? null })),
+      summary: { synced: 1, estimated: 2, rule: 1, carried: 1, none: 0, differs: 2 },
+    }))
+    renderPage()
+    await screen.findByText(/read from your accounts/)
+    await waitFor(() => expect(monthReviewApi.fetchMonthReview).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByText(/newer reading/)).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Use the readings' })).toBeNull()
+    expect(screen.queryByText(/Recorded automatically/)).toBeNull()
+  })
+
   it('says once that the job recorded the month', async () => {
     withAugustStored(JULY)
     vi.mocked(getMonthProposal).mockResolvedValue(proposal({ recorded_automatically: true }))

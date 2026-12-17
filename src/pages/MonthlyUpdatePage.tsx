@@ -1646,9 +1646,12 @@ function MonthlyUpdateWizard() {
     ? proposal.data
     : null
   const sourceRows = new Map((sources?.rows ?? []).map((row) => [row.account_id, row]))
+  // A closed month's figures were confirmed by the reader: the readings no longer argue with them,
+  // and the job's "check the figures" note has been answered.
+  const monthClosed = review?.state === 'closed'
   // §12.3: on a month that has a snapshot, the rows whose stored figure a newer reading differs
   // from — filled by **Use the readings** through fillBalances, exactly as typing them would be.
-  const readingFills = sources !== null && monthExisted && sources.summary.differs > 0
+  const readingFills = sources !== null && monthExisted && !monthClosed && sources.summary.differs > 0
     ? readingsToUse(sources, balances, new Set(accounts.filter((a) => !isReadOnlyRow(a)).map((a) => a.id)))
     : {}
   const readingCount = Object.keys(readingFills).length
@@ -1916,7 +1919,7 @@ function MonthlyUpdateWizard() {
             {sources !== null && summarySentence(sources.summary, month) !== null && (
               <p className="entry-sources">{summarySentence(sources.summary, month)}</p>
             )}
-            {sources !== null && sources.recorded_automatically && monthExisted && (
+            {sources !== null && sources.recorded_automatically && monthExisted && !monthClosed && (
               <p className="part-note">{recordedSentence(balancesMeta.recorded_on ?? month)}</p>
             )}
             {readingCount > 0 && (
