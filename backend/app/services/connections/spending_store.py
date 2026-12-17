@@ -11,8 +11,9 @@ cannot differ.
 Which logins are live and of this server's environment is store.py's rule, not a second one.
 Two of its halves are used apart here: a login that is removed keeps counting for the
 transactions it already holds (a month already worked out stays explainable, §5.2), but a
-login of the other Plaid environment never reaches the books (§3.7), so its rows are placed for
-the list and left out of every month's figures.
+login of the other Plaid environment never reaches the books (§3.7). Its rows are left out
+where every stored row is read (`placed_month`, `placed_all`), so the month's figures, the
+transactions list and the Connections card all leave them out by the same one rule.
 
 A reference to a category or a person that no longer exists is read as absent (placing.py), so
 a row the start-of-read prune has not reached yet places as it will once pruned. Read-only:
@@ -169,16 +170,33 @@ def _next_month(month: date) -> date:
     return (month.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
+def _of_these_books():
+    """Stored rows that may reach these books: one added by hand, or one under a login of this
+    environment (store.py's test), removed or not. A row under a Plaid login of the other
+    environment is never read, listed or counted (spec §3.7)."""
+    return BankTransaction.connection_account_id.is_(
+        None
+    ) | BankTransaction.connection_account_id.in_(
+        select(ConnectionAccount.id)
+        .join(Connection, Connection.id == ConnectionAccount.connection_id)
+        .where(_of_this_environment())
+    )
+
+
 async def placed_month(
     db: AsyncSession, ctx: PlacingContext, month: date
 ) -> list[tuple[BankTransaction, Placement]]:
-    """Every stored transaction whose `spent_on` falls in `month`, with its placement, oldest
-    first."""
+    """Every stored transaction of these books whose `spent_on` falls in `month`, with its
+    placement, oldest first (a Plaid login of the other environment's rows left out)."""
     month = month.replace(day=1)
     rows = (
         await db.execute(
             select(BankTransaction)
-            .where(BankTransaction.spent_on >= month, BankTransaction.spent_on < _next_month(month))
+            .where(
+                _of_these_books(),
+                BankTransaction.spent_on >= month,
+                BankTransaction.spent_on < _next_month(month),
+            )
             .order_by(BankTransaction.spent_on, BankTransaction.id)
         )
     ).scalars()
@@ -188,10 +206,13 @@ async def placed_month(
 async def placed_all(
     db: AsyncSession, ctx: PlacingContext
 ) -> list[tuple[BankTransaction, Placement]]:
-    """Every stored transaction with its placement, oldest first."""
+    """Every stored transaction of these books with its placement, oldest first (a Plaid login
+    of the other environment's rows left out)."""
     rows = (
         await db.execute(
-            select(BankTransaction).order_by(BankTransaction.spent_on, BankTransaction.id)
+            select(BankTransaction)
+            .where(_of_these_books())
+            .order_by(BankTransaction.spent_on, BankTransaction.id)
         )
     ).scalars()
     return [(row, place_row(ctx, row)) for row in rows]
@@ -233,20 +254,6 @@ async def feed_facts(db: AsyncSession) -> list[FeedFact]:
         )
         for login, status, read_at in logins
     ]
-
-
-async def _other_environment_accounts(db: AsyncSession) -> set[int]:
-    """External accounts under logins of the other Plaid environment: their stored rows are
-    never part of a month's figures (spec §3.7)."""
-    return set(
-        (
-            await db.execute(
-                select(ConnectionAccount.id)
-                .join(Connection, Connection.id == ConnectionAccount.connection_id)
-                .where(~_of_this_environment())
-            )
-        ).scalars()
-    )
 
 
 async def _stored(db: AsyncSession, month: date) -> StoredSpending:
@@ -313,12 +320,7 @@ async def load_spending_proposal(
     today = clock.product_today() if today is None else today
     now = _moment_on(today) if now is None else now
     ctx = await load_context(db)
-    elsewhere = await _other_environment_accounts(db)
-    placed = [
-        (as_txn(row), placement)
-        for row, placement in await placed_month(db, ctx, month)
-        if row.connection_account_id not in elsewhere
-    ]
+    placed = [(as_txn(row), placement) for row, placement in await placed_month(db, ctx, month)]
     proposal = build_proposal(
         month,
         today=today,

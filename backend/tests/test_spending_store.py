@@ -236,16 +236,36 @@ async def test_placed_month_holds_the_month_and_nothing_either_side(db):
     assert len(await placed_all(db, ctx)) == 5
 
 
-async def test_rows_of_the_other_plaid_environment_are_still_placed(db):
+async def _other_environment_rows(db):
+    """A sandbox login's row (on production settings), a hand-added row and a removed
+    production login's row, all in November."""
     groceries, *_ = await household(db)
     sandbox = await login(db, "item-s", environment="sandbox", institution="Example Sandbox")
     sandbox_checking = await checking_of(db, sandbox, "s-1")
-    row = await bank_txn(db, sandbox_checking, spent_on=date(2026, 11, 3), amount="9.00")
+    elsewhere = await bank_txn(db, sandbox_checking, spent_on=date(2026, 11, 3), amount="9.00")
+    by_hand = await bank_txn(db, spent_on=date(2026, 11, 4), amount="5.00", merchant=None)
+    gone = await login(db, "item-g", institution="Example Credit Union", status="removed")
+    gone_card = await external(db, gone, "c-9", kind="credit")
+    on_gone = await bank_txn(db, gone_card, spent_on=date(2026, 11, 5), amount="7.00")
     await db.commit()
+    return groceries, elsewhere, by_hand, on_gone
+
+
+async def test_placed_month_leaves_out_the_other_plaid_environments_rows(db):
+    groceries, elsewhere, by_hand, on_gone = await _other_environment_rows(db)
     ctx = await load_context(db)
-    assert place_row(ctx, row) == Placement("category", groceries.id, None, "suggested")
-    assert row.id in {r.id for r, _ in await placed_month(db, ctx, NOV)}
+    ids = {row.id for row, _ in await placed_month(db, ctx, NOV)}
+    assert ids == {by_hand.id, on_gone.id}
+    # place_row alone still places any row it is handed; the store never hands it this one.
+    assert place_row(ctx, elsewhere) == Placement("category", groceries.id, None, "suggested")
     assert [fact.institution_name for fact in await feed_facts(db)] == ["Example Bank"]
+
+
+async def test_placed_all_leaves_out_the_other_plaid_environments_rows(db):
+    _, elsewhere, by_hand, on_gone = await _other_environment_rows(db)
+    ids = {row.id for row, _ in await placed_all(db, await load_context(db))}
+    assert ids == {by_hand.id, on_gone.id}
+    assert elsewhere.id not in ids
 
 
 # --- feeds ---------------------------------------------------------------------------------
