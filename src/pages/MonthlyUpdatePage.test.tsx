@@ -42,6 +42,9 @@ vi.mock('../api/household', () => ({ fetchHousehold: vi.fn() }))
 vi.mock('../api/lifecycle', () => ({ undoBatch: vi.fn() }))
 // The scope row's ribbon reads /coverage for its two-tone chips (2026-09-03 spec §7).
 vi.mock('../api/coverage', () => ({ fetchCoverage: vi.fn() }))
+// The month's spending proposal (2026-12-17 spending from transactions spec §11) answers inactive:
+// these tests are the wizard as it is without linked transactions (§3.12).
+vi.mock('../api/spendingProposal', () => ({ getSpendingProposal: vi.fn(async () => ({ active: false })) }))
 
 import * as netWorthApi from '../api/netWorth'
 import * as spendingApi from '../api/spending'

@@ -108,6 +108,42 @@ export function followProposal(current: FlowsBoxes, shown: FlowsBoxes, target: F
     : { amounts, netPay: current.netPay, netPayByPerson: current.netPayByPerson }
 }
 
+/** What an answer moves on the page (§11.1). */
+export interface Landing {
+  /** The boxes as they now stand; null leaves them as they are. */
+  boxes: FlowsBoxes | null
+  /** New starting values, for a month with nothing stored; null leaves them. */
+  base: FlowsBoxes | null
+  /** What the boxes that follow the proposal now hold; null when none does (a restored draft stands). */
+  shown: FlowsBoxes | null
+  /** The seed put in a box something a save would write: the Save is on for an untouched month. */
+  prefilled: boolean
+}
+
+export function landProposal(input: {
+  proposal: SpendingProposal
+  /** The month holds a spending row or a take-home. */
+  spendingStored: boolean
+  /** The step's starting values: what is stored, or the seed. */
+  stored: FlowsBoxes
+  current: FlowsBoxes
+  shown: FlowsBoxes | null
+  categoryIds: readonly number[]
+  personIds: readonly number[]
+}): Landing {
+  const kase = spendingCase(input.proposal, input.spendingStored)
+  // The reader's own figures: nothing is filled; the marks and Use the transactions do the talking.
+  if (kase === 'typed') return { boxes: null, base: null, shown: input.shown, prefilled: false }
+  const target = proposalBoxes(input.proposal, input.categoryIds, input.personIds, input.stored)
+  // A month with nothing stored starts on the proposal, so an untouched seed files no draft and a
+  // restored draft's discard lands on it; a recorded month keeps what the job stored as its base, so
+  // a placement made since shows as a change.
+  const base = kase === 'empty' ? target : null
+  const prefilled = kase === 'empty' && seedFills(target)
+  if (input.shown === null) return { boxes: null, base, shown: null, prefilled }
+  return { boxes: followProposal(input.current, input.shown, target), base, shown: target, prefilled }
+}
+
 /** Two sets of boxes say the same thing, by the rule that decides whether the step is dirty. */
 export function boxesMatch(a: FlowsBoxes, b: FlowsBoxes): boolean {
   return flowsKey(a) === flowsKey(b)
@@ -176,11 +212,11 @@ export function unassignedSentence(count: number): string {
 
 /** The job's note on a month it recorded (§11.3), in place of the "saved during {Month}" banner,
  *  which would be untrue of it. The reader still saves or confirms: the machine never certifies. */
-export function recordedSentence(day: string): string {
+export function recordedSpendingSentence(day: string): string {
   return `Recorded automatically on ${dayOf(day)} from your transactions. Add anything they miss and save, or confirm it's complete.`
 }
 
-export function differsSentence(count: number): string {
+export function categoriesDifferSentence(count: number): string {
   return count === 1
     ? '1 category differs from your transactions.'
     : `${count} categories differ from your transactions.`

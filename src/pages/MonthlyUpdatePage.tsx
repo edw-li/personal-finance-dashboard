@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { ClipboardEvent } from 'react'
+import type { ClipboardEvent, Dispatch, SetStateAction } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { CalendarPlus, Check, Ellipsis } from 'lucide-react'
 import { ApiError, describeError } from '../api/client'
@@ -13,6 +13,8 @@ import {
 import { fetchCoverage } from '../api/coverage'
 import { fetchHousehold } from '../api/household'
 import { getMonthProposal, type MonthProposal } from '../api/monthProposal'
+import { getSpendingProposal, type SpendingProposal } from '../api/spendingProposal'
+import TransactionsDialog, { type TransactionsDialogInitial } from '../components/banktransactions/TransactionsDialog'
 import { undoBatch } from '../api/lifecycle'
 import {
   deleteSpendingMonth,
@@ -94,6 +96,23 @@ import {
   untouchedFills,
   usableProposal,
 } from '../components/monthly/sources'
+import {
+  boxesMatch,
+  categoriesDifferSentence,
+  categoryMark,
+  feedSentence,
+  landProposal,
+  proposalBoxes,
+  recordedSpendingSentence,
+  spendingCase,
+  takeHomeMark,
+  transactionsToUse,
+  unassignedSentence,
+  unplacedSentence,
+  usableSpendingProposal,
+  type FlowsBoxes,
+  type Landing,
+} from '../components/monthly/spendingSources'
 import { monthStory, type NextSnapshot } from '../components/monthly/story'
 import InfoHint from '../components/InfoHint'
 import { useToast } from '../components/ToastProvider'
@@ -342,6 +361,50 @@ async function fetchNextSnapshot(month: string): Promise<NextSnapshot> {
   }
 }
 
+// ── Spending from transactions (2026-12-17 spec §11) ────────────────────────────────
+// The month's spending proposal seeds, follows or merely marks the Spending step's boxes
+// (spendingSources.ts decides which). An answer lands after the seed is on screen, so it reads the
+// boxes as last committed — never a closure's — and moves only what the landing says.
+
+/** The Spending step as last committed, for an answer that lands later. Read only in callbacks. */
+interface FlowsNow {
+  /** The load whose seed was on screen: until it is, nobody can have typed. */
+  seeded: LoadedMonth | null
+  boxes: FlowsBoxes
+  /** The step's starting values for the month on screen; null mid-switch. */
+  stored: FlowsBoxes | null
+  spendingStored: boolean
+  categoryIds: number[]
+  personIds: number[]
+}
+
+/** What the boxes following the proposal hold, filed under their month. */
+type ShownBoxes = { current: { month: string; boxes: FlowsBoxes } | null }
+
+interface LandingSetters {
+  setFlowsBase: Dispatch<SetStateAction<{ month: string; part: FlowsPart; waiting?: boolean } | null>>
+  setAmounts: Dispatch<SetStateAction<Record<number, string>>>
+  setNetPay: Dispatch<SetStateAction<string>>
+  setNetPayByPerson: Dispatch<SetStateAction<TakeHomeAmounts | undefined>>
+  setFlowsPrefilled: Dispatch<SetStateAction<boolean>>
+}
+
+function applyLanding(landing: Landing, month: string, shown: ShownBoxes, set: LandingSetters) {
+  const base = landing.base
+  if (base !== null) {
+    set.setFlowsBase((current) =>
+      current === null || current.month !== month ? current : { ...current, part: { ...current.part, ...base } },
+    )
+  }
+  shown.current = landing.shown === null ? null : { month, boxes: landing.shown }
+  if (landing.boxes !== null) {
+    set.setAmounts(landing.boxes.amounts)
+    set.setNetPay(landing.boxes.netPay)
+    set.setNetPayByPerson(landing.boxes.netPayByPerson)
+  }
+  set.setFlowsPrefilled(landing.prefilled)
+}
+
 export default function MonthlyUpdatePage() {
   const [params] = useSearchParams()
   // No month in the URL: decide where to land first (2026-09-23 spec §M2), then mount the wizard
@@ -562,6 +625,26 @@ function MonthlyUpdateWizard() {
   const [proposalPending, setProposalPending] = useState(false)
   // Counts the proposal reads, so an older answer never lands over a newer one.
   const proposalAsk = useRef(0)
+  // The month's spending proposal (2026-12-17 spending from transactions spec §11), filed under the
+  // load that asked for it like the month proposal above; absent, inactive or failed, the Spending
+  // step is today's (§3.12).
+  const [spendingProposal, setSpendingProposal] = useState<{ load: LoadedMonth; data: SpendingProposal } | null>(null)
+  // The month has no stored spending and its first spending proposal is on its way: the Spending
+  // step's Save waits for it, as the Balances step's does for its proposal (§11.1). The api client's
+  // timeout bounds the wait.
+  const [spendingPending, setSpendingPending] = useState(false)
+  // The proposal seeded a box with something a save would write, on a month with no stored spending:
+  // its Save is on with nothing typed, so one press records the seed (§11.1).
+  const [flowsPrefilled, setFlowsPrefilled] = useState(false)
+  // Counts the spending proposal reads, so an older answer never lands over a newer one.
+  const spendingAsk = useRef(0)
+  // What the boxes that follow the proposal last held (§11.1): a box still holding it moves with a
+  // newer answer, one the reader typed in keeps the figure. Null while a restored draft stands and
+  // once the reader has saved the month's spending.
+  const flowsShown = useRef<{ month: string; boxes: FlowsBoxes } | null>(null)
+  const flowsNow = useRef<FlowsNow | null>(null)
+  // The transactions dialog (§11.4): where it opens, and the control the caret goes back to.
+  const [transactionsOpen, setTransactionsOpen] = useState<{ initial: TransactionsDialogInitial; returnTo: HTMLElement } | null>(null)
   // The kebab on the Balances and Spending steps' heads (2026-09-13 polish spec §11): each part's
   // delete lives in a popover, so opening it never pushes the step's footer down the page.
   const [actionsOpen, setActionsOpen] = useState(false)
@@ -808,6 +891,10 @@ function MonthlyUpdateWizard() {
         setFlowsBase({ month, part: flowsSeed, waiting: restored.flowsWaiting })
         setRestoredParts(restored.restored)
         setProposalPending(!thisMonth.exists)
+        // A month that has not begun takes no spending, so its proposal is never asked for (below).
+        const flowsClosed = monthNotBegun(month)
+        setSpendingPending(!spendMonth.exists && !flowsClosed)
+        setFlowsPrefilled(false)
         // The seed is on screen from this render: the frame's skeleton or the previous month's
         // dimmed card gives way to this month's. Same batch as the setters above.
         setSeeded(loaded)
@@ -846,11 +933,44 @@ function MonthlyUpdateWizard() {
             deriveParents(seedDerivation, { ...current, ...untouchedFills(current, seededBalances, fills) }),
           )
         })
+
+        // The month's spending proposal (2026-12-17 spending from transactions spec §11), the same way:
+        // asked once per load, only now, and any failure or an inactive answer leaves the Spending step
+        // exactly as it is above. What it moves is landProposal's to say (§11.1).
+        const storedFlows: FlowsBoxes = { amounts: seededAmounts, netPay: seededNetPay, netPayByPerson: flowsSeed.netPayByPerson }
+        const loadedFlows: FlowsBoxes = restored.flows
+        // A restored draft wins over the seed: nothing follows the proposal while it stands.
+        flowsShown.current = restored.restored.flows ? null : { month, boxes: storedFlows }
+        if (flowsClosed) return
+        const spendAsk = ++spendingAsk.current
+        void getSpendingProposal(month).then(usableSpendingProposal, () => null).then((answer) => {
+          if (cancelled) return
+          setSpendingPending(false)
+          // A save's re-read asked after this one is newer: it alone may say what is stored.
+          if (answer === null || spendingAsk.current !== spendAsk) return
+          setSpendingProposal({ load: loaded, data: answer })
+          // Until the seed's render has committed nobody can have typed, so the boxes are the load's.
+          const now = flowsNow.current?.seeded === loaded ? flowsNow.current : null
+          const shown = flowsShown.current?.month === month ? flowsShown.current.boxes : null
+          const landing = landProposal({
+            proposal: answer,
+            spendingStored: now?.spendingStored ?? spendMonth.exists,
+            stored: now?.stored ?? storedFlows,
+            current: now?.boxes ?? loadedFlows,
+            shown,
+            categoryIds: activeCategories.map((c) => c.id),
+            personIds: (householdData?.people ?? []).map((person) => person.id),
+          })
+          applyLanding(landing, month, flowsShown, {
+            setFlowsBase, setAmounts, setNetPay, setNetPayByPerson, setFlowsPrefilled,
+          })
+        })
       })
       .catch((err: unknown) => {
         if (cancelled) return
         setLoadError(describeError(err, 'this month'))
         setProposalPending(false)
+        setSpendingPending(false)
         setLoading(false)
       })
     return () => {
@@ -881,9 +1001,28 @@ function MonthlyUpdateWizard() {
     if (loading || notBegun || flowsBase === null || flowsBase.month !== month || flowsBase.waiting) return
     const now = { amounts, netPay, netPayByPerson }
     currentRaw.current.flows = JSON.stringify(now)
-    if (flowsKey(now) === flowsKey(flowsBase.part)) removeDraft('flows', month)
-    else writeDraft('flows', month, now)
+    // Figures the month's transactions put in the boxes are no typing (2026-12-17 spending from
+    // transactions spec §11.1): a month the job recorded shows them over its stored base, and the
+    // next visit shows them again, so they file no draft and raise no "Restored" note.
+    const shown = flowsShown.current
+    if (flowsKey(now) === flowsKey(flowsBase.part) || (shown !== null && shown.month === month && boxesMatch(now, shown.boxes))) {
+      removeDraft('flows', month)
+    } else writeDraft('flows', month, now)
   }, [amounts, netPay, netPayByPerson, flowsBase, month, loading, notBegun])
+
+  // The Spending step as last committed, for a spending proposal that lands later (FlowsNow).
+  useLayoutEffect(() => {
+    flowsNow.current = {
+      seeded,
+      boxes: { amounts, netPay, netPayByPerson },
+      stored: flowsBase !== null && flowsBase.month === month
+        ? { amounts: flowsBase.part.amounts, netPay: flowsBase.part.netPay, netPayByPerson: flowsBase.part.netPayByPerson }
+        : null,
+      spendingStored: spendingExisted,
+      categoryIds: categories.map((c) => c.id),
+      personIds: people.map((person) => person.id),
+    }
+  })
 
   // The month on screen has begun — midnight passed, and useProductToday re-rendered with the
   // server's new day — while a spending draft waited for it (spec review G1): reload the month, as a
@@ -911,6 +1050,15 @@ function MonthlyUpdateWizard() {
     return () => clearTimeout(timer)
   }, [flashIds])
 
+  // The month's spending proposal for the seed on screen (2026-12-17 spending from transactions spec
+  // §11) — null when inactive, failed, still on its way, or for a month that has not begun, and then
+  // the Spending step renders nothing new. Its case (§11.1) says what it may fill and describe.
+  const spendingFeed =
+    spendingProposal !== null && seeded !== null && spendingProposal.load === seeded && seeded.month === month && !notBegun
+      ? spendingProposal.data
+      : null
+  const feedCase = spendingFeed === null ? null : spendingCase(spendingFeed, spendingExisted)
+
   // Back to the server's seed for ONE part, forgetting its draft — a restore banner's exit. The
   // other part's restored work stays (spec §M6).
   const discardDraft = (part: DraftPart) => {
@@ -927,9 +1075,19 @@ function MonthlyUpdateWizard() {
       setNotes(seed.notes)
     } else {
       if (flowsBase === null || flowsBase.month !== month) return
-      setAmounts(flowsBase.part.amounts)
-      setNetPay(flowsBase.part.netPay)
-      setNetPayByPerson(flowsBase.part.netPayByPerson)
+      const seed = flowsBase.part
+      const stored: FlowsBoxes = { amounts: seed.amounts, netPay: seed.netPay, netPayByPerson: seed.netPayByPerson }
+      // As a fresh visit would open it (2026-12-17 spending from transactions spec §11.1): a month the
+      // job recorded shows its transactions' figures over what is stored; any other, its seed — which,
+      // for a month with nothing stored, is the proposal's once it has landed. From here the boxes
+      // follow the proposal again.
+      const boxes = spendingFeed !== null && feedCase === 'recorded'
+        ? proposalBoxes(spendingFeed, categories.map((c) => c.id), people.map((person) => person.id), stored)
+        : stored
+      flowsShown.current = { month, boxes }
+      setAmounts(boxes.amounts)
+      setNetPay(boxes.netPay)
+      setNetPayByPerson(boxes.netPayByPerson)
       // The $0 consent is part of the spending part (never of its draft): back to the seed whole,
       // or a leftover tick would keep the part dirty over the figures just put back (review M4).
       setRecordZero(flowsBase.part.recordZero)
@@ -1151,6 +1309,34 @@ function MonthlyUpdateWizard() {
       })
   }
 
+  // The month's spending proposal again (2026-12-17 spending from transactions spec §11.1): after a save
+  // that wrote the month's spending or its review — the `stored` figures and the job's flag move — and
+  // after the transactions dialog wrote a placement. A box the reader has not touched since the last
+  // seed follows the answer; a typed one keeps the reader's figure. A failed or inactive answer keeps
+  // what is on screen. (The month and its review need no read here: a save answers with both, and a
+  // placement writes neither.)
+  const rereadSpending = (loaded: LoadedMonth) => {
+    if (monthNotBegun(loaded.month)) return
+    const ask = ++spendingAsk.current
+    void getSpendingProposal(loaded.month).then(usableSpendingProposal, () => null).then((answer) => {
+      if (answer === null || loadedMonth.current !== loaded || spendingAsk.current !== ask) return
+      setSpendingProposal({ load: loaded, data: answer })
+      const now = flowsNow.current
+      if (now === null || now.seeded !== loaded || now.stored === null) return
+      const shown = flowsShown.current?.month === loaded.month ? flowsShown.current.boxes : null
+      const landing = landProposal({
+        proposal: answer,
+        spendingStored: now.spendingStored,
+        stored: now.stored,
+        current: now.boxes,
+        shown,
+        categoryIds: now.categoryIds,
+        personIds: now.personIds,
+      })
+      applyLanding(landing, loaded.month, flowsShown, { setFlowsBase, setAmounts, setNetPay, setNetPayByPerson, setFlowsPrefilled })
+    })
+  }
+
   const save = async (kind: SaveKind) => {
     const loaded = loadedMonth.current
     if (loading || saving || deleting || repairing || loaded === null || loaded.month !== month
@@ -1197,6 +1383,9 @@ function MonthlyUpdateWizard() {
     savingMonth.current = loaded
     // A proposal still on its way no longer seeds this month: the reader is saving what is on screen.
     prefillSeed.current = null
+    // …nor does a spending proposal move a box under a save of the month's spending or review: the
+    // read after it is the one that may.
+    if (kind !== 'balances') spendingAsk.current += 1
     // Each part as submitted — the response keeps any typing done while it was in flight.
     const submitted = { ...currentRaw.current }
     setSavingAction(kind)
@@ -1298,7 +1487,12 @@ function MonthlyUpdateWizard() {
         // The server skipped only listed zeros it had no row for; anything else is a row now.
         const { created, updated, unchanged } = result.spending
         setSpendingExisted(created + updated + unchanged > 0 || canonNetPay !== '')
+        // The month's spending is the reader's now (spec §8): no box follows the transactions any more,
+        // and the Save no longer stands on for a seed.
+        flowsShown.current = null
+        setFlowsPrefilled(false)
       }
+      if (kind !== 'balances') rereadSpending(loaded)
     } catch (err) {
       if (loadedMonth.current !== loaded) return
       setError(err instanceof ApiError ? err.message : 'The save could not be confirmed. Your entries are preserved; retry to check the same save.')
@@ -1690,6 +1884,29 @@ function MonthlyUpdateWizard() {
   const summaryLine = sources !== null && (!monthExisted || sources.recorded_automatically)
     ? summarySentence(sources.summary, month)
     : null
+
+  // The Spending step's counterparts (2026-12-17 spending from transactions spec §11.2, §11.3).
+  const feedLines = new Map((spendingFeed?.lines ?? []).map((entry) => [entry.category_id, entry]))
+  // The lines above the table describe boxes the proposal filled — a month with nothing stored, or one
+  // the job recorded — never the reader's own figures.
+  const feedDescribes = spendingFeed !== null && (feedCase === 'empty' || feedCase === 'recorded')
+  // The job's note replaces the "saved during {Month}" banner, which would be untrue of its write.
+  const feedRecorded = spendingFeed !== null && feedCase === 'recorded' && !monthClosed
+  // On the reader's own figures, the categories whose transactions say otherwise — filled by **Use the
+  // transactions** exactly as typing would. A closed month offers nothing.
+  const transactionFills = spendingFeed !== null && feedCase === 'typed' && !monthClosed && spendingFeed.summary.differs > 0
+    ? transactionsToUse(spendingFeed, amounts, categories.map((c) => c.id))
+    : {}
+  const transactionFillCount = Object.keys(transactionFills).length
+  const payMark = spendingFeed === null
+    ? null
+    : takeHomeMark(spendingFeed, { netPay, netPayByPerson }, people.map((person) => person.id), month)
+  const feedLine = spendingFeed === null ? null : feedSentence(spendingFeed.summary)
+  const feedUnplaced = spendingFeed === null ? 0 : spendingFeed.summary.unplaced
+  // Deposits without a person keep a household of two's take-home boxes as they were (§11.1).
+  const feedUnassigned = spendingFeed !== null && people.length > 1 ? spendingFeed.take_home.unassigned_count : 0
+  const openTransactions = (returnTo: HTMLElement, initial: TransactionsDialogInitial) =>
+    setTransactionsOpen({ initial, returnTo })
 
   // Live subtotal + its prior twin for ANY row set (components excluded, exactly like net
   // worth) — one helper now serves the per-group rows and the per-owner section above them.
@@ -2342,12 +2559,49 @@ function MonthlyUpdateWizard() {
                 {inProgressSentence(month)}
               </p>
             )}
-            {partial && (
+            {partial && !feedRecorded && (
               // Above the table while the month is partly entered (spec §M1): a to-do, not an
               // error — the two ways out are the save and the Confirm below.
               <p className="part-note part-note-warn" role="status">
                 {partialBanner(month)}
               </p>
+            )}
+            {/* A month the job recorded reads as partly entered too, but it was never "saved during" the
+                month: the job's own note stands in the banner's place, with the same two ways out
+                (2026-12-17 spending from transactions spec §11.3). */}
+            {feedRecorded && spendingFeed !== null && (
+              <p className="part-note part-note-warn" role="status">
+                {recordedSpendingSentence(spendingFeed.recorded_on ?? spendingFeed.ready_on)}
+              </p>
+            )}
+            {/* Where the figures came from and what still needs the reader (§11.3) — over the take-home
+                card as well as the table, since they describe both. Additions only: nothing else moves. */}
+            {feedDescribes && spendingFeed !== null && (feedLine !== null || feedUnplaced > 0 || feedUnassigned > 0) && (
+              <div className="entry-feed">
+                <div className="entry-feed-lines">
+                  {feedLine !== null && <p>{feedLine}</p>}
+                  {feedUnplaced > 0 && <p className="entry-feed-attention">{unplacedSentence(feedUnplaced)}</p>}
+                  {feedUnassigned > 0 && <p className="entry-feed-attention">{unassignedSentence(feedUnassigned)}</p>}
+                </div>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={(event) => openTransactions(event.currentTarget, feedUnplaced > 0 ? { state: 'unplaced' } : {})}
+                >
+                  Review transactions
+                </button>
+              </div>
+            )}
+            {feedDescribes && spendingFeed !== null && spendingFeed.waiting.map((sentence) => (
+              <p key={sentence} className="entry-sources">{sentence}</p>
+            ))}
+            {transactionFillCount > 0 && (
+              <div className="part-note entry-readings">
+                <span>{categoriesDifferSentence(transactionFillCount)}</span>
+                <button type="button" className="button" onClick={() => setAmounts((cur) => ({ ...cur, ...transactionFills }))}>
+                  Use the transactions
+                </button>
+              </div>
             )}
             {/* Take-home is the step's sub-card (2026-12-08 input pages redesign spec §3.2): the form
                 grammar's accent-tinted card, titled, the month in its pill. Its insides are unchanged. */}
@@ -2378,6 +2632,20 @@ function MonthlyUpdateWizard() {
                   />
                 </label>
               </div>}
+              {/* Under the take-home boxes while they hold the transactions' figures (§11.2): a mark that
+                  opens the list on the pay deposits, never a suggestion to apply. */}
+              {payMark !== null && (
+                <p className="entry-take-home-source">
+                  <button
+                    type="button"
+                    className="entry-source"
+                    aria-label={payMark.label}
+                    onClick={(event) => openTransactions(event.currentTarget, { takeHome: true })}
+                  >
+                    {payMark.text}
+                  </button>
+                </p>
+              )}
             </div>
             {/* The entry rules, above the table they govern (spec §3.2) — hidden once a finished load
                 leaves no category to type, the same test the Balances rules line hides on when the
@@ -2388,7 +2656,7 @@ function MonthlyUpdateWizard() {
             </p>
             {/* Same single visual column as the balances step — DOM order is the categories'
                 render order, so the Phase 1 Enter/arrow protocol walks straight down. */}
-            <table className="data-table entry-table">
+            <table className="data-table entry-table entry-spending">
               <thead>
                 <tr>
                   <th>Category</th>
@@ -2414,10 +2682,24 @@ function MonthlyUpdateWizard() {
                   const budget = monthBudgets[category.id]
                   const overBudget =
                     budget !== undefined && committed(value) > Number(budget)
+                  // §11.2: the quiet count beside the name while the box holds the line's value — a
+                  // button that opens the list on this category, outside the label so the box's name
+                  // stays the category's.
+                  const mark = spendingFeed === null ? null : categoryMark(feedLines.get(category.id), value, month, category.name)
                   return (
                     <tr key={category.id}>
                       <td>
                         <label htmlFor={`amt-${category.id}`}>{category.name}</label>
+                        {mark !== null && (
+                          <button
+                            type="button"
+                            className="entry-source"
+                            aria-label={mark.label}
+                            onClick={(event) => openTransactions(event.currentTarget, { categoryId: category.id })}
+                          >
+                            {mark.text}
+                          </button>
+                        )}
                       </td>
                       <td className="num entry-ref">
                         {typical === null ? '—' : formatCurrency(typical)}
@@ -2535,13 +2817,37 @@ function MonthlyUpdateWizard() {
                   busy={savingAction === 'spending'}
                   className="button button-primary"
                   data-entry-primary=""
-                  inert={saving || loading || review === null || !amountsValid || !flowsDirty || notBegun}
+                  // On while the part differs from what is stored, and — for a month with nothing stored —
+                  // while the transactions' seed fills a box, so one press records it; quiet while that
+                  // month's first proposal is on its way (2026-12-17 spending from transactions spec §11.1).
+                  inert={
+                    saving || loading || review === null || !amountsValid
+                    || !(flowsDirty || (flowsPrefilled && !spendingExisted)) || notBegun || spendingPending
+                  }
                   onClick={() => void save('spending')}
                 >
                   Save {monthNameOf(month)} spending
                 </BusyButton>
               </div>
             </div>
+            {/* The month's transactions (§11.4): opened by a mark or Review transactions, on what was
+                pressed, and back to it on close. Every change in it saves as it is made; one that wrote
+                something has the step read the proposal again. */}
+            {(spendingFeed !== null || transactionsOpen !== null) && (
+              <TransactionsDialog
+                open={transactionsOpen !== null}
+                month={month}
+                categories={categories}
+                people={people}
+                initial={transactionsOpen?.initial}
+                returnTo={transactionsOpen?.returnTo}
+                onClose={(changed) => {
+                  setTransactionsOpen(null)
+                  const loaded = loadedMonth.current
+                  if (changed && loaded !== null && loaded.month === month) rereadSpending(loaded)
+                }}
+              />
+            )}
           </div>
         )}
 

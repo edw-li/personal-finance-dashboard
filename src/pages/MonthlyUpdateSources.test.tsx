@@ -35,6 +35,8 @@ vi.mock('../api/household', () => ({ fetchHousehold: vi.fn() }))
 vi.mock('../api/lifecycle', () => ({ undoBatch: vi.fn() }))
 vi.mock('../api/coverage', () => ({ fetchCoverage: vi.fn() }))
 vi.mock('../api/monthProposal', () => ({ getMonthProposal: vi.fn() }))
+// No linked transactions here: the Spending step's proposal answers inactive (spending from transactions §3.12).
+vi.mock('../api/spendingProposal', () => ({ getSpendingProposal: vi.fn(async () => ({ active: false })) }))
 
 import * as monthReviewApi from '../api/monthReview'
 import * as netWorthApi from '../api/netWorth'

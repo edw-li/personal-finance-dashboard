@@ -4,11 +4,12 @@ import { setServerToday } from '../../utils/productToday'
 import {
   boxesMatch,
   categoryMark,
-  differsSentence,
+  categoriesDifferSentence,
   feedSentence,
   followProposal,
+  landProposal,
   proposalBoxes,
-  recordedSentence,
+  recordedSpendingSentence,
   seedFills,
   spendingCase,
   takeHomeMark,
@@ -261,15 +262,15 @@ describe('the lines above the table (spec §11.3)', () => {
   })
 
   it('says the job recorded the month, dated in the house form', () => {
-    expect(recordedSentence('2026-12-05')).toBe(
+    expect(recordedSpendingSentence('2026-12-05')).toBe(
       "Recorded automatically on Dec 5 from your transactions. Add anything they miss and save, or confirm it's complete.",
     )
-    expect(recordedSentence('2025-12-05')).toMatch(/^Recorded automatically on Dec 5, 2025 from/)
+    expect(recordedSpendingSentence('2025-12-05')).toMatch(/^Recorded automatically on Dec 5, 2025 from/)
   })
 
   it('counts the categories that differ', () => {
-    expect(differsSentence(3)).toBe('3 categories differ from your transactions.')
-    expect(differsSentence(1)).toBe('1 category differs from your transactions.')
+    expect(categoriesDifferSentence(3)).toBe('3 categories differ from your transactions.')
+    expect(categoriesDifferSentence(1)).toBe('1 category differs from your transactions.')
   })
 })
 
@@ -303,5 +304,41 @@ describe('boxesMatch', () => {
       { amounts: { 4: '612.41' }, netPay: '8400', netPayByPerson: undefined },
       { amounts: { 4: '612.40' }, netPay: '8400.00', netPayByPerson: undefined },
     )).toBe(false)
+  })
+})
+
+describe('landProposal (spec §11.1: what an answer moves)', () => {
+  const stored: FlowsBoxes = { amounts: { 4: '600.00', 5: '90.00' }, netPay: '8000.00', netPayByPerson: undefined }
+  const nothing = blank([4, 5])
+  const input = (over: Partial<Parameters<typeof landProposal>[0]>) => ({
+    proposal: proposal(), spendingStored: false, stored: nothing, current: nothing, shown: nothing as FlowsBoxes | null,
+    categoryIds: [4, 5], personIds: [1], ...over,
+  })
+
+  it('seeds a month with nothing stored: the boxes and the starting values both', () => {
+    const landing = landProposal(input({}))
+    const seed = { amounts: { 4: '612.40', 5: '88.10' }, netPay: '8400.00', netPayByPerson: undefined }
+    expect(landing).toEqual({ boxes: seed, base: seed, shown: seed, prefilled: true })
+  })
+
+  it('moves only the starting values while a restored draft stands', () => {
+    const landing = landProposal(input({ shown: null, current: { ...nothing, amounts: { 4: '1.00', 5: '0.00' } } }))
+    expect(landing.boxes).toBeNull()
+    expect(landing.shown).toBeNull()
+    expect(landing.base?.amounts).toEqual({ 4: '612.40', 5: '88.10' })
+  })
+
+  it('shows a recorded month the proposal’s figures over the stored ones, which stay the base', () => {
+    const landing = landProposal(input({
+      proposal: proposal({ recorded_automatically: true }), spendingStored: true, stored, current: stored, shown: stored,
+    }))
+    expect(landing.base).toBeNull()
+    expect(landing.prefilled).toBe(false)
+    expect(landing.boxes).toEqual({ amounts: { 4: '612.40', 5: '88.10' }, netPay: '8400.00', netPayByPerson: undefined })
+  })
+
+  it('moves nothing on a month with the reader’s own figures', () => {
+    const landing = landProposal(input({ spendingStored: true, stored, current: stored, shown: stored }))
+    expect(landing).toEqual({ boxes: null, base: null, shown: stored, prefilled: false })
   })
 })
