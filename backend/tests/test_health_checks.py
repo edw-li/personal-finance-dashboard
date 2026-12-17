@@ -20,6 +20,7 @@ from app.services.health_checks import (
     SNAPSHOT_WARN_HOURS,
     STALE_QUOTE_DAYS,
     check_backup,
+    check_connections,
     check_coverage_gaps,
     check_future_snapshot,
     check_identical_snapshot,
@@ -31,6 +32,7 @@ from app.services.health_checks import (
     run_checks,
 )
 from app.services.snapshot import snapshots_dir
+from tests.connections_factories import login
 
 NOW = datetime(2026, 9, 4, 12, 0, tzinfo=UTC)
 
@@ -356,7 +358,7 @@ def test_snapshot_check_reads_the_stored_files():
     assert check_snapshot(now=NOW, snapshot_enabled=True).severity == "ok"
 
 
-async def test_run_checks_returns_the_ten_in_order(db):
+async def test_run_checks_returns_the_eleven_in_order(db):
     checks = await run_checks(db, now=NOW, environment="dev", snapshot_enabled=False)
     assert [c.id for c in checks] == [
         "zero_filled_spending",
@@ -372,6 +374,8 @@ async def test_run_checks_returns_the_ten_in_order(db):
         "snapshot",
         # The tenth, APPENDED so the nine keep their order and ids (2026-09-23 spec §T5).
         "future_snapshot",
+        # The eleventh, appended the same way (2026-12-17 account connections spec §13.1).
+        "connections",
     ]
     assert [c.severity for c in checks] == [
         "ok",
@@ -382,6 +386,7 @@ async def test_run_checks_returns_the_ten_in_order(db):
         "ok",
         "ok",
         "info",
+        "ok",
         "ok",
         "ok",
     ]
@@ -537,3 +542,74 @@ async def test_net_pay_without_spending_refuses_to_read_as_a_frugal_month(db):
     assert check.severity == "warn" and check.months == [date(2026, 8, 1)]
     assert check.fix.to == "/update?month=2026-08-01&step=spending"
     assert "take-home was entered but no spending row exists" in check.detail
+
+
+# --- account connections (2026-12-17 account connections spec §13.1) ------------------------
+
+CONNECTIONS_FIX = "/settings?section=integrations#connections"
+
+
+async def linked(db, external_id: str, **values):
+    """A login last read an hour before NOW unless the test says otherwise."""
+    row = await login(db, external_id, institution=values.pop("institution", "Example Bank"))
+    row.created_at = NOW - timedelta(days=30)
+    row.last_synced_at = NOW - timedelta(hours=1)
+    for key, value in values.items():
+        setattr(row, key, value)
+    await db.commit()
+    return row
+
+
+async def test_connections_are_quiet_with_no_logins_and_with_logins_reading(db):
+    check = await check_connections(db, now=NOW)
+    assert (check.id, check.severity, check.title) == ("connections", "ok", "No linked logins")
+    await linked(db, "item-1")
+    # A removed login never warns, however long ago it was read.
+    await linked(db, "item-2", status="removed", last_synced_at=NOW - timedelta(days=90))
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.title, check.fix) == ("ok", "Linked logins are reading", None)
+
+
+async def test_connections_warn_for_a_login_that_needs_the_reader(db):
+    await linked(db, "item-1", status="needs_reconnect")
+    await linked(db, "item-2", institution="Sample Bank", status="error")
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.count) == ("warn", 2)
+    assert check.title == "Linked logins need attention"
+    assert check.detail == (
+        "Example Bank needs you to sign in again; Sample Bank could not be read."
+    )
+    assert check.fix is not None
+    assert (check.fix.kind, check.fix.to) == ("link", CONNECTIONS_FIX)
+    assert check.fix.label == "Open Account connections"
+
+
+async def test_connections_warn_when_consent_ends_within_fourteen_days(db):
+    await linked(db, "item-1", consent_expires_at=NOW + timedelta(days=15))
+    assert (await check_connections(db, now=NOW)).severity == "ok"
+    await linked(
+        db, "item-2", institution="Sample Bank", consent_expires_at=NOW + timedelta(days=14)
+    )
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.count) == ("warn", 1)
+    assert check.detail == "Sample Bank's consent ends Sep 18; sign in again to renew it."
+
+
+async def test_connections_warn_when_a_login_has_not_been_read_for_three_days(db):
+    await linked(db, "item-1", last_synced_at=NOW - timedelta(hours=71))
+    # Linked a day ago and never read: not stale yet.
+    await linked(db, "item-2", created_at=NOW - timedelta(days=1), last_synced_at=None)
+    assert (await check_connections(db, now=NOW)).severity == "ok"
+    await linked(db, "item-3", institution="Sample Bank", last_synced_at=NOW - timedelta(hours=73))
+    await linked(
+        db,
+        "item-4",
+        institution="Third Bank",
+        created_at=NOW - timedelta(days=5),
+        last_synced_at=None,
+    )
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.count) == ("warn", 2)
+    assert check.detail == (
+        "Sample Bank was last read 3 days ago; Third Bank has not been read since it was linked."
+    )
