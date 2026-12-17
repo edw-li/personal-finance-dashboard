@@ -891,7 +891,8 @@
    scroll inside themselves, never the page. */
 .settings-scroll.connections-logins { max-height: min(70vh, 45rem); }
 .connections-coverage > .settings-scroll { max-height: min(70vh, 45rem); }
-.connections-account { display: flex; flex-direction: column; gap: 0.1rem; }
+/* The account cell stays a table cell (a flex td steps its row's hairlines): its lines stack inside. */
+.connections-account-stack { display: flex; flex-direction: column; gap: 0.1rem; }
 .connections-mask { color: var(--muted); font-variant-numeric: tabular-nums; }
 .connections-status.needs-attention { color: var(--warn); }
 .connections-consent { display: block; color: var(--warn); font-size: 0.8rem; }

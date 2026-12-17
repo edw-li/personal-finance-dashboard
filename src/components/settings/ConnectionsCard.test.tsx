@@ -227,6 +227,10 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
     mount()
     const table = await screen.findByRole('table', { name: 'Logins and their accounts' })
     const checking = table.querySelector('[data-external="7"]') as HTMLElement
+    // The cell stays a cell; its lines stack in an inner element.
+    const cell = checking.querySelector('td.connections-account') as HTMLElement
+    expect(cell.children).toHaveLength(1)
+    expect(cell.firstElementChild?.className).toBe('connections-account-stack')
     expect(checking.textContent).toContain('Everyday Checking ··1234')
     expect(checking.textContent).toContain('checking')
     expect(checking.textContent).toContain('$1,500.25')

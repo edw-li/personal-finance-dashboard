@@ -249,6 +249,14 @@ describe('settings.css — Account connections', () => {
     expect(declarationsFor(settings, '.connections-runs > summary:focus-visible')).toContain('outline: 2px solid var(--accent);')
   })
 
+  it('leaves the account cell a table cell, stacking its lines in an inner element', () => {
+    // A flex td steps its row's hairlines (the house rule): the column is the inner element's.
+    expect(() => declarationsFor(settings, '.connections-account')).toThrow()
+    const stack = declarationsFor(settings, '.connections-account-stack')
+    expect(stack).toContain('display: flex;')
+    expect(stack).toContain('flex-direction: column;')
+  })
+
   it('wraps Fills onto lines rather than overflowing the row', () => {
     expect(declarationsFor(settings, '.connections-fills')).toContain('flex-wrap: wrap;')
     expect(declarationsFor(settings, '.connections-table select.field-input')).toContain('max-width: 16rem;')

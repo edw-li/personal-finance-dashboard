@@ -226,12 +226,14 @@ export default function LoginsTable({
               {login.accounts.map((external) => (
                 <tr key={external.id} data-external={external.id} className="connections-account-row">
                   <td className="col-identity connections-account">
-                    <span>
-                      {external.name}
-                      {external.mask && <span className="connections-mask"> ··{external.mask}</span>}
-                    </span>
-                    {external.is_gone && <span className="badge">No longer listed</span>}
-                    <span className="settings-note">{typeWords(external)}</span>
+                    <div className="connections-account-stack">
+                      <span>
+                        {external.name}
+                        {external.mask && <span className="connections-mask"> ··{external.mask}</span>}
+                      </span>
+                      {external.is_gone && <span className="badge">No longer listed</span>}
+                      <span className="settings-note">{typeWords(external)}</span>
+                    </div>
                   </td>
                   <td>
                     <FillsControl
