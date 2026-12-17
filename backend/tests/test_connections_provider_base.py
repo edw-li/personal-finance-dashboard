@@ -1,5 +1,6 @@
 """The shared provider types (spec §6.1): money parsing and the error family."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -8,7 +9,9 @@ from app.services.connections.providers.base import (
     ProviderError,
     ProviderUnavailable,
     ReconnectRequired,
+    optional_str,
     parse_money,
+    parse_timestamp,
 )
 
 
@@ -66,3 +69,41 @@ def test_the_error_family_carries_a_code_a_reader_message_and_a_status():
     assert str(error) == "Sign in to Example Bank again."
     assert issubclass(ProviderUnavailable, ProviderError)
     assert ProviderUnavailable("timeout", "Try later.").status is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("abc", "abc"),
+        ("  abc ", "abc"),
+        (42, "42"),
+        ("", None),
+        ("   ", None),
+        (None, None),
+        (True, None),
+        ({}, None),
+    ],
+)
+def test_optional_str_keeps_text_and_numeric_ids_only(raw, expected):
+    assert optional_str(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("2026-12-17T14:30:00Z", datetime(2026, 12, 17, 14, 30, tzinfo=UTC)),
+        ("2026-12-17T14:30:00.5+00:00", datetime(2026, 12, 17, 14, 30, 0, 500000, tzinfo=UTC)),
+        ("2026-12-17T09:30:00-05:00", datetime(2026, 12, 17, 14, 30, tzinfo=UTC)),
+        ("2026-12-17T14:30:00", datetime(2026, 12, 17, 14, 30, tzinfo=UTC)),
+        ("2026-12-17", datetime(2026, 12, 17, tzinfo=UTC)),
+        ("yesterday", None),
+        ("", None),
+        (None, None),
+        (1700000000, None),
+    ],
+)
+def test_parse_timestamp_answers_aware_utc_or_none(raw, expected):
+    parsed = parse_timestamp(raw)
+    assert parsed == expected
+    if parsed is not None:
+        assert parsed.utcoffset().total_seconds() == 0
