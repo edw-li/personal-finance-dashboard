@@ -104,7 +104,7 @@ describe('CountsTable — what each account is and has read', () => {
     const double = rowOf(11).querySelector('td') as HTMLElement
     expect(double.querySelector('.connections-account-stack')).not.toBeNull()
     expect(double.querySelector('.settings-note')?.textContent).toBe(
-      'Also linked through another login, so its transactions are counted once, from that one.',
+      'Also linked through another login and counted there. This one is used only for the days before that login’s history starts.',
     )
     // Its box is off, and stays the reader's to turn on; its name is still the switch's name.
     const checkbox = within(rowOf(11)).getByRole('checkbox') as HTMLInputElement

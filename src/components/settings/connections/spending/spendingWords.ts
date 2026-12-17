@@ -29,10 +29,15 @@ function earliest(days: readonly (string | null)[]): string | null {
 }
 
 /** The card's first sentence (§10.1): which accounts count, how many transactions are read, and the
- *  earliest day a counting account reaches back to. */
+ *  earliest day a counting account reaches back to. An account under a login that does not share
+ *  transactions (its feed `none`) gives none whatever its switch says, so it is not counted here; a
+ *  login not read yet, or still arriving, will give some, so its accounts are. */
 export function headSentence(card: SpendingFeedOverview): string {
-  const counting = card.accounts.filter((account) => account.counts)
-  if (counting.length === 0) return 'No linked account counts as spending yet.'
+  const silent = new Set(card.feeds.filter((feed) => feed.status === 'none').map((feed) => feed.connection_id))
+  const switchedOn = card.accounts.filter((account) => account.counts)
+  if (switchedOn.length === 0) return 'No linked account counts as spending yet.'
+  const counting = switchedOn.filter((account) => !silent.has(account.connection_id))
+  if (counting.length === 0) return 'No account that counts as spending is under a login that shares its transactions.'
   const accounts = `Transactions from ${counting.length} account${counting.length === 1 ? '' : 's'} count as spending`
   const total = card.counts.transactions
   if (total === 0) return `${accounts}; none read yet.`
@@ -61,13 +66,18 @@ export function accountName(account: SpendingFeedAccount): string {
   return `${account.institution_name} · ${account.name}${account.mask ? ` ··${account.mask}` : ''}`
 }
 
-/** Under an account that is also linked through another login (§10.2): why its box is off, or, once
- *  the reader has turned it on, what that means. Null for an account that is nobody's double. */
+/** Under an account that is also linked through another login (§10.2, §6.1): on its default it is
+ *  counted under the other login and fills only the days before that login's history starts;
+ *  switched off by the reader it fills nothing; switched on it is counted from both. Null for an
+ *  account that is nobody's double. */
 export function sameAccountWords(account: SpendingFeedAccount): string | null {
   if (account.same_as === null || account.same_as === undefined) return null
-  return account.counts
-    ? 'Also linked through another login and counted from both. Turn one off if they are the same account.'
-    : 'Also linked through another login, so its transactions are counted once, from that one.'
+  if (account.counts) {
+    return 'Also linked through another login and counted from both. Turn one off if they are the same account.'
+  }
+  return account.by_default
+    ? 'Also linked through another login and counted there. This one is used only for the days before that login’s history starts.'
+    : 'Also linked through another login and counted there only. Switched off here, it fills no earlier days.'
 }
 
 /** "checking", "credit card": the provider's own type, as the logins table says it. */

@@ -59,6 +59,36 @@ describe('headSentence (§10.1)', () => {
     expect(headSentence(card)).toBe('Transactions from 1 account count as spending; 654 read so far.')
   })
 
+  // Review: an account under a login that does not share transactions gives none, whatever its
+  // switch says, so the sentence leaves it out.
+  it('leaves out an account whose login does not share transactions', () => {
+    const card = spending({
+      accounts: [
+        feedAccount(7, { connection_id: 2 }),
+        feedAccount(11, { connection_id: 5, institution_name: 'Example Card Co', name: 'Card', mask: '2222', transactions: 0, oldest_on: null }),
+      ],
+      feeds: [feed({ connection_id: 2 }), feed({ connection_id: 5, institution_name: 'Example Card Co', status: 'none' })],
+    })
+    expect(headSentence(card)).toBe('Transactions from 1 account count as spending; 654 read so far, back to Jan 3, 2025.')
+  })
+
+  it('says no counting account’s login shares transactions when that is so', () => {
+    const card = spending({
+      accounts: [feedAccount(7, { transactions: 0, oldest_on: null })],
+      feeds: [feed({ status: 'none' })],
+      counts: { transactions: 0, unplaced: 0, unplaced_months: [] },
+    })
+    expect(headSentence(card)).toBe('No account that counts as spending is under a login that shares its transactions.')
+  })
+
+  it('still counts an account whose login has not been read yet, or is still arriving', () => {
+    const card = spending({
+      accounts: [feedAccount(7, { connection_id: 2 }), feedAccount(8, { connection_id: 3, name: 'Card', mask: '2222' })],
+      feeds: [feed({ connection_id: 2, status: 'waiting' })],
+    })
+    expect(headSentence(card)).toMatch(/^Transactions from 2 accounts count as spending/)
+  })
+
   it('says so when no linked account counts', () => {
     expect(headSentence(spending({ accounts: [feedAccount(9, { counts: false })] }))).toBe(
       'No linked account counts as spending yet.',
@@ -106,12 +136,14 @@ describe('the accounts table’s words (§10.2)', () => {
 
   it('says an account is also linked through another login, and what that means', () => {
     expect(sameAccountWords(feedAccount(7))).toBeNull()
+    // On its default it is counted under the other login, and fills the days before that one's
+    // history starts (spec §6.1).
     expect(sameAccountWords(feedAccount(11, { counts: false, same_as: 7 }))).toBe(
-      'Also linked through another login, so its transactions are counted once, from that one.',
+      'Also linked through another login and counted there. This one is used only for the days before that login’s history starts.',
     )
-    // Switched off by the reader's own word reads the same: it is not counted from here.
+    // Switched off by the reader's own word, it fills nothing either.
     expect(sameAccountWords(feedAccount(11, { counts: false, by_default: false, same_as: 7 }))).toBe(
-      'Also linked through another login, so its transactions are counted once, from that one.',
+      'Also linked through another login and counted there only. Switched off here, it fills no earlier days.',
     )
     expect(sameAccountWords(feedAccount(11, { counts: true, by_default: false, same_as: 7 }))).toBe(
       'Also linked through another login and counted from both. Turn one off if they are the same account.',
