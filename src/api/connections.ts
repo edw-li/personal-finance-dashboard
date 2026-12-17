@@ -104,6 +104,16 @@ export interface SyncRunConnectionOut {
   ok: boolean
   accounts: number
   error: string | null
+  /** What the login's transactions read did (spending-from-transactions spec §9.7): null for a login
+   *  whose transactions are not read (SnapTrade, or a read from before the feed existed). */
+  transactions: SyncRunTransactionsOut | null
+}
+
+export interface SyncRunTransactionsOut {
+  added: number
+  changed: number
+  removed: number
+  error: string | null
 }
 
 export interface SyncRunMonthOut {
@@ -121,12 +131,25 @@ export interface SyncRunOut {
   duration_ms: number
   connections: SyncRunConnectionOut[]
   month: SyncRunMonthOut | null
+  /** What the spending recorder did (spending-from-transactions spec §8): null when it is off or had
+   *  nothing to say. */
+  spending: SyncRunSpendingOut | null
   error: string | null
+}
+
+/** The recorder's result, shaped as the run's `month` key is. */
+export interface SyncRunSpendingOut {
+  month: string
+  action: 'recorded' | 'refreshed' | 'none'
+  detail: string
+  batch_id: string | null
 }
 
 export interface ConnectionsOverviewOut {
   providers: { plaid: PlaidProviderOut; snaptrade: SnaptradeProviderOut }
   auto_record: boolean
+  /** Whether the job records last month's spending on the 5th (spending-from-transactions spec §10.6). */
+  auto_record_spending: boolean
   connections: ConnectionOut[]
   coverage: CoverageRowOut[]
   counts: CoverageCountsOut
@@ -210,7 +233,13 @@ export function syncConnections(): Promise<SyncRunOut> {
   return api<SyncRunOut>('/connections/sync', { method: 'POST', ...providerCall() })
 }
 
-export function putConnectionSettings(body: { auto_record: boolean }): Promise<{ auto_record: boolean }> {
+export interface ConnectionSettingsOut {
+  auto_record: boolean
+  auto_record_spending: boolean
+}
+
+/** Each switch is optional and a left-out one is untouched; the answer carries both. */
+export function putConnectionSettings(body: Partial<ConnectionSettingsOut>): Promise<ConnectionSettingsOut> {
   return api('/connections/settings', { method: 'PUT', body: JSON.stringify(body) })
 }
 

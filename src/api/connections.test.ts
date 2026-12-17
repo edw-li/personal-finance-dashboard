@@ -134,9 +134,18 @@ describe('the account connections client', () => {
     await syncConnections()
     expect(call(spy)).toEqual({ url: '/api/v1/connections/sync', method: 'POST', body: undefined })
 
-    spy = stubFetch(200, { auto_record: false })
-    expect(await putConnectionSettings({ auto_record: false })).toEqual({ auto_record: false })
+    spy = stubFetch(200, { auto_record: false, auto_record_spending: true })
+    expect(await putConnectionSettings({ auto_record: false })).toEqual({ auto_record: false, auto_record_spending: true })
     expect(call(spy)).toEqual({ url: '/api/v1/connections/settings', method: 'PUT', body: { auto_record: false } })
+  })
+
+  it('saves the spending switch alone: the balances switch is left out of the body, not sent as it was', async () => {
+    const spy = stubFetch(200, { auto_record: true, auto_record_spending: false })
+    expect(await putConnectionSettings({ auto_record_spending: false })).toEqual({
+      auto_record: true,
+      auto_record_spending: false,
+    })
+    expect(call(spy)).toEqual({ url: '/api/v1/connections/settings', method: 'PUT', body: { auto_record_spending: false } })
   })
 
   it('puts each mapping mode exactly as written', async () => {

@@ -38,7 +38,7 @@ function login(overrides: Partial<ConnectionOut> = {}): ConnectionOut {
 }
 
 function run(connections: SyncRunOut['connections'], overrides: Partial<SyncRunOut> = {}): SyncRunOut {
-  return { at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, connections, month: null, error: null, ...overrides }
+  return { at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, connections, month: null, spending: null, error: null, ...overrides }
 }
 
 describe('whenWords', () => {
@@ -58,6 +58,7 @@ describe('headSentence', () => {
       plaid: { configured: true, environment: 'production', items_used: 3, items_limit: 10, missing: [] },
       snaptrade: { configured: true, missing: [] } },
     auto_record: true,
+    auto_record_spending: true,
     connections: [],
     coverage: [],
     counts: { accounts: 38, synced: 27, estimated: 7, rule: 2, manual: 2 },
@@ -148,7 +149,7 @@ describe('slotSentence', () => {
 })
 
 describe('syncResult', () => {
-  const ok = (id: number, name: string) => ({ connection_id: id, provider: 'plaid' as const, institution_name: name, ok: true, accounts: 2, error: null })
+  const ok = (id: number, name: string) => ({ connection_id: id, provider: 'plaid' as const, institution_name: name, ok: true, accounts: 2, error: null, transactions: null })
   const failed = (id: number, name: string, error = 'x') => ({ ...ok(id, name), ok: false, error })
 
   it('counts the logins read', () => {

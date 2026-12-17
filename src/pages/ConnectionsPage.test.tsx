@@ -88,7 +88,7 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
   it('says how many accounts update on their own, and when the last and next reads are', async () => {
     setServerToday('2027-01-01')
     vi.mocked(fetchConnections).mockResolvedValue(overview({
-      last_run: { at: at(2027, 1, 1), trigger: 'scheduled', ok: true, duration_ms: 800, connections: [], month: null, error: null },
+      last_run: { at: at(2027, 1, 1), trigger: 'scheduled', ok: true, duration_ms: 800, connections: [], month: null, spending: null, error: null },
       next_run_at: at(2027, 1, 2),
     }))
     mount()
@@ -175,8 +175,8 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
 
   it('reads every login now and says how many were read', async () => {
     vi.mocked(syncConnections).mockResolvedValue({
-      at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, month: null, error: null,
-      connections: [{ connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: true, accounts: 1, error: null }],
+      at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, month: null, spending: null, error: null,
+      connections: [{ connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: true, accounts: 1, error: null, transactions: null }],
     })
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Read balances now' }))
@@ -187,10 +187,10 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
 
   it('names a login that now needs the reader after a partial read', async () => {
     vi.mocked(syncConnections).mockResolvedValue({
-      at: at(2027, 1, 1), trigger: 'manual', ok: false, duration_ms: 900, month: null, error: null,
+      at: at(2027, 1, 1), trigger: 'manual', ok: false, duration_ms: 900, month: null, spending: null, error: null,
       connections: [
-        { connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: false, accounts: 0, error: 'Sign in again' },
-        { connection_id: 2, provider: 'snaptrade', institution_name: 'Example Brokerage', ok: true, accounts: 1, error: null },
+        { connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: false, accounts: 0, error: 'Sign in again', transactions: null },
+        { connection_id: 2, provider: 'snaptrade', institution_name: 'Example Brokerage', ok: true, accounts: 1, error: null, transactions: null },
       ],
     })
     mount()
@@ -586,7 +586,7 @@ describe('ConnectionsPage — how each account updates (§11.4)', () => {
 
 describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () => {
   it('saves the recording switch and says what it does', async () => {
-    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false })
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false, auto_record_spending: true })
     mount()
     const toggle = await screen.findByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
     expect(toggle.checked).toBe(true)
@@ -598,9 +598,9 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
 
   it('keeps its own saved answer over an overview read that started before the save', async () => {
     vi.mocked(syncConnections).mockResolvedValue({
-      at: '2027-01-01T14:00:00+00:00', trigger: 'manual', ok: true, duration_ms: 900, month: null, error: null, connections: [],
+      at: '2027-01-01T14:00:00+00:00', trigger: 'manual', ok: true, duration_ms: 900, month: null, spending: null, error: null, connections: [],
     })
-    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false })
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false, auto_record_spending: true })
     mount()
     const toggle = await screen.findByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
     // A read starts, and its answer (from before the switch moved) is slow to come.
@@ -630,10 +630,11 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
       runs: [{
         at: '2027-01-01T14:00:00+00:00', trigger: 'scheduled', ok: false, duration_ms: 1200, error: null,
         connections: [
-          { connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: true, accounts: 1, error: null },
-          { connection_id: 2, provider: 'plaid', institution_name: 'Example Card', ok: false, accounts: 0, error: 'The bank asked for a new sign-in.' },
+          { connection_id: 1, provider: 'plaid', institution_name: 'Example Bank', ok: true, accounts: 1, error: null, transactions: null },
+          { connection_id: 2, provider: 'plaid', institution_name: 'Example Card', ok: false, accounts: 0, error: 'The bank asked for a new sign-in.', transactions: null },
         ],
         month: { month: '2027-01-01', action: 'recorded', detail: 'Recorded Jan 2027 from linked accounts', batch_id: null },
+        spending: null,
       }],
     }))
     mount()

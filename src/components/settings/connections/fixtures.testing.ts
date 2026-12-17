@@ -80,6 +80,7 @@ export function overview(overrides: Partial<ConnectionsOverviewOut> = {}): Conne
       snaptrade: { configured: true, missing: [] },
     },
     auto_record: true,
+    auto_record_spending: true,
     connections: [login()],
     coverage: COVERAGE,
     counts: { accounts: 6, synced: 1, estimated: 2, rule: 1, manual: 2 },
