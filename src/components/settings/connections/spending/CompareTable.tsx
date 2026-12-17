@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { describeError } from '../../../../api/client'
 import { fetchSpendingCompare, type CompareMonth } from '../../../../api/spendingFeed'
 import type { CategoryOut } from '../../../../types/api'
@@ -38,16 +38,27 @@ function Cell({ entered, fromTransactions }: { entered: string | null; fromTrans
  * months that have entered spending, a column each, and per category what was entered beside what the
  * transactions come to. Read on first opening, never before; it writes nothing. This is how the reader
  * judges the category list before trusting a month the dashboard filled.
+ *
+ * `version` names what the figures depend on: the card bumps it after each of its own writes (a
+ * switch, a list row, a removed rule) and when the page reads it again. A comparison read for an
+ * older version is read again at once while it is open, or on its next opening while it is closed;
+ * the figures it has stay on screen until the new ones land.
  */
-export default function CompareTable({ categories }: { categories: CategoryOut[] }) {
+export default function CompareTable({ categories, version }: { categories: CategoryOut[]; version: string }) {
   const [months, setMonths] = useState<CompareMonth[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  // True until the first answer: the ghost shows on the first opening, and only then.
+  const [busy, setBusy] = useState(true)
+  const [open, setOpen] = useState(false)
   const seq = useRef(0)
+  // The version the last read was asked for; null before the first.
+  const readFor = useRef<string | null>(null)
 
-  const load = () => {
+  // Sets no state before its answer, so the effect below may start it. `asked` is the version the
+  // read is for.
+  const read = (asked: string) => {
     const current = ++seq.current
-    setBusy(true)
+    readFor.current = asked
     fetchSpendingCompare(6)
       .then((answer) => {
         if (current !== seq.current) return
@@ -62,14 +73,22 @@ export default function CompareTable({ categories }: { categories: CategoryOut[]
       })
   }
 
+  useEffect(() => {
+    if (open && readFor.current !== version) read(version)
+    // `read` is a plain function over stable setters (house idiom): opening and the version are the triggers.
+  }, [open, version])
+
   return (
-    <Disclosure summary={compareTitle} className="connections-spending-part" onOpen={load}>
+    <Disclosure summary={compareTitle} className="connections-spending-part connections-compare" onToggle={setOpen}>
       <Feed
         data={months}
         error={error}
         busy={busy}
         staleNoun="the comparison"
-        retry={load}
+        retry={() => {
+          setBusy(true)
+          read(version)
+        }}
         retryLabel="Retry the comparison"
         skeleton={{ height: 160, label: 'Loading the comparison' }}
       >

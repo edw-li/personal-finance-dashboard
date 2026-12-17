@@ -37,7 +37,7 @@ afterEach(() => {
 describe('CompareTable — read on first opening', () => {
   it('is closed by default and reads nothing until opened, then only once', async () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({ months: [compareMonth()] })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     expect(details().open).toBe(false)
     expect(details().querySelector('summary')?.textContent).toBe('How it compares with what you entered')
     expect(fetchSpendingCompare).not.toHaveBeenCalled()
@@ -52,7 +52,7 @@ describe('CompareTable — read on first opening', () => {
 
   it('says a failed read with a retry that reads again', async () => {
     vi.mocked(fetchSpendingCompare).mockRejectedValueOnce(new ApiError('Not available', 503))
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     const banner = await screen.findByRole('alert')
     expect(banner.textContent).toMatch(/^Couldn't load the comparison — the server had a problem \(HTTP 503\)/)
@@ -66,7 +66,7 @@ describe('CompareTable — read on first opening', () => {
 describe('CompareTable — the table', () => {
   it('says how far back the transactions reach, above the table', async () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({ months: [compareMonth()] })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     await table()
     expect(within(details()).getByText(
@@ -89,7 +89,7 @@ describe('CompareTable — the table', () => {
         }),
       ],
     })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     const grid = await table()
     expect(within(grid).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Category', 'Nov 2026', 'Oct 2026'])
@@ -106,7 +106,7 @@ describe('CompareTable — the table', () => {
 
   it('marks a difference by weight and by words, never by colour alone', async () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({ months: [compareMonth()] })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     const grid = await table()
     const groceries = grid.querySelector('tbody tr') as HTMLElement
@@ -122,7 +122,7 @@ describe('CompareTable — the table', () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({
       months: [compareMonth({ rows: [{ category_id: 99, entered: '10.00', feed: '10.00' }] })],
     })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     const grid = await table()
     expect(grid.querySelector('tbody tr th')?.textContent).toBe('A removed category')
@@ -130,7 +130,7 @@ describe('CompareTable — the table', () => {
 
   it('says so when no ended month has spending entered, with no table', async () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({ months: [] })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     expect(await within(details()).findByText('No ended month has spending you entered yet, so there is nothing to compare.')).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
@@ -138,7 +138,7 @@ describe('CompareTable — the table', () => {
 
   it('says when no counting account has a transaction yet', async () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({ months: [compareMonth({ covered_from: null })] })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     await table()
     expect(within(details()).getByText(/^No counting account has a transaction yet\./)).toBeTruthy()
@@ -146,7 +146,7 @@ describe('CompareTable — the table', () => {
 
   it('keeps its table in a box that scrolls sideways inside the card', async () => {
     vi.mocked(fetchSpendingCompare).mockResolvedValue({ months: [compareMonth()] })
-    render(<CompareTable categories={CATEGORIES} />)
+    render(<CompareTable categories={CATEGORIES} version="1:0" />)
     openIt()
     const grid = await table()
     await waitFor(() => expect(grid.parentElement?.className).toContain('settings-scroll'))

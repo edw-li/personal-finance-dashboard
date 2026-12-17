@@ -18,6 +18,7 @@ vi.mock('../../../../api/spending', async (importOriginal) => ({
 import { fetchCategories } from '../../../../api/spending'
 import {
   deleteSpendingRule,
+  fetchSpendingCompare,
   fetchSpendingFeed,
   putCategoryMap,
   putSpendingAccount,
@@ -27,7 +28,7 @@ import { ConfirmProvider } from '../../../feedback/confirm'
 import ToastProvider from '../../../ToastProvider'
 import { PEOPLE } from '../fixtures.testing'
 import SpendingCard from './SpendingCard'
-import { CATEGORIES, feed, feedAccount, mapRow, spending } from './spendingFixtures.testing'
+import { CATEGORIES, compareMonth, feed, feedAccount, mapRow, spending } from './spendingFixtures.testing'
 
 // The Connections page's Spending card (spending-from-transactions spec §10) in each state, from a
 // stubbed GET /connections/spending. Invented institutions, categories and figures only.
@@ -264,3 +265,96 @@ function mapRuleForAlex() {
     target: 'take_home' as const, category_id: null, person_id: 1, transactions: 4,
   }
 }
+
+// The comparison follows the card's own writes (review finding 5): a switch, a list row or a removed
+// rule moves what the transactions come to, so a comparison already read is read again — at once
+// while it is open, on the next opening while it is closed — and the figures it had stay up while
+// the new ones are on the way.
+describe('SpendingCard — the comparison after the card’s own writes', () => {
+  const comparison = () => card().querySelector('details.connections-compare') as HTMLDetailsElement
+  const openCompare = () => {
+    const element = comparison()
+    element.open = true
+    fireEvent(element, new Event('toggle'))
+  }
+  const closeCompare = () => {
+    const element = comparison()
+    element.open = false
+    fireEvent(element, new Event('toggle'))
+  }
+  const groceriesCell = () =>
+    (within(comparison()).getByRole('table', { name: 'Entered and from transactions, by month' })
+      .querySelector('tbody tr td') as HTMLElement).textContent
+
+  async function openWithFirstFigures() {
+    vi.mocked(fetchSpendingCompare).mockResolvedValueOnce({ months: [compareMonth()] })
+    render(tree(1))
+    await screen.findByRole('table', { name: 'Which accounts count as spending' })
+    openCompare()
+    await waitFor(() => expect(groceriesCell()).toBe('$640.00 / $612.40, differs by $27.60'))
+    expect(fetchSpendingCompare).toHaveBeenCalledTimes(1)
+  }
+
+  const later = () => compareMonth({ rows: [{ category_id: 4, entered: '640.00', feed: '640.00' }] })
+
+  it('reads the open comparison again after the account switch is saved, keeping the old figures meanwhile', async () => {
+    await openWithFirstFigures()
+    let answer: (value: { months: ReturnType<typeof compareMonth>[] }) => void = () => {}
+    vi.mocked(fetchSpendingCompare).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
+    await waitFor(() => expect(fetchSpendingCompare).toHaveBeenCalledTimes(2))
+    // The re-read is out: the figures it had are still there, not a ghost.
+    expect(groceriesCell()).toBe('$640.00 / $612.40, differs by $27.60')
+    answer({ months: [later()] })
+    await waitFor(() => expect(groceriesCell()).toBe('$640.00 / $640.00'))
+  })
+
+  it('reads the open comparison again after a list row is saved', async () => {
+    await openWithFirstFigures()
+    vi.mocked(fetchSpendingCompare).mockResolvedValueOnce({ months: [later()] })
+    vi.mocked(putCategoryMap).mockResolvedValue(mapRow({ category_id: 6, chosen_by: 'you' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Where Plaid’s Food and drink · Groceries goes' }), {
+      target: { value: 'category:6' },
+    })
+    await waitFor(() => expect(fetchSpendingCompare).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(groceriesCell()).toBe('$640.00 / $640.00'))
+  })
+
+  it('reads the open comparison again after a rule is removed', async () => {
+    await openWithFirstFigures()
+    vi.mocked(fetchSpendingCompare).mockResolvedValueOnce({ months: [later()] })
+    vi.mocked(deleteSpendingRule).mockResolvedValue(undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the rule for Example Market' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove rule' }))
+    await waitFor(() => expect(fetchSpendingCompare).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(groceriesCell()).toBe('$640.00 / $640.00'))
+  })
+
+  it('reads a closed comparison again on its next opening, not before', async () => {
+    await openWithFirstFigures()
+    closeCompare()
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(fetchSpendingFeed).toHaveBeenCalledTimes(2))
+    expect(fetchSpendingCompare).toHaveBeenCalledTimes(1)
+    vi.mocked(fetchSpendingCompare).mockResolvedValueOnce({ months: [later()] })
+    openCompare()
+    await waitFor(() => expect(fetchSpendingCompare).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(groceriesCell()).toBe('$640.00 / $640.00'))
+    // Closing and opening with nothing new reads nothing.
+    closeCompare()
+    openCompare()
+    expect(fetchSpendingCompare).toHaveBeenCalledTimes(2)
+  })
+
+  it('never reads a comparison that was never opened', async () => {
+    render(tree(1))
+    await screen.findByRole('table', { name: 'Which accounts count as spending' })
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { counts: true }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
+    await waitFor(() => expect(fetchSpendingFeed).toHaveBeenCalledTimes(2))
+    expect(fetchSpendingCompare).not.toHaveBeenCalled()
+  })
+})

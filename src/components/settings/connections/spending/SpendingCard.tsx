@@ -37,6 +37,8 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(true)
   const seqRef = useRef(0)
+  // Bumped by each of the card's own writes: the comparison's figures follow them.
+  const [writes, setWrites] = useState(0)
 
   // A plain function over stable setters, called from the effect, Retry and every write (the house
   // idiom). Only the newest read is applied: a write's re-read outranks an older one still out. It
@@ -84,6 +86,7 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
             },
           },
     )
+    setWrites((count) => count + 1)
     void load()
   }
   const withRow = (saved: CategoryMapRow) => {
@@ -95,7 +98,13 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
             card: { ...current.card, category_map: current.card.category_map.map((row) => (row.pfc === saved.pfc ? saved : row)) },
           },
     )
+    setWrites((count) => count + 1)
     void load()
+  }
+  /** A rule went, or may have (a refusal still reads again). */
+  const afterRuleRemoval = () => {
+    setWrites((count) => count + 1)
+    return load()
   }
 
   return (
@@ -130,8 +139,8 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
               {card.category_map.length > 0 && (
                 <CategoryMapList rows={card.category_map} categories={categories} onSaved={withRow} />
               )}
-              <RulesList rules={card.rules} categories={categories} people={people} onRemoved={load} />
-              <CompareTable categories={categories} />
+              <RulesList rules={card.rules} categories={categories} people={people} onRemoved={afterRuleRemoval} />
+              <CompareTable categories={categories} version={`${refreshKey}:${writes}`} />
             </div>
           )
         }}
