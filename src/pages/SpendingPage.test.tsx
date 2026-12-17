@@ -1663,6 +1663,20 @@ describe('SpendingPage — the Transactions view', () => {
     expect(location().searchParams.get('month')).toBe('2026-11')
   })
 
+  it.each([
+    ['empty', ''],
+    ['zero', '0'],
+    ['written with an exponent', '1e3'],
+    ['padded with spaces', '%204%20'],
+    ['negative', '-4'],
+    ['fractional', '4.5'],
+  ])('ignores a category that is %s', async (_, raw) => {
+    renderPage(`/spending?section=transactions&month=2026-11&category=${raw}`)
+    await screen.findByText('Example Market')
+    expect(fetched.mock.calls.every(([query]) => query === undefined || !('categoryId' in query))).toBe(true)
+    expect(screen.queryByRole('button', { name: /^Remove the .* filter$/ })).toBeNull()
+  })
+
   it('ignores a state the list does not know', async () => {
     renderPage('/spending?section=transactions&month=2026-11&state=sideways')
     await screen.findByText('Example Market')

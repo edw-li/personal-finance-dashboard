@@ -229,6 +229,8 @@ export default function SpendingPage() {
   // latter the page's one category. All is the address without a state.
   const stateParam = params.get('state')
   const transactionState: TransactionState = TRANSACTION_STATES.find((s) => s === stateParam) ?? 'all'
+  // An id as the server writes one, digits only: '', '0', '1e3' and ' 4 ' are no category.
+  const transactionCategory = categoryParam !== null && /^[1-9]\d*$/.test(categoryParam) ? Number(categoryParam) : null
   const setTransactionParam = (key: 'state' | 'category', value: string | null) => {
     const next = new URLSearchParams(params)
     if (value === null) next.delete(key)
@@ -1241,7 +1243,7 @@ export default function SpendingPage() {
             onMonth={(month) => setScope({ month })}
             state={transactionState}
             onState={(state) => setTransactionParam('state', state === 'all' ? null : state)}
-            categoryId={categoryId !== undefined && Number.isInteger(categoryId) ? categoryId : null}
+            categoryId={transactionCategory}
             onCategoryId={(id) => setTransactionParam('category', id === null ? null : String(id))}
             categories={matrix?.categories ?? []}
           />
