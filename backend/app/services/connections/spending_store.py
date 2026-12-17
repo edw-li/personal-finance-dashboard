@@ -1,0 +1,345 @@
+"""The database side of placing and of the month's spending proposal (2026-12-17 spending from
+transactions spec §6, §7, §7.1, §7.2).
+
+placing.py and spending_proposal.py decide; this module gathers what they decide from: the
+reader's rules and category list, which categories and people still exist, whether each
+external account counts, whose login each account hangs from, the month's stored
+transactions, and one fact per live login. The recorder, the month route and the transactions
+list all read through it, so what the job writes, what the wizard fills and what the list shows
+cannot differ.
+
+Which logins are live and of this server's environment is store.py's rule, not a second one.
+Two of its halves are used apart here: a login that is removed keeps counting for the
+transactions it already holds (a month already worked out stays explainable, §5.2), but a
+login of the other Plaid environment never reaches the books (§3.7), so its rows are placed for
+the list and left out of every month's figures.
+
+A reference to a category or a person that no longer exists is read as absent (placing.py), so
+a row the start-of-read prune has not reached yet places as it will once pruned. Read-only:
+nothing here writes or commits.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    BankTransaction,
+    BankTransactionFeed,
+    Connection,
+    ConnectionAccount,
+    MonthlyCashflow,
+    MonthlySpending,
+    MonthReview,
+    Person,
+    SpendingCategory,
+    SpendingCategoryMap,
+    SpendingRule,
+    SpendingSyncMonth,
+)
+from app.services import clock
+from app.services.connections.feed_accounts import counting_by_account
+from app.services.connections.placing import MapRow, Placement, Rule, Txn, place
+from app.services.connections.spending_proposal import FeedFact, SpendingProposal, build_proposal
+from app.services.connections.store import _login_is_read, _of_this_environment
+from app.services.money import require_first_of_month
+
+ZERO = Decimal("0")
+
+
+@dataclass(frozen=True)
+class PlacingContext:
+    rules: tuple[Rule, ...]
+    category_map: Mapping[str, MapRow]
+    categories: frozenset[int]  # every category id that exists
+    category_order: tuple[int, ...]  # all categories, in the reader's order
+    people: frozenset[int]
+    counts: Mapping[int, bool]  # connection_account_id -> counts
+    owners: Mapping[int, int | None]  # connection_account_id -> the login's person
+
+
+@dataclass(frozen=True)
+class StoredSpending:
+    """What the month's books hold."""
+
+    amounts: Mapping[int, Decimal]  # category_id -> stored amount
+    take_home: Decimal | None  # None with no cashflow row
+    take_home_by_person: Mapping[int, Decimal]
+
+
+@dataclass(frozen=True)
+class MonthSpending:
+    proposal: SpendingProposal
+    stored: StoredSpending
+    recorded_automatically: bool
+    recorded_on: date | None  # the product day of the marker's recorded_at
+    differs: int
+
+
+async def load_context(db: AsyncSession) -> PlacingContext:
+    """Everything `place` needs besides the transaction itself, read once for any number of
+    transactions."""
+    rules = tuple(
+        Rule(
+            id=row.id,
+            match=row.match,
+            pattern=row.pattern,
+            target=row.target,
+            category_id=row.category_id,
+            person_id=row.person_id,
+        )
+        for row in (await db.execute(select(SpendingRule).order_by(SpendingRule.id))).scalars()
+    )
+    category_map = {
+        row.pfc: MapRow(target=row.target, category_id=row.category_id, chosen_by=row.chosen_by)
+        for row in (await db.execute(select(SpendingCategoryMap))).scalars()
+    }
+    order = tuple(
+        (
+            await db.execute(
+                select(SpendingCategory.id).order_by(
+                    SpendingCategory.sort_order, SpendingCategory.id
+                )
+            )
+        ).scalars()
+    )
+    people = frozenset((await db.execute(select(Person.id))).scalars())
+    owners = dict(
+        (
+            await db.execute(
+                select(ConnectionAccount.id, Connection.person_id).join(
+                    Connection, Connection.id == ConnectionAccount.connection_id
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    return PlacingContext(
+        rules=rules,
+        category_map=category_map,
+        categories=frozenset(order),
+        category_order=order,
+        people=people,
+        counts=await counting_by_account(db),
+        owners=owners,
+    )
+
+
+def as_txn(row: BankTransaction) -> Txn:
+    return Txn(
+        id=row.id,
+        connection_account_id=row.connection_account_id,
+        spent_on=row.spent_on,
+        amount=row.amount,
+        currency=row.currency,
+        description=row.description,
+        merchant=row.merchant,
+        pfc_primary=row.pfc_primary,
+        pfc_detailed=row.pfc_detailed,
+        decision=row.decision,
+        decision_category_id=row.decision_category_id,
+        decision_person_id=row.decision_person_id,
+    )
+
+
+def place_row(ctx: PlacingContext, row: BankTransaction) -> Placement:
+    """Where a stored transaction goes. One added by hand has no account: it always counts
+    and has no login to lend take-home a person."""
+    account_id = row.connection_account_id
+    return place(
+        as_txn(row),
+        # Every stored row's account exists (the foreign key cascades), so the fallback is
+        # never read; were it, not counting is the side that cannot inflate a month.
+        counts=True if account_id is None else ctx.counts.get(account_id, False),
+        owner_person_id=None if account_id is None else ctx.owners.get(account_id),
+        rules=ctx.rules,
+        category_map=ctx.category_map,
+        categories=ctx.categories,
+        people=ctx.people,
+    )
+
+
+def _next_month(month: date) -> date:
+    return (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+async def placed_month(
+    db: AsyncSession, ctx: PlacingContext, month: date
+) -> list[tuple[BankTransaction, Placement]]:
+    """Every stored transaction whose `spent_on` falls in `month`, with its placement, oldest
+    first."""
+    month = month.replace(day=1)
+    rows = (
+        await db.execute(
+            select(BankTransaction)
+            .where(BankTransaction.spent_on >= month, BankTransaction.spent_on < _next_month(month))
+            .order_by(BankTransaction.spent_on, BankTransaction.id)
+        )
+    ).scalars()
+    return [(row, place_row(ctx, row)) for row in rows]
+
+
+async def placed_all(
+    db: AsyncSession, ctx: PlacingContext
+) -> list[tuple[BankTransaction, Placement]]:
+    """Every stored transaction with its placement, oldest first."""
+    rows = (
+        await db.execute(
+            select(BankTransaction).order_by(BankTransaction.spent_on, BankTransaction.id)
+        )
+    ).scalars()
+    return [(row, place_row(ctx, row)) for row in rows]
+
+
+async def feed_facts(db: AsyncSession) -> list[FeedFact]:
+    """One fact per live Plaid login of this environment, in login order: its status, its feed
+    row's status and last read (None without a feed row), and how many of its accounts
+    count."""
+    logins = (
+        await db.execute(
+            select(Connection, BankTransactionFeed.status, BankTransactionFeed.read_at)
+            .outerjoin(BankTransactionFeed, BankTransactionFeed.connection_id == Connection.id)
+            .where(_login_is_read(), Connection.provider == "plaid")
+            .order_by(Connection.id)
+        )
+    ).all()
+    if not logins:
+        return []
+    counting = await counting_by_account(db)
+    per_login: dict[int, int] = {}
+    for account_id, connection_id in (
+        await db.execute(
+            select(ConnectionAccount.id, ConnectionAccount.connection_id).where(
+                ConnectionAccount.connection_id.in_([login.id for login, _, _ in logins])
+            )
+        )
+    ).tuples():
+        if counting.get(account_id, False):
+            per_login[connection_id] = per_login.get(connection_id, 0) + 1
+    return [
+        FeedFact(
+            connection_id=login.id,
+            institution_name=login.institution_name,
+            login_status=login.status,
+            feed_status=status,
+            read_at=read_at,
+            counting_accounts=per_login.get(login.id, 0),
+        )
+        for login, status, read_at in logins
+    ]
+
+
+async def _other_environment_accounts(db: AsyncSession) -> set[int]:
+    """External accounts under logins of the other Plaid environment: their stored rows are
+    never part of a month's figures (spec §3.7)."""
+    return set(
+        (
+            await db.execute(
+                select(ConnectionAccount.id)
+                .join(Connection, Connection.id == ConnectionAccount.connection_id)
+                .where(~_of_this_environment())
+            )
+        ).scalars()
+    )
+
+
+async def _stored(db: AsyncSession, month: date) -> StoredSpending:
+    amounts = dict(
+        (
+            await db.execute(
+                select(MonthlySpending.category_id, MonthlySpending.amount).where(
+                    MonthlySpending.month == month
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    cashflow = await db.get(MonthlyCashflow, month, populate_existing=True)
+    by_person = (
+        {}
+        if cashflow is None or not cashflow.net_pay_by_person
+        else {int(key): Decimal(str(value)) for key, value in cashflow.net_pay_by_person.items()}
+    )
+    return StoredSpending(
+        amounts=amounts,
+        take_home=None if cashflow is None else cashflow.net_pay,
+        take_home_by_person=by_person,
+    )
+
+
+def _differs(proposal: SpendingProposal, stored: StoredSpending, *, job_wrote: bool) -> int:
+    """§7: the lines whose value is not the stored amount (no row reads as 0.00, a blank box),
+    and, only for a month the job wrote, stored amounts no line stands behind any more. A
+    typed month's other categories are the reader's business."""
+    if not proposal.active:
+        return 0
+    lines = {line.category_id: line.value for line in proposal.lines}
+    count = sum(1 for cid, value in lines.items() if stored.amounts.get(cid, ZERO) != value)
+    if job_wrote:
+        count += sum(
+            1 for cid, value in stored.amounts.items() if cid not in lines and value != ZERO
+        )
+    return count
+
+
+def _product_day(moment: datetime) -> date:
+    return moment.astimezone(ZoneInfo(clock.PRODUCT_TIMEZONE)).date()
+
+
+def _moment_on(day: date) -> datetime:
+    """Now's wall-clock time on `day`, the product day being asked about: the real instant
+    when `day` is today, and under the dev override or a pinned test day the same time on
+    that day, so "how long since the last read" is counted from the day every other rule
+    reads (clock.change_stamp's reasoning)."""
+    now = clock.product_now()
+    if now.date() == day:
+        return now.astimezone(UTC)
+    return datetime.combine(day, now.timetz()).astimezone(UTC)
+
+
+async def load_spending_proposal(
+    db: AsyncSession, month: date, *, today: date | None = None, now: datetime | None = None
+) -> MonthSpending:
+    """The proposal for `month` beside what its books hold, with §7's flags. `today` is the
+    product day and `now` the moment (both default to the product clock's)."""
+    require_first_of_month(month)
+    today = clock.product_today() if today is None else today
+    now = _moment_on(today) if now is None else now
+    ctx = await load_context(db)
+    elsewhere = await _other_environment_accounts(db)
+    placed = [
+        (as_txn(row), placement)
+        for row, placement in await placed_month(db, ctx, month)
+        if row.connection_account_id not in elsewhere
+    ]
+    proposal = build_proposal(
+        month,
+        today=today,
+        now=now,
+        placed=placed,
+        category_order=ctx.category_order,
+        feeds=await feed_facts(db),
+    )
+    stored = await _stored(db, month)
+    marker = await db.get(SpendingSyncMonth, month, populate_existing=True)
+    review = await db.get(MonthReview, month, populate_existing=True)
+    recorded_automatically = (
+        marker is not None
+        and bool(stored.amounts)
+        and marker.reader_saved_at is None
+        and review is None
+    )
+    return MonthSpending(
+        proposal=proposal,
+        stored=stored,
+        recorded_automatically=recorded_automatically,
+        recorded_on=None if marker is None else _product_day(marker.recorded_at),
+        differs=_differs(proposal, stored, job_wrote=recorded_automatically),
+    )

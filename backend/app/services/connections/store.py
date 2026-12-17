@@ -68,12 +68,18 @@ class MonthProposal:
     summary: dict[str, int]
 
 
-def _login_is_read():
-    """Logins whose feeds count: not removed, and for Plaid only the server's environment (a
-    sandbox login's figures must never reach real books, spec §3.7)."""
-    return (Connection.status != "removed") & or_(
+def _of_this_environment():
+    """Logins whose figures may reach these books at all: every SnapTrade login, and for Plaid
+    only the server's environment (a sandbox login's figures must never reach real books,
+    spec §3.7)."""
+    return or_(
         Connection.provider != "plaid", Connection.environment == settings.resolved_plaid_env
     )
+
+
+def _login_is_read():
+    """Logins whose feeds count: not removed, and of this environment."""
+    return (Connection.status != "removed") & _of_this_environment()
 
 
 async def _snapshot(db: AsyncSession, month: date) -> tuple[NetWorthSnapshot | None, dict | None]:
