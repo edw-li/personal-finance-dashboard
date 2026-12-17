@@ -26,7 +26,8 @@ An unexpected exception is logged by its class name and the login's id only.
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import delete, select
@@ -78,6 +79,17 @@ PLACEHOLDER_NAMES = frozenset({"Unknown institution", "Unknown brokerage"})
 class SyncBusy(Exception):
     def __init__(self) -> None:
         super().__init__("A read of the linked accounts is already running.")
+
+
+@asynccontextmanager
+async def exclusive() -> AsyncIterator[None]:
+    """Hold the one-read-at-a-time lock around work that must not interleave with a run (the
+    API's reconcile and removal): a run that re-read a login between a removal's check and its
+    write would mark it active again. Refuses at once with SyncBusy, as run_sync does."""
+    if _LOCK.locked():
+        raise SyncBusy()
+    async with _LOCK:
+        yield
 
 
 def _entry(
@@ -358,11 +370,12 @@ async def _sync_plaid(
     return entries
 
 
-async def _sync_snaptrade(
+async def sync_snaptrade(
     db: AsyncSession, client: SnapTradeClient, *, today: date, now: datetime
 ) -> tuple[list[dict], str | None]:
     """Every SnapTrade login from one listing. Returns the entries and, when the listing itself
-    failed, its sentence (then every known login is recorded as missed)."""
+    failed, its sentence (then every known login is recorded as missed). Also the API's
+    reconcile after the portal, which holds `exclusive()` around it."""
     known = (
         await db.execute(
             select(
@@ -480,7 +493,7 @@ async def _run(db: AsyncSession, *, trigger: str, actor: str | None) -> dict:
         if plaid is not None:
             entries += await _sync_plaid(db, plaid, today=today, now=at, skipped=skipped)
         if snaptrade is not None:
-            listed, error = await _sync_snaptrade(db, snaptrade, today=today, now=at)
+            listed, error = await sync_snaptrade(db, snaptrade, today=today, now=at)
             entries += listed
         await _drop_old_readings(db, today)
         await db.commit()
