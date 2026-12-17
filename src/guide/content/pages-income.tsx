@@ -666,7 +666,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Pin and share a scenario',
         where: 'Taxes → What-if',
         steps: [
-          'Type a name and press **Pin this scenario** — three per page, kept in this browser, knobs only.',
+          'Under **Keep this scenario**, at the foot of the result card, type a name and press **Pin this scenario** — three per page, kept in this browser, knobs only.',
           '**Copy link** copies the live scenario’s address; a pin is never part of a link.',
         ],
         to: '/taxes?section=whatif',
