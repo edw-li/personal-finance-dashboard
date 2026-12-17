@@ -18,6 +18,8 @@ from app.models import (
     AccountRule,
     AppSetting,
     BalanceReading,
+    BankTransaction,
+    BankTransactionFeed,
     Connection,
     ConnectionAccount,
 )
@@ -39,14 +41,26 @@ from tests.connections_factories import (
     plaid_account,
     plaid_answer,
     plaid_error,
+    plaid_sync_page,
+    plaid_transaction,
     reading,
     snaptrade_account,
     snaptrade_login,
 )
 
 TODAY = date(2027, 1, 14)  # past the window: these tests are about reading, not recording
-RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "error"}
-ENTRY_KEYS = {"connection_id", "provider", "institution_name", "ok", "accounts", "error"}
+RUN_KEYS = {"at", "trigger", "ok", "duration_ms", "connections", "month", "spending", "error"}
+ENTRY_KEYS = {
+    "connection_id",
+    "provider",
+    "institution_name",
+    "ok",
+    "accounts",
+    "error",
+    "transactions",
+}
+# A login whose transactions were read and had nothing new (FakeProviders' default answer).
+NOTHING_NEW = {"added": 0, "changed": 0, "removed": 0, "error": None}
 
 
 @pytest.fixture
@@ -161,6 +175,7 @@ async def test_every_login_read_is_recorded_with_its_accounts(db, fake, monkeypa
             "ok": True,
             "accounts": 2,
             "error": None,
+            "transactions": NOTHING_NEW,
         },
         {
             "connection_id": card.id,
@@ -169,6 +184,7 @@ async def test_every_login_read_is_recorded_with_its_accounts(db, fake, monkeypa
             "ok": True,
             "accounts": 1,
             "error": None,
+            "transactions": NOTHING_NEW,
         },
     ]
     assert await read_last_run(db) == record
@@ -385,7 +401,13 @@ async def test_balances_plaid_last_refreshed_days_ago_are_not_read_as_todays(db,
     recent = clock.product_now() - sync.STALE_AFTER + timedelta(hours=1)
     fake.plaid_refreshed["access-one"] = recent.isoformat()
     record = await run_sync(db, trigger="scheduled")
-    assert record["connections"][0] == {**entry, "ok": True, "accounts": 1, "error": None}
+    assert record["connections"][0] == {
+        **entry,
+        "ok": True,
+        "accounts": 1,
+        "error": None,
+        "transactions": NOTHING_NEW,
+    }
     assert await readings_of(db, row.id) == [(TODAY, D("10.00"))]
     assert (await fresh(db, Connection, bank.id)).status == "active"
 
@@ -595,8 +617,9 @@ async def test_a_login_of_the_other_plaid_environment_is_skipped_and_reported(
     )
     assert read["connection_id"] == real.id and read["ok"] is True
     assert record["ok"] is True  # every ATTEMPTED login read
-    # One login asked (its balances, then how fresh they are); the other never.
-    assert fake.paths() == ["/accounts/get", "/item/get"]
+    # One login asked (its balances, then how fresh they are, then its transactions); the
+    # other never.
+    assert fake.paths() == ["/accounts/get", "/item/get", "/transactions/sync"]
     assert (await fresh(db, Connection, sandbox.id)).last_attempt_at is None
 
 
@@ -708,6 +731,7 @@ async def test_a_new_snaptrade_login_is_created_and_read(db, fake, monkeypatch):
             "ok": True,
             "accounts": 1,
             "error": None,
+            "transactions": None,
         }
     ]
     assert fake.paths().count("/authorizations") == 1
@@ -865,3 +889,190 @@ async def test_auto_record_off_runs_no_recorder(db, fake, monkeypatch):
     fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
     record = await run_sync(db, trigger="scheduled")
     assert record["month"] is None
+
+
+# --- transactions in the read (2026-12-17 spending-from-transactions spec §5.2, §5.3) -------
+
+
+async def test_each_login_read_has_its_transactions_pulled_and_recorded(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    configure_snaptrade(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await login(db, "item-2", institution="Sample Bank", token="access-two")
+    await db.commit()
+    bank_id = bank.id  # a failing login's rollback expires every object the session holds
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    fake.plaid["access-two"] = plaid_error("ITEM_LOGIN_REQUIRED", display="Sign in again.")
+    fake.transaction_pages["access-one"] = [
+        plaid_sync_page(
+            added=[
+                plaid_transaction("t-1", "a-1", "54.10"),
+                plaid_transaction("t-2", "a-1", "12.00"),
+            ],
+            next_cursor="cursor-9",
+        )
+    ]
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 100)]
+
+    record = await run_sync(db, trigger="scheduled")
+
+    read, failed, brokerage = record["connections"]
+    assert read["transactions"] == {"added": 2, "changed": 0, "removed": 0, "error": None}
+    # A login whose balances read failed is not pulled, and neither is another provider's.
+    assert failed["ok"] is False and failed["transactions"] is None
+    assert "access-two" not in fake.sync_cursors
+    assert brokerage["provider"] == "snaptrade" and brokerage["transactions"] is None
+    assert record["spending"] is None  # the recorder had nothing to say
+    assert await read_last_run(db) == record
+    stored = (await db.execute(select(BankTransaction.external_id))).scalars().all()
+    assert sorted(stored) == ["t-1", "t-2"]
+    stream = await db.get(BankTransactionFeed, bank_id, populate_existing=True)
+    assert (stream.cursor, stream.status, stream.detail) == ("cursor-9", "complete", None)
+
+
+async def test_a_login_of_the_other_environment_is_never_pulled(db, fake, monkeypatch):
+    configure_plaid(monkeypatch, "production")
+    await login(db, "item-s", environment="sandbox", token="access-sandbox")
+    await db.commit()
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0]["transactions"] is None
+    assert fake.requests == []
+
+
+async def test_a_login_the_read_found_not_active_is_not_pulled(db, fake, monkeypatch):
+    """Plaid answered, but the login is broken: its balances were not read, so neither are its
+    transactions."""
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    answer = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    answer["item"]["error"] = {"error_code": "ITEM_LOGIN_REQUIRED", "display_message": None}
+    fake.plaid["access-one"] = answer
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0]["transactions"] is None
+    assert "/transactions/sync" not in fake.paths()
+
+
+async def test_a_failed_pull_changes_nothing_about_the_login_or_the_run(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    first = await login(db, "item-1", token="access-one")
+    second = await login(db, "item-2", institution="Sample Bank", token="access-two")
+    await db.commit()
+    ids = (first.id, second.id)
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    fake.plaid["access-two"] = plaid_answer("item-2", [plaid_account("b-1", 20)])
+    fake.transaction_pages["access-one"] = [httpx.Response(503)]
+    fake.transaction_pages["access-two"] = [
+        plaid_sync_page(added=[plaid_transaction("t-1", "b-1", "8.00")])
+    ]
+
+    record = await run_sync(db, trigger="scheduled")
+
+    assert (record["ok"], record["error"]) == (True, None)
+    broken, fine = record["connections"]
+    sentence = "Plaid answered with an error (HTTP 503)."
+    assert (broken["ok"], broken["accounts"], broken["error"]) == (True, 1, None)
+    assert broken["transactions"] == {"added": 0, "changed": 0, "removed": 0, "error": sentence}
+    assert fine["transactions"] == {"added": 1, "changed": 0, "removed": 0, "error": None}
+    connection = await fresh(db, Connection, ids[0])
+    assert (connection.status, connection.status_detail) == ("active", None)
+    # The balances read was committed before the pull and stands.
+    row = (await accounts_of(db, ids[0]))["a-1"]
+    assert await readings_of(db, row.id) == [(TODAY, D("10.00"))]
+    stream = await db.get(BankTransactionFeed, ids[0], populate_existing=True)
+    assert stream.detail == sentence
+    stored = (await db.execute(select(BankTransaction.external_id))).scalars().all()
+    assert stored == ["t-1"]
+
+
+async def test_the_spending_recorder_runs_after_the_month_and_its_answer_is_recorded(
+    db, fake, monkeypatch
+):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    calls = []
+
+    async def month(db, *, today, actor):
+        calls.append("month")
+        return None
+
+    async def spending(db, *, today, actor):
+        calls.append(("spending", today, actor))
+        return {"month": "2026-12-01", "action": "none", "detail": "Nothing yet.", "batch_id": None}
+
+    monkeypatch.setattr(sync, "record_month", month)
+    monkeypatch.setattr(sync, "record_spending", spending)
+    record = await run_sync(db, trigger="manual", actor="alex")
+    assert calls == ["month", ("spending", TODAY, "alex")]
+    assert record["spending"] == {
+        "month": "2026-12-01",
+        "action": "none",
+        "detail": "Nothing yet.",
+        "batch_id": None,
+    }
+    assert (await read_last_run(db))["spending"] == record["spending"]
+
+
+async def test_a_spending_recorder_that_raises_fails_the_run_without_escaping(
+    db, fake, monkeypatch, caplog
+):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+
+    async def broken(db, *, today, actor):
+        raise RuntimeError("the recorder failed")
+
+    monkeypatch.setattr(sync, "record_spending", broken)
+    caplog.set_level(logging.DEBUG)
+    record = await run_sync(db, trigger="scheduled")
+    assert (record["ok"], record["error"], record["spending"]) == (False, sync.RUN_FAILED, None)
+    assert record["connections"][0]["ok"] is True
+    assert (await read_last_run(db))["error"] == sync.RUN_FAILED
+    assert any("RuntimeError" in log.getMessage() for log in caplog.records)
+
+
+async def test_sync_one_pulls_the_transactions_of_a_login_it_read(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    fake.transaction_pages["access-one"] = [
+        plaid_sync_page(added=[plaid_transaction("t-1", "a-1", "8.00")])
+    ]
+    entry = await sync_one(db, bank, today=TODAY, now=clock.product_now())
+    assert set(entry) == ENTRY_KEYS
+    assert entry["transactions"] == {"added": 1, "changed": 0, "removed": 0, "error": None}
+    await db.rollback()  # proves it was committed
+    assert (await db.execute(select(BankTransaction.external_id))).scalars().all() == ["t-1"]
+
+
+async def test_sync_one_does_not_pull_a_login_whose_read_failed(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_error("ITEM_LOGIN_REQUIRED", display="Sign in again.")
+    entry = await sync_one(db, bank, today=TODAY, now=clock.product_now())
+    assert (entry["ok"], entry["transactions"]) == (False, None)
+    assert "/transactions/sync" not in fake.paths()
+
+
+async def test_sync_one_of_another_environment_or_provider_carries_no_transactions(
+    db, fake, monkeypatch
+):
+    configure_plaid(monkeypatch, "production")
+    configure_snaptrade(monkeypatch)
+    sandbox = await login(db, "item-s", environment="sandbox", token="access-sandbox")
+    brokerage = await login(db, "auth-1", provider="snaptrade")
+    await db.commit()
+    fake.authorizations = [snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 10)]
+    now = clock.product_now()
+    assert (await sync_one(db, sandbox, today=TODAY, now=now))["transactions"] is None
+    entry = await sync_one(db, brokerage, today=TODAY, now=now)
+    assert (entry["ok"], entry["transactions"]) == (True, None)
+    assert "/transactions/sync" not in fake.paths()

@@ -9,9 +9,13 @@ run_sync reads every linked login once, one login at a time, and records what ha
    decrypted, fetched and applied. A login of the other environment is skipped and reported.
 4. SnapTrade, when configured: one listing. A login not seen before is created; a known one
    the listing no longer has needs a reconnect; a removed one stays removed.
-5. Each login commits on its own, so a failure loses nothing already read.
+5. Each login commits on its own, so a failure loses nothing already read. A Plaid login read
+   and left `active` then has its transactions pulled (transactions.py, 2026-12-17
+   spending-from-transactions spec §5.3), in a transaction of their own: a pull that fails
+   changes nothing about the login, its balances or the run's `ok`.
 6. Readings older than READING_RETENTION_DAYS are deleted.
-7. The automatic month record (recorder.py), when enabled.
+7. The automatic month record (recorder.py), when enabled, then the month's spending
+   (spending_recorder.py).
 8. The run record is stored (runs.py). A run with no provider configured and no logins
    stores nothing and writes nothing at all.
 
@@ -50,6 +54,8 @@ from app.services.connections.providers.plaid import PlaidClient
 from app.services.connections.providers.snaptrade import SnapTradeClient
 from app.services.connections.recorder import record_month
 from app.services.connections.runs import record_run
+from app.services.connections.spending_recorder import record_spending
+from app.services.connections.transactions import pull_transactions
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +112,8 @@ def _entry(
     accounts: int = 0,
     error: str | None = None,
 ) -> dict:
-    """One login's line in the run record (§7 step 9)."""
+    """One login's line in the run record (§7 step 9). `transactions` is the pull's answer
+    for a Plaid login read this run (_with_transactions), None for every other entry."""
     return {
         "connection_id": connection_id,
         "provider": provider,
@@ -114,7 +121,24 @@ def _entry(
         "ok": error is None,
         "accounts": accounts,
         "error": error,
+        "transactions": None,
     }
+
+
+async def _with_transactions(
+    db: AsyncSession, client: PlaidClient, connection: Connection, entry: dict, *, now: datetime
+) -> dict:
+    """Pull the transactions of a Plaid login whose balances were just read and committed,
+    when the read left it `active` (an entry is ok exactly then: _attempt reports the login's
+    own sentence otherwise). The pull's failure is its own: the entry's `ok`, `accounts` and
+    `error` are the balances read's and stay so."""
+    if not entry["ok"]:
+        return entry
+    pulled = await pull_transactions(db, client, connection, now=now)
+    entry["transactions"] = {
+        key: value for key, value in pulled.items() if key not in ("connection_id", "ok")
+    }
+    return entry
 
 
 def _other_environment(environment: str, resolved: str) -> str:
@@ -367,14 +391,16 @@ async def sync_one(db: AsyncSession, connection: Connection, *, today: date, now
             sentence = _other_environment(connection.environment, plaid.environment)
             return _entry(connection.id, provider, connection.institution_name, error=sentence)
         read = _plaid_reader(plaid, connection)
-    else:
-        snaptrade = factory.snaptrade_client()
-        if snaptrade is None:
-            return _entry(
-                connection.id, provider, connection.institution_name, error=NOT_SET_UP[provider]
-            )
-        read = _snaptrade_reader(snaptrade, connection)
-    return await _attempt(db, connection, read, today=today, now=now)
+        entry = await _attempt(db, connection, read, today=today, now=now)
+        return await _with_transactions(db, plaid, connection, entry, now=now)
+    snaptrade = factory.snaptrade_client()
+    if snaptrade is None:
+        return _entry(
+            connection.id, provider, connection.institution_name, error=NOT_SET_UP[provider]
+        )
+    return await _attempt(
+        db, connection, _snaptrade_reader(snaptrade, connection), today=today, now=now
+    )
 
 
 async def _sync_plaid(
@@ -399,7 +425,8 @@ async def _sync_plaid(
         connection = await db.get(Connection, connection_id, populate_existing=True)
         assert connection is not None
         read = _plaid_reader(client, connection)
-        entries.append(await _attempt(db, connection, read, today=today, now=now))
+        entry = await _attempt(db, connection, read, today=today, now=now)
+        entries.append(await _with_transactions(db, client, connection, entry, now=now))
     return entries
 
 
@@ -520,12 +547,13 @@ async def _run(db: AsyncSession, *, trigger: str, actor: str | None) -> dict:
     entries: list[dict] = []
     skipped: set[int] = set()
     month: dict | None = None
+    spending: dict | None = None
     error: str | None = None
 
     if plaid is None and snaptrade is None:
         if await db.scalar(select(Connection.id).limit(1)) is None:
             await db.commit()  # end the read's transaction; nothing was written
-            return _record(at, trigger, started, entries, skipped, month, error)
+            return _record(at, trigger, started, entries, skipped, month, spending, error)
 
     try:
         await prune_dangling(db)
@@ -538,12 +566,13 @@ async def _run(db: AsyncSession, *, trigger: str, actor: str | None) -> dict:
         await _drop_old_readings(db, today)
         await db.commit()
         month = await record_month(db, today=today, actor=actor)
+        spending = await record_spending(db, today=today, actor=actor)
     except Exception as exc:
         await db.rollback()
         logger.error("account sync stopped early (%s)", type(exc).__name__)
         error = RUN_FAILED
 
-    record = _record(at, trigger, started, entries, skipped, month, error)
+    record = _record(at, trigger, started, entries, skipped, month, spending, error)
     await record_run(db, record)
     await db.commit()
     return record
@@ -556,6 +585,7 @@ def _record(
     entries: list[dict],
     skipped: set[int],
     month: dict | None,
+    spending: dict | None,
     error: str | None,
 ) -> dict:
     attempted = [entry for entry in entries if entry["connection_id"] not in skipped]
@@ -566,5 +596,6 @@ def _record(
         "duration_ms": int((time.monotonic() - started) * 1000),
         "connections": entries,
         "month": month,
+        "spending": spending,
         "error": error,
     }
