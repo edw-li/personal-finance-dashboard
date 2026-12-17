@@ -13,8 +13,8 @@ const TRIGGERS: Record<string, string> = {
 
 /**
  * Recent reads (2026-12-17 account connections spec §11.6): the stored runs, newest first — when, what
- * started it, how many logins read, what failed and why, and what it did to the month. Folded away:
- * the sentence under the page's title already says the last read.
+ * started it, how many logins read, what failed and why, what it did to the month and to last month's
+ * spending. Folded away: the sentence under the page's title already says the last read.
  */
 export default function RecentReads({ runs }: { runs: SyncRunOut[] }) {
   return (
@@ -41,6 +41,9 @@ export default function RecentReads({ runs }: { runs: SyncRunOut[] }) {
                 ))}
                 {run.error && <span className="connections-run-failure">{run.error}</span>}
                 {run.month?.detail && <span className="settings-note">{run.month.detail}</span>}
+                {/* The spending recorder's own sentence (spending-from-transactions spec §10.6): the
+                    month's two parts are recorded on different days, so each says its own line. */}
+                {run.spending?.detail && <span className="settings-note">{run.spending.detail}</span>}
               </li>
             )
           })}
