@@ -1868,7 +1868,10 @@ async function settingsWalk() {
     className: cat.className,
     collapse: cat.collapse,
   })
-  check('the grip column comes first and the Sort column is gone', same(cat.gripHead, ['reorder-grip-cell', 'true']) && same(cat.heads, ['', 'Category', 'Kind', 'Status', '']), {
+  // Quiet rows (2026-12-16 secondary tabs UX spec §3.4): the Status column stands only while a listed
+  // category is retired.
+  const catHeads = ['', 'Category', 'Kind', ...(categories.some((c) => !c.is_active) ? ['Status'] : []), '']
+  check('the grip column comes first and the Sort column is gone', same(cat.gripHead, ['reorder-grip-cell', 'true']) && same(cat.heads, catHeads), {
     gripHead: cat.gripHead,
     heads: cat.heads,
   })
@@ -2019,7 +2022,11 @@ async function settingsWalk() {
     className: roster.className,
     collapse: roster.collapse,
   })
-  check('columns: grip · Account · Owner · Roll-up · Status · actions — no Group, no Sort', same(roster.gripHead, ['reorder-grip-cell', 'true']) && same(roster.heads, ['', 'Account', 'Owner', 'Roll-up', 'Status', '']), roster.heads)
+  // Quiet rows (2026-12-16 secondary tabs UX spec §3.4): the Status column stands only while a listed
+  // account is retired, and a group heading spans the columns drawn.
+  const anyRetired = accounts.some((a) => !a.is_active)
+  const accHeads = ['', 'Account', 'Owner', 'Roll-up', ...(anyRetired ? ['Status'] : []), '']
+  check('columns: grip · Account · Owner · Roll-up · (Status while one is retired) · actions — no Group, no Sort', same(roster.gripHead, ['reorder-grip-cell', 'true']) && same(roster.heads, accHeads), roster.heads)
   // Lane R2's final DOM (the spec §4.2 rowgroup correction): each group is its own <tbody> whose
   // first row is a `scope="rowgroup"` heading spanning the six columns — the table has no
   // <colgroup> for a colgroup scope to name.
@@ -2027,7 +2034,7 @@ async function settingsWalk() {
   check(
     'one rowgroup heading per non-empty group in GROUP_ORDER, each group its own <tbody>, each account under its group, each component right after its parent',
     same(seenSeq, expectSeq) &&
-      headings.every((row) => row.scope === 'rowgroup' && row.span === 6) &&
+      headings.every((row) => row.scope === 'rowgroup' && row.span === accHeads.length) &&
       same(roster.bodies, groupLabels),
     { seenSeq, expectSeq, bodies: roster.bodies, scopes: [...new Set(headings.map((row) => row.scope))] },
   )
