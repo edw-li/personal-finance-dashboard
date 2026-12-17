@@ -525,9 +525,58 @@ async def test_no_late_fill_after_a_typed_save(db, monkeypatch, auth_client):
     month = await record_month(db, today=date(2027, 1, 4), actor=None)
     assert month["action"] == "none"
     assert month["detail"] == (
-        "Jan 2027 was changed since it was recorded; late readings are left for the Monthly update."
+        "Jan 2027 was saved by hand since it was recorded; late readings are left for the "
+        "Monthly update."
     )
     assert (await stored(db, JAN))[brokerage.id] == D("1000.00")
+
+
+async def test_no_late_fill_after_a_save_that_changed_nothing(db, monkeypatch, auth_client):
+    """Pressing Save on the figures as they stand logs no change, yet the reader has been
+    there and accepted them: the month is theirs from that save on."""
+    checking, brokerage, late_feed = await _record_then_read_late(db, monkeypatch)
+    assert (await marker(db, JAN)).reader_saved_at is None
+    before = await db.scalar(select(func.count()).select_from(ChangeLog))
+    response = await auth_client.put(
+        f"{NW}/months/{JAN}",
+        json={"balances": [{"account_id": checking.id, "balance": "150.00"}]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["unchanged"] >= 1
+    # Nothing to tell the save by in the log...
+    assert await db.scalar(select(func.count()).select_from(ChangeLog)) == before
+    # ...so the marker carries it.
+    assert (await marker(db, JAN)).reader_saved_at is not None
+    await reading(db, late_feed, date(2027, 1, 4), "1100.00")
+    await db.commit()
+    month = await record_month(db, today=date(2027, 1, 4), actor=None)
+    assert month["action"] == "none"
+    assert month["detail"] == (
+        "Jan 2027 was saved by hand since it was recorded; late readings are left for the "
+        "Monthly update."
+    )
+    assert (await stored(db, JAN))[brokerage.id] == D("1000.00")
+
+
+async def test_the_jobs_own_writes_never_mark_the_month_as_the_readers(db, monkeypatch):
+    checking, brokerage, late_feed = await _record_then_read_late(db, monkeypatch)
+    await reading(db, late_feed, date(2027, 1, 4), "1100.00")
+    await db.commit()
+    month = await record_month(db, today=date(2027, 1, 4), actor=None)
+    assert month["action"] == "filled"
+    sync_row = await marker(db, JAN)
+    assert sync_row.filled_at is not None and sync_row.reader_saved_at is None
+
+
+async def test_a_typed_save_of_a_month_the_job_never_recorded_marks_nothing(db, auth_client):
+    checking = await account(db, "Everyday Checking")
+    await db.commit()
+    response = await auth_client.put(
+        f"{NW}/months/{JAN}",
+        json={"balances": [{"account_id": checking.id, "balance": "10.00"}]},
+    )
+    assert response.status_code == 200, response.text
+    assert await db.scalar(select(func.count()).select_from(SyncMonth)) == 0
 
 
 async def test_no_late_fill_after_a_review(db, monkeypatch, auth_client):
@@ -651,29 +700,29 @@ async def test_a_sync_leaves_closed_typed_and_provisional_months_byte_for_byte(
     on(monkeypatch, day)
     configure_plaid(monkeypatch)
     checking, savings, loan, brokerage, _, _ = await books(db)
+    # The month the job would record today, already on the books three ways. (An earlier
+    # month would prove nothing: the job only ever considers the product day's.)
+    watched = JAN
+    await snapshot(
+        db,
+        JAN,
+        {checking.id: "140.00", brokerage.id: "1000.00"},
+        recorded_on=date(2026, 12, 29) if kind == "provisional" else JAN,
+    )
     if kind == "closed":
-        watched = DEC
-        digest = (await load_review_book(db, extra_months=[DEC])).months[DEC].input_revision
+        await db.commit()
+        digest = (await load_review_book(db, extra_months=[JAN])).months[JAN].input_revision
         await db.rollback()
         db.add(
             MonthReview(
-                month=DEC,
+                month=JAN,
                 reviewed_revision=digest,
                 confirmation_revision=digest,
                 balances_reviewed=True,
                 spending_reviewed=True,
                 take_home_reviewed=True,
-                closed_at=datetime(2026, 12, 20, tzinfo=UTC),
+                closed_at=datetime(2027, 1, 1, 20, tzinfo=UTC),
             )
-        )
-    else:
-        watched = JAN
-        early = kind == "provisional"
-        await snapshot(
-            db,
-            JAN,
-            {checking.id: "140.00", brokerage.id: "1000.00"},
-            recorded_on=date(2026, 12, 29) if early else JAN,
         )
     await db.commit()
     before = await _picture(db, watched)

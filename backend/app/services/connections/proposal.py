@@ -18,7 +18,6 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.connections.split import SplitInput, estimate_split
-from app.services.derived_accounts import derived_parent_balances
 
 READING_WINDOW_DAYS = 10
 SOURCES = ("synced", "estimated", "rule", "carried", "none")
@@ -28,6 +27,7 @@ CENT = Decimal("0.01")
 USD = "USD"
 # The split kinds that receive no new money of their own (a rollover bucket, §4.3).
 NO_CONTRIBUTION = "none"
+UNSPLIT = "The {institution} total could not be split across its accounts this month"
 
 
 @dataclass(frozen=True)
@@ -95,12 +95,22 @@ def select_reading(readings: Iterable[Reading], month: date) -> Reading | None:
     return min(inside, key=lambda r: r.reading_date) if inside else None
 
 
-def derived_parent_ids(accounts: Sequence[AccountFact]) -> set[int]:
-    """Accounts whose balance the server derives from their components on every write.
+def derived_parent_ids(accounts: Iterable[AccountFact]) -> set[int]:
+    """Accounts that have no balance of their own to propose: the sum of their components.
 
-    Asked of `derived_parent_balances` itself, with every account standing in at zero, so a
-    parent here is exactly a parent there (a flagged, linked component; active or not)."""
-    return set(derived_parent_balances(accounts, {account.id: ZERO for account in accounts}))
+    A parent here has at least one ACTIVE component (flagged and linked, the pair
+    `derived_parent_balances` keys on). The proposal carries no row for an inactive account,
+    so a write built from it derives a parent from its active components alone; a parent whose
+    components are all retired derives from nothing, keeps a typed figure in the Monthly
+    update, and so is proposed, mapped and listed like any other account. Reads four
+    attributes only, so the ORM's Account rows pass as well as the facts."""
+    listed = list(accounts)
+    ids = {account.id for account in listed}
+    return {
+        account.parent_account_id
+        for account in listed
+        if account.is_component and account.is_active and account.parent_account_id in ids
+    }
 
 
 def rule_label(rule: RuleFact) -> str:
@@ -210,7 +220,8 @@ def build_proposal(
     A synced row needs EVERY direct feed into the account to have a usable reading; a feed
     without one names itself in the row's `note`, and the note stays on whatever lower source
     the row falls to, so a row that was expected to be read is visible as such. A split's
-    members carry the same notes when the split's reading is missing or unusable.
+    members carry the same notes when the split's reading is missing or unusable, and one of
+    their own when the reading is usable but gives no estimate (UNSPLIT).
 
     `awaiting` says the month's reading window is open today (the caller knows the day; this
     module does not): only then is a missing reading named in a note.
@@ -271,7 +282,12 @@ def build_proposal(
                 estimated = (feed, estimate[account.id])
                 break
             problem = _problem(feed)
-            if problem is not None and _said(feed, problem, awaiting):
+            if problem is None:
+                # A reading that could be used and still gave no estimate: nothing to grow
+                # from last month, or figures no split can honour. Said whatever the day,
+                # since the reading is there and the row is not what the reader set up.
+                notes.append(UNSPLIT.format(institution=feed.institution_name))
+            elif _said(feed, problem, awaiting):
                 notes.append(problem)
         note = "; ".join(_unique(notes)) or None
         if estimated is not None:

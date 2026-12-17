@@ -636,6 +636,33 @@ async def test_a_second_run_while_one_is_reading_is_refused(db, fake, monkeypatc
     assert (await first)["ok"] is True
 
 
+async def test_a_run_told_to_wait_takes_its_turn_after_the_one_reading(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    await login(db, "item-1", token="access-one")
+    await db.commit()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            started.set()
+            await release.wait()
+            if request.url.path == "/item/get":
+                return httpx.Response(200, json={"item": {}, "status": None})
+            return httpx.Response(200, json=plaid_answer("item-1", [plaid_account("a-1", 10)]))
+
+    monkeypatch.setattr(factory, "TRANSPORT_OVERRIDE", SlowTransport())
+    first = asyncio.create_task(run_sync(db, trigger="manual"))
+    await started.wait()
+    second = asyncio.create_task(run_sync(db, trigger="scheduled", wait=True))
+    await asyncio.sleep(0.05)
+    assert not second.done()  # waiting, not refused
+    release.set()
+    assert (await first)["ok"] is True
+    assert (await second)["ok"] is True
+    assert [run["trigger"] for run in await read_runs(db)] == ["scheduled", "manual"]
+
+
 async def test_the_lock_is_released_when_a_run_raises(db, fake, monkeypatch):
     configure_plaid(monkeypatch)
     await login(db, "item-1", token="access-one")
@@ -684,6 +711,21 @@ async def test_a_new_snaptrade_login_is_created_and_read(db, fake, monkeypatch):
         }
     ]
     assert fake.paths().count("/authorizations") == 1
+
+
+async def test_a_snaptrade_login_listed_twice_in_one_answer_is_created_once(db, fake, monkeypatch):
+    configure_snaptrade(monkeypatch)
+    fake.authorizations = [snaptrade_login("auth-1"), snaptrade_login("auth-1")]
+    fake.snaptrade_accounts = [snaptrade_account("st-1", "auth-1", 2500.5)]
+    record = await run_sync(db, trigger="scheduled")
+    created = (await db.execute(select(Connection))).scalar_one()
+    assert (record["ok"], record["error"]) == (True, None)
+    assert [entry["connection_id"] for entry in record["connections"]] == [created.id]
+
+    # And a login already known is read once, not twice.
+    again = await run_sync(db, trigger="manual")
+    assert [entry["connection_id"] for entry in again["connections"]] == [created.id]
+    assert (await db.execute(select(func.count()).select_from(Connection))).scalar_one() == 1
 
 
 async def test_a_snaptrade_login_no_longer_listed_needs_a_reconnect(db, fake, monkeypatch):

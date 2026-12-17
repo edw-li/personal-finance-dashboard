@@ -26,7 +26,7 @@ from app.models import (
     ConnectionSplitMember,
 )
 from app.models.connections import MAPPING_MODES, RULE_KINDS, SPLIT_KINDS
-from app.services.derived_accounts import derived_parent_balances
+from app.services.connections.proposal import derived_parent_ids
 
 CENT = Decimal("0.01")
 # account_rules.amount is Numeric(14,2): anything at or past 10^12 cannot be stored.
@@ -61,10 +61,8 @@ async def _target(db: AsyncSession, account_id: int) -> Account:
         raise Refused(
             f"{account.name} is inactive: reactivate it first, or choose another account."
         )
-    # Asked of derived_parent_balances itself, every account at zero, so a parent here is
-    # exactly a parent where the server derives it (proposal.derived_parent_ids' reasoning).
-    parents = derived_parent_balances(accounts, {other.id: Decimal(0) for other in accounts})
-    if account_id in parents:
+    # The proposal's own rule, so what can be mapped is exactly what is proposed.
+    if account_id in derived_parent_ids(accounts):
         raise Refused(f"{account.name} is the sum of its components: link the components instead.")
     return account
 

@@ -146,6 +146,27 @@ async def test_a_derived_parent_is_refused(db, book):
     assert message == "Example Plan is the sum of its components: link the components instead."
 
 
+async def test_a_parent_whose_components_are_all_retired_can_be_linked(db, book):
+    for name in ("pre_tax", "roth", "match"):
+        book[name].is_active = False
+    await db.commit()
+
+    await mapping.set_mapping(db, book["ext_plan"].id, mode="direct", account_id=book["plan"].id)
+    row = await fresh(db, book["ext_plan"].id)
+    assert (row.mapping_mode, row.account_id) == ("direct", book["plan"].id)
+
+
+async def test_a_parent_with_one_live_component_is_still_refused(db, book):
+    for name in ("pre_tax", "roth"):
+        book[name].is_active = False
+    await db.commit()
+
+    message = await refused(
+        mapping.set_mapping(db, book["ext_plan"].id, mode="direct", account_id=book["plan"].id)
+    )
+    assert message == "Example Plan is the sum of its components: link the components instead."
+
+
 async def test_direct_onto_a_member_of_a_split_is_refused(db, book):
     await mapping.set_mapping(
         db,

@@ -16,7 +16,6 @@ prune_dangling runs first and is committed, so no reference to a deleted account
 """
 
 from collections import defaultdict
-from decimal import Decimal
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -46,9 +45,8 @@ from app.schemas.connections import (
 )
 from app.services.connections.books import prune_dangling
 from app.services.connections.keys import PLAID_ITEM_LIMIT
-from app.services.connections.proposal import RuleFact, rule_label
+from app.services.connections.proposal import RuleFact, derived_parent_ids, rule_label
 from app.services.connections.runs import read_auto_record, read_last_run, read_runs
-from app.services.derived_accounts import derived_parent_balances
 from app.services.scheduler import get_connections_next_run_time, is_scheduler_running
 
 DERIVED = "Sum of its components"
@@ -180,9 +178,7 @@ async def _coverage(db: AsyncSession) -> tuple[list[CoverageRowOut], CoverageCou
     accounts = list(
         (await db.execute(select(Account).order_by(Account.sort_order, Account.id))).scalars()
     )
-    parents = set(
-        derived_parent_balances(accounts, {account.id: Decimal(0) for account in accounts})
-    )
+    parents = derived_parent_ids(accounts)
     direct: dict[int, list[str]] = defaultdict(list)
     for account_id, institution in await db.execute(
         select(ConnectionAccount.account_id, Connection.institution_name)

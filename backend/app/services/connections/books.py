@@ -16,16 +16,30 @@ member's `account_id`, and a rule's `account_id`. This module keeps them honest.
 
 Clearing means: a direct mapping becomes `unmapped`, a split member or a rule is deleted, and a
 split left with fewer than two members becomes `unmapped` with its last member removed.
+
+A login's `person_id` is a fourth soft reference, to `people.id`, kept the same way
+(login_person_names / relink_people_after_restore, and prune_dangling): the person prices a
+split's contributions, so a login must never come out of a restore belonging to whoever now
+holds its old id. Cleared, the login is simply nobody's until the reader says whose it is.
 Nothing here commits: every caller owns its transaction.
 """
 
 from collections import defaultdict
 from collections.abc import Mapping
+from datetime import UTC, date, datetime
 
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Account, AccountRule, ConnectionAccount, ConnectionSplitMember
+from app.models import (
+    Account,
+    AccountRule,
+    Connection,
+    ConnectionAccount,
+    ConnectionSplitMember,
+    Person,
+    SyncMonth,
+)
 
 # Where a referenced account id goes: a new id, or None to clear the reference. Ids that keep
 # their account are simply absent.
@@ -166,6 +180,35 @@ async def _unmap_thin_splits(db: AsyncSession) -> int:
     return len(thin) + removed.rowcount
 
 
+async def _person_names(db: AsyncSession) -> dict[int, str]:
+    return dict((await db.execute(select(Person.id, Person.name))).tuples().all())
+
+
+async def _login_person_ids(db: AsyncSession) -> set[int]:
+    query = select(Connection.person_id).where(Connection.person_id.is_not(None))
+    return set((await db.execute(query)).scalars())
+
+
+async def _move_people(db: AsyncSession, moves: Moves) -> int:
+    """Re-point or clear the logins' people, one login at a time by the LOGIN's id, so two
+    people whose ids a restore swapped cannot be moved onto each other halfway through."""
+    if not moves:
+        return 0
+    rows = (
+        await db.execute(
+            select(Connection.id, Connection.person_id).where(Connection.person_id.in_(list(moves)))
+        )
+    ).tuples()
+    moved = rows.all()
+    for connection_id, person_id in moved:
+        await db.execute(
+            update(Connection)
+            .where(Connection.id == connection_id)
+            .values(person_id=moves[person_id])
+        )
+    return len(moved)
+
+
 async def _apply(db: AsyncSession, moves: Moves) -> int:
     changed = await _move_direct(db, moves)
     changed += await _move_members(db, moves)
@@ -178,7 +221,9 @@ async def prune_dangling(db: AsyncSession) -> int:
     """Clear every reference to an account that no longer exists. Returns the rows changed."""
     existing = set(await _account_names(db))
     gone = await _referenced_ids(db) - existing
-    return await _apply(db, dict.fromkeys(gone))
+    changed = await _apply(db, dict.fromkeys(gone))
+    nobody = await _login_person_ids(db) - set(await _person_names(db))
+    return changed + await _move_people(db, dict.fromkeys(nobody))
 
 
 async def mapped_account_names(db: AsyncSession) -> dict[int, str]:
@@ -208,3 +253,41 @@ async def relink_after_restore(db: AsyncSession, before: dict[int, str]) -> None
         candidates = ids_by_name.get(name, []) if name is not None else []
         moves[account_id] = candidates[0] if len(candidates) == 1 else None
     await _apply(db, moves)
+
+
+async def login_person_names(db: AsyncSession) -> dict[int, str]:
+    """The name of every person a login belongs to, read before a restore's truncate."""
+    names = await _person_names(db)
+    return {
+        person_id: names[person_id]
+        for person_id in await _login_person_ids(db)
+        if person_id in names
+    }
+
+
+async def relink_people_after_restore(db: AsyncSession, before: dict[int, str]) -> None:
+    """Re-check every login's person against the restored people by name: the id is kept when
+    it still has its name, follows the name to its new id (names are unique), and is cleared
+    otherwise."""
+    names = await _person_names(db)
+    ids_by_name = {name: person_id for person_id, name in names.items()}
+    moves: dict[int, int | None] = {}
+    for person_id in await _login_person_ids(db):
+        name = before.get(person_id)
+        if name is not None and names.get(person_id) == name:
+            continue  # the same person, at the same id
+        moves[person_id] = None if name is None else ids_by_name.get(name)
+    await _move_people(db, moves)
+
+
+async def note_reader_save(db: AsyncSession, month: date) -> None:
+    """Mark a month the job recorded as saved by someone else (spec §9). Called by
+    month_writes for every balances save that is not the job's own, whether or not a figure
+    changed: a save that changes nothing logs nothing, and without this mark the job could
+    not tell that the reader had been there. One UPDATE that touches no row for a month the
+    job never recorded. Never commits: it rides the save's own transaction."""
+    await db.execute(
+        update(SyncMonth)
+        .where(SyncMonth.month == month, SyncMonth.reader_saved_at.is_(None))
+        .values(reader_saved_at=datetime.now(UTC))
+    )

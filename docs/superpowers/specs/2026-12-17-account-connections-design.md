@@ -163,7 +163,8 @@ day replaces the day's row. Rows older than 730 days are deleted by the daily jo
 ### 4.6 `sync_months` — months the job recorded
 
 `month` Date PK (first of month), `recorded_at` timestamptz, `batch_id` UUID null (the change-log batch),
-`filled_at` timestamptz null (last late fill). The row is what stops the job from recreating a month the reader
+`filled_at` timestamptz null (last late fill), `reader_saved_at` timestamptz null (the first balances save of
+the month that was not the job's own, §9). The row is what stops the job from recreating a month the reader
 deleted or undid.
 
 ### 4.7 Soft references
@@ -178,6 +179,10 @@ deleted or undid.
   account of the same name, re-points it when exactly one restored account has that name, and unmaps it
   otherwise. Same transaction as the restore. A mapping can therefore never land on a different account after
   a restore from another server's snapshot.
+- A login's `person_id` is kept the same way (`login_person_names` / `relink_people_after_restore`, and
+  `prune_dangling` clears one whose person is gone): the person prices a split's contributions (§8.4), so a
+  login must never come out of a restore belonging to whoever now holds its old id. Cleared, the login is
+  nobody's until the reader says whose it is.
 - Every reader treats a reference to a missing account or person as absent.
 
 ### 4.8 `app_settings` rows
@@ -375,10 +380,13 @@ Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTr
 
 ## 7. Sync
 
-`services/connections/sync.py`: `run_sync(db, *, trigger, actor=None) -> dict` (the run record).
+`services/connections/sync.py`: `run_sync(db, *, trigger, actor=None, wait=False) -> dict` (the run record).
 
 1. One at a time: a module-level `asyncio.Lock`; a second caller gets `SyncBusy` (HTTP 409). The app runs one
-   process, which is also what the in-process scheduler assumes.
+   process, which is also what the in-process scheduler assumes. The scheduled job passes `wait=True` and
+   takes its turn instead: refused, it would not run again until tomorrow, and on the 1st the month's record
+   with it. Every other read of a login (the first read after an exchange, `refresh`, the reconcile) holds
+   the same lock, waiting for it, so two reads never apply one login at once.
 2. `prune_dangling(db)`.
 3. **Plaid**, when configured: for each login of the resolved environment whose status is not `removed`:
    decrypt, `fetch`, apply. `ReconnectRequired` → `needs_reconnect` with the provider's sentence;
@@ -387,7 +395,8 @@ Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTr
    skipped and reported.
 4. **SnapTrade**, when configured: one `logins()` call. A login the dashboard has not seen is created
    (`person_id` null). A known login is applied. A known, un-removed login the provider no longer lists becomes
-   `needs_reconnect` ("SnapTrade no longer lists this connection").
+   `needs_reconnect` ("SnapTrade no longer lists this connection"). A login listed twice in one answer is
+   applied once.
 5. *Apply* a `ProviderLogin`: update institution, consent expiry, status (`active`, or `needs_reconnect` when
    the provider says so), `last_synced_at`; upsert each account (a new one arrives `unmapped`, with its default
    `invert_sign`); mark accounts the provider no longer lists `is_gone` and clear the mark when they return;
@@ -442,8 +451,15 @@ In order, first match wins:
 4. **carried**: last month has a value for it → that value.
 5. **none**: no value. The row is left out of an automatic write and stays empty in the wizard.
 
+A split member whose split has a usable reading and still no estimate (§8.3: nothing to grow from, or
+figures no split can honour) carries "The {institution} total could not be split across its accounts this
+month" on whatever source it falls to, whatever the day.
+
 "Last month" is the snapshot for M−1 exactly, as in the wizard. Derived parents are never proposed: the server
-derives them from their components on every write.
+derives them from their components on every write. A derived parent is an account with at least one **active**
+component (flagged and linked). The proposal carries no row for an inactive account, so a parent whose
+components are all retired derives from nothing in a write built from it; the wizard gives such a parent a box
+of its own, and here it is proposed, mapped (§10.3) and listed (§10.1) like any other account.
 
 Each row: `account_id`, `source`, `value`, `reading_date`, `label` (institution names, or the rule in words),
 `note`.
@@ -505,7 +521,9 @@ value is written, labelled `Filled 3 late balances for Jan 2027 from linked acco
 **Never**: when a snapshot exists that the job did not write; when the month's marker exists but the snapshot is
 gone (deleted or undone); for any month but the current one; for a future month. The month's review row is
 read as well as the change log: a closed month is never recorded, and a month with any review row is never
-filled.
+filled. Nor does it rest on the log for a save that changes nothing, which logs nothing:
+`month_writes.write_balances` sets the marker's `reader_saved_at` on the first balances save of M whose batch
+source is not `scheduler`, changed figures or not, and a month that carries it is never filled.
 
 `scheduler` joins `changelog.UNDOABLE_SOURCES`, so an automatic recording can be undone from Activity like a
 typed save. The undo is a non-scheduler write to M, so the job leaves the month alone afterwards.
@@ -565,13 +583,13 @@ a code is named, in which case `{"detail": {"code": "...", "message": "..."}}`.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /connections/plaid/link-token` | `{"mode": "bank" \| "investment" \| "update", "connection_id": int?}` | `{"link_token", "expiration"}`. 409 `plaid_not_configured`; 409 `plaid_limit_reached` for a new login at the limit; `update` needs a Plaid `connection_id` (404 otherwise) |
+| `POST /connections/plaid/link-token` | `{"mode": "bank" \| "investment" \| "update", "connection_id": int?}` | `{"link_token", "expiration"}`. 409 `plaid_not_configured`; 409 `plaid_limit_reached` for a new login at the limit; `update` needs a `connection_id` (422 without one) that names a Plaid login (404 otherwise) |
 | `POST /connections/plaid/exchange` | `{"public_token", "institution_id": str?, "institution_name": str?, "person_id": int?, "confirm_duplicate": false}` | 201, the login as in §10.1. 409 `duplicate_institution` (with `connection_id`) when a login at that institution exists and `confirm_duplicate` is false |
 | `POST /connections/snaptrade/portal` | `{"return_url", "connection_id": int?}` | `{"redirect_uri"}`. 409 `snaptrade_not_configured`; 422 when `return_url` is not an http(s) URL on one of the server's own origins (`CORS_ORIGINS`, `PUBLIC_URL`) |
 | `POST /connections/snaptrade/reconcile` | none | `{"added": 1, "connections": [...]}`: reads SnapTrade's logins now and applies them |
 | `POST /connections/{id}/refresh` | none | The login, re-read now. Used after a reconnect |
 | `PATCH /connections/{id}` | `{"person_id": int \| null}` | The login. 422 for an unknown person |
-| `DELETE /connections/{id}` | none | 204. Tells the provider to drop the login, then keeps the row as `removed` with its mappings cleared. If the provider cannot be reached the login is kept and the answer is 502 |
+| `DELETE /connections/{id}` | none | 204. Tells the provider to drop the login, then keeps the row as `removed` with its mappings cleared. If the provider cannot be reached the login is kept and the answer is 502. A SnapTrade 404 is believed only after its listing is read again: still listed, the login is kept and the answer is 502 `provider_error` |
 | `POST /connections/sync` | none | The run record. 409 `sync_busy`. Limited to 6 a minute |
 | `PUT /connections/settings` | `{"auto_record": bool}` | `{"auto_record": bool}` |
 
@@ -580,12 +598,29 @@ token are committed before anything else is asked of Plaid. The first read follo
 still saved, with status `error`, and the answer is still 201. A token that exists only in memory is a slot
 lost.
 
-The duplicate check runs before the exchange, so declining it creates no access token.
+The duplicate check runs before the exchange, so declining it creates no access token. Plaid counts a login
+against the Trial limit when its access token is created, that is at the exchange, not when its own window
+reports success: a sign-in that is never exchanged spends nothing.
 
 **The exchange can be repeated.** The browser offers to save again when the save fails after a successful
 sign-in (a second sign-in could spend a second login). The server remembers, in memory only, a SHA-256 of the
 last few public tokens it exchanged and the login each produced: a repeat with the same public token answers
 201 with that login and asks nothing of Plaid. The public token itself is never kept.
+
+**One exchange at a time, and a token Plaid has issued is never dropped.** The whole route, from the repeat
+check to the saved row, runs under one lock, so two requests carrying one public token cannot both reach
+Plaid. Between Plaid's answer and the commit the access token is held, encrypted and in memory only, under
+the same SHA-256: if the save fails there (the database is briefly away), the repeat finishes the save with
+the held token instead of asking Plaid to exchange a public token it has already spent. The held token is
+dropped once the row is committed. A restart in that window still loses it; nothing short of writing the
+token down first could close that, and the row is the first thing written.
+
+**Ids and months are bounded.** A path id outside 1…2^31−1 and a month outside 2000…2200 answer 422, never a
+database error.
+
+**The return address is one of the server's own.** `return_url` is refused (422) unless, parsed, it is an
+http(s) URL whose origin is exactly one of the server's own origins; a backslash, whitespace or a control
+character anywhere, userinfo (`@`) in the host part, and port 0 are refused before any comparison.
 
 **A provider's failure is coded.** Every route that reaches a provider answers its failure as
 `{"detail": {"code", "message"}}` with a sentence written for the reader, and the browser shows that sentence:
@@ -789,18 +824,24 @@ sentence. The marks and the line are additions; no existing control moves.
 
 A new check `connections` in `services/health_checks.py`: ok with no logins; warn when a login needs a
 reconnect or could not be read, when consent ends within 14 days, or when the newest successful read of any
-login is older than 72 hours. Its fix links to Settings › Integrations › Account connections.
+login is older than 72 hours. Two more that no login's own state shows: an external account that fills a
+dashboard account (`direct` or `split`) and that its working login has stopped listing ("{institution} no
+longer lists {account}, which fills a dashboard account"), and a newest run record that carries an `error`
+("The last read did not finish"). Its fix links to Settings › Integrations › Account connections.
 
 ### 13.2 Deploy
 
 One additive migration (§4.9): the old code never reads the new tables. The deploy backs
 up the database first (`pg_dump` to `~/backups/pre-connections-*.dump`), pulls, rebuilds, waits for the health
 check, and verifies: the alembic head, the six tables, `GET /connections` answering both providers as
-configured, the scheduler listing the new job, and the existing pages. Rollback steps the schema back first
-(`alembic downgrade f12026120701`, run with the new image), then `git checkout 9b380012` and a rebuild: boot
-runs `alembic upgrade head`, and the old code stops on a database stamped with a revision it does not know
-(checked 2026-12-17 against a scratch database). The downgrade deletes every linked login, so once logins are
-linked the way back is a fix forward.
+configured, the scheduler listing the new job, and the existing pages. Rollback steps the revision back first
+(run with the new image), then `git checkout 9b380012` and a rebuild: boot runs `alembic upgrade head`, and
+the old code stops on a database stamped with a revision it does not know (checked 2026-12-17 against a
+scratch database). With no login linked that step is `alembic downgrade f12026120701`, which drops the six
+tables. With logins linked it is `alembic stamp f12026120701`, which moves only the marker and keeps the
+tables (the old code never reads them), so no login and no Plaid slot is lost; coming forward again then
+needs `alembic stamp f12026121701` with the new image **before** the new code boots, or its `upgrade head`
+would try to create tables that exist.
 
 ### 13.3 README
 

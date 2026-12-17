@@ -13,6 +13,7 @@ from app.models import (
     SpendingCategory,
 )
 from app.services import clock
+from app.services.connections.runs import record_run
 from app.services.coverage import load_coverage
 from app.services.health_checks import (
     BACKUP_ERROR_DAYS,
@@ -32,7 +33,7 @@ from app.services.health_checks import (
     run_checks,
 )
 from app.services.snapshot import snapshots_dir
-from tests.connections_factories import login
+from tests.connections_factories import external, login
 
 NOW = datetime(2026, 9, 4, 12, 0, tzinfo=UTC)
 
@@ -613,3 +614,44 @@ async def test_connections_warn_when_a_login_has_not_been_read_for_three_days(db
     assert check.detail == (
         "Sample Bank was last read 3 days ago; Third Bank has not been read since it was linked."
     )
+
+
+async def test_connections_warn_for_a_mapped_account_its_login_stopped_listing(db):
+    bank = await linked(db, "item-1")
+    # Gone but filling nothing: no warning.
+    await external(db, bank, "a-0", name="Old Savings", is_gone=True)
+    await external(db, bank, "a-1", name="Everyday Checking", mode="direct", target=None)
+    assert (await check_connections(db, now=NOW)).severity == "ok"
+
+    await external(db, bank, "a-2", name="Holiday Fund", mode="direct", is_gone=True)
+    await external(db, bank, "p-1", name="Example Plan", mode="split", is_gone=True)
+    # A login that already warns for itself says nothing more about its accounts.
+    broken = await linked(db, "item-2", institution="Sample Bank", status="needs_reconnect")
+    await external(db, broken, "a-3", name="Joint Checking", mode="direct", is_gone=True)
+    await db.commit()
+
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.count) == ("warn", 3)
+    assert check.detail == (
+        "Sample Bank needs you to sign in again; "
+        "Example Bank no longer lists Holiday Fund, which fills a dashboard account; "
+        "Example Bank no longer lists Example Plan, which fills a dashboard account."
+    )
+
+
+async def test_connections_warn_when_the_newest_read_did_not_finish(db):
+    await linked(db, "item-1")
+    await record_run(db, {"at": NOW.isoformat(), "ok": True, "error": None})
+    await db.commit()
+    assert (await check_connections(db, now=NOW)).severity == "ok"
+
+    await record_run(db, {"at": NOW.isoformat(), "ok": False, "error": "It stopped."})
+    await db.commit()
+    check = await check_connections(db, now=NOW)
+    assert (check.severity, check.count) == ("warn", 1)
+    assert check.detail == "The last read did not finish."
+
+    # A later read that finished clears it: only the newest run is asked.
+    await record_run(db, {"at": NOW.isoformat(), "ok": True, "error": None})
+    await db.commit()
+    assert (await check_connections(db, now=NOW)).severity == "ok"

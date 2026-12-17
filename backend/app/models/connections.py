@@ -176,3 +176,7 @@ class SyncMonth(Base):
     )
     batch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # the change batch
     filled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last late fill
+    # The first balances save of this month that was not the job's own. From then on the month
+    # is the reader's: the job fills nothing more, and it no longer reads as recorded
+    # automatically. Set by month_writes for every writer but the job, changed rows or not.
+    reader_saved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

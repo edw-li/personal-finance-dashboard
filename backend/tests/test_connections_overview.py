@@ -162,7 +162,7 @@ async def test_coverage_names_every_active_account_in_roster_order(db, monkeypat
     roth = await account(
         db, "Plan Roth", group="retirement", sort_order=4, is_component=True, parent=plan
     )
-    loan = await account(db, "Car Loan", group="debt", sort_order=5)
+    loan = await account(db, "Car Loan", group="liability", sort_order=5)
     house = await account(db, "House", group="property", sort_order=6)
     cash = await account(db, "Cash Jar", sort_order=7)
     await account(db, "Old Savings", sort_order=0, is_active=False)
@@ -240,6 +240,33 @@ async def test_coverage_names_every_active_account_in_roster_order(db, monkeypat
         "estimated": 2,
         "rule": 2,
         "manual": 3,
+    }
+
+
+async def test_a_parent_whose_components_are_all_retired_is_a_row_of_its_own(db, monkeypatch):
+    configure_plaid(monkeypatch)
+    plan = await account(db, "Example Plan", group="retirement", sort_order=1)
+    await account(
+        db,
+        "Plan Pre-tax",
+        group="retirement",
+        sort_order=2,
+        is_component=True,
+        parent=plan,
+        is_active=False,
+    )
+    await db.commit()
+
+    overview = await load_overview(db)
+    assert [row.model_dump(mode="json") for row in overview.coverage] == [
+        {"account_id": plan.id, "mechanism": "manual", "detail": "Typed each month", "rule": None}
+    ]
+    assert overview.counts.model_dump() == {
+        "accounts": 1,
+        "synced": 0,
+        "estimated": 0,
+        "rule": 0,
+        "manual": 1,
     }
 
 

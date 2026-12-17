@@ -257,14 +257,16 @@ async def test_the_job_reads_through_run_sync_with_its_trigger(engine, db, monke
     )
     triggers = []
 
-    async def run_sync(session, *, trigger, actor=None):
-        triggers.append((trigger, actor))
+    async def run_sync(session, *, trigger, actor=None, wait=False):
+        triggers.append((trigger, actor, wait))
         return {"trigger": trigger, "ok": True, "connections": []}
 
     monkeypatch.setattr(sync, "run_sync", run_sync)
     await scheduler_module._connections_job()
     await scheduler_module._connections_job(trigger_label="catch_up")
-    assert triggers == [("scheduled", None), ("catch_up", None)]
+    # It waits its turn behind a read the card started: skipped, the day's read (and on the
+    # 1st the month's record) would not happen until tomorrow.
+    assert triggers == [("scheduled", None, True), ("catch_up", None, True)]
 
 
 async def test_a_failing_read_is_logged_by_class_name_and_never_raised(
@@ -278,10 +280,10 @@ async def test_a_failing_read_is_logged_by_class_name_and_never_raised(
         app.database, "SessionLocal", async_sessionmaker(engine, expire_on_commit=False)
     )
 
-    async def broken(session, *, trigger, actor=None):
+    async def broken(session, *, trigger, actor=None, wait=False):
         raise RuntimeError("access-sandbox-secret-text")
 
-    async def busy(session, *, trigger, actor=None):
+    async def busy(session, *, trigger, actor=None, wait=False):
         raise sync.SyncBusy()
 
     caplog.set_level(logging.DEBUG)

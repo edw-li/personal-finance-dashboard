@@ -26,6 +26,10 @@ The month's review row is read as well, so the rule that a confirmed month is ne
 (spec §3) does not rest on the log alone: a closed month is never recorded, and a month with
 any review row is never filled. The job writes no review row itself, so one that exists is the
 reader's.
+
+Nor does it rest on the log for a save that changes nothing, which logs nothing: the marker's
+`reader_saved_at` is set by month_writes on the first balances save that is not the job's
+own, and a month that carries it is never filled.
 """
 
 import logging
@@ -38,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import ChangeLog, MonthReview, NetWorthSnapshot, SyncMonth
 from app.schemas.net_worth import BalanceEntry, MonthUpsert
 from app.services.changelog import ChangeBatch
+from app.services.connections.keys import JOB_SOURCE
 from app.services.connections.proposal import READING_WINDOW_DAYS, ProposalRow
 from app.services.connections.runs import read_auto_record
 from app.services.connections.store import load_month_proposal
@@ -46,7 +51,7 @@ from app.services.month_writes import write_balances
 
 logger = logging.getLogger(__name__)
 
-SOURCE = "scheduler"
+SOURCE = JOB_SOURCE
 READ = ("synced", "estimated")
 # The label's words for each source, in the label's order.
 SOURCE_WORDS = (
@@ -218,6 +223,14 @@ async def record_month(db: AsyncSession, *, today: date, actor: str | None) -> d
                 month,
                 "none",
                 f"{month:%b %Y} has been reviewed; late readings are left for the Monthly update.",
+            )
+        if marker.reader_saved_at is not None:
+            await _release(db)
+            return _result(
+                month,
+                "none",
+                f"{month:%b %Y} was saved by hand since it was recorded; late readings are "
+                "left for the Monthly update.",
             )
         return await _fill(db, month, marker, snapshot, actor)
     except HTTPException as exc:

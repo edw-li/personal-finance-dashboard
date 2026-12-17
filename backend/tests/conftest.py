@@ -336,6 +336,8 @@ def _reset_connections_module_state():
     factory.TRANSPORT_OVERRIDE = None
     sync._LOCK = asyncio.Lock()
     connections_api.RECENT_EXCHANGES.clear()
+    connections_api.PENDING_SAVES.clear()
+    connections_api._EXCHANGE_LOCK = asyncio.Lock()
 
 
 @pytest.fixture(autouse=True)

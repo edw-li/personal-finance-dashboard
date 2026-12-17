@@ -25,12 +25,15 @@ from app.models import (
     Connection,
     ConnectionAccount,
     ConnectionSplitMember,
+    Person,
     SyncMonth,
 )
 from app.services.connections.books import (
+    login_person_names,
     mapped_account_names,
     prune_dangling,
     relink_after_restore,
+    relink_people_after_restore,
 )
 from app.services.connections.keys import AUTO_RECORD_KEY, LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.snapshot import build_snapshot_zip
@@ -113,6 +116,34 @@ async def _links(db) -> dict[str, int]:
         "ignored": ignored.id,
         "unmapped": unmapped.id,
     }
+
+
+async def _people(db) -> dict[str, int]:
+    """Two people and three logins: one each, and one that is nobody's. Returns the logins'
+    ids by label."""
+    first = Person(name="Alex Example", is_primary=True)
+    second = Person(name="Sam Example")
+    db.add_all([first, second])
+    await db.flush()
+    assert (first.id, second.id) == (1, 2)
+    logins = {}
+    for label, person_id in (("alex", 1), ("sam", 2), ("nobody", None)):
+        login = Connection(
+            provider="snaptrade",
+            environment="production",
+            external_id=f"auth-{label}",
+            institution_name="Example Brokerage",
+            person_id=person_id,
+        )
+        db.add(login)
+        await db.flush()
+        logins[label] = login.id
+    await db.commit()
+    return logins
+
+
+async def _whose(db, login_id: int) -> int | None:
+    return (await db.get(Connection, login_id, populate_existing=True)).person_id
 
 
 async def _mapping(db, external_id: int) -> tuple[str, int | None]:
@@ -202,6 +233,18 @@ async def test_prune_does_not_commit(db):
     assert await _mapping(db, ids["checking"]) == ("direct", 1)
 
 
+async def test_prune_clears_a_logins_person_who_no_longer_exists(db):
+    logins = await _people(db)
+    (await db.get(Connection, logins["sam"])).person_id = 99  # nobody has this id
+    await db.commit()
+
+    assert await prune_dangling(db) == 1
+    assert await _whose(db, logins["alex"]) == 1
+    assert await _whose(db, logins["sam"]) is None
+    assert await _whose(db, logins["nobody"]) is None
+    assert await prune_dangling(db) == 0
+
+
 # ── mapped_account_names ─────────────────────────────────────────────────────────────
 
 
@@ -230,6 +273,23 @@ async def test_relink_unmaps_a_reference_it_has_no_name_for(db):
     assert await _mapping(db, ids["savings"]) == ("direct", 2)
     assert await _mapping(db, ids["plan"]) == ("unmapped", None)
     assert await _rules(db) == {2: ("monthly_step", Decimal("-50.00"))}
+
+
+async def test_login_person_names_names_every_person_a_login_belongs_to(db):
+    logins = await _people(db)
+    assert await login_person_names(db) == {1: "Alex Example", 2: "Sam Example"}
+    (await db.get(Connection, logins["sam"])).person_id = 99
+    await db.commit()
+    assert await login_person_names(db) == {1: "Alex Example"}
+
+
+async def test_relink_clears_a_person_it_has_no_name_for(db):
+    """An id that named nobody before the restore must not land on whoever the restore puts
+    at that id."""
+    logins = await _people(db)
+    await relink_people_after_restore(db, {1: "Alex Example"})
+    assert await _whose(db, logins["alex"]) == 1
+    assert await _whose(db, logins["sam"]) is None
 
 
 # ── apply_restore ────────────────────────────────────────────────────────────────────
@@ -391,3 +451,33 @@ async def test_a_failed_restore_relinks_nothing(db, seeded_user, monkeypatch):
     await db.rollback()  # what the router does
     assert await _mapping(db, ids["checking"]) == ("direct", 1)  # same transaction, undone
     assert await _mapping(db, ids["savings"]) == ("direct", 2)
+
+
+async def test_a_restore_follows_each_logins_person_to_their_new_id(db, seeded_user):
+    user_id = seeded_user.id
+    logins = await _people(db)
+    snap = await build_snapshot_zip(db)
+
+    def swap(tables: dict) -> None:  # another server's book: the same two people, ids swapped
+        for row in tables["people"]:
+            row["id"] = {1: 2, 2: 1}[row["id"]]
+
+    await _restore(db, _edited(snap.payload, swap), user_id)
+    assert await _whose(db, logins["alex"]) == 2
+    assert await _whose(db, logins["sam"]) == 1
+    assert await _whose(db, logins["nobody"]) is None
+
+
+async def test_a_restore_clears_a_logins_person_whose_name_is_gone(db, seeded_user):
+    user_id = seeded_user.id
+    logins = await _people(db)
+    snap = await build_snapshot_zip(db)
+
+    def rename(tables: dict) -> None:  # id 2 still exists, under another name
+        for row in tables["people"]:
+            if row["id"] == 2:
+                row["name"] = "Someone Else"
+
+    await _restore(db, _edited(snap.payload, rename), user_id)
+    assert await _whose(db, logins["alex"]) == 1
+    assert await _whose(db, logins["sam"]) is None

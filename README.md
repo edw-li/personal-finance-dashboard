@@ -969,11 +969,15 @@ spot-check **/** (Overview), **/taxes** and **/settings**.
 > `account read scheduled: '0 6 * * *' (America/Los_Angeles)`; Settings › Integrations › Account
 > connections shows both providers as set up; Data health lists a `connections` check; the
 > existing pages open as before. The daily read runs at 06:00 PT; a restart that spans it catches
-> up a few seconds after boot. Rollback: step the schema back first, because boot runs
-> `alembic upgrade head` and the old code stops on a revision it does not know —
-> `docker compose -f docker-compose.prod.yml run --rm --no-deps backend alembic downgrade f12026120701`
-> with the new image still built — then `git checkout 9b380012` and rebuild. The downgrade deletes
-> every linked login, so once logins are linked prefer fixing forward.
+> up a few seconds after boot. Rollback: step the revision back first, because boot runs
+> `alembic upgrade head` and the old code stops on a revision it does not know. With **no login
+> linked**: `docker compose -f docker-compose.prod.yml run --rm --no-deps backend alembic downgrade f12026120701`
+> with the new image still built (it drops the six tables), then `git checkout 9b380012` and
+> rebuild. With **logins linked**, the downgrade would delete them and their Plaid slots; use
+> `… backend alembic stamp f12026120701` instead, which moves only the marker and keeps the tables
+> (the old code never reads them). To come forward again after a stamp, build the new image and run
+> `… backend alembic stamp f12026121701` **before** starting it, or boot's `upgrade head` would try
+> to create tables that already exist.
 
 That restart re-reads `price_refresh_cron` (4.2). If it happens to span **13:10 PT**, the
 day's scheduled price refresh is skipped — the **Refresh prices** button recovers it. Run the

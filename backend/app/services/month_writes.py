@@ -24,6 +24,8 @@ from app.schemas.net_worth import BalanceEntry, MonthUpsert, MonthUpsertResult
 from app.schemas.spending import SpendingMonthUpsert, SpendingUpsertResult
 from app.services import clock
 from app.services.changelog import ChangeBatch, row_image
+from app.services.connections.books import note_reader_save
+from app.services.connections.keys import JOB_SOURCE
 from app.services.derived_accounts import derived_parent_balances
 from app.services.money import MONEY_MAX_ABS_12_2, quantize_money, require_first_of_month
 from app.services.month_review import day_label
@@ -178,6 +180,10 @@ async def write_balances(
         if snapshot_created
         else f"Saved {month:%b %Y} balances — {created + updated} updated{recorded}"
     )
+    if batch.source != JOB_SOURCE:
+        # A month the automatic record wrote is the reader's from their first own save, even
+        # one that changes nothing (2026-12-17 account connections spec §9).
+        await note_reader_save(db, month)
     return MonthUpsertResult(
         month=month,
         snapshot_created=snapshot_created,

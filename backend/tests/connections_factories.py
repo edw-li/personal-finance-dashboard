@@ -108,8 +108,9 @@ async def external(
     members: tuple[tuple[Account, str], ...] = (),
     invert_sign: bool | None = None,
     name: str = "Everyday Checking",
+    is_gone: bool = False,
 ) -> ConnectionAccount:
-    values: dict[str, Any] = {}
+    values: dict[str, Any] = {"is_gone": is_gone}
     if invert_sign is not None:
         values["invert_sign"] = invert_sign
     row = ConnectionAccount(

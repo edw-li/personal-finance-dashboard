@@ -17,6 +17,7 @@ from app.models import (
     AccountBalance,
     AppSetting,
     Connection,
+    ConnectionAccount,
     LatestPrice,
     MonthlySpending,
     Security,
@@ -24,6 +25,7 @@ from app.models import (
 from app.schemas.lifecycle import HealthCheckOut, HealthFixOut
 from app.schemas.system import BackupStatusOut
 from app.services.clock import PRODUCT_TIMEZONE
+from app.services.connections.runs import read_last_run
 from app.services.coverage import Coverage, load_coverage
 from app.services.month_review import day_label, month_shift
 from app.services.month_status import MonthStatus, overdue_through
@@ -421,7 +423,12 @@ async def check_connections(db: AsyncSession, *, now: datetime) -> HealthCheckOu
     not be read, one whose consent ends within CONSENT_WARN_DAYS, and one whose newest
     successful read is older than CONNECTION_STALE_HOURS (counted from when it was linked if it
     was never read). One sentence per login, the most pressing first. A removed login never
-    warns: it is kept only as the record of a spent Plaid slot."""
+    warns: it is kept only as the record of a spent Plaid slot.
+
+    Two more that no login's own state shows: an external account that fills a dashboard
+    account and that its (working) login has stopped listing, so the row has quietly gone back
+    to being carried; and a newest read that did not finish, which leaves every login looking
+    as it did the day before."""
     logins = list(
         (
             await db.execute(
@@ -454,6 +461,23 @@ async def check_connections(db: AsyncSession, *, now: datetime) -> HealthCheckOu
             sentences.append(
                 f"{name}'s consent ends {ends:%b} {ends.day}; sign in again to renew it"
             )
+    gone = await db.execute(
+        select(Connection.institution_name, ConnectionAccount.name)
+        .join(Connection, Connection.id == ConnectionAccount.connection_id)
+        .where(
+            Connection.status == "active",
+            ConnectionAccount.is_gone.is_(True),
+            ConnectionAccount.mapping_mode.in_(("direct", "split")),
+        )
+        .order_by(Connection.id, ConnectionAccount.id)
+    )
+    sentences += [
+        f"{institution} no longer lists {name}, which fills a dashboard account"
+        for institution, name in gone
+    ]
+    last_run = await read_last_run(db)
+    if last_run is not None and last_run.get("error"):
+        sentences.append("The last read did not finish")
     if not sentences:
         return _ok("connections", "Linked logins are reading")
     return HealthCheckOut(

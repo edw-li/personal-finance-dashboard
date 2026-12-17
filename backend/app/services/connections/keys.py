@@ -15,6 +15,9 @@ SYNC_RUNS_KEEP = 10
 # the month proposal makes, with room to spare.
 READING_RETENTION_DAYS = 730
 
+# The change-log source of the job's own writes (recorder.py); every other source is a reader.
+JOB_SOURCE = "scheduler"
+
 # Plaid's Trial plan: ten Production logins for the life of the account. Removing one does not
 # give the slot back, so the dashboard counts every one it ever created.
 PLAID_ITEM_LIMIT = 10

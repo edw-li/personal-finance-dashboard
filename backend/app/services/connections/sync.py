@@ -85,11 +85,14 @@ class SyncBusy(Exception):
 
 
 @asynccontextmanager
-async def exclusive() -> AsyncIterator[None]:
+async def exclusive(*, wait: bool = False) -> AsyncIterator[None]:
     """Hold the one-read-at-a-time lock around work that must not interleave with a run (the
-    API's reconcile and removal): a run that re-read a login between a removal's check and its
-    write would mark it active again. Refuses at once with SyncBusy, as run_sync does."""
-    if _LOCK.locked():
+    API's reconcile, removal and single-login reads): a run that re-read a login between a
+    removal's check and its write would mark it active again, and two reads of one login each
+    insert the same new account. Refuses at once with SyncBusy, as run_sync does, unless
+    `wait`: the read of one login after a sign-in waits its turn instead, because the reader
+    has just signed in and "busy, try again" would look like a failure."""
+    if _LOCK.locked() and not wait:
         raise SyncBusy()
     async with _LOCK:
         yield
@@ -447,7 +450,11 @@ async def sync_snaptrade(
         for connection_id, external_id, row_status, _ in known
     }
     entries = []
+    applied: set[str] = set()
     for login in listed:
+        if login.external_id in applied:
+            continue  # listed twice in one answer: the second would be created twice
+        applied.add(login.external_id)
         seen = by_external.get(login.external_id)
         if seen is not None and seen[1] == "removed":
             continue  # the reader removed it here; the listing does not bring it back
@@ -492,10 +499,13 @@ async def _drop_old_readings(db: AsyncSession, today: date) -> None:
     await db.execute(delete(BalanceReading).where(BalanceReading.reading_date < oldest))
 
 
-async def run_sync(db: AsyncSession, *, trigger: str, actor: str | None = None) -> dict:
+async def run_sync(
+    db: AsyncSession, *, trigger: str, actor: str | None = None, wait: bool = False
+) -> dict:
     """Read every linked login now and return the run record (§7). Raises SyncBusy when a run
-    is already in progress."""
-    if _LOCK.locked():
+    is already in progress, unless `wait`: the scheduled read waits its turn instead, because
+    skipped it would not run again until tomorrow (and on the 1st the month's record with it)."""
+    if _LOCK.locked() and not wait:
         raise SyncBusy()
     async with _LOCK:
         return await _run(db, trigger=trigger, actor=actor)

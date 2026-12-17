@@ -154,9 +154,32 @@ def test_a_derived_parent_has_a_flagged_linked_component():
         acct(21, component=False, parent=20),  # linked but unflagged: counts on its own
         acct(30, component=True, parent=99),  # a parent nobody can name
         acct(40),
-        acct(41, active=False, component=True, parent=40),  # closed buckets still derive
+        acct(41, active=False, component=True, parent=40),  # every component retired
+        acct(50),
+        acct(51, component=True, parent=50),
+        acct(52, active=False, component=True, parent=50),  # one retired beside a live one
     ]
-    assert derived_parent_ids(accounts) == {10, 40}
+    assert derived_parent_ids(accounts) == {10, 50}
+
+
+def test_a_parent_whose_components_are_all_retired_is_proposed_like_any_account():
+    # The Monthly update gives such a parent a box of its own: nothing live sums into it.
+    accounts = [
+        acct(40),
+        acct(41, active=False, component=True, parent=40),
+        acct(42, active=False, component=True, parent=40),
+    ]
+    rows = propose(accounts, prior={40: D("1200.00"), 41: D("700.00"), 42: D("500.00")})
+    assert rows == [ProposalRow(40, "carried", D("1200.00"), None, None, None)]
+
+    read = propose(
+        accounts,
+        prior={40: D("1200.00")},
+        feeds=[direct(100, 40, reading(date(2027, 1, 2), "1250.00"))],
+    )
+    assert [(row.account_id, row.source, row.value) for row in read] == [
+        (40, "synced", D("1250.00"))
+    ]
 
 
 # -- Rule wording -----------------------------------------------------------------------------
@@ -579,9 +602,25 @@ def test_an_impossible_split_falls_through():
         prior={1: D("-5.00"), 2: D("100.00")},
         feeds=[split(200, [(1, "pre_tax"), (2, "roth")], reading(date(2027, 1, 2), "200.00"))],
     )
-    assert [(row.source, row.value) for row in rows] == [
-        ("carried", D("-5.00")),
-        ("carried", D("100.00")),
+    said = "The Example Plan total could not be split across its accounts this month"
+    assert [(row.source, row.value, row.note) for row in rows] == [
+        ("carried", D("-5.00"), said),
+        ("carried", D("100.00"), said),
+    ]
+
+
+def test_a_split_with_nothing_to_grow_from_says_so_whatever_the_day():
+    # Last month has no snapshot: the reading is there, yet no member can be estimated.
+    rows = propose(
+        [acct(1), acct(2)],
+        prior=None,
+        feeds=[split(200, [(1, "pre_tax"), (2, "roth")], reading(date(2027, 1, 2), "200.00"))],
+        awaiting=False,
+    )
+    said = "The Example Plan total could not be split across its accounts this month"
+    assert [(row.source, row.value, row.note) for row in rows] == [
+        ("none", None, said),
+        ("none", None, said),
     ]
 
 

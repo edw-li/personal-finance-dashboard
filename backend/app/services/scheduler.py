@@ -195,7 +195,9 @@ async def _connections_job(trigger_label: str = "scheduled") -> None:
 
     try:
         async with SessionLocal() as db:
-            record = await sync.run_sync(db, trigger=trigger_label)
+            # Waits for a read already running (one login's refresh, a removal, the reader's
+            # own "read now") rather than giving the day up.
+            record = await sync.run_sync(db, trigger=trigger_label, wait=True)
     except sync.SyncBusy:
         logger.info("%s account read skipped: a read is already running", trigger_label)
         return

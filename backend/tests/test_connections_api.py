@@ -265,7 +265,7 @@ async def test_the_month_proposal_answers_the_contract(
     configure_plaid(monkeypatch)
     checking = await account(db, "Everyday Checking", sort_order=1)
     savings = await account(db, "Savings", sort_order=2)
-    loan = await account(db, "Car Loan", group="debt", sort_order=3)
+    loan = await account(db, "Car Loan", group="liability", sort_order=3)
     empty = await account(db, "New Account", sort_order=4)
     await snapshot(
         db,
@@ -345,6 +345,50 @@ async def test_a_month_not_recorded_by_the_job_says_so(auth_client, db):
     await db.commit()
     body = (await auth_client.get(f"{BASE}/months/2027-02-01")).json()
     assert (body["active"], body["recorded_automatically"]) == (False, False)
+
+
+async def test_a_month_the_reader_took_over_is_no_longer_called_automatic(auth_client, db):
+    """`recorded_automatically` is about the figures in front of the reader, not history: after
+    an undo there are none, and after their own save (even one that changed nothing) the
+    month is theirs."""
+    checking = await account(db, "Everyday Checking")
+    await snapshot(db, date(2027, 1, 1), {checking.id: "10.00"})
+    db.add(SyncMonth(month=date(2027, 1, 1)))
+    db.add(SyncMonth(month=date(2027, 2, 1)))  # recorded, then undone: no balances are left
+    db.add(AccountRule(account_id=checking.id, kind="carry_forward"))
+    await db.commit()
+
+    async def automatic(month: str) -> bool:
+        return (await auth_client.get(f"{BASE}/months/{month}")).json()["recorded_automatically"]
+
+    assert await automatic("2027-01-01") is True
+    assert await automatic("2027-02-01") is False
+    saved = await auth_client.put(
+        "/api/v1/net-worth/months/2027-01-01",
+        json={"balances": [{"account_id": checking.id, "balance": "10.00"}]},
+    )
+    assert saved.status_code == 200, saved.text
+    assert await automatic("2027-01-01") is False
+
+
+@pytest.mark.parametrize("month", ["0001-01-01", "1999-12-01", "2200-02-01", "9999-12-01"])
+async def test_a_month_outside_the_books_range_is_refused_not_an_error(auth_client, month):
+    assert sentence(await auth_client.get(f"{BASE}/months/{month}")) == (
+        "That month is outside the dashboard's range."
+    )
+
+
+async def test_an_id_too_large_for_the_database_is_refused_not_an_error(auth_client, plaid):
+    huge = 2**31
+    for response in (
+        await auth_client.post(f"{BASE}/{huge}/refresh"),
+        await auth_client.patch(f"{BASE}/{huge}", json={"person_id": None}),
+        await auth_client.delete(f"{BASE}/{huge}"),
+        await auth_client.put(f"{BASE}/accounts/{huge}/mapping", json={"mode": "ignored"}),
+        await auth_client.delete(f"{BASE}/rules/{huge}"),
+        await auth_client.post(f"{BASE}/0/refresh"),
+    ):
+        assert response.status_code == 422, (response.request.url, response.text)
 
 
 async def test_the_month_must_be_a_first(auth_client):
@@ -600,6 +644,63 @@ async def test_a_repeated_exchange_answers_the_same_login_and_asks_plaid_nothing
     assert remembered == [hashlib.sha256(PUBLIC_TOKEN.encode()).hexdigest()]
 
 
+async def test_a_save_that_fails_after_plaid_made_the_token_is_finished_by_the_repeat(
+    auth_client, db, plaid, monkeypatch
+):
+    """Plaid counts the login the moment it makes the access token, and exchanges a public
+    token once: a token lost between its answer and the commit would be a login spent for
+    nothing. It is held until the save succeeds."""
+    real = connections_api._save_login
+    attempts = []
+
+    async def failing_once(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("the database went away")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(connections_api, "_save_login", failing_once)
+    with pytest.raises(RuntimeError):
+        await auth_client.post(f"{BASE}/plaid/exchange", json=exchange_body())
+    await db.rollback()
+    assert await db.scalar(select(func.count()).select_from(Connection)) == 0
+    # Held under the public token's hash, encrypted, and nowhere in the clear.
+    ((digest, (held, item_id)),) = connections_api.PENDING_SAVES.items()
+    assert digest == hashlib.sha256(PUBLIC_TOKEN.encode()).hexdigest()
+    assert held != ACCESS_TOKEN and decrypt(held) == ACCESS_TOKEN and item_id == ITEM_ID
+
+    again = await auth_client.post(f"{BASE}/plaid/exchange", json=exchange_body())
+    assert again.status_code == 201, again.text
+    assert plaid.paths().count("/item/public_token/exchange") == 1  # Plaid is not asked twice
+    saved = (await db.execute(select(Connection))).scalar_one()
+    assert decrypt(saved.secret) == ACCESS_TOKEN and saved.external_id == ITEM_ID
+    assert connections_api.PENDING_SAVES == {}
+    assert connections_api.recalled_exchange(PUBLIC_TOKEN) == saved.id
+
+
+async def test_a_held_token_is_not_kept_once_the_login_is_saved(auth_client, plaid):
+    resp = await auth_client.post(f"{BASE}/plaid/exchange", json=exchange_body())
+    assert resp.status_code == 201, resp.text
+    assert connections_api.PENDING_SAVES == {}
+
+
+async def test_an_exchange_waits_for_one_already_in_flight(auth_client, db, plaid):
+    """A repeat sent while the first is still with Plaid must not hand Plaid the same token:
+    it waits, and is then answered with the login the first one saved."""
+    first = await auth_client.post(f"{BASE}/plaid/exchange", json=exchange_body())
+    assert first.status_code == 201, first.text
+    asked = len(plaid.requests)
+    async with connections_api._EXCHANGE_LOCK:
+        waiting = asyncio.create_task(
+            auth_client.post(f"{BASE}/plaid/exchange", json=exchange_body())
+        )
+        await asyncio.sleep(0.2)
+        assert not waiting.done()
+    again = await waiting
+    assert again.status_code == 201 and again.json()["id"] == first.json()["id"]
+    assert len(plaid.requests) == asked
+
+
 def test_the_remembered_exchanges_are_bounded():
     for index in range(connections_api.RECENT_EXCHANGES_KEEP + 5):
         connections_api.remember_exchange(f"public-{index}", index)
@@ -650,6 +751,17 @@ async def test_the_portal_answers_its_address_for_a_return_to_this_dashboard(
         "ftp://finance.example.com/settings",
         "/settings",
         "not a url",
+        # Read one way by urlsplit and another by a browser, which takes a backslash for a
+        # slash and so goes to the first host.
+        "https://elsewhere.example.com\\@finance.example.com/settings",
+        "https://finance.example.com\\.elsewhere.example.com/settings",
+        "https://reader@finance.example.com/settings",
+        "https://reader:secret@finance.example.com/settings",
+        "https://finance.example.com:0/settings",
+        " https://finance.example.com/settings",
+        "https://finance.example.com/settings\n",
+        "https://finance.example.com/set tings",
+        "https://finance.example.com/settings\x00",
     ],
 )
 async def test_the_portal_refuses_a_return_elsewhere(auth_client, snaptrade, monkeypatch, url):
@@ -750,6 +862,21 @@ async def test_refresh_reads_the_login_now(auth_client, db, plaid):
     assert set(body) == LOGIN_KEYS
     assert body["status"] == "active" and len(body["accounts"]) == 2
     assert body["last_synced_at"] is not None
+
+
+async def test_a_refresh_waits_for_a_read_already_running(auth_client, db, plaid):
+    """Beside the daily read the two would each insert the login's new accounts; refused as
+    busy, a reader who has just signed in again would see a failure."""
+    bank = await login(db, "item-1", token=ACCESS_TOKEN)
+    bank_id = bank.id
+    await db.commit()
+    async with sync._LOCK:
+        waiting = asyncio.create_task(auth_client.post(f"{BASE}/{bank_id}/refresh"))
+        await asyncio.sleep(0.2)
+        assert not waiting.done() and plaid.requests == []
+    resp = await waiting
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "active"
 
 
 async def test_a_refresh_that_finds_a_sign_in_needed_answers_the_login(auth_client, db, plaid):
@@ -895,6 +1022,27 @@ async def test_removing_a_snaptrade_login(auth_client, db, snaptrade):
     assert (await fresh(db, Connection, gone_id)).status == "removed"
 
 
+async def test_a_snaptrade_404_removes_nothing_while_the_login_is_still_listed(
+    auth_client, db, snaptrade
+):
+    """Any wrong path answers 404 too. Taken as "already gone", the login would be hidden here
+    for good while it lived on at SnapTrade."""
+    brokerage = await login(db, "auth-1", provider="snaptrade")
+    brokerage_id = brokerage.id
+    await db.commit()
+    snaptrade.answers["/connection/"] = httpx.Response(404, json={"detail": "not found"})
+    snaptrade.answers["/authorizations"] = [snaptrade_login("auth-1")]
+    detail = coded(await auth_client.delete(f"{BASE}/{brokerage_id}"), 502, "provider_error")
+    assert detail["message"] == (
+        "SnapTrade still lists this connection; it was not removed. Try again."
+    )
+    assert (await fresh(db, Connection, brokerage_id)).status == "active"
+    # No longer listed: the 404 was the truth.
+    snaptrade.answers["/authorizations"] = [snaptrade_login("auth-other")]
+    assert (await auth_client.delete(f"{BASE}/{brokerage_id}")).status_code == 204
+    assert (await fresh(db, Connection, brokerage_id)).status == "removed"
+
+
 async def test_removing_needs_the_provider_set_up_and_no_read_running(auth_client, db, plaid):
     bank_id, *_ = await linked_bank(db)
     async with sync._LOCK:
@@ -980,7 +1128,7 @@ async def test_the_mapping_route_answers_the_external_account(auth_client, db):
 
 
 async def test_the_rule_routes(auth_client, db):
-    loan = await account(db, "Car Loan", group="debt")
+    loan = await account(db, "Car Loan", group="liability")
     await db.commit()
     resp = await auth_client.put(
         f"{BASE}/rules/{loan.id}", json={"kind": "monthly_step", "amount": "-50.00"}
@@ -1013,7 +1161,7 @@ async def test_nothing_secret_leaves_in_any_answer_or_log_line(
     configure_snaptrade(monkeypatch)
     caplog.set_level(logging.DEBUG)
     checking = await account(db, "Everyday Checking")
-    loan = await account(db, "Car Loan", group="debt")
+    loan = await account(db, "Car Loan", group="liability")
     await db.commit()
     checking_id, loan_id = checking.id, loan.id
     plaid.answers["/authorizations"] = [snaptrade_login("auth-1")]

@@ -157,6 +157,7 @@ def upgrade() -> None:
         ),
         sa.Column("batch_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("filled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("reader_saved_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
             "EXTRACT(DAY FROM month) = 1",
             name=op.f("ck_sync_months_month_is_first_of_month"),
