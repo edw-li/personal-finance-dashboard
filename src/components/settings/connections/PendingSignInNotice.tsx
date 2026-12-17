@@ -10,11 +10,14 @@ import { asSentence } from './words'
  */
 export default function PendingSignInNotice({
   pending,
+  limit,
   onRetry,
   onSaveAnother,
   onDiscard,
 }: {
   pending: PendingSignIn
+  /** How many Plaid logins the plan allows for its life, as the server says it. */
+  limit: number
   onRetry: () => void
   onSaveAnother: () => void
   onDiscard: (anchor: HTMLElement) => void
@@ -45,7 +48,7 @@ export default function PendingSignInNotice({
         {state === 'duplicate' && (
           <>
             <p>{`You signed in at ${institution}, where you already have a login.`}</p>
-            <p className="settings-note">Saving it uses another of your 10 Plaid logins. Discarding it uses nothing.</p>
+            <p className="settings-note">{`Saving it uses another of your ${limit} Plaid logins. Discarding it uses nothing.`}</p>
           </>
         )}
       </div>

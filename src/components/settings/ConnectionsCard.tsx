@@ -268,6 +268,7 @@ export default function ConnectionsCard({
           {pending !== null && (
             <PendingSignInNotice
               pending={pending}
+              limit={overview.providers.plaid.items_limit}
               onRetry={linking.retryPending}
               onSaveAnother={linking.saveAnother}
               onDiscard={(anchor) => void linking.discardPending(anchor)}

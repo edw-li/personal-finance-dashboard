@@ -732,23 +732,54 @@ An account the provider stopped listing shows "No longer listed" and keeps its c
 - "A brokerage or retirement plan" (SnapTrade): "Does not use a Plaid login. Reconnects every few weeks."
 
 A provider that is not configured is shown disabled with why. At the Plaid limit the two Plaid choices are
-disabled with "All 10 lifetime Plaid logins are used."
+disabled with "All 10 lifetime Plaid logins are used." While a Plaid choice is picked the dialog names the
+institutions that already have a Plaid login and points to Reconnect, so a lapsed login is not linked a second
+time by mistake.
 
 Plaid flow (`src/components/settings/connections/plaidLink.ts`): ask for a link token; load
 `https://cdn.plaid.com/link/v2/stable/link-initialize.js` once (never bundled); `Plaid.create({token,
-onSuccess, onExit})`, `open()`; on success post the public token with `metadata.institution`; on
-`duplicate_institution` ask "You already have a login at {institution}. Link another one? It uses another
-Plaid login." and post again with `confirm_duplicate`; on exit without success, nothing is saved and nothing is
-spent. The handler is destroyed afterwards. A script that fails to load says so and offers Retry.
+onSuccess, onExit})`, `open()`; on success the sign-in is **held** and posted (below); on exit without success
+nothing is saved and nothing is used, and an error Plaid ended the window with is said ("Plaid closed without
+linking: …"; a plain close is silent). The handler is destroyed afterwards. A script that fails to load says
+so and offers Retry.
 
-SnapTrade flow: ask for the portal URL with `return_url` `${window.location.origin}/settings`; set
-`sessionStorage["connections:returning"] = "snaptrade"`; `window.location.assign(redirect_uri)`. Back on
-Settings, the page sees the flag, clears it, shows Integrations › Account connections, and the card calls
-`POST /connections/snaptrade/reconcile` and says what arrived. **Check for new logins** in the card's kebab
-does the same by hand, for a portal closed without returning.
+**A held sign-in** (`pendingSignIn.ts`, `PendingSignInNotice.tsx`). From Link's success until the server has
+saved it, the public token is the only way to save that sign-in, so it is kept in a module-level store (it
+outlives the card being hidden or another page being opened; never in storage, the URL or a log; a
+`beforeunload` guard stands while it is held) and shown in a standing region above the logins, "Sign-in not
+saved yet". Nothing but the reader's explicit **Discard this sign-in** (confirmed: "Plaid counts a login only
+once it is saved, so discarding uses nothing. To link it later you would sign in again.") lets it go: not
+Escape, an outside press or a toast timing out. Its states:
+
+- saving: "Saving your {institution} login…";
+- failed (anything but a duplicate): the reason, **Try saving again** (the same body; the server's repeat rule
+  in §10.2 makes it safe) and Discard;
+- duplicate (`409 duplicate_institution`): "You signed in at {institution}, where you already have a login.
+  Saving it uses another of your 10 Plaid logins. Discarding it uses nothing.", **Save it as another login**
+  (posts again with `confirm_duplicate`) and Discard.
+
+After every failed post the overview is read again: a new Plaid login at that institution that was not there at
+sign-in is this sign-in, saved after all (the answer was lost, not the save), and the region clears. **Add a
+login** is quiet while a sign-in is held. The calls that wait on a provider (exchange, reconcile, refresh,
+remove, read now) are given 120 s, not the client's 15 s, and nginx waits 130 s on the API; a read or a remove
+that fails or times out re-reads the card, since the server may have finished the work.
+
+SnapTrade flow: ask for the portal URL with `return_url` `${window.location.origin}/settings`; the address
+that comes back must be `https:` or the page does not go there; set `sessionStorage["connections:returning"]`
+to `{kind: "add" | "reconnect", connection_id?, at}` (a word, a login's id and a time; no token, no address);
+`window.location.assign(redirect_uri)`. Back on Settings, the page takes the flag (one older than 30 minutes,
+or in a shape it does not know, is cleared and ignored), shows Integrations › Account connections, and the
+card calls `POST /connections/snaptrade/reconcile` and says what arrived; back from a reconnect it says how
+that login now stands. **Check for new logins** in the card's kebab does the same by hand, for a portal closed
+without returning.
 
 Reconnect: Plaid → a link token in `update` mode, Link, then `POST /connections/{id}/refresh`; SnapTrade → the
-portal with `connection_id`, then reconcile.
+portal with `connection_id`, then reconcile. "{name} is reading again" is said only when the read after the
+sign-in comes back `active`; otherwise what still needs attention is said, and the card is re-read on every
+path.
+
+The card reads everything again when the roster or the household changes elsewhere in Settings (an account or
+a person added, an import, a restore): it stays mounted while hidden, and its targets and owners are theirs.
 
 ### 11.4 How each account updates
 

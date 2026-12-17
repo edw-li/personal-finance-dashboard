@@ -35,6 +35,12 @@ describe('nginx compression and HTTP/2', () => {
     expect(conf).not.toMatch(/listen\s+443[^;]*\bhttp2\b/) // the deprecated listen flag
   })
 
+  it('waits longer on the API than the browser does on a provider call (120 s)', () => {
+    const api = conf.slice(conf.indexOf('location ^~ /api/'))
+    const seconds = Number(api.slice(0, api.indexOf('}')).match(/^proxy_read_timeout\s+(\d+)s;/m)?.[1])
+    expect(seconds).toBeGreaterThan(120)
+  })
+
   it('precompresses the built text assets once at image build and keeps the originals', () => {
     const run = dockerfile.split('\n').find((line) => line.includes('gzip -9')) ?? ''
     for (const ext of ['js', 'css', 'svg', 'html', 'json', 'txt', 'webmanifest'])
