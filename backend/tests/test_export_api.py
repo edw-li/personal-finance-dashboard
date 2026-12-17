@@ -177,7 +177,9 @@ def test_export_pins_the_lifecycle_decisions():
     # The three operational tables are NAMED exclusions with a reason (spec §6): a restore
     # must be recorded in them, not replaced by them. Preferences are user data and export.
     # The six account-connection tables describe this server's links (2026-12-17 account
-    # connections spec §4): its Plaid tokens and the record of the slots it spent.
+    # connections spec §4): its Plaid tokens and the record of the slots it spent. The six
+    # spending-from-transactions tables (2026-12-17 spending from transactions spec §4) hold
+    # the transactions those links read and what the reader decided about them.
     assert EXCLUDED_TABLES == frozenset(
         {
             "users",
@@ -189,6 +191,12 @@ def test_export_pins_the_lifecycle_decisions():
             "balance_readings",
             "account_rules",
             "sync_months",
+            "bank_transactions",
+            "bank_transaction_feeds",
+            "spending_feed_accounts",
+            "spending_rules",
+            "spending_category_map",
+            "spending_sync_months",
         }
     )
     assert "user_preferences" in {table for _, table in EXPORTED_TABLES}

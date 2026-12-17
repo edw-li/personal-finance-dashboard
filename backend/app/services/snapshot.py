@@ -133,7 +133,11 @@ EXPORTED_TABLES: tuple[tuple[type, str], ...] = (
 # its encrypted access tokens are unreadable anywhere else, and a restore must not replace the
 # record of the Plaid logins this server has spent. They hold no foreign key into an exported
 # table, so the restore's TRUNCATE … CASCADE leaves them alone; restore.apply_restore re-checks
-# their account references by name instead (services/connections/books.py).
+# their account references by name instead (services/connections/books.py). The six
+# spending-from-transactions tables (2026-12-17 spending from transactions spec §4) stay here
+# for the same reason the logins do: the transactions those links read, and what the reader
+# decided about them, never leave this server. Their category and person references are
+# re-checked by name the same way.
 EXCLUDED_TABLES = frozenset(
     {
         "users",
@@ -145,6 +149,12 @@ EXCLUDED_TABLES = frozenset(
         "balance_readings",
         "account_rules",
         "sync_months",
+        "bank_transactions",
+        "bank_transaction_feeds",
+        "spending_feed_accounts",
+        "spending_rules",
+        "spending_category_map",
+        "spending_sync_months",
     }
 )
 
