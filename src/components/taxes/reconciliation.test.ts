@@ -3,10 +3,12 @@ import type { Reconciliation, ReconciliationRow } from '../../types/api'
 import {
   dayLabel,
   differenceText,
+  effectShort,
   effectText,
   flagDetail,
   leadLine,
   matchedFace,
+  matchedParts,
   projectedDetail,
   projectsWord,
   typedDetail,
@@ -205,5 +207,23 @@ describe('reconciliation copy (2026-09-23 spec §W4)', () => {
       tone: 'neutral',
     })
     expect(matchedFace(null)).toBeNull()
+  })
+
+  // 2026-12-16 secondary tabs spec §1.6: the head row sets the label and the value apart, the
+  // value in bold in its tone.
+  it('splits the balance if matched into its label and its value', () => {
+    const label = 'Balance if they matched your records'
+    expect(matchedParts('1200.50')).toEqual({ label, value: 'owe ≈ $1,201', tone: 'negative' })
+    expect(matchedParts('-5004.21')).toEqual({ label, value: 'refund ≈ $5,004', tone: 'positive' })
+    expect(matchedParts('-0.30')).toEqual({ label, value: 'even', tone: 'neutral' })
+    expect(matchedParts(null)).toBeNull()
+  })
+
+  // Spec §1.6: the column header says "tax", so the figure drops its trailing word.
+  it('shortens the tax effect to its figure', () => {
+    expect(effectShort('-738.20')).toBe('≈ −$738')
+    expect(effectShort('2158.10')).toBe('≈ +$2,158')
+    expect(effectShort('0.40')).toBe('no change')
+    expect(effectShort('0.00', true)).toBe('no change at today’s quote')
   })
 })

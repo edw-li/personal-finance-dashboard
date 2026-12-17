@@ -1,41 +1,28 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { fetchWithholding, putTaxInputsLogged } from '../../api/taxes'
-import BusyButton from '../feedback/BusyButton'
 import { useConfirm } from '../feedback/confirm'
 import { useLatest } from '../reorder/useLatest'
 import Disclosure from '../Disclosure'
 import InfoHint from '../InfoHint'
-import StatTile from '../StatTile'
 import type {
-  Reconciliation,
   ReconciliationApply,
-  ReconciliationRow,
   TaxInputsOut,
-  WithholdingJurisdiction,
   WithholdingOut,
   WithholdingSafeHarbor,
 } from '../../types/api'
 import { formatCurrency, formatCurrencyWhole, formatPct } from '../../utils/format'
-import {
-  dayLabel,
-  differenceText,
-  effectText,
-  flagDetail,
-  leadLine,
-  matchedFace,
-  projectedDetail,
-  projectsWord,
-  typedDetail,
-  typedText,
-} from './reconciliation'
+import { dayLabel } from './reconciliation'
 import type { TaxNavigate } from './taxSections'
-import type { Tone } from '../../utils/tone'
+import { balanceFace } from './withholdingTrack'
+import ActionCard from './withholding/ActionCard'
+import Notes from './withholding/Notes'
+import ReconciliationTable from './withholding/ReconciliationTable'
+import { CombinedAnswer, Facts, SplitAnswer } from './withholding/Verdict'
+import { PROFILE_BY_DATE_NOTE, sentence } from './withholding/words'
 // This component's own sheet, like its siblings: the app-wide vocabulary
-// (.card/.eyebrow/.kpi-row/.error-banner/.empty-note/.drill-hint) is panels.css, which the
-// PAGE imports — and StatTile brings it along regardless.
+// (.card/.eyebrow/.error-banner/.empty-note/.drill-hint/.badge) is panels.css, which the PAGE imports.
 import { FeedBanner } from '../shell/Feed'
 import './taxes.css'
 
@@ -49,9 +36,13 @@ import './taxes.css'
  * the mount on the same rule rather than spending a request on the refusal.
  *
  * Own feed, own failure surface (SummaryPanel's posture). Nothing here is stored and nothing
- * is re-derived: every figure is the server's, and the one piece of client arithmetic is the
- * display-only sign/abs on `balance_projected` that picks the balance tile's words, colour and
- * glyph (utils/format.ts's Number() rule).
+ * is re-derived: every figure is the server's. The client arithmetic is display-only: the
+ * sign/abs on a balance that picks its words, colour and glyph (utils/format.ts's Number() rule),
+ * the per-check split of the remedy, and the track's geometry (withholdingTrack.ts).
+ *
+ * Laid out as answer, why, what to do (2026-12-16 secondary tabs spec §1): the verdict with its
+ * track and facts beside the one call to action, the reconciliation, the side findings, and the
+ * methodology folded into one disclosure. The drawn parts are the siblings in ./withholding/.
  */
 // The statutory harbor is the LESSER of two legs; either can be missing (a first year
 // has no prior return, a refused engine year has no liability — the server sends null
@@ -102,246 +93,6 @@ function safeHarborSentence(
     return `${lead}: ${effective} — ${met}`
   }
   return `${lead}: ${prior ?? current} is ${effective} — ${met}`
-}
-
-/**
- * The words, tone and glyph a balance wears — the card's one piece of client arithmetic
- * (the display-only sign/abs on a server figure, utils/format.ts's Number() rule), read
- * once for the combined balance and once per jurisdiction so the tiles cannot disagree
- * about what "positive" means.
- *
- * NULL is its own state: the server sends null for the liability AND the balance when it
- * REFUSED to price the year, and Number(null) is 0 — which would render as a confident
- * "dead even" beside a $0.00 balance.
- */
-function balanceFace(raw: string | null): {
-  amount: number | null
-  tone: Tone
-  direction: 'up' | 'down' | undefined
-  words: string
-} {
-  const amount = raw === null ? null : Number(raw)
-  return {
-    amount,
-    // Owing is the BAD direction, so the tone is the inverse of the number's sign — while
-    // the glyph follows the NUMBER (a balance that grew points up however unwelcome it is),
-    // which is exactly the case StatTile's explicit `direction` exists for.
-    tone: amount === null || amount === 0 ? 'neutral' : amount > 0 ? 'negative' : 'positive',
-    direction: amount === null || amount === 0 ? undefined : amount > 0 ? 'up' : 'down',
-    words:
-      amount === null
-        ? 'no liability to compare'
-        : amount > 0
-          ? 'to pay at filing'
-          : amount < 0
-            ? 'refund expected'
-            : 'dead even',
-  }
-}
-
-/** One jurisdiction's balance tile plus its remedy line — the same shape twice, and the
- *  `form` is the only thing that differs, because a federal shortfall and a California one
- *  are fixed on two different pieces of paper. */
-function JurisdictionTile({
-  label,
-  leg,
-  form,
-  hint,
-}: {
-  label: string
-  leg: WithholdingJurisdiction
-  form: string
-  hint: string
-}) {
-  const face = balanceFace(leg.balance)
-  return (
-    <StatTile
-      label={label}
-      value={formatCurrency(face.amount === null ? null : Math.abs(face.amount))}
-      delta={face.words}
-      tone={face.tone}
-      direction={face.direction}
-      hint={`${hint} Fix a shortfall on ${form}.`}
-    />
-  )
-}
-
-/**
- * Server warning fragments arrive lowercase and unpunctuated ("partner checks before their first
- * profile's effective date use that profile"); the card prints them as sentences. A formatter at
- * the render site — never a rewrite of the payload (2026-09-13 polish spec §14; audit C4).
- */
-function sentence(fragment: string): string {
-  const text = fragment.trim()
-  if (text === '') return text
-  const capitalised = text.charAt(0).toUpperCase() + text.slice(1)
-  return /[.!?…]$/.test(capitalised) ? capitalised : `${capitalised}.`
-}
-
-// The W1 sentence for a partial year (2026-09-23 spec §W1), shown wherever one is on screen.
-const PROFILE_BY_DATE_NOTE =
-  'Each check is priced by the paycheck profile in force on its date. For a raise or a new job, add a profile with its start date.'
-
-/** The rows of one person, in the server's order (which is already person by person). */
-function byPerson(rows: ReconciliationRow[]): { name: string; rows: ReconciliationRow[] }[] {
-  const groups: { name: string; rows: ReconciliationRow[] }[] = []
-  for (const row of rows) {
-    const name = row.person_name ?? 'You'
-    const last = groups[groups.length - 1]
-    if (last !== undefined && last.name === name) last.rows.push(row)
-    else groups.push({ name, rows: [row] })
-  }
-  return groups
-}
-
-/**
- * "Your inputs vs your records" (2026-09-23 spec §W4): each typed input beside what Paycheck,
- * Comp and ESPP project for it, grouped by person, with the tax each difference moves. Every
- * figure is the server's (the reconciliation, §W3). The headline above stays the balance on
- * the typed inputs — this strip only says how far those inputs are from the app's own records,
- * and the one write it offers is the RSU row's existing Apply chip, when the figures differ.
- */
-function ReconciliationStrip({
-  rec,
-  year,
-  applying,
-  applyError,
-  onApply,
-  goTo,
-}: {
-  rec: Reconciliation
-  year: number
-  applying: string | null
-  applyError: { key: string; message: string } | null
-  /** Present only when the page can complete an Apply (it remounts the inputs form). */
-  onApply?: (row: ReconciliationRow, anchor: HTMLElement) => void
-  goTo?: TaxNavigate
-}) {
-  const headingId = useId()
-  const matched = rec.rows.length > 0 ? matchedFace(rec.balance_if_matched) : null
-  const groups = byPerson(rec.rows)
-  const named = groups.length > 1 || (groups[0]?.name ?? 'You') !== 'You'
-  return (
-    <section className="recon-strip" aria-labelledby={headingId}>
-      <h3 className="eyebrow" id={headingId}>
-        Your inputs vs your records
-        <InfoHint text="Your typed tax inputs beside what your paycheck profiles, RSU grants and ESPP lots project for the same year, and the tax each difference moves. Nothing is written: the balance above stays the one on your typed inputs — fix a line in Inputs when your records are right." />
-      </h3>
-      {rec.rows.length > 0 && (
-        <>
-          <p className={`recon-lead${rec.flagged_count > 0 ? ' is-flagged' : ''}`}>{leadLine(rec)}</p>
-          {matched !== null && (
-            <p className={`recon-matched${matched.tone === 'neutral' ? '' : ` delta-${matched.tone}`}`}>
-              {matched.text}
-            </p>
-          )}
-          <div className="recon-scroll">
-            <table className="data-table recon-table">
-              <thead>
-                <tr>
-                  <th scope="col">Line</th>
-                  <th scope="col">Your inputs</th>
-                  <th scope="col">Your records</th>
-                  <th scope="col" className="num">
-                    Difference
-                  </th>
-                  <th scope="col" className="num">
-                    Tax effect
-                  </th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((group) => (
-                  <Fragment key={group.name}>
-                    {named && (
-                      <tr className="recon-person">
-                        <th scope="row" colSpan={6}>
-                          {group.name}
-                        </th>
-                      </tr>
-                    )}
-                    {group.rows.map((row) => {
-                      const typedNote = typedDetail(row)
-                      const projectedNote = projectedDetail(row, year)
-                      // Why a flagged RSU row differs (review finding 3): judged at the month's
-                      // reference close, while the figures are on today's quote.
-                      const flagNote = flagDetail(row, year)
-                      const whose = row.person_name ?? 'you'
-                      return (
-                        <tr
-                          key={`${row.person_id ?? 'you'}:${row.key}`}
-                          className={row.flagged ? 'is-flagged' : undefined}
-                          aria-label={`${row.label} — ${whose}`}
-                        >
-                          <td className="recon-line">
-                            {row.label}
-                            {/* The warn register in words as well as colour. */}
-                            {row.flagged && <span className="badge recon-flag">differs</span>}
-                          </td>
-                          <td>
-                            <span className="recon-figure">{typedText(row)}</span>
-                            {typedNote !== null && <span className="recon-detail">{typedNote}</span>}
-                          </td>
-                          <td>
-                            <span className="recon-source">{projectsWord(row)} </span>
-                            <span className="recon-figure">{formatCurrency(row.projected)}</span>
-                            {projectedNote !== null && (
-                              <span className="recon-detail">{projectedNote}</span>
-                            )}
-                            {flagNote !== null && <span className="recon-detail">{flagNote}</span>}
-                          </td>
-                          <td className="num">{differenceText(row.difference)}</td>
-                          <td className="num">{effectText(row.tax_effect, flagNote !== null)}</td>
-                          <td className="recon-actions">
-                            {row.apply !== null && onApply !== undefined && (
-                              <BusyButton
-                                type="button"
-                                className="button chip"
-                                busy={applying === `${row.key}:${row.person_id}`}
-                                inert={applying !== null}
-                                aria-label="Apply vest income to W-2 inputs"
-                                // The row's own label and person — the server's target,
-                                // never a hard-coded input or "the primary".
-                                title={`Set ${row.label} to ${formatCurrency(row.apply.value)} for ${whose}`}
-                                onClick={event => onApply(row, event.currentTarget)}
-                              >
-                                Apply
-                              </BusyButton>
-                            )}
-                            {goTo !== undefined && (
-                              <button
-                                type="button"
-                                className="chip"
-                                aria-label={`Open Inputs — ${row.label}, ${whose}`}
-                                onClick={() => goTo('inputs', { key: row.typed_keys[0], personId: row.person_id })}
-                              >
-                                Open Inputs
-                              </button>
-                            )}
-                            {applyError?.key === `${row.key}:${row.person_id}` && <span className="feedback-status is-error" role="alert">{applyError.message}</span>}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-      {/* Keyed by position: two notes can say the same sentence (two lots sold the same day
-          without a price), and a text key would clash. The list is the server's, in order. */}
-      {rec.notes.map((note, index) => (
-        <p className="drill-hint recon-note" key={index}>
-          {note}
-        </p>
-      ))}
-    </section>
-  )
 }
 
 export default function WithholdingPanel({
@@ -432,29 +183,21 @@ export default function WithholdingPanel({
   // for the liability AND the balance when it REFUSED to price the year (a married year with
   // no bracket table for its filing status), and Number(null) is 0 — which this card used to
   // render as a confident "dead even" beside a $0.00 balance. Nothing is known there, so the
-  // tile says nothing and the missing-brackets call to action below explains why.
-  const combined = balanceFace(withholding === null ? null : withholding.balance_projected)
-  const balance = combined.amount
+  // verdict says nothing and the action card's "To price this year" explains why.
+  const balance = balanceFace(withholding === null ? null : withholding.balance_projected).amount
   // The split, when the profile carries both paystub rates. Null is the ordinary state —
-  // nobody has typed the two rates yet — and it is what the nudge below the card is for.
+  // nobody has typed the two rates yet — and it is what the action card's nudge is for.
   const split = withholding === null ? null : withholding.jurisdictions
 
   // D4 remedy: a positive balance split evenly over the checks still to come. Rides the
-  // same null rule as the tile — no liability, no remedy — and says nothing once the
-  // year's checks are spent (there is no paycheck left to put it on).
+  // same null rule as the verdict — no liability, no remedy — and says nothing once the
+  // year's checks are spent (there is no paycheck left to put it on). Under a split the
+  // remedies are the SERVER's own per-jurisdiction figures (the action card reads them): two
+  // forms, two numbers, and this division is not one of them.
   const remainingChecks =
     withholding === null ? 0 : withholding.checks_total - withholding.checks_elapsed
   const perCheck =
     balance !== null && balance > 0 && remainingChecks > 0 ? balance / remainingChecks : null
-  // Under a split the remedies are the SERVER's own per-jurisdiction figures (money math
-  // lives on the server), and the combined division above is not one of them: two forms,
-  // two numbers, and their sum is not what either form should carry.
-  const remedy = (leg: WithholdingJurisdiction, form: string) =>
-    leg.remedy_per_check === null || Number(leg.remedy_per_check) <= 0 ? null : (
-      <p className="hint withholding-remedy" key={form}>
-        {`Add ${formatCurrency(leg.remedy_per_check)} per remaining paycheck on ${form}.`}
-      </p>
-    )
 
   // The card's one write (2026-09-23 spec §W4): the reconciliation strip's RSU row, offered by
   // the server only while the typed figure differs from a complete projection — the row carries
@@ -504,12 +247,11 @@ export default function WithholdingPanel({
   // Which partner story this card is telling. The SOURCE picks the words (it is the
   // server's own decision, and the only field that can say "a profile exists"); the LEG
   // supplies the figures. A 'simulated' source with no leg would be a server bug — the
-  // heading would say simulated and the rows would fall back to the entered ones rather
-  // than crash on a null.
+  // badge would say simulated and the figures would read "—" rather than crash on a null.
   const partnerSimulated = withholding !== null && withholding.partner_source === 'simulated'
   const partnerLeg = withholding === null ? null : withholding.partner_salary
   // Each simulated leg's counted-check facts (2026-09-23 spec §W1–§W2). The start-date
-  // sentences they carry are shown beside the figures they explain — so they leave the folded
+  // sentences they carry are side findings of their own (Notes) — so they leave the folded
   // notes below, matched by equality with the server's own warning strings.
   const grids = withholding?.grids ?? []
   const primaryGrid = grids.find((grid) => grid.role === 'primary') ?? null
@@ -522,7 +264,9 @@ export default function WithholdingPanel({
   // The methodology, folded (2026-09-13 polish spec §11; audit A2): the safe-harbor sentences,
   // the reference-return note, the assumptions paragraph and the server's own asterisks EXPLAIN
   // the estimate rather than act on it, so they sit behind ONE disclosure whose summary counts
-  // them. The status line, the remedies, the split nudge and the vest Apply stay in the open.
+  // them. The facts, the remedies, the split nudge and the vest Apply stay in the open. The
+  // partner's provenance and the profile-by-date rule joined them (2026-12-16 secondary tabs
+  // spec §1.8): they explain a figure rather than ask for anything.
   const methodNotes: ReactNode[] = []
   if (withholding !== null) {
     // Nothing at all when NEITHER statutory leg exists: a missing prior year is the normal
@@ -572,6 +316,27 @@ export default function WithholdingPanel({
         </p>,
       )
     }
+    // Where the simulated partner leg comes from, and what it sets aside (§W2). A straight
+    // apostrophe, like the server's own start-date sentence it used to sit above.
+    if (partnerSimulated && partnerLeg !== null) {
+      methodNotes.push(
+        <p className="drill-hint" key="simulated">
+          {`Simulated from ${
+            partnerGrid?.name != null ? `${partnerGrid.name}'s` : 'their'
+          } paycheck profile — ${partnerLeg.checks_elapsed} of ${partnerLeg.checks_total} checks${
+            partnerGrid?.starts_on != null ? ` since ${dayLabel(partnerGrid.starts_on, year)}` : ''
+          } at their all-in withholding %. Their entered W-2 withholding rows are ignored while that profile exists.`}
+        </p>,
+      )
+    }
+    // The rule that makes a partial year honest (§W1) — once, whichever grid starts late.
+    if (grids.some((grid) => grid.starts_on != null)) {
+      methodNotes.push(
+        <p className="drill-hint" key="profile-by-date">
+          {PROFILE_BY_DATE_NOTE}
+        </p>,
+      )
+    }
     // What the estimate ASSUMED, in the order it bites: the check grid, the FICA stacking, and
     // the quote the future half rides. "Tends to err toward owing more" rather than a flat
     // promise: the stacking leans that way, but additional-Medicare convexity can run the other,
@@ -590,7 +355,7 @@ export default function WithholdingPanel({
     // on what it was computed from, each naming a piece that was left out. Text-as-key: a fixed
     // list of distinct sentences rendered straight from the payload.
     for (const warning of withholding.warnings) {
-      if (inlineNotes.has(warning)) continue // shown beside its figure instead (§W4)
+      if (inlineNotes.has(warning)) continue // a side finding of its own instead (§W4, spec §1.7)
       methodNotes.push(
         <p className="hint" key={warning}>
           {sentence(warning)}
@@ -625,287 +390,47 @@ export default function WithholdingPanel({
         // Dimmed while a reload is in flight over figures that are still on screen — the same
         // treatment the page gives its own panels.
         <div className={`loading-dim${busy ? ' is-loading' : ''}`}>
-          {/* With the split there is no "one balance" to lead with: a federal refund and a
-              California shortfall are two facts, and the combined figure below them is the
-              summary, not the headline. Without it, the three tiles the card has always had. */}
-          {split === null ? (
-            <div className="kpi-row">
-              <StatTile
-                label="Projected tax"
-                value={formatCurrency(withholding.liability_total)}
-                // Its second line (2026-09-25 polish spec §4.4): the year's effective rate, the page's
-                // own figure; nothing to say when the engine refused the year.
-                delta={
-                  effectiveRate === undefined
-                    ? undefined
-                    : effectiveRate === null || withholding.liability_total === null
-                      ? 'not computed'
-                      : `${formatPct(effectiveRate, { signed: false })} effective`
-                }
-                tone="neutral"
-                hint="The tax engine’s total on your typed inputs — enter full-year figures, including paychecks and vests still to come."
-              />
-              <StatTile
-                label="Projected withholding"
-                value={formatCurrency(withholding.total.projected)}
-                delta={`${formatCurrencyWhole(withholding.total.ytd)} so far`}
-                // A level with its own progress under it, not a movement: no glyph, no colour.
-                tone="neutral"
-                hint="Salary checks at your all-in withholding %, RSU vests at 22% federal + 10.23% CA and W-2 bonuses at 22% + 6.6%, plus the FICA on both."
-              />
-              <StatTile
-                label="Projected balance"
-                value={formatCurrency(balance === null ? null : Math.abs(balance))}
-                delta={combined.words}
-                tone={combined.tone}
-                direction={combined.direction}
-                hint="Liability minus projected withholding — positive means withholding falls short."
-              />
-            </div>
-          ) : (
-            <div className="kpi-row">
-              <JurisdictionTile
-                label="Federal balance"
-                leg={split.federal}
-                form="W-4 line 4c"
-                hint="Federal income tax — including capital gains and the NIIT — minus what will be withheld for it."
-              />
-              <JurisdictionTile
-                label="California balance"
-                leg={split.state}
-                form="DE 4"
-                hint="California income tax minus what will be withheld for it."
-              />
-              {/* Informational, and shaped differently on purpose: payroll tax is withheld
-                  by an employer at statutory rates, so there is no balance to act on and no
-                  form to act on it with — only whether the two figures look like each other. */}
-              <StatTile
-                label="Payroll taxes"
-                value={formatCurrency(split.payroll.withheld_projected)}
-                delta={`${formatCurrencyWhole(split.payroll.liability)} owed`}
-                tone="neutral"
-                hint="Medicare, Social Security and CA SDI, withheld by payroll at statutory rates — informational: there is no form to change."
-              />
-            </div>
-          )}
-
-          <p className="drill-hint">
-            {`${formatCurrency(withholding.total.ytd)} withheld so far · ${
-              withholding.checks_elapsed
-            } of ${withholding.checks_total} checks · vest income so far ${formatCurrency(
-              withholding.vest.income_ytd,
-            )}`}
-          </p>
-          {/* The primary's own §W1 sentence, beside the check count it qualifies — and the
-              rule that makes a partial year honest, wherever one shows (§W1). */}
-          {primaryGrid?.early_checks_note != null && (
-            <>
-              <p className="hint withholding-start">{sentence(primaryGrid.early_checks_note)}</p>
-              {primaryGrid.starts_on != null && (
-                <p className="drill-hint">{PROFILE_BY_DATE_NOTE}</p>
-              )}
-            </>
-          )}
-
-          {reconciliation !== null && (
-            <ReconciliationStrip
-              rec={reconciliation}
-              year={year}
-              applying={applying}
-              applyError={applyError}
-              onApply={
-                onVestApplied === undefined
-                  ? undefined
-                  : (row, anchor) => {
-                      if (row.apply !== null) void writeVestIncome(row.apply, `${row.key}:${row.person_id}`, anchor)
-                    }
-              }
-              goTo={goTo}
-            />
-          )}
-
-          {/* The combined figures keep a line of their own under a split: they are what the
-              calendar prices its estimated payments with, and what the year as a whole
-              comes to. */}
-          {split !== null && (
-            <p className="drill-hint">
-              {`Combined: ${formatCurrency(withholding.liability_total)} tax · ${formatCurrency(
-                withholding.total.projected,
-              )} projected withholding · ${formatCurrency(
-                balance === null ? null : Math.abs(balance),
-              )} ${combined.words}`}
-            </p>
-          )}
-
-          {/* The one actionable line on the card: the shortfall as a per-check number, which
-              is the shape W-4 line 4(c) actually takes. Under a split there are two of them,
-              each aimed at the form that jurisdiction is actually fixed on. */}
-          {split === null
-            ? perCheck !== null && (
-                <p className="hint withholding-remedy">
-                  {`Add ${formatCurrency(perCheck)} per remaining paycheck (W-4 line 4c) to close the gap.`}
-                </p>
-              )
-            : [remedy(split.federal, 'W-4 line 4c'), remedy(split.state, 'DE 4')]}
-
-          {/* The nudge that turns one balance into three. Only when the split is missing —
-              it is a call to action, and there is nothing to act on once it is done. */}
-          {split === null && (
-            <p className="hint">
-              Enter the federal and state rates from a paystub on your{' '}
-              <Link to="/paycheck">paycheck profile</Link> to split this balance by
-              jurisdiction.
-            </p>
-          )}
-
-          {/* The partner mini-section: read-only on purpose. The inputs form BELOW this card
-              already edits all three rows (they are seeded per-person definitions, so it
-              renders an editable cell for each in the partner column), and a second editor
-              here would be two write paths racing over one row. Simulated mode swaps the two
-              tracker rows for the leg the server computed — the rows stay editable below,
-              they simply stop being this card's answer. */}
-          {withholding.partner_wages !== null && (
-            <div className="withholding-partner">
-              <h3 className="eyebrow">
-                {partnerSimulated ? 'Partner — simulated' : 'Partner — entered, not simulated'}
-              </h3>
-              <dl className="withholding-partner-facts">
-                <div>
-                  <dt>W-2 wages</dt>
-                  {/* Both modes: wages are the year's W-2 inputs, never the simulation —
-                      the liability beside them is computed on exactly these. */}
-                  <dd>{formatCurrency(withholding.partner_wages)}</dd>
-                </div>
-                {partnerSimulated ? (
-                  <>
-                    <div>
-                      <dt>Withheld so far</dt>
-                      <dd>{formatCurrency(partnerLeg === null ? null : partnerLeg.ytd)}</dd>
-                    </div>
-                    <div>
-                      {/* NOT "Projected withholding": that is the label of this card's own
-                          stat tile, which carries the HOUSEHOLD total. Two rows spelled the
-                          same with different money on one card is the ambiguity this whole
-                          batch exists to remove. */}
-                      <dt>Projected for the year</dt>
-                      <dd>{formatCurrency(partnerLeg === null ? null : partnerLeg.projected)}</dd>
-                    </div>
-                  </>
+          <div className="wio">
+            {/* Answer | what to do: two columns while there is an action, one without. */}
+            <div className="wio-answer">
+              <div className="wio-verdict-block">
+                {split === null ? (
+                  <CombinedAnswer withholding={withholding} effectiveRate={effectiveRate} />
                 ) : (
-                  <>
-                    <div>
-                      <dt>Federal withheld</dt>
-                      <dd>
-                        {withholding.partner_withheld_fed === null
-                          ? 'not entered'
-                          : formatCurrency(withholding.partner_withheld_fed)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>State withheld</dt>
-                      <dd>
-                        {withholding.partner_withheld_state === null
-                          ? 'not entered'
-                          : formatCurrency(withholding.partner_withheld_state)}
-                      </dd>
-                    </div>
-                  </>
+                  <SplitAnswer split={split} />
                 )}
-              </dl>
-              {partnerSimulated ? (
-                partnerLeg !== null && (
-                  <>
-                    <p className="drill-hint">
-                      {`Simulated from ${
-                        // A straight apostrophe, like the server's own sentence beneath it
-                        // ("Grace's checks on or before …") — they read as one passage.
-                        partnerGrid?.name != null ? `${partnerGrid.name}'s` : 'their'
-                      } paycheck profile — ${partnerLeg.checks_elapsed} of ${partnerLeg.checks_total} checks${
-                        partnerGrid?.starts_on != null ? ` since ${dayLabel(partnerGrid.starts_on, year)}` : ''
-                      } at their all-in withholding %. Their entered W-2 withholding rows are ignored while that profile exists.`}
-                    </p>
-                    {/* A partial year (§W1): the rule, and the sentence naming the start. */}
-                    {partnerGrid?.starts_on != null && (
-                      <p className="drill-hint">{PROFILE_BY_DATE_NOTE}</p>
-                    )}
-                    {partnerGrid?.early_checks_note != null && (
-                      <p className="hint withholding-start">
-                        {sentence(partnerGrid.early_checks_note)}
-                      </p>
-                    )}
-                  </>
-                )
-              ) : (
-                <p className="drill-hint">
-                  Your side is simulated from paycheck profiles; your partner&rsquo;s is
-                  entered. Edit all three in Inputs. Partner amounts are already counted once in
-                  each total above — don&rsquo;t add them again.
-                  {goTo !== undefined && (
-                    <>
-                      {' '}
-                      <button type="button" className="button" onClick={() => goTo('inputs', { key: 'w2_fed_withholding', person: 'partner' })}>
-                        Open Inputs
-                      </button>
-                    </>
-                  )}
-                </p>
-              )}
+                <Facts withholding={withholding} partnerGrid={partnerGrid} />
+              </div>
+              <ActionCard withholding={withholding} perCheck={perCheck} remaining={remainingChecks} goTo={goTo} />
             </div>
-          )}
 
-          {/* One sentence, and only when it is real money: the trap is a THRESHOLD mismatch,
-              so a negative gap (over-withholding) is left in the payload and out of the copy. */}
-          {Number(withholding.additional_medicare_gap) > 0 && (
-            <p className="hint withholding-trap">
-              {`Additional Medicare gap ≈${formatCurrency(
-                withholding.additional_medicare_gap,
-              )}: each employer withholds the 0.9% surtax only above $200,000 of its own wages, but this return owes it on its combined wages above a lower threshold — wages that stay under the per-employer line still leave this much unwithheld.`}
-              <InfoHint text="Form 8959. Close it with a W-4 line 4(c) extra-withholding amount or a quarterly estimated payment." />
-            </p>
-          )}
+            {reconciliation !== null && (
+              <ReconciliationTable
+                rec={reconciliation}
+                year={year}
+                applying={applying}
+                applyError={applyError}
+                onApply={
+                  onVestApplied === undefined
+                    ? undefined
+                    : (row, anchor) => {
+                        if (row.apply !== null) void writeVestIncome(row.apply, `${row.key}:${row.person_id}`, anchor)
+                      }
+                }
+                goTo={goTo}
+              />
+            )}
 
-          {/* Not "those lines compute as 0": the engine REFUSES a married year whose tables
-              are missing rather than walking a single filer's thresholds, which is why the
-              two tiles above read "—". This is the call to action that owns that state. */}
-          {withholding.brackets_missing_for_status.length > 0 && (
-            <p className="hint withholding-cta">
-              {`No ${withholding.brackets_missing_for_status.join(
-                ', ',
-              )} bracket table for this year’s filing status — the tax engine cannot price the year until they exist. Add them in Tax tables, or clone another year’s and edit the thresholds.`}
-              {goTo !== undefined && (
-                <>
-                  {' '}
-                  <button type="button" className="button" onClick={() => goTo('tables')}>
-                    Open Tax tables
-                  </button>
-                </>
-              )}
-            </p>
-          )}
+            <Notes withholding={withholding} primaryGrid={primaryGrid} partnerGrid={partnerGrid} goTo={goTo} />
 
-          {/* The two halves of the app that both know about vest income have to agree: this
-              card counts the vests, while the engine's total above it knows only what the
-              inputs form was told — which is where the reader has to go to fix it. Only without
-              a reconciliation (a refused year, an older payload), and a sentence only: the one
-              Apply is the RSU row's, offered while the figures differ (§W4). */}
-          {reconciliation === null && Number(withholding.vest.income_projected) > 0 && (
-            <p className="hint">
-              {`This year's vests imply ≈${formatCurrency(
-                withholding.vest.income_projected,
-              )} of W-2 income at vest prices — make sure your W-2 inputs in the Inputs view include it.`}
-            </p>
-          )}
-
-          {/* The write's OWN failure line: the estimate above it came back and is still
-              true, so this never becomes the card's error banner. */}
-
-          {/* One accordion on the page, and the right tool for it: explanation, not controls. */}
-          <Disclosure
-            className="withholding-method"
-            summary={`How this is estimated (${methodNotes.length} ${methodNotes.length === 1 ? 'note' : 'notes'})`}
-          >
-            {methodNotes}
-          </Disclosure>
+            {/* One accordion on the page, and the right tool for it: explanation, not controls. */}
+            <Disclosure
+              className="withholding-method"
+              summary={`How this is estimated (${methodNotes.length} ${methodNotes.length === 1 ? 'note' : 'notes'})`}
+            >
+              {methodNotes}
+            </Disclosure>
+          </div>
         </div>
       )}
     </section>

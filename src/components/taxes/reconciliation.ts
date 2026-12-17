@@ -100,6 +100,14 @@ export function effectText(value: string, atReference = false): string {
   return `≈ ${amount > 0 ? '+' : '−'}${wholeDollars(amount)} tax`
 }
 
+/** "≈ +$18,265" — effectText without its trailing word, under a column header that already says
+ *  "Tax effect" (2026-12-16 secondary tabs spec §1.6). "no change in tax" becomes "no change". */
+export function effectShort(value: string, atReference = false): string {
+  const text = effectText(value, atReference)
+  if (text === 'no change in tax') return 'no change'
+  return text.replace(/ tax$/, '')
+}
+
 /** The strip's lead: how many inputs differ by more than the flag line, and — when the RSU
  *  row is among them — the price that row was judged at. */
 export function leadLine(rec: Reconciliation): string {
@@ -118,12 +126,19 @@ export function leadLine(rec: Reconciliation): string {
  * to compare against.
  */
 export function matchedFace(value: string | null): { text: string; tone: Tone } | null {
+  const parts = matchedParts(value)
+  return parts === null ? null : { text: `${parts.label}: ${parts.value}`, tone: parts.tone }
+}
+
+/** matchedFace's two halves apart — the label, and the value the head row sets in bold in its
+ *  tone (2026-12-16 secondary tabs spec §1.6). */
+export function matchedParts(value: string | null): { label: string; value: string; tone: Tone } | null {
   if (value === null) return null
   const amount = Number(value)
-  const lead = 'Balance if they matched your records:'
+  const label = 'Balance if they matched your records'
   // Under half a dollar is even — "refund ≈ $0" says nothing a reader can use.
-  if (Math.round(Math.abs(amount)) === 0) return { text: `${lead} even`, tone: 'neutral' }
+  if (Math.round(Math.abs(amount)) === 0) return { label, value: 'even', tone: 'neutral' }
   return amount > 0
-    ? { text: `${lead} owe ≈ ${wholeDollars(amount)}`, tone: 'negative' }
-    : { text: `${lead} refund ≈ ${wholeDollars(amount)}`, tone: 'positive' }
+    ? { label, value: `owe ≈ ${wholeDollars(amount)}`, tone: 'negative' }
+    : { label, value: `refund ≈ ${wholeDollars(amount)}`, tone: 'positive' }
 }

@@ -1781,8 +1781,10 @@ describe('TaxesPage', () => {
     // The latest year wins on arrival, and it is this one.
     expect(await screen.findByText(`Will I owe? — ${thisYear}`)).toBeTruthy()
     await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalledWith(thisYear))
-    // The card's own figures, from its own feed — not the summary panel's.
-    expect(await screen.findByText('$5,000.00')).toBeTruthy()
+    // The card's own figures, from its own feed — not the summary panel's. Since the 2026-12-16
+    // secondary tabs spec §1 the tax figure sits in the answer's sum line and its legend, twice.
+    expect((await screen.findAllByText('$5,000.00')).length).toBeGreaterThan(0)
+    expect(screen.getByRole('figure', { name: 'Projected tax against projected withholding' })).toBeTruthy()
   })
 
   it('leaves the card off a past year rather than spending a request on the 422', async () => {
