@@ -753,7 +753,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Hide or reorder a category',
         where: 'Credit cards → Manage → Categories & weights',
         steps: [
-          '**Hide** takes a row out of the matrix and keeps its cells; **Show** brings it back.',
+          'In the row’s ⋯ menu, **Hide** takes a row out of the matrix and keeps its cells; **Show** brings it back.',
           'Drag a row by its grip to reorder it, or focus the grip and press Space, move it with the arrow keys and press Space again.',
           'The new order saves at once and the matrix rows follow it; the toast’s **Undo** puts it back.',
         ],

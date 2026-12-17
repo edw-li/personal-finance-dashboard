@@ -76,12 +76,8 @@
 /* Same panel-scoped row-action/edited-row rules as roster.css — without them the
    spec-required is-editing class is inert and portfolio.css's bare `.row-actions
    button` rules (globally bundled) leak into this table. The td stays a table cell, so its
-   height and border follow the row (roster.css's 56081b94 fix): only the inner button group
-   uses flex, and the cell keeps the shared sticky-column styles. */
-.categories-table .categories-actions {
-  display: flex;
-  gap: 0.4rem;
-}
+   height and border follow the row (roster.css's 56081b94 fix): RowActions' group lays the buttons
+   out (2026-12-16 secondary tabs UX spec §3), and the cell keeps the shared sticky-column styles. */
 .categories-table .row-actions .button {
   padding: 0.3rem 0.6rem;
   font-size: 0.78rem;

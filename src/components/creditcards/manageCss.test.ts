@@ -63,8 +63,9 @@ describe('categories.css — the category form is the form grammar’s, in its d
 })
 
 describe('categories.css — the table’s own fixes (spec §3.3)', () => {
-  it('lays the row buttons out in an inner box, leaving the cell a table cell (56081b94’s roster rule)', () => {
-    expect(flat(CATEGORIES)).toContain('.categories-table .categories-actions { display: flex; gap: 0.4rem; }')
+  it('leaves the cell a table cell (56081b94’s roster rule); RowActions’ group lays the buttons out', () => {
+    // The inner `.categories-actions` box gave way to the shared group (2026-12-16 secondary tabs UX spec §3.2).
+    expect(CATEGORIES).not.toContain('categories-actions')
     expect(selectorsOf(CATEGORIES)).not.toContain('.categories-table .row-actions')
     expect(flat(CATEGORIES)).toContain('.categories-table .row-actions .button { padding: 0.3rem 0.6rem; font-size: 0.78rem; }')
   })
