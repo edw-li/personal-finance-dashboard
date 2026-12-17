@@ -10,6 +10,7 @@ import { getSnapshot, markSeen, paintedBefore, setSnapshot } from '../api/snapsh
 import { netWorthKey, type NetWorthSnapshot } from '../api/pageSnapshots'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
+import type { ChartCardHandle } from '../components/ChartCard'
 import { useChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
@@ -22,9 +23,11 @@ import { useScope } from '../components/shell/useScope'
 import StatTile from '../components/StatTile'
 import { balanceTrend } from '../components/tileTrends'
 import ComparisonPicker from '../components/ComparisonPicker'
+import ComparisonReadout from '../components/networth/ComparisonReadout'
+import type { ReadoutRow } from '../components/networth/ComparisonReadout'
 import TableScroll from '../components/TableScroll'
 import { metricReceipt } from '../utils/metricReceipt'
-import { chartCardBox, ghostCardBody } from '../components/skeletonMetrics'
+import { COMPARE_READOUT, chartCardBox, ghostCardBody } from '../components/skeletonMetrics'
 import { useArrivalValue } from '../components/useArrivalParam'
 import { useRoomyHeight } from '../components/useRoomyHeight'
 import {
@@ -117,6 +120,12 @@ function BalanceTrend({ values }: { values: (string | null)[] }) {
 function pctChange(curr: string | null, prev: string | null): number | null {
   if (curr === null || prev === null || Number(prev) === 0) return null
   return (Number(curr) - Number(prev)) / Math.abs(Number(prev))
+}
+
+// The change-percent cell, one drawing for the accounts table and the comparison read-out (2026-12-16
+// secondary tabs spec §2), so the two can never print an account's change differently.
+function PctCell({ pct }: { pct: number | null }) {
+  return pct === null ? <>—</> : <span className={pct >= 0 ? 'delta-positive' : 'delta-negative'}>{formatPct(pct)}</span>
 }
 
 // Keyed by the fetch parameters (netWorthKey, in api/pageSnapshots so Overview can seed the very
@@ -523,6 +532,9 @@ export default function NetWorthPage() {
     viewed !== null ? asOfPhrase(viewed) : `latest ${granularity === 'quarterly' ? 'quarter' : 'month'}`
   // The % column keeps its values; its header names what they compare with (§T7).
   const changeHeader = before === null ? 'Change' : `Change since ${formatAsOf(before)}`
+  // …and as a column head: "since Jul 1" keeps together, so a narrow numeric column wraps it under
+  // "Change" rather than splitting the date (2026-12-16 secondary tabs spec §2: numeric headers wrap).
+  const changeHead = before === null ? changeHeader : <>Change <span className="networth-keep">since {formatAsOf(before)}</span></>
   // What moved names the change by what it covers (§T7): "July: Jul 1 → Aug 1" between two final
   // 1sts, "since Sep 1 · 21 days (provisional)" into early balances, "since Mar 1" by quarter.
   const movedPhrase =
@@ -590,11 +602,12 @@ export default function NetWorthPage() {
     else if (picks.length < MAX_DRILL) updateDrill([...picks, id])
     else setReplacement(id)
   }
-  const viewComparison = () => {
-    const input = document.querySelector<HTMLInputElement>('.networth-page .comparison-finder input')
-    input?.focus({ preventScroll: true })
-    input?.scrollIntoView({ block: 'center' })
-  }
+  // The search lives in the accounts card's toolbar now (2026-12-16 secondary tabs spec §2), beside
+  // this button: "View comparison ↑" goes back up to the chart and its read-out instead — Spending's
+  // reveal (ChartCard's handle: the card's heading takes the caret, the card scrolls into view). Only
+  // the narrow layout shows the button; wide, the chart never leaves the screen.
+  const drillCard = useRef<ChartCardHandle>(null)
+  const viewComparison = () => drillCard.current?.reveal()
 
   // Quarterly, a month is picked, and the server answered empty: nothing had closed by then.
   // Read off the SUMMARY, never guessed from the months on screen — the server owns which
@@ -668,6 +681,19 @@ export default function NetWorthPage() {
     const x = keyOf(a), y = keyOf(b)
     return x === null || y === null ? Number(x === null) - Number(y === null) : order.endsWith('asc') ? x - y : y - x
   }))
+  // One account's figures at the viewed column — the table's row and the read-out's both print these.
+  const figuresOf = (account: AccountOut) => {
+    const values = balances.get(account.id) ?? []
+    const curr = viewedIndex >= 0 ? values[viewedIndex] : null
+    const prev = viewedIndex >= 1 ? values[viewedIndex - 1] : null
+    return { values, balance: formatCurrency(curr), change: signed(movement(values, viewedIndex)), pct: pctChange(curr, prev) }
+  }
+  const readoutRows: ReadoutRow[] = drill.flatMap((d) => {
+    const account = data?.accounts.find((a) => a.id === d.accountId)
+    if (account === undefined) return []
+    const { balance, change, pct } = figuresOf(account)
+    return [{ id: account.id, name: accountName(account), color: `var(--chart-${d.slot + 1})`, balance, change, pct: <PctCell pct={pct} /> }]
+  })
   const accountOptions = orderedAccounts.map(a => {
     const pick = drill.find(d => d.accountId === a.id)
     return { id: a.id, name: accountName(a), search: `${ownerOf(a)} ${GROUP_LABELS[a.group]}`,
@@ -776,7 +802,10 @@ export default function NetWorthPage() {
         }}
         skeleton={views.section === 'accounts' ? {
           cards: [
-            { span: 12, height: ghostCardBody(chartCardBox(280, { footer: true })) },
+            // The drill card (2026-12-16 secondary tabs spec §2): frame 40 + header margin 12 + the tools
+            // row its eyebrow sits in 34 + the plot 280, the lede 25, the read-out 146 = 537 (538 measured
+            // stacked at 1280). Wide, NetWorthPage.css stands both ghosts at the accounts card's height.
+            { span: 12, height: ghostCardBody(chartCardBox(280, { inlineTools: true }) + LEDE_ROW + COMPARE_READOUT) },
             { span: 12, height: 280 },
           ],
         } : {
@@ -995,15 +1024,18 @@ export default function NetWorthPage() {
 
 
               </LocalSectionPanel>
-              <LocalSectionPanel state={views} section="accounts" className="span-12 card-grid">
+              <LocalSectionPanel state={views} section="accounts" className="span-12 card-grid networth-accounts-tab">
                 <ChartCard
+                  ref={drillCard}
                   title="Account drill-down"
+                  // Wide, the row stretches this card to the accounts card's height and the plot takes
+                  // what the read-out leaves (NetWorthPage.css, spec §2); stacked, nothing stretches it
+                  // and the plot stands at its 280px floor.
+                  fill
                   inlineTools
                   scrollLegend
                   hint="Search or select a row to compare balances. Each color stays with its account."
                   lede={`${viewedLabel} · ${changeHeader}`}
-                  controls={<ComparisonPicker noun="account" options={accountOptions} selected={picks}
-                    limit={MAX_DRILL} onChange={updateDrill} replacement={replacement} onCancel={() => setReplacement(null)} />}
                   ariaLabel="Line chart of the selected accounts’ balances over time"
                   option={drillOption}
                   instanceRef={accountLink.instanceRef}
@@ -1020,6 +1052,18 @@ export default function NetWorthPage() {
                   onLegendChange={onDrillLegendChange}
                   onDataZoom={onZoomWindow}
                   zoomWindow={zoomWindow}
+                  // The selection, read out under the chart (2026-12-16 secondary tabs spec §2): the
+                  // table's own figures, a Remove per account, and the line a row's hover lights.
+                  footer={
+                    <ComparisonReadout
+                      rows={readoutRows}
+                      limit={MAX_DRILL}
+                      changeHeader={changeHead}
+                      onRemove={(id) => updateDrill(picks.filter((v) => v !== id))}
+                      onClear={() => updateDrill([])}
+                      rowLink={(id) => accountLink.row(id, { seriesIndex: picks.indexOf(id) })}
+                    />
+                  }
                 />
 
                 <div className="card span-12 networth-accounts">
@@ -1027,7 +1071,11 @@ export default function NetWorthPage() {
                     Accounts — {viewedLabel}
                     <InfoHint text="Each account's balance on the date named above and its change since the snapshot before it. Component accounts live inside a parent aggregate and are excluded from totals." />
                   </h2>
+                  {/* The picker's toolbar: search · order · grouping (spec §2). The finder and the replace
+                      dialog only — the selection reads out under the chart. */}
                   <div className="account-tools">
+                    <ComparisonPicker noun="account" options={accountOptions} selected={picks} chips={false}
+                      limit={MAX_DRILL} onChange={updateDrill} replacement={replacement} onCancel={() => setReplacement(null)} />
                     <select className="field-input" aria-label="Order accounts" value={order} onChange={e => setOrder(e.target.value)}>
                       <option value="default">Account order</option>
                       <option value="balance-desc">Highest balance</option><option value="balance-asc">Lowest balance</option>
@@ -1036,7 +1084,7 @@ export default function NetWorthPage() {
                     <select className="field-input" aria-label="Group accounts" value={grouping} onChange={e => setGrouping(e.target.value)}>
                       <option value="none">No grouping</option><option value="owner">By owner</option><option value="group">By group</option>
                     </select>
-                    <button type="button" className="button" onClick={viewComparison}>View comparison ↑</button>
+                    <button type="button" className="button networth-jump" onClick={viewComparison}>View comparison ↑</button>
                   </div>
                   <TableScroll label="Accounts table">
                   <table className="data-table">
@@ -1045,7 +1093,7 @@ export default function NetWorthPage() {
                         <th className="col-identity">Account</th>
                         <th className="num">Balance</th>
                         <th className="num">Change ($)</th>
-                        <th className="num">{changeHeader}</th>
+                        <th className="num">{changeHead}</th>
                         <th>Group</th><th>Last 12 {granularity === 'monthly' ? 'months' : 'quarters'}</th>
                       </tr>
                     </thead>
@@ -1054,10 +1102,7 @@ export default function NetWorthPage() {
                         const group = groupFor(account)
                         const header = grouping !== 'none' && (!account.is_component || !orderedAccounts.some(a => a.id === account.parent_account_id))
                           && (index === 0 || groupFor(orderedAccounts[index - 1]) !== group)
-                        const values = balances.get(account.id) ?? []
-                        const curr = viewedIndex >= 0 ? values[viewedIndex] : null
-                        const prev = viewedIndex >= 1 ? values[viewedIndex - 1] : null
-                        const pct = pctChange(curr, prev)
+                        const { values, balance, change, pct } = figuresOf(account)
                         const active = drill.find((d) => d.accountId === account.id)
                         return (
                           <Fragment key={account.id}>
@@ -1085,17 +1130,9 @@ export default function NetWorthPage() {
                               {account.is_component && <span className="badge">component</span>}
                               {!account.is_active && <span className="badge">inactive</span>}
                             </td>
-                            <td className="num" data-caption="Balance">{formatCurrency(curr)}</td>
-                            <td className="num" data-caption="Change">{signed(movement(values, viewedIndex))}</td>
-                            <td className="num">
-                              {pct === null ? (
-                                '—'
-                              ) : (
-                                <span className={pct >= 0 ? 'delta-positive' : 'delta-negative'}>
-                                  {formatPct(pct)}
-                                </span>
-                              )}
-                            </td>
+                            <td className="num" data-caption="Balance">{balance}</td>
+                            <td className="num" data-caption="Change">{change}</td>
+                            <td className="num"><PctCell pct={pct} /></td>
                             <td>{GROUP_LABELS[account.group]}</td>
                             <td className="account-trend" data-caption={granularity === 'monthly' ? '12 months' : '12 quarters'} style={{ color: active && `var(--chart-${active.slot + 1})` }}>
                               <BalanceTrend values={values.slice(Math.max(0, viewedIndex - 11), viewedIndex + 1)} />
@@ -1118,7 +1155,7 @@ export default function NetWorthPage() {
                     )}
                   </table>
                   </TableScroll>
-                  {orderedAccounts.length > 8 && <button type="button" className="button" onClick={viewComparison}>View comparison ↑</button>}
+                  {orderedAccounts.length > 8 && <button type="button" className="button networth-jump" onClick={viewComparison}>View comparison ↑</button>}
                   <p className="drill-hint" style={{ marginTop: '0.5rem' }}>
                     Component accounts are tracked inside an aggregate account and are excluded
                     from group totals and net worth.

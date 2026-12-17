@@ -277,13 +277,22 @@ describe('CompReviewsPanel — the table', () => {
     expect(row(1).querySelector('td.row-actions')).toBeTruthy()
   })
 
-  it('holds each review’s actions in a flex row inside a plain cell, so the cell spans its row', () => {
+  // Quiet rows (2026-12-16 secondary tabs UX spec §3.1, §3.4): the cell stays a plain table cell, its one
+  // child RowActions' group — Edit as the primary, the kebab, and Delete alone in the row's menu, last.
+  it('holds each review’s actions in the shared row group inside a plain cell: Edit, then Delete in the menu', () => {
     renderPanel()
-    for (const id of [1, 2]) {
+    for (const [id, label] of [[1, 'FY31 Focal'], [2, 'FY32 Accelerated Focal']] as const) {
       const cell = row(id).querySelector(':scope > td.row-actions') as HTMLElement
-      // A td set to flex is boxed into an anonymous cell only as tall as its buttons (CompPage.css).
-      expect([...cell.children].map((child) => child.className)).toEqual(['comp-row-actions'])
-      expect([...cell.firstElementChild!.children].map((button) => button.textContent)).toEqual(['Edit', 'Delete'])
+      expect([...cell.children].map((child) => child.className)).toEqual(['row-actions-group'])
+      const edit = within(cell).getByRole('button', { name: `Edit the ${label} review` })
+      const more = within(cell).getByRole('button', { name: `More actions for ${label}` })
+      expect(edit.classList.contains('row-action-primary')).toBe(true)
+      expect(edit.nextElementSibling).toBe(more)
+      const menu = within(cell).getByRole('group', { name: `More actions for ${label}` })
+      expect(more.getAttribute('popovertarget')).toBe(menu.id)
+      const items = [...menu.querySelectorAll('button')]
+      expect(items.map((item) => item.getAttribute('aria-label'))).toEqual([`Delete the ${label} review`])
+      expect(items[0]?.classList.contains('row-action-danger')).toBe(true)
     }
   })
 
@@ -724,15 +733,20 @@ describe('CompReviewsPanel — deleting a review', () => {
     const remove = screen.getByRole('button', { name: 'Delete the FY32 Accelerated Focal review' })
     remove.focus()
     fireEvent.click(remove)
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    // Delete sits in the row's menu, which a browser cannot focus while it is closed: the caret lands on
+    // the neighbour's kebab — the last row's neighbour is above it (2026-12-16 secondary tabs UX spec §3.2).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for FY31 Focal' }))
+    fireEvent.click(undo)
     await waitFor(() => expect(polite()).toContain('Restored the comp review "FY32 Accelerated Focal"'))
     expect(undoBatch).toHaveBeenCalledWith('review-batch')
     const back = row(2)
     expect(back.hasAttribute('data-flash')).toBe(true)
-    expect(back.contains(document.activeElement)).toBe(true)
+    // …and an Undo puts it on the restored row's kebab (spec §3.2).
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for FY32 Accelerated Focal' }))
   })
 
-  it('keeps the row actions quiet while a delete is in flight', async () => {
+  it('keeps the row actions quiet while a delete is in flight, the kebabs shut (spec §3.2)', async () => {
     let finish!: (value: { batchId: string | null }) => void
     vi.mocked(deleteEvent).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     renderPanel()
@@ -742,9 +756,16 @@ describe('CompReviewsPanel — deleting a review', () => {
     fireEvent.click(other)
     expect(deleteEvent).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: 'Edit the FY31 Focal review' }).getAttribute('aria-disabled')).toBe('true')
+    // A locked row's kebab is quiet and its press is swallowed: the menu cannot open.
+    const more = screen.getByRole('button', { name: 'More actions for FY31 Focal' })
+    expect(more.getAttribute('aria-disabled')).toBe('true')
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true })
+    more.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
     stored = [MARCH]
     await act(async () => finish({ batchId: null }))
     await waitFor(() => expect(other.getAttribute('aria-disabled')).not.toBe('true'))
+    expect(more.getAttribute('aria-disabled')).toBeNull()
   })
 })
 

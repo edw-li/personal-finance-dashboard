@@ -68,14 +68,13 @@ describe('the ring inside a clipping scroll container (index.css)', () => {
     expect(inset[0].body).toMatch(/outline-offset:\s*-2px;/)
   })
 
-  // The rings it has to move are the components' own, and some load AFTER index.css — the first
-  // walk after the fix still found the Settings tables' Edit buttons cut, under portfolio.css's
-  // bare `.row-actions button:focus-visible`. Only weight wins against a later sheet.
+  // The rings it has to move are the components' own, and some load AFTER index.css; only weight
+  // wins against a later sheet.
   it('outranks the component rings inside those containers, whatever order the sheets load in', () => {
     const ours = specificity(inset[0].selector)
     for (const theirs of [
       '.button:focus-visible',
-      '.row-actions button:focus-visible',
+      '.entry-form button:focus-visible',
       '.attention-item:focus-visible',
       '.reorder-grip:focus-visible',
     ]) {

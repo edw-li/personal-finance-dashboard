@@ -3,6 +3,7 @@ import type { Ref, RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import Dialog from '../dialog/Dialog'
 import BusyButton from '../feedback/BusyButton'
+import InfoHint from '../InfoHint'
 import { blurActiveInside, revealEditor } from '../feedback/reveal'
 import { ALLOCATION_DIMENSIONS, allocationLabel, ASSET_CLASSES, displayLabel, GEOGRAPHIES, saveAllocationTargets } from '../../api/allocation'
 import type { AllocationData, AllocationTarget } from '../../api/allocation'
@@ -97,15 +98,31 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
   })
   const saved = data.draft_target_set ?? data.target_set
   const dimension = ALLOCATION_DIMENSIONS.find((option) => option.value === data.by)?.label ?? data.by
-  return <section className="card allocation-targets" aria-label="Allocation targets">
-    <div className="card-title-row">
-      <h2 className="eyebrow">Your allocation targets</h2>
-      <button className="button" aria-haspopup="dialog" onClick={event => openEditor(event.currentTarget)}>
-        {saved ? 'Edit targets' : 'Set targets'}
-      </button>
-    </div>
-    <p className="hint">Targets are your planning choices. Drift uses {formatCurrency(data.total_market_value)} in priced holdings
-      {data.as_of ? ` · quotes from ${formatDate(data.as_of)}` : ''}. Positive drift means above target.</p>
+  const explainer = `Targets are your planning choices. Drift uses ${formatCurrency(data.total_market_value)} in priced holdings${
+    data.as_of ? ` · quotes from ${formatDate(data.as_of)}` : ''}. Positive drift means above target.`
+  const action = <button className="button" aria-haspopup="dialog" onClick={event => openEditor(event.currentTarget)}>
+    {saved ? 'Edit targets' : 'Set targets'}
+  </button>
+  // No active targets (2026-12-16 secondary tabs spec §4): the card rests as ONE row — the title, the
+  // empty-state sentence, the action — and the drift explanation, which has no drift to explain yet,
+  // rides an info hint on the title. With targets set the card is as it was.
+  const empty = data.target_set === null
+  return <section className={`card allocation-targets${empty ? ' allocation-upkeep' : ''}`} aria-label="Allocation targets">
+    {empty
+      ? <div className="card-title-row">
+          <div className="allocation-upkeep-lead">
+            <h2 className="eyebrow">Your allocation targets<InfoHint text={explainer} /></h2>
+            <p className="empty-note allocation-upkeep-state">No active targets for this dimension and owner. Set your own weights when you are ready.</p>
+          </div>
+          {action}
+        </div>
+      : <>
+          <div className="card-title-row">
+            <h2 className="eyebrow">Your allocation targets</h2>
+            {action}
+          </div>
+          <p className="hint">{explainer}</p>
+        </>}
     {data.draft_target_set && <p className="hint">An unfinished draft is saved. Current drift still uses your active targets.</p>}
     {/* The trigger that opened the editor receives focus on return, including the chart shortcut. A save's close says
         it saved (2026-12-09 dialog polish spec §6.1) — never a close while the save is still on the wire: Classify
@@ -118,7 +135,7 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
         onSaved={() => { landOnTrigger(); onChanged(); setEditing(false) }} onCancel={cancel} onUndoFailed={focusTrigger}
         onClassify={classify} unclassifiedCount={unclassifiedCount} unsaved={unsaved} onUnsavedChange={setUnsaved} />}
     </Dialog>
-    {data.target_set ? <div className="holdings-scroll"><table className="port-table">
+    {data.target_set && <div className="holdings-scroll"><table className="port-table">
       <thead><tr><th scope="col">Category</th><th scope="col" className="num">Current</th><th scope="col" className="num">Target</th>
         <th scope="col" className="num">Tolerance (pp)</th><th scope="col" className="num">Drift (pp)</th><th scope="col" className="num">Dollar drift</th><th scope="col">Status</th></tr></thead>
       <tbody>{data.drift.map((row) => <tr key={row.key}>
@@ -128,7 +145,7 @@ export default function AllocationTargetEditor({ data, owner, onChanged, onClass
         <td className="num">{formatCurrency(row.drift_amount)}</td>
         <td>{row.has_unpriced ? 'Missing quote' : row.outside_tolerance === null ? 'Unavailable' : row.outside_tolerance ? 'Outside tolerance' : 'Within tolerance'}</td>
       </tr>)}</tbody>
-    </table></div> : <p className="empty-note">No active targets for this dimension and owner. Set your own weights when you are ready.</p>}
+    </table></div>}
     {data.coverage.unpriced_count > 0 && <p className="hint">Missing quotes are excluded from the priced book. Dollar drift is unavailable for a category with an unpriced holding.</p>}
   </section>
 }

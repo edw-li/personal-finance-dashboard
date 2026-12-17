@@ -29,3 +29,30 @@ describe('the dividend ledger by month (dividends.css)', () => {
     expect(CSS.slice(0, gate)).not.toMatch(/is-entering|is-leaving|@starting-style/)
   })
 })
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3): an entry's Edit and kebab ride the actions cell's glide
+// block (DividendsPanel's Cell); rowActions.css finds the group at any depth inside `td.row-actions`.
+describe('an entry’s row actions (dividends.css, spec §3)', () => {
+  it('leaves the row wash to rowActions.css: the ledger keeps no copy of it', () => {
+    expect(CSS).not.toMatch(/tr\.dividend-entry:is\(:hover/)
+    expect(CSS).not.toMatch(/\.dividend-table tbody > tr[^{]*\{ background: var\(--accent-wash\)/)
+  })
+
+  it('pads the row’s buttons without a margin rule of its own', () => {
+    expect(CSS).toContain('.dividend-table .row-actions .button { padding: .35rem; }')
+  })
+
+  it('lays the group at the cell’s end, and stacks it when the ledger is narrow', () => {
+    expect(CSS).toContain('.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; }')
+    expect(CSS).toMatch(/@container ledger \(width < 340px\) \{[^}]*\}[^@]*\.dividend-table \.row-actions-group \{ flex-direction: column; align-items: end; \}/)
+    // Stacked, the kebab is not beside the Edit it stretches to elsewhere (rowActions.css): it keeps its
+    // 28px square, at the column's end. (0,5,0) beats rowActions.css's (0,4,0).
+    expect(CSS).toMatch(
+      /@container ledger \(width < 340px\) \{[^@]*\.dividend-table \.row-actions-group > \.button\.busy-button\.row-action-more \{ align-self: auto; block-size: 28px; \}/,
+    )
+  })
+
+  it('leaves the Delete’s ink to the shared menu: no icon-button rules', () => {
+    expect(CSS).not.toContain('[data-delete]')
+  })
+})

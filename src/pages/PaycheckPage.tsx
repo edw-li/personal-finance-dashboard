@@ -29,6 +29,7 @@ import ChartCard from '../components/ChartCard'
 import { useChartLink, type ChartLink } from '../components/useChartLink'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import InfoHint from '../components/InfoHint'
+import RowActions from '../components/RowActions'
 import Disclosure from '../components/Disclosure'
 import { useScrollEdges } from '../components/useScrollEdges'
 import { prefersReducedMotion } from '../components/useReducedMotion'
@@ -1190,29 +1191,40 @@ function ProfilesPanel({
                       <td className="paycheck-notes-cell" title={profile.notes ?? undefined}>
                         {profile.notes ?? '—'}
                       </td>
+                      {/* Edit on hover / focus, Delete in the row's menu (2026-12-16 secondary tabs UX
+                          spec §3.4). The row's own click ignores this cell — the kebab and the open
+                          menu inside it included. */}
                       <td className="row-actions">
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={`Edit the profile effective ${formatDate(
-                            profile.effective_date,
-                          )}`}
-                          aria-haspopup="dialog"
-                          data-edit inert={busy} onClick={() => startEdit(profile)}
-                        >
-                          Edit
-                        </BusyButton>
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={`Delete the profile effective ${formatDate(
-                            profile.effective_date,
-                          )}`}
-                          disabled={busy}
-                          data-delete onClick={() => remove(profile)}
-                        >
-                          Delete
-                        </BusyButton>
+                        <RowActions
+                          name={`the profile effective ${formatDate(profile.effective_date)}`}
+                          locked={busy}
+                          primary={
+                            <BusyButton
+                              type="button"
+                              className="button"
+                              aria-label={`Edit the profile effective ${formatDate(
+                                profile.effective_date,
+                              )}`}
+                              aria-haspopup="dialog"
+                              data-edit inert={busy} onClick={() => startEdit(profile)}
+                            >
+                              Edit
+                            </BusyButton>
+                          }
+                          danger={
+                            <BusyButton
+                              type="button"
+                              className="button"
+                              aria-label={`Delete the profile effective ${formatDate(
+                                profile.effective_date,
+                              )}`}
+                              disabled={busy}
+                              data-delete onClick={() => remove(profile)}
+                            >
+                              Delete
+                            </BusyButton>
+                          }
+                        />
                       </td>
                     </tr>
                   ))}

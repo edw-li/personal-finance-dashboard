@@ -400,7 +400,8 @@ it('restores a deleted lot with its original id after the reload', async () => {
   await waitFor(() => expect(document.querySelector(`[data-lot-id="${id}"]`)?.hasAttribute('data-flash')).toBe(true))
   expect(undoBatch).toHaveBeenCalledWith('lot-batch')
   expect(createLot).not.toHaveBeenCalled()
-  expect(document.querySelector(`[data-lot-id="${id}"]`)?.contains(document.activeElement)).toBe(true)
+  // The restored row's kebab: Delete sat in its menu (2026-12-16 secondary tabs UX spec §3.2).
+  expect(document.activeElement).toBe(document.querySelector(`[data-lot-id="${id}"] [data-row-more]`))
 })
 
 it('restores the exact offering through its batch after its list reloads', async () => {
@@ -415,7 +416,8 @@ it('restores the exact offering through its batch after its list reloads', async
   await waitFor(() => expect(document.querySelector('[data-offering-id="1"]')?.hasAttribute('data-flash')).toBe(true))
   expect(undoBatch).toHaveBeenCalledWith('offering-batch')
   expect(createOffering).not.toHaveBeenCalled()
-  expect(document.querySelector('[data-offering-id="1"]')?.contains(document.activeElement)).toBe(true)
+  // The restored row's kebab: Delete sat in its menu (2026-12-16 secondary tabs UX spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for offering from Sep 1, 2023' }))
 })
 
 it('puts Reset progress on its own button and restores the period batch', async () => {
@@ -2295,4 +2297,122 @@ it('opens both ledgers through the add slots and preserves a draft across anothe
   expect(screen.getByRole('button', { name: 'Add offering' })).toBeTruthy()
   expect(createLot).not.toHaveBeenCalled()
   expect(createOffering).not.toHaveBeenCalled()
+})
+
+// 2026-12-16 secondary tabs spec §5: the Lots tab says how many stored rows the checks flag —
+// lots with warnings plus offerings with warnings.
+describe('EsppPage — the Lots tab’s badge (2026-12-16 secondary tabs §5)', () => {
+  it('counts flagged lots and offerings, heard as the tab’s description', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(lotsResponse({
+      lots: [lot({ warnings: ['A test warning', 'Another test warning'] }), lot({ id: 4, warnings: ['A test warning'] }), lot({ id: 5, warnings: [] })],
+    }))
+    vi.mocked(fetchOfferings).mockResolvedValue([{ ...septOffering, warnings: ['A test advisory'] }])
+    renderPage('/espp?section=summary')
+    const tab = await screen.findByRole('tab', { name: 'Lots', description: '3 checks to review' })
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('3 to review')
+    expect(tab.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
+  })
+
+  it('waits for both lists: flagged lots alone, with the offerings still loading, show nothing', async () => {
+    vi.mocked(fetchLots).mockResolvedValue(lotsResponse({ lots: [lot({ warnings: ['A test warning'] })] }))
+    vi.mocked(fetchOfferings).mockReturnValue(new Promise(() => {}))
+    renderPage('/espp?section=lots')
+    expect(await screen.findByRole('list', { name: 'Lot checks' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Lots' }).querySelector('.local-section-badge')).toBeNull()
+  })
+
+  it('shows no badge when nothing is flagged, or while the lists load', async () => {
+    renderPage('/espp?section=summary')
+    await waitFor(() => expect(vi.mocked(fetchOfferings)).toHaveBeenCalled())
+    await screen.findByRole('tab', { name: 'Lots' })
+    expect(document.querySelector('.local-section-badge')).toBeNull()
+    cleanup()
+    vi.mocked(fetchLots).mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetchOfferings).mockReturnValue(new Promise(() => {}))
+    renderPage('/espp?section=summary')
+    expect(screen.getByRole('tab', { name: 'Lots' }).querySelector('.local-section-badge')).toBeNull()
+  })
+})
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3): Edit on hover, the rest behind the row's kebab.
+describe('EsppPage — the lots’ and offerings’ row actions (spec §3.4)', () => {
+  const renderWithToasts = () =>
+    render(<ToastProvider><MemoryRouter initialEntries={['/espp?section=lots']}><EsppPage /></MemoryRouter></ToastProvider>)
+  const lotRow = (id: number) => document.querySelector<HTMLElement>(`tr[data-lot-id="${id}"]`) as HTMLElement
+  /** The menu's items as they read, links and buttons alike, in order. */
+  const itemsOf = (row: HTMLElement) =>
+    [...(row.querySelector('.row-action-menu') as HTMLElement).querySelectorAll('a, button')].map((item) => item.textContent)
+
+  it('puts a lot’s Edit first, then Model sale → (unsold lots only) and Delete, last, in the menu', async () => {
+    renderPage('/espp?section=lots')
+    await screen.findByText('$10,720.49')
+    for (const id of [1, 2, 3, 4]) {
+      const cell = lotRow(id).querySelector(':scope > td.row-actions') as HTMLElement
+      expect([...cell.children].map((child) => child.className)).toEqual(['row-actions-group'])
+      const edit = within(cell).getByRole('button', { name: /^Edit lot from / })
+      const more = within(cell).getByRole('button', { name: /^More actions for lot from / })
+      expect(edit.classList.contains('row-action-primary')).toBe(true)
+      expect(edit.nextElementSibling).toBe(more)
+      expect(more.getAttribute('popovertarget')).toBe(cell.querySelector('.row-action-menu')?.id)
+    }
+    expect(itemsOf(lotRow(1))).toEqual(['Model sale →', 'Delete'])
+    expect(itemsOf(lotRow(4))).toEqual(['Model sale →', 'Delete'])
+    expect(itemsOf(lotRow(2))).toEqual(['Delete'])
+    // The link stays a link, an item of the menu; Delete is the danger, last.
+    const link = within(lotRow(1)).getByRole('link', { name: 'Model sale →' })
+    expect(link.classList.contains('row-action-item')).toBe(true)
+    expect(within(lotRow(1)).getByRole('button', { name: /^Delete lot from / }).classList.contains('row-action-danger')).toBe(true)
+  })
+
+  it('puts an offering’s Edit first and Delete alone in the menu', async () => {
+    renderPage('/espp?section=lots')
+    const more = await screen.findByRole('button', { name: 'More actions for offering from Sep 1, 2023' })
+    const edit = screen.getByRole('button', { name: 'Edit offering from Sep 1, 2023' })
+    expect(edit.classList.contains('row-action-primary')).toBe(true)
+    expect(edit.nextElementSibling).toBe(more)
+    const menu = screen.getByRole('group', { name: 'More actions for offering from Sep 1, 2023' })
+    expect([...menu.querySelectorAll('button')].map((item) => item.getAttribute('aria-label'))).toEqual([
+      'Delete offering from Sep 1, 2023',
+    ])
+  })
+
+  it('shuts the lots’ kebabs while a delete is in flight: the menu cannot open', async () => {
+    const pending = deferred<{ batchId: string | null }>()
+    vi.mocked(deleteLot).mockReturnValueOnce(pending.promise)
+    renderWithToasts()
+    await screen.findByText('$10,720.49')
+    const more = lotRow(4).querySelector('[data-row-more]') as HTMLElement
+    expect(more.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(within(lotRow(1)).getByRole('button', { name: /^Delete lot from / }))
+    expect(more.getAttribute('aria-disabled')).toBe('true')
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true })
+    more.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    await act(async () => pending.resolve({ batchId: null }))
+    await waitFor(() => expect(more.getAttribute('aria-disabled')).toBeNull())
+  })
+
+  it('lands a lot delete’s caret on the neighbour’s kebab', async () => {
+    vi.mocked(fetchLots).mockResolvedValueOnce(lotsResponse())
+      .mockResolvedValueOnce(lotsResponse({ lots: [soldQualifiedLot, soldUnqualifiedLot, countdownLot] }))
+    renderWithToasts()
+    await screen.findByText('$10,720.49')
+    fireEvent.click(within(lotRow(1)).getByRole('button', { name: /^Delete lot from / }))
+    await screen.findByRole('button', { name: 'Undo' })
+    expect(document.activeElement).toBe(lotRow(2).querySelector('[data-row-more]'))
+  })
+
+  it('lands an offering delete’s caret on the neighbour’s kebab, and an Undo’s on the restored row’s', async () => {
+    const reset: EsppOfferingOut = { id: 2, offering_start: '2025-09-02', subscription_price: '167.02000', notes: 'reset' }
+    vi.mocked(fetchOfferings).mockResolvedValueOnce([septOffering, reset]).mockResolvedValueOnce([reset])
+      .mockResolvedValueOnce([septOffering, reset])
+    renderWithToasts()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete offering from Sep 1, 2023' }))
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for offering from Sep 2, 2025' }))
+    fireEvent.click(undo)
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for offering from Sep 1, 2023' })),
+    )
+  })
 })

@@ -5,6 +5,7 @@ import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import ChartCard from '../components/ChartCard'
 import { entityCssVar } from '../charts/entities'
 import { formatCurrencyWhole, formatDate, formatShares } from '../utils/format'
+import { dayName } from '../utils/timeWords'
 import { sortReviews } from '../components/comp/reviewFormat'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
 import CompReviewsPanel from '../components/comp/CompReviewsPanel'
@@ -205,11 +206,17 @@ export default function CompPage() {
     if (eventsError !== null) reload()
   }
 
+  // The Vesting tab's "next Mar 17" (2026-12-16 secondary tabs §5): the schedule's own next vest,
+  // spelled by the app's one day label. Nothing while it loads or when no vest is ahead.
+  const nextVest = schedule?.tiles.next_vest?.vest_date
+  const nextDay = nextVest === undefined ? null : dayName(nextVest)
+  const tabBadges = nextDay === null ? undefined : { vesting: { text: `next ${nextDay}`, description: `Next vest ${nextDay}` } }
+
   return (
     <div className="page comp-page refined-page">
       {/* Nothing is loaded page-wide: the two feeds below own their own lifecycles, so the
           frame is only the title row. */}
-      <PageFrame title="Comp" sections={<LocalSectionNav state={views} label="Comp views" />} resource={{ status: 'ready', fromCache }}>
+      <PageFrame title="Comp" sections={<LocalSectionNav state={views} label="Comp views" badges={tabBadges} />} resource={{ status: 'ready', fromCache }}>
         <FeedBanner error={loadBanner} retry={retryFailedLoads} />
         {/* The headline strip belongs to the views that read the schedule (2026-09-13 polish
             spec §12): on Manage the tiles have no bearing on the two forms, so the strip is not

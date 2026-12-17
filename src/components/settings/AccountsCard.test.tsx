@@ -325,13 +325,51 @@ it('deletes an account through its batch and restores its original id', async ()
   fireEvent.click(remove)
   const undo = await screen.findByRole('button', { name: 'Undo' })
   expect(screen.queryByRole('button', { name: 'Delete Fidelity HSA' })).toBeNull()
-  // The caret the deleted row took with it lands on its neighbour's Delete, across the group line too.
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Joint Checking' }))
+  // The caret the deleted row took with it lands on its neighbour's kebab, across the group line too:
+  // Delete sits in the row's menu, which a browser cannot focus while it is closed (2026-12-16 secondary
+  // tabs UX spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for Joint Checking' }))
   vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, HSA])
   fireEvent.click(undo)
   await waitFor(() => expect(document.querySelector('[data-settings-row="11"]')?.hasAttribute('data-flash')).toBe(true))
   expect(undoBatch).toHaveBeenCalledWith('delete-account')
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Fidelity HSA' }))
+  // …and an Undo puts it on the restored row's kebab (spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for Fidelity HSA' }))
+})
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3.1, §3.4): the status pill speaks only for the exception.
+it('prints only the Retired pill, and draws the Status column only while a listed account is retired', async () => {
+  render(<ToastProvider><AccountsCard people={[ME]} /></ToastProvider>)
+  const table = await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const headers = () => [...table.querySelectorAll('thead th')].map((th) => th.textContent)
+  expect(headers()).toEqual(['', 'Account', 'Owner', 'Roll-up', ''])
+  expect(within(table).queryByText('Active')).toBeNull()
+
+  vi.mocked(updateAccountLogged).mockResolvedValue({ data: { ...HSA, is_active: false }, batchId: 'retire-batch' })
+  vi.mocked(fetchAccounts).mockResolvedValue([CHECKING, { ...HSA, is_active: false }])
+  fireEvent.click(screen.getByRole('button', { name: 'Retire Fidelity HSA' }))
+  await waitFor(() => expect(headers()).toEqual(['', 'Account', 'Owner', 'Roll-up', 'Status', '']))
+  const cells = (id: number) => [...(document.querySelector(`[data-settings-row="${id}"]`)?.children ?? [])]
+  expect(cells(11)[4]?.textContent).toBe('Retired')
+  expect(cells(10)[4]?.textContent).toBe('')
+  expect(within(table).queryByText('Active')).toBeNull()
+  for (const heading of table.querySelectorAll<HTMLTableCellElement>('tr.accounts-group-row > th')) {
+    expect(heading.colSpan).toBe(6)
+  }
+})
+
+it('arranges each row as Edit, then Retire / Restore and Delete in the row’s menu, Delete last (spec §3.4)', async () => {
+  render(<AccountsCard people={[ME]} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  const menu = screen.getByRole('group', { name: 'More actions for Fidelity HSA' })
+  expect([...menu.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
+    'Retire Fidelity HSA',
+    'Delete Fidelity HSA',
+  ])
+  const more = screen.getByRole('button', { name: 'More actions for Fidelity HSA' })
+  expect(screen.getByRole('button', { name: 'Edit Fidelity HSA' }).nextElementSibling).toBe(more)
+  // The actions cell is a table cell holding the group, never a flex box of loose buttons (spec §3.1).
+  expect(more.closest('td')?.firstElementChild?.className).toBe('row-actions-group')
 })
 
 it('renders the roster with owner names, joint spelled out', async () => {
@@ -768,7 +806,9 @@ it('groups the roster: one row group per non-empty group, in GROUP_ORDER — not
     const heading = body.querySelector('tr.accounts-group-row > th') as HTMLTableCellElement
     expect(body.firstElementChild).toBe(heading.parentElement)
     expect(heading.getAttribute('scope')).toBe('rowgroup')
-    expect(heading.colSpan).toBe(6)
+    // Every listed account is active, so the Status column is not drawn and a heading spans the five
+    // that are (2026-12-16 secondary tabs UX spec §3.4).
+    expect(heading.colSpan).toBe(5)
   }
   expect(rowIds()).toEqual(['10', '11'])
 })
@@ -779,7 +819,8 @@ it('draws a grip column; the Group and Sort columns are gone; the portfolio labe
 
   expect(table.classList.contains('reorder-table')).toBe(true)
   const headers = [...table.querySelectorAll('thead th')]
-  expect(headers.map((th) => th.textContent)).toEqual(['', 'Account', 'Owner', 'Roll-up', 'Status', ''])
+  // No Status column while every listed account is active (2026-12-16 secondary tabs UX spec §3.4).
+  expect(headers.map((th) => th.textContent)).toEqual(['', 'Account', 'Owner', 'Roll-up', ''])
   expect(headers[0].className).toBe('reorder-grip-cell')
   expect(headers[0].getAttribute('aria-hidden')).toBe('true')
   expect(grip('Fidelity HSA').closest('td')?.className).toBe('reorder-grip-cell')

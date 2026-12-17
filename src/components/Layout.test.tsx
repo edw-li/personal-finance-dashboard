@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { lazy, type ReactElement } from 'react'
+import { lazy, useContext, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { invalidateForMutation } from '../api/client'
 import { fetchCoverage } from '../api/coverage'
 import { clearSnapshots } from '../api/snapshotCache'
 import { fetchWithholding } from '../api/taxes'
@@ -11,7 +12,9 @@ import { fetchSecurities } from '../api/portfolio'
 import { fetchCategories } from '../api/spending'
 import { fetchSystemStatus } from '../api/system'
 import { LANDED_KEY } from '../prefs/LandingRedirect'
+import { currentYear } from '../utils/months'
 import Layout from './Layout'
+import { NavTaskCountsContext } from './shell/navTasks'
 import { prefetchRoute, warmAllRoutes } from './routeChunks'
 
 // Layout only reads logout off the context; session plumbing is AuthContext.test's job.
@@ -684,6 +687,44 @@ describe('Layout — task marks in the sidebar', () => {
     await act(async () => {})
     expect(screen.getByRole('link', { name: 'Monthly update, 1 month to review' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Taxes, 1 input differs from your records' })).toBeTruthy()
+  })
+
+  // 2026-12-16 secondary tabs spec §5: the page under the outlet reads the very counts the marks
+  // show (Taxes' Inputs tab), so the two hold and clear together.
+  it('hands the page the count the mark shows, held through a re-read and cleared when it fails', async () => {
+    function CountProbe() {
+      const { taxInputsDiffer } = useContext(NavTaskCountsContext)
+      return <p data-testid="page-count">{String(taxInputsDiffer)}</p>
+    }
+    localStorage.setItem('finance_token', 'test-token')
+    try {
+      vi.mocked(fetchWithholding).mockResolvedValue({ reconciliation: { flagged_count: 4 } } as never)
+      render(
+        <MemoryRouter initialEntries={['/taxes']}>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/taxes" element={<CountProbe />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+      await act(async () => {})
+      expect(screen.getByRole('link', { name: 'Taxes, 4 inputs differ from your records' })).toBeTruthy()
+      expect(screen.getByTestId('page-count').textContent).toBe('4')
+      // A tax-input save drops the taxes family; the shell re-reads, and the answer is out.
+      let fail: (reason: Error) => void = () => {}
+      vi.mocked(fetchWithholding).mockReturnValue(new Promise((_, reject) => (fail = reject)))
+      await act(async () => invalidateForMutation(`/taxes/years/${currentYear()}/inputs`))
+      expect(fetchWithholding).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId('page-count').textContent).toBe('4')
+      expect(screen.getByRole('link', { name: 'Taxes, 4 inputs differ from your records' })).toBeTruthy()
+      // The re-read fails: mark and page clear together.
+      await act(async () => fail(new Error('offline')))
+      expect(screen.getByTestId('page-count').textContent).toBe('null')
+      expect(screen.getByRole('link', { name: 'Taxes' })).toBeTruthy()
+    } finally {
+      localStorage.removeItem('finance_token')
+    }
   })
 
   it('draws nothing on a clean month, and nothing when the reads fail', async () => {

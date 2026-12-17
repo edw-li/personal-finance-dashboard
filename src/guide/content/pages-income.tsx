@@ -97,7 +97,7 @@ export const INCOME_CARDS: GuideCard[] = [
         where: 'Paycheck → Profiles → Withholding split (optional)',
         steps: [
           'Press **+ New profile** (or a row’s **Edit**), open the disclosure and type **Federal withholding %** and **State withholding %** from a paystub.',
-          'Taxes then splits its balance into **Federal balance**, **California balance** and **Payroll taxes**, each with its own remedy.',
+          'Taxes then answers **Will I owe?** per jurisdiction — **Federal** and **California**, each with its own remedy — with a **Payroll taxes** line under them.',
         ],
         to: '/paycheck?section=profiles',
         watch: ['Blank here means not entered, not zero — the only two boxes on this form that work that way.'],
@@ -122,8 +122,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Edit or delete a profile',
         where: 'Paycheck → Profiles → Profile history',
         steps: [
-          'Press **Edit** on a row, change it, and press **Save profile**.',
-          '**Delete** removes the profile immediately; the page falls back to the profile in force.',
+          'Press **Edit** on a row — it shows when you point at or tab into the row — change it, and press **Save profile**.',
+          '**Delete**, in the row’s ⋯ menu, removes the profile immediately; the page falls back to the profile in force.',
           'Use the toast’s **Undo** to restore it, or find the change in Settings → Data → Activity.',
         ],
         to: '/paycheck?section=profiles',
@@ -241,8 +241,8 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Edit or delete a grant',
         where: 'Comp → Manage → RSU grants',
         steps: [
-          'Press **Edit** on a row, change it, and press **Save grant**.',
-          '**Delete** removes it at once with no confirm — the toast’s **Undo** re-creates it.',
+          'Press **Edit** on a row — it shows when you point at or tab into the row — change it, and press **Save grant**.',
+          '**Delete**, in the row’s ⋯ menu, removes it at once with no confirm — the toast’s **Undo** re-creates it.',
         ],
         to: '/comp?section=manage',
         keywords: ['delete grant', 'edit grant'],
@@ -360,7 +360,7 @@ export const INCOME_CARDS: GuideCard[] = [
           'A sold row is then measured at its sale price; every other row at the live quote.',
         ],
         to: '/espp?section=lots',
-        watch: ['A sold lot loses its Model sale link and can no longer be picked as a what-if leg.'],
+        watch: ['A sold lot loses Model sale from its row menu and can no longer be picked as a what-if leg.'],
         keywords: ['sell espp', 'sold lot', 'disposition', 'sale'],
       },
       {
@@ -368,7 +368,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Model selling a lot',
         where: 'ESPP → Lots',
         steps: [
-          'Press **Model sale** on an unsold row.',
+          'Open an unsold row’s ⋯ menu and press **Model sale**.',
           'Taxes opens in **What-if** with the whole lot as one leg, sold today — or on Jan 1 of a later what-if year.',
           'Type fewer shares or another sale date for a slice or a later day; press **Add ESPP sale** again to sell the lot in parts. Nothing is written.',
         ],
@@ -424,7 +424,7 @@ export const INCOME_CARDS: GuideCard[] = [
         id: 'espp-offering-edit',
         title: 'Edit or delete an offering',
         where: 'ESPP → Lots → Subscription offerings',
-        steps: ['Press **Edit** or **Delete** on a row — every purchase it covers re-prices. A flagged row is listed above the form with its fix.'],
+        steps: ['Press **Edit** on a row, or **Delete** in its ⋯ menu — every purchase it covers re-prices. A flagged row is listed above the form with its fix.'],
         to: '/espp?section=lots',
       },
       {
@@ -551,12 +551,12 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'See whether you will owe',
         where: 'Taxes → Summary → Will I owe?',
         steps: [
-          'Read the projected tax, the projected withholding and the balance between them.',
-          'With a withholding split on the paycheck profile, the balance splits into **Federal balance**, **California balance** and **Payroll taxes**.',
-          'Each side then names its own remedy per remaining check — W-4 line 4c federally, DE 4 for California.',
+          'Read the projected balance first, then the tax less the withholding under it, and the bar of what is withheld so far and still to come.',
+          'With a withholding split on the paycheck profile, the balance splits into **Federal** and **California**, each with its own bar, and a **Payroll taxes** line.',
+          '**To close the gap**, beside the balance, names the amount per remaining check — W-4 line 4c federally, DE 4 for California.',
           'Open **How this is estimated** for the safe-harbour notes and the assumptions behind the figure.',
           'Under it, **Your inputs vs your records** sets each typed input beside what Paycheck, RSU grants and ESPP lots project.',
-          'A line badged **differs** moves more than $250 of tax — fix it in Inputs; nothing is written for you.',
+          'Only lines moving more than $250 of tax show, with an amber rule — press one to fix it in Inputs; nothing is written for you.',
         ],
         to: '/taxes',
         watch: [
@@ -666,7 +666,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Pin and share a scenario',
         where: 'Taxes → What-if',
         steps: [
-          'Type a name and press **Pin this scenario** — three per page, kept in this browser, knobs only.',
+          'Under **Keep this scenario**, at the foot of the result card, type a name and press **Pin this scenario** — three per page, kept in this browser, knobs only.',
           '**Copy link** copies the live scenario’s address; a pin is never part of a link.',
         ],
         to: '/taxes?section=whatif',

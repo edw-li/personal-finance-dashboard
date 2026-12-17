@@ -78,7 +78,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Pin and compare scenarios',
         where: 'Projection → Compare your scenarios',
         steps: [
-          'Type a label and press **Pin this scenario** — at most three, kept in this browser.',
+          'Under **Keep this scenario**, at the foot of the comparison card, type a label and press **Pin this scenario** — at most three, kept in this browser.',
           'Pinned runs join the chart and the comparison table; **Copy link** shares the live scenario.',
         ],
         to: '/projection',
@@ -328,7 +328,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         where: 'Settings → Household → Spending categories',
         steps: [
           'Press **+ New category**, type the **Category name** and press **Add category** — it lands at the end of the list; drag its grip to move it.',
-          'Per row: **Edit**, **Retire** or **Delete**.',
+          'Per row: **Edit** shows when you point at or tab into the row; **Retire** and **Delete** are in the row’s ⋯ menu.',
         ],
         to: '/settings?section=household#categories',
         keywords: ['category', 'new category', 'spending category'],
@@ -385,8 +385,8 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Retire or delete an account',
         where: 'Settings → Household → Accounts',
         steps: [
-          'Press **Retire**; **Restore** brings it back.',
-          'Press **Delete** for a row entered by mistake — retire it instead when the server refuses.',
+          'Open the row’s ⋯ menu and press **Retire**; **Restore**, in the same menu, brings it back.',
+          'Press **Delete**, in the same menu, for a row entered by mistake — retire it instead when the server refuses.',
         ],
         to: '/settings?section=household#accounts',
         keywords: ['retire account', 'delete account', 'close account'],

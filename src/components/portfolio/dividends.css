@@ -58,10 +58,8 @@
 .dividend-table.port-table :is(td,th) { white-space: normal; overflow-wrap: anywhere; padding-inline: .35rem; }
 .dividend-table .dividend-month-toggle { flex-wrap: wrap; row-gap: 2px; text-align: left; }
 .dividend-table .dividend-month-count { font-size: .74rem; }
-.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; gap: .3rem; }
-.dividend-table .row-actions .button { padding: .35rem; margin: 0; }
-.dividend-table .row-actions [data-delete] { display: inline-flex; color: var(--muted); }
-.dividend-table .row-actions [data-delete]:hover { color: var(--negative); }
+.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; }
+.dividend-table .row-actions .button { padding: .35rem; }
 .dividend-source, .dividend-basis, .dividend-notes {
   display: block;
   color: var(--muted);
@@ -71,7 +69,10 @@
 @container ledger (width < 340px) {
   .dividend-table > thead th:last-child { width: 3.35rem; }
   .dividend-table > thead th:nth-child(2) { width: 31%; }
-  .dividend-table .row-actions .dividend-cell { flex-direction: column; }
+  .dividend-table .row-actions-group { flex-direction: column; align-items: end; }
+  /* Stacked under Edit, the kebab's stretch would run across the column: it keeps its own 28px
+     square at the group's end. */
+  .dividend-table .row-actions-group > .button.busy-button.row-action-more { align-self: auto; block-size: 28px; }
   .dividend-month-count { flex-basis: 100%; }
 }
 @container page (width < 430px) {

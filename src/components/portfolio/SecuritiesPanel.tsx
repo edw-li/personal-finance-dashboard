@@ -15,6 +15,7 @@ import { createSecurity, deleteSecurity, updateSecurity } from '../../api/portfo
 import { putManualPrice } from '../../api/prices'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import type { HoldingType, SecurityOut } from '../../types/api'
 import { canonicalAmount } from '../../utils/amount'
 import { formatCurrency, formatDate } from '../../utils/format'
@@ -81,9 +82,18 @@ export default function SecuritiesPanel({
   const closePrice = () => {
     // The dialog's onClose and its Cancel run while the page under it is inert (spec §10.1): the
     // Price box's blur happens now, as the focus used to make it (D16), and the caret lands on the
-    // row's Set price once the dialog layer has closed.
+    // row's kebab once the dialog layer has closed: Set price sits in the row's menu, which a browser
+    // cannot focus while it is closed (2026-12-16 secondary tabs UX spec §3.2). A browser without the
+    // Popover API draws the menu's items in the row; should the kebab not take the caret there, the row's
+    // own Set price does, so it never falls to <body>.
     blurActiveInside(priceForm)
-    afterDialog(() => feedback.row(pricingId)?.querySelector<HTMLButtonElement>('[data-price]')?.focus())
+    afterDialog(() => {
+      const row = feedback.row(pricingId)
+      const kebab = row?.querySelector<HTMLButtonElement>('[data-row-more]')
+      kebab?.focus()
+      if (kebab && document.activeElement === kebab) return
+      row?.querySelector<HTMLButtonElement>('[data-price]')?.focus()
+    })
     setPricingId(null)
     setPriceError(null)
   }
@@ -195,7 +205,8 @@ export default function SecuritiesPanel({
       },
       onRestored: () => latest.current.onChanged(),
       restoredRow: () => feedback.row(security.id),
-      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
+      // The neighbour's kebab: Delete sits in the row's menu (2026-12-16 secondary tabs UX spec §3.2).
+      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-row-more]') : null)
         ?? editor.slotRef.current,
     }).finally(() => setBusy(false))
   }
@@ -272,21 +283,28 @@ export default function SecuritiesPanel({
                 <td>{formatDate(s.ex_div_date)}</td>
                 <td>{s.is_manual_priced ? '✓' : '—'}</td>
                 <td>{s.is_active ? '✓' : '—'}</td>
+                {/* Edit on hover / focus; Set price (manual-priced rows) and Delete in the row's menu
+                    (2026-12-16 secondary tabs UX spec §3.4). */}
                 <td className="row-actions">
-                  <BusyButton className="button" data-edit type="button" aria-haspopup="dialog" inert={busy} onClick={() => startEdit(s)}>Edit</BusyButton>
-                  {s.is_manual_priced && (
-                    <BusyButton className="button" data-price type="button" inert={busy} aria-haspopup="dialog"
-                      onClick={() => {
-                        setPricingId(s.id)
-                        setPriceFor(s.id)
-                        setPrice('')
-                        setPriceError(null)
-                        queueMicrotask(() => revealEditor(priceForm.current))
-                      }}>
-                      Set price
-                    </BusyButton>
-                  )}
-                  <BusyButton className="button" data-delete type="button" inert={busy} onClick={() => remove(s)}>Delete</BusyButton>
+                  <RowActions
+                    name={s.ticker}
+                    locked={busy}
+                    primary={<BusyButton className="button" data-edit type="button" aria-haspopup="dialog" inert={busy} onClick={() => startEdit(s)}>Edit</BusyButton>}
+                    danger={<BusyButton className="button" data-delete type="button" inert={busy} onClick={() => remove(s)}>Delete</BusyButton>}
+                  >
+                    {s.is_manual_priced && (
+                      <BusyButton className="button" data-price type="button" inert={busy} aria-haspopup="dialog"
+                        onClick={() => {
+                          setPricingId(s.id)
+                          setPriceFor(s.id)
+                          setPrice('')
+                          setPriceError(null)
+                          queueMicrotask(() => revealEditor(priceForm.current))
+                        }}>
+                        Set price
+                      </BusyButton>
+                    )}
+                  </RowActions>
                 </td>
               </tr>
             ))}

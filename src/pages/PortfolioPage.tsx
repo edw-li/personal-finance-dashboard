@@ -19,6 +19,9 @@ import {
 import type { OwnerScope } from '../api/portfolio'
 import { fetchRefreshStatus, fetchSparklines } from '../api/prices'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
+import { fetchClassifications } from '../api/allocation'
+import { isUnclassified } from '../components/portfolio/classificationRows'
+import type { LocalBadge } from '../components/shell/LocalSections'
 import { useAssistantView } from '../components/assistant/viewState'
 import ChartCard from '../components/ChartCard'
 import { SELECTION_UNITS } from '../charts/selectionUnits'
@@ -186,6 +189,22 @@ export default function PortfolioPage() {
   // treemap groups by the security's industry, which no holdings payload carries — without this
   // it kept drawing the classification the user just changed.
   const [classificationsVersion, setClassificationsVersion] = useState(0)
+  // The Allocation tab's "N to classify" (2026-12-16 secondary tabs §5) — the batch's one new
+  // read. Off the page's load, so it never holds the page up, and only once the first LIVE load
+  // has answered (a cached paint does not count): one read per visit, then one more when a
+  // classification is saved or the securities change. A failure is silence: no banner, no badge
+  // (the Allocation view's own read reports its own errors).
+  const [unclassified, setUnclassified] = useState<number | null>(null)
+  const [liveLoaded, setLiveLoaded] = useState(false)
+  const securityIds = securities.map((security) => security.id).join(',')
+  useEffect(() => {
+    if (!liveLoaded) return
+    let cancelled = false
+    fetchClassifications()
+      .then((rows) => { if (!cancelled) setUnclassified(rows.filter(isUnclassified).length) })
+      .catch(() => { if (!cancelled) setUnclassified(null) })
+    return () => { cancelled = true }
+  }, [liveLoaded, securityIds, classificationsVersion])
   const [tab, setTab] = useState<Tab>('transactions')
   // Arrival deep link (?tab=dividends — the palette's "Add dividend" lands on the
   // dividends ledger, spec §4 item 9). A hook, not a useState initializer: the palette
@@ -407,6 +426,7 @@ export default function PortfolioPage() {
         }
         setSnapshot(portfolioKey(owner), snapshot)
         setError(null)
+        setLiveLoaded(true)
         // Identical payload: nothing re-renders, the charts stay still (spec §1) — judged
         // against the RENDERED snapshot, never the cache (see `shown`).
         if (shown.current !== null && JSON.stringify(shown.current) === JSON.stringify(snapshot))
@@ -634,11 +654,25 @@ export default function PortfolioPage() {
   }, [detailHolding, transactions, dividends, views.section, openDetailPanel, closeDetailPanel])
   useEffect(() => () => closeDetailPanel?.('portfolio-holding'), [closeDetailPanel, scope.owner])
 
+  // What the Holdings and Allocation tabs hold (2026-12-16 secondary tabs §5); nothing while loading or zero.
+  const tabBadges: Partial<Record<(typeof PAGE_SECTIONS)[number]['id'], LocalBadge>> = {}
+  const holdingCount = holdings?.holdings.length ?? 0
+  if (holdingCount > 0) {
+    tabBadges.holdings = { text: String(holdingCount), tone: 'info', description: `${holdingCount} ${holdingCount === 1 ? 'holding' : 'holdings'}` }
+  }
+  if (unclassified !== null && unclassified > 0) {
+    tabBadges.allocation = {
+      text: `${unclassified} to classify`,
+      tone: 'warn',
+      description: `${unclassified} ${unclassified === 1 ? 'security has' : 'securities have'} no asset class`,
+    }
+  }
+
   return (
     <div className="page portfolio-page refined-page">
       <PageFrame
         title="Portfolio"
-        sections={<LocalSectionNav state={views} label="Portfolio views" />}
+        sections={<LocalSectionNav state={views} label="Portfolio views" badges={tabBadges} />}
         actions={
           <button type="button" className="refresh-btn" onClick={onRefresh} disabled={refreshing}>
             <RefreshCw size={14} className={refreshing ? 'spin' : undefined} />

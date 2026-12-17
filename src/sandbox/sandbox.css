@@ -41,12 +41,43 @@
   color: var(--negative);
 }
 
-.sandbox-pins {
+/* "Keep this scenario" (2026-12-16 secondary tabs spec §7): the result card's footer — a hairline,
+   the label that names the group, then the pin row on one line, wrapping when the card is narrow. */
+.sandbox-keep {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 0.5rem 0.8rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--rule);
+}
+
+.sandbox-keep-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.sandbox-pins {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
-  margin-top: 0.9rem;
+  min-width: 0;
+}
+
+/* Source order matters (equal specificity): the first rule is for the limit hint inside the form,
+   the second, later one for the pinned count, a direct child, which sits at the bar's far end. */
+.sandbox-pins .drill-hint { margin: 0; }
+
+.sandbox-pins > .drill-hint {
+  margin: 0 0 0 auto;
+  white-space: nowrap;
 }
 
 /* "Name this scenario" holds WORDS: the shared .field-input is the right-aligned monospace money
@@ -210,7 +241,15 @@
   margin-top: 0.75rem;
 }
 
-.sandbox-pin-form { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+/* One line in the Keep this scenario bar (2026-12-16 spec §7): the form never wraps and the name box
+   flexes instead. Wrapping let the box's width: 100% resolve to its 220px cap after the form had been
+   sized around the box's intrinsic width, which pushed the button under it. The bar and the pin row
+   still wrap between their items. At the pin limit the form may wrap, and only so the limit hint
+   takes a line of its own under the box and the button. */
+.sandbox-pin-form { display: flex; align-items: center; flex-wrap: nowrap; gap: 0.5rem; }
+.sandbox-pin-form .field-input { flex: 1 1 10rem; min-width: 7rem; }
+.sandbox-pin-form:has(> .drill-hint) { flex-wrap: wrap; }
+.sandbox-pin-form > .drill-hint { flex-basis: 100%; }
 
 /* Paycheck and Taxes use one live summary and one editor. On a narrow page the
    summary separates from the details, leaving the form immediately below it. */
@@ -296,7 +335,7 @@
 }
 .sandbox-amount small { font-size: .74em; }
 .sandbox-actions { border-top: 1px solid var(--rule); padding-top: .9rem; margin-top: 1rem; }
-.sandbox-actions :is(.sandbox-apply, .sandbox-pins) { margin: 0; }
+.sandbox-actions .sandbox-apply { margin: 0; }
 .sandbox-actions .sandbox-apply .drill-hint { flex: 1 1 13rem; margin: 0; }
 .sandbox-workspace .compare-table :is(th, td) { font-size: .845rem; padding: .48rem .42rem; }
 .sandbox-workspace .compare-table .delta-chip { background: none; padding: 0; }

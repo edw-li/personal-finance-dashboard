@@ -197,15 +197,9 @@
   margin-top: 0.25rem;
 }
 
-/* Panel-scoped, like roster.css and categories.css: without these, portfolio.css's bare
-   `.row-actions button` rules (globally bundled) leak into these tables and the is-editing
-   class is inert. */
-.accounts-table .row-actions,
-.category-table .row-actions {
-  display: flex;
-  gap: 0.4rem;
-}
-
+/* Panel-scoped, like roster.css and categories.css: the row buttons' size here, and the is-editing
+   class's ground, reach these tables only. The actions cells themselves are real table cells:
+   RowActions lays their buttons out (2026-12-16 secondary tabs UX spec §3.1). */
 .accounts-table .row-actions .button,
 .category-table .row-actions .button {
   padding: 0.3rem 0.6rem;
@@ -448,9 +442,8 @@
 
 /* Calendar feed card (2026-09-03 calendar spec §11): the once-shown URL is a wide,
    selectable box — the value is a credential the user has to get out of the page in one
-   piece — and the token table reuses the accounts table's row-actions grammar. The
-   `.feed-table` scoping is not decoration: portfolio.css's bare `.row-actions button`
-   rules are globally bundled and would otherwise leak into this table. */
+   piece — and the token table reuses the accounts table's row-actions grammar, scoped to
+   `.feed-table` so its rules reach this table only. */
 .feed-url {
   width: 100%;
   text-align: left;

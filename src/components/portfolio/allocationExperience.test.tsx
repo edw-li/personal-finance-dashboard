@@ -402,3 +402,46 @@ it('leaves the catch-all in the wire’s words on every dimension but asset clas
   expect(option.series[0].data.map((row) => row.name)).toEqual(['Semiconductors', 'Unknown industry'])
   expect(exposureCsv(byIndustry).rows[1].slice(0, 4)).toEqual(['Unknown industry', '300.00', '60.0000', 'Unknown'])
 })
+
+// 2026-12-16 secondary tabs spec §4: with no targets set the card is one row — its title, the empty-state
+// sentence and its action — and the drift explanation rides an info hint on the title. With targets set it
+// is as it was.
+describe('the targets card with no targets set (secondary tabs spec §4)', () => {
+  const EXPLAINER = /^Targets are your planning choices\. Drift uses \$500\.00 in priced holdings · quotes from .+\. Positive drift means above target\.$/
+
+  it('rests as one row: title with an info hint, the empty sentence and Set targets', () => {
+    render(inTheApp(<AllocationTargetEditor data={data} owner={7} onChanged={vi.fn()} />))
+    const card = screen.getByRole('region', { name: 'Allocation targets' })
+    const row = card.querySelector(':scope > .card-title-row') as HTMLElement
+    const title = within(row).getByRole('heading', { name: /^Your allocation targets/ })
+    const hint = within(title).getByRole('button', { name: /^About Targets are your planning/ })
+    expect(within(row).getByText('No active targets for this dimension and owner. Set your own weights when you are ready.')).toBeTruthy()
+    expect(within(row).getByRole('button', { name: 'Set targets' })).toBeTruthy()
+    // The explanation is not printed under the row any more…
+    expect(card.querySelector(':scope > p.hint')?.textContent ?? '').not.toMatch(/planning choices/)
+    expect(screen.queryByText(EXPLAINER)).toBeNull()
+    // …it is the info hint's bubble, word for word.
+    fireEvent.click(hint)
+    expect(screen.getByRole('tooltip').textContent).toMatch(EXPLAINER)
+  })
+
+  it('keeps the missing-quotes note and the draft note under the row, where a reader still sees them', () => {
+    render(inTheApp(<AllocationTargetEditor data={withDraft('2026-09-01T00:00:00Z', '40')} owner={7} onChanged={vi.fn()} />))
+    const card = screen.getByRole('region', { name: 'Allocation targets' })
+    expect(within(card).getByText('An unfinished draft is saved. Current drift still uses your active targets.')).toBeTruthy()
+    expect(within(card).getByText(/Missing quotes are excluded from the priced book/)).toBeTruthy()
+    expect(within(card).getByRole('button', { name: 'Edit targets' })).toBeTruthy()
+  })
+
+  it('with targets set, prints the explanation and the drift table as before, and no info hint', () => {
+    const active: AllocationData = { ...data, target_set: { id: 1, scope_key: 'person:7', dimension: 'asset_class', state: 'active', updated_at: '2026-09-01T00:00:00Z',
+      targets: [{ key: 'equity', target_pct: '100', tolerance_pp: '5' }] },
+    drift: [{ key: 'equity', label: 'Equity', market_value: '200.00', weight_pct: '0.4', target_pct: '100', tolerance_pp: '5', drift_pp: '-60.00', drift_amount: '-300.00', outside_tolerance: true, has_unpriced: false }] }
+    render(inTheApp(<AllocationTargetEditor data={active} owner={7} onChanged={vi.fn()} />))
+    const card = screen.getByRole('region', { name: 'Allocation targets' })
+    expect(within(card).getByText(EXPLAINER)).toBeTruthy()
+    expect(within(card).queryByRole('button', { name: /^About / })).toBeNull()
+    expect(within(card).getByRole('heading', { name: 'Your allocation targets' })).toBeTruthy()
+    expect(within(card).getByRole('table')).toBeTruthy()
+  })
+})

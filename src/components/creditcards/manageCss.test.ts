@@ -26,7 +26,9 @@ describe('roster.css — the card form is the form grammar’s, in its dialog (s
   })
 
   it('keeps the table’s own rules', () => {
-    expect(flat(ROSTER)).toContain('.roster-table .roster-actions { display: flex; gap: 0.4rem; }')
+    // The row's buttons are laid out by RowActions' group, no longer by a roster box (2026-12-16 secondary
+    // tabs UX spec §3.2).
+    expect(ROSTER).not.toContain('roster-actions')
     expect(flat(ROSTER)).toContain('.roster-table .row-actions .button { padding: 0.3rem 0.6rem; font-size: 0.78rem; }')
     expect(flat(ROSTER)).toContain('.roster-table tr.is-editing td { background: var(--surface-2); }')
   })
@@ -45,6 +47,15 @@ describe('CreditCardsPage.css — the word-box rule, the page’s and its two Ma
   })
 })
 
+describe('CreditCardsPage.css — the roster’s menu is the shared RowActions menu (2026-12-16 secondary tabs UX spec §3.2)', () => {
+  it('keeps nothing of the roster’s own popover, and gives a finger a tall Edit, whose height the kebab then takes (rowActions.css)', () => {
+    expect(PAGE).not.toMatch(/roster-more|roster-popover|roster-actions|categories-actions/)
+    expect(flat(PAGE)).toContain(
+      '.data-table:is(.roster-table, .categories-table) td.row-actions .button:not(.row-action-more) { min-height: 2.5rem; }',
+    )
+  })
+})
+
 describe('categories.css — the category form is the form grammar’s, in its dialog (spec §1.3, §3.3; 2026-12-09 dialog surfaces spec §4 #5)', () => {
   it('keeps nothing of the old form: the grammar and the dialog draw it', () => {
     expect(selectorsOf(CATEGORIES).filter((selector) => selector.includes('categories-form'))).toEqual([])
@@ -52,8 +63,9 @@ describe('categories.css — the category form is the form grammar’s, in its d
 })
 
 describe('categories.css — the table’s own fixes (spec §3.3)', () => {
-  it('lays the row buttons out in an inner box, leaving the cell a table cell (56081b94’s roster rule)', () => {
-    expect(flat(CATEGORIES)).toContain('.categories-table .categories-actions { display: flex; gap: 0.4rem; }')
+  it('leaves the cell a table cell (56081b94’s roster rule); RowActions’ group lays the buttons out', () => {
+    // The inner `.categories-actions` box gave way to the shared group (2026-12-16 secondary tabs UX spec §3.2).
+    expect(CATEGORIES).not.toContain('categories-actions')
     expect(selectorsOf(CATEGORIES)).not.toContain('.categories-table .row-actions')
     expect(flat(CATEGORIES)).toContain('.categories-table .row-actions .button { padding: 0.3rem 0.6rem; font-size: 0.78rem; }')
   })

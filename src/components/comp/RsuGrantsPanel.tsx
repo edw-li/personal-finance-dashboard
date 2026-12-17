@@ -11,6 +11,7 @@ import { useRef, useState } from 'react'
 import { createRsuGrant, deleteRsuGrant, updateRsuGrant } from '../../api/comp'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import { useScrollEdges } from '../useScrollEdges'
 import type { CompEventOut, GrantKind, RsuGrantCreate, RsuGrantOut, SeedCandidateOut } from '../../types/api'
 import { canonicalAmount, isAmount } from '../../utils/amount'
@@ -493,33 +494,40 @@ export default function RsuGrantsPanel({
                   <td className="comp-notes-cell" title={grant.notes ?? undefined}>
                     {grant.notes ?? '—'}
                   </td>
+                  {/* Edit on hover / focus, Delete in the row's menu (2026-12-16 secondary tabs UX
+                      spec §3.4). The cell stays a table cell as tall as its row — a grant's warning
+                      line makes a tall one: RowActions' group lays the buttons out. */}
                   <td className="row-actions">
-                    {/* The buttons' own flex row, so the cell stays a table cell as tall as its
-                        row — a grant's warning line makes a tall one (CompPage.css). */}
-                    <div className="comp-row-actions">
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={`Edit the ${grantName(grant.label)}`}
-                        aria-haspopup="dialog"
-                        // Same reason as the seed chips above and the Delete beside it: this
-                        // fills the form from the row, and a save landing a moment later would
-                        // reset it out from under the click.
-                        disabled={busy}
-                        data-edit inert={busy} onClick={() => startEdit(grant)}
-                      >
-                        Edit
-                      </BusyButton>
-                      <BusyButton
-                        type="button"
-                        className="button"
-                        aria-label={`Delete the ${grantName(grant.label)}`}
-                        disabled={busy}
-                        data-delete onClick={() => remove(grant)}
-                      >
-                        Delete
-                      </BusyButton>
-                    </div>
+                    <RowActions
+                      name={grantName(grant.label)}
+                      locked={busy}
+                      primary={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Edit the ${grantName(grant.label)}`}
+                          aria-haspopup="dialog"
+                          // Same reason as the seed chips above and the Delete in the menu: this
+                          // fills the form from the row, and a save landing a moment later would
+                          // reset it out from under the click.
+                          disabled={busy}
+                          data-edit inert={busy} onClick={() => startEdit(grant)}
+                        >
+                          Edit
+                        </BusyButton>
+                      }
+                      danger={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete the ${grantName(grant.label)}`}
+                          disabled={busy}
+                          data-delete onClick={() => remove(grant)}
+                        >
+                          Delete
+                        </BusyButton>
+                      }
+                    />
                   </td>
                 </tr>
               ))}

@@ -85,7 +85,7 @@
 .entry-form input[type='checkbox'] { width: 16px; height: 16px; padding: 0; align-self: start; }
 .entry-form .notes-field { grid-column: span 2; }
 .form-actions { display: flex; gap: 8px; }
-.row-actions button, .price-form button { margin-right: 6px; }
+.price-form button { margin-right: 6px; }
 /* SecuritiesPanel's manual-price mini-form, in its "Set price — {ticker}" dialog since
    2026-12-09 (dialog surfaces spec #15; it used to open in the row's actions cell). Its rules
    are anchored on the form itself: the dialog is portaled to <body>, so nothing reaches it
@@ -95,17 +95,21 @@
    across the form's line and push the buttons onto the next. */
 .price-form .price-mini { width: 12ch; }
 /* The panel action buttons carry no shared .button class, and a native control renders
-   as light chrome on the dark surface — same tokens as panels.css .button. */
-.form-actions button, .row-actions button, .price-form button { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 0.85rem; padding: 0.35rem 0.75rem; cursor: pointer; }
-.form-actions button:hover, .row-actions button:hover, .price-form button:hover { border-color: var(--muted); }
-.form-actions button:disabled, .row-actions button:disabled, .price-form button:disabled { opacity: 0.5; cursor: not-allowed; }
+   as light chrome on the dark surface — same tokens as panels.css .button. Not the row actions:
+   a bare `.row-actions button`, globally bundled, reached every table's row buttons on every page,
+   RowActions' kebab and menu items too (2026-12-16 secondary tabs UX spec §3). */
+.form-actions button, .price-form button { border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 0.85rem; padding: 0.35rem 0.75rem; cursor: pointer; }
+.form-actions button:hover, .price-form button:hover { border-color: var(--muted); }
+.form-actions button:disabled, .price-form button:disabled { opacity: 0.5; cursor: not-allowed; }
+/* The Securities and Transactions ledgers' Edit keeps the dense size those rules gave it; RowActions'
+   own sheet draws the kebab and the menu. */
+.holdings-scroll .row-actions .row-action-primary { padding: 0.35rem 0.75rem; }
 
 /* Keyboard reachability: these controls all suppress or replace the UA chrome, so the
    focus ring has to be stated (panels.css .button:focus-visible idiom). */
 .th-sort:focus-visible,
 .entry-form button:focus-visible,
 .form-actions button:focus-visible,
-.row-actions button:focus-visible,
 .price-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* The row an open editor describes; the same theme token as the other money tables. */
@@ -120,9 +124,9 @@
 @media screen {
   .trade-ledger .table-scroll { max-height: clamp(18rem, 40vh, 23rem); }
 }
+/* A finger's height for the ledger's Edit when narrow; the menu's items have theirs (rowActions.css). */
 @container page (width < 550px) {
-  .trade-ledger .row-actions .button { min-width: 2rem; min-height: 2.25rem; padding-inline: .38rem; margin-right: .2rem; }
-  .trade-ledger .row-actions .button:last-child { margin-right: 0; }
+  .trade-ledger .row-actions .row-action-primary { min-height: 2.25rem; }
 }
 .trade-filters input.field-input { flex: 2 1 15rem; }
 .ledger-editor .trade-preview { grid-column: 1 / -1; justify-content: space-between; padding: 12px; background: var(--surface-2); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }

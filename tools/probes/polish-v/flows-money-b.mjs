@@ -34,6 +34,14 @@ const api = (path, method = 'GET', body) => page.evaluate(async ({ path, method,
 const active = () => page.evaluate(() => ({ tag: document.activeElement?.tagName, id: document.activeElement?.id, label: document.activeElement?.getAttribute('aria-label'), text: document.activeElement?.textContent?.slice(0, 80) }))
 const keptFocus = async (name) => { const focus = await active(); assert.notEqual(focus.tag, 'BODY', name); return focus }
 const note = (name, details) => { report.results.push({ name, ...details }); console.log(JSON.stringify({ name, ...details })) }
+/** A row action that sits in the row's ⋯ menu (2026-12-16 secondary tabs UX spec §3.2): the kebab opens
+ *  the native popover, then the item is pressed. Waiting for one is waiting for it in the DOM — closed,
+ *  the menu is not visible, and its items are found with includeHidden. */
+const menuItem = (label) => page.getByRole('button', { name: label, exact: true, includeHidden: true })
+const pressInMenu = async (rowName, label) => {
+  await page.getByRole('button', { name: `More actions for ${rowName}`, exact: true }).click()
+  await menuItem(label).click()
+}
 const undoToast = async (text) => {
   const toast = page.locator('.toast').filter({ has: page.getByText(text, { exact: true }) }).last()
   await toast.getByRole('button', { name: 'Undo', exact: true }).click()
@@ -100,9 +108,9 @@ try {
   assert.equal((await active()).label, `Edit ${categoryName}`)
 
   const before = { card: await forCard(), category: await forCategory(), rates: (await rates()).filter((rate) => rate.card_id === cardId) }
-  const deleteCard = page.getByRole('button', { name: `Delete ${cardName}`, exact: true })
+  const deleteCard = menuItem(`Delete ${cardName}`)
   await traceDeletion(deleteCard, `Deleted ${cardName}`)
-  await deleteCard.click()
+  await pressInMenu(cardName, `Delete ${cardName}`)
   await page.getByText(`Deleted ${cardName}`, { exact: true }).waitFor()
   const chronology = await page.evaluate(() => { window.__polishDeleteTrace.observer.disconnect(); return window.__polishDeleteTrace.trace })
   assert(chronology.rowGoneAt !== null && chronology.toastAt !== null && chronology.rowGoneAt <= chronology.toastAt, 'row must leave before the success toast')
@@ -115,27 +123,27 @@ try {
   assert.deepEqual(after, before)
   note('Card delete Undo restores identical card, credits, limits, reward cells and pins', { cardId, creditId: credit.id, limitId: limits[0].id, focus: await keptFocus('card undo') })
 
-  await page.getByRole('button', { name: `Archive ${cardName}`, exact: true }).click()
+  await pressInMenu(cardName, `Archive ${cardName}`)
   await page.getByText(`Archived ${cardName}`, { exact: true }).waitFor()
   assert.equal((await forCard()).is_active, false)
   await undoToast(`Archived ${cardName}`)
   await page.getByText(`Restored ${cardName}`, { exact: true }).last().waitFor()
-  await page.getByRole('button', { name: `Archive ${cardName}`, exact: true }).waitFor()
+  await menuItem(`Archive ${cardName}`).waitFor({ state: 'attached' })
   assert.equal((await forCard()).is_active, true)
   note('Archive Undo restores active state', { focus: await keptFocus('archive undo') })
 
   const categoryBefore = { category: await forCategory(), rates: (await rates()).filter((rate) => rate.category_id === categoryId) }
-  await page.getByRole('button', { name: `Delete ${categoryName}`, exact: true }).click()
+  await pressInMenu(categoryName, `Delete ${categoryName}`)
   await page.getByText(`Deleted ${categoryName} and its multipliers`, { exact: true }).waitFor()
   await keptFocus('category delete')
   await undoToast(`Deleted ${categoryName} and its multipliers`)
   await page.getByText(`Restored ${categoryName} and its multipliers`, { exact: true }).waitFor()
   assert.deepEqual({ category: await forCategory(), rates: (await rates()).filter((rate) => rate.category_id === categoryId) }, categoryBefore)
-  await page.getByRole('button', { name: `Hide ${categoryName}`, exact: true }).click()
+  await pressInMenu(categoryName, `Hide ${categoryName}`)
   await page.getByText(`Hid ${categoryName}`, { exact: true }).waitFor()
   assert.equal((await forCategory()).is_active, false)
   await undoToast(`Hid ${categoryName}`)
-  await page.getByRole('button', { name: `Hide ${categoryName}`, exact: true }).waitFor()
+  await menuItem(`Hide ${categoryName}`).waitFor({ state: 'attached' })
   assert.equal((await forCategory()).is_active, true)
   note('Reward category delete restores its cells; Hide Undo restores active state', { focus: await keptFocus('category hide undo') })
 

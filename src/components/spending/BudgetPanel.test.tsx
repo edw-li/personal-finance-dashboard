@@ -170,25 +170,73 @@ function foodRow(): HTMLElement {
   return screen.getByText('Food').closest('.budget-row') as HTMLElement
 }
 
-it('meters a within-budget month: proportional fill, no tick, calm summary', () => {
+/** A meter's marks as the card places them (2026-12-16 secondary tabs §6.1): inline custom properties. */
+function marks(meter: HTMLElement) {
+  return {
+    fill: meter.style.getPropertyValue('--meter-fill'),
+    tick: meter.style.getPropertyValue('--meter-limit'),
+    cut: meter.style.getPropertyValue('--meter-cut'),
+    limit: meter.querySelector('.budget-limit-tick'),
+    over: meter.querySelector('.budget-fill')?.classList.contains('is-over'),
+  }
+}
+
+// 2026-12-16 secondary tabs §6.1: bullet meters. The overflow tick is gone; the limit tick is every row's
+// position channel. The meter's role, values and text are as they were.
+it('meters a within-budget month: fill and limit tick on the list’s scale, calm summary', () => {
   renderPanel(0)
   const meter = screen.getByRole('meter', { name: 'Food spend vs budget' })
+  expect(meter.getAttribute('aria-valuemin')).toBe('0')
+  expect(meter.getAttribute('aria-valuemax')).toBe('100')
   expect(meter.getAttribute('aria-valuenow')).toBe('75') // 300 / 400
   expect(meter.getAttribute('aria-valuetext')).toBe('$300.00 of $400.00')
-  expect(meter.querySelector('.budget-overflow-tick')).toBeNull()
+  // One row: the scale is its own budget, 400.
+  expect(marks(meter)).toMatchObject({ fill: '75.00%', tick: '100.00%', cut: '', over: false })
+  expect(marks(meter).limit?.getAttribute('aria-hidden')).toBe('true')
   expect(within(foodRow()).queryByText('Over budget')).toBeNull()
   expect(within(foodRow()).getByText('$300.00 / $400.00')).toBeDefined()
   expect(screen.getByText('0 of 1 budgeted categories over in Jan 2026')).toBeDefined()
 })
 
-it('meters an over month: clamped fill, overflow tick, toned figures, summary counts it', () => {
+it('meters an over month: the fill split at the limit, toned figures, summary counts it', () => {
   renderPanel(1)
   const meter = screen.getByRole('meter', { name: 'Food spend vs budget' })
   expect(meter.getAttribute('aria-valuenow')).toBe('100') // clamp: 450 / 400
-  expect(meter.querySelector('.budget-overflow-tick')).not.toBeNull()
+  // The scale is the spend, 450: the limit stands at 400 / 450 of the track, and of the fill.
+  expect(marks(meter)).toMatchObject({ fill: '100.00%', tick: '88.89%', cut: '88.89%', over: true })
   expect(within(foodRow()).getByText('Over budget')).toBeTruthy()
   expect(within(foodRow()).getByText('$450.00 / $400.00').className).toContain('delta-negative')
   expect(screen.getByText('1 of 1 budgeted categories over in Feb 2026')).toBeDefined()
+})
+
+it('puts every listed row on one dollar scale, under a key, and draws a row with no entry as its tick alone', () => {
+  const data = {
+    ...matrix,
+    categories: [...matrix.categories, { id: 4, name: 'Travel', slug: 'travel', sort_order: 4, is_active: true, kind: 'living' as const }],
+    series: [
+      ...matrix.series.map(s => s.category_id === 2 ? { ...s, budgets: [null, '1800.00'] } : s),
+      { category_id: 4, values: [null, null], budgets: ['500.00', '500.00'] },
+    ],
+  }
+  render(<AsInTheApp><BudgetPanel matrix={data} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+  // The scale is the largest spend or budget listed: Rent's 2,000.
+  expect(marks(screen.getByRole('meter', { name: 'Rent spend vs budget' }))).toMatchObject({ fill: '100.00%', tick: '90.00%', cut: '90.00%' })
+  expect(marks(screen.getByRole('meter', { name: 'Food spend vs budget' }))).toMatchObject({ fill: '22.50%', tick: '20.00%', cut: '88.89%' })
+  const empty = screen.getByRole('meter', { name: 'Travel spend vs budget' })
+  expect(empty.getAttribute('aria-valuetext')).toBe('No entry')
+  expect(marks(empty)).toMatchObject({ fill: '0.00%', tick: '25.00%', cut: '', over: false })
+  const key = document.querySelector('.budget-key') as HTMLElement
+  // A list, so a screen reader reads four items rather than one run-on string.
+  expect(key.tagName).toBe('UL')
+  expect(key.getAttribute('role')).toBe('list') // WebKit drops a bulletless ul's list semantics
+  expect(within(key).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    'Spent within the limit', 'Past the limit', 'Limit', 'One dollar scale for the list',
+  ])
+  // Above the list it reads.
+  expect(key.nextElementSibling?.classList.contains('budget-rows')).toBe(true)
+  // The near-limit filter lists rows of its own; with none listed there is no key.
+  fireEvent.click(screen.getByRole('button', { name: /Near limit/ }))
+  expect(document.querySelector('.budget-key')).toBeNull()
 })
 
 it('lists unbudgeted ACTIVE categories under "No budget yet", collapsed while budgets exist, without meters or inactive ones', () => {
@@ -636,6 +684,27 @@ describe('the month the card reads (spec §B5)', () => {
     expect(heading().textContent).toContain('Budgets — Sep 2026')
   })
 
+  // 2026-12-16 secondary tabs spec §5: the pin is the one input of the card's month the page does
+  // not hold, so the card says it — when it changes, and only then.
+  it('says the month a write pinned it to, and nothing on unrelated re-renders', async () => {
+    const onBudgetMonthPinned = vi.fn()
+    const props = { defaultIndex: 1, onViewMonth, onBudgetsChanged, onBudgetMonthPinned }
+    const view = render(<BudgetPanel matrix={BLANK_BOOK} monthIndex={null} {...props} />)
+    expect(onBudgetMonthPinned.mock.calls).toEqual([[null]])
+    const seed = (await screen.findByRole('button', { name: 'Start from my averages' })) as HTMLButtonElement
+    await waitFor(() => expect(seed.disabled).toBe(false))
+    fireEvent.click(seed)
+    await waitFor(() => expect(onBudgetMonthPinned).toHaveBeenLastCalledWith('2026-08-01'))
+    expect(onBudgetMonthPinned).toHaveBeenCalledTimes(2)
+    // A fresh matrix, the same pin: nothing to say.
+    view.rerender(<BudgetPanel matrix={{ ...BLANK_BOOK }} monthIndex={null} {...props} />)
+    expect(onBudgetMonthPinned).toHaveBeenCalledTimes(2)
+    // A ribbon pick drops the pin, and that is said.
+    view.rerender(<BudgetPanel matrix={BLANK_BOOK} monthIndex={2} {...props} />)
+    expect(onBudgetMonthPinned).toHaveBeenLastCalledWith(null)
+    expect(onBudgetMonthPinned).toHaveBeenCalledTimes(3)
+  })
+
   it('asks for a month when neither the URL, the budgets nor the page name one', () => {
     renderBook(BLANK_BOOK, null, -1)
     expect(screen.getByText('Select an entered month in the ribbon to review its budgets.')).toBeDefined()
@@ -1038,4 +1107,124 @@ it('limits the list to five measured entries, keeping every category and droppin
   } finally {
     rect.mockRestore()
   }
+})
+
+// 2026-12-16 secondary tabs §6.2: the selection carries. jsdom has no layout, so the rows' offsets are
+// given; the glide itself is budgets.css's (budgetsCss.test.ts).
+describe('the selection carries (secondary tabs §6.2)', () => {
+  const both = { ...matrix, series: matrix.series.map(s => s.category_id === 2 ? { ...s, budgets: [null, '1800.00'] } : s) }
+  // Rent is over by most, so it lists first: Rent at 0, 48px tall; Food under it, 56px tall.
+  function layOut() {
+    const place = (el: HTMLElement) => el.classList.contains('budget-entry')
+      ? (el.dataset.budgetCategory === '2' ? { top: 0, height: 48 } : { top: 48, height: 56 })
+      : { top: 0, height: 0 }
+    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return place(this).top })
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return place(this).height })
+    return () => { top.mockRestore(); height.mockRestore() }
+  }
+
+  it('stands a marker on the selected row, placed at once, and glides it to the next one', () => {
+    const restore = layOut()
+    try {
+      render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      const list = document.querySelector('.budget-rows') as HTMLElement
+      const marker = list.querySelector('.budget-marker') as HTMLElement
+      expect(list.classList.contains('has-marker')).toBe(true)
+      expect(marker.getAttribute('aria-hidden')).toBe('true')
+      expect(marker.style.transform).toBe('translateY(0px)')
+      expect(marker.style.height).toBe('48px')
+      // The first placement is where the marker lives, not a move: no glide.
+      expect(marker.hasAttribute('data-placed')).toBe(false)
+      fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+      expect(marker.style.transform).toBe('translateY(48px)')
+      expect(marker.style.height).toBe('56px')
+      expect(marker.hasAttribute('data-placed')).toBe(true)
+      // The list of rows without a budget selects nothing, and has no marker.
+      expect(document.querySelectorAll('.budget-marker')).toHaveLength(1)
+      // After the rows, so meters.css's :nth-child count for the arrival stagger starts at the first row.
+      expect(list.firstElementChild?.classList.contains('budget-entry')).toBe(true)
+    } finally {
+      restore()
+    }
+  })
+
+  it('re-measures when the listed rows change under the selection', () => {
+    let restore = layOut()
+    try {
+      const { rerender } = render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} selectedCategory={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      const marker = document.querySelector('.budget-marker') as HTMLElement
+      expect(marker.style.transform).toBe('translateY(48px)')
+      // Rent's budget ends: Food is listed alone, and now first.
+      restore()
+      const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(0)
+      restore = () => top.mockRestore()
+      rerender(<AsInTheApp><BudgetPanel matrix={matrix} monthIndex={1} selectedCategory={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      expect(marker.isConnected).toBe(true)
+      expect(marker.style.transform).toBe('translateY(0px)')
+    } finally {
+      restore()
+    }
+  })
+
+  it('places a marker afresh, without a glide, when the layout comes back side by side', () => {
+    let narrow = false
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return narrow && query.includes('max-width: 1100px') },
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }))
+    const flip = (next: boolean) => act(() => {
+      narrow = next
+      listeners.forEach(listener => listener())
+    })
+    const restore = layOut()
+    try {
+      render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+      expect(document.querySelector('.budget-marker')?.hasAttribute('data-placed')).toBe(true)
+      flip(true)
+      expect(document.querySelector('.budget-marker')).toBeNull()
+      flip(false)
+      const marker = document.querySelector('.budget-marker') as HTMLElement
+      // A new marker lives where it lands; it does not glide in from the list's top.
+      expect(marker.hasAttribute('data-placed')).toBe(false)
+      expect(marker.style.transform).toBe('translateY(48px)')
+    } finally {
+      restore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('draws no marker in the narrow layout, where the detail opens inside its row', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 1100px') }))
+    try {
+      render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+      fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+      expect(document.querySelector('.budget-marker')).toBeNull()
+      expect(document.querySelector('.budget-rows.has-marker')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the inspector’s month bars and headline as the same elements, so they can travel', () => {
+    render(<AsInTheApp><BudgetPanel matrix={both} monthIndex={1} onBudgetsChanged={onBudgetsChanged} /></AsInTheApp>)
+    const detail = screen.getByLabelText('Category detail')
+    const bars = Array.from(detail.querySelectorAll<HTMLElement>('.category-track i'))
+    const headline = detail.querySelector('strong') as HTMLElement
+    expect(bars.map(bar => bar.style.width)).toEqual(['100%', '100%']) // Rent: 2,000 both months
+    expect(headline.textContent).toBe('$2,000.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Food' }))
+    const after = Array.from(detail.querySelectorAll<HTMLElement>('.category-track i'))
+    expect(after).toHaveLength(2)
+    after.forEach((bar, i) => expect(bar).toBe(bars[i]))
+    expect(after.map(bar => bar.style.width)).toEqual(['66.66666666666666%', '100%']) // Food: 300, 450
+    expect(screen.getByLabelText('Category detail')).toBe(detail)
+    expect(detail.querySelector('strong')).toBe(headline)
+    // The figure rolls: its picture is drawn, its one string read.
+    expect(headline.querySelector('.figure-ink')).not.toBeNull()
+    expect(headline.textContent).toBe('$450.00')
+    expect(within(detail).getByText('$50.00 over budget')).toBeTruthy()
+  })
 })

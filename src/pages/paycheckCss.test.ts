@@ -11,11 +11,32 @@ function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
+/** A selector list split at its top-level commas only: `:is(a, b)` and `:not(a, b)` stay whole. */
+function splitSelectorList(list: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++
+    else if (list[i] === ')') depth--
+    else if (list[i] === ',' && depth === 0) {
+      parts.push(list.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(list.slice(start))
+  return parts.map((s) => s.trim().replace(/\s+/g, ' '))
+}
+
 const raw = readFileSync(path.resolve(__dirname, 'PaycheckPage.css'), 'utf8')
 const blocks = [...stripComments(raw).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selectors, body]) => ({
-  selectors: selectors.split(',').map((s) => s.trim().replace(/\s+/g, ' ')),
+  selectors: splitSelectorList(selectors),
   body,
 }))
+
+/** The history's hover ground for a row that is not compared (2026-12-16 secondary tabs UX spec §3.1). */
+const HOVER_GROUND =
+  '.paycheck-page .paycheck-scroll .data-table tbody > tr:not([data-compared]):is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-leaving]) > td'
 
 /** Every declaration of `selector` — a rule split across two blocks answers as one. */
 function declarationsFor(selector: string): string {
@@ -108,9 +129,9 @@ describe('PaycheckPage.css — the profile form in a dialog (2026-12-09 dialog s
       '.paycheck-page .card',
       '.paycheck-page .drill-hint:not(.form-rules)',
       '.paycheck-page .form-rules',
-      '.paycheck-page .row-actions',
       '.paycheck-page .row-actions .button',
       '.paycheck-page tr.is-editing td',
+      HOVER_GROUND,
     ])
     for (const selector of pageRules) expect(namesFormClass(selector), selector).toBe(false)
   })
@@ -167,8 +188,24 @@ describe('PaycheckPage.css — the history’s rows move (2026-12-09 dialog poli
     expect(declarationsFor('.paycheck-scroll .data-table:has(td.row-actions) th:last-child')).toContain(
       'box-shadow: -1px 0 0 transparent;',
     )
-    // Pinned actions fill the row even when a date carries a second status line.
-    expect(declarationsFor('.paycheck-page .row-actions')).toContain('display: table-cell;')
+    // Pinned actions fill the row even when a date carries a second status line: the cell is a plain table
+    // cell, which nothing here restyles — RowActions' own sheet sizes it and lays its group out (2026-12-16
+    // secondary tabs UX spec §3.1), so the old inline spacing between two buttons is gone too.
+    expect(() => declarationsFor('.paycheck-page .row-actions')).toThrow()
     expect(() => declarationsFor('.paycheck-scroll .data-table td.row-actions')).toThrow()
+    expect(() => declarationsFor('.paycheck-scroll .row-actions button + button')).toThrow()
+    // The old hover ground, (0,3,3), would only ever lose to the shared row wash (0,5,4): its successor
+    // below carries the weight to win.
+    expect(() => declarationsFor('.paycheck-scroll tbody tr:not([data-compared]):hover > td')).toThrow()
+  })
+
+  it('greys a profile row that is not compared on hover, focus or open menu, over the shared accent wash', () => {
+    // (0,7,3) beats rowActions.css's (0,5,4) in any load order. The accent wash stays the compared
+    // row's alone, hovered or not, so the two never read alike.
+    expect(declarationsFor(HOVER_GROUND)).toContain('background: var(--surface-2);')
+    expect(declarationsFor('.paycheck-scroll tbody tr[data-compared] > td')).toContain('background: var(--accent-wash);')
+    expect(declarationsFor('.paycheck-scroll tbody tr[data-compared] > td.col-identity')).toContain(
+      'box-shadow: inset 3px 0 var(--accent);',
+    )
   })
 })

@@ -17,6 +17,8 @@ import type {
 } from '../types/api'
 import { clearSnapshots, setSnapshot } from '../api/snapshotCache'
 import { setServerToday } from '../utils/productToday'
+import { currentYear } from '../utils/months'
+import { NavTaskCountsContext } from '../components/shell/navTasks'
 import TaxesPage from './TaxesPage'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { expectInDocumentOrder } from '../testing/domOrder'
@@ -1781,8 +1783,10 @@ describe('TaxesPage', () => {
     // The latest year wins on arrival, and it is this one.
     expect(await screen.findByText(`Will I owe? — ${thisYear}`)).toBeTruthy()
     await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalledWith(thisYear))
-    // The card's own figures, from its own feed — not the summary panel's.
-    expect(await screen.findByText('$5,000.00')).toBeTruthy()
+    // The card's own figures, from its own feed — not the summary panel's. Since the 2026-12-16
+    // secondary tabs spec §1 the tax figure sits in the answer's sum line and its legend, twice.
+    expect((await screen.findAllByText('$5,000.00')).length).toBeGreaterThan(0)
+    expect(screen.getByRole('figure', { name: 'Projected tax against projected withholding' })).toBeTruthy()
   })
 
   it('leaves the card off a past year rather than spending a request on the 422', async () => {
@@ -4281,5 +4285,74 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
     await tabsIdle()
     expect(pressed('Married filing jointly')).toBe('true')
     expect(pressed('Married filing separately')).toBe('false')
+  })
+})
+
+// 2026-12-16 secondary tabs spec §5: the Inputs tab says how many inputs differ, from the very
+// count the shell's sidebar mark shows (NavTaskCountsContext) — never a request of the page's own.
+describe('TaxesPage — the Inputs tab’s badge (2026-12-16 secondary tabs §5)', () => {
+  const year = currentYear()
+  const row = (y: number): TaxYearOut => ({ year: y, notes: null, input_count: 21, bracket_count: 42, filing_status: 'single' })
+  const counts = (taxInputsDiffer: number | null) => ({ monthsToReview: null, taxInputsDiffer })
+  const renderWithCounts = (entry: string, taxInputsDiffer: number | null) => render(
+    <MemoryRouter initialEntries={[entry]}>
+      <ConfirmProvider>
+        <NavTaskCountsContext value={counts(taxInputsDiffer)}><TaxesPage /></NavTaskCountsContext>
+      </ConfirmProvider>
+    </MemoryRouter>,
+  )
+  const badge = () => document.querySelector('.local-section-badge')
+  beforeEach(() => {
+    vi.mocked(fetchTaxYears).mockResolvedValue([row(year - 1), row(year)])
+  })
+
+  it('shows "N differ" on Inputs for the current year, heard as the tab’s description', async () => {
+    const view = renderWithCounts(`/taxes?section=summary&year=${year}`, 3)
+    const tab = await screen.findByRole('tab', { name: 'Inputs', description: '3 inputs differ from your records' })
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('3 differ')
+    expect(tab.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
+    // The shell's count moves, and the badge follows it.
+    view.rerender(
+      <MemoryRouter initialEntries={[`/taxes?section=summary&year=${year}`]}>
+        <ConfirmProvider>
+          <NavTaskCountsContext value={counts(1)}><TaxesPage /></NavTaskCountsContext>
+        </ConfirmProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('tab', { name: 'Inputs', description: '1 input differs from your records' })).toBe(tab)
+    expect(tab.querySelector('.local-section-badge')?.textContent).toBe('1 differs')
+  })
+
+  it.each([null, 0])('shows no badge for a count of %s', async (count) => {
+    renderWithCounts(`/taxes?section=summary&year=${year}`, count)
+    await readyInputs()
+    expect(badge()).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Inputs' }).hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('shows no badge on another year: the count is the current year’s', async () => {
+    renderWithCounts(`/taxes?section=summary&year=${year - 1}`, 3)
+    await readyInputs()
+    expect(badge()).toBeNull()
+  })
+
+  it('shows no badge outside the shell, and nothing throws', async () => {
+    renderPage(`/taxes?section=summary&year=${year}`)
+    await readyInputs()
+    expect(badge()).toBeNull()
+  })
+
+  it('asks for nothing of its own: the badge costs no request', async () => {
+    renderWithCounts(`/taxes?section=summary&year=${year}`, null)
+    await readyInputs()
+    await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalled())
+    const without = vi.mocked(fetchWithholding).mock.calls.length
+    cleanup()
+    clearSnapshots()
+    vi.mocked(fetchWithholding).mockClear()
+    renderWithCounts(`/taxes?section=summary&year=${year}`, 3)
+    await screen.findByRole('tab', { name: 'Inputs', description: '3 inputs differ from your records' })
+    await readyInputs()
+    expect(vi.mocked(fetchWithholding).mock.calls.length).toBe(without)
   })
 })

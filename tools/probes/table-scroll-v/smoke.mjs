@@ -83,6 +83,9 @@ const RECORD = process.env.RECORD !== '0' && (!ONLY_SIZE || ONLY_SIZE === '1440'
 // `rings`: controls a keyboard reaches inside the box and the outline-offset their ring must compute —
 // 2px (outside) for the padding-free text buttons, -2px (inset) for the row actions (index.css).
 // `walk`: Tab down the whole box, judging every focus stop against the fade and the header.
+// `reveal`: the name of a button that puts a resting card's box on screen, pressed by open() after each
+// load. The Security classifications card rests closed as one row (2026-12-16 secondary tabs spec §4),
+// its table behind "Review classifications".
 const ALL_TARGETS = [
   { name: 'dividends', url: '/portfolio?owner=all&section=income', label: 'Dividends by month', foot: false, before: 17586,
     rings: [['.dividend-month-toggle', '2px'], ['.row-actions button', '-2px']] },
@@ -92,8 +95,12 @@ const ALL_TARGETS = [
     rings: [['.row-actions button', '-2px']] },
   { name: 'holdings', url: '/portfolio?owner=all&section=holdings', label: 'Holdings table', foot: false, before: 4378,
     rings: [['.th-sort', '2px'], ['.row-toggle', '2px']] },
+  // `before: 3264` was the Allocation view with this card always open. Since 2026-12-16 the card rests
+  // closed and the view reads in a new order (secondary tabs spec §4); the record pass presses `reveal`
+  // first, so its height is the view with the card open, which is the closest to that before-number but
+  // not the view at rest.
   { name: 'classifications', url: '/portfolio?owner=all&section=allocation', label: 'Security classifications table', foot: false, before: 3264,
-    prepare: 'all-chip', walk: true },
+    prepare: 'all-chip', walk: true, reveal: 'Review classifications' },
   { name: 'networth', url: '/net-worth?owner=all&section=accounts', label: 'Accounts table', foot: true, before: 1964,
     rings: [['.row-toggle', '2px']] },
   { name: 'rewards', url: '/credit-cards?owner=all&section=rewards', label: 'Rewards matrix', foot: true, before: 2004,
@@ -334,6 +341,10 @@ async function open(target, { prepare = true } = {}) {
     let failure
     try {
       await page.goto(BASE + target.url, { waitUntil: 'networkidle' })
+      if (target.reveal) {
+        const door = page.getByRole('button', { name: target.reveal, exact: true })
+        if (await door.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)) await door.click()
+      }
       const shown = await page.locator(boxSel(target.label)).waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false)
       if (shown) break
       const showing = await page.evaluate(() => (document.querySelector('main')?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 160)).catch(() => null)
@@ -437,7 +448,10 @@ async function geometry(where, target) {
       cls: box.className, tabIndex: box.tabIndex,
       height: box.getBoundingClientRect().height, tableHeight: table.getBoundingClientRect().height,
       overflows: box.scrollHeight > box.clientHeight + 1, sideways: box.scrollWidth > box.clientWidth + 1,
-      cap: Math.min(720, Math.max(420, window.innerHeight * 0.6)),
+      // The cap as the box resolves it, not recomputed here: TableScroll's clamp(420px, 60vh, 720px), or a
+      // page's own cap (the trade ledger's, the dividend ledger's, Net worth's wide Accounts list's,
+      // 2026-12-16 secondary tabs spec §2). 'none' (no cap) reads as Infinity and fails the check below.
+      cap: cs.maxHeight === 'none' ? Infinity : parseFloat(cs.maxHeight),
       pageHeight: document.documentElement.scrollHeight,
       headH: box.style.getPropertyValue('--table-head-h'), footH: box.style.getPropertyValue('--table-foot-h'),
       scrollbarVar: box.style.getPropertyValue('--table-scrollbar-w'), scrollbar: box.offsetWidth - box.clientWidth - borders,
@@ -446,6 +460,7 @@ async function geometry(where, target) {
   note(where, 'page height with the box', { pageHeight: g.pageHeight, box: Math.round(g.height), table: Math.round(g.tableHeight) })
   report.heights.push({ where, target: target.name, pageHeight: g.pageHeight, box: Math.round(g.height), table: Math.round(g.tableHeight) })
   check(where, 'the box is a table-scroll region a keyboard can reach', g.cls.split(' ').includes('table-scroll') && g.tabIndex === 0, g)
+  check(where, 'the box has a cap', Number.isFinite(g.cap), { cap: g.cap })
   check(where, 'the box is never taller than the cap', g.height <= g.cap + 1, g)
   if (g.tableHeight > g.cap + 1) check(where, 'a table taller than the cap fills exactly the cap', g.height >= g.cap - 1, g)
   else note(where, 'the table fits under the cap — rendered at its own height', g)

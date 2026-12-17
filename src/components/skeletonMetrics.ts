@@ -43,6 +43,17 @@ export const HEADER_MARGIN = 12
  *  130): the rows follow the card's width and the series the data holds, neither of which a ghost
  *  knows, so it reserves the middle case. */
 export const READOUT_BLOCK = 86
+/** Net worth › Accounts' comparison read-out, the drill card's footer (2026-12-16 secondary tabs spec
+ *  §2), at rest with the one account the page seeds, its top margin and rule included. Measured in
+ *  Edge at 1600 (default density): the .networth-compare box was 118 with its column head on ONE line
+ *  of the refined head type (0.825rem × 1.35 = 17.8); the head now wraps to two lines at 1.2 (2 × 15.84
+ *  = 31.7), +13.9; and the box's own 0.9rem top margin, 14.4, sits outside that box. The parts are
+ *  COMPARE_READOUT_PARTS, pinned by the test. Re-measured in Edge (2026-12-17): the drill card's ghost
+ *  stands 537 against the loaded card's 538 stacked at 1280, and 718 against 718 wide at 1600×1000. */
+export const COMPARE_READOUT_PARTS = { margin: 14.4, measuredBox: 118, secondHeadLine: 13.9 } as const
+export const COMPARE_READOUT = Math.round(
+  COMPARE_READOUT_PARTS.margin + COMPARE_READOUT_PARTS.measuredBox + COMPARE_READOUT_PARTS.secondHeadLine,
+)
 /** ms — mirrors `--t-xfade` (M2's token, written here as the fallback panels.css carries); only a
  *  timer can say when the fade ends and the veil goes. The test pins the two together. */
 export const XFADE_MS = 180
@@ -55,15 +66,17 @@ export function ghostCardBody(outerHeight: number): number {
 /** A loaded ChartCard's outer box, so a ghost standing in for one can say so out loud. Every term
  *  is a row the card reserves in BOTH states, so the answer holds before the data lands:
  *  frame + header + export row + canvas + the optional footer line; and, on a card whose legend is
- *  the readout row, that row at its usual two lines (READOUT_BLOCK). */
+ *  the readout row, that row at its usual two lines (READOUT_BLOCK). `inlineTools` (with no
+ *  controls): the eyebrow sits IN the tools row (ChartCard `inlineTools`), so there is no header row of
+ *  its own — counting both stood Net worth's Accounts ghost 14px over its card (measured 2026-12-16). */
 export function chartCardBox(
   canvas: number,
-  opts: { controls?: boolean; footer?: boolean; readout?: boolean } = {},
+  opts: { controls?: boolean; footer?: boolean; readout?: boolean; inlineTools?: boolean } = {},
 ): number {
   return (
     CARD_FRAME +
     HEADER_MARGIN +
-    (opts.controls === true ? CHART_CARD_ROWS.headerControls : CHART_CARD_ROWS.header) +
+    (opts.controls === true ? CHART_CARD_ROWS.headerControls : opts.inlineTools === true ? 0 : CHART_CARD_ROWS.header) +
     CHART_CARD_ROWS.exportRow +
     (opts.readout === true ? READOUT_BLOCK : 0) +
     canvas +

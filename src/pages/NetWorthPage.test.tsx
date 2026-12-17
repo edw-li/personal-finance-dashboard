@@ -201,18 +201,20 @@ it('drills the account named by ?drill=<slug>, waiting for the payload to arrive
   expect(screen.queryAllByRole('button', { name: 'My Checking', pressed: true })).toHaveLength(0)
 })
 
-it('keeps the accounts table color key in sync with the comparison chips', async () => {
+// 2026-12-16 secondary tabs spec §2: the chips became the read-out under the chart — one row per
+// selected account, its swatch the table row's, and a Remove where the chip's × was.
+it('keeps the accounts table color key in sync with the comparison read-out', async () => {
   renderPage('/net-worth?section=accounts')
   const table = await screen.findByRole('region', { name: 'Accounts table' })
-  const chips = screen.getByRole('group', { name: 'Accounts to compare' })
+  const readout = screen.getByRole('group', { name: 'Accounts to compare' })
   const row = within(table).getByRole('button', { name: 'Joint Savings' })
-  const chip = () => within(chips).getByRole('button', { name: 'Joint Savings' })
-  const swatch = (button: HTMLElement) => button.querySelector<HTMLElement>('.networth-drill-swatch')
+  const remove = () => within(readout).getByRole('button', { name: 'Remove Joint Savings' })
+  const swatch = (element: HTMLElement | null) => element?.querySelector<HTMLElement>('.networth-drill-swatch') ?? null
   expect(swatch(row)).toBeNull()
   fireEvent.click(row)
   expect(swatch(row)?.style.background).toBeTruthy()
-  expect(swatch(row)?.style.background).toBe(swatch(chip())?.style.background)
-  fireEvent.click(chip())
+  expect(swatch(row)?.style.background).toBe(swatch(remove().closest('tr'))?.style.background)
+  fireEvent.click(remove())
   expect(swatch(row)).toBeNull()
   expect(row.getAttribute('aria-pressed')).toBe('false')
 })
@@ -606,8 +608,9 @@ describe('NetWorthPage — shell scope', () => {
     expect(screen.getByRole('link', { name: 'Edit Jul 2026 in the wizard' }).getAttribute('href')).toBe(
       '/update?month=2026-07-01&step=balances',
     )
-    // The accounts table's Balance column now reads July's figures from the timeseries.
-    expect(screen.getByText(JULY_CHECKING_BALANCE)).toBeTruthy()
+    // The accounts table's Balance column now reads July's figures from the timeseries (and so does
+    // the comparison read-out under the chart, 2026-12-16 secondary tabs spec §2).
+    expect(within(screen.getByRole('region', { name: 'Accounts table' })).getByText(JULY_CHECKING_BALANCE)).toBeTruthy()
   })
 
   it('prints each month\u2019s net worth on its ribbon chip', async () => {
@@ -653,18 +656,107 @@ describe('NetWorthPage — shell scope', () => {
     expect(document.querySelectorAll('[aria-label="Time range"]')).toHaveLength(1)
   })
 
-  it('keeps the drill chips in one labelled group that adds rather than replaces', async () => {
+  // 2026-12-16 secondary tabs spec §2: the search lives in the accounts card's toolbar, and the
+  // selection reads out under the chart.
+  it('searches from the accounts toolbar, and a match adds to the comparison rather than replacing', async () => {
     renderPage('/net-worth?section=accounts')
-    const group = await screen.findByRole('group', { name: 'Accounts to compare' })
-    expect(within(group).queryByRole('button', { name: 'Joint Savings' })).toBeNull()
-    const search = within(group).getByRole('searchbox')
+    const readout = await screen.findByRole('group', { name: 'Accounts to compare' })
+    expect(within(readout).queryByRole('button', { name: 'Remove Joint Savings' })).toBeNull()
+    const tools = document.querySelector('.networth-accounts .account-tools') as HTMLElement
+    const search = within(tools).getByRole('searchbox', { name: 'Search accounts' })
+    // search · order · grouping
+    expect([...tools.querySelectorAll('input, select')].map((field) => field.getAttribute('aria-label')))
+      .toEqual(['Search accounts', 'Order accounts', 'Group accounts'])
     fireEvent.change(search, { target: { value: 'sAv' } })
-    fireEvent.click(within(group).getByRole('button', { name: 'Joint Savings' }))
+    fireEvent.click(within(tools).getByRole('button', { name: 'Joint Savings' }))
+    expect(within(readout).getByRole('button', { name: 'Remove Joint Savings' })).toBeTruthy()
     await waitFor(() =>
       expect(drilled().getAttribute('data-series')).toBe(
         'My Checking|Joint Savings',
       ),
     )
+  })
+})
+
+// ── Accounts: one way to pick, one inspector (2026-12-16 secondary tabs spec §2) ──────────────
+describe('NetWorthPage — the comparison read-out under the chart', () => {
+  const readout = () => screen.getByRole('group', { name: 'Accounts to compare' })
+  const tableRow = (name: string) =>
+    within(screen.getByRole('region', { name: 'Accounts table' })).getByRole('button', { name }).closest('tr') as HTMLElement
+  const readoutRow = (name: string) =>
+    within(readout()).getByRole('button', { name: `Remove ${name}` }).closest('tr') as HTMLElement
+
+  it('sits in the drill card, which carries no picker of its own any more', async () => {
+    renderPage('/net-worth?section=accounts')
+    await screen.findByRole('group', { name: 'Accounts to compare' })
+    const card = screen.getByLabelText(/Line chart of the selected accounts/).closest('section') as HTMLElement
+    expect(card.contains(readout())).toBe(true)
+    // A filling card: wide, its plot takes the height the read-out leaves (NetWorthPage.css).
+    expect(card.classList.contains('chart-card-fill')).toBe(true)
+    expect(within(card).queryByRole('searchbox')).toBeNull()
+    expect(within(readout()).getByRole('status').textContent).toBe('1 of 8 selected')
+  })
+
+  it('reads out each selected account with the very figures its table row prints', async () => {
+    renderPage('/net-worth?section=accounts')
+    await screen.findByRole('group', { name: 'Accounts to compare' })
+    fireEvent.click(within(screen.getByRole('region', { name: 'Accounts table' })).getByRole('button', { name: 'Joint Savings' }))
+    expect(within(readout()).getByRole('status').textContent).toBe('2 of 8 selected')
+    for (const name of ['My Checking', 'Joint Savings']) {
+      const figures = (row: HTMLElement) => [...row.querySelectorAll('td')].slice(1, 4).map((td) => td.textContent)
+      expect(figures(readoutRow(name))).toEqual(figures(tableRow(name)))
+    }
+    // In selection order, the chart's series order.
+    expect(within(readout()).getAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label')))
+      .toEqual(['Remove My Checking', 'Remove Joint Savings'])
+    expect(within(readout()).getAllByRole('columnheader').map((th) => th.textContent))
+      .toEqual(['Account', 'Balance', 'Change ($)', 'Change since Jul 1', 'Remove'])
+  })
+
+  it('clears the selection: the table rows let go and the read-out says how to start again', async () => {
+    renderPage('/net-worth?section=accounts')
+    await screen.findByRole('group', { name: 'Accounts to compare' })
+    fireEvent.click(within(readout()).getByRole('button', { name: 'Clear selection' }))
+    expect(tableRow('My Checking').querySelector('[aria-pressed="true"]')).toBeNull()
+    expect(within(readout()).getByText('No accounts selected. Select a row or search to compare.')).toBeTruthy()
+    expect(within(readout()).getByRole('status').textContent).toBe('0 of 8 selected')
+    // …and the chart its own empty sentence.
+    expect(screen.getByText('No accounts selected.')).toBeTruthy()
+  })
+
+  it('lights the same chart line from a read-out row as from its table row', async () => {
+    renderPage('/net-worth?section=accounts')
+    await screen.findByRole('group', { name: 'Accounts to compare' })
+    fireEvent.mouseEnter(readoutRow('My Checking'))
+    expect(tableRow('My Checking').hasAttribute('data-related')).toBe(true)
+    expect(readoutRow('My Checking').hasAttribute('data-related')).toBe(true)
+    fireEvent.mouseLeave(readoutRow('My Checking'))
+    expect(tableRow('My Checking').hasAttribute('data-related')).toBe(false)
+  })
+
+  it('keeps "View comparison ↑" (CSS hides it when wide), and it takes the caret up to the chart card', async () => {
+    renderPage('/net-worth?section=accounts')
+    await screen.findByRole('group', { name: 'Accounts to compare' })
+    const jump = screen.getByRole('button', { name: 'View comparison ↑' })
+    expect(jump.classList.contains('networth-jump')).toBe(true)
+    fireEvent.click(jump)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: /Account drill-down/ }))
+  })
+
+  it('renders the second jump under a long table, with the same class', async () => {
+    const accounts = Array.from({ length: 9 }, (_, i) => ({
+      id: i + 1, name: `Account ${i + 1}`, slug: `account-${i + 1}`, group: 'cash' as const, sort_order: i + 1,
+      is_active: true, is_component: false, parent_account_id: null, person_id: 1,
+    }))
+    vi.mocked(fetchTimeseries).mockResolvedValue(timeseriesOut({
+      accounts,
+      series: accounts.map((a) => ({ account_id: a.id, values: ['10.00', `${10 + a.id}.00`] })),
+    }))
+    renderPage('/net-worth?section=accounts')
+    await screen.findByRole('group', { name: 'Accounts to compare' })
+    const jumps = await screen.findAllByRole('button', { name: 'View comparison ↑' })
+    expect(jumps).toHaveLength(2)
+    expect(jumps.every((jump) => jump.classList.contains('networth-jump'))).toBe(true)
   })
 })
 
@@ -987,7 +1079,8 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
   it('heads the accounts table with the snapshot’s date and the change column with the one before', async () => {
     renderPage('/net-worth?section=accounts')
     expect(await screen.findByRole('heading', { name: /Accounts — as of Aug 1/ })).toBeTruthy()
-    const headers = [...document.querySelectorAll('.data-table thead th')].map((th) => th.textContent)
+    // The accounts table's own head: the read-out under the chart is a data-table too (spec §2).
+    const headers = [...screen.getByRole('region', { name: 'Accounts table' }).querySelectorAll('thead th')].map((th) => th.textContent)
     // The % column keeps its values; only what it compares with is named.
     expect(headers).toEqual(['Account', 'Balance', 'Change ($)', 'Change since Jul 1', 'Group', 'Last 12 months'])
   })
@@ -1018,7 +1111,8 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
     )
     renderPage('/net-worth?section=accounts')
     expect(await screen.findByRole('heading', { name: /Accounts — as of Aug 1/ })).toBeTruthy()
-    const table = document.querySelector('.data-table') as HTMLElement
+    // The accounts table, not the read-out under the chart (2026-12-16 secondary tabs spec §2).
+    const table = screen.getByRole('region', { name: 'Accounts table' })
     expect(within(table).getByRole('button', { name: 'My Checking' }).closest('tr')?.textContent).toContain('$150.00')
     expect(screen.queryByText('$999.00')).toBeNull()
     // Edit opens the month on screen, at the balances step; nothing to go back to.
@@ -1174,7 +1268,8 @@ describe('NetWorthPage — the snapshot named by its date (2026-09-23 spec §T7)
       renderPage('/net-worth?section=accounts')
       fireEvent.click(await screen.findByRole('button', { name: /^Sep 2026/ }))
       expect(await screen.findByRole('heading', { name: /Accounts — as of Sep 1/ })).toBeTruthy()
-      const headers = [...document.querySelectorAll('.data-table thead th')].map((th) => th.textContent)
+      // The accounts table's own head: the read-out under the chart is a data-table too (spec §2).
+      const headers = [...screen.getByRole('region', { name: 'Accounts table' }).querySelectorAll('thead th')].map((th) => th.textContent)
       expect(headers).toContain('Change since Aug 1')
       fireEvent.click(await screen.findByRole('button', { name: 'Back to latest balances' }))
       expect(await screen.findByRole('heading', { name: /Accounts — as of Sep 22 · provisional/ })).toBeTruthy()

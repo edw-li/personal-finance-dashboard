@@ -190,3 +190,121 @@ describe('the Taxes → Inputs cards (taxes.css)', () => {
     expect(CSS).not.toContain('.tax-input-grid.is-split')
   })
 })
+
+// "Will I owe?": answer, why, what to do (2026-12-16 secondary tabs spec §1). jsdom has no layout
+// and no container queries, so the geometry the mock fixed is pinned here as text.
+describe('the Will I owe? card (taxes.css)', () => {
+  it('sets the answer beside its action, in one column without one or under a 760px container', () => {
+    expect(CSS).toContain('.wio-answer { display: grid; grid-template-columns: minmax(0, 1fr);')
+    expect(CSS).toContain('.wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr) 372px; }')
+    expect(CSS).toContain('@container page (width < 760px) { .wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr); } }')
+  })
+
+  it('draws the track’s segments in tokens: solid and dim accent, the outlined gap, the green past the tax', () => {
+    expect(CSS).toContain('.wio-seg.is-sofar { background: var(--accent); }')
+    expect(CSS).toContain('.wio-seg.is-tocome { background: var(--accent); opacity: .45; }')
+    expect(CSS).toContain('.wio-seg.is-gap { background: color-mix(in srgb, var(--negative) 20%, transparent); outline: 1px solid var(--negative); outline-offset: -1px; }')
+    expect(CSS).toContain('.wio-seg.is-over-sofar { background: var(--positive); }')
+    expect(CSS).toContain('.wio-seg.is-over-tocome { background: var(--positive); opacity: .45; }')
+  })
+
+  it('places ticks and the harbor label on the track’s own scale, the label left of the tick unless it is near the start', () => {
+    expect(CSS).toMatch(/\.wio-tick \{[^}]*left: var\(--at\);/)
+    expect(CSS).toContain('.wio-tick-label .is-met { color: var(--positive); }')
+    expect(CSS).toContain('.wio-tick-label .is-unmet { color: var(--warn); }')
+  })
+
+  // Review I3: beside the 372px action card the verdict column is narrow at page widths the page
+  // container cannot tell apart; the label wraps within its side of the tick, in flow above the bar.
+  it('lets the harbor label wrap within its side of the tick, in flow above the bar', () => {
+    expect(CSS).toContain('.wio-tick-label { display: block; box-sizing: border-box; width: fit-content; margin-bottom: 8px; white-space: normal;')
+    expect(CSS).not.toMatch(/\.wio-tick-label \{[^}]*position: absolute/)
+    expect(CSS).toContain('.wio-tick-label.is-left { max-width: var(--at); margin-left: auto; margin-right: calc(100% - var(--at)); padding-right: 7px; text-align: right; }')
+    expect(CSS).toContain('.wio-tick-label.is-right { max-width: calc(100% - var(--at)); margin-left: var(--at); padding-left: 7px; }')
+    expect(CSS).toContain('.wio-barline { position: relative; }')
+  })
+
+  // Browser pass on live data: at a 1024px page the card was 735px wide but the verdict block, the
+  // action card and the bar were 824px, and at 390 they were 824px against a 351px card. The
+  // reconciliation table's min-content width climbed through .wio, a grid with no column template,
+  // whose grid items keep min-width: auto. Every level down to .recon-scroll must be able to shrink,
+  // so the table scrolls inside its section instead of pushing the card sideways.
+  it('lets every level of the card shrink, so the reconciliation table scrolls inside its section', () => {
+    expect(CSS).toContain('.wio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; margin-top: .35rem; }')
+    expect(CSS).toContain('.wio > * { min-width: 0; }')
+    expect(CSS).toContain('.wio-answer > * { min-width: 0; }')
+    expect(CSS).toContain('.wio-recon { min-width: 0;')
+    // Browser re-measure: the action column's visually hidden header name is position: absolute;
+    // with a static .recon-scroll its containing block lay outside the scroll box, so it was not
+    // clipped and widened the page (11px of sideways scroll at 1024, 408px at 390).
+    expect(CSS).toContain('.recon-scroll { position: relative; overflow-x: auto; }')
+  })
+
+  it('keeps the head’s matched figure whole on one line, its label free to wrap', () => {
+    expect(CSS).toMatch(/\.wio-matched b \{[^}]*white-space: nowrap;/)
+  })
+
+  it('stacks the split’s legs on the verdict column’s own width, not the page’s', () => {
+    expect(CSS).toContain('.wio-verdict-block { min-width: 0; container: wio-verdict / inline-size; }')
+    expect(CSS).toContain('@container wio-verdict (width < 620px) { .wio-legs { grid-template-columns: minmax(0, 1fr); } }')
+    expect(CSS).not.toContain('@container wio-verdict (width < 520px)')
+    expect(CSS).not.toMatch(/@container page \(width < 560px\) \{ \.wio-legs/)
+  })
+
+  // Side by side, the legs share five rows (title, verdict, harbor label, bar, legend) so both bars
+  // sit at one height even when only one leg has a harbor label or its label wraps further.
+  it('lines the side-by-side legs’ bars up on shared rows, where subgrid is supported', () => {
+    expect(CSS).toContain(
+      '@supports (grid-template-rows: subgrid) { @container wio-verdict (width >= 620px) { ' +
+        '.wio-legs { grid-template-rows: repeat(5, auto); row-gap: 0; } ' +
+        '.wio-leg { display: grid; grid-row: span 5; grid-template-rows: subgrid; } ' +
+        '.wio-leg > .wio-track { display: grid; grid-row: 3 / span 3; grid-template-rows: subgrid; } ' +
+        '.wio-leg .wio-tick-label { grid-row: 1; align-self: end; } ' +
+        '.wio-leg .wio-barline { grid-row: 2; } ' +
+        '.wio-leg .wio-legend { grid-row: 3; align-self: start; } } }',
+    )
+  })
+
+  // The refined theme's `:is(.refined-page, .dialog) .data-table th` (0,2,1) out-ranked a plain
+  // `.recon-person th` (0,1,1), so the person header lost its eyebrow face in the browser.
+  it('sets the person header as a small uppercase eyebrow that out-ranks the refined table header', () => {
+    expect(CSS).toContain('.recon-table tr.recon-person th { padding-top: 10px; text-align: left; font-size: .7rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }')
+    expect(CSS).toContain('.recon-table tr.recon-person .recon-person-detail { margin-left: .6rem; font-weight: 400; letter-spacing: 0; text-transform: none; }')
+    expect(CSS).not.toMatch(/(^|\} )\.recon-person th \{/)
+  })
+
+  it('draws the tax effect as a diverging bar, half a cell each way from the axis', () => {
+    expect(CSS).toContain('.wio-div > span { position: absolute; top: 0; height: 100%; width: calc(var(--w) / 2); }')
+    expect(CSS).toContain('.wio-div > .is-down { right: 50%; background: var(--positive);')
+    expect(CSS).toContain('.wio-div > .is-up { left: 50%; background: var(--negative);')
+  })
+
+  it('makes a row the door to Inputs: a pointer, and a wash on hover or keyboard focus', () => {
+    expect(CSS).toContain('.recon-table tr.is-door { cursor: pointer; }')
+    expect(CSS).toContain('.recon-table tr.is-door:is(:hover, :focus-within) > td { background: color-mix(in srgb, var(--accent) 9%, transparent); }')
+    expect(CSS).toContain('.recon-table tr.is-flagged > td:first-child { box-shadow: inset 3px 0 0 var(--warn); }')
+    expect(CSS).toContain('.recon-table tr.is-quiet > td { color: var(--muted); }')
+  })
+
+  it('gives the side findings one register: an accent rule, amber for a warning', () => {
+    expect(CSS).toContain('.wio-notes li::before { content: \'\'; align-self: stretch; border-radius: 2px; background: var(--accent); }')
+    expect(CSS).toContain('.wio-notes li.is-warn::before { background: var(--warn); }')
+  })
+
+  it('retires the tiles’ partner block, the side-ruled sentences, the old strip and its chip', () => {
+    for (const gone of [
+      '.withholding-partner',
+      '.withholding-trap',
+      '.withholding-remedy',
+      '.withholding-cta',
+      '.withholding-start',
+      '.recon-strip',
+      '.recon-matched',
+      '.recon-flag',
+      '.recon-actions .chip + .chip',
+      '.withholding-panel .hint .chip',
+    ]) {
+      expect(CSS).not.toContain(gone)
+    }
+  })
+})

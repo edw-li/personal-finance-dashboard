@@ -11,8 +11,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
   /* A value that changes glides to its new length. (The pace runs carry theirs in pace.css, beside
-     the hover transition they already had; the tax split's segments keep refined.css's list.) */
-  :is(.budget-fill, .proportion-track > span, .portfolio-weight-track > span, .category-track > i, .movement-track > div) {
+     the hover transition they already had; the tax split's segments keep refined.css's list; the
+     budget fills and the category inspector's bars tween on --t-enter in budgets.css, 2026-12-16
+     secondary tabs §6.) */
+  :is(.proportion-track > span, .portfolio-weight-track > span, .movement-track > div) {
     transition: width var(--t-roll) var(--ease-in-out);
   }
 
@@ -69,7 +71,7 @@
     clip-path: inset(-1rem calc((1 - clamp(0, (var(--meter-sweep) * var(--pace-end, 100) - var(--pace-sofar, 0)) / max(var(--pace-end, 100) - var(--pace-sofar, 0), 0.01), 1)) * 100%) -1rem 0);
   }
 
-  .page-frame-body[data-arrival='fresh'] [data-stagger] :is(.pace-overflow-tick, .budget-overflow-tick) {
+  .page-frame-body[data-arrival='fresh'] [data-stagger] .pace-overflow-tick {
     opacity: clamp(0, (var(--meter-sweep) - 0.85) / 0.15, 1);
   }
 

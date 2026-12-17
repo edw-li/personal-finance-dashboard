@@ -205,12 +205,14 @@ it('deletes before offering Undo and restores the identical category with focus'
   fireEvent.click(remove)
   const undo = await screen.findByRole('button', { name: 'Undo' })
   expect(row(5)).toBeNull()
-  // The caret the deleted row took with it lands on its neighbour's Delete.
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete Pets' }))
+  // The caret the deleted row took with it lands on its neighbour's kebab: Delete sits in the row's
+  // menu, which a browser cannot focus while it is closed (2026-12-16 secondary tabs UX spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for Pets' }))
   vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, PETS, TAXES])
   fireEvent.click(undo)
   await waitFor(() => expect(row(5)?.hasAttribute('data-flash')).toBe(true))
-  expect(row(5)?.contains(document.activeElement)).toBe(true)
+  // …and an Undo puts it on the restored row's kebab (spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for Groceries' }))
 })
 
 it('lists the categories with their retirement state', async () => {
@@ -220,6 +222,64 @@ it('lists the categories with their retirement state', async () => {
   expect(table.getByText('Groceries')).toBeTruthy()
   expect(table.getByText('Pets')).toBeTruthy()
   expect(table.getByText('Retired')).toBeTruthy()
+})
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3.1, §3.4): the status pill speaks only for the exception.
+it('prints only the Retired pill, and draws the Status column only while a listed category is retired', async () => {
+  vi.mocked(fetchCategories).mockResolvedValue([GROCERIES, TAXES])
+  render(<ToastProvider><CategoriesCard /></ToastProvider>)
+  const table = await screen.findByRole('table')
+  const headers = () => [...table.querySelectorAll('thead th')].map((th) => th.textContent)
+  expect(headers()).toEqual(['', 'Category', 'Kind', ''])
+  expect(within(table).queryByText('Active')).toBeNull()
+  expect(row(5)?.children).toHaveLength(4)
+
+  // Retiring one brings the column back at once, the pill on that row alone.
+  vi.mocked(updateCategoryLogged).mockResolvedValue({ data: { ...GROCERIES, is_active: false }, batchId: 'retire-batch' })
+  vi.mocked(fetchCategories).mockResolvedValue([{ ...GROCERIES, is_active: false }, TAXES])
+  fireEvent.click(screen.getByRole('button', { name: 'Retire Groceries' }))
+  await waitFor(() => expect(headers()).toEqual(['', 'Category', 'Kind', 'Status', '']))
+  expect(row(5)?.children[3]?.textContent).toBe('Retired')
+  expect(row(7)?.children[3]?.textContent).toBe('')
+  expect(within(table).queryByText('Active')).toBeNull()
+})
+
+it('arranges each row as Edit, then Retire / Restore and Delete in the row’s menu, Delete last (spec §3.4)', async () => {
+  render(<CategoriesCard />)
+  await screen.findByRole('table')
+  const menu = screen.getByRole('group', { name: 'More actions for Pets' })
+  expect([...menu.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
+    'Restore Pets',
+    'Delete Pets',
+  ])
+  const more = screen.getByRole('button', { name: 'More actions for Pets' })
+  expect(more.getAttribute('popovertarget')).toBe(menu.id)
+  expect(screen.getByRole('button', { name: 'Edit Pets' }).nextElementSibling).toBe(more)
+})
+
+it('shuts the kebab while the row is locked, and spins it while its Retire is in flight (spec §3.2)', async () => {
+  const patch = deferred<{ data: CategoryOut; batchId: string }>()
+  vi.mocked(updateCategoryLogged).mockReturnValue(patch.promise)
+  render(<ToastProvider><CategoriesCard /></ToastProvider>)
+  await screen.findByRole('table')
+  const more = () => screen.getByRole('button', { name: 'More actions for Groceries' })
+  expect(more().getAttribute('aria-disabled')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retire Groceries' }))
+  // The caret stays on the kebab the menu closed onto, and the kebab says the work is running.
+  expect(document.activeElement).toBe(more())
+  expect(more().getAttribute('aria-busy')).toBe('true')
+  expect(more().getAttribute('aria-disabled')).toBe('true')
+  await act(async () => patch.resolve({ data: { ...GROCERIES, is_active: false }, batchId: 'retire-batch' }))
+  await waitFor(() => expect(more().getAttribute('aria-busy')).toBeNull())
+
+  // A kind change locks the row too, but it is no menu action: the kebab goes quiet without spinning.
+  const kind = deferred<{ data: CategoryOut; batchId: string }>()
+  vi.mocked(updateCategoryLogged).mockReturnValue(kind.promise)
+  fireEvent.click(within(screen.getByRole('group', { name: 'Kind for Taxes' })).getByRole('button', { name: 'Living' }))
+  const taxesMore = screen.getByRole('button', { name: 'More actions for Taxes' })
+  expect(taxesMore.getAttribute('aria-disabled')).toBe('true')
+  expect(taxesMore.getAttribute('aria-busy')).toBeNull()
+  await act(async () => kind.resolve({ data: { ...TAXES, kind: 'living' }, batchId: 'kind-batch' }))
 })
 
 it('creates a category from its name alone — it lands at the end of the list (reorder spec §3.3)', async () => {

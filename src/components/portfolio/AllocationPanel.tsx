@@ -38,9 +38,11 @@ interface Props {
   onClassificationsChanged?: () => void
 }
 
-// The Allocation view (2026-09-13 polish §12–13): ONE allocation card (donut + ranked aside),
-// then the Security classifications card, then targets, then employer equity. Every
-// "Classify these N holdings" button on the view drives the classifications card's handle.
+// The Allocation view, reading first and upkeep on demand (2026-12-16 secondary tabs spec §4): ONE
+// allocation card (donut + ranked aside), its one caveat (the unclassified note, an advisory row),
+// employer equity; then the upkeep — targets, and the Security classifications card resting as one
+// row. Every "Classify these N holdings" button on the view drives the classifications card's
+// handle, which opens the card before it focuses.
 export default function AllocationPanel({ holdings, owner = null, refreshKey = 0, onSelectTicker, onClassificationsChanged }: Props) {
   const [dimension, setDimension] = useState<AllocationDimension>('asset_class')
   const [reload, setReload] = useState(0)
@@ -178,14 +180,20 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
           </div>}
         </>
       }} />
+    {/* The allocation card's one caveat (spec §4): a slim advisory row on the amber rule, not a card;
+        its button a plain one — it opens the classifications card, then focuses as it always has. */}
     {classifiable && unknownSlice && unknownSlice.members.length > 0 && (
-      <div className="card allocation-review">
+      <div className="allocation-review">
         <span><strong>{formatCurrency(unknownSlice.market_value)} unclassified</strong> · {formatPct(unknownSlice.weight_pct, { signed: false })} of priced value</span>
-        <ClassifyButton count={unknownSlice.members.length} onClick={classify} />
+        <ClassifyButton count={unknownSlice.members.length} onClick={classify} className="button" />
       </div>
     )}
+    {employer?.owner === owner ? <EmployerPanel value={employer.data} onSelectTicker={onSelectTicker} /> : employerError?.owner === owner
+      ? <p className="error-banner">Employer exposure unavailable: {employerError.message} <button className="button" onClick={refresh}>Retry</button></p> : null}
+    {/* The upkeep, last (spec §4): targets, then the classifications card with its error banner. */}
+    {data && <AllocationTargetEditor ref={targetEditor} key={dataKey} data={data} owner={owner} onChanged={refresh}
+      onClassify={classify} unclassifiedCount={unknownSlice?.members.length ?? 0} />}
     {classificationError && <p className="error-banner">Classification records unavailable: {classificationError} <button className="button" onClick={refresh}>Retry</button></p>}
-    {/* Directly after the allocation card, before the targets (spec §13). */}
     <ClassificationEditor ref={classificationsCard} classifications={classificationRows} onChanged={() => { refresh(); onClassificationsChanged?.() }}
       preview={securityId => {
         const matches = bySecurity.get(securityId)
@@ -195,10 +203,6 @@ export default function AllocationPanel({ holdings, owner = null, refreshKey = 0
         const key = matches.find(index => slices[index].key === link.active) ?? matches[0]
         return link.row(slices[key].key, { seriesIndex: 0, dataIndex: matches })
       }} />
-    {data && <AllocationTargetEditor ref={targetEditor} key={dataKey} data={data} owner={owner} onChanged={refresh}
-      onClassify={classify} unclassifiedCount={unknownSlice?.members.length ?? 0} />}
-    {employer?.owner === owner ? <EmployerPanel value={employer.data} onSelectTicker={onSelectTicker} /> : employerError?.owner === owner
-      ? <p className="error-banner">Employer exposure unavailable: {employerError.message} <button className="button" onClick={refresh}>Retry</button></p> : null}
   </div>
 }
 

@@ -1,4 +1,4 @@
-import { ChevronRight, Trash2 } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FocusEvent as ReactFocusEvent, ReactNode } from 'react'
 import { createDividend, deleteDividend, updateDividend } from '../../api/portfolio'
@@ -6,6 +6,7 @@ import AmountInput from '../AmountInput'
 import ChartCard from '../ChartCard'
 import { SELECTION_UNITS } from '../../charts/selectionUnits'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import StatTile from '../StatTile'
 import TableScroll from '../TableScroll'
 import { revealInBox } from '../tableScrollDom'
@@ -478,7 +479,8 @@ export default function DividendsPanel({
         return latest.current.onChanged()
       },
       restoredRow: () => feedback.row(dividend.id),
-      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
+      // The neighbour's kebab: Delete sits in the row's menu (2026-12-16 secondary tabs UX spec §3.2).
+      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-row-more]') : null)
         ?? editor.slotRef.current,
     }).finally(() => setBusy(false))
   }
@@ -733,33 +735,44 @@ export default function DividendsPanel({
                                 undone by the reset that lands after it — a seeded edit silently wiped,
                                 or worse, a PATCH aimed at whatever editingId the closure still holds.
                                 Shutting the row for the duration of a save is the cheap fix. */}
+                            {/* Edit on hover / focus, Delete in the row's menu as a text item (2026-12-16
+                                secondary tabs UX spec §3.4) — inside the cell's glide block, so a
+                                folding month folds it too. */}
                             <Cell className="row-actions">
                               {/* aria-label: a row button named just "Edit"/"Delete" tells a
                                   screen-reader user nothing about what it acts on. Delete needs it
                                   MORE since the delete went instant (2026-08-25 polish §8): the
                                   confirm() sentence that used to name the row before anything
                                   happened is gone, so the button is the last chance to say it. */}
-                              <BusyButton
-                                className="button"
-                                type="button"
-                                inert={busy}
-                                data-edit
-                                aria-label="Edit this dividend"
-                                onClick={() => startEdit(d)}
-                              >
-                                Edit
-                              </BusyButton>
-                              <BusyButton
-                                className="button"
-                                type="button"
-                                inert={busy}
-                                data-delete
-                                aria-label="Delete this dividend"
-                                title="Delete this dividend"
-                                onClick={() => remove(d)}
-                              >
-                                <Trash2 size={14} aria-hidden="true" />
-                              </BusyButton>
+                              <RowActions
+                                name={`the ${tickers.get(d.security_id) ?? '?'} dividend dated ${formatDate(d.pay_date)}`}
+                                locked={busy}
+                                primary={
+                                  <BusyButton
+                                    className="button"
+                                    type="button"
+                                    inert={busy}
+                                    data-edit
+                                    aria-label="Edit this dividend"
+                                    onClick={() => startEdit(d)}
+                                  >
+                                    Edit
+                                  </BusyButton>
+                                }
+                                danger={
+                                  <BusyButton
+                                    className="button"
+                                    type="button"
+                                    inert={busy}
+                                    data-delete
+                                    aria-label="Delete this dividend"
+                                    title="Delete this dividend"
+                                    onClick={() => remove(d)}
+                                  >
+                                    Delete
+                                  </BusyButton>
+                                }
+                              />
                             </Cell>
                           </tr>
                         ))}

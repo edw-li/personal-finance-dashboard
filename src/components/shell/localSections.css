@@ -6,7 +6,10 @@
 .local-section-nav [role=tab][aria-selected=true] { color: var(--text); }
 .local-section-nav [role=tab]:hover { background: var(--fill); color: var(--text); }
 .local-section-nav [role=tab]:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 4px; }
-.local-section-nav [role=tab] > span { padding: .05rem .35rem; border-radius: 8px; background: var(--surface-2); font-size: .7rem; }
+/* What a tab says is inside it (2026-12-16 secondary tabs §5). Never the meaning alone: the badge's words carry it. */
+.local-section-badge { padding: .05rem .35rem; border-radius: 8px; background: var(--surface-2); font-size: .7rem; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1.5; }
+.local-section-badge[data-tone=warn] { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); }
+.local-section-badge[data-tone=info] { color: var(--muted); }
 /* ONE accent bar for the strip, placed by LocalSectionNav's measuring effect — the sidebar's .nav-indicator, horizontal. Sits over the strip's hairline. */
 .local-section-indicator { position: absolute; left: 0; bottom: -1px; width: 0; height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; pointer-events: none; }
 /* Only once placed at least once: the opening measurement lands instantly. Tokens read unconditionally — the reduce block zeroes --t-nav. */

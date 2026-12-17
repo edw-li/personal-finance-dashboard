@@ -80,27 +80,49 @@
   background: var(--fill);
 }
 
+/* Bullet meters (2026-12-16 secondary tabs §6.1): every listed row on one dollar scale. The card
+   places the marks as custom properties: the fill's length (spent), the limit (budget) and, past it,
+   the split point inside the fill. A fill running past its tick is over — a POSITION channel, with
+   the colour and the row's words saying it too (CVD-safe). */
 .budget-fill {
+  width: var(--meter-fill, 0%);
   height: 100%;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--accent);
+  transition: width var(--t-enter) var(--ease-out);
 }
 
-.budget-fill.is-over {
-  background: var(--negative);
-}
+.budget-fill.is-over { background: linear-gradient(90deg, color-mix(in srgb, var(--negative) 38%, transparent) 0 var(--meter-cut, 0%), var(--negative) var(--meter-cut, 0%) 100%); }
 
-/* The beyond-100% marker: a small negative-toned tick just past the track's end —
-   a POSITION channel for over-ness, redundant with the colour (CVD-safe). */
-.budget-overflow-tick {
+/* The limit: a 2px tick standing proud of the track. */
+.budget-limit-tick {
   position: absolute;
-  top: -3px;
-  right: -6px;
-  width: 3px;
-  height: 10px;
+  top: -4px;
+  left: calc(var(--meter-limit) - 1px);
+  width: 2px;
+  height: calc(100% + 8px);
   border-radius: 1px;
-  background: var(--negative);
+  background: var(--text);
 }
+
+/* The meters' legend, above the list: a list (each item read on its own), drawn as one row. */
+.budget-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+  align-items: center;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.budget-key > li { white-space: nowrap; }
+.budget-key i { display: inline-block; width: 1.6em; height: 0.5em; border-radius: 3px; margin-right: 0.45em; vertical-align: 0.05em; }
+/* Spent within the limit is the accent of a row under budget and the pale red of one past it: both. */
+.budget-key-within { background: linear-gradient(90deg, var(--accent) 0 50%, color-mix(in srgb, var(--negative) 38%, transparent) 50% 100%); }
+.budget-key-past { background: var(--negative); }
+.budget-key .budget-key-limit { width: 2px; height: 1em; border-radius: 1px; vertical-align: -0.15em; background: var(--text); }
 
 .budget-figures {
   font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, monospace;
@@ -271,6 +293,28 @@
 .budget-entry:has(.category-history) { scroll-margin-top: calc(var(--sticky-inset, 0px) + .75rem); }
 .budget-entry > .category-history { margin-bottom: .75rem; }
 .budget-workspace .budget-row { padding-block: .55rem; border-bottom: 1px solid var(--border); }
+/* The selection's marker (2026-12-16 secondary tabs §6.2): the selected row's wash with a 3px accent edge
+   at the list's left, one element that glides from row to row. Behind the rows (its own stacking
+   context), so the wash never tints their ink; the rows step in from the edge it draws. The card sets
+   its height and place. --t-glide is zeroed under reduced motion, so there it lands at once. The wash is
+   the accent's own 10%, not --accent-wash: in dark that token is --fill, the meter track's ink, and the
+   selected row's track would vanish into it. */
+.budget-rows.has-marker { position: relative; isolation: isolate; }
+.budget-rows.has-marker .budget-row { padding-inline: .75rem .5rem; }
+/* The list of categories without a budget, under it, steps in by the same measure: one left edge. */
+.budget-workspace:has(.budget-rows.has-marker) ~ .budget-unbudgeted .budget-row { padding-inline: .75rem .5rem; }
+.budget-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+  pointer-events: none;
+}
+.budget-marker[data-placed] { transition: transform var(--t-glide) var(--ease-out), height var(--t-glide) var(--ease-out); }
 .budget-inspect { background: none; border: none; font: inherit; font-size: .85rem; padding: .25rem 0; text-align: left; cursor: pointer; }
 .budget-inspect:hover, .budget-inspect:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .budget-gap { display: block; font-family: var(--font-sans,inherit); color: var(--text); margin-bottom: 2px; }
@@ -278,13 +322,22 @@
 .category-history { padding: 1rem; min-width: 0; border: 1px solid var(--border); border-radius: 10px; font-size: .85rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .category-history h3 { margin: 0 0 8px; font-size: .94rem; font-weight: 600; }
 .category-history strong { display: inline-block; margin-right: .5rem; font-size: 1.32rem; font-weight: 600; }
+/* The headline figure rolls between selections (secondary tabs §6.2, RollingFigure): the figure is the box
+   its picture and its transparent string share, as a stat tile's is. */
+.category-history strong:has(> .figure-ink) { position: relative; }
+/* The title and the notes cross-fade as the selection changes (useCrossFade restarts the animation).
+   Only where motion is welcome: under reduced motion they change at once. */
+@media (prefers-reduced-motion: no-preference) { .is-crossfading { animation: category-crossfade var(--t-xfade) var(--ease-out); } }
+@keyframes category-crossfade { from { opacity: 0; } }
 .category-history .drill-hint { margin: 4px 0; }
 .category-series { margin: .85rem 0; }
 .category-series > * { display: grid; width: 100%; grid-template-columns: max-content minmax(20px, 1fr) max-content; gap: .55rem; align-items: center; padding: 6px 4px; font: inherit; font-size: .78rem; background: none; color: var(--muted); border: 0; border-radius: 4px; }
 .category-series button { cursor: pointer; }
 .category-series > :is(.current, [aria-pressed="true"]), .category-series button:hover { color: var(--text); background: var(--surface-2); }
 .category-track, .category-track i { display: block; height: 6px; border-radius: 2px; }
-.category-track i { background: var(--accent); opacity: .52; }
+/* The bars are the same elements from one selection to the next, so a new category's months tween to
+   their lengths (secondary tabs §6.2); --t-enter is zeroed under reduced motion. */
+.category-track i { background: var(--accent); opacity: .52; transition: width var(--t-enter) var(--ease-out); }
 .category-series > :is(.current, [aria-pressed="true"]) i { opacity: 1; }
 .category-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .category-actions:empty { display: none; }

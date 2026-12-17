@@ -1,9 +1,10 @@
 /* Page-scoped rules ONLY (PortfolioPage.css / TaxesPage.css structure). The app-wide
    vocabulary (.page, .card, .eyebrow, .data-table, .badge, .field-input, .button,
    .kpi-row, .stat-tile, .error-banner, .empty-note, .drill-hint, .loading-dim) lives in
-   panels.css and is not redefined here. The form/row-action rules below are deliberate
-   near-twins of portfolio.css's .entry-form/.row-actions: that stylesheet travels with the
-   portfolio panels, and this page must not depend on it happening to be in the bundle. */
+   panels.css and is not redefined here. The form rules below are deliberate near-twins of
+   portfolio.css's .entry-form: that stylesheet travels with the portfolio panels, and this page
+   must not depend on it happening to be in the bundle. The row actions are RowActions' own
+   (rowActions.css). */
 
 .espp-savings {
   display: flex;
@@ -75,8 +76,8 @@
 
 /* Separate borders paint a pinned table cell's outer box-shadow, which the collapsed table never drew
    (measured in Edge): the identity column and the actions header would grow hairlines they never
-   had. The actions cells are flex boxes (.espp-page .row-actions below), not table cells, so their
-   hairline was always drawn and still is. The two shadows stay, transparent: panels.css's boxes, so
+   had. The actions cells' own hairline was always drawn — they were flex boxes then, real table cells
+   since 2026-12-16 (secondary tabs UX spec §3.1) — and still is. The two shadows stay, transparent: panels.css's boxes, so
    the pinned cells render as they did. With `none` instead, Edge drew the identity column's text
    with subpixel rather than grayscale antialiasing (measured at 1440px, both themes). (0,3,1) and
    (0,4,2) outrank panels.css's (0,2,1) and (0,3,2). */
@@ -183,11 +184,9 @@
   max-width: 720px;
 }
 
-.espp-page .row-actions {
-  display: flex;
-  gap: 0.4rem;
-}
-
+/* The actions cells are real table cells (2026-12-16 secondary tabs UX spec §3.1): a flex td stepped the
+   hairlines of its row. RowActions' group lays the lots' and offerings' buttons out; a period has its lone
+   Reset. */
 .espp-page .row-actions .button {
   padding: 0.3rem 0.6rem;
   font-size: 0.78rem;
@@ -288,7 +287,7 @@
 .period-cards td.period-allocation { display: grid; gap: .7rem; font-size: .84rem; color: var(--ink-secondary); }
 .period-cards .data-table td:is([data-caption="Subscription price"],[data-caption="Purchase FMV"]) { order: 2; }
 .period-cards .data-table tr:not([data-sources]) td:is([data-caption="Subscription price"],[data-caption="Purchase FMV"]) { display: none; }
-.period-cards .data-table td.row-actions { order: 3; justify-content: end; }
+.period-cards .data-table td.row-actions { order: 3; text-align: end; }
 .period-cards .data-table td.row-actions:empty { display: none; }
 .period-cards .allocation-strip { display: flex; height: .56rem; border-radius: 4px; overflow: hidden; }
 .period-cards td[data-caption="Purchase cost"]::after, .period-cards td[data-caption="Refund"]::after,

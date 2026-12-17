@@ -25,6 +25,75 @@ describe('budget meters (budgets.css)', () => {
   })
 })
 
+// 2026-12-16 secondary tabs §6.1: bullet meters. The card sets the marks' places as custom properties;
+// what the browser draws from them is only here.
+describe('bullet meters (budgets.css; secondary tabs §6.1)', () => {
+  it('sizes the fill from the card’s place and tweens it on the enter token', () => {
+    expect(CSS).toMatch(/\.budget-fill \{[^}]*width: var\(--meter-fill, 0%\);[^}]*transition: width var\(--t-enter\) var\(--ease-out\);/)
+  })
+
+  it('draws an over fill lighter red to the limit and solid red past it', () => {
+    expect(CSS).toContain(
+      '.budget-fill.is-over { background: linear-gradient(90deg, color-mix(in srgb, var(--negative) 38%, transparent) 0 var(--meter-cut, 0%), var(--negative) var(--meter-cut, 0%) 100%); }',
+    )
+  })
+
+  it('marks the limit with a 2px tick in --text at its place on the scale', () => {
+    expect(CSS).toMatch(/\.budget-limit-tick \{[^}]*position: absolute;[^}]*left: calc\(var\(--meter-limit\) - 1px\);[^}]*width: 2px;[^}]*background: var\(--text\);/)
+  })
+
+  it('draws the key’s swatches in the meters’ own inks, and lets the key wrap when narrow', () => {
+    // A list, read item by item, drawn as the one row it was.
+    expect(CSS).toMatch(/\.budget-key \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*padding: 0;[^}]*list-style: none;/)
+    // Within the limit is the accent of a row under budget and the pale red of one past it: both inks.
+    expect(CSS).toContain('.budget-key-within { background: linear-gradient(90deg, var(--accent) 0 50%, color-mix(in srgb, var(--negative) 38%, transparent) 50% 100%); }')
+    expect(CSS).toContain('.budget-key-past { background: var(--negative); }')
+    expect(CSS).toMatch(/\.budget-key-limit \{[^}]*width: 2px;[^}]*background: var\(--text\);/)
+  })
+})
+
+// 2026-12-16 secondary tabs §6.2: the selection carries. jsdom draws none of this.
+describe('the selection carries (budgets.css; secondary tabs §6.2)', () => {
+  it('glides the marker on --t-glide only once it has been placed, behind the rows', () => {
+    expect(CSS).toMatch(/\.budget-marker \{[^}]*position: absolute;[^}]*z-index: -1;[^}]*background: color-mix\(in srgb, var\(--accent\) 10%, transparent\);[^}]*box-shadow: inset 3px 0 var\(--accent\);/)
+    expect(CSS).toContain('.budget-marker[data-placed] { transition: transform var(--t-glide) var(--ease-out), height var(--t-glide) var(--ease-out); }')
+    expect(CSS).toMatch(/\.budget-rows\.has-marker \{[^}]*position: relative;[^}]*isolation: isolate;/)
+    // Not --accent-wash: in dark it is --fill, the meter track's own ink, and the selected row's track vanished.
+    expect(CSS).not.toMatch(/\.budget-marker \{[^}]*--accent-wash/)
+  })
+
+  it('steps the rows of both lists in from the marker’s edge by one measure, so they share a left edge', () => {
+    expect(CSS).toContain('.budget-rows.has-marker .budget-row { padding-inline: .75rem .5rem; }')
+    expect(CSS).toContain('.budget-workspace:has(.budget-rows.has-marker) ~ .budget-unbudgeted .budget-row { padding-inline: .75rem .5rem; }')
+  })
+
+  it('tweens the inspector’s month bars on the enter token', () => {
+    expect(CSS).toMatch(/\.category-track i \{[^}]*transition: width var\(--t-enter\) var\(--ease-out\);/)
+  })
+
+  // meters.css's value-change glide (--t-roll, a more specific :is()) outranked the budget rules and set
+  // both bars' pace; it no longer names them, so the --t-enter rules here own them in any load order.
+  // The reduce block zeroes --t-enter, so under reduced motion both land at once.
+  it('owns the budget fill’s and the inspector bars’ tween: meters.css’s glide no longer names them', () => {
+    const meters = readFileSync(path.join(__dirname, '..', 'meters.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ')
+    const glide = /:is\(([^{]*)\) \{ transition: width var\(--t-roll\)/.exec(meters)
+    expect(glide).not.toBeNull()
+    expect(glide?.[1]).not.toContain('.budget-fill')
+    expect(glide?.[1]).not.toContain('.category-track')
+    // The old overflow tick is gone, and so is every rule that drew it.
+    for (const sheet of ['../meters.css', '../../pages/SpendingPage.css']) expect(readFileSync(path.join(__dirname, sheet), 'utf8')).not.toContain('budget-overflow-tick')
+  })
+
+  it('cross-fades on the xfade token, only where motion is welcome', () => {
+    expect(CSS).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{ \.is-crossfading \{ animation: category-crossfade var\(--t-xfade\) var\(--ease-out\); \} \}/)
+    expect(CSS).toContain('@keyframes category-crossfade { from { opacity: 0; } }')
+  })
+
+  it('gives the rolling headline figure the box its two layers share', () => {
+    expect(CSS).toContain('.category-history strong:has(> .figure-ink) { position: relative; }')
+  })
+})
+
 describe('the budget editor in its dialog (budgets.css; 2026-12-09 dialog surfaces spec #13)', () => {
   // Its own box drew the editor's edge under its row. In the dialog the dialog is the frame, and a box
   // inside it would be a second one (dialog.css drops a form inset's the same way). Two classes, so it

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement } from 'react'
 import { flushSync } from 'react-dom'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
@@ -31,7 +31,6 @@ import { canonicalAmount, isAmount } from '../../utils/amount'
 import { formatCurrency, formatMonth } from '../../utils/format'
 import { currentMonthIso, todayIso } from '../../utils/months'
 import { dueByName } from '../../utils/timeWords'
-import { budgetProgress } from '../../utils/spending'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
 import { windowWords } from '../overview/ytd'
@@ -40,13 +39,15 @@ import Disclosure from '../Disclosure'
 import { revealInBox } from '../tableScrollDom'
 import { useScrollEdges } from '../useScrollEdges'
 import BudgetSuggestions from './BudgetSuggestions'
-import { isPartialMonth } from '../../charts/partial'
+import { budgetsElsewhere, type BudgetsElsewhere } from './budgetMonth'
 import {
-  budgetSinceIndex,
-  budgetsElsewhere,
-  budgetsOpeningIndex,
-  type BudgetsElsewhere,
-} from './budgetMonth'
+  activeBudgetBook,
+  budgetEntryState,
+  budgetMonthRows,
+  budgetsOpeningMonthIndex,
+  countOver,
+} from './budgetOver'
+import { meterGeometry, meterScale } from './budgetMeter'
 import { MIN_SEED_MONTHS, seedCounts, skipSummary } from './budgetSeed'
 import '../panels.css'
 import './budgets.css'
@@ -64,6 +65,18 @@ function isInlineLayout() {
 }
 
 const VISIBLE_BUDGET_ROWS = 5
+
+/** A meter's marks as inline custom properties (secondary tabs §6.1): budgets.css draws the fill, the
+ *  split at the limit and the limit tick from them. The split is set only while spent is past the limit. */
+function meterMarks(spent: number, budget: number, scale: number): CSSProperties {
+  const { fill, tick, cut } = meterGeometry(spent, budget, scale)
+  const pct = (n: number) => `${n.toFixed(2)}%`
+  return {
+    '--meter-fill': pct(fill),
+    '--meter-limit': pct(tick),
+    ...(cut === null ? {} : { '--meter-cut': pct(cut) }),
+  } as CSSProperties
+}
 
 function BudgetRows({ children, label, selected, inline }: {
   children: ReactElement[]
@@ -103,10 +116,48 @@ function BudgetRows({ children, label, selected, inline }: {
     }
   }, [capped, order, selected, inline])
 
+  // The selection's marker (2026-12-16 secondary tabs §6.2): side by side only — in the narrow layout the
+  // detail opens inside its row instead. One bar for the list, measured from the selected entry and
+  // re-measured on a new selection, a new list and any resize; budgets.css glides it between rows.
+  const marked = selected !== undefined && !inline
+  const markerRef = useRef<HTMLSpanElement>(null)
+  // The FIRST placement is where the marker lives, not a move (LocalSectionNav's idiom): data-placed goes
+  // on from the second placement, and the glide hangs on that attribute. A new month or mode remounts
+  // the list (its key is month + mode), so the marker lands there without travelling; a new order within
+  // a mode does not, and the marker glides. A marker gone (the narrow layout) and back is placed afresh.
+  const placedRef = useRef(false)
+  useLayoutEffect(() => {
+    const box = ref.current
+    if (!marked || box === null) {
+      placedRef.current = false
+      return
+    }
+    const place = () => {
+      const marker = markerRef.current
+      const entry = box.querySelector<HTMLElement>(`.budget-entry[data-budget-category="${selected}"]`)
+      if (marker === null || entry === null) return
+      if (placedRef.current) marker.dataset.placed = ''
+      marker.style.height = `${entry.offsetHeight}px`
+      marker.style.transform = `translateY(${entry.offsetTop}px)`
+      placedRef.current = true
+    }
+    place()
+    // Wrapped names, the density and the window's width all move rows without a new selection.
+    // Guarded for jsdom and old browsers: without it the marker waits for the next selection.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place())
+    observer?.observe(box)
+    for (const entry of box.querySelectorAll('.budget-entry')) observer?.observe(entry)
+    return () => observer?.disconnect()
+  }, [marked, selected, order])
+
   return (
-    <div ref={ref} className="budget-rows" role={capped ? 'region' : undefined}
+    <div ref={ref} className={marked ? 'budget-rows has-marker' : 'budget-rows'} role={capped ? 'region' : undefined}
       aria-label={capped ? label : undefined} tabIndex={capped ? 0 : undefined}>
       {children}
+      {/* Decorative: the name's aria-pressed already says which row is selected. After the rows, so
+          meters.css's :nth-child count for the arrival stagger starts at the first row; it paints
+          behind them all the same (z-index -1 in the isolated list). */}
+      {marked && <span ref={markerRef} className="budget-marker" aria-hidden="true" />}
     </div>
   )
 }
@@ -163,6 +214,7 @@ export default function BudgetPanel({
   onBudgetsChanged,
   flowsDue,
   onDefaultMonth,
+  onBudgetMonthPinned,
   onHistory,
   selectedCategory,
 }: {
@@ -182,6 +234,9 @@ export default function BudgetPanel({
    *  view's default month for the scope row's Back and Edit (2026-09-23 spec §T8). Never the
    *  picked month: with a pick on screen, Back must still know where "latest" is. */
   onDefaultMonth?: (month: string | null) => void
+  /** Hears the month a write pinned the card to (null when none), whenever the pin changes, so
+   *  the page's Budgets tab counts the month the card shows (2026-12-16 secondary tabs §5). */
+  onBudgetMonthPinned?: (month: string | null) => void
   selectedCategory?: number
   onHistory?: (id: number, month: string) => void
 }) {
@@ -267,24 +322,17 @@ export default function BudgetPanel({
     }
   }, [])
 
-  // The meters show ACTIVE categories only, so the month rules read the same set: an archived
-  // category's budget neither opens a month nor keeps the seed away.
-  const activeIds = new Set(matrix.categories.filter((c) => c.is_active).map((c) => c.id))
-  const activeBook = {
-    months: matrix.months,
-    series: matrix.series.filter((s) => activeIds.has(s.category_id)),
-  }
+  // The month rules, rows and count live in budgetOver.ts, shared with the page's Budgets tab.
+  const activeBook = activeBudgetBook(matrix)
   // The URL's month, else the pinned month, else where the budgets are (today's month when one
   // is in force there, else the latest month with one), else the page's own focus month.
-  const pinnedIndex = pinned === null ? -1 : matrix.months.indexOf(pinned)
-  // Where the card opens with nothing picked: the pin after a write (it lives only while nothing
-  // is picked — a pick drops it, and so does Back), else where the budgets are, else the page's
-  // focus month.
-  const openingIndex =
-    monthIndex === null && pinnedIndex >= 0
-      ? pinnedIndex
-      : (budgetsOpeningIndex(activeBook, currentMonthIso()) ?? defaultIndex)
+  const openingIndex = budgetsOpeningMonthIndex(matrix, { monthIndex, pinned, defaultIndex, currentMonth: currentMonthIso() })
   const monthIndexShown = monthIndex ?? openingIndex
+  // The pin is the one input of the card's month the page does not hold: it is said up, so the
+  // page's Budgets tab counts the month on screen (2026-12-16 secondary tabs §5).
+  useEffect(() => {
+    onBudgetMonthPinned?.(pinned)
+  }, [onBudgetMonthPinned, pinned])
   const monthAt = (index: number) => (index >= 0 && index < matrix.months.length ? matrix.months[index] : null)
 
   const shownMonth = monthAt(monthIndexShown)
@@ -301,13 +349,8 @@ export default function BudgetPanel({
   }
 
   const month = shownMonth
-  // Rent entered on the 1st and nothing else yet must read as partial, not as under budget.
-  const inProgress = isPartialMonth(month, todayIso())
-  // …and after the month has ended too, while its spending is only partly entered or not entered
-  // at all (2026-09-23 spec §T12): September's rent saved on Sep 7 read "0 of 13 over" on Oct 3.
-  const flows = inProgress ? undefined : flowsDue?.find((part) => part.month === `${month.slice(0, 7)}-01`)
-  const partlyEntered = flows?.spending === 'partial'
-  const notEntered = flows?.spending === 'missing'
+  // A month in progress, or an ended one only partly entered or not entered (spec §T12).
+  const { inProgress, flows, partlyEntered, notEntered } = budgetEntryState(month, todayIso(), flowsDue)
   // "due by Oct 15" while the date is ahead, "was due Oct 15" once it has passed (spec §K3's copy,
   // the ribbon's and Needs attention's words for the same month).
   const due = flows === undefined ? '' : flows.overdue ? `was due ${dueByName(flows)}` : `due by ${dueByName(flows)}`
@@ -322,21 +365,7 @@ export default function BudgetPanel({
     if (monthIndex === null) setPinned(month)
   }
 
-  const seriesById = new Map(matrix.series.map((s) => [s.category_id, s]))
-  const rows = matrix.categories
-    .filter((c) => c.is_active)
-    .map((category) => {
-      const series = seriesById.get(category.id)
-      const spent = series?.values[monthIndexShown] ?? null
-      const budget = series?.budgets[monthIndexShown] ?? null
-      const since = series === undefined ? null : budgetSinceIndex(series.budgets, monthIndexShown)
-      return {
-        category,
-        budget,
-        since: since === null ? null : matrix.months[since],
-        spent, progress: budgetProgress(spent, budget),
-      }
-    })
+  const rows = budgetMonthRows(matrix, monthIndexShown)
   const budgeted = rows.flatMap((row) =>
     row.progress === null ? [] : [{ ...row, progress: row.progress }],
   )
@@ -358,7 +387,10 @@ export default function BudgetPanel({
       requestAnimationFrame(() => entryFor(category)?.scrollIntoView?.({ block: 'nearest' }))
     }
   }
-  const overCount = budgeted.filter((row) => row.progress.over).length
+  // One dollar scale for the rows listed (secondary tabs §6.1): a long bar is a large sum in every row.
+  const scale = meterScale(ordered.map(({ progress }) => progress))
+  // The same count the page's Budgets tab reads (budgetsOver), over the same rows.
+  const overCount = countOver(rows)
   // Non-null exactly when this month has no budget in force but another month does.
   const elsewhere = budgeted.length > 0 ? null : budgetsElsewhere(activeBook, monthIndexShown)
 
@@ -681,6 +713,15 @@ export default function BudgetPanel({
             options={[{ value: 'over', label: 'Over by most' }, { value: 'near', label: 'Near limit', badge: near.length }, { value: 'all', label: 'All categories' }]} />
           <div className="budget-workspace">
             <div>
+              {ordered.length > 0 && (
+                // The meters' legend (secondary tabs §6.1): the swatches are drawn, the words are read.
+                <ul className="budget-key" role="list">
+                  <li><i className="budget-key-within" aria-hidden="true" />Spent within the limit</li>
+                  <li><i className="budget-key-past" aria-hidden="true" />Past the limit</li>
+                  <li><i className="budget-key-limit" aria-hidden="true" />Limit</li>
+                  <li>One dollar scale for the list</li>
+                </ul>
+              )}
               <BudgetRows key={month + mode} label="Budgeted categories" selected={current?.category.id} inline={inlineHistory}>
                 {ordered.map(({ category, since, spent, progress }) => (
                   <div className="budget-entry" key={category.id} data-budget-category={category.id} aria-current={openEditor === category.id ? true : undefined}>
@@ -708,14 +749,12 @@ export default function BudgetPanel({
                         aria-valuemax={100}
                         aria-valuenow={Math.round(progress.fillPct)}
                         aria-valuetext={spent === null ? 'No entry' : `${formatCurrency(progress.spent)} of ${formatCurrency(progress.budget)}`}
+                        style={meterMarks(progress.spent, progress.budget, scale)}
                       >
-                        <div
-                          className={`budget-fill${progress.over ? ' is-over' : ''}`}
-                          style={{ width: `${progress.fillPct.toFixed(2)}%` }}
-                        />
-                        {/* Over-ness rides a POSITION channel (the tick past the track's end),
-                            not colour alone — the summary line carries it in words too. */}
-                        {progress.over && <span className="budget-overflow-tick" aria-hidden="true" />}
+                        <div className={`budget-fill${progress.over ? ' is-over' : ''}`} />
+                        {/* Over-ness rides a POSITION channel (the fill past the limit tick, on the
+                            list's one scale), not colour alone — the figures say it in words too. */}
+                        <span className="budget-limit-tick" aria-hidden="true" />
                       </div>
                       <span className={`budget-figures${progress.over ? ' delta-negative' : ''}`}>
                         {progress.over && <span className="visually-hidden">Over budget</span>}

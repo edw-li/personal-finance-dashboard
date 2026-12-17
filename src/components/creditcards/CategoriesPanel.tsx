@@ -22,6 +22,7 @@ import { blurActiveInside, flashElement, refuseField, revealEditor, revealRow } 
 import { armGrowIn } from '../feedback/rowMotion'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import { useScrollEdges } from '../useScrollEdges'
 import DragHandle from '../reorder/DragHandle'
 import {
@@ -368,7 +369,9 @@ export default function CategoriesPanel({
         if (editingRef.current === category.id) resetForm()
         await reload()
       },
-      focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-edit]') : null)
+      // The neighbour's kebab: Delete sits in the row's menu, which a browser cannot focus while it is
+      // closed (2026-12-16 secondary tabs UX spec §3.2).
+      focusAfter: () => (neighbour ? rowFor(neighbour.id)?.querySelector<HTMLElement>('[data-row-more]') : null)
         ?? formFallback(),
       onRestored: () => track(async () => { await reload() }),
       restoredRow: () => rowFor(category.id),
@@ -515,6 +518,10 @@ export default function CategoriesPanel({
     return <span className="sub">{category.spending_category_id === null ? 'Unmapped' : 'No estimate'} · excluded from $ math</span>
   }
 
+  // The status pill speaks only for the exception (2026-12-16 secondary tabs UX spec §3.1, §3.4): "Active"
+  // is never printed, and the Status column stands only while a listed category is hidden.
+  const anyHidden = ordered.some((category) => !category.is_active)
+
   return (
     <section className="card span-12" ref={panelRef}>
       <h2 className="eyebrow">
@@ -558,7 +565,7 @@ export default function CategoriesPanel({
                   <th className="num">Weight ($/yr est.)</th>
                   <th>Mapped spending category</th>
                   <th>Pinned card</th>
-                  <th>Status</th>
+                  {anyHidden && <th>Status</th>}
                   <th />
                 </tr>
               </thead>
@@ -587,24 +594,41 @@ export default function CategoriesPanel({
                         ? '—'
                         : (cardName.get(category.pinned_card_id) ?? '—')}
                     </td>
-                    <td>
-                      <span className="badge">{category.is_active ? 'Active' : 'Hidden'}</span>
-                    </td>
-                    {/* Shut while a row is lifted, as during a save (lane R0 consumer rule 5): a
-                        click mid-drag would act on a row that is about to move. */}
+                    {anyHidden && <td>{!category.is_active && <span className="badge">Hidden</span>}</td>}
+                    {/* Edit on hover / focus, Hide or Show and Delete in the row's menu (spec §3.4). Shut
+                        while a row is lifted, as during a save (lane R0 consumer rule 5): a click
+                        mid-drag would act on a row that is about to move. */}
                     <td className="row-actions">
-                      <div className="categories-actions">
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          data-row-edit
-                          aria-label={`Edit ${category.name}`}
-                          aria-haspopup="dialog"
-                          inert={busy || rowBusy.has(category.id) || reorder.active}
-                          onClick={() => startEdit(category)}
-                        >
-                          Edit
-                        </BusyButton>
+                      <RowActions
+                        name={category.name}
+                        locked={busy || rowBusy.has(category.id) || reorder.active}
+                        busy={rowBusy.has(category.id)}
+                        primary={
+                          <BusyButton
+                            type="button"
+                            className="button"
+                            data-row-edit
+                            aria-label={`Edit ${category.name}`}
+                            aria-haspopup="dialog"
+                            inert={busy || rowBusy.has(category.id) || reorder.active}
+                            onClick={() => startEdit(category)}
+                          >
+                            Edit
+                          </BusyButton>
+                        }
+                        danger={
+                          <BusyButton
+                            type="button"
+                            className="button"
+                            data-delete
+                            aria-label={`Delete ${category.name}`}
+                            inert={busy || rowBusy.has(category.id) || reorder.active}
+                            onClick={() => remove(category)}
+                          >
+                            Delete
+                          </BusyButton>
+                        }
+                      >
                         <BusyButton
                           type="button"
                           className="button"
@@ -617,16 +641,7 @@ export default function CategoriesPanel({
                         >
                           {category.is_active ? 'Hide' : 'Show'}
                         </BusyButton>
-                        <BusyButton
-                          type="button"
-                          className="button"
-                          aria-label={`Delete ${category.name}`}
-                          inert={busy || rowBusy.has(category.id) || reorder.active}
-                          onClick={() => remove(category)}
-                        >
-                          Delete
-                        </BusyButton>
-                      </div>
+                      </RowActions>
                     </td>
                   </tr>
                 ))}

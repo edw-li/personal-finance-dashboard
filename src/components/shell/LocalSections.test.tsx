@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EASE_OUT, MOTION_MS } from '../../theme/motion'
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from './LocalSections'
+import type { LocalBadge } from './LocalSections'
 import { framePartProps, framePartSelector } from './pageFrameParts'
 // The hold loop is holdPosition's own unit (holdPosition.test.ts); here only WHEN a landing asks.
 const release = vi.hoisted(() => vi.fn())
@@ -131,6 +132,95 @@ describe('LocalSectionNav indicator, trailing slot and history (2026-09-13 polis
     expect(onChange).toHaveBeenLastCalledWith('inputs', undefined)
     fireEvent.keyDown(screen.getByRole('tab', { name: 'Summary' }), { key: 'End' })
     expect(onChange).toHaveBeenLastCalledWith('inputs', { replace: true })
+  })
+})
+
+// 2026-12-16 secondary tabs spec §5: a tab says what is inside, without changing its name.
+describe('LocalSectionNav badges (2026-12-16 secondary tabs §5)', () => {
+  function Badged({ badges }: { badges?: Partial<Record<'summary' | 'inputs', LocalBadge>> }) {
+    const state = useLocalSections(SECTIONS, 'summary')
+    return <LocalSectionNav state={state} label="Page views" badges={badges} />
+  }
+  beforeEach(() => {
+    // Each tab is 80px wide plus 60px more when it carries a badge; tabs sit side by side.
+    const width = (el: Element) => 80 + (el.querySelector('.local-section-badge') ? 60 : 0)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'tab' ? width(this) : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') !== 'tab') return 0
+      const tabs = Array.from(this.parentElement?.querySelectorAll('[role="tab"]') ?? [])
+      return tabs.slice(0, tabs.indexOf(this)).reduce((sum, tab) => sum + width(tab), 0)
+    })
+  })
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('keeps the tab’s accessible name its label and wires the description', () => {
+    render(<MemoryRouter><Badged badges={{ inputs: { text: '3 differ', tone: 'warn', description: '3 inputs differ from your records' } }} /></MemoryRouter>)
+    const tab = screen.getByRole('tab', { name: 'Inputs' })
+    const badge = tab.querySelector('.local-section-badge') as HTMLElement
+    expect(badge.textContent).toBe('3 differ')
+    expect(badge.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.getByRole('tab', { name: 'Inputs', description: '3 inputs differ from your records' })).toBe(tab)
+    const description = document.getElementById(tab.getAttribute('aria-describedby') ?? '') as HTMLElement
+    // Hidden from browse mode, still the tab's description (above).
+    expect(description.hidden).toBe(true)
+    // Outside the tab: its text is not part of the name, and the strip's first child stays the tablist.
+    expect(tab.contains(description)).toBe(false)
+    expect(screen.getByRole('navigation', { name: 'Page views' }).children[0].getAttribute('role')).toBe('tablist')
+  })
+
+  it('renders nothing for a tab without an entry', () => {
+    render(<MemoryRouter><Badged badges={{ inputs: { text: '2', description: '2 holdings' } }} /></MemoryRouter>)
+    const summary = screen.getByRole('tab', { name: 'Summary' })
+    expect(summary.querySelector('.local-section-badge')).toBeNull()
+    expect(summary.hasAttribute('aria-describedby')).toBe(false)
+    cleanup()
+    render(<MemoryRouter><Badged /></MemoryRouter>)
+    expect(document.querySelector('.local-section-badge')).toBeNull()
+    expect(document.querySelector('.local-section-nav [hidden]')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Inputs' }).hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('draws nothing for a badge with no words', () => {
+    render(<MemoryRouter><Badged badges={{ inputs: { text: '', tone: 'warn', description: 'Nothing to say' } }} /></MemoryRouter>)
+    const tab = screen.getByRole('tab', { name: 'Inputs' })
+    expect(tab.querySelector('.local-section-badge')).toBeNull()
+    expect(tab.hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('marks the tone, info by default', () => {
+    render(<MemoryRouter><Badged badges={{ summary: { text: '4', description: '4 holdings' }, inputs: { text: '1 over', tone: 'warn', description: '1 over' } }} /></MemoryRouter>)
+    expect(screen.getByRole('tab', { name: 'Summary' }).querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('info')
+    expect(screen.getByRole('tab', { name: 'Inputs' }).querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
+  })
+
+  it('re-places the indicator when a badge lands, changes or leaves', () => {
+    // Inputs selected; a badge on Summary (left of it) moves the selected tab without the
+    // tablist's own size changing, so no ResizeObserver would ever say so.
+    function Selected({ badges }: { badges?: Partial<Record<'summary' | 'inputs', LocalBadge>> }) {
+      const state = useLocalSections(SECTIONS, 'inputs')
+      return <LocalSectionNav state={state} label="Page views" badges={badges} />
+    }
+    const { rerender } = render(<MemoryRouter><Selected /></MemoryRouter>)
+    const bar = document.querySelector('.local-section-indicator') as HTMLElement
+    expect(bar.style.transform).toBe('translate(80px, 0px)')
+    rerender(<MemoryRouter><Selected badges={{ summary: { text: '4', description: '4 holdings' } }} /></MemoryRouter>)
+    expect(bar.style.transform).toBe('translate(140px, 0px)')
+    expect(bar.style.width).toBe('80px')
+    rerender(<MemoryRouter><Selected badges={{ summary: { text: '4', description: '4 holdings' }, inputs: { text: '2 differ', tone: 'warn', description: '2 inputs differ from your records' } }} /></MemoryRouter>)
+    expect(bar.style.width).toBe('140px')
+    rerender(<MemoryRouter><Selected /></MemoryRouter>)
+    expect(bar.style.transform).toBe('translate(80px, 0px)')
+    expect(bar.style.width).toBe('80px')
+  })
+
+  it('styles the badge from tokens: amber wash for warn, muted ink for info, tabular figures', () => {
+    const css = readFileSync(path.join(__dirname, 'localSections.css'), 'utf8')
+    expect(css).toContain('.local-section-badge { padding: .05rem .35rem; border-radius: 8px; background: var(--surface-2); font-size: .7rem; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1.5; }')
+    expect(css).toContain('.local-section-badge[data-tone=warn] { color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); }')
+    expect(css).toContain('.local-section-badge[data-tone=info] { color: var(--muted); }')
+    expect(css).not.toContain('[role=tab] > span')
   })
 })
 

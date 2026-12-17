@@ -676,9 +676,9 @@ form.bracket-person {
   overflow-wrap: anywhere;
 }
 
-/* --- will-I-owe (withholding) panel --- */
+/* --- Will I owe? (withholding) panel: answer, why, what to do (2026-12-16 secondary tabs spec §1) --- */
 
-/* The card's advisory sentences: the safe-harbor line, the W-2 consistency nudge and the
+/* The disclosure's advisory sentences: the safe-harbor lines, the reference-return note and the
    server's own warnings. `.hint` is the app's word for them, and this is the TAXES page's copy
    of the declaration — a deliberate near-twin of portfolio.css's and CompPage.css's, because
    those stylesheets travel with their own screens and this one must not depend on either
@@ -692,159 +692,310 @@ form.bracket-person {
   overflow-wrap: anywhere;
 }
 
-/* The partner mini-section: three read-only facts under the tiles. A definition list, not a
-   grid of inputs — the inputs form below this card owns these rows (see the component's
-   note), and the visual difference is the point. */
-.withholding-partner {
-  margin: 12px 0 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2, transparent);
+/* Every level between the card and .recon-scroll can shrink: a grid item keeps min-width: auto,
+   so without these the reconciliation table's min-content width climbed through .wio and pushed
+   the verdict, the action card and the bar past the card's edge (824px in a 735px card at a 1024px
+   page, in a 351px card at 390). The table scrolls inside its section instead. */
+.wio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; margin-top: .35rem; }
+.wio > * { min-width: 0; }
+.wio details.withholding-method { margin: 0; }
+
+/* The answer | the action. One column with no action, and under a 760px container. */
+.wio-answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.6rem; align-items: start; }
+.wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr) 372px; }
+.wio-answer > * { min-width: 0; }
+@container page (width < 760px) {
+  .wio-answer:has(> .wio-act) { grid-template-columns: minmax(0, 1fr); }
 }
 
-.withholding-partner > .eyebrow {
-  margin: 0 0 8px;
+/* The verdict column is its own container: beside the 372px action card it is ~330–600px wide
+   at page widths the page container cannot tell apart, so the split's legs read THIS width. */
+.wio-verdict-block { min-width: 0; container: wio-verdict / inline-size; }
+
+.wio-kicker {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+  font-size: .825rem;
+  color: var(--ink-secondary, var(--muted));
 }
 
-.withholding-partner-facts {
+/* The verdict: the figure large, its $ and cents stepped back (RollingFigure's quiet marks), then
+   the words in the balance's tone. */
+.wio-verdict { margin: .15rem 0 0; display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+.wio-fig {
+  position: relative;
+  display: inline-block;
+  font-family: var(--font-amount, ui-monospace, monospace);
+  font-size: 2.1rem;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.wio-words { font-size: .95rem; font-weight: 600; }
+.wio-glyph { margin-right: .3em; font-size: .7em; vertical-align: .1em; }
+.wio-sub { margin: .3rem 0 0; font-size: .825rem; color: var(--muted); }
+.wio-sub b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* The jurisdiction split: two verdict columns, each with its own track. */
+.wio-legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.6rem; margin-top: .4rem; }
+.wio-leg-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+  font-size: .825rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.wio-leg .wio-fig { font-size: 1.7rem; }
+@container wio-verdict (width < 620px) {
+  .wio-legs { grid-template-columns: minmax(0, 1fr); }
+}
+/* Side by side, the legs share five rows — title, verdict, harbor label, bar, legend — so both bars
+   sit at one height when only one leg has a harbor label, or one label wraps further. The label,
+   bar and legend name their rows, so a leg without a harbor keeps its label row empty. Without
+   subgrid the legs fall back to plain flow. */
+@supports (grid-template-rows: subgrid) {
+  @container wio-verdict (width >= 620px) {
+    .wio-legs { grid-template-rows: repeat(5, auto); row-gap: 0; }
+    .wio-leg { display: grid; grid-row: span 5; grid-template-rows: subgrid; }
+    .wio-leg > .wio-track { display: grid; grid-row: 3 / span 3; grid-template-rows: subgrid; }
+    .wio-leg .wio-tick-label { grid-row: 1; align-self: end; }
+    .wio-leg .wio-barline { grid-row: 2; }
+    .wio-leg .wio-legend { grid-row: 3; align-self: start; }
+  }
+}
+
+/* The year's tax as one track: solid = withheld so far, dim = still to come (the pace-meter
+   grammar), outlined = what filing settles, green = withholding past the liability. A tick marks
+   the safe harbor; its label sits above it, left of it unless the tick is in the first half. */
+.wio-track { margin: .9rem 0 0; }
+.wio-barline { position: relative; }
+.wio-track .tax-breakdown-bar { height: .7rem; overflow: visible; background: transparent; gap: 2px; }
+.wio-track .tax-breakdown-bar span { box-shadow: none; border-radius: 2px; }
+.wio-track .tax-breakdown-bar .wio-seg:first-child { border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
+.wio-track .tax-breakdown-bar .wio-seg:last-child { border-top-right-radius: 4px; border-bottom-right-radius: 4px; }
+.wio-seg.is-sofar { background: var(--accent); }
+.wio-seg.is-tocome { background: var(--accent); opacity: .45; }
+.wio-seg.is-gap {
+  background: color-mix(in srgb, var(--negative) 20%, transparent);
+  outline: 1px solid var(--negative);
+  outline-offset: -1px;
+}
+.wio-seg.is-over-sofar { background: var(--positive); }
+.wio-seg.is-over-tocome { background: var(--positive); opacity: .45; }
+.wio-tick {
+  position: absolute;
+  z-index: 1;
+  left: var(--at);
+  top: -5px;
+  width: 2px;
+  height: calc(.7rem + 10px);
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+}
+/* The harbor label is IN FLOW above the bar, not floated over it: when the room on its side of the
+   tick is short (a split leg beside the action card) it wraps, and every extra line pushes the bar
+   down rather than running into the sum line above. It is bounded to its side of the tick — left of
+   it, the tick's own position; right of it, the rest of the track — and hugs the tick. */
+.wio-tick-label {
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  margin-bottom: 8px;
+  white-space: normal;
+  font-size: .75rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.wio-tick-label.is-left { max-width: var(--at); margin-left: auto; margin-right: calc(100% - var(--at)); padding-right: 7px; text-align: right; }
+.wio-tick-label.is-right { max-width: calc(100% - var(--at)); margin-left: var(--at); padding-left: 7px; }
+.wio-tick-label b { font-weight: 600; }
+.wio-tick-label .is-met { color: var(--positive); }
+.wio-tick-label .is-unmet { color: var(--warn); }
+.wio-tick-label svg { width: .85em; height: .85em; vertical-align: -.1em; margin-right: .15em; }
+
+.wio-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 24px;
-  margin: 0;
-}
-
-.withholding-partner-facts dt {
-  font-size: 0.7rem;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.withholding-partner-facts dd {
-  margin: 2px 0 0;
+  align-items: center;
+  gap: .45rem 1.3rem;
+  margin-top: .7rem;
+  font-size: .825rem;
   font-variant-numeric: tabular-nums;
 }
-
-/* The trap callout, the missing-brackets call to action and the per-check remedy are
-   `.hint` sentences with a rule down the side — loud enough to read as a finding, quiet
-   enough not to be an error banner (the card's warnings posture). */
-.withholding-panel .withholding-trap,
-.withholding-panel .withholding-cta,
-.withholding-panel .withholding-remedy {
-  border-left: 3px solid var(--accent, currentColor);
-  padding-left: 10px;
+.wio-key { display: inline-flex; align-items: center; }
+.wio-key::before {
+  content: '';
+  flex: none;
+  width: .65em;
+  height: .65em;
+  margin-right: .5em;
+  border-radius: 2px;
+  background: var(--accent);
 }
+.wio-key.is-tocome::before { opacity: .45; }
+.wio-key.is-gap::before {
+  background: color-mix(in srgb, var(--negative) 20%, transparent);
+  outline: 1px solid var(--negative);
+  outline-offset: -1px;
+}
+.wio-key.is-over::before { background: var(--positive); }
+.wio-legend-total { display: inline-flex; align-items: center; gap: .3em; margin-left: auto; color: var(--muted); }
+.wio-legend-total b { color: var(--text); font-weight: 500; }
 
-/* "Your inputs vs your records" (2026-09-23 spec §W4): a quiet sub-card under the tiles, the
-   partner block's shape. The flag is the warn register — the amber rule the brackets call to
-   action wears — on the row's first cell AND the word "differs", never colour alone. */
-.recon-strip {
-  margin: 12px 0 4px;
-  padding: 10px 12px;
+.wio-facts { margin: .65rem 0 0; font-size: .78rem; color: var(--muted); }
+.wio-facts + .wio-facts { margin-top: .25rem; }
+.wio-facts b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.wio-facts .badge { margin: 0 .2rem; }
+
+/* What to do: the remedy, promoted from a footnote to the card's one call to action. */
+.wio-act {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  padding: .85rem 1rem;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-2, transparent);
+  background: var(--surface-2);
 }
-
-.recon-strip > .eyebrow {
-  margin: 0 0 6px;
-}
-
-.recon-lead {
-  margin: 0 0 2px;
-  font-size: 0.85rem;
-}
-
-.recon-lead.is-flagged {
-  border-left: 3px solid var(--warn);
-  padding-left: 8px;
-}
-
-.recon-matched {
-  margin: 2px 0 8px;
-  font-size: 0.8rem;
-}
-
-/* At 1280 the six columns fit; anything narrower scrolls inside the strip, never the card. */
-.recon-scroll {
-  overflow-x: auto;
-}
-
-.recon-table {
-  width: 100%;
-}
-
-.recon-table td {
-  vertical-align: top;
-}
-
-.recon-table td.num {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.recon-table tr.is-flagged > td:first-child {
-  box-shadow: inset 3px 0 0 var(--warn);
-}
-
-.recon-line {
-  white-space: nowrap;
-}
-
-.recon-figure {
-  font-variant-numeric: tabular-nums;
-}
-
-.recon-source,
-.recon-detail {
-  font-size: 0.72rem;
-  color: var(--muted);
-}
-
-.recon-detail {
-  display: block;
-}
-
-.recon-flag {
-  margin-left: 6px;
-  color: var(--warn);
-  border-color: var(--warn);
-}
-
-.recon-person th {
-  padding-top: 10px;
-  text-align: left;
-  font-size: 0.7rem;
+.wio-act h3 {
+  margin: 0;
+  font-size: .7rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: .05em;
   text-transform: uppercase;
   color: var(--muted);
 }
+.wio-act-main { margin: 0; font-size: 1rem; line-height: 1.4; }
+.wio-act-main b { font-family: var(--font-amount, ui-monospace, monospace); font-weight: 600; font-variant-numeric: tabular-nums; }
+.wio-act-meta { margin: -.3rem 0 0; font-size: .78rem; color: var(--muted); }
+.wio-act-price { display: grid; gap: .55rem; justify-items: start; }
+.wio-act-text { margin: 0; font-size: .85rem; line-height: 1.45; }
+.wio-act-alt { margin: 0; font-size: .78rem; line-height: 1.45; color: var(--muted); }
+.wio-act-alt.has-rule { padding-top: .55rem; border-top: 1px solid var(--rule, var(--border)); }
 
-.recon-actions {
+/* Why it might be off: only the lines that differ at rest; the row is the door to Inputs. The flag
+   is the warn register — the amber rule on the row's first cell — and a hidden word, never colour
+   alone. */
+.wio-recon {
+  min-width: 0;
+  padding: .7rem .85rem .6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.wio-recon-head { display: flex; align-items: baseline; gap: .4rem 1rem; flex-wrap: wrap; }
+.wio-recon-head .eyebrow { margin: 0; }
+.wio-matched { margin-left: auto; display: flex; align-items: baseline; gap: .5rem; font-size: .825rem; color: var(--muted); }
+.wio-matched b { font-family: var(--font-amount, ui-monospace, monospace); font-size: .95rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+.wio-matched b.delta-positive { color: var(--positive); }
+.wio-matched b.delta-negative { color: var(--negative); }
+
+.recon-lead { margin: .3rem 0 .5rem; font-size: .85rem; }
+.recon-lead.is-flagged { border-left: 3px solid var(--warn); padding-left: 8px; }
+
+/* At 1280 the seven columns fit; anything narrower scrolls inside the section, never the card. */
+/* Relative, so a visually hidden header name inside the scrolled table is clipped here and cannot widen the page. */
+.recon-scroll { position: relative; overflow-x: auto; }
+.recon-table { width: 100%; }
+.recon-table td { vertical-align: middle; }
+.recon-table td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.recon-table tr.is-flagged > td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.recon-table tr.is-quiet > td { color: var(--muted); }
+.recon-table tr.is-door { cursor: pointer; }
+.recon-table tr.is-door:is(:hover, :focus-within) > td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.recon-line { white-space: nowrap; }
+.recon-figure { font-variant-numeric: tabular-nums; }
+.recon-source,
+.recon-detail { font-size: .72rem; color: var(--muted); }
+.recon-detail { display: block; }
+/* The person header out-ranks the refined theme's `:is(.refined-page, .dialog) .data-table th`
+   (0,2,1): the name a small uppercase eyebrow, the paycheck detail after it in normal case. */
+.recon-table tr.recon-person th {
+  padding-top: 10px;
+  text-align: left;
+  font-size: .7rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.recon-table tr.recon-person .recon-person-detail { margin-left: .6rem; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.recon-actions { white-space: nowrap; text-align: right; }
+
+/* The tax effect: a diverging bar on the table's one scale — green left of the axis when matching
+   the line lowers tax, red right when it raises it — then the figure. */
+.wio-effect,
+.wio-th-axis { display: inline-grid; grid-template-columns: 150px minmax(5.75rem, max-content); align-items: center; gap: .6rem; }
+.wio-th-axis { align-items: end; }
+.wio-axis-words { display: grid; grid-template-columns: 1fr 1fr; font-size: .68rem; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.wio-axis-words span:first-child { text-align: right; padding-right: .5rem; }
+.wio-axis-words span:last-child { text-align: left; padding-left: .5rem; }
+.wio-effect-figure { text-align: right; }
+.wio-div { position: relative; height: 10px; }
+.wio-div::before { content: ''; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 1px; background: var(--border); }
+.wio-div > span { position: absolute; top: 0; height: 100%; width: calc(var(--w) / 2); }
+.wio-div > .is-down { right: 50%; background: var(--positive); border-radius: 2px 0 0 2px; }
+.wio-div > .is-up { left: 50%; background: var(--negative); border-radius: 0 2px 2px 0; }
+
+/* The row's door: a quiet chevron that takes the accent with its row. */
+.wio-go { width: 28px; text-align: right; }
+.wio-go-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.wio-go-button svg { width: 15px; height: 15px; }
+.recon-table tr.is-door:is(:hover, :focus-within) .wio-go-button { color: var(--accent); }
+.wio-go-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.wio-recon-foot { display: flex; align-items: center; gap: 1rem; margin-top: .45rem; }
+.wio-recon-notes { flex: 1; min-width: 0; }
+.recon-note { margin: 0; }
+.recon-note + .recon-note { margin-top: 6px; }
+.wio-more {
+  margin-left: auto;
+  padding: .2rem 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: .78rem;
+  color: var(--link-ink, var(--accent));
   white-space: nowrap;
-  text-align: right;
+  cursor: pointer;
 }
+.wio-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.recon-actions .chip + .chip {
-  margin-left: 0.4rem;
+/* One register for the card's side findings: a rule (accent, or amber for a warning), the
+   sentence, an optional action at the right. */
+.wio-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.wio-notes li {
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr) auto;
+  gap: .65rem;
+  align-items: start;
+  font-size: .78rem;
+  line-height: 1.45;
+  color: var(--muted);
 }
-
-.recon-note {
-  margin: 6px 0 0;
-}
-
-/* A start-date sentence (§W1) beside the figure it qualifies: a finding, not a footnote. */
-.withholding-panel .withholding-start {
-  border-left: 3px solid var(--warn);
-  padding-left: 10px;
-}
-
-/* The Apply chip rides inside the vest sentence — one gap, not a new layout. */
-.withholding-panel .hint .chip {
-  margin-left: 0.5rem;
-}
+.wio-notes li::before { content: ''; align-self: stretch; border-radius: 2px; background: var(--accent); }
+.wio-notes li.is-warn::before { background: var(--warn); }
+.wio-notes li b { color: var(--text); font-weight: 600; }
+.wio-notes a { color: var(--link-ink, var(--accent)); white-space: nowrap; }
+.wio-note-text { overflow-wrap: anywhere; }
 
 /* Keep labels the same width as the indicator moves. A spinner can wrap a long
    status label on narrow screens, so reserve the spinner's space inside the padding. */

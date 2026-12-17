@@ -63,6 +63,14 @@ describe('settings.css', () => {
     expectBorderModel(reorderCss)
   })
 
+  // Quiet rows (2026-12-16 secondary tabs UX spec §3.1): a flex td stepped the hairlines of its row. The
+  // actions cell is a real table cell; RowActions' own sheet lays its buttons out.
+  it('leaves the Accounts’ and the Spending categories’ actions cells table cells', () => {
+    expect(() => declarationsFor(settings, '.accounts-table .row-actions')).toThrow()
+    expect(() => declarationsFor(settings, '.category-table .row-actions')).toThrow()
+    expect(declarationsFor(settings, '.category-table .row-actions .button')).toContain('padding: 0.3rem 0.6rem;')
+  })
+
   it('draws an Accounts group heading as a heading, not as a sticky row-actions cell', () => {
     // Keyed on the row's class; `tbody >` lifts it to (0,3,3), past panels.css's sticky
     // `th:last-child` (0,3,2) whichever sheet loads last.

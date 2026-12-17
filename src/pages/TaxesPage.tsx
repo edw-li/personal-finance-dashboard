@@ -1,5 +1,5 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, describeError } from '../api/client'
 import { undoBatch } from '../api/lifecycle'
@@ -18,6 +18,7 @@ import {
   putTaxInputsLogged,
 } from '../api/taxes'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
+import { NavTaskCountsContext } from '../components/shell/navTasks'
 import { useAssistantView } from '../components/assistant/viewState'
 import Feed, { FeedBanner } from '../components/shell/Feed'
 import PageFrame from '../components/shell/PageFrame'
@@ -158,6 +159,10 @@ export default function TaxesPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const views = useLocalSections(PAGE_SECTIONS, 'summary', { resolveLegacy: ({ searchParams, hash }) => searchParams.has('whatif') || searchParams.has('whatif-lot') || searchParams.has('sale_ticker') || searchParams.has('espp_lot') ? 'whatif' : hash.includes('bracket') ? 'tables' : hash.includes('input') ? 'inputs' : null })
+  // The Inputs tab's "N differ" (2026-12-16 secondary tabs §5): the very count the shell's sidebar
+  // mark shows, never a request of this page's — it holds through the re-read after a save and
+  // clears when that fails or on logout, as the mark does. Current-year answers only.
+  const taxInputsDiffer = useContext(NavTaskCountsContext).taxInputsDiffer
   // The selected tax year lives in the URL (2026-09-03 sandbox lane T). Every card on this
   // page answers for ONE year — the what-if card most of all, whose entries mean nothing
   // against the wrong one — so a shared address has to name it, and the assistant's
@@ -457,6 +462,15 @@ export default function TaxesPage() {
   // midnight re-renders on the first response that names the new day.
   useProductToday()
   const cardYear = currentYear()
+  // The count answers for the current year only, so the badge speaks only while that year is open.
+  const differ = selectedYear === cardYear && taxInputsDiffer !== null ? taxInputsDiffer : 0
+  const tabBadges = differ > 0 ? {
+    inputs: {
+      text: `${differ} ${differ === 1 ? 'differs' : 'differ'}`,
+      tone: 'warn' as const,
+      description: `${differ} ${differ === 1 ? 'input differs' : 'inputs differ'} from your records`,
+    },
+  } : undefined
   const toast = useToast()
   const confirm = useConfirm()
   const pageRef = useRef<HTMLDivElement>(null)
@@ -1284,7 +1298,7 @@ export default function TaxesPage() {
             </p>
           ) : undefined
         }
-        sections={<LocalSectionNav state={views} label="Taxes views" />}
+        sections={<LocalSectionNav state={views} label="Taxes views" badges={tabBadges} />}
         scopeRow={scopeRow}
         resource={{
           // The years LIST is this page's lifecycle; a year's detail is the feed below it.

@@ -42,22 +42,6 @@
 }
 .roster-table .row-toggle:hover { text-decoration: underline; }
 .roster-table [data-archived] .badge { color: var(--ink-secondary); background: var(--surface-2); }
-.roster-table .roster-more { display: none; }
-@supports selector(:popover-open) {
-  .roster-table .roster-more { display: inline-flex; align-items: center; }
-  .roster-popover:popover-open {
-    display: grid; gap: .25rem; padding: .35rem; background: var(--surface);
-    border: 1px solid var(--border); border-radius: .6rem; box-shadow: 0 5px 15px rgb(var(--shadow));
-  }
-  .roster-popover .button { min-height: 2.4rem; min-width: 8rem; }
-  @supports (position-area: bottom span-left) {
-    .roster-popover:popover-open {
-      inset: auto; margin: .2rem 0; position-area: bottom span-left;
-      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
-      justify-self: end;
-    }
-  }
-}
 
 /* Keep the drag handle and actions in the flow, with labels on the facts that wrap below. */
 @container page (max-width: 780px) {
@@ -82,6 +66,6 @@
   }
   .data-table.categories-table td.num { grid-column: 2 / -1; }
   .data-table:is(.roster-table, .categories-table) td.row-actions { grid-column: 2 / -1; }
-  .data-table:is(.roster-table, .categories-table) td.row-actions .button { min-height: 2.5rem; }
-  .roster-actions, .categories-actions { flex-wrap: wrap; }
+  /* A finger's height for the row's Edit; the kebab stretches to Edit's height (rowActions.css). */
+  .data-table:is(.roster-table, .categories-table) td.row-actions .button:not(.row-action-more) { min-height: 2.5rem; }
 }

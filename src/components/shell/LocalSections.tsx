@@ -8,7 +8,10 @@ import { LocalSectionVisibility } from './localSectionContext'
 import { framePartSelector } from './pageFrameParts'
 import './localSections.css'
 
-export interface LocalSection<T extends string> { id: T; label: string; badge?: ReactNode }
+export interface LocalSection<T extends string> { id: T; label: string }
+/** What a tab says is inside it (2026-12-16 secondary tabs spec §5). `text` is drawn on the tab and
+ *  hidden from assistive tech; `description` is what they hear, as the tab's description. */
+export interface LocalBadge { text: string; tone?: 'warn' | 'info'; description: string }
 export interface LegacySectionLocation { pathname: string; searchParams: URLSearchParams; hash: string }
 export interface LocalSectionState<T extends string> {
   section: T
@@ -171,14 +174,28 @@ function safeHash(hash: string): string | undefined {
  *  five entries). Pages that add their own params spread it into `setSection`'s options. */
 export type LocalSectionChangeOptions = { replace?: boolean }
 
-export function LocalSectionNav<T extends string>({ state, label, onChange, trailing }: {
+export function LocalSectionNav<T extends string>({ state, label, onChange, trailing, badges }: {
   state: LocalSectionState<T>
   label: string
   onChange?: (section: T, options?: LocalSectionChangeOptions) => void
   /** Right-aligned on the strip's own line (Net worth's Monthly/Quarterly Segmented). */
   trailing?: ReactNode
+  /** A tab without an entry shows nothing. The tab's accessible name stays its label. */
+  badges?: Partial<Record<T, LocalBadge>>
 }) {
   const change = onChange ?? state.setSection
+  // A badge with no words is no badge: nothing drawn, nothing described.
+  const badgeOf = (id: T): LocalBadge | undefined => {
+    const badge = badges?.[id]
+    return badge !== undefined && badge.text !== '' ? badge : undefined
+  }
+  // A badge landing, changing or leaving moves the tabs after it without resizing the tablist, so
+  // no ResizeObserver hears it: the placement effect re-runs on this key instead.
+  const badgeKey = state.sections.map((item) => {
+    const badge = badgeOf(item.id)
+    return badge ? `b:${badge.text}` : ''
+  }).join('\u0000')
+  const descriptionId = (id: T) => `${state.tabId(id)}-badge`
   const listRef = useRef<HTMLDivElement>(null)
   const indicatorRef = useRef<HTMLSpanElement>(null)
   // Whether a measurement has been committed. The FIRST placement is where the bar LIVES, not a
@@ -200,26 +217,35 @@ export function LocalSectionNav<T extends string>({ state, label, onChange, trai
       placedRef.current = true
     }
     place()
-    // Tabs move without the section changing — a wrap, the density toggle, a badge landing.
+    // Tabs move without the section changing — a wrap, the density toggle. (A badge is badgeKey's.)
     // Guarded for jsdom and old browsers: without it the bar waits for the next activation.
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place())
     if (listRef.current !== null) observer?.observe(listRef.current)
     return () => observer?.disconnect()
-  }, [state.section, state.sections])
+  }, [state.section, state.sections, badgeKey])
   return <nav className="local-section-nav" aria-label={label}>
     <div ref={listRef} role="tablist" aria-label={label}>
       {/* Decorative: aria-selected already says which tab is current. */}
       <span ref={indicatorRef} className="local-section-indicator" aria-hidden="true" />
-      {state.sections.map((item, index) => <button key={item.id} type="button" role="tab" id={state.tabId(item.id)} aria-controls={state.panelId(item.id)} aria-selected={item.id === state.section} tabIndex={item.id === state.section ? 0 : -1} onClick={() => change(item.id, undefined)} onKeyDown={(event) => {
-        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-        const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? state.sections.length - 1 : step ? (index + step + state.sections.length) % state.sections.length : null
-        if (nextIndex === null) return
-        event.preventDefault()
-        const next = state.sections[nextIndex].id
-        change(next, { replace: true })
-        document.getElementById(state.tabId(next))?.focus({ preventScroll: true })
-      }}>{item.label}{item.badge !== undefined && <span>{item.badge}</span>}</button>)}
+      {state.sections.map((item, index) => {
+        const badge = badgeOf(item.id)
+        return <button key={item.id} type="button" role="tab" id={state.tabId(item.id)} aria-controls={state.panelId(item.id)} aria-describedby={badge ? descriptionId(item.id) : undefined} aria-selected={item.id === state.section} tabIndex={item.id === state.section ? 0 : -1} onClick={() => change(item.id, undefined)} onKeyDown={(event) => {
+          const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+          const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? state.sections.length - 1 : step ? (index + step + state.sections.length) % state.sections.length : null
+          if (nextIndex === null) return
+          event.preventDefault()
+          const next = state.sections[nextIndex].id
+          change(next, { replace: true })
+          document.getElementById(state.tabId(next))?.focus({ preventScroll: true })
+        }}>{item.label}{badge && <span className="local-section-badge" data-tone={badge.tone ?? 'info'} aria-hidden="true">{badge.text}</span>}</button>
+      })}
     </div>
+    {/* Outside the tabs, so none of it joins a tab's name; each tab points at its own. Hidden, so
+        browse mode never reads it as loose text: aria-describedby still follows a hidden node. */}
+    {state.sections.map((item) => {
+      const badge = badgeOf(item.id)
+      return badge && <span key={item.id} id={descriptionId(item.id)} hidden>{badge.description}</span>
+    })}
     {trailing !== undefined && <div className="local-section-trailing">{trailing}</div>}
   </nav>
 }
@@ -265,7 +291,7 @@ export function LocalSectionPanel<T extends string>({ state, section, children, 
       [{ opacity: 0, translate: side }, { opacity: 1, translate: 'none' }],
       { duration: MOTION_MS.xfade, easing: EASE_OUT, fill: 'backwards' },
     )
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on `active` alone: a page's tab list may be a new array every render (its badges), and only an activation fades
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on `active` alone: a page's tab list may be a new array every render, and only an activation fades
   }, [active])
   useLayoutEffect(() => {
     shownRef.current = state.section

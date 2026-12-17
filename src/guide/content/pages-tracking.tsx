@@ -183,9 +183,11 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Compare accounts over time',
         where: 'Net worth → Accounts → Account drill-down',
         steps: [
-          'Search by account, owner or group, or select rows in the accounts table. Use **View comparison** to return to the chart.',
+          'Search by account, owner or group in the accounts table’s toolbar, or select rows in the table.',
+          'On a wide screen the chart stays beside the table. On a narrower one, use **View comparison** to return to it.',
           'Order by balance or change to find outliers. Component accounts stay with their parent.',
-          'At the comparison limit, choose which account to replace. Use **Clear selection** to start over.',
+          'At the comparison limit, choose which account to replace.',
+          '**Accounts to compare**, under the chart, lists each pick with its balance and change. Remove one there, or use **Clear selection** to start over.',
           'Each account keeps its colour, so removing one never repaints the survivors.',
         ],
         to: '/net-worth?section=accounts',
@@ -276,7 +278,7 @@ export const TRACKING_CARDS: GuideCard[] = [
           'Pick the **Type** — **Buy**, **Sell** or **Split** — and the **Date**.',
           'Type **Shares**, **Price** and **Fees**; a split takes a **Factor** instead.',
           'Press **Add transaction**; security, account, type and date stay for the next lot.',
-          'Use **Duplicate** on a row to seed a repeat, or **Edit** to correct one.',
+          'Use **Duplicate as new** in a row’s ⋯ menu to seed a repeat, or **Edit** to correct one.',
         ],
         to: '/portfolio?section=manage&tab=transactions',
         watch: [
@@ -293,7 +295,7 @@ export const TRACKING_CARDS: GuideCard[] = [
           'Choose **+ Add security** below the table to open the form.',
           'Type the **Ticker**, **Name** and **Industry**, then pick a **Holding type**.',
           'Tick **Manual price** for anything the price feed cannot quote.',
-          'Press **Add security**; each row then offers **Edit** and **Delete**.',
+          'Press **Add security**; each row then offers **Edit** when you point at or tab into it, and **Delete** in its ⋯ menu.',
           'Editing shows **Active** — untick it to retire a delisted ticker and keep its records.',
         ],
         to: '/portfolio?section=manage&tab=securities',
@@ -305,7 +307,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Set a price by hand',
         where: 'Portfolio → Manage → Securities',
         steps: [
-          'On a manual-priced row press **Set price**, type the **Price** and press **Save price**.',
+          'Open a manual-priced row’s ⋯ menu and press **Set price**, then type the **Price** and press **Save price**.',
           'Refreshes never touch a manual-priced security, so the figure holds until you change it.',
           'Editing such a security also offers **Annual dividend**; on auto-priced ones a refresh owns that field.',
         ],
@@ -343,6 +345,8 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Classify securities for allocation',
         where: 'Portfolio → Allocation → Security classifications',
         steps: [
+          'The card rests as one line with its coverage; press **Review classifications** to open its table.',
+          'Any “Classify these N holdings” button on the view opens it too, on the unclassified rows.',
           'Set each security’s **Asset class**, **Geography** and **Industry**; a **Note** is optional.',
           'Narrow the table with **Unclassified** or **Not reviewed**, or type in **Find a security**.',
           'A filter that matches nothing offers **Show all securities**.',
@@ -715,7 +719,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Archive or delete a card',
         where: 'Credit cards → Manage → Card roster',
         steps: [
-          'Open the three-dot button next to **Edit** on the card’s row.',
+          'Open the ⋯ menu at the end of the card’s row.',
           '**Archive** keeps the history and takes the card out of the matrix, the tiles and the chart.',
           '**Unarchive** puts it back.',
           '**Delete** removes it; the toast’s **Undo** restores the card, its credits and its limit events.',
@@ -751,7 +755,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Hide or reorder a category',
         where: 'Credit cards → Manage → Categories & weights',
         steps: [
-          '**Hide** takes a row out of the matrix and keeps its cells; **Show** brings it back.',
+          'In the row’s ⋯ menu, **Hide** takes a row out of the matrix and keeps its cells; **Show** brings it back.',
           'Drag a row by its grip to reorder it, or focus the grip and press Space, move it with the arrow keys and press Space again.',
           'The new order saves at once and the matrix rows follow it; the toast’s **Undo** puts it back.',
         ],

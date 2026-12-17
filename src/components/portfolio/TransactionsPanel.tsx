@@ -11,13 +11,13 @@ import AmountInput from '../AmountInput'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
-import { Copy, Trash2 } from 'lucide-react'
 import Dialog from '../dialog/Dialog'
 import { useFormDialog } from '../feedback/useFormDialog'
 import { FormAddSlot, FormInsetClose, FormInsetDiscard } from '../feedback/FormAddSlot'
 import { useDeleteWithUndo } from '../feedback/useDeleteWithUndo'
 import { useRecordFeedback } from './useRecordFeedback'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import DragHandle from '../reorder/DragHandle'
 import {
   ORDER_RESTORED,
@@ -532,7 +532,8 @@ export default function TransactionsPanel({
       },
       onRestored: () => track(() => Promise.resolve(onChangedRef.current())),
       restoredRow: () => feedback.row(txn.id),
-      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-delete]') : null)
+      // The neighbour's kebab: Delete sits in the row's menu (2026-12-16 secondary tabs UX spec §3.2).
+      focusAfter: () => (neighbour ? feedback.row(neighbour.id)?.querySelector<HTMLButtonElement>('[data-row-more]') : null)
         ?? editor.slotRef.current,
     }))
   }
@@ -768,35 +769,44 @@ export default function TransactionsPanel({
                       Shutting the row for the duration of a save is the cheap fix. Shut while a
                       row is lifted too (lane R0 consumer rule 5): a click mid-drag would act on
                       a row that is about to move. */}
+                  {/* Edit on hover / focus; Duplicate as new and Delete in the row's menu, as text
+                      items (2026-12-16 secondary tabs UX spec §3.4). */}
                   <td className="row-actions">
-                    <BusyButton className="button" data-edit type="button" inert={busy || reorder.active} onClick={() => startEdit(t)}>Edit</BusyButton>
                     {/* aria-label: "Duplicate"/"Delete" alone never say WHAT they act on, and
                         the type is the row's shortest distinguishing word. Delete needs the
                         naming MORE since the delete went instant (2026-08-25 polish §8): the
                         confirm() sentence that used to name the row before anything happened
                         is gone, so the button is the last chance to say it. Edit keeps its
                         bare name — it opens a form showing the row, and changes nothing. */}
-                    <BusyButton
-                      className="button"
-                      type="button"
-                      inert={busy || reorder.active || draft}
-                      title={draft ? "Finish or discard the saved draft first" : "Duplicate as new"}
-                      aria-label={`Duplicate this ${t.type}`}
-                      onClick={() => duplicate(t)}
+                    <RowActions
+                      name={rowName(t, tickerOf(t))}
+                      locked={busy || reorder.active}
+                      primary={<BusyButton className="button" data-edit type="button" inert={busy || reorder.active} onClick={() => startEdit(t)}>Edit</BusyButton>}
+                      danger={
+                        <BusyButton
+                          className="button"
+                          type="button"
+                          inert={busy || reorder.active}
+                          data-delete
+                          title="Delete transaction"
+                          aria-label={`Delete this ${t.type}`}
+                          onClick={() => remove(t)}
+                        >
+                          Delete
+                        </BusyButton>
+                      }
                     >
-                      <Copy size={14} aria-hidden="true" />
-                    </BusyButton>
-                    <BusyButton
-                      className="button"
-                      type="button"
-                      inert={busy || reorder.active}
-                      data-delete
-                      title="Delete transaction"
-                      aria-label={`Delete this ${t.type}`}
-                      onClick={() => remove(t)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </BusyButton>
+                      <BusyButton
+                        className="button"
+                        type="button"
+                        inert={busy || reorder.active || draft}
+                        title={draft ? "Finish or discard the saved draft first" : "Duplicate as new"}
+                        aria-label={`Duplicate this ${t.type}`}
+                        onClick={() => duplicate(t)}
+                      >
+                        Duplicate as new
+                      </BusyButton>
+                    </RowActions>
                   </td>
                 </tr>
               ))}

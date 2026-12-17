@@ -44,6 +44,7 @@ import { fetchPriceHistory } from '../api/prices'
 import { getSnapshot, setSnapshot } from '../api/snapshotCache'
 import AmountInput from '../components/AmountInput'
 import InfoHint from '../components/InfoHint'
+import RowActions from '../components/RowActions'
 import StatTile from '../components/StatTile'
 import EsppPriceCard from '../components/espp/EsppPriceCard'
 import LimitChainMeter from '../components/espp/LimitChainMeter'
@@ -523,36 +524,46 @@ function LotsPanel({
                   <td className="espp-notes-cell" title={lot.notes ?? undefined}>
                     {lot.notes ?? ''}
                   </td>
+                  {/* Edit on hover / focus; Model sale → (unsold lots) and Delete in the row's menu
+                      (2026-12-16 secondary tabs UX spec §3.4). */}
                   <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Edit lot from ${formatDate(lot.purchase_date)}`}
-                      data-edit inert={busy} onClick={() => startEdit(lot)}
+                    <RowActions
+                      name={`lot from ${formatDate(lot.purchase_date)}`}
+                      locked={busy}
+                      primary={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Edit lot from ${formatDate(lot.purchase_date)}`}
+                          data-edit inert={busy} onClick={() => startEdit(lot)}
+                        >
+                          Edit
+                        </BusyButton>
+                      }
+                      danger={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete lot from ${formatDate(lot.purchase_date)}`}
+                          disabled={busy}
+                          data-delete onClick={() => remove(lot)}
+                        >
+                          Delete
+                        </BusyButton>
+                      }
                     >
-                      Edit
-                    </BusyButton>
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete lot from ${formatDate(lot.purchase_date)}`}
-                      disabled={busy}
-                      data-delete onClick={() => remove(lot)}
-                    >
-                      Delete
-                    </BusyButton>
-                    {/* UNSOLD rows only: the what-if card models a PROSPECTIVE sale, and a
-                        lot that already has a sold date 409s there (api/taxes.py). The link
-                        wears .button so it sits in the row-actions rank with its two
-                        neighbours rather than reading as body text. An espp entry in the
-                        sandbox grammar (2026-09-03 planning-sandboxes spec §6) — no price,
-                        so the card prefills this table's own quote; the legacy
-                        `?whatif-lot=` still works as an alias. */}
-                    {!lot.is_sold && (
-                      <Link className="button" to={`/taxes?whatif=${encodeURIComponent(`espp:${lot.id}`)}`}>
-                        Model sale →
-                      </Link>
-                    )}
+                      {/* UNSOLD rows only: the what-if card models a PROSPECTIVE sale, and a
+                          lot that already has a sold date 409s there (api/taxes.py). The link
+                          wears .button, a menu item like its neighbour rather than body text. An
+                          espp entry in the sandbox grammar (2026-09-03 planning-sandboxes spec §6)
+                          — no price, so the card prefills this table's own quote; the legacy
+                          `?whatif-lot=` still works as an alias. */}
+                      {!lot.is_sold && (
+                        <Link className="button" to={`/taxes?whatif=${encodeURIComponent(`espp:${lot.id}`)}`}>
+                          Model sale →
+                        </Link>
+                      )}
+                    </RowActions>
                   </td>
                 </tr>
                 {expandedLot === lot.id && <tr><td colSpan={13} className="lot-more">
@@ -1031,24 +1042,34 @@ function OfferingsPanel({
                   <td className="espp-notes-cell" title={offering.notes ?? undefined}>
                     {offering.notes ?? ''}
                   </td>
+                  {/* Edit on hover / focus, Delete in the row's menu (2026-12-16 secondary tabs UX
+                      spec §3.4). */}
                   <td className="row-actions">
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Edit offering from ${formatDate(offering.offering_start)}`}
-                      data-edit inert={busy} onClick={() => startEdit(offering)}
-                    >
-                      Edit
-                    </BusyButton>
-                    <BusyButton
-                      type="button"
-                      className="button"
-                      aria-label={`Delete offering from ${formatDate(offering.offering_start)}`}
-                      disabled={busy}
-                      data-delete onClick={() => remove(offering)}
-                    >
-                      Delete
-                    </BusyButton>
+                    <RowActions
+                      name={`offering from ${formatDate(offering.offering_start)}`}
+                      locked={busy}
+                      primary={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Edit offering from ${formatDate(offering.offering_start)}`}
+                          data-edit inert={busy} onClick={() => startEdit(offering)}
+                        >
+                          Edit
+                        </BusyButton>
+                      }
+                      danger={
+                        <BusyButton
+                          type="button"
+                          className="button"
+                          aria-label={`Delete offering from ${formatDate(offering.offering_start)}`}
+                          disabled={busy}
+                          data-delete onClick={() => remove(offering)}
+                        >
+                          Delete
+                        </BusyButton>
+                      }
+                    />
                   </td>
                 </tr>
               ))}
@@ -2119,9 +2140,19 @@ export default function EsppPage() {
     else if (modelerError !== null) runModeler()
   }
 
+  // The Lots tab's "N to review" (2026-12-16 secondary tabs §5): the stored lots and offerings the
+  // checks flag — the rows the two "checks" lists show. Only once both lists are in: a partial
+  // count would grow under the reader.
+  const checks = lots === null || offerings === null ? 0
+    : lots.lots.filter((lot) => (lot.warnings ?? []).length > 0).length
+      + offerings.filter((offering) => (offering.warnings ?? []).length > 0).length
+  const tabBadges = checks > 0 ? {
+    lots: { text: `${checks} to review`, tone: 'warn' as const, description: `${checks} ${checks === 1 ? 'check' : 'checks'} to review` },
+  } : undefined
+
   return (
     <div className="page espp-page refined-page">
-      <PageFrame title="ESPP" sections={<LocalSectionNav state={views} label="ESPP views" />} resource={{ status: 'ready' }}>
+      <PageFrame title="ESPP" sections={<LocalSectionNav state={views} label="ESPP views" badges={tabBadges} />} resource={{ status: 'ready' }}>
         <FeedBanner error={loadBanner} retry={retryFailedLoads} />
         <PositionStrip
           lots={lots}

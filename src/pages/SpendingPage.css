@@ -64,7 +64,6 @@
 .spending-page .budget-figures:not(.delta-negative) { color: var(--text); }
 .spending-page .budget-meter,
 .spending-page .budget-fill { height: .5rem; border-radius: .25rem; }
-.spending-page .budget-overflow-tick { height: auto; bottom: -3px; }
 
 @container page (max-width: 690px) {
   .spending-page .budget-rows { grid-template-columns: minmax(0, 1fr); }

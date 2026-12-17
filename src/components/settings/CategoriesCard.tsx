@@ -11,6 +11,7 @@ import {
 } from '../../api/spending'
 import type { CategoryKind, CategoryOut } from '../../types/api'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -310,12 +311,13 @@ export default function CategoriesCard() {
         if (latest.current.editingId === category.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else, while the
-      // form's dialog is open, the form's first field; else the "+ New category" slot — an emptied list
-      // shows the slot, never the form (dialog surfaces spec D10), and the form is hidden whenever its
-      // dialog is closed; never a hidden box.
+      // The neighbour's kebab — Delete sits in the row's menu now, which a browser cannot focus while it
+      // is closed (2026-12-16 secondary tabs UX spec §3.2); else, while the form's dialog is open, the
+      // form's first field; else the "+ New category" slot — an emptied list shows the slot, never the
+      // form (dialog surfaces spec D10), and the form is hidden whenever its dialog is closed; never a
+      // hidden box (2026-12-08 manage tabs spec §1.2).
       focusAfter: () => {
-        if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
+        if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-row-more]')
         const editor = formRef.current
         if (editor === null) return null
         return editor.hidden ? slotRef.current : editor.querySelector<HTMLInputElement>('input')
@@ -425,6 +427,7 @@ export default function CategoriesCard() {
                 categories={shown}
                 busy={busy && Object.keys(rowUpdates).length === 0}
                 pendingIds={Object.keys(rowUpdates).map(Number)}
+                togglingIds={Object.entries(rowUpdates).filter(([, patch]) => 'is_active' in patch).map(([id]) => Number(id))}
                 editingId={editingId}
                 reorder={reorder}
                 onEdit={(category) => {
@@ -513,6 +516,7 @@ function CategoriesTable({
   categories,
   busy,
   pendingIds,
+  togglingIds,
   editingId,
   reorder,
   onEdit,
@@ -523,6 +527,8 @@ function CategoriesTable({
   categories: CategoryOut[]
   busy: boolean
   pendingIds: number[]
+  /** Rows whose Retire / Restore is in flight: their kebab spins (2026-12-16 secondary tabs UX spec §3.2). */
+  togglingIds: number[]
   editingId: number | null
   reorder: UseReorder<number>
   onEdit: (category: CategoryOut) => void
@@ -535,6 +541,9 @@ function CategoriesTable({
   // A lifted row holds the list: the row buttons wait for the drop, as they wait for a request
   // (spec §2.3) — an Edit or a Delete must not land on a row that is in the air.
   const locked = busy || reorder.active
+  // The status pill speaks only for the exception (2026-12-16 secondary tabs UX spec §3.1, §3.4): "Active"
+  // is never printed, and the Status column stands only while a listed row is retired.
+  const anyRetired = categories.some((category) => !category.is_active)
   return (
     <div className="settings-scroll" ref={scrollRef} role="region" aria-label="Spending category details" tabIndex={0}>
       <table className="data-table category-table reorder-table">
@@ -543,7 +552,7 @@ function CategoriesTable({
             <th className="reorder-grip-cell" aria-hidden="true" />
             <th className="col-identity">Category</th>
             <th>Kind</th>
-            <th>Status</th>
+            {anyRetired && <th>Status</th>}
             <th />
           </tr>
         </thead>
@@ -574,25 +583,34 @@ function CategoriesTable({
                   onChange={(next) => onKind(category, next)}
                 />
               </td>
-              <td>
-                <span className="badge">{category.is_active ? 'Active' : 'Retired'}</span>
-              </td>
+              {anyRetired && <td>{!category.is_active && <span className="badge">Retired</span>}</td>}
+              {/* Edit on hover / focus, Retire or Restore and Delete in the row's menu (spec §3.4). */}
               <td className="row-actions">
-                <BusyButton data-edit type="button" className="button" aria-label={`Edit ${category.name}`} aria-haspopup="dialog" inert={rowLocked} onClick={() => onEdit(category)}>
-                  Edit
-                </BusyButton>
-                <BusyButton
-                  type="button"
-                  className="button"
-                  aria-label={category.is_active ? `Retire ${category.name}` : `Restore ${category.name}`}
-                  inert={rowLocked}
-                  onClick={() => onToggleActive(category)}
+                <RowActions
+                  name={category.name}
+                  locked={rowLocked}
+                  busy={togglingIds.includes(category.id)}
+                  primary={
+                    <BusyButton data-edit type="button" className="button" aria-label={`Edit ${category.name}`} aria-haspopup="dialog" inert={rowLocked} onClick={() => onEdit(category)}>
+                      Edit
+                    </BusyButton>
+                  }
+                  danger={
+                    <BusyButton data-delete type="button" className="button" aria-label={`Delete ${category.name}`} inert={rowLocked} onClick={() => onRemove(category)}>
+                      Delete
+                    </BusyButton>
+                  }
                 >
-                  {category.is_active ? 'Retire' : 'Restore'}
-                </BusyButton>
-                <BusyButton data-delete type="button" className="button" aria-label={`Delete ${category.name}`} inert={rowLocked} onClick={() => onRemove(category)}>
-                  Delete
-                </BusyButton>
+                  <BusyButton
+                    type="button"
+                    className="button"
+                    aria-label={category.is_active ? `Retire ${category.name}` : `Restore ${category.name}`}
+                    inert={rowLocked}
+                    onClick={() => onToggleActive(category)}
+                  >
+                    {category.is_active ? 'Retire' : 'Restore'}
+                  </BusyButton>
+                </RowActions>
               </td>
             </tr>
           )})}

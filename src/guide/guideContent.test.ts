@@ -475,6 +475,13 @@ describe('guide content — the input pages redesign (2026-12-08 spec §5)', () 
     expect(taskText('update-spending')).toContain('**Budget** column')
     expect(taskText('update-spending')).not.toContain('underneath')
   })
+
+  // 2026-12-16 secondary tabs spec §4: the Security classifications card rests as one row; its table opens
+  // behind Review classifications, or from any Classify these N holdings button.
+  it('the classify task opens the resting classifications card first', () => {
+    expect(taskText('portfolio-classify')).toContain('press **Review classifications** to open its table')
+    expect(taskText('portfolio-classify')).toContain('“Classify these N holdings” button on the view opens it too')
+  })
 })
 
 // The user's coverage list (spec §5.4). Live since lane V retired the pending list: every
