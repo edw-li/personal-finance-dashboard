@@ -409,7 +409,7 @@ export const PLANNING_CARDS: GuideCard[] = [
     id: 'page-settings-data',
     title: 'Settings — Account, Integrations & Data',
     purpose:
-      'Your password and appearance, the integrations — prices, assistant, calendar feed — and the data lifecycle: import, snapshots, restore, health, activity.',
+      'Your password and appearance, the integrations — account connections, prices, assistant, calendar feed — and the data lifecycle: import, snapshots, restore, health, activity.',
     to: '/settings',
     views: ['Household', 'Planning', 'Account', 'Integrations', 'Data'],
     keywords: ['settings', 'backup', 'restore', 'import', 'api key', 'theme', 'password'],
@@ -525,6 +525,13 @@ export const PLANNING_CARDS: GuideCard[] = [
         ],
         to: '/settings?section=data#health',
         keywords: ['health', 'zero month', 'checks', 'data health'],
+      },
+      {
+        id: 'account-connections-pointer',
+        title: 'Link a bank or brokerage',
+        where: 'Settings → Integrations → Account connections',
+        steps: ['The **Account connections** card links logins and fills the 1st — the Reference card of that name walks it.'],
+        to: '/settings?section=integrations#connections',
       },
       {
         id: 'calendar-feed-pointer',

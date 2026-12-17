@@ -3,6 +3,7 @@ import type { GuideCard } from '../types'
 import { SettingsMapTable } from './settingsMap'
 import { SETTINGS_MAP_ROWS } from './settingsMapRows'
 import { DATA_REFERENCE_CARDS } from './dataSources'
+import { CONNECTIONS_REFERENCE_CARD } from './accountConnections'
 
 // Chapter: Reference — ref-typing · ref-keyboard · ref-undo · ref-sandboxes · ref-links ·
 // ref-assistant · ref-glossary · ref-settings-map (2026-09-14 guide spec §5.1). Written by
@@ -11,6 +12,7 @@ import { DATA_REFERENCE_CARDS } from './dataSources'
 // the assistant drawer) rather than from the specs that asked for it.
 export const REFERENCE_CARDS: GuideCard[] = [
   ...DATA_REFERENCE_CARDS,
+  CONNECTIONS_REFERENCE_CARD,
   {
     id: 'ref-typing',
     title: 'Typing numbers and moving between cells',
