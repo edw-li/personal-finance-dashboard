@@ -691,6 +691,8 @@ describe('NetWorthPage — the comparison read-out under the chart', () => {
     await screen.findByRole('group', { name: 'Accounts to compare' })
     const card = screen.getByLabelText(/Line chart of the selected accounts/).closest('section') as HTMLElement
     expect(card.contains(readout())).toBe(true)
+    // A filling card: wide, its plot takes the height the read-out leaves (NetWorthPage.css).
+    expect(card.classList.contains('chart-card-fill')).toBe(true)
     expect(within(card).queryByRole('searchbox')).toBeNull()
     expect(within(readout()).getByRole('status').textContent).toBe('1 of 8 selected')
   })

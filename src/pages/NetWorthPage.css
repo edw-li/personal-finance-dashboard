@@ -38,10 +38,10 @@
   .networth-page .local-section-trailing { padding-bottom: .55rem; }
 }
 
-/* The drill chips' slot hue. It rides a swatch rather than the chip's border, because the
-   chips are a shared Segmented now and only their LABEL is the page's to compose. Reads
-   the CSS slot token, not PALETTE: index.css repoints --chart-N per theme, so the dot
-   tracks a light/dark switch that a baked hex would ignore. */
+/* An account's slot hue: the swatch on its table row, its read-out row (2026-12-16 secondary tabs
+   spec §2) and Spending's comparison chips. Reads the CSS slot token, not PALETTE: index.css
+   repoints --chart-N per theme, so the dot tracks a light/dark switch that a baked hex would
+   ignore. */
 .networth-drill-swatch {
   display: inline-block;
   width: 8px;
@@ -98,7 +98,10 @@
 /* ── Accounts: one way to pick, one inspector (2026-12-16 secondary tabs spec §2) ────────────── */
 /* The selection, read out in the drill card's footer: a head row (count, Clear selection), then one
    row per account with the table's own figures and a Remove. The swatch hangs left of a name that
-   wraps, so every line of it starts at the same edge. */
+   wraps, so every line of it starts at the same edge. Every table rule names .data-table: refined.css'
+   `:is(.refined-page, .dialog) .data-table th` is (0,2,1), and a bare `.networth-compare th` lost to it.
+   The figure columns hold a seven-figure balance ("$1,234,567.89", about 8px a digit in the amount
+   face) and the change head's two lines ("Change" / "since Dec 31"). */
 .networth-compare { margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--rule); }
 .networth-compare-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
 .networth-compare-head .eyebrow { margin: 0; }
@@ -106,23 +109,24 @@
 .networth-compare-clear { margin-inline-start: auto; }
 .networth-compare .drill-hint { margin: .5rem 0 0; }
 .networth-compare .data-table { margin-top: .35rem; table-layout: fixed; }
-.networth-compare :is(th, td) { padding-inline: .3rem; }
-.networth-compare :is(th, td):first-child { padding-inline-start: 0; }
-.networth-compare th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
-.networth-compare th:nth-child(2), .networth-compare th:nth-child(3) { width: 98px; }
-.networth-compare th:nth-child(4) { width: 78px; }
-.networth-compare th:nth-child(5) { width: 22px; }
-.networth-compare .num { white-space: nowrap; }
-.networth-compare td.networth-compare-name { font-weight: 500; padding-inline-start: 17px; text-indent: -17px; overflow-wrap: anywhere; }
+.networth-compare .data-table :is(th, td) { padding-inline: .3rem; }
+.networth-compare .data-table :is(th, td):first-child { padding-inline-start: 0; }
+.networth-compare .data-table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+.networth-compare .data-table thead th:nth-child(2),
+.networth-compare .data-table thead th:nth-child(3) { width: 114px; }
+.networth-compare .data-table thead th:nth-child(4) { width: 92px; }
+.networth-compare .data-table thead th:nth-child(5) { width: 22px; }
+.networth-compare .data-table td.num { white-space: nowrap; }
+.networth-compare .data-table td.networth-compare-name { font-weight: 500; padding-inline-start: 17px; text-indent: -17px; overflow-wrap: anywhere; }
 .networth-compare-name .networth-drill-swatch { width: 9px; height: 9px; margin-right: 8px; text-indent: 0; }
-.networth-compare td.networth-compare-remove { padding-inline: 0; text-align: right; }
+.networth-compare .data-table td.networth-compare-remove { padding-inline: 0; text-align: right; }
 .networth-compare-remove button {
   display: inline-grid; place-items: center; width: 22px; height: 24px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer;
 }
 .networth-compare-remove button:is(:hover, :focus-visible) { color: var(--text); background: var(--surface-2); }
 @media (pointer: coarse) {
-  .networth-compare th:nth-child(5) { width: 44px; }
+  .networth-compare .data-table thead th:nth-child(5) { width: 44px; }
   .networth-compare-remove button { width: 44px; height: 44px; }
 }
 @container page (max-width: 620px) {
@@ -133,23 +137,31 @@
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end;
     column-gap: .4rem; padding: .35rem 0; border-bottom: 1px solid var(--border);
   }
-  .networth-compare tr td { border: 0; padding: .1rem 0; }
-  .networth-compare tbody td.num { text-align: left; }
-  .networth-compare tr td.networth-compare-name { grid-column: 1 / 4; align-self: center; }
-  .networth-compare tr td.networth-compare-remove { grid-area: 1 / 4; align-self: center; }
+  .networth-compare .data-table tbody td { border: 0; padding-block: .1rem; padding-inline: 0; }
+  .networth-compare .data-table tbody td.num { text-align: left; white-space: normal; }
+  .networth-compare .data-table tbody td.networth-compare-name { grid-column: 1 / 4; align-self: center; padding-inline-start: 17px; }
+  .networth-compare .data-table tbody td.networth-compare-remove { grid-area: 1 / 4; align-self: center; }
   .networth-compare td[data-caption]::before {
     content: attr(data-caption); display: block; color: var(--ink-secondary); font: 400 .73rem var(--font-ui);
   }
 }
 
+/* The drill card scrolls in under the page's sticky header, not beneath it: "View comparison ↑"
+   (ChartCard's reveal) reads this margin. */
+.networth-accounts-tab .chart-card { scroll-margin-top: calc(var(--sticky-inset, 0px) + .8rem); }
+
 /* Wide: the accounts card is the picker on the left, the drill card the inspector on the right,
    held under the page's sticky header. The DOM keeps the chart first (the narrow order). The list
    scrolls inside its card so the tab reads in one screen at 1600×1000: TableScroll's own cap,
    lowered by what the page and the card take around it (≈440px), never below TableScroll's floor.
-   With the chart always in view there is nothing for "View comparison ↑" to go back to. */
+   The row stretches the drill card's slot and the card fills it (ChartCard `fill`): its plot takes the
+   height the read-out does not need, so the two cards end on one line; a selection whose card needs
+   more than the list stands it taller, the plot at its 280px floor, and the list card keeps its own
+   height (align-self: start). With the chart always in view there is nothing for "View comparison ↑"
+   to go back to. */
 @container page (min-width: 1100px) {
-  .networth-page .networth-accounts-tab { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
-  .networth-page .networth-accounts-tab > .networth-accounts { grid-column: 1; grid-row: 1; }
+  .networth-page .networth-accounts-tab { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: stretch; }
+  .networth-page .networth-accounts-tab > .networth-accounts { grid-column: 1; grid-row: 1; align-self: start; }
   .networth-page .networth-accounts-tab > .chart-card-slot {
     grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--sticky-inset, 0px) + .8rem);
   }
@@ -157,19 +169,21 @@
   .networth-accounts-tab .account-tools { flex-wrap: nowrap; }
   .networth-accounts-tab .account-tools > .comparison-picker-bare { flex: 1 1 0; min-width: 0; }
   .networth-accounts-tab .networth-accounts .table-scroll { max-height: clamp(420px, calc(100dvh - 440px), 720px); }
-  /* No sideways scroll: fixed columns, numeric heads that wrap, the name column takes the rest. */
+  /* No sideways scroll: fixed columns, numeric heads that wrap, the name column takes the rest. The
+     figure columns hold "$1,234,567.89", Group holds "Liabilities". */
   .networth-accounts-tab .networth-accounts .data-table { table-layout: fixed; }
   .networth-accounts-tab .networth-accounts .data-table :is(th, td) { padding-inline: .4rem; }
   .networth-accounts-tab .networth-accounts .data-table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
   .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(2),
-  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(3) { width: 101px; }
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(3) { width: 118px; }
   .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(4) { width: 91px; }
-  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(5) { width: 66px; }
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(5) { width: 76px; }
   .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(6) { width: 82px; }
   .networth-accounts-tab .networth-accounts .col-identity { width: auto; max-width: none; white-space: normal; }
   .networth-accounts-tab .networth-accounts .account-trend svg { width: 68px; }
-  /* The Accounts skeleton stands in the same two columns: its first ghost is the chart's. */
-  .networth-page .page-skeleton > p + .card-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  /* The Accounts skeleton stands in the same two columns, its two ghosts ending on one line as the
+     cards will: its first ghost is the chart's. */
+  .networth-page .page-skeleton > p + .card-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: stretch; }
   .networth-page .page-skeleton > p + .card-grid > :first-child { grid-column: 2; grid-row: 1; }
   .networth-page .page-skeleton > p + .card-grid > :last-child { grid-column: 1; grid-row: 1; }
 }

@@ -25,8 +25,10 @@ function wide(): string {
 describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §2)', () => {
   it('stands the picker left and the inspector right, sticky under the page header, when wide', () => {
     const block = wide()
-    expect(block).toContain('.networth-page .networth-accounts-tab { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }')
-    expect(block).toContain('.networth-page .networth-accounts-tab > .networth-accounts { grid-column: 1; grid-row: 1; }')
+    // The row stretches the drill card's slot (the card fills it: ChartCard `fill`), so the two cards
+    // end on one line; the list card keeps its own height.
+    expect(block).toContain('.networth-page .networth-accounts-tab { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: stretch; }')
+    expect(block).toContain('.networth-page .networth-accounts-tab > .networth-accounts { grid-column: 1; grid-row: 1; align-self: start; }')
     expect(block).toContain('.networth-page .networth-accounts-tab > .chart-card-slot { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--sticky-inset, 0px) + .8rem); }')
   })
 
@@ -43,14 +45,16 @@ describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §
     const block = wide()
     expect(block).toContain('.networth-accounts-tab .networth-accounts .data-table { table-layout: fixed; }')
     expect(block).toContain('.networth-accounts-tab .networth-accounts .data-table thead th { white-space: normal;')
-    for (const [child, width] of [[2, 101], [3, 101], [4, 91], [5, 66], [6, 82]]) {
+    // Wide enough for "$1,234,567.89" and "Liabilities".
+    for (const [child, width] of [[2, 118], [3, 118], [4, 91], [5, 76], [6, 82]]) {
       expect(block).toMatch(new RegExp(`thead th:nth-child\\(${child}\\)[^{]*\\{ width: ${width}px; \\}`))
     }
     expect(block).toContain('.networth-accounts-tab .networth-accounts .col-identity { width: auto; max-width: none; white-space: normal; }')
   })
 
-  it('stands the Accounts skeleton in the same two columns, the chart ghost on the right', () => {
+  it('stands the Accounts skeleton in the same two columns, the chart ghost on the right, ending on one line', () => {
     const block = wide()
+    expect(block).toContain('.networth-page .page-skeleton > p + .card-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: stretch; }')
     expect(block).toContain('.networth-page .page-skeleton > p + .card-grid > :first-child { grid-column: 2; grid-row: 1; }')
     expect(block).toContain('.networth-page .page-skeleton > p + .card-grid > :last-child { grid-column: 1; grid-row: 1; }')
   })
@@ -58,6 +62,23 @@ describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §
   it('leads the toolbar with the search, which takes the room the selects leave', () => {
     expect(css).toContain('.account-tools > .comparison-picker-bare { flex: 1 1 14rem; width: auto; }')
     expect(wide()).toContain('.networth-accounts-tab .account-tools > .comparison-picker-bare { flex: 1 1 0; min-width: 0; }')
+  })
+
+  it('parks the drill card under the sticky header when "View comparison ↑" reveals it', () => {
+    expect(css).toContain('.networth-accounts-tab .chart-card { scroll-margin-top: calc(var(--sticky-inset, 0px) + .8rem); }')
+  })
+
+  // refined.css' `:is(.refined-page, .dialog) .data-table th` is (0,2,1): a read-out rule must name
+  // .data-table to win, or the change head stops wrapping and is clipped (browser pass, 2026-12-16).
+  it('wraps the read-out head on rules that outrank refined.css, with figure columns that hold the figures', () => {
+    expect(css).toContain('.networth-compare .data-table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }')
+    expect(css).toContain('.networth-compare .data-table thead th:nth-child(2), .networth-compare .data-table thead th:nth-child(3) { width: 114px; }')
+    expect(css).toContain('.networth-compare .data-table thead th:nth-child(4) { width: 92px; }')
+    // Only the body figures keep to one line; the head's .num cells wrap.
+    expect(css).toContain('.networth-compare .data-table td.num { white-space: nowrap; }')
+    // The low-specificity rules that lost are gone: no `.networth-compare th`, `.networth-compare .num`
+    // or `.networth-compare :is(th, td)`.
+    expect(css).not.toMatch(/\.networth-compare (th(?![a-z-])|\.num|:is\(th, td\))[^{,]*\{/)
   })
 
   it('draws the read-out with tokens only, and a phone-width two-line row', () => {

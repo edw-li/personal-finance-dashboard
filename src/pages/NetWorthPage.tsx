@@ -1028,6 +1028,10 @@ export default function NetWorthPage() {
                 <ChartCard
                   ref={drillCard}
                   title="Account drill-down"
+                  // Wide, the row stretches this card to the accounts card's height and the plot takes
+                  // what the read-out leaves (NetWorthPage.css, spec §2); stacked, nothing stretches it
+                  // and the plot stands at its 280px floor.
+                  fill
                   inlineTools
                   scrollLegend
                   hint="Search or select a row to compare balances. Each color stays with its account."
