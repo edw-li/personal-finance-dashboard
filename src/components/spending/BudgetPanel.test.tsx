@@ -228,6 +228,7 @@ it('puts every listed row on one dollar scale, under a key, and draws a row with
   const key = document.querySelector('.budget-key') as HTMLElement
   // A list, so a screen reader reads four items rather than one run-on string.
   expect(key.tagName).toBe('UL')
+  expect(key.getAttribute('role')).toBe('list') // WebKit drops a bulletless ul's list semantics
   expect(within(key).getAllByRole('listitem').map(item => item.textContent)).toEqual([
     'Spent within the limit', 'Past the limit', 'Limit', 'One dollar scale for the list',
   ])

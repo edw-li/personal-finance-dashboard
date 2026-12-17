@@ -715,7 +715,7 @@ export default function BudgetPanel({
             <div>
               {ordered.length > 0 && (
                 // The meters' legend (secondary tabs §6.1): the swatches are drawn, the words are read.
-                <ul className="budget-key">
+                <ul className="budget-key" role="list">
                   <li><i className="budget-key-within" aria-hidden="true" />Spent within the limit</li>
                   <li><i className="budget-key-past" aria-hidden="true" />Past the limit</li>
                   <li><i className="budget-key-limit" aria-hidden="true" />Limit</li>

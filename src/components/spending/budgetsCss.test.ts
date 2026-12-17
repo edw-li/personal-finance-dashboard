@@ -80,6 +80,8 @@ describe('the selection carries (budgets.css; secondary tabs §6.2)', () => {
     expect(glide).not.toBeNull()
     expect(glide?.[1]).not.toContain('.budget-fill')
     expect(glide?.[1]).not.toContain('.category-track')
+    // The old overflow tick is gone, and so is every rule that drew it.
+    for (const sheet of ['../meters.css', '../../pages/SpendingPage.css']) expect(readFileSync(path.join(__dirname, sheet), 'utf8')).not.toContain('budget-overflow-tick')
   })
 
   it('cross-fades on the xfade token, only where motion is welcome', () => {
