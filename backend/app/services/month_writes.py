@@ -24,7 +24,7 @@ from app.schemas.net_worth import BalanceEntry, MonthUpsert, MonthUpsertResult
 from app.schemas.spending import SpendingMonthUpsert, SpendingUpsertResult
 from app.services import clock
 from app.services.changelog import ChangeBatch, row_image
-from app.services.connections.books import note_reader_save
+from app.services.connections.books import note_reader_save, note_reader_spending_save
 from app.services.connections.keys import JOB_SOURCE
 from app.services.derived_accounts import derived_parent_balances
 from app.services.money import MONEY_MAX_ABS_12_2, quantize_money, require_first_of_month
@@ -328,6 +328,11 @@ async def write_spending(
             net_pay_cleared = True
             net_pay_note = ", take-home cleared"
     batch.label = f"Saved {month:%b %Y} spending — {created + updated} updated{net_pay_note}"
+    if batch.source != JOB_SOURCE:
+        # A month whose spending the job recorded is the reader's from their first own save,
+        # even one that changes nothing: the job stops refreshing it (2026-12-17 spending from
+        # transactions spec §8).
+        await note_reader_spending_save(db, month)
     return SpendingUpsertResult(
         month=month,
         created=created,

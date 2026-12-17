@@ -21,23 +21,44 @@ A login's `person_id` is a fourth soft reference, to `people.id`, kept the same 
 (login_person_names / relink_people_after_restore, and prune_dangling): the person prices a
 split's contributions, so a login must never come out of a restore belonging to whoever now
 holds its old id. Cleared, the login is simply nobody's until the reader says whose it is.
+
+Spending from transactions (2026-12-17 spending from transactions spec §4.7) adds five more,
+kept the same three ways (prune_dangling; spending_reference_names /
+relink_spending_after_restore): a transaction's decision names a category and a person, a rule
+names a category and a person, and a category-list row names a category. What clearing means
+differs by kind:
+
+- a decision whose category is gone loses the whole decision (the rules and the list place the
+  transaction again); one whose person is gone keeps its target and loses the person;
+- a rule whose category is gone is deleted; one whose person is gone loses the person;
+- a category-list row whose category is gone asks the reader again (`target` and `category_id`
+  null, `chosen_by` back to `suggested`).
+
+note_reader_save and note_reader_spending_save mark a month the job recorded as the reader's.
 Nothing here commits: every caller owns its transaction.
 """
 
 from collections import defaultdict
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import case, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.models import (
     Account,
     AccountRule,
+    BankTransaction,
     Connection,
     ConnectionAccount,
     ConnectionSplitMember,
     Person,
+    SpendingCategory,
+    SpendingCategoryMap,
+    SpendingRule,
+    SpendingSyncMonth,
     SyncMonth,
 )
 
@@ -217,13 +238,106 @@ async def _apply(db: AsyncSession, moves: Moves) -> int:
     return changed
 
 
+async def _category_names(db: AsyncSession) -> dict[int, str]:
+    return dict(
+        (await db.execute(select(SpendingCategory.id, SpendingCategory.name))).tuples().all()
+    )
+
+
+async def _ids_in(db: AsyncSession, *columns: InstrumentedAttribute[int | None]) -> set[int]:
+    ids: set[int] = set()
+    for column in columns:
+        ids.update((await db.execute(select(column).where(column.is_not(None)))).scalars())
+    return ids
+
+
+async def _spending_category_ids(db: AsyncSession) -> set[int]:
+    return await _ids_in(
+        db,
+        BankTransaction.decision_category_id,
+        SpendingRule.category_id,
+        SpendingCategoryMap.category_id,
+    )
+
+
+async def _spending_person_ids(db: AsyncSession) -> set[int]:
+    return await _ids_in(db, BankTransaction.decision_person_id, SpendingRule.person_id)
+
+
+async def _repoint(
+    db: AsyncSession, column: InstrumentedAttribute[int | None], moves: Moves
+) -> int:
+    """Move every reference in `column` to its new id in ONE statement: a restore can swap two
+    ids, and moving them one value at a time would carry the first move along with the
+    second."""
+    moved = {old: new for old, new in moves.items() if new is not None}
+    if not moved:
+        return 0
+    result = await db.execute(
+        update(column.class_)
+        .where(column.in_(list(moved)))
+        .values({column.key: case(moved, value=column)})
+    )
+    return result.rowcount
+
+
+async def _move_spending_categories(db: AsyncSession, moves: Moves) -> int:
+    """Re-point, or clear as the module docstring says, every spending reference to a
+    category."""
+    cleared = [old for old, new in moves.items() if new is None]
+    changed = 0
+    if cleared:
+        for statement in (
+            update(BankTransaction)
+            .where(BankTransaction.decision_category_id.in_(cleared))
+            .values(
+                decision=None, decision_category_id=None, decision_person_id=None, decided_at=None
+            ),
+            delete(SpendingRule).where(SpendingRule.category_id.in_(cleared)),
+            update(SpendingCategoryMap)
+            .where(SpendingCategoryMap.category_id.in_(cleared))
+            .values(target=None, category_id=None, chosen_by="suggested"),
+        ):
+            changed += (await db.execute(statement)).rowcount
+    for column in (
+        BankTransaction.decision_category_id,
+        SpendingRule.category_id,
+        SpendingCategoryMap.category_id,
+    ):
+        changed += await _repoint(db, column, moves)
+    return changed
+
+
+async def _move_spending_people(db: AsyncSession, moves: Moves) -> int:
+    """Re-point or clear every spending reference to a person; a cleared one keeps its
+    target."""
+    cleared = [old for old, new in moves.items() if new is None]
+    changed = 0
+    for column in (BankTransaction.decision_person_id, SpendingRule.person_id):
+        if cleared:
+            result = await db.execute(
+                update(column.class_).where(column.in_(cleared)).values({column.key: None})
+            )
+            changed += result.rowcount
+        changed += await _repoint(db, column, moves)
+    return changed
+
+
 async def prune_dangling(db: AsyncSession) -> int:
-    """Clear every reference to an account that no longer exists. Returns the rows changed."""
+    """Clear every reference to an account, a person or a spending category that no longer
+    exists. Returns the rows changed."""
     existing = set(await _account_names(db))
     gone = await _referenced_ids(db) - existing
     changed = await _apply(db, dict.fromkeys(gone))
-    nobody = await _login_person_ids(db) - set(await _person_names(db))
-    return changed + await _move_people(db, dict.fromkeys(nobody))
+    people = set(await _person_names(db))
+    nobody = await _login_person_ids(db) - people
+    changed += await _move_people(db, dict.fromkeys(nobody))
+    # Categories before people: a decision that loses its category loses its person with it,
+    # and is then not counted twice.
+    no_category = await _spending_category_ids(db) - set(await _category_names(db))
+    changed += await _move_spending_categories(db, dict.fromkeys(no_category))
+    no_person = await _spending_person_ids(db) - people
+    return changed + await _move_spending_people(db, dict.fromkeys(no_person))
 
 
 async def mapped_account_names(db: AsyncSession) -> dict[int, str]:
@@ -269,15 +383,65 @@ async def relink_people_after_restore(db: AsyncSession, before: dict[int, str]) 
     """Re-check every login's person against the restored people by name: the id is kept when
     it still has its name, follows the name to its new id (names are unique), and is cleared
     otherwise."""
-    names = await _person_names(db)
-    ids_by_name = {name: person_id for person_id, name in names.items()}
-    moves: dict[int, int | None] = {}
-    for person_id in await _login_person_ids(db):
-        name = before.get(person_id)
-        if name is not None and names.get(person_id) == name:
-            continue  # the same person, at the same id
-        moves[person_id] = None if name is None else ids_by_name.get(name)
+    moves = _moves_by_name(await _login_person_ids(db), before, await _person_names(db))
     await _move_people(db, moves)
+
+
+def _moves_by_name(
+    referenced: set[int], before: Mapping[int, str], names: Mapping[int, str]
+) -> dict[int, int | None]:
+    """Where each referenced id goes after a restore, for a table whose names are unique
+    (people, spending categories): nowhere when it still has its name, to the id now carrying
+    that name, or None (cleared) when it had no name before or its name is gone."""
+    ids_by_name = {name: row_id for row_id, name in names.items()}
+    moves: dict[int, int | None] = {}
+    for row_id in referenced:
+        name = before.get(row_id)
+        if name is not None and names.get(row_id) == name:
+            continue  # the same row, at the same id
+        moves[row_id] = None if name is None else ids_by_name.get(name)
+    return moves
+
+
+@dataclass(frozen=True)
+class SpendingNames:
+    """The names behind every category and person id the spending tables reference, read
+    before a restore's truncate."""
+
+    categories: dict[int, str]
+    people: dict[int, str]
+
+
+async def spending_reference_names(db: AsyncSession) -> SpendingNames:
+    """The names of every category and person a decision, a rule or a category-list row
+    references. A reference to a missing row has no name, and is cleared by the relink."""
+    categories = await _category_names(db)
+    people = await _person_names(db)
+    return SpendingNames(
+        categories={
+            row_id: categories[row_id]
+            for row_id in await _spending_category_ids(db)
+            if row_id in categories
+        },
+        people={
+            row_id: people[row_id] for row_id in await _spending_person_ids(db) if row_id in people
+        },
+    )
+
+
+async def relink_spending_after_restore(db: AsyncSession, before: SpendingNames) -> None:
+    """Re-check every spending reference against the restored categories and people by name
+    (see the module docstring): kept, followed to the namesake's new id, or cleared."""
+    await _move_spending_categories(
+        db,
+        _moves_by_name(
+            await _spending_category_ids(db), before.categories, await _category_names(db)
+        ),
+    )
+    await _move_spending_people(
+        db,
+        _moves_by_name(await _spending_person_ids(db), before.people, await _person_names(db)),
+    )
 
 
 async def note_reader_save(db: AsyncSession, month: date) -> None:
@@ -289,5 +453,17 @@ async def note_reader_save(db: AsyncSession, month: date) -> None:
     await db.execute(
         update(SyncMonth)
         .where(SyncMonth.month == month, SyncMonth.reader_saved_at.is_(None))
+        .values(reader_saved_at=datetime.now(UTC))
+    )
+
+
+async def note_reader_spending_save(db: AsyncSession, month: date) -> None:
+    """note_reader_save for a month's spending (2026-12-17 spending from transactions spec §8):
+    called by month_writes for every spending save that is not the job's own, whether or not a
+    figure changed, so the job stops refreshing a month the reader has been in. Never
+    commits."""
+    await db.execute(
+        update(SpendingSyncMonth)
+        .where(SpendingSyncMonth.month == month, SpendingSyncMonth.reader_saved_at.is_(None))
         .values(reader_saved_at=datetime.now(UTC))
     )

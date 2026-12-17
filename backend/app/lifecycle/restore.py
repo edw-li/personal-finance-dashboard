@@ -42,6 +42,8 @@ from app.services.connections.books import (
     mapped_account_names,
     relink_after_restore,
     relink_people_after_restore,
+    relink_spending_after_restore,
+    spending_reference_names,
 )
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.price_service import LAST_REFRESH_KEY, REFRESH_RUNS_KEY
@@ -518,6 +520,9 @@ async def apply_restore(
     # but the ids they hold may name other accounts once the snapshot's rows are in.
     linked_names = await mapped_account_names(db)
     login_people = await login_person_names(db)  # and whose each login is, the same way
+    # And the categories and people the spending tables' decisions, rules and category list
+    # name (2026-12-17 spending from transactions spec §4.7).
+    spending_names = await spending_reference_names(db)
     # (3) One statement. CASCADE reaches nothing outside the set: the trails and users have
     # no FKs INTO the exported tables (user_preferences points the other way, at users).
     names = ", ".join(f'"{name}"' for _, name in EXPORTED_TABLES)
@@ -562,6 +567,7 @@ async def apply_restore(
     # Each connection reference keeps its id, follows its account's name, or is cleared.
     await relink_after_restore(db, linked_names)
     await relink_people_after_restore(db, login_people)
+    await relink_spending_after_restore(db, spending_names)
     # (6) This server's rows come back.
     if preserved_rows:
         await db.execute(
