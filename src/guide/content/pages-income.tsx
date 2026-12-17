@@ -360,7 +360,7 @@ export const INCOME_CARDS: GuideCard[] = [
           'A sold row is then measured at its sale price; every other row at the live quote.',
         ],
         to: '/espp?section=lots',
-        watch: ['A sold lot loses its Model sale link and can no longer be picked as a what-if leg.'],
+        watch: ['A sold lot loses Model sale from its row menu and can no longer be picked as a what-if leg.'],
         keywords: ['sell espp', 'sold lot', 'disposition', 'sale'],
       },
       {

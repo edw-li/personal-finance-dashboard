@@ -1,9 +1,10 @@
 /* Page-scoped rules ONLY (PortfolioPage.css / TaxesPage.css structure). The app-wide
    vocabulary (.page, .card, .eyebrow, .data-table, .badge, .field-input, .button,
    .kpi-row, .stat-tile, .error-banner, .empty-note, .drill-hint, .loading-dim) lives in
-   panels.css and is not redefined here. The form/row-action rules below are deliberate
-   near-twins of portfolio.css's .entry-form/.row-actions: that stylesheet travels with the
-   portfolio panels, and this page must not depend on it happening to be in the bundle. */
+   panels.css and is not redefined here. The form rules below are deliberate near-twins of
+   portfolio.css's .entry-form: that stylesheet travels with the portfolio panels, and this page
+   must not depend on it happening to be in the bundle. The row actions are RowActions' own
+   (rowActions.css). */
 
 .espp-savings {
   display: flex;

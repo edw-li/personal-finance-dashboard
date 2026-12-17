@@ -3,8 +3,9 @@
    hover or keyboard focus inside the row, its space always reserved so nothing moves, and always under
    (hover: none). The kebab's native popover menu holds the rest, the destructive action last in
    --negative ink. Weights: refined.css styles every .button at up to (0,4,0) (its hover, pressed and
-   open washes), panels.css's table rules and portfolio.css's bare `.row-actions button` (globally
-   bundled) reach these buttons too — so the kebab and item rules carry four parts at rest and five in
+   open washes), panels.css's table rules and the pages' own `.row-actions .button` rules (up to
+   (0,3,0): CompPage, EsppPage, PaycheckPage, dividends, settings, roster, categories) reach these
+   buttons too — so the kebab and item rules carry four parts at rest and five in
    a lit state, and win in any load order. */
 
 /* The actions cell is a real table cell (spec §3.1): no `display: flex` on the td, which stepped the
