@@ -37,6 +37,7 @@ from app.api import (
     prices,
     projection,
     spending,
+    spending_feed,
     system,
     taxes,
 )
@@ -178,6 +179,7 @@ app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(assistant_findings.router, prefix="/api/v1")
 app.include_router(connections.router, prefix="/api/v1")
 app.include_router(bank_transactions.router, prefix="/api/v1")
+app.include_router(spending_feed.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
