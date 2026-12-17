@@ -445,7 +445,7 @@ export const TRACKING_CARDS: GuideCard[] = [
     purpose:
       'Where the money went by month and category, the savings rates, and category budgets. The entries themselves come from the monthly update.',
     to: '/spending',
-    views: ['Overview', 'Trends', 'Budgets', 'History'],
+    views: ['Overview', 'Trends', 'Budgets', 'History', 'Transactions'],
     keywords: ['spending', 'budget', 'categories', 'savings rate', 'expenses'],
     tasks: [
       {
