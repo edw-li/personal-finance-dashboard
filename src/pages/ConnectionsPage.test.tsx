@@ -23,6 +23,14 @@ vi.mock('../api/netWorth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/netWorth')>()),
   fetchAccounts: vi.fn(),
 }))
+vi.mock('../api/spendingFeed', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/spendingFeed')>()),
+  fetchSpendingFeed: vi.fn(),
+}))
+vi.mock('../api/spending', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/spending')>()),
+  fetchCategories: vi.fn(),
+}))
 vi.mock('../api/household', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/household')>()),
   fetchHousehold: vi.fn(),
@@ -38,12 +46,15 @@ import {
   syncConnections,
 } from '../api/connections'
 import { fetchHousehold } from '../api/household'
+import { fetchCategories } from '../api/spending'
+import { fetchSpendingFeed } from '../api/spendingFeed'
 import { fetchAccounts } from '../api/netWorth'
 import { clearSnapshots, getSnapshot } from '../api/snapshotCache'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { ConfirmProvider } from '../components/feedback/confirm'
 import { ACCOUNTS, COVERAGE, PEOPLE, external, login, overview } from '../components/settings/connections/fixtures.testing'
 import { markReturning } from '../components/settings/connections/returning'
+import { CATEGORIES, spending } from '../components/settings/connections/spending/spendingFixtures.testing'
 import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
 import ToastProvider from '../components/ToastProvider'
 import { setServerToday } from '../utils/productToday'
@@ -76,6 +87,8 @@ beforeEach(() => {
   vi.mocked(fetchConnections).mockResolvedValue(overview())
   vi.mocked(fetchAccounts).mockResolvedValue(ACCOUNTS)
   vi.mocked(fetchHousehold).mockResolvedValue({ people: PEOPLE, marriage_date: null })
+  vi.mocked(fetchSpendingFeed).mockResolvedValue(spending())
+  vi.mocked(fetchCategories).mockResolvedValue(CATEGORIES)
 })
 
 afterEach(() => {
@@ -122,13 +135,13 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
     expect(screen.queryByRole('button', { name: 'Check for new logins' })).toBeNull()
   })
 
-  it('stands as three cards: the logins, how each account updates, and recording', async () => {
+  it('stands as four cards: the logins, how each account updates, spending, and recording', async () => {
     mount()
     await screen.findByRole('button', { name: 'Read balances now' })
     const cards = [...page().querySelectorAll('.card-grid > section.card')]
-    expect(cards.map((card) => card.id)).toEqual(['logins', 'coverage', 'recording'])
+    expect(cards.map((card) => card.id)).toEqual(['logins', 'coverage', 'spending', 'recording'])
     expect(cards.map((card) => card.querySelector('h2')?.textContent)).toEqual([
-      'Logins', 'How each account updates', 'Recording',
+      'Logins', 'How each account updates', 'Spending', 'Recording',
     ])
     expect(screen.getByRole('link', { name: /Open the Monthly update/ }).getAttribute('href')).toBe('/update')
     expect(screen.getByRole('link', { name: /How connections work/ }).getAttribute('href')).toBe('/guide#page-connections')
@@ -153,6 +166,9 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
     expect(screen.queryByRole('button', { name: /Read balances now/ })).toBeNull()
     // Nothing is set up, so there is no sentence about reads under the title either.
     expect(page().querySelector('.connections-sentence')).toBeNull()
+    // Nor a Spending card, and nothing asked of its routes.
+    expect(document.getElementById('spending')).toBeNull()
+    expect(fetchSpendingFeed).not.toHaveBeenCalled()
   })
 
   it('still lists the logins that exist when neither provider is set up any more', async () => {
@@ -171,6 +187,7 @@ describe('ConnectionsPage — the title row and the sentence under it (§11.1)',
     // Nothing that would call a provider is offered from the title row.
     expect(screen.queryByRole('button', { name: 'Read balances now' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add a login' })).toBeNull()
+    expect(document.getElementById('spending')).toBeNull()
   })
 
   it('reads every login now and says how many were read', async () => {
@@ -731,6 +748,66 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
     expect(list.textContent).toContain('Daily read · 1 of 2 logins read')
     expect(within(list).getByText('Example Card: The bank asked for a new sign-in.')).toBeTruthy()
     expect(within(list).getByText('Recorded Jan 2027 from linked accounts')).toBeTruthy()
+  })
+})
+
+// The Spending card (spending-from-transactions spec §10), as a card of this page.
+describe('ConnectionsPage — the Spending card', () => {
+  it('draws the card when only one provider is set up', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      providers: {
+        plaid: { configured: true, environment: 'production', items_used: 3, items_limit: 10, missing: [] },
+        snaptrade: { configured: false, missing: ['SNAPTRADE_CLIENT_ID'] },
+      },
+    }))
+    mount()
+    expect(await screen.findByRole('table', { name: 'Which accounts count as spending' })).toBeTruthy()
+  })
+
+  it('reads the card again each time the page reads its overview again', async () => {
+    vi.mocked(syncConnections).mockResolvedValue({
+      at: '2027-01-01T14:00:00+00:00', trigger: 'manual', ok: true, duration_ms: 900, month: null, spending: null, error: null, connections: [],
+    })
+    mount()
+    await screen.findByRole('table', { name: 'Which accounts count as spending' })
+    expect(fetchSpendingFeed).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetchSpendingFeed).toHaveBeenCalledTimes(2))
+  })
+
+  it('leaves the logins, coverage and recording cards working when the card cannot be read', async () => {
+    vi.mocked(fetchSpendingFeed).mockRejectedValue(new ApiError('Not available', 503))
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false, auto_record_spending: true })
+    mount()
+    const card = await waitFor(() => {
+      const element = document.getElementById('spending')
+      if (element === null) throw new Error('no card yet')
+      return element
+    })
+    const banner = await within(card).findByRole('alert')
+    expect(banner.textContent).toMatch(/^Couldn't load the spending settings/)
+    // The page's own frame says nothing failed: its overview is in.
+    expect(page().querySelector('.page-frame > .error-banner, .page-frame-body > .error-banner')).toBeNull()
+    expect(screen.getByRole('table', { name: 'Logins and their accounts' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'How each account updates' })).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.checked).toBe(false))
+    expect(screen.getByRole('combobox', { name: 'What Everyday Checking ··1234 fills' })).toBeTruthy()
+  })
+
+  it('names a rule’s person from the household the page already read', async () => {
+    vi.mocked(fetchSpendingFeed).mockResolvedValue(spending({
+      rules: [{
+        id: 5, match: 'merchant', pattern: 'example corp payroll', label: 'Example Corp Payroll',
+        target: 'take_home', category_id: null, person_id: 2, transactions: 4,
+      }],
+    }))
+    mount()
+    expect(await screen.findByText('Example Corp Payroll → Take-home pay, Sam')).toBeTruthy()
+    // The page's one household read serves the card too.
+    expect(fetchHousehold).toHaveBeenCalledTimes(1)
   })
 })
 

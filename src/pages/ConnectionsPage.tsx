@@ -22,6 +22,7 @@ import PendingSignInNotice from '../components/settings/connections/PendingSignI
 import RecentReads from '../components/settings/connections/RecentReads'
 import RecordingSwitch, { type RecordingSetting } from '../components/settings/connections/RecordingSwitch'
 import { takeReturning } from '../components/settings/connections/returning'
+import SpendingCard from '../components/settings/connections/spending/SpendingCard'
 import { useLinking } from '../components/settings/connections/useLinking'
 import { asSentence, failureWords, headSentence, syncResult } from '../components/settings/connections/words'
 import { FeedBanner } from '../components/shell/Feed'
@@ -93,6 +94,8 @@ export default function ConnectionsPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [adding, setAdding] = useState(false)
+  // Bumped by every overview read that lands: the Spending card reads itself again with the page.
+  const [overviewReads, setOverviewReads] = useState(0)
   const seqRef = useRef(0)
   // Each recording switch's last saved answer, and the last read that had started when it came.
   const recordSaved = useRef<Partial<Record<RecordingSetting, { through: number; value: boolean }>>>({})
@@ -119,6 +122,7 @@ export default function ConnectionsPage() {
         setAccounts(roster)
         setPeople(household.people)
         setLoadError(null)
+        setOverviewReads((count) => count + 1)
         // The sidebar's count is this list's length (shell/navTasks): written from every overview, so
         // the mark beside the page and the notice on it are one answer.
         setSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT, { count: current.attention.length })
@@ -252,13 +256,14 @@ export default function ConnectionsPage() {
           error: loadError,
           retry: () => void load(),
         }}
-        // The page's own shape: logins, how each account updates, recording.
+        // The page's own shape: logins, how each account updates, spending, recording.
         skeleton={{
           tiles: 0,
           cards: [
             { span: 12, height: 300 },
             { span: 12, height: 420 },
-            { span: 12, height: 110 },
+            { span: 12, height: 260 },
+            { span: 12, height: 170 },
           ],
         }}
       >
@@ -323,6 +328,7 @@ export default function ConnectionsPage() {
                   )}
                 </section>
                 <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
+                <SpendingCard people={people} refreshKey={overviewReads} />
                 <section className="card span-12" id="recording" aria-labelledby="connections-recording-title">
                   <h2 className="eyebrow" id="connections-recording-title">Recording</h2>
                   {RECORDING_SWITCHES.map((recording) => (

@@ -12,6 +12,16 @@ vi.mock('../../../api/netWorth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/netWorth')>()),
   fetchAccounts: vi.fn(),
 }))
+// The page's Spending card reads its own routes; these suites are about the logins, so its read is
+// left waiting rather than sent anywhere.
+vi.mock('../../../api/spendingFeed', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/spendingFeed')>()),
+  fetchSpendingFeed: vi.fn(() => new Promise(() => {})),
+}))
+vi.mock('../../../api/spending', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/spending')>()),
+  fetchCategories: vi.fn(() => new Promise(() => {})),
+}))
 vi.mock('../../../api/household', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/household')>()),
   fetchHousehold: vi.fn(),
