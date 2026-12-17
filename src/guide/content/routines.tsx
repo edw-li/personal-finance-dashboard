@@ -81,7 +81,7 @@ export const ROUTINE_CARDS: GuideCard[] = [
           'A mark goes while its box holds another amount and comes back with the same one; take-home’s reads like “From 4 pay deposits”.',
           'On a month filled from transactions, placing one moves the boxes you have not typed in; a box you typed in keeps your figure.',
           'With two or more people, take-home fills only once every pay deposit has a person.',
-          'On a month you typed yourself, “3 categories differ from your transactions.” offers **Use the transactions**: it fills those boxes and saves nothing.',
+          'On a month you typed yourself, “3 categories differ from your transactions.” offers **Use the transactions**: it fills the boxes you have not typed in and saves nothing.',
           'A month recorded on the 5th says “Recorded automatically on Dec 5 from your transactions.” It is still yours to save or confirm.',
           'Once you start a breakdown, enter an amount for everyone, including 0 for no take-home. Leave everyone blank if take-home is not recorded.',
           'Older months keep their saved household total until you replace it with individual amounts; no historical breakdown is guessed.',

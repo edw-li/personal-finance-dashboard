@@ -215,8 +215,11 @@ an import, a restore, an undo). It never touches a month you typed in or closed,
 reviewed, and never records any month but the last one. The month reads as **partly entered** until you
 save it again or confirm it is complete: the Monthly update's Spending step opens on the figures, each
 with a quiet mark ("31 transactions") that opens the transactions behind it, and **Review transactions**
-opens the whole list. On a month you typed yourself, **Use the transactions** offers the figures that
-differ, as edits you can still change, and saves nothing.
+opens the list, on whatever still needs a category first. On a month you typed yourself, **Use the
+transactions** offers the figures that differ, as edits you can still change, and saves nothing; a figure
+you have typed in on that visit is left as you typed it. Figures filled in from transactions count for
+nothing until the Spending step is saved: until then the Review step does not treat the month's spending
+as entered and will not close the month.
 
 **Take-home.** Pay deposits (Plaid's salary and wages categories, or whatever you place as take-home)
 give take-home. In a household of one, the job records the household figure. In a household of two or
@@ -240,7 +243,9 @@ transactions when you open it; nothing is written until you save.
   login was linked).
 
 **Add a transaction**, in the transactions list (the Spending page's **Transactions** view, or the
-Monthly update's transactions dialog), covers those; or type the month's figure as before.
+Monthly update's transactions dialog), covers those; or type the month's figure as before. Money spent
+is typed as a positive amount and a refund as a negative one; pay added this way is typed as the amount
+received.
 
 **Privacy and storage.** Transactions live in the dashboard's own database (six new tables). They are
 left out of the export files and snapshots, as the connection tables are; their descriptions are never
