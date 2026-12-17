@@ -16,12 +16,17 @@ Four families, in the order they are tried:
   it bought, and OTHER says less.
 - **Everything else**: the first of the reader's categories whose name holds one of the
   code's keywords as a word or a word's beginning, keywords tried in order, so "grocer" finds
-  "Groceries" and not "Ungrocery".
+  "Groceries" and not "Ungrocery". A keyword of three letters or fewer must be the whole word
+  or it with a plain plural ("pet", "pets"): as a beginning it would find "Petrol", "Care" for
+  "car", "Emergency Fund" for "fun" and "Taxi" for "tax".
 """
 
 from collections.abc import Sequence
 
 from app.services.connections.placing import normalise
+
+# Keywords this long or shorter match whole words (and plain plurals) only.
+SHORT_KEYWORD = 3
 
 PAY = frozenset({"INCOME_SALARY", "INCOME_WAGES"})
 # Every detailed code under these is never spending, whatever Plaid adds to them later.
@@ -100,8 +105,14 @@ def _family(primary: str | None, detailed: str | None) -> tuple[bool, str | None
     return False, None
 
 
+def _word_matches(keyword: str, word: str) -> bool:
+    if len(keyword) <= SHORT_KEYWORD:
+        return word in (keyword, f"{keyword}s", f"{keyword}es")
+    return word.startswith(keyword)
+
+
 def _matches(keyword: str, name: str) -> bool:
-    return any(word.startswith(keyword) for word in normalise(name).split())
+    return any(_word_matches(keyword, word) for word in normalise(name).split())
 
 
 def suggest(

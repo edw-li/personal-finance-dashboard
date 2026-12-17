@@ -221,7 +221,7 @@ def test_a_keyword_does_not_match_inside_a_word():
 
 
 def test_a_keyword_that_is_a_whole_word_of_a_two_word_name():
-    assert suggest("FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANT", [(5, "Eating Out")]) == (
+    assert suggest("FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANT", [(5, "Dining Out")]) == (
         "category",
         5,
     )
@@ -353,3 +353,62 @@ def test_every_keyword_is_already_normalised():
 )
 def test_category_words(primary, detailed, expected):
     assert category_words(primary, detailed) == expected
+
+
+# --- short keywords match whole words -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("primary", "detailed", "name"),
+    [
+        ("TRANSPORTATION", "TRANSPORTATION_PARKING", "Personal Care"),
+        ("TRANSPORTATION", "TRANSPORTATION_PARKING", "Gift Cards"),
+        ("ENTERTAINMENT", "ENTERTAINMENT_MUSIC_AND_AUDIO", "Emergency Fund"),
+        ("GOVERNMENT_AND_NON_PROFIT", "GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT", "Taxi"),
+        ("MEDICAL", "MEDICAL_VETERINARY_SERVICES", "Veterans"),
+        ("GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_PET_SUPPLIES", "Petrol"),
+        ("BANK_FEES", "BANK_FEES_ATM_FEES", "Feed"),
+    ],
+)
+def test_a_short_keyword_does_not_match_a_longer_word(primary, detailed, name):
+    assert suggest(primary, detailed, [(1, name)]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("primary", "detailed", "name"),
+    [
+        ("TRANSPORTATION", "TRANSPORTATION_PARKING", "Car"),
+        ("TRANSPORTATION", "TRANSPORTATION_PARKING", "Cars"),
+        ("TRANSPORTATION", "TRANSPORTATION_GAS", "Gas"),
+        ("TRANSPORTATION", "TRANSPORTATION_GAS", "Gases"),
+        ("GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_PET_SUPPLIES", "Pets"),
+        ("GENERAL_SERVICES", "GENERAL_SERVICES_CHILDCARE", "Kids"),
+        ("BANK_FEES", "BANK_FEES_ATM_FEES", "Fees"),
+        ("GOVERNMENT_AND_NON_PROFIT", "GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT", "Taxes"),
+        ("GOVERNMENT_AND_NON_PROFIT", "GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT", "Tax"),
+        ("PERSONAL_CARE", "PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS", "Gym membership"),
+        ("FOOD_AND_DRINK", "FOOD_AND_DRINK_RESTAURANT", "Eat out"),
+        ("ENTERTAINMENT", "ENTERTAINMENT_MUSIC_AND_AUDIO", "Fun money"),
+    ],
+)
+def test_a_short_keyword_matches_its_word_and_plain_plurals(primary, detailed, name):
+    assert suggest(primary, detailed, [(1, name)]) == ("category", 1)
+
+
+@pytest.mark.parametrize(
+    ("primary", "detailed", "name"),
+    [
+        ("RENT_AND_UTILITIES", "RENT_AND_UTILITIES_RENT", "Rental"),
+        ("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "Groceries"),
+        ("GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_OTHER_GENERAL_MERCHANDISE", "Miscellaneous"),
+        ("RENT_AND_UTILITIES", "RENT_AND_UTILITIES_WATER", "Utilities"),
+        ("TRANSPORTATION", "TRANSPORTATION_PUBLIC_TRANSIT", "Commuting"),
+    ],
+)
+def test_a_keyword_of_four_letters_or_more_still_matches_a_words_beginning(primary, detailed, name):
+    assert suggest(primary, detailed, [(1, name)]) == ("category", 1)
+
+
+def test_with_no_auto_category_transport_skips_a_care_category():
+    categories = [(1, "Personal Care"), (2, "Cars & Gas")]
+    assert suggest("TRANSPORTATION", "TRANSPORTATION_GAS", categories) == ("category", 2)
