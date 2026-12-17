@@ -647,7 +647,7 @@ placements. Newest first, then by id. `limit` is 1 to 500.
                  "name": "Everyday Checking", "mask": "1234"},
      "plaid_category": "Food and drink · Groceries",
      "placement": {"target": "category", "category_id": 4, "person_id": null, "how": "suggested",
-                   "rule_id": null},
+                   "rule_id": null, "rule_label": null},
      "decided": false,
      "rule_offer": {"match": "merchant", "pattern": "example market", "label": "Example Market"}}
   ]
@@ -656,7 +656,8 @@ placements. Newest first, then by id. `limit` is 1 to 500.
 
 `counts` ignores every filter but the month (they are the tabs' numbers); `total` is the filtered count.
 `first_month` and `last_month` bound the months that have any transaction (both null when none is stored).
-`plaid_category` is null for one added by hand.
+`plaid_category` is null for one added by hand. `placement.rule_label` is the placing rule's label (or its
+pattern when it has none), null unless a rule placed the transaction.
 `rule_offer` is the rule the reader could make from this transaction: by merchant when it has one, else by
 `rule_pattern(description)` when that is at least three characters, else null. `source` is `feed` or `hand`;
 `account` is null for `hand`.

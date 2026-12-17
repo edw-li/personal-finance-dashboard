@@ -30,6 +30,9 @@ describe('how a transaction was placed', () => {
       .toEqual({ text: 'You chose this', attention: false })
     expect(howWords(txn({ placement: { target: 'category', category_id: 4, person_id: null, how: 'rule', rule_id: 3 } })))
       .toEqual({ text: 'Your rule for Example Market', attention: false })
+    // The server's own words for the rule win: a text rule can place what would offer a merchant rule.
+    expect(howWords(txn({ placement: { target: 'category', category_id: 4, person_id: null, how: 'rule', rule_id: 8, rule_label: 'city water' } })))
+      .toEqual({ text: 'Your rule for city water', attention: false })
     expect(howWords(txn({ placement: { target: 'category', category_id: 4, person_id: null, how: 'list', rule_id: null } })))
       .toEqual({ text: 'Plaid calls it Groceries', attention: false })
     expect(howWords(txn())).toEqual({ text: 'Plaid calls it Groceries (suggested match)', attention: false })

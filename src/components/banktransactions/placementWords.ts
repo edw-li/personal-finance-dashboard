@@ -45,9 +45,12 @@ export function howWords(txn: BankTransaction): { text: string; attention: boole
     case 'you':
       return { text: 'You chose this', attention: false }
     case 'rule':
-      // The list does not carry the rule's own label; the rule this transaction offers is the one made
-      // from it, and its label names the merchant (or the words) every such rule matched.
-      return { text: `Your rule for ${txn.rule_offer?.label ?? transactionName(txn)}`, attention: false }
+      // The rule's own words when the server sends them: a text rule can place a transaction that
+      // would itself offer a merchant rule, and naming that merchant would name the wrong rule.
+      return {
+        text: `Your rule for ${txn.placement.rule_label ?? txn.rule_offer?.label ?? transactionName(txn)}`,
+        attention: false,
+      }
     case 'list':
     case 'suggested': {
       const suffix = txn.placement.how === 'suggested' ? ' (suggested match)' : ''

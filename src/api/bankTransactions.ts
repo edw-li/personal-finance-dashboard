@@ -19,6 +19,8 @@ export interface Placement {
   person_id: number | null
   how: PlacementHow
   rule_id: number | null
+  /** The placing rule in words (its merchant or description as written); null unless a rule placed it. */
+  rule_label?: string | null
 }
 
 /** The rule the reader could make from a transaction. */
