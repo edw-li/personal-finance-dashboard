@@ -225,6 +225,49 @@ async def test_logins_maps_an_authorization_and_its_account():
     assert only.as_of == datetime(2026, 12, 16, 21, 5, tzinfo=UTC)
 
 
+async def test_an_account_in_the_older_shape_is_read_too():
+    """The same facts under SnapTrade's older names: the login id as `brokerage_authorization`,
+    the total as `balance.total`, the refresh under `sync_status.holdings`. The account number
+    that shape carries in full is never read."""
+    older = {
+        "id": "acct-2",
+        "brokerage_authorization": "auth-1",
+        "name": "Example Rollover",
+        "number": "000111222333",
+        "raw_type": "IRA",
+        "balance": {"total": {"amount": 880.5, "currency": "USD"}},
+        "sync_status": {
+            "transactions": {"last_successful_sync": "2026-12-01T00:00:00Z"},
+            "holdings": {
+                "initial_sync_completed": True,
+                "last_successful_sync": "2026-12-16T03:10:00Z",
+            },
+        },
+    }
+    (login,) = await client(listing([authorization()], [older])).logins()
+    (only,) = login.accounts
+    assert (only.external_id, only.name, only.subtype) == ("acct-2", "Example Rollover", "IRA")
+    assert (only.balance, only.currency) == (Decimal("880.50"), "USD")
+    assert only.as_of == datetime(2026, 12, 16, 3, 10, tzinfo=UTC)
+    assert only.mask is None
+    assert "000111222333" not in repr(only)
+
+
+async def test_the_newer_fields_win_where_an_account_has_both():
+    both = snap_account(
+        brokerage_authorization="auth-9",
+        name="Older Name",
+        balance={"total": {"amount": 1.0, "currency": "CAD"}},
+    )
+    (login,) = await client(listing([authorization()], [both])).logins()
+    (only,) = login.accounts
+    assert (only.name, only.balance, only.currency) == (
+        "Example Individual",
+        Decimal("1234.56"),
+        "USD",
+    )
+
+
 async def test_accounts_join_their_login_and_an_orphan_is_dropped():
     recorder = listing(
         [authorization(id="auth-1"), authorization(id="auth-2", brokerage={"name": "Other"})],

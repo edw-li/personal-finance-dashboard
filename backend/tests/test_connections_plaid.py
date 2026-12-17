@@ -29,7 +29,11 @@ class Recorder:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        return self.answers[request.url.path]
+        path = request.url.path
+        if path == "/item/get" and path not in self.answers:
+            # Every fetch asks when the Item was last refreshed; Plaid not saying is the default.
+            return ok({"item": {"item_id": "item-1"}, "status": None, "request_id": "req-1"})
+        return self.answers[path]
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -118,6 +122,7 @@ async def test_every_call_is_a_json_post_with_the_keys_in_the_body_never_the_url
         "/link/token/create",
         "/item/public_token/exchange",
         "/accounts/get",
+        "/item/get",
         "/item/remove",
     ]
     for index, request in enumerate(recorder.requests):
@@ -279,6 +284,10 @@ async def test_fetch_maps_the_login_and_its_accounts():
 
 
 async def test_fetch_falls_back_from_current_to_available_to_none():
+    """Only a deposit account's `available` can stand in for a missing `current`: a card's is
+    its unused credit and a brokerage account's its withdrawable cash, and either recorded as
+    the balance would be a wrong figure marked as read."""
+    only_available = {"current": None, "available": 7400.0}
     recorder = Recorder(
         {
             "/accounts/get": accounts_answer(
@@ -288,6 +297,10 @@ async def test_fetch_falls_back_from_current_to_available_to_none():
                     account(account_id="c", balances={}),
                     account(account_id="d", balances=None),
                     account(account_id="e", balances={"current": 0, "available": 70}),
+                    account(account_id="card", type="credit", balances=only_available),
+                    account(account_id="loan", type="loan", balances=only_available),
+                    account(account_id="brokerage", type="investment", balances=only_available),
+                    account(account_id="untyped", type=None, balances=only_available),
                 ]
             )
         }
@@ -302,6 +315,10 @@ async def test_fetch_falls_back_from_current_to_available_to_none():
         "c": None,
         "d": None,
         "e": Decimal("0.00"),
+        "card": None,
+        "loan": None,
+        "brokerage": None,
+        "untyped": None,
     }
 
 
@@ -410,6 +427,109 @@ async def test_an_item_error_of_login_required_in_a_200_answer_marks_reconnect()
     assert login.detail
     assert "developers" not in login.detail
     assert len(login.accounts) == 1
+
+
+@pytest.mark.parametrize("code", ["INSTITUTION_NO_LONGER_SUPPORTED", "ITEM_LOCKED", "NO_ACCOUNTS"])
+async def test_any_other_item_error_in_a_200_answer_marks_the_login_broken(code):
+    """Plaid still answers 200 with the balances it held before the Item went wrong."""
+    recorder = Recorder(
+        {
+            "/accounts/get": accounts_answer(
+                [account()],
+                error={
+                    "error_type": "ITEM_ERROR",
+                    "error_code": code,
+                    "error_message": "detail for developers",
+                    "display_message": None,
+                },
+            )
+        }
+    )
+    login = await client(recorder).fetch(ACCESS_TOKEN)
+    assert (login.broken, login.needs_reconnect) == (True, False)
+    assert login.detail and "developers" not in login.detail
+    assert len(login.accounts) == 1
+    # A login that will not be read is not asked how fresh it is.
+    assert [r.url.path for r in recorder.requests] == ["/accounts/get"]
+
+
+@pytest.mark.parametrize("code", ["PENDING_EXPIRATION", "PENDING_DISCONNECT"])
+async def test_a_warning_about_a_login_that_still_refreshes_is_not_broken(code):
+    recorder = Recorder(
+        {
+            "/accounts/get": accounts_answer(
+                [account()], error={"error_code": code, "display_message": None}
+            )
+        }
+    )
+    login = await client(recorder).fetch(ACCESS_TOKEN)
+    assert (login.broken, login.needs_reconnect) == (False, False)
+    assert [r.url.path for r in recorder.requests] == ["/accounts/get", "/item/get"]
+
+
+async def test_a_login_needing_a_sign_in_is_not_asked_how_fresh_it_is():
+    recorder = Recorder(
+        {
+            "/accounts/get": accounts_answer(
+                [account()], error={"error_code": "ITEM_LOGIN_REQUIRED", "display_message": None}
+            )
+        }
+    )
+    login = await client(recorder).fetch(ACCESS_TOKEN)
+    assert (login.needs_reconnect, login.broken, login.refreshed_at) == (True, False, None)
+    assert [r.url.path for r in recorder.requests] == ["/accounts/get"]
+
+
+def item_status(**products) -> httpx.Response:
+    return ok({"item": {"item_id": "item-1"}, "status": products, "request_id": "req-1"})
+
+
+async def test_fetch_reports_plaids_latest_successful_refresh():
+    recorder = Recorder(
+        {
+            "/accounts/get": accounts_answer([account()]),
+            "/item/get": item_status(
+                transactions={
+                    "last_successful_update": "2026-12-14T08:00:00Z",
+                    "last_failed_update": "2026-12-16T08:00:00Z",
+                },
+                investments={"last_successful_update": "2026-12-15T21:30:00Z"},
+                last_webhook={"sent_at": "2026-12-17T00:00:00Z", "code_sent": "DEFAULT_UPDATE"},
+            ),
+        }
+    )
+    login = await client(recorder).fetch(ACCESS_TOKEN)
+    # The later of the two products' successes; a failed update and a webhook are not refreshes.
+    assert login.refreshed_at == datetime(2026, 12, 15, 21, 30, tzinfo=UTC)
+    assert recorder.body()["access_token"] == ACCESS_TOKEN
+    assert login.broken is False
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"item": {}, "status": None},
+        {"item": {}},
+        {"item": {}, "status": {"transactions": None, "investments": {}}},
+        {"item": {}, "status": {"transactions": {"last_successful_update": None}}},
+        {"item": {}, "status": {"transactions": {"last_successful_update": "not a time"}}},
+        {"item": {}, "status": "ok"},
+    ],
+)
+async def test_a_refresh_plaid_does_not_report_is_unknown_not_an_error(answer):
+    recorder = Recorder({"/accounts/get": accounts_answer([account()]), "/item/get": ok(answer)})
+    login = await client(recorder).fetch(ACCESS_TOKEN)
+    assert login.refreshed_at is None
+    assert len(login.accounts) == 1
+
+
+async def test_a_refresh_question_plaid_cannot_answer_fails_the_read():
+    """Without the answer the balances cannot be told from stale ones: nothing is read today."""
+    recorder = Recorder(
+        {"/accounts/get": accounts_answer([account()]), "/item/get": httpx.Response(503)}
+    )
+    with pytest.raises(ProviderUnavailable):
+        await client(recorder).fetch(ACCESS_TOKEN)
 
 
 async def test_an_item_with_no_institution_name_still_has_a_name():

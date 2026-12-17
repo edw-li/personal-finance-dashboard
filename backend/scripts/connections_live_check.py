@@ -39,12 +39,14 @@ def _verify() -> str | bool:
 def _describe(login: ProviderLogin) -> str:
     kinds = Counter(account.kind for account in login.accounts)
     with_balance = sum(1 for account in login.accounts if account.balance is not None)
-    status = "needs reconnect" if login.needs_reconnect else "active"
+    status = "needs reconnect" if login.needs_reconnect else "broken" if login.broken else "active"
     kind_list = ", ".join(f"{kind} x{count}" for kind, count in sorted(kinds.items())) or "none"
+    dated = sum(1 for account in login.accounts if account.as_of is not None)
     return (
         f"{status}; {len(login.accounts)} accounts ({kind_list}); "
-        f"{with_balance} with a balance; consent expiry "
-        f"{'set' if login.consent_expires_at else 'not set'}"
+        f"{with_balance} with a balance; {dated} with a refresh date of their own; "
+        f"login refreshed {'at a known time' if login.refreshed_at else 'time not reported'}; "
+        f"consent expiry {'set' if login.consent_expires_at else 'not set'}"
     )
 
 

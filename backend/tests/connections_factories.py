@@ -201,10 +201,13 @@ Answer = dict | httpx.Response | Callable[[], Any]
 class FakeProviders:
     """One MockTransport for both providers. `plaid[token]` answers /accounts/get for that
     access token (a dict is a 200 body, a Response is sent as is, a callable is called and may
-    raise); `authorizations` and `snaptrade_accounts` answer SnapTrade's two listing calls."""
+    raise); `plaid_refreshed[token]` is when Plaid says it last refreshed that login (an ISO
+    string; absent = Plaid does not say); `authorizations` and `snaptrade_accounts` answer
+    SnapTrade's two listing calls."""
 
     def __init__(self) -> None:
         self.plaid: dict[str, Answer] = {}
+        self.plaid_refreshed: dict[str, str] = {}
         self.authorizations: list[dict] | httpx.Response = []
         self.snaptrade_accounts: list[dict] = []
         self.requests: list[httpx.Request] = []
@@ -219,7 +222,16 @@ class FakeProviders:
         self.requests.append(request)
         if request.url.host.endswith("plaid.com"):
             body = json.loads(request.content)
-            answer = self.plaid.get(body.get("access_token"))
+            token = body.get("access_token")
+            if request.url.path == "/item/get":
+                refreshed = self.plaid_refreshed.get(token)
+                status = (
+                    None
+                    if refreshed is None
+                    else {"transactions": {"last_successful_update": refreshed}}
+                )
+                return httpx.Response(200, json={"item": {}, "status": status})
+            answer = self.plaid.get(token)
             if answer is None:
                 return plaid_error("ITEM_NOT_FOUND")
             return _respond(answer)

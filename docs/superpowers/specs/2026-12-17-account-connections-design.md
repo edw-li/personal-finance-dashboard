@@ -272,6 +272,8 @@ class ProviderLogin:          # one login as the provider describes it now
     detail: str | None
     consent_expires_at: datetime | None
     accounts: tuple[ProviderAccount, ...]
+    broken: bool = False                 # an error state signing in again does not mend: listed, not read
+    refreshed_at: datetime | None = None  # when the provider last refreshed the login; None = not said
 
 class ProviderError(Exception):        # .code, .message (reader-safe), .status
 class ReconnectRequired(ProviderError)  # the reader must sign in again
@@ -312,9 +314,16 @@ No `redirect_uri` and no `webhook`: desktop web runs OAuth in a popup (Plaid doc
 properly on web even if you don't set up a redirect URI"), and the daily read stands in for webhooks. Linking
 from a phone browser is not supported in this version; the card says to use a desktop browser.
 
-`fetch` mapping: `balance` is `balances.current`, else `balances.available`, else `None`; `currency` is
-`iso_currency_code` or `unofficial_currency_code`; `kind` is `type`; `consent_expires_at` and the institution
-come from the response's `item`. `item.error` with code `ITEM_LOGIN_REQUIRED` marks `needs_reconnect`.
+`fetch` mapping: `balance` is `balances.current`; when that is null a *depository* account falls back to
+`balances.available`, and every other kind has no balance (a card's `available` is its unused credit and a
+brokerage account's its withdrawable cash, not the balance); `currency` is `iso_currency_code` or
+`unofficial_currency_code`; `kind` is `type`; `consent_expires_at` and the institution come from the
+response's `item`. `item.error` with code `ITEM_LOGIN_REQUIRED` marks `needs_reconnect`; any other code marks
+the login `broken`, except `PENDING_EXPIRATION` and `PENDING_DISCONNECT`, which warn about a login Plaid is
+still refreshing. For a login that is neither, `fetch` also asks `/item/get` (free) and reports
+`refreshed_at`: the later `last_successful_update` of `status.transactions` and `status.investments`, or
+`None` when Plaid reports neither. `/accounts/get` answers 200 with the balances of Plaid's last refresh
+however old they are, so this is the only way to tell a reading from a leftover.
 
 Error mapping: `ITEM_LOGIN_REQUIRED`, `PENDING_EXPIRATION`, `PENDING_DISCONNECT`, `INVALID_ACCESS_TOKEN`,
 `ITEM_NOT_FOUND`, `ACCESS_NOT_GRANTED`, `USER_PERMISSION_REVOKED` → `ReconnectRequired`. HTTP 5xx, 429,
@@ -352,7 +361,10 @@ signature = base64.b64encode(hmac.new(consumer_key.encode(), message.encode(), h
 `connection_id` and gives `external_id` (`id`), `name` (`display_name`, else `raw_type`, else "Account"),
 `mask` (`masked_account_number`), `kind`, `subtype` (`raw_type`), `balance` (`net_value.amount`), `currency`
 (`net_value.currency`, a string or an object with `code`), `as_of` (the newest timestamp found under
-`sync_status.balances`, else `None`). The old `GET /accounts` is retired and is not used.
+`sync_status.balances`, else under `sync_status.holdings`, else `None`). Where an account lacks the newer
+field, the older shape's name for the same fact is read instead: `brokerage_authorization` for the login id,
+`name` for the name, `balance.total` for the total. The older shape's full account `number` is never read.
+The old `GET /accounts` is retired and is not used.
 
 Parsing is defensive: every field is optional, an account without an id is skipped, and an unexpected shape is
 a `ProviderError` for that login, not a crash. The first live account object's *key names* (never values) are
@@ -382,7 +394,12 @@ Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTr
    write today's reading for every account with a balance; refresh `last_balance`. A login the provider says
    needs signing in again is listed but not read: its accounts are upserted, but no reading is written and
    `last_synced_at` does not move, because the balances a provider still answers for it are from before it
-   lost access. Its line in the run record is not ok and carries the sentence.
+   lost access. Its line in the run record is not ok and carries the sentence. The same holds for a login the
+   provider reports `broken` (status `error`). A balance the provider last refreshed more than 3 days ago (the
+   account's `as_of`, else the login's `refreshed_at`; unknown counts as fresh) is not written either: dated
+   today it would be recorded on the 1st as read that day. A login that lists accounts but yields no reading
+   at all (every balance missing or stale) becomes `error` with a sentence saying which, and is not ok in
+   the run record; one with no accounts at all stays `active`.
 6. Each login commits on its own, so one failure loses nothing already read.
 7. Delete readings older than 730 days.
 8. Automatic recording (§9), when enabled.

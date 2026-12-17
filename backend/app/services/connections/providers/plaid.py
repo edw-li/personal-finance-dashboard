@@ -54,6 +54,10 @@ RECONNECT_CODES = frozenset(
         "USER_PERMISSION_REVOKED",
     }
 )
+# Item states Plaid warns about while it is still refreshing the login: read on.
+STILL_READING_CODES = frozenset({"PENDING_EXPIRATION", "PENDING_DISCONNECT"})
+# The products whose last successful update says how old the cached balances are.
+REFRESHED_PRODUCTS = ("transactions", "investments")
 UNAVAILABLE_CODES = frozenset(
     {
         "INSTITUTION_DOWN",
@@ -145,7 +149,13 @@ class PlaidClient:
         return _required_str(answer, "access_token"), _required_str(answer, "item_id")
 
     async def fetch(self, access_token: str) -> ProviderLogin:
-        """The login and its accounts with their cached balances (`/accounts/get`, free)."""
+        """The login and its accounts with their cached balances (`/accounts/get`, free), and
+        when Plaid last refreshed them (`/item/get`, free).
+
+        The balances are whatever Plaid held at its last refresh of the Item. An Item in an
+        error state is not being refreshed, and one whose refreshes have quietly stopped still
+        answers 200 with the old figures, so the login says both: the sync reads neither.
+        """
         answer = await self._post("/accounts/get", {"access_token": access_token})
         accounts = answer.get("accounts")
         item = answer.get("item")
@@ -156,12 +166,16 @@ class PlaidClient:
             raise _bad_answer()
 
         needs_reconnect = False
+        broken = False
         detail = None
         item_error = item.get("error")
         if isinstance(item_error, dict) and item_error.get("error_code"):
             code = str(item_error["error_code"])
             detail = _reader_message(code, item_error.get("display_message"))
             needs_reconnect = code == "ITEM_LOGIN_REQUIRED"
+            broken = not needs_reconnect and code not in STILL_READING_CODES
+        # Not asked for a login that will not be read anyway.
+        refreshed_at = None if needs_reconnect or broken else await self._refreshed_at(access_token)
 
         return ProviderLogin(
             external_id=item_id,
@@ -173,7 +187,25 @@ class PlaidClient:
             accounts=tuple(
                 parsed for raw in accounts if (parsed := _parse_account(raw)) is not None
             ),
+            broken=broken,
+            refreshed_at=refreshed_at,
         )
+
+    async def _refreshed_at(self, access_token: str) -> datetime | None:
+        """The latest successful product update Plaid reports for the Item, or None when it
+        reports none (a login made a moment ago has not finished its first)."""
+        answer = await self._post("/item/get", {"access_token": access_token})
+        status = answer.get("status")
+        if not isinstance(status, dict):
+            return None
+        updates = []
+        for product in REFRESHED_PRODUCTS:
+            state = status.get(product)
+            if isinstance(state, dict):
+                updated = parse_timestamp(state.get("last_successful_update"))
+                if updated is not None:
+                    updates.append(updated)
+        return max(updates, default=None)
 
     async def remove(self, access_token: str) -> None:
         await self._post("/item/remove", {"access_token": access_token})
@@ -231,17 +263,20 @@ def _parse_account(raw: object) -> ProviderAccount | None:
     balances = raw.get("balances")
     if not isinstance(balances, dict):
         balances = {}
-    # `current` is the ledger balance (owed, for credit and loans); `available` is the fallback
-    # when an institution reports only that. A current of zero is a real zero and wins.
+    kind = (optional_str(raw.get("type")) or "other").lower()
+    # `current` is the ledger balance (owed, for credit and loans). A current of zero is a real
+    # zero and wins. `available` stands in for a missing current on a deposit account only:
+    # on a card it is the unused credit and on a brokerage account the cash that can be
+    # withdrawn, neither of them the balance.
     balance = parse_money(balances.get("current"))
-    if balance is None and balances.get("current") is None:
+    if balance is None and balances.get("current") is None and kind == "depository":
         balance = parse_money(balances.get("available"))
     return ProviderAccount(
         external_id=external_id,
         name=optional_str(raw.get("name")) or optional_str(raw.get("official_name")) or "Account",
         official_name=optional_str(raw.get("official_name")),
         mask=optional_str(raw.get("mask")),
-        kind=(optional_str(raw.get("type")) or "other").lower(),
+        kind=kind,
         subtype=optional_str(raw.get("subtype")),
         currency=optional_str(balances.get("iso_currency_code"))
         or optional_str(balances.get("unofficial_currency_code")),

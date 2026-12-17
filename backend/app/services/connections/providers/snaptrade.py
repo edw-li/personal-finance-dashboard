@@ -124,7 +124,11 @@ class SnapTradeClient:
         for raw in results:
             if not isinstance(raw, dict):
                 continue
-            login_id = optional_str(raw.get("connection_id"))
+            # `brokerage_authorization` is the same id under the name SnapTrade's older account
+            # shape gives it.
+            login_id = optional_str(raw.get("connection_id")) or optional_str(
+                raw.get("brokerage_authorization")
+            )
             account = _parse_account(raw)
             if login_id is not None and account is not None:
                 accounts_by_login.setdefault(login_id, []).append(account)
@@ -199,18 +203,29 @@ def _parse_account(raw: dict[str, Any]) -> ProviderAccount | None:
     external_id = optional_str(raw.get("id"))
     if external_id is None:
         return None
+    # The account's total is `net_value`; SnapTrade's older shape carries the same figure as
+    # `balance.total`, read only when `net_value` is absent.
     net_value = raw.get("net_value")
     if not isinstance(net_value, dict):
-        net_value = {}
+        balance = raw.get("balance")
+        total = balance.get("total") if isinstance(balance, dict) else None
+        net_value = total if isinstance(total, dict) else {}
     currency = net_value.get("currency")
     if isinstance(currency, dict):
         currency = currency.get("code")
+    # When SnapTrade last refreshed the account: the balance sync where it reports one, the
+    # holdings sync otherwise (the total is the holdings' value).
     sync_status = raw.get("sync_status")
-    balances_sync = sync_status.get("balances") if isinstance(sync_status, dict) else None
+    if not isinstance(sync_status, dict):
+        sync_status = {}
+    balances_sync = sync_status.get("balances") or sync_status.get("holdings")
     raw_type = optional_str(raw.get("raw_type"))
     return ProviderAccount(
         external_id=external_id,
-        name=optional_str(raw.get("display_name")) or raw_type or "Account",
+        name=optional_str(raw.get("display_name"))
+        or optional_str(raw.get("name"))
+        or raw_type
+        or "Account",
         official_name=None,
         mask=optional_str(raw.get("masked_account_number")),
         kind=(optional_str(raw.get("kind")) or "other").lower(),
@@ -241,16 +256,22 @@ def _log_account_keys(results: list) -> None:
     if first is None:
         return
     _account_keys_logged = True
+
+    # Field NAMES only, one level down where the parser looks: enough to see at once whether a
+    # real answer has the shape the parser expects, and nothing of anyone's account.
+    def names(value: object) -> object:
+        return sorted(map(str, value)) if isinstance(value, dict) else type(value).__name__
+
     sync_status = first.get("sync_status")
-    balances_sync = sync_status.get("balances") if isinstance(sync_status, dict) else None
-    net_value = first.get("net_value")
     logger.info(
-        "SnapTrade account fields: %s; net_value fields: %s; sync_status.balances fields: %s",
-        sorted(map(str, first)),
-        sorted(map(str, net_value)) if isinstance(net_value, dict) else type(net_value).__name__,
-        sorted(map(str, balances_sync))
-        if isinstance(balances_sync, dict)
-        else type(balances_sync).__name__,
+        "SnapTrade account fields: %s; net_value fields: %s; balance fields: %s; "
+        "sync_status fields: %s",
+        names(first),
+        names(first.get("net_value")),
+        names(first.get("balance")),
+        {str(key): names(inner) for key, inner in sync_status.items()}
+        if isinstance(sync_status, dict)
+        else type(sync_status).__name__,
     )
 
 

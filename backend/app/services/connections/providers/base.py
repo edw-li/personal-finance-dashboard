@@ -39,6 +39,13 @@ class ProviderLogin:
     detail: str | None
     consent_expires_at: datetime | None
     accounts: tuple[ProviderAccount, ...]
+    # The provider reports the login in an error state that is not "sign in again" (an
+    # institution it no longer supports, say). It has stopped refreshing the login, so what it
+    # still answers is from before: listed, not read. `detail` says why.
+    broken: bool = False
+    # When the provider last refreshed this login from the institution; None when it does not
+    # say. An account's own `as_of`, when there is one, is the finer answer.
+    refreshed_at: datetime | None = None
 
 
 class ProviderError(Exception):

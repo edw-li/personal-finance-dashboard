@@ -111,6 +111,7 @@ class Providers:
                 ITEM_ID,
                 [plaid_account("a-1", 1500.25), plaid_account("c-1", 80.5, kind="credit")],
             ),
+            "/item/get": {"item": {}, "status": None},
             "/item/remove": {"removed": True},
             "/snapTrade/login": {"redirectURI": PORTAL},
             "/authorizations": [],
@@ -476,7 +477,7 @@ async def test_the_exchange_saves_the_login_and_reads_it(auth_client, db, engine
     assert body["institution_name"] == "Example Bank"
     assert [a["mapping"]["mode"] for a in body["accounts"]] == ["unmapped", "unmapped"]
     assert body["accounts"][1]["mapping"]["invert_sign"] is True  # the credit account
-    assert plaid.paths() == ["/item/public_token/exchange", "/accounts/get"]
+    assert plaid.paths() == ["/item/public_token/exchange", "/accounts/get", "/item/get"]
     async with async_sessionmaker(engine)() as other:
         stored = await other.get(Connection, body["id"])
         assert (stored.external_id, stored.institution_id) == (ITEM_ID, "ins_1")

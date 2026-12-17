@@ -65,6 +65,9 @@ UNREADABLE = str(SecretUnreadable())
 NO_CREDENTIAL = "No credential is stored for this login; remove it and link it again."
 NOT_LISTED = "SnapTrade no longer lists this connection"
 RECONNECT = "The institution needs you to sign in again."
+BROKEN = "The provider reports a problem with this login; nothing was read."
+# A balance the provider last refreshed longer ago than this is not a reading of today.
+STALE_AFTER = timedelta(days=3)
 REMOVED = "This login was removed; link it again to read it."
 NOT_SET_UP = {
     "plaid": "Plaid is not set up on this server.",
@@ -125,10 +128,13 @@ async def apply_login(
     back unmarked; and `today`'s reading for every account with a balance. Returns how many
     accounts were given a reading. Never commits: the caller owns the transaction.
 
-    A login that needs signing in again is listed but not read: the balances a provider still
-    answers for it are from before it lost access (weeks old, for a lapsed brokerage
-    connection), and dated today they would pass for a fresh reading of the month's 1st. Its
-    accounts are still upserted, so they can be mapped before the reader signs in."""
+    A login that needs signing in again, or that the provider reports broken, is listed but
+    not read: the balances a provider still answers for it are from before it lost access
+    (weeks old, for a lapsed brokerage connection), and dated today they would pass for a
+    fresh reading of the month's 1st. Its accounts are still upserted, so they can be mapped
+    before the reader signs in. For the same reason a balance the provider itself dates more
+    than STALE_AFTER ago is not read, and a login that lists accounts yet yields no reading at
+    all is an error, not a success: it would otherwise look healthy while filling nothing."""
     if login.institution_id is not None:
         connection.institution_id = login.institution_id[:80]
     if login.institution_name not in PLACEHOLDER_NAMES or not connection.institution_name:
@@ -138,10 +144,9 @@ async def apply_login(
     if login.needs_reconnect:
         connection.status = "needs_reconnect"
         connection.status_detail = login.detail or RECONNECT
-    else:
-        connection.status = "active"
-        connection.status_detail = None
-        connection.last_synced_at = now
+    elif login.broken:
+        connection.status = "error"
+        connection.status_detail = login.detail or BROKEN
 
     rows = {
         row.external_id: row
@@ -181,13 +186,18 @@ async def apply_login(
         if external_id not in listed:
             row.is_gone = True
     await db.flush()
-    if login.needs_reconnect:
+    if login.needs_reconnect or login.broken:
         return 0
 
     read = 0
+    stale: list[datetime] = []
     for provided in login.accounts:
         if provided.balance is None:
             continue  # no reading, and the last value read stays what it was
+        refreshed = provided.as_of or login.refreshed_at
+        if refreshed is not None and now - refreshed > STALE_AFTER:
+            stale.append(refreshed)
+            continue  # an old figure dated today would pass for a reading of today
         row = rows[provided.external_id]
         values = {
             "balance": provided.balance,
@@ -206,6 +216,26 @@ async def apply_login(
         row.last_balance = provided.balance
         row.last_balance_at = now
         read += 1
+    if read or not login.accounts:
+        # Something was read, or there is nothing to read: the login is working.
+        connection.status = "active"
+        connection.status_detail = None
+        connection.last_synced_at = now
+    else:
+        name = connection.institution_name
+        connection.status = "error"
+        if stale:
+            since = max(stale)
+            connection.status_detail = (
+                f"{name} has not refreshed its balances since "
+                f"{since:%b} {since.day}, {since.year}; nothing was read."
+            )
+        else:
+            count = len(login.accounts)
+            connection.status_detail = (
+                f"{name} listed {count} account{'' if count == 1 else 's'} but gave no "
+                "balance; nothing was read."
+            )
     await db.flush()
     return read
 
@@ -250,9 +280,9 @@ async def _attempt(
         login = await read()
         accounts = await apply_login(db, connection, login, today=today, now=now)
         name = connection.institution_name
-        # The provider answered, but only to say the reader must sign in again: nothing was
-        # read, and the run says so in the sentence the login now carries.
-        sentence = connection.status_detail if login.needs_reconnect else None
+        # The provider answered, but the login was not read (it needs signing in again, is
+        # broken, or gave nothing fresh): the run says so in the sentence the login now carries.
+        sentence = connection.status_detail if connection.status != "active" else None
         await db.commit()
         return _entry(connection_id, provider, name, accounts=accounts, error=sentence)
     except ReconnectRequired as exc:

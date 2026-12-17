@@ -6,7 +6,7 @@ sentence or a run record. Invented names, ids and figures only."""
 
 import asyncio
 import logging
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 
 import httpx
 import pytest
@@ -267,16 +267,167 @@ async def test_an_account_without_a_balance_gets_no_reading_and_keeps_its_last(
     configure_plaid(monkeypatch)
     bank = await login(db, "item-1", token="access-one")
     await db.commit()
-    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    both = [plaid_account("a-1", 10), plaid_account("a-2", 20)]
+    fake.plaid["access-one"] = plaid_answer("item-1", both)
     monkeypatch.setattr(clock, "product_today", lambda: TODAY - timedelta(days=1))
     await run_sync(db, trigger="scheduled")
     monkeypatch.setattr(clock, "product_today", lambda: TODAY)
-    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", None)])
+    fake.plaid["access-one"] = plaid_answer(
+        "item-1", [plaid_account("a-1", None), plaid_account("a-2", 21)]
+    )
     record = await run_sync(db, trigger="scheduled")
-    assert record["connections"][0]["accounts"] == 0
+    assert (record["connections"][0]["accounts"], record["connections"][0]["ok"]) == (1, True)
     row = (await accounts_of(db, bank.id))["a-1"]
     assert row.last_balance == D("10.00")
     assert await readings_of(db, row.id) == [(TODAY - timedelta(days=1), D("10.00"))]
+    assert (await fresh(db, Connection, bank.id)).status == "active"
+
+
+async def test_a_login_that_lists_accounts_but_gives_no_balance_is_an_error(db, fake, monkeypatch):
+    """It would otherwise look healthy for ever while filling nothing (a provider that renamed
+    its balance field, say)."""
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer(
+        "item-1", [plaid_account("a-1", None), plaid_account("a-2", None)]
+    )
+    record = await run_sync(db, trigger="scheduled")
+    entry = record["connections"][0]
+    sentence = "Example Bank listed 2 accounts but gave no balance; nothing was read."
+    assert (entry["ok"], entry["accounts"], entry["error"]) == (False, 0, sentence)
+    assert record["ok"] is False
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == ("error", sentence)
+    assert connection.last_attempt_at is not None and connection.last_synced_at is None
+    assert set(await accounts_of(db, bank.id)) == {"a-1", "a-2"}  # still listed, to be mapped
+
+    # One account, and the sentence counts it in the singular; a balance mends the login.
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", None)])
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0]["error"] == (
+        "Example Bank listed 1 account but gave no balance; nothing was read."
+    )
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 12)])
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0]["ok"] is True
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == ("active", None)
+    assert connection.last_synced_at is not None
+
+
+async def test_a_login_with_no_accounts_at_all_is_not_an_error(db, fake, monkeypatch):
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [])
+    record = await run_sync(db, trigger="scheduled")
+    assert (record["connections"][0]["ok"], record["connections"][0]["accounts"]) == (True, 0)
+    connection = await fresh(db, Connection, bank.id)
+    assert connection.status == "active" and connection.last_synced_at is not None
+
+
+async def test_a_login_plaid_reports_broken_is_listed_but_not_read(db, fake, monkeypatch):
+    """Plaid still answers 200 with what it held before the Item went wrong."""
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    known = await external(db, bank, "a-1")
+    await reading(db, known, TODAY - timedelta(days=1), "9.00")
+    known.last_balance = D("9.00")
+    await db.commit()
+    answer = plaid_answer("item-1", [plaid_account("a-1", 10), plaid_account("a-2", 20)])
+    answer["item"]["error"] = {
+        "error_code": "INSTITUTION_NO_LONGER_SUPPORTED",
+        "display_message": "This institution is no longer supported.",
+    }
+    fake.plaid["access-one"] = answer
+    record = await run_sync(db, trigger="scheduled")
+    entry = record["connections"][0]
+    assert (entry["ok"], entry["accounts"]) == (False, 0)
+    assert entry["error"] == "This institution is no longer supported."
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == (
+        "error",
+        "This institution is no longer supported.",
+    )
+    assert connection.last_attempt_at is not None and connection.last_synced_at is None
+    rows = await accounts_of(db, bank.id)
+    assert set(rows) == {"a-1", "a-2"}
+    assert await readings_of(db, rows["a-1"].id) == [(TODAY - timedelta(days=1), D("9.00"))]
+    assert await readings_of(db, rows["a-2"].id) == []
+    assert rows["a-1"].last_balance == D("9.00") and rows["a-2"].last_balance is None
+
+
+async def test_balances_plaid_last_refreshed_days_ago_are_not_read_as_todays(db, fake, monkeypatch):
+    """A login whose refreshes quietly stopped still answers 200 with the old figures: dated
+    today they would be recorded on the 1st as read that day."""
+    configure_plaid(monkeypatch)
+    bank = await login(db, "item-1", token="access-one")
+    await db.commit()
+    fake.plaid["access-one"] = plaid_answer("item-1", [plaid_account("a-1", 10)])
+    old = clock.product_now() - sync.STALE_AFTER - timedelta(hours=1)
+    fake.plaid_refreshed["access-one"] = old.isoformat()
+    record = await run_sync(db, trigger="scheduled")
+    entry = record["connections"][0]
+    sentence = (
+        "Example Bank has not refreshed its balances since "
+        f"{old.astimezone(UTC):%b} {old.astimezone(UTC).day}, {old.astimezone(UTC).year}; "
+        "nothing was read."
+    )
+    assert (entry["ok"], entry["accounts"], entry["error"]) == (False, 0, sentence)
+    connection = await fresh(db, Connection, bank.id)
+    assert (connection.status, connection.status_detail) == ("error", sentence)
+    assert connection.last_synced_at is None
+    row = (await accounts_of(db, bank.id))["a-1"]
+    assert await readings_of(db, row.id) == [] and row.last_balance is None
+
+    # Refreshed within the allowance: read as before.
+    recent = clock.product_now() - sync.STALE_AFTER + timedelta(hours=1)
+    fake.plaid_refreshed["access-one"] = recent.isoformat()
+    record = await run_sync(db, trigger="scheduled")
+    assert record["connections"][0] == {**entry, "ok": True, "accounts": 1, "error": None}
+    assert await readings_of(db, row.id) == [(TODAY, D("10.00"))]
+    assert (await fresh(db, Connection, bank.id)).status == "active"
+
+
+async def test_an_accounts_own_date_decides_before_the_logins(db, monkeypatch):
+    """SnapTrade dates each account's refresh: a stale one is skipped beside a fresh one, and
+    the login stays readable for the rest."""
+    from app.services.connections.providers.base import ProviderAccount, ProviderLogin
+
+    brokerage = await login(db, "auth-1", provider="snaptrade", institution="Example Brokerage")
+    await db.commit()
+    now = clock.product_now()
+    stale, recent = now - timedelta(days=20), now - timedelta(hours=5)
+
+    def held(external_id: str, amount: str, as_of) -> ProviderAccount:
+        return ProviderAccount(
+            external_id, "Individual", None, None, "investment", None, "USD", D(amount), as_of
+        )
+
+    provided = ProviderLogin(
+        external_id="auth-1",
+        institution_id="EXAMPLE",
+        institution_name="Example Brokerage",
+        needs_reconnect=False,
+        detail=None,
+        consent_expires_at=None,
+        accounts=(
+            held("st-old", "100.00", stale),
+            held("st-new", "200.00", recent),
+            # No date of its own: the login's decides, and the login is stale.
+            held("st-undated", "300.00", None),
+        ),
+        refreshed_at=stale,
+    )
+    count = await apply_login(db, brokerage, provided, today=TODAY, now=now)
+    await db.commit()
+    assert count == 1
+    rows = await accounts_of(db, brokerage.id)
+    assert await readings_of(db, rows["st-new"].id) == [(TODAY, D("200.00"))]
+    assert await readings_of(db, rows["st-old"].id) == []
+    assert await readings_of(db, rows["st-undated"].id) == []
+    assert (brokerage.status, brokerage.status_detail) == ("active", None)
 
 
 async def test_readings_older_than_the_retention_are_deleted(db, fake, monkeypatch):
@@ -444,7 +595,8 @@ async def test_a_login_of_the_other_plaid_environment_is_skipped_and_reported(
     )
     assert read["connection_id"] == real.id and read["ok"] is True
     assert record["ok"] is True  # every ATTEMPTED login read
-    assert len(fake.requests) == 1
+    # One login asked (its balances, then how fresh they are); the other never.
+    assert fake.paths() == ["/accounts/get", "/item/get"]
     assert (await fresh(db, Connection, sandbox.id)).last_attempt_at is None
 
 
