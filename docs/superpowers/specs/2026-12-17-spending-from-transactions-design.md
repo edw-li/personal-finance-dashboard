@@ -496,7 +496,8 @@ in. "Read day" is the product day of the feed's `read_at`.
   after M.
 
 Only logins that are not removed and have at least one counting account are named, each by the first of the
-three login sentences that applies to it, grouped in the order above. A login whose feed is `none` is never
+three login sentences that applies to it. The list reads: still arriving, last read, sign in again, then the
+month's own two. A login whose feed is `none` is never
 named: it has nothing to wait for, and the Connections card says so (§10.2).
 
 ## 8. Automatic recording
