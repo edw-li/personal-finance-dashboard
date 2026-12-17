@@ -11,7 +11,7 @@ import RouteBoundary from './RouteBoundary'
 import { prefetchRoute, warmAllRoutes } from './routeChunks'
 import ShellErrorBoundary from './shell/ShellErrorBoundary'
 import { useFigureLanding, useFigureTravel } from './shell/figureTravel'
-import { navTaskFor, useNavTasks } from './shell/navTasks'
+import { NavTaskCountsContext, navTaskFor, useNavTasks } from './shell/navTasks'
 import SidebarFooter, { getLastSystemStatus } from './shell/SidebarFooter'
 import { usePageTitle } from './usePageTitle'
 import GuideSessionProvider from '../guide/GuideSessionProvider'
@@ -328,7 +328,10 @@ function LayoutContent() {
               neighbor's import staying put is one refactor from rendering unstyled. */}
           <Suspense fallback={<p className="route-fallback" role="status">Loading…</p>}>
             <RouteBoundary resetKey={pathname}>
-              <Outlet />
+              {/* The sidebar's own counts, for a page that says the same thing (Taxes' Inputs tab). */}
+              <NavTaskCountsContext value={navTasks}>
+                <Outlet />
+              </NavTaskCountsContext>
             </RouteBoundary>
           </Suspense>
         </main>

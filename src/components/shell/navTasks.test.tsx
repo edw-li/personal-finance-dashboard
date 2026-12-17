@@ -220,6 +220,25 @@ describe('useNavTasks', () => {
     expect(screen.getByText('months=null tax=3')).toBeTruthy()
   })
 
+  // 2026-12-16 secondary tabs §5: the counts travel to the page through a context, so a reader
+  // re-renders only when a count moves.
+  it('returns the same object until a count changes', async () => {
+    const seen: object[] = []
+    function Keep({ page }: { page?: string }) {
+      seen.push(useNavTasks(page))
+      return null
+    }
+    const view = render(<Keep page="/a" />)
+    await flush()
+    const settled = seen[seen.length - 1]
+    view.rerender(<Keep page="/a" />)
+    expect(seen[seen.length - 1]).toBe(settled)
+    vi.mocked(fetchWithholding).mockResolvedValue(withholding(1))
+    await act(async () => invalidateForMutation(`/taxes/years/${YEAR}/inputs`))
+    expect(seen[seen.length - 1]).not.toBe(settled)
+    expect(seen[seen.length - 1]).toEqual({ monthsToReview: 5, taxInputsDiffer: 1 })
+  })
+
   it('does not re-read after logout wipes the cache: no token, no request, no marks', async () => {
     render(<Probe />)
     await flush()

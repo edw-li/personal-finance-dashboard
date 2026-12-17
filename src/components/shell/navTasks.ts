@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getToken } from '../../api/client'
 import { fetchCoverage } from '../../api/coverage'
 import { getSnapshot, onSnapshotChange, setSnapshot } from '../../api/snapshotCache'
@@ -15,7 +15,7 @@ import { COVERAGE_SNAPSHOT } from './snapshotKeys'
 
 /** The tax comparison's flagged count, for the year it was read in (the withholding GET answers
  *  the current year only, so an answer from before a New Year rollover is not this year's). */
-export interface TaxFlag {
+interface TaxFlag {
   year: number
   count: number
 }
@@ -30,6 +30,11 @@ export interface NavTaskCounts {
   /** Current-year tax inputs that differ from the records. null = not known. */
   taxInputsDiffer: number | null
 }
+
+/** The shell's counts, as its sidebar marks show them, for the page under the outlet (Taxes'
+ *  Inputs tab badge, 2026-12-16 secondary tabs §5): the same value, so the two hold through a
+ *  re-read and clear together. Outside the shell nothing is known. */
+export const NavTaskCountsContext = createContext<NavTaskCounts>({ monthsToReview: null, taxInputsDiffer: null })
 
 export interface NavTask {
   count: number
@@ -158,8 +163,8 @@ export function useNavTasks(page?: string): NavTaskCounts {
     }
   }, [page])
 
-  return {
-    monthsToReview: reviewCount(coverage),
-    taxInputsDiffer: tax !== null && tax.year === currentYear() ? tax.count : null,
-  }
+  const monthsToReview = reviewCount(coverage)
+  const taxInputsDiffer = tax !== null && tax.year === currentYear() ? tax.count : null
+  // One object per pair of counts, so a reader of NavTaskCountsContext re-renders only when one moves.
+  return useMemo(() => ({ monthsToReview, taxInputsDiffer }), [monthsToReview, taxInputsDiffer])
 }
