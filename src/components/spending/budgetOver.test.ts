@@ -6,6 +6,7 @@ import {
   budgetMonthRows,
   budgetsOpeningMonthIndex,
   budgetsOver,
+  countOver,
 } from './budgetOver'
 
 // The Budget card's month, rows and over-count, pulled out of BudgetPanel so the Spending page's
@@ -106,22 +107,33 @@ describe('budgetMonthRows', () => {
   })
 })
 
+describe('countOver', () => {
+  it('counts the rows over their budget, never an unbudgeted one', () => {
+    expect(countOver(budgetMonthRows(BOOK, 3))).toBe(1)
+    expect(countOver(budgetMonthRows(BOOK, 0))).toBe(0)
+  })
+})
+
 describe('budgetsOver', () => {
   it('counts the categories over budget in the month the card opens on', () => {
-    expect(budgetsOver(BOOK, { monthIndex: null, defaultIndex: 0, ...AFTER_SEP })).toEqual({ over: 1, month: '2026-09-01', entered: true })
+    expect(budgetsOver(BOOK, { monthIndex: null, pinned: null, defaultIndex: 0, ...AFTER_SEP })).toEqual({ over: 1, month: '2026-09-01', entered: true })
   })
 
   it('reads the picked month when there is one', () => {
-    expect(budgetsOver(BOOK, { monthIndex: 2, defaultIndex: 0, ...AFTER_SEP })).toEqual({ over: 0, month: '2026-08-01', entered: true })
+    expect(budgetsOver(BOOK, { monthIndex: 2, pinned: null, defaultIndex: 0, ...AFTER_SEP })).toEqual({ over: 0, month: '2026-08-01', entered: true })
+  })
+
+  it('reads the month a write pinned, as the card does', () => {
+    expect(budgetsOver(BOOK, { monthIndex: null, pinned: '2026-08-01', defaultIndex: 0, ...AFTER_SEP })).toEqual({ over: 0, month: '2026-08-01', entered: true })
   })
 
   it('says when the month’s spending is not entered', () => {
-    expect(budgetsOver(BOOK, { monthIndex: null, defaultIndex: 0, flowsDue: [flows('2026-09-01', 'missing')], ...AFTER_SEP }))
+    expect(budgetsOver(BOOK, { monthIndex: null, pinned: null, defaultIndex: 0, flowsDue: [flows('2026-09-01', 'missing')], ...AFTER_SEP }))
       .toEqual({ over: 1, month: '2026-09-01', entered: false })
   })
 
   it('answers null when the card has no month to show', () => {
     const none = matrix([{ values: [null, null, null, null], budgets: [null, null, null, null] }])
-    expect(budgetsOver(none, { monthIndex: null, defaultIndex: -1, ...AFTER_SEP })).toBeNull()
+    expect(budgetsOver(none, { monthIndex: null, pinned: null, defaultIndex: -1, ...AFTER_SEP })).toBeNull()
   })
 })

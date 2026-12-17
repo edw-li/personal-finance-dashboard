@@ -636,6 +636,27 @@ describe('the month the card reads (spec §B5)', () => {
     expect(heading().textContent).toContain('Budgets — Sep 2026')
   })
 
+  // 2026-12-16 secondary tabs spec §5: the pin is the one input of the card's month the page does
+  // not hold, so the card says it — when it changes, and only then.
+  it('says the month a write pinned it to, and nothing on unrelated re-renders', async () => {
+    const onBudgetMonthPinned = vi.fn()
+    const props = { defaultIndex: 1, onViewMonth, onBudgetsChanged, onBudgetMonthPinned }
+    const view = render(<BudgetPanel matrix={BLANK_BOOK} monthIndex={null} {...props} />)
+    expect(onBudgetMonthPinned.mock.calls).toEqual([[null]])
+    const seed = (await screen.findByRole('button', { name: 'Start from my averages' })) as HTMLButtonElement
+    await waitFor(() => expect(seed.disabled).toBe(false))
+    fireEvent.click(seed)
+    await waitFor(() => expect(onBudgetMonthPinned).toHaveBeenLastCalledWith('2026-08-01'))
+    expect(onBudgetMonthPinned).toHaveBeenCalledTimes(2)
+    // A fresh matrix, the same pin: nothing to say.
+    view.rerender(<BudgetPanel matrix={{ ...BLANK_BOOK }} monthIndex={null} {...props} />)
+    expect(onBudgetMonthPinned).toHaveBeenCalledTimes(2)
+    // A ribbon pick drops the pin, and that is said.
+    view.rerender(<BudgetPanel matrix={BLANK_BOOK} monthIndex={2} {...props} />)
+    expect(onBudgetMonthPinned).toHaveBeenLastCalledWith(null)
+    expect(onBudgetMonthPinned).toHaveBeenCalledTimes(3)
+  })
+
   it('asks for a month when neither the URL, the budgets nor the page name one', () => {
     renderBook(BLANK_BOOK, null, -1)
     expect(screen.getByText('Select an entered month in the ribbon to review its budgets.')).toBeDefined()

@@ -45,8 +45,7 @@ import {
   budgetEntryState,
   budgetMonthRows,
   budgetsOpeningMonthIndex,
-  budgetsOver,
-  type BudgetsOver,
+  countOver,
 } from './budgetOver'
 import { MIN_SEED_MONTHS, seedCounts, skipSummary } from './budgetSeed'
 import '../panels.css'
@@ -164,7 +163,7 @@ export default function BudgetPanel({
   onBudgetsChanged,
   flowsDue,
   onDefaultMonth,
-  onBudgetsOver,
+  onBudgetMonthPinned,
   onHistory,
   selectedCategory,
 }: {
@@ -184,9 +183,9 @@ export default function BudgetPanel({
    *  view's default month for the scope row's Back and Edit (2026-09-23 spec §T8). Never the
    *  picked month: with a pick on screen, Back must still know where "latest" is. */
   onDefaultMonth?: (month: string | null) => void
-  /** Hears the card's over-count for the month on screen (null with no month), whenever it
-   *  changes — the page's Budgets tab badge (2026-12-16 secondary tabs §5). */
-  onBudgetsOver?: (over: BudgetsOver | null) => void
+  /** Hears the month a write pinned the card to (null when none), whenever the pin changes, so
+   *  the page's Budgets tab counts the month the card shows (2026-12-16 secondary tabs §5). */
+  onBudgetMonthPinned?: (month: string | null) => void
   selectedCategory?: number
   onHistory?: (id: number, month: string) => void
 }) {
@@ -278,13 +277,11 @@ export default function BudgetPanel({
   // is in force there, else the latest month with one), else the page's own focus month.
   const openingIndex = budgetsOpeningMonthIndex(matrix, { monthIndex, pinned, defaultIndex, currentMonth: currentMonthIso() })
   const monthIndexShown = monthIndex ?? openingIndex
-  // What the page's Budgets tab says (2026-12-16 secondary tabs §5): this card's own count for the
-  // month on screen, a pin included, reported whenever it changes.
-  const shownOver = budgetsOver(matrix, { monthIndex: monthIndexShown, defaultIndex, flowsDue, currentMonth: currentMonthIso(), today: todayIso() })
-  const [reportOver, reportMonth, reportEntered] = [shownOver?.over ?? 0, shownOver?.month ?? null, shownOver?.entered ?? false]
+  // The pin is the one input of the card's month the page does not hold: it is said up, so the
+  // page's Budgets tab counts the month on screen (2026-12-16 secondary tabs §5).
   useEffect(() => {
-    onBudgetsOver?.(reportMonth === null ? null : { over: reportOver, month: reportMonth, entered: reportEntered })
-  }, [onBudgetsOver, reportOver, reportMonth, reportEntered])
+    onBudgetMonthPinned?.(pinned)
+  }, [onBudgetMonthPinned, pinned])
   const monthAt = (index: number) => (index >= 0 && index < matrix.months.length ? matrix.months[index] : null)
 
   const shownMonth = monthAt(monthIndexShown)
@@ -339,7 +336,8 @@ export default function BudgetPanel({
       requestAnimationFrame(() => entryFor(category)?.scrollIntoView?.({ block: 'nearest' }))
     }
   }
-  const overCount = budgeted.filter((row) => row.progress.over).length
+  // The same count the page's Budgets tab reads (budgetsOver), over the same rows.
+  const overCount = countOver(rows)
   // Non-null exactly when this month has no budget in force but another month does.
   const elsewhere = budgeted.length > 0 ? null : budgetsElsewhere(activeBook, monthIndexShown)
 

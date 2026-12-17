@@ -76,6 +76,11 @@ export function budgetMonthRows(matrix: SpendingMatrix, index: number): BudgetMo
     })
 }
 
+/** How many of a month's rows are over their budget — the card's "N of M over" and the tab's "N over". */
+export function countOver(rows: readonly BudgetMonthRow[]): number {
+  return rows.filter((row) => row.progress?.over === true).length
+}
+
 /** How many budgeted categories are over in a month, which month, and whether its spending is
  *  entered at all ("not entered yet" reads only what is on file, so it counts nothing aloud). */
 export interface BudgetsOver {
@@ -84,10 +89,11 @@ export interface BudgetsOver {
   entered: boolean
 }
 
-/** The card's own sentence's count for the month it would show; null when it shows none. */
-export function budgetsOver(matrix: SpendingMatrix, { monthIndex, pinned = null, defaultIndex, flowsDue, currentMonth, today }: {
+/** The card's own sentence's count for the month it shows — the same month rule over the same
+ *  inputs, its pin included; null when it shows none. */
+export function budgetsOver(matrix: SpendingMatrix, { monthIndex, pinned, defaultIndex, flowsDue, currentMonth, today }: {
   monthIndex: number | null
-  pinned?: string | null
+  pinned: string | null
   defaultIndex: number
   flowsDue?: readonly FlowsPartOut[]
   currentMonth: string
@@ -96,6 +102,6 @@ export function budgetsOver(matrix: SpendingMatrix, { monthIndex, pinned = null,
   const index = monthIndex ?? budgetsOpeningMonthIndex(matrix, { monthIndex, pinned, defaultIndex, currentMonth })
   if (index < 0 || index >= matrix.months.length) return null
   const month = matrix.months[index]
-  const over = budgetMonthRows(matrix, index).filter((row) => row.progress?.over === true).length
+  const over = countOver(budgetMonthRows(matrix, index))
   return { over, month, entered: !budgetEntryState(month, today, flowsDue).notEntered }
 }

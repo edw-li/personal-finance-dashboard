@@ -100,7 +100,7 @@ vi.mock('../components/EChart', async () => {
   }
 })
 import { fetchCoverage } from '../api/coverage'
-import { fetchBudgetSuggestions, fetchMatrix, fetchYearly } from '../api/spending'
+import { fetchBudgetSuggestions, fetchMatrix, fetchYearly, seedBudgets } from '../api/spending'
 
 // --- fixtures ---------------------------------------------------------------------------
 // Wire shapes of GET /spending/matrix and /spending/yearly — Decimal strings.
@@ -1460,7 +1460,8 @@ describe('SpendingPage — tile trends', () => {
 })
 
 // 2026-12-16 secondary tabs spec §5: the Budgets tab says how many budgeted categories are over in
-// the month the card shows — read from the matrix before the card mounts, from the card after.
+// the month the card shows — counted by the page from its own matrix, by the card's own rule, with
+// the card's pin after a write.
 describe('SpendingPage — the Budgets tab’s badge (2026-12-16 secondary tabs §5)', () => {
   // July has ended; Groceries (580 against 550) is over, Rent (2000 against 2100) is not.
   const budgeted = () => matrixFixture({
@@ -1477,12 +1478,13 @@ describe('SpendingPage — the Budgets tab’s badge (2026-12-16 secondary tabs 
     net_pay: ['2026-06-01', '2026-07-01'],
     time: timeStatus('2026-08-20', { flows_due: spending === 'missing' ? [flowsPart('2026-07-01', { spending: 'missing', take_home_entered: true })] : [] }),
   })
+  const badge = () => document.querySelector('.local-section-badge')
   beforeEach(() => {
     setServerToday('2026-08-20')
     vi.mocked(fetchMatrix).mockResolvedValue(budgeted())
   })
 
-  it('shows "N over" on Budgets before the card mounts, heard as the tab’s description, and keeps it once the card says it', async () => {
+  it('shows "N over" on Budgets before the card mounts, heard as the tab’s description, and keeps it once the card is open', async () => {
     vi.mocked(fetchCoverage).mockResolvedValue(coverageWith('complete'))
     renderPage()
     const tab = await screen.findByRole('tab', { name: 'Budgets', description: '1 budgeted category over in Jul 2026' })
@@ -1497,8 +1499,9 @@ describe('SpendingPage — the Budgets tab’s badge (2026-12-16 secondary tabs 
     vi.mocked(fetchCoverage).mockResolvedValue(coverageWith('missing'))
     renderPage('/spending?section=budgets')
     expect(await screen.findByText(/Jul 2026 spending is not entered yet/)).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Budgets' }).querySelector('.local-section-badge')).toBeNull()
+    expect(badge()).toBeNull()
     cleanup()
+    clearSnapshots()
     vi.mocked(fetchCoverage).mockResolvedValue(coverageWith('complete'))
     renderPage('/spending?section=budgets&month=2026-06')
     // June: Groceries 600 against 550 is over — the picked month is the one counted.
@@ -1507,8 +1510,52 @@ describe('SpendingPage — the Budgets tab’s badge (2026-12-16 secondary tabs 
     under.series[1].values = ['500.00', '500.00']
     vi.mocked(fetchMatrix).mockResolvedValue(under)
     cleanup()
+    clearSnapshots()
     renderPage('/spending?section=budgets')
     expect(await screen.findByText('0 of 2 budgeted categories over in Jul 2026')).toBeTruthy()
-    expect(document.querySelector('.local-section-badge')).toBeNull()
+    await waitFor(() => expect(badge()).toBeNull())
+  })
+
+  it('shows no badge while the coverage that says whether the month is entered is still loading', async () => {
+    vi.mocked(fetchCoverage).mockReturnValue(new Promise(() => {}))
+    renderPage('/spending?section=budgets')
+    expect(await screen.findByText('1 of 2 budgeted categories over in Jul 2026')).toBeTruthy()
+    expect(badge()).toBeNull()
+  })
+
+  it('follows the month a budget write pinned the card to, not where the budgets now open', async () => {
+    // June is the page's own month and no budget exists yet: the card opens on June and seeds it.
+    // The seed makes July budgeted too, where the card would open now; the pin keeps it on June.
+    const blank = matrixFixture({ default_month: '2026-06-01' })
+    const seededBook = matrixFixture({
+      default_month: '2026-06-01',
+      series: [
+        { category_id: 1, values: ['2000.00', '2000.00'], budgets: ['2100.00', '2100.00'] },
+        { category_id: 2, values: ['600.00', '580.00'], budgets: ['550.00', '590.00'] },
+        { category_id: 3, values: ['150.00', '0.00'], budgets: [null, null] },
+      ],
+      total_budget: ['2650.00', '2690.00'],
+    })
+    vi.mocked(fetchCoverage).mockResolvedValue(coverageWith('complete'))
+    vi.mocked(fetchMatrix).mockResolvedValueOnce(blank).mockResolvedValue(seededBook)
+    vi.mocked(fetchBudgetSuggestions).mockResolvedValue({
+      window: { from: '2025-06-01', to: '2026-05-01', months: 12 },
+      suggestions: [
+        { category_id: 1, profile: 'fixed', months: 12, mean: '2100.00', median: '2100.00', latest: '2100.00', latest_month: '2026-05-01', cv: '0.0100', seed: '2100.00', skip_reason: null },
+      ],
+    })
+    vi.mocked(seedBudgets).mockResolvedValue({
+      effective_month: '2026-06-01', window: { from: '2025-06-01', to: '2026-05-01', months: 12 },
+      written: [{ category_id: 1, amount: '2100.00' }], skipped: [], batch_id: 'seed-batch',
+    })
+    renderPage('/spending?section=budgets')
+    const seed = (await screen.findByRole('button', { name: 'Start from my averages' })) as HTMLButtonElement
+    await waitFor(() => expect(seed.disabled).toBe(false))
+    expect(badge()).toBeNull()
+    fireEvent.click(seed)
+    await waitFor(() => expect(vi.mocked(fetchMatrix)).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('1 of 2 budgeted categories over in Jun 2026')).toBeTruthy()
+    // Unpinned, July (580 against 590) would read nothing over.
+    await screen.findByRole('tab', { name: 'Budgets', description: '1 budgeted category over in Jun 2026' })
   })
 })
