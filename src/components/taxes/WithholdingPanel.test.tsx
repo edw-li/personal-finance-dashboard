@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
@@ -1601,9 +1601,9 @@ describe('WithholdingPanel — your inputs vs your records (2026-09-23 spec §W4
     expect(within(recon()).queryByRole('row', { name: /^RSU income — Edward/ })).toBeNull()
   })
 
-  // A kept row outlives only the Apply that kept it: a reload the page asks for (an edit elsewhere,
-  // the refreshKey) lets it go, and a matching row hides again.
-  it('lets go of a kept row when the page reloads the card for an edit made elsewhere', async () => {
+  // Re-review of D: on the real page the card's own Apply bumps refreshKey (onVestApplied →
+  // onInputsSaved → setWithholdingRefresh). The kept row and its focused door must survive that.
+  it('keeps the applied row and its focused door when the page bumps refreshKey for the Apply', async () => {
     const applied = reconciled()
     const rows = applied.reconciliation!.rows.map((row) =>
       row.key === 'rsu'
@@ -1614,16 +1614,28 @@ describe('WithholdingPanel — your inputs vs your records (2026-09-23 spec §W4
       .mockResolvedValueOnce(reconciled())
       .mockResolvedValue({ ...applied, reconciliation: { ...applied.reconciliation!, rows, flagged_count: 4 } })
     vi.mocked(putTaxInputs).mockResolvedValue({ year: 2026, filing_status: 'married_joint', people: [], sections: [] })
-    const { rerender } = render(<WithholdingPanel year={2026} onVestApplied={vi.fn()} goTo={vi.fn()} refreshKey={0} />)
+    function Host() {
+      const [refreshKey, setRefreshKey] = useState(0)
+      return (
+        <WithholdingPanel
+          year={2026}
+          refreshKey={refreshKey}
+          onVestApplied={() => setRefreshKey((n) => n + 1)}
+          goTo={vi.fn()}
+        />
+      )
+    }
+    render(<Host />)
     await screen.findByText('Your inputs vs your records')
-    fireEvent.click(within(recon()).getByRole('button', { name: 'Apply vest income to W-2 inputs' }))
+    const chip = within(recon()).getByRole('button', { name: 'Apply vest income to W-2 inputs' })
+    act(() => chip.focus())
+    fireEvent.click(chip)
     await within(recon()).findByText('4 inputs differ from your records by more than $250 of tax')
-    expect(reconRow('Edward', 'RSU income')).toBeTruthy()
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
 
-    rerender(<WithholdingPanel year={2026} onVestApplied={vi.fn()} goTo={vi.fn()} refreshKey={1} />)
-    await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalledTimes(3))
-    await waitFor(() => expect(within(recon()).queryByRole('row', { name: /^RSU income — Edward/ })).toBeNull())
-    expect(toggle().textContent).toBe('Show 3 matching lines')
+    const rsu = reconRow('Edward', 'RSU income')
+    expect(rsu.className).toContain('is-quiet')
+    expect(document.activeElement).toBe(within(rsu).getByRole('button', { name: 'Open Inputs — RSU income, Edward' }))
   })
 
   // Review M2: a drag or double-click that selects a figure ends in a click; it is not a door.
