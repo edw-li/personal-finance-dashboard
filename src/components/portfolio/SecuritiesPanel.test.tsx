@@ -18,7 +18,7 @@ vi.mock('../../api/portfolio', () => ({
 vi.mock('../../api/prices', () => ({
   putManualPrice: vi.fn().mockResolvedValue({}),
 }))
-import { createSecurity, updateSecurity } from '../../api/portfolio'
+import { createSecurity, deleteSecurity, updateSecurity } from '../../api/portfolio'
 import { putManualPrice } from '../../api/prices'
 
 vi.mock('../../api/lifecycle', () => ({ undoBatch: vi.fn().mockResolvedValue({}) }))
@@ -253,10 +253,65 @@ it('restores the original security and focuses it after the list reload', async 
   await screen.findByText('Restored security HOUSE')
   const row = screen.getByRole('button', { name: 'Edit' }).closest('tr')!
   expect(row.getAttribute('data-security-id')).toBe('2')
-  expect(row.contains(document.activeElement)).toBe(true)
+  // The restored row's kebab: Delete sat in its menu (2026-12-16 secondary tabs UX spec §3.2).
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for HOUSE' }))
   expect(row.hasAttribute('data-flash')).toBe(true)
   expect(undoBatch).toHaveBeenCalledWith('security-batch')
   expect(createSecurity).not.toHaveBeenCalled()
+})
+
+// --- Quiet rows (2026-12-16 secondary tabs UX spec §3) ------------------------------------------------
+
+describe('Securities rows: Edit on hover, the rest in the row’s menu (spec §3.4)', () => {
+  const menuOf = (ticker: string) => screen.getByRole('group', { name: `More actions for ${ticker}` })
+  const items = (ticker: string) => [...menuOf(ticker).querySelectorAll('button')].map((button) => button.textContent)
+
+  it('puts Edit first, then Set price (manual-priced rows only) and Delete, last, in the menu', () => {
+    render(<SecuritiesPanel securities={[autoPriced, manualPriced]} onChanged={vi.fn()} />)
+    for (const ticker of ['NVDA', 'HOUSE']) {
+      const cell = menuOf(ticker).closest('td.row-actions') as HTMLElement
+      const edit = within(cell).getByRole('button', { name: 'Edit' })
+      const more = within(cell).getByRole('button', { name: `More actions for ${ticker}` })
+      expect(edit.classList.contains('row-action-primary')).toBe(true)
+      expect(edit.nextElementSibling).toBe(more)
+      expect(more.getAttribute('popovertarget')).toBe(menuOf(ticker).id)
+    }
+    expect(items('NVDA')).toEqual(['Delete'])
+    expect(items('HOUSE')).toEqual(['Set price', 'Delete'])
+    expect(within(menuOf('HOUSE')).getByRole('button', { name: 'Delete' }).classList.contains('row-action-danger')).toBe(true)
+  })
+
+  it('shuts the kebabs while a delete is in flight: the menu cannot open', async () => {
+    let finish!: (value: { batchId: string | null }) => void
+    vi.mocked(deleteSecurity).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    render(<ToastProvider><SecuritiesPanel securities={[autoPriced, manualPriced]} onChanged={vi.fn()} /></ToastProvider>)
+    const more = screen.getByRole('button', { name: 'More actions for HOUSE' })
+    expect(more.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(within(menuOf('NVDA')).getByRole('button', { name: 'Delete' }))
+    expect(more.getAttribute('aria-disabled')).toBe('true')
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true })
+    more.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    await act(async () => finish({ batchId: null }))
+    await waitFor(() => expect(more.getAttribute('aria-disabled')).toBeNull())
+  })
+
+  it('lands a delete’s caret on the neighbour’s kebab, and an Undo’s on the restored row’s', async () => {
+    let restored = false
+    vi.mocked(undoBatch).mockImplementationOnce(async () => { restored = true; return {} as Awaited<ReturnType<typeof undoBatch>> })
+    function Host() {
+      const [rows, setRows] = useState([autoPriced, manualPriced])
+      return <ToastProvider><SecuritiesPanel securities={rows}
+        onChanged={async () => { await Promise.resolve(); setRows(restored ? [autoPriced, manualPriced] : [manualPriced]) }} /></ToastProvider>
+    }
+    render(<Host />)
+    fireEvent.click(within(menuOf('NVDA')).getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Deleted security NVDA')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for HOUSE' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await screen.findByText('Restored security NVDA')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions for NVDA' }))
+  })
 })
 
 // --- Set price in its dialog (2026-12-09 dialog surfaces spec #15) ------------------------------------
@@ -265,6 +320,9 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
   const dialogOf = (name: string) => screen.getByRole('dialog', { name })
   const noDialog = () => expect(screen.queryByRole('dialog')).toBeNull()
   const setPrice = () => screen.getByRole('button', { name: 'Set price' })
+  // Set price sits in the row's menu, which a browser cannot focus while it is closed: the caret comes back
+  // to the row's kebab (2026-12-16 secondary tabs UX spec §3.2).
+  const more = () => screen.getByRole('button', { name: 'More actions for HOUSE' })
 
   it('opens a small dialog named for its ticker, the Price box on the caret', async () => {
     renderWithDialogs(<SecuritiesPanel securities={[autoPriced, manualPriced]} onChanged={vi.fn()} />)
@@ -282,7 +340,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(setPrice().closest('td')?.querySelector('form')).toBeNull()
   })
 
-  it('closes on Escape, × and Cancel, the caret back on the row’s Set price', async () => {
+  it('closes on Escape, × and Cancel, the caret back on the row’s kebab', async () => {
     renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
     const ways: Array<[string, (dialog: HTMLElement) => void]> = [
       ['Escape', (dialog) => fireEvent.keyDown(within(dialog).getByLabelText('Price'), { key: 'Escape' })],
@@ -295,7 +353,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
       await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Price')))
       close(dialog)
       noDialog()
-      expect(document.activeElement, way).toBe(setPrice())
+      expect(document.activeElement, way).toBe(more())
     }
     expect(putManualPrice).not.toHaveBeenCalled()
   })
@@ -320,7 +378,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     clickOutside()
     expect(question()).toBeNull()
     noDialog()
-    expect(document.activeElement).toBe(setPrice())
+    expect(document.activeElement).toBe(more())
 
     const dialog = await openOnTheBox()
     fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '98.25' } })
@@ -334,7 +392,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     await act(async () => {})
     noDialog()
-    expect(document.activeElement).toBe(setPrice())
+    expect(document.activeElement).toBe(more())
     expect(putManualPrice).not.toHaveBeenCalled()
   })
 
@@ -351,7 +409,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(putManualPrice).not.toHaveBeenCalled()
   })
 
-  it('closes after a save, flashes the row and hands the caret back to its Set price', async () => {
+  it('closes after a save, flashes the row and hands the caret back to its kebab', async () => {
     const onChanged = vi.fn()
     renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={onChanged} />)
     fireEvent.click(setPrice())
@@ -364,13 +422,13 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
     expect(putManualPrice).toHaveBeenCalledWith('HOUSE', { price: '123.4567' })
     expect(onChanged).toHaveBeenCalled()
     expect(setPrice().closest('tr')?.hasAttribute('data-flash')).toBe(true)
-    expect(document.activeElement).toBe(setPrice())
+    expect(document.activeElement).toBe(more())
   })
 
   // The row's flash is for the reader to see (2026-12-09 dialog polish spec §2.2): it waits for the closed dialog's
-  // exit copy — its "Saved" beat, then its fade — to go. The caret does not wait: it is back on Set price as the
-  // dialog closes. jsdom has no Element.animate, and without it the dialog layer keeps no copy: stubbed here.
-  it('flashes the row only once the closed dialog’s exit copy has gone; the caret is back on Set price at once', async () => {
+  // exit copy — its "Saved" beat, then its fade — to go. The caret does not wait: it is back on the row's kebab
+  // as the dialog closes. jsdom has no Element.animate, and without it the dialog layer keeps no copy: stubbed here.
+  it('flashes the row only once the closed dialog’s exit copy has gone; the caret is back on the kebab at once', async () => {
     Object.defineProperty(HTMLElement.prototype, 'animate', { value: () => ({}), configurable: true, writable: true })
     try {
       renderWithDialogs(<SecuritiesPanel securities={[manualPriced]} onChanged={vi.fn()} />)
@@ -379,7 +437,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
       fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '123.4567' } })
       fireEvent.click(within(dialog).getByRole('button', { name: 'Save price' }))
       await waitFor(noDialog)
-      expect(document.activeElement).toBe(setPrice())
+      expect(document.activeElement).toBe(more())
       const flashed = () => setPrice().closest('tr')?.hasAttribute('data-flash')
       const copy = document.querySelector<HTMLElement>('.dialog-layer > .dialog') as HTMLElement
       expect(copy).not.toBeNull()
@@ -392,7 +450,7 @@ describe('Set price in its dialog (dialog surfaces spec #15)', () => {
       fireEvent.animationEnd(copy)
       expect(document.querySelector('.dialog-layer')).toBeNull()
       expect(flashed()).toBe(true)
-      expect(document.activeElement).toBe(setPrice())
+      expect(document.activeElement).toBe(more())
     } finally {
       delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate
     }

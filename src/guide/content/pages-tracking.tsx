@@ -295,7 +295,7 @@ export const TRACKING_CARDS: GuideCard[] = [
           'Choose **+ Add security** below the table to open the form.',
           'Type the **Ticker**, **Name** and **Industry**, then pick a **Holding type**.',
           'Tick **Manual price** for anything the price feed cannot quote.',
-          'Press **Add security**; each row then offers **Edit** and **Delete**.',
+          'Press **Add security**; each row then offers **Edit** when you point at or tab into it, and **Delete** in its ⋯ menu.',
           'Editing shows **Active** — untick it to retire a delisted ticker and keep its records.',
         ],
         to: '/portfolio?section=manage&tab=securities',
@@ -307,7 +307,7 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Set a price by hand',
         where: 'Portfolio → Manage → Securities',
         steps: [
-          'On a manual-priced row press **Set price**, type the **Price** and press **Save price**.',
+          'Open a manual-priced row’s ⋯ menu and press **Set price**, then type the **Price** and press **Save price**.',
           'Refreshes never touch a manual-priced security, so the figure holds until you change it.',
           'Editing such a security also offers **Annual dividend**; on auto-priced ones a refresh owns that field.',
         ],
