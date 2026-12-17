@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { errorDetail } from '../../../api/client'
 import {
   patchConnection,
@@ -61,18 +61,43 @@ export default function LoginsTable({
   const toast = useToast()
   const accountsById = new Map(accounts.map((account) => [account.id, account]))
 
+  // One save per login at a time, the latest choice winning: a closed select on Windows fires change on
+  // every arrow key. `waiting` holds the choice made while a save was on the wire.
+  const inFlight = useRef(new Set<number>())
+  const waiting = useRef(new Map<number, string>())
+
   const changePerson = (login: ConnectionOut, value: string) => {
     setPendingPerson((current) => ({ ...current, [login.id]: value }))
+    if (inFlight.current.has(login.id)) {
+      waiting.current.set(login.id, value)
+      return
+    }
+    sendPerson(login, value)
+  }
+
+  const sendPerson = (login: ConnectionOut, value: string) => {
+    inFlight.current.add(login.id)
     patchConnection(login.id, { person_id: value === '' ? null : Number(value) })
-      .then(() => onChanged())
-      .catch((err: unknown) => toast.error(errorDetail(err)))
-      .finally(() =>
+      .then((saved) => String(saved.person_id ?? ''))
+      .catch((err: unknown) => {
+        toast.error(errorDetail(err))
+        return null
+      })
+      .then(async (held) => {
+        inFlight.current.delete(login.id)
+        const next = waiting.current.get(login.id)
+        waiting.current.delete(login.id)
+        if (next !== undefined && next !== held) {
+          sendPerson(login, next)
+          return
+        }
+        await onChanged()
         setPendingPerson((current) => {
-          const next = { ...current }
-          delete next[login.id]
-          return next
-        }),
-      )
+          const rest = { ...current }
+          delete rest[login.id]
+          return rest
+        })
+      })
   }
 
   const remove = async (login: ConnectionOut, anchor: HTMLElement) => {
@@ -144,7 +169,8 @@ export default function LoginsTable({
                     className="field-input"
                     aria-label={`Whose login is ${login.institution_name}`}
                     value={pendingPerson[login.id] ?? (login.person_id === null ? '' : String(login.person_id))}
-                    disabled={pendingPerson[login.id] !== undefined}
+                    // Never disabled: it keeps the caret while it saves, and a change made meanwhile waits.
+                    aria-busy={pendingPerson[login.id] !== undefined || undefined}
                     onChange={(event) => changePerson(login, event.target.value)}
                   >
                     <option value="">Joint</option>

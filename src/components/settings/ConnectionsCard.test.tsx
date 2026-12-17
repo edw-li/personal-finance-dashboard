@@ -258,6 +258,28 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
     await waitFor(() => expect(patchConnection).toHaveBeenCalledWith(1, { person_id: null }))
   })
 
+  it('saves whose login it is one change at a time, the latest winning, without dropping the caret', async () => {
+    let answer: (saved: ReturnType<typeof login>) => void = () => {}
+    vi.mocked(patchConnection)
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      .mockResolvedValueOnce(login({ person_id: 2 }))
+    mount()
+    const select = await screen.findByRole('combobox', { name: 'Whose login is Example Bank' }) as HTMLSelectElement
+    select.focus()
+    fireEvent.change(select, { target: { value: '' } })
+    fireEvent.change(select, { target: { value: '2' } })
+    expect(select.disabled).toBe(false)
+    expect(document.activeElement).toBe(select)
+    expect(select.value).toBe('2')
+    expect(patchConnection).toHaveBeenCalledTimes(1)
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [login({ person_id: 2 })] }))
+    answer(login({ person_id: null }))
+    await waitFor(() => expect(patchConnection).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(patchConnection).mock.calls[1]).toEqual([1, { person_id: 2 }])
+    await waitFor(() => expect(select.getAttribute('aria-busy')).toBeNull())
+    expect(select.value).toBe('2')
+  })
+
   it('removes a Plaid login after a confirmation that says the slot is spent for good', async () => {
     vi.mocked(removeConnection).mockResolvedValue(undefined)
     mount()
