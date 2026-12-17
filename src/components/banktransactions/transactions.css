@@ -136,3 +136,30 @@
     max-width: none;
   }
 }
+
+/* The Spending page's view: its eyebrow, then the month stepper at the head's far end. */
+.txn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.txn-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.txn-stepper-month {
+  min-width: 9.5rem;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.txn-update-line {
+  margin-top: 0.75rem;
+}

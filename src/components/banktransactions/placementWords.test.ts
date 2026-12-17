@@ -10,7 +10,9 @@ import {
   encodeWhere,
   filterOptions,
   howWords,
+  monthHeading,
   movedWords,
+  NO_TRANSACTIONS,
   offerQuestion,
   selectName,
   selectOptions,
@@ -196,6 +198,19 @@ describe('the list around the rows', () => {
       line: 'Placing transactions saves no amount. November’s spending is entered and saved in the Monthly update.',
       link: 'Open November’s monthly update →',
       href: '/update?month=2026-11-01&step=spending',
+    })
+  })
+
+  it('heads the stepper with the month and its year, every year', () => {
+    expect(monthHeading('2026-11-01')).toBe('November 2026')
+    expect(monthHeading('2025-01-01')).toBe('January 2025')
+  })
+
+  it('says when nothing is stored at all, and where to link an account', () => {
+    expect(NO_TRANSACTIONS).toEqual({
+      line: 'No linked account shares its transactions yet.',
+      link: 'Open Connections',
+      href: '/connections',
     })
   })
 })

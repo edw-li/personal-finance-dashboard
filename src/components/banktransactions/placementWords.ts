@@ -2,6 +2,7 @@ import type { BankTransaction, RuleOffer, TransactionState } from '../../api/ban
 import type { PlacementTarget } from '../../api/spendingFeed'
 import type { CategoryOut, PersonOut } from '../../types/api'
 import { formatCurrency } from '../../utils/format'
+import { LONG_MONTHS } from '../../utils/asOf'
 import { dayName, monthName } from '../../utils/timeWords'
 
 // Every sentence of the transactions list (2026-12-17 spending-from-transactions spec §11.4, §12) as a
@@ -238,3 +239,15 @@ export function updateLinkWords(month: string): { line: string; link: string; hr
     href: `/update?month=${month}&step=spending`,
   }
 }
+
+/** The stepper's month: "November 2026", always with its year, since the stepper crosses years. */
+export function monthHeading(month: string): string {
+  return `${LONG_MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
+}
+
+/** The Transactions view with nothing stored at all (spec §12). */
+export const NO_TRANSACTIONS = {
+  line: 'No linked account shares its transactions yet.',
+  link: 'Open Connections',
+  href: '/connections',
+} as const

@@ -9,7 +9,7 @@ import SpendingPage from './SpendingPage'
 import { expectInDocumentOrder } from '../testing/domOrder'
 import { addMonths, currentMonthIso } from '../utils/months'
 import { formatMonth } from '../utils/format'
-import { setServerToday } from '../utils/productToday'
+import { resetServerTodayForTests, setServerToday } from '../utils/productToday'
 import { flowsPart, timeStatus } from '../testing/timeFixtures'
 import { fetchSpendingEvidence, REVIEW_LABELS } from '../api/monthReview'
 vi.mock('../api/monthReview', async importOriginal => ({ ...await importOriginal<typeof import('../api/monthReview')>(), fetchSpendingEvidence: vi.fn() }))
@@ -22,6 +22,15 @@ vi.mock('../api/spending', () => ({
 }))
 // The scope row's month ribbon reads /coverage for its two-tone chips (Plan 1b).
 vi.mock('../api/coverage', () => ({ fetchCoverage: vi.fn() }))
+// The Transactions view's list and its household (spending-from-transactions spec §12).
+vi.mock('../api/bankTransactions', () => ({
+  fetchBankTransactions: vi.fn(),
+  placeBankTransaction: vi.fn(),
+  addBankTransaction: vi.fn(),
+  editBankTransaction: vi.fn(),
+  removeBankTransaction: vi.fn(),
+}))
+vi.mock('../api/household', async importOriginal => ({ ...await importOriginal<typeof import('../api/household')>(), fetchHousehold: vi.fn() }))
 // echarts needs a real canvas and is NEVER rendered in jsdom (house law) — what each
 // chart draws is pinned in its option-builder tests; this marker says which charts are
 // up and, via data-* attributes, the option/prop slices these page tests pin: sankey
@@ -100,6 +109,9 @@ vi.mock('../components/EChart', async () => {
   }
 })
 import { fetchCoverage } from '../api/coverage'
+import { fetchBankTransactions } from '../api/bankTransactions'
+import { fetchHousehold } from '../api/household'
+import { page as transactionsPage, txn } from '../components/banktransactions/fixtures.testing'
 import { fetchBudgetSuggestions, fetchMatrix, fetchYearly, seedBudgets } from '../api/spending'
 
 // --- fixtures ---------------------------------------------------------------------------
@@ -162,7 +174,7 @@ const YEARLY: SpendingYearly = {
 }
 
 // The flow marker is the one whose option carries sankey links.
-const openView = async (name: 'Overview' | 'Trends' | 'Budgets' | 'History') => {
+const openView = async (name: 'Overview' | 'Trends' | 'Budgets' | 'History' | 'Transactions') => {
   fireEvent.click(await screen.findByRole('tab', { name }))
   await waitFor(() => expect(screen.getByRole('tab', { name }).getAttribute('aria-selected')).toBe('true'))
 }
@@ -223,6 +235,7 @@ beforeEach(() => {
     spending: ['2026-06-01', '2026-07-01'],
     net_pay: ['2026-06-01', '2026-07-01'],
   })
+  vi.mocked(fetchHousehold).mockResolvedValue({ people: [], marriage_date: null })
 })
 
 afterEach(() => {
@@ -887,7 +900,7 @@ describe('SpendingPage — task views', () => {
   it('groups trends, budgets and full history into focused sections and preserves their order', async () => {
     renderPage()
     await screen.findByText('Where Jul 2026 went')
-    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Overview', 'Trends', 'Budgets', 'History'])
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Overview', 'Trends', 'Budgets', 'History', 'Transactions'])
     expect(screen.queryByRole('heading', { name: /Budgets — / })).toBeNull()
     await openView('Trends')
     const savings = screen.getByRole('heading', { name: /^Savings rate$/ })
@@ -1577,5 +1590,124 @@ describe('SpendingPage — the Budgets tab’s badge (2026-12-16 secondary tabs 
     expect(await screen.findByText('1 of 2 budgeted categories over in Jun 2026')).toBeTruthy()
     // Unpinned, July (580 against 590) would read nothing over.
     await screen.findByRole('tab', { name: 'Budgets', description: '1 budgeted category over in Jun 2026' })
+  })
+})
+
+// The fifth view (spending-from-transactions spec §12): the month's bank transactions, placed where they
+// go. Invented merchants and figures only.
+describe('SpendingPage — the Transactions view', () => {
+  const fetched = vi.mocked(fetchBankTransactions)
+  const location = () => new URL(screen.getByTestId('location').textContent ?? '', 'http://localhost')
+  const lastQuery = () => fetched.mock.calls.at(-1)?.[0]
+  const stepper = () => screen.getByRole('group', { name: 'Month' })
+
+  beforeEach(() => {
+    setServerToday('2026-12-17')
+    fetched.mockResolvedValue(transactionsPage([txn()], { month: '2026-11-01', first_month: '2026-10-01', last_month: '2026-11-01' }))
+  })
+  afterEach(() => resetServerTodayForTests())
+
+  it('comes after History', async () => {
+    renderPage('/spending?section=transactions')
+    await screen.findByText('Example Market')
+    expect(screen.getByRole('tab', { name: 'Transactions' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('opens on the newest month the server names, without writing it into the address', async () => {
+    renderPage('/spending?section=transactions')
+    await screen.findByText('Example Market')
+    expect(fetched.mock.calls[0][0]).toEqual({ limit: 1 })
+    expect(lastQuery()).toMatchObject({ month: '2026-11-01', state: 'all' })
+    expect(within(stepper()).getByText('November 2026')).toBeTruthy()
+    expect(location().searchParams.get('month')).toBeNull()
+    // The month's amounts are still the Monthly update's.
+    expect(screen.getByText(/Placing transactions saves no amount\. November’s spending is entered and saved in the Monthly update\./)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open November’s monthly update →' }).getAttribute('href'))
+      .toBe('/update?month=2026-11-01&step=spending')
+    expect(screen.getByRole('button', { name: 'Add a transaction' })).toBeTruthy()
+    // The month ribbon is the other views' control: here the stepper is.
+    expect(screen.queryByRole('button', { name: /^Jul 2026/ })).toBeNull()
+  })
+
+  it('steps between the first and last months that have a transaction, quiet at each bound', async () => {
+    renderPage('/spending?section=transactions')
+    await screen.findByText('Example Market')
+    const previous = () => within(stepper()).getByRole('button', { name: 'Previous month' })
+    const next = () => within(stepper()).getByRole('button', { name: 'Next month' })
+    expect(next().getAttribute('aria-disabled')).toBe('true')
+    expect(previous().getAttribute('aria-disabled')).not.toBe('true')
+    fireEvent.click(next())
+    expect(location().searchParams.get('month')).toBeNull()
+    fireEvent.click(previous())
+    await waitFor(() => expect(location().searchParams.get('month')).toBe('2026-10'))
+    await waitFor(() => expect(lastQuery()).toMatchObject({ month: '2026-10-01' }))
+    expect(within(stepper()).getByText('October 2026')).toBeTruthy()
+    expect(previous().getAttribute('aria-disabled')).toBe('true')
+    expect(next().getAttribute('aria-disabled')).not.toBe('true')
+  })
+
+  it('reads month, state and category from the address and writes them back', async () => {
+    renderPage('/spending?section=transactions&month=2026-11-01&state=unplaced&category=2')
+    await screen.findByText('Example Market')
+    // A month in the address needs no probe for the newest one.
+    expect(fetched.mock.calls.every(([query]) => query?.month === '2026-11-01')).toBe(true)
+    expect(lastQuery()).toMatchObject({ month: '2026-11-01', state: 'unplaced', categoryId: 2 })
+    expect(screen.getByRole('button', { name: /^To place/ }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /^Counted/ }))
+    await waitFor(() => expect(location().searchParams.get('state')).toBe('counted'))
+    fireEvent.click(screen.getByRole('button', { name: /^All/ }))
+    await waitFor(() => expect(location().searchParams.get('state')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the Groceries filter' }))
+    await waitFor(() => expect(location().searchParams.get('category')).toBeNull())
+    await waitFor(() => expect(lastQuery()).not.toHaveProperty('categoryId'))
+    expect(location().searchParams.get('month')).toBe('2026-11')
+  })
+
+  it('ignores a state the list does not know', async () => {
+    renderPage('/spending?section=transactions&month=2026-11&state=sideways')
+    await screen.findByText('Example Market')
+    expect(lastQuery()).toMatchObject({ state: 'all' })
+  })
+
+  it('says when no linked account shares its transactions, with no stepper and a way to Connections', async () => {
+    fetched.mockResolvedValue(transactionsPage([], { month: '2026-12-01', first_month: null, last_month: null, total: 0,
+      counts: { all: 0, unplaced: 0, not_counted: 0, counted: 0 } }))
+    renderPage('/spending?section=transactions')
+    expect(await screen.findByText('No linked account shares its transactions yet.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Connections' }).getAttribute('href')).toBe('/connections')
+    expect(screen.queryByRole('group', { name: 'Month' })).toBeNull()
+    expect(fetched).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the same for a month in the address when nothing is stored at all', async () => {
+    fetched.mockResolvedValue(transactionsPage([], { month: '2026-11-01', first_month: null, last_month: null, total: 0,
+      counts: { all: 0, unplaced: 0, not_counted: 0, counted: 0 } }))
+    renderPage('/spending?section=transactions&month=2026-11')
+    expect(await screen.findByText('No linked account shares its transactions yet.')).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Month' })).toBeNull()
+  })
+
+  it('reads the probe again from its banner when it fails', async () => {
+    fetched.mockRejectedValueOnce(new ApiError('', 503))
+    renderPage('/spending?section=transactions')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain("Couldn't load the transactions")
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Example Market')).toBeTruthy()
+  })
+
+  it('stands one ghost card while the page loads', () => {
+    vi.mocked(fetchMatrix).mockReturnValue(new Promise(() => {}))
+    vi.mocked(fetchYearly).mockReturnValue(new Promise(() => {}))
+    renderPage('/spending?section=transactions')
+    expect(document.querySelectorAll('.page-skeleton .skeleton-body')).toHaveLength(1)
+  })
+
+  it('asks nothing of the transactions until the view is opened', async () => {
+    renderPage('/spending')
+    await screen.findByText('Where Jul 2026 went')
+    expect(fetched).not.toHaveBeenCalled()
+    await openView('Transactions')
+    await screen.findByText('Example Market')
   })
 })

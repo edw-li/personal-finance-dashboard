@@ -33,6 +33,8 @@ import { useArrivalValue } from '../components/useArrivalParam'
 import { useChartDecals } from '../components/useChartDecals'
 import Segmented from '../components/shell/Segmented'
 import BudgetPanel from '../components/spending/BudgetPanel'
+import TransactionsView from '../components/banktransactions/TransactionsView'
+import type { TransactionState } from '../api/bankTransactions'
 import { budgetsOver } from '../components/spending/budgetOver'
 import {
   HEATMAP_MODES,
@@ -83,7 +85,16 @@ const MONTHLY_GHOST = 365 + READOUT_BLOCK
 // one line, "No budget yet" closed), less the 60 a ghost card draws around its body. It shared History's
 // two ghosts before (390 + 260), which stood 786px where one 589px card lands (secondary tabs §0.6).
 const BUDGETS_GHOST = 529
-const SECTIONS = [{ id: 'overview', label: 'Overview' }, { id: 'trends', label: 'Trends' }, { id: 'budgets', label: 'Budgets' }, { id: 'history', label: 'History' }] as const
+// The ghost of the Transactions view: its one card, the list's own skeleton height plus its head.
+const TRANSACTIONS_GHOST = 380
+const SECTIONS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'trends', label: 'Trends' },
+  { id: 'budgets', label: 'Budgets' },
+  { id: 'history', label: 'History' },
+  { id: 'transactions', label: 'Transactions' },
+] as const
+const TRANSACTION_STATES: readonly TransactionState[] = ['all', 'unplaced', 'counted', 'not_counted']
 
 // Spending UP is BAD: the glyph carries which way the number moved, the colour whether
 // that is good — StatTile's decoupled delta grammar, table-cell sized. Null (no month to
@@ -214,6 +225,16 @@ export default function SpendingPage() {
     setParams(next, { replace: section === views.section, preventScrollReset: true })
   }
   const detailMonth = scope.month
+  // The Transactions view's filters (spending-from-transactions spec §12): ?state= and ?category=, the
+  // latter the page's one category. All is the address without a state.
+  const stateParam = params.get('state')
+  const transactionState: TransactionState = TRANSACTION_STATES.find((s) => s === stateParam) ?? 'all'
+  const setTransactionParam = (key: 'state' | 'category', value: string | null) => {
+    const next = new URLSearchParams(params)
+    if (value === null) next.delete(key)
+    else next.set(key, value)
+    setParams(next, { replace: true, preventScrollReset: true })
+  }
   // replace, not push: setScope's drill-param convention — Back should leave the page,
   // not unwind every pie the user peeked at.
   const setDetailMonth = (month: string | null) => setScope({ month })
@@ -644,7 +665,9 @@ export default function SpendingPage() {
             <PencilLine size={15} aria-hidden="true" /> {editMonth ? `Enter ${formatMonth(editMonth)} spending` : 'Enter month'}
           </Link>
         }
-        scopeRow={
+        // The Transactions view steps its own months, bounded by the transactions it has; the ribbon and
+        // the range are the other views' controls.
+        scopeRow={views.section === 'transactions' ? undefined : (
           <ScopeBar
             // The window applies to the time charts on Overview and Trends only (L5): Budgets
             // reads the ribbon's month and History declares "Full recorded history".
@@ -663,7 +686,7 @@ export default function SpendingPage() {
                 views.section !== 'budgets' && matrix?.default_month != null ? 'Back to last complete month' : undefined,
             }}
           />
-        }
+        )}
         resource={{
           status: matrix === null ? (error !== null ? 'error' : 'loading') : 'ready',
           error,
@@ -680,7 +703,9 @@ export default function SpendingPage() {
             ? [{ span: 6, height: 300 }, { span: 6, height: 300 }]
             : views.section === 'budgets'
               ? [{ span: 12, height: BUDGETS_GHOST }]
-              : [{ span: 12, height: views.section === 'overview' ? MONTHLY_GHOST : 390 }, { span: 12, height: 260 }],
+              : views.section === 'transactions'
+                ? [{ span: 12, height: TRANSACTIONS_GHOST }]
+                : [{ span: 12, height: views.section === 'overview' ? MONTHLY_GHOST : 390 }, { span: 12, height: 260 }],
         }}
       >
         {/* The secondary feed's own alert (2026-09-09 audit item 10) — at the top of the
@@ -1207,6 +1232,17 @@ export default function SpendingPage() {
             </TableScroll>
           </div>
           )}
+        </LocalSectionPanel>
+        <LocalSectionPanel state={views} section="transactions" className="card-grid">
+          <TransactionsView
+            month={scope.month}
+            onMonth={(month) => setScope({ month })}
+            state={transactionState}
+            onState={(state) => setTransactionParam('state', state === 'all' ? null : state)}
+            categoryId={categoryId !== undefined && Number.isInteger(categoryId) ? categoryId : null}
+            onCategoryId={(id) => setTransactionParam('category', id === null ? null : String(id))}
+            categories={matrix?.categories ?? []}
+          />
         </LocalSectionPanel>
       </PageFrame>
     </div>
