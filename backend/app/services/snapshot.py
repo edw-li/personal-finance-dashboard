@@ -128,8 +128,25 @@ EXPORTED_TABLES: tuple[tuple[type, str], ...] = (
 )
 
 # Operational trails are NOT exported — a restore must be recorded in them, not replaced
-# by them (spec §6); users carries the password hash.
-EXCLUDED_TABLES = frozenset({"users", "change_log", "lifecycle_runs"})
+# by them (spec §6); users carries the password hash. The six account-connection tables
+# (2026-12-17 account connections spec §4) describe THIS server's links to Plaid and SnapTrade:
+# its encrypted access tokens are unreadable anywhere else, and a restore must not replace the
+# record of the Plaid logins this server has spent. They hold no foreign key into an exported
+# table, so the restore's TRUNCATE … CASCADE leaves them alone; restore.apply_restore re-checks
+# their account references by name instead (services/connections/books.py).
+EXCLUDED_TABLES = frozenset(
+    {
+        "users",
+        "change_log",
+        "lifecycle_runs",
+        "connections",
+        "connection_accounts",
+        "connection_split_members",
+        "balance_readings",
+        "account_rules",
+        "sync_months",
+    }
+)
 
 # Redacted ROWS (assistant spec 2026-09-01 §3): the assistant API key must not ride into
 # every export ZIP. Keyed by table name; the filter reads `row.key`, so a listed table MUST
