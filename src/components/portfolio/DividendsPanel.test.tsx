@@ -331,7 +331,8 @@ describe('DividendsPanel editing', () => {
     expect(undoBatch).toHaveBeenCalledWith('dividend-batch')
     expect(createDividend).not.toHaveBeenCalled()
     expect(edit.closest('tr')?.getAttribute('data-dividend-id')).toBe(String(original.id))
-    expect(edit.closest('tr')?.contains(document.activeElement)).toBe(true)
+    // The restored row's kebab: Delete sat in its menu (2026-12-16 secondary tabs UX spec §3.2).
+    expect(document.activeElement).toBe(within(edit.closest('tr')!).getByRole('button', { name: /^More actions for / }))
   })
 
 })
@@ -865,4 +866,61 @@ it('opens a requested income month, distinguishes empty months and preserves exi
   fireEvent.change(picker, { target: { value: '2026-04-01' } })
   expect(screen.getByText(/No recorded entries/)).toBeTruthy()
   expect(document.querySelector('.dividend-month-row[aria-current]')).toBeNull()
+})
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3): Edit on hover, Delete behind the kebab — a text item now,
+// under the name the icon button had.
+describe('DividendsPanel — an entry’s actions (spec §3.4)', () => {
+  const JUNE_A_NAME = 'the NVDA dividend dated Jun 19, 2026'
+  const JUNE_B_NAME = 'the NVDA dividend dated Jun 2, 2026'
+  const menuOf = (name: string) => screen.getByRole('group', { name: `More actions for ${name}` })
+
+  it('puts Edit first and Delete alone in the menu, inside the cell’s glide block', () => {
+    renderPanel(LEDGER)
+    const row = document.querySelector<HTMLElement>('tr[data-dividend-id="11"]')!
+    const block = row.querySelector(':scope > td.row-actions > .dividend-cell') as HTMLElement
+    // The group rides the cell's glide block (DividendsPanel's Cell), so a folding month still folds it.
+    expect([...block.children].map((child) => child.className)).toEqual(['row-actions-group'])
+    const edit = within(block).getByRole('button', { name: 'Edit this dividend' })
+    const more = within(block).getByRole('button', { name: `More actions for ${JUNE_A_NAME}` })
+    expect(edit.classList.contains('row-action-primary')).toBe(true)
+    expect(edit.nextElementSibling).toBe(more)
+    expect(more.getAttribute('popovertarget')).toBe(menuOf(JUNE_A_NAME).id)
+    const items = [...menuOf(JUNE_A_NAME).querySelectorAll('button')]
+    expect(items.map((item) => item.textContent)).toEqual(['Delete'])
+    expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['Delete this dividend'])
+    expect(items[0]?.classList.contains('row-action-danger')).toBe(true)
+    expect(menuOf(JUNE_A_NAME).querySelector('svg')).toBeNull()
+  })
+
+  it('shuts every kebab while a delete is in flight: the menu cannot open', async () => {
+    let finish!: (value: { batchId: string | null }) => void
+    vi.mocked(deleteDividend).mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    render(<ToastProvider><DividendsPanel securities={securities} dividends={LEDGER} annualIncome="432.10" onChanged={() => {}} /></ToastProvider>)
+    const more = screen.getByRole('button', { name: `More actions for ${JUNE_B_NAME}` })
+    expect(more.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(within(menuOf(JUNE_A_NAME)).getByRole('button', { name: 'Delete this dividend' }))
+    expect(more.getAttribute('aria-disabled')).toBe('true')
+    const press = new MouseEvent('click', { bubbles: true, cancelable: true })
+    more.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(true)
+    await act(async () => finish({ batchId: null }))
+    await waitFor(() => expect(more.getAttribute('aria-disabled')).toBeNull())
+  })
+
+  it('lands a delete’s caret on the neighbour’s kebab, and an Undo’s on the restored row’s', async () => {
+    let restored = false
+    vi.mocked(undoBatch).mockImplementationOnce(async () => { restored = true; return {} as Awaited<ReturnType<typeof undoBatch>> })
+    function Host() {
+      const [rows, setRows] = useState(LEDGER)
+      return <ToastProvider><DividendsPanel securities={securities} dividends={rows} annualIncome="432.10"
+        onChanged={async () => { await Promise.resolve(); setRows(restored ? LEDGER : [JUNE_B, MARCH, DECEMBER]) }} /></ToastProvider>
+    }
+    render(<Host />)
+    fireEvent.click(within(menuOf(JUNE_A_NAME)).getByRole('button', { name: 'Delete this dividend' }))
+    const undo = await screen.findByRole('button', { name: 'Undo' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: `More actions for ${JUNE_B_NAME}` }))
+    fireEvent.click(undo)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: `More actions for ${JUNE_A_NAME}` })))
+  })
 })

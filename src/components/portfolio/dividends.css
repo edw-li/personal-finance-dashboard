@@ -58,10 +58,15 @@
 .dividend-table.port-table :is(td,th) { white-space: normal; overflow-wrap: anywhere; padding-inline: .35rem; }
 .dividend-table .dividend-month-toggle { flex-wrap: wrap; row-gap: 2px; text-align: left; }
 .dividend-table .dividend-month-count { font-size: .74rem; }
-.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; gap: .3rem; }
+.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; }
 .dividend-table .row-actions .button { padding: .35rem; margin: 0; }
-.dividend-table .row-actions [data-delete] { display: inline-flex; color: var(--muted); }
-.dividend-table .row-actions [data-delete]:hover { color: var(--negative); }
+/* An entry's Edit and kebab (RowActions, 2026-12-16 secondary tabs UX spec §3) sit in the actions cell's
+   glide block, one level below the cell child rowActions.css keys its row wash on: the ledger says it for
+   its entries — hovered, focused within or while the menu is open; a row in edit or leaving keeps its own
+   ground. The pinned actions cell takes it too (--accent-wash is opaque). */
+.dividend-table tbody > tr.dividend-entry:is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-leaving]) > td {
+  background: var(--accent-wash);
+}
 .dividend-source, .dividend-basis, .dividend-notes {
   display: block;
   color: var(--muted);
@@ -71,7 +76,7 @@
 @container ledger (width < 340px) {
   .dividend-table > thead th:last-child { width: 3.35rem; }
   .dividend-table > thead th:nth-child(2) { width: 31%; }
-  .dividend-table .row-actions .dividend-cell { flex-direction: column; }
+  .dividend-table .row-actions-group { flex-direction: column; align-items: end; }
   .dividend-month-count { flex-basis: 100%; }
 }
 @container page (width < 430px) {

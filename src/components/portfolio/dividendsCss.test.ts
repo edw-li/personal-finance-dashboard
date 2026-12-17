@@ -29,3 +29,22 @@ describe('the dividend ledger by month (dividends.css)', () => {
     expect(CSS.slice(0, gate)).not.toMatch(/is-entering|is-leaving|@starting-style/)
   })
 })
+
+// Quiet rows (2026-12-16 secondary tabs UX spec §3): an entry's Edit and kebab ride the actions cell's glide
+// block (DividendsPanel's Cell), one level below where rowActions.css looks for them.
+describe('an entry’s row actions (dividends.css, spec §3)', () => {
+  it('washes an entry while hovered, focused within or while its menu is open, as rowActions.css does a plain row', () => {
+    expect(CSS).toContain(
+      ".dividend-table tbody > tr.dividend-entry:is(:hover, :focus-within, :has(.row-action-menu:popover-open)):not(.is-editing, [data-leaving]) > td { background: var(--accent-wash); }",
+    )
+  })
+
+  it('lays the group at the cell’s end, and stacks it when the ledger is narrow', () => {
+    expect(CSS).toContain('.dividend-table .row-actions .dividend-cell { display: flex; align-items: center; justify-content: end; }')
+    expect(CSS).toMatch(/@container ledger \(width < 340px\) \{[^}]*\}[^@]*\.dividend-table \.row-actions-group \{ flex-direction: column; align-items: end; \}/)
+  })
+
+  it('leaves the Delete’s ink to the shared menu: no icon-button rules', () => {
+    expect(CSS).not.toContain('[data-delete]')
+  })
+})
