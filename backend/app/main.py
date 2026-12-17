@@ -15,6 +15,7 @@ from app.api import (
     assistant,
     assistant_findings,
     auth,
+    bank_transactions,
     calendar,
     comp,
     connections,
@@ -176,6 +177,7 @@ app.include_router(overview.router, prefix="/api/v1")
 app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(assistant_findings.router, prefix="/api/v1")
 app.include_router(connections.router, prefix="/api/v1")
+app.include_router(bank_transactions.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
