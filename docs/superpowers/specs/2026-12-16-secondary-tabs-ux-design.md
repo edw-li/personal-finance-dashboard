@@ -4,7 +4,7 @@ Six approved ideas from the 2026-12-16 UI brainstorm, plus the two "same problem
 them. The user approved the before/after report on 2026-12-16 ("This all looks good to me, can you begin
 implementing these?"). The report, its screenshots and the mock sources are local and gitignored:
 
-- report: `C:\Users\edyli\personal-finance-dashboard\scratchpad\ui-brainstorm-2026-12-16\index.html`
+- report: `scratchpad/ui-brainstorm-2026-12-16/index.html` (local only, not in the repository)
 - screenshots: `...\ui-brainstorm-2026-12-16\img\<name>.dark.{before,after}.png`
 - mock sources (CSS and DOM of every "after"): `...\ui-brainstorm-2026-12-16\mock-source\<name>.mjs`
 
