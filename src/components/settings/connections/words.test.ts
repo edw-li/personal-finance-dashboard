@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import type { ConnectionOut, ConnectionsOverviewOut, CoverageRowOut, SyncRunOut } from '../../../api/connections'
+import { resetServerTodayForTests, setServerToday } from '../../../utils/productToday'
+import {
+  consentWords,
+  headSentence,
+  mechanismWords,
+  ruleWords,
+  signedCurrency,
+  slotSentence,
+  statusWords,
+  syncResult,
+  whenWords,
+} from './words'
+
+// Local wall-clock instants, so the words do not depend on the zone the suite runs in.
+const at = (y: number, m: number, d: number, h = 6, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
+
+afterEach(() => resetServerTodayForTests())
+
+function login(overrides: Partial<ConnectionOut> = {}): ConnectionOut {
+  return {
+    id: 1,
+    provider: 'plaid',
+    environment: 'production',
+    institution_name: 'Example Bank',
+    person_id: null,
+    status: 'active',
+    status_detail: null,
+    consent_expires_at: null,
+    last_synced_at: null,
+    created_at: '2026-12-18T02:11:00+00:00',
+    accounts: [],
+    ...overrides,
+  }
+}
+
+function run(connections: SyncRunOut['connections'], overrides: Partial<SyncRunOut> = {}): SyncRunOut {
+  return { at: at(2027, 1, 1), trigger: 'manual', ok: true, duration_ms: 900, connections, month: null, error: null, ...overrides }
+}
+
+describe('whenWords', () => {
+  it('says today, tomorrow and yesterday, else the date', () => {
+    setServerToday('2027-01-01')
+    expect(whenWords(at(2027, 1, 1))).toBe('today at 6:00 AM')
+    expect(whenWords(at(2027, 1, 2, 18, 30))).toBe('tomorrow at 6:30 PM')
+    expect(whenWords(at(2026, 12, 31))).toBe('yesterday at 6:00 AM')
+    expect(whenWords(at(2026, 12, 15))).toBe('on Dec 15, 2026 at 6:00 AM')
+    expect(whenWords(at(2027, 1, 20))).toBe('on Jan 20 at 6:00 AM')
+  })
+})
+
+describe('headSentence', () => {
+  const overview = (overrides: Partial<ConnectionsOverviewOut>): ConnectionsOverviewOut => ({
+    providers: { plaid: { configured: true, missing: [] }, snaptrade: { configured: true, missing: [] } },
+    auto_record: true,
+    connections: [],
+    coverage: [],
+    counts: { accounts: 38, synced: 27, estimated: 7, rule: 2, manual: 2 },
+    last_run: run([]),
+    runs: [],
+    next_run_at: at(2027, 1, 2),
+    scheduler_running: true,
+    ...overrides,
+  })
+
+  it('counts synced, estimated and rule accounts and names the last and next reads', () => {
+    setServerToday('2027-01-01')
+    expect(headSentence(overview({}))).toBe(
+      '36 of 38 accounts update on their own. Last read today at 6:00 AM; next read tomorrow at 6:00 AM.',
+    )
+  })
+
+  it('says when nothing has been read and no read is scheduled', () => {
+    setServerToday('2027-01-01')
+    expect(headSentence(overview({ last_run: null, scheduler_running: false }))).toBe(
+      '36 of 38 accounts update on their own. Not read yet; no daily read is scheduled.',
+    )
+  })
+})
+
+describe('statusWords and consentWords', () => {
+  it('words each status, the error with its sentence', () => {
+    expect(statusWords(login())).toEqual({ text: 'Reading daily', attention: false })
+    expect(statusWords(login({ status: 'needs_reconnect' }))).toEqual({ text: 'Needs you to sign in again', attention: true })
+    expect(statusWords(login({ status: 'error', status_detail: 'The bank did not answer.' }))).toEqual({
+      text: 'Could not be read: The bank did not answer.',
+      attention: true,
+    })
+    expect(statusWords(login({ status: 'error' }))).toEqual({ text: 'Could not be read', attention: true })
+  })
+
+  it('names the consent end only within 30 days', () => {
+    setServerToday('2027-01-01')
+    expect(consentWords(login({ consent_expires_at: at(2027, 1, 20, 12) }))).toBe('Consent ends Jan 20, 2027')
+    expect(consentWords(login({ consent_expires_at: at(2027, 1, 31, 12) }))).toBe('Consent ends Jan 31, 2027')
+    expect(consentWords(login({ consent_expires_at: at(2027, 2, 1, 12) }))).toBeNull()
+    expect(consentWords(login())).toBeNull()
+  })
+})
+
+describe('mechanism and rule words', () => {
+  const row = (overrides: Partial<CoverageRowOut>): CoverageRowOut => ({
+    account_id: 1, mechanism: 'manual', detail: null, rule: null, ...overrides,
+  })
+
+  it('words each mechanism', () => {
+    expect(mechanismWords(row({ mechanism: 'synced', detail: 'Example Bank' }))).toBe('Example Bank')
+    expect(mechanismWords(row({ mechanism: 'estimated', detail: 'Example Plan' }))).toBe('Estimated from Example Plan')
+    expect(mechanismWords(row({ mechanism: 'derived', detail: 'Sum of its components' }))).toBe('Sum of its components')
+    expect(mechanismWords(row({ mechanism: 'manual' }))).toBe('Typed each month')
+    expect(mechanismWords(row({ mechanism: 'rule', rule: { kind: 'carry_forward', amount: null } }))).toBe('Stays the same')
+    expect(mechanismWords(row({ mechanism: 'rule', rule: { kind: 'monthly_step', amount: '-50.00' } }))).toBe(
+      'Changes by −$50.00 each month',
+    )
+  })
+
+  it('signs an amount with a real minus or a plus', () => {
+    expect(signedCurrency('-50.00')).toBe('−$50.00')
+    expect(signedCurrency('125.5')).toBe('+$125.50')
+    expect(ruleWords({ kind: 'monthly_step', amount: '75.00' })).toBe('Changes by +$75.00 each month')
+  })
+})
+
+describe('slotSentence', () => {
+  it('names the slots left before the reader commits, and the limit when it is reached', () => {
+    expect(slotSentence({ configured: true, items_used: 3, items_limit: 10, missing: [] })).toBe(
+      'Uses 1 of your 10 lifetime Plaid logins. 7 left.',
+    )
+    expect(slotSentence({ configured: true, items_used: 9, items_limit: 10, missing: [] })).toBe(
+      'Uses 1 of your 10 lifetime Plaid logins. 1 left.',
+    )
+    expect(slotSentence({ configured: true, items_used: 10, items_limit: 10, missing: [] })).toBe(
+      'All 10 lifetime Plaid logins are used.',
+    )
+  })
+})
+
+describe('syncResult', () => {
+  const ok = (id: number, name: string) => ({ connection_id: id, provider: 'plaid' as const, institution_name: name, ok: true, accounts: 2, error: null })
+  const failed = (id: number, name: string, error = 'x') => ({ ...ok(id, name), ok: false, error })
+
+  it('counts the logins read', () => {
+    expect(syncResult(run([ok(1, 'Example Bank'), ok(2, 'Example Card')]), [])).toEqual({ ok: true, text: 'Read 2 logins' })
+    expect(syncResult(run([ok(1, 'Example Bank')]), [])).toEqual({ ok: true, text: 'Read 1 login' })
+  })
+
+  it('names each failure: a sign-in again where the login now needs it, else could not be read', () => {
+    const logins = [login({ id: 2, institution_name: 'Example Card', status: 'needs_reconnect' })]
+    expect(
+      syncResult(run([ok(1, 'Example Bank'), failed(2, 'Example Card'), failed(3, 'Example Brokerage')], { ok: false }), logins),
+    ).toEqual({
+      ok: false,
+      text: 'Read 1 of 3 logins: Example Card needs you to sign in again; Example Brokerage could not be read',
+    })
+  })
+
+  it('says when there was nothing to read, and passes a run error through', () => {
+    expect(syncResult(run([]), [])).toEqual({ ok: true, text: 'No logins to read yet' })
+    expect(syncResult(run([], { ok: false, error: 'The read stopped early.' }), [])).toEqual({
+      ok: false,
+      text: 'The read stopped early.',
+    })
+  })
+})

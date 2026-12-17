@@ -1,0 +1,142 @@
+import type {
+  AccountRuleOut,
+  ConnectionOut,
+  ConnectionsOverviewOut,
+  CoverageRowOut,
+  PlaidProviderOut,
+  SyncRunOut,
+} from '../../../api/connections'
+import { formatCurrency, formatInstantDate, localDateKey } from '../../../utils/format'
+import { todayIso } from '../../../utils/months'
+
+// The Account connections card's sentences (2026-12-17 spec §11), pure so each one is pinned alone.
+// Nothing here works out money: every figure is the server's, only worded.
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** The calendar day `offset` days from `iso` (a 'YYYY-MM-DD'), counted in UTC so no zone moves it. */
+function shiftDay(iso: string, offset: number): string {
+  const [year, month, day] = iso.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10)
+}
+
+/** Whole days from `from` to `to`, both 'YYYY-MM-DD'. */
+function daysBetween(from: string, to: string): number {
+  const utc = (iso: string) => {
+    const [year, month, day] = iso.split('-').map(Number)
+    return Date.UTC(year, month - 1, day)
+  }
+  return Math.round((utc(to) - utc(from)) / 86_400_000)
+}
+
+/** "today at 6:00 AM", "tomorrow at …", "yesterday at …", else "on Jan 20 at …" (the year only when
+ *  it is not this one). The reader's own clock, as formatDateTime's: these are "when did it happen". */
+export function whenWords(iso: string): string {
+  const key = localDateKey(iso)
+  const time = new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  if (key === null) return '—'
+  const today = todayIso()
+  if (key === today) return `today at ${time}`
+  if (key === shiftDay(today, 1)) return `tomorrow at ${time}`
+  if (key === shiftDay(today, -1)) return `yesterday at ${time}`
+  const [year, month, day] = key.split('-')
+  const date = `${MONTH_NAMES[Number(month) - 1]} ${Number(day)}${year === today.slice(0, 4) ? '' : `, ${year}`}`
+  return `on ${date} at ${time}`
+}
+
+/** The card head's one sentence (§11.1): accounts that update on their own, of every account that is
+ *  not a derived parent; then the last read and the next. */
+export function headSentence(overview: ConnectionsOverviewOut): string {
+  const { counts } = overview
+  const own = counts.synced + counts.estimated + counts.rule
+  const total = counts.accounts
+  const first =
+    total === 1 ? `${own} of 1 account updates on its own.` : `${own} of ${total} accounts update on their own.`
+  const last = overview.last_run === null ? 'Not read yet' : `Last read ${whenWords(overview.last_run.at)}`
+  const next =
+    overview.scheduler_running && overview.next_run_at !== null
+      ? `next read ${whenWords(overview.next_run_at)}`
+      : 'no daily read is scheduled'
+  return `${first} ${last}; ${next}.`
+}
+
+/** A login's status in words (§11.2). Text always carries it; colour only repeats it. */
+export function statusWords(login: ConnectionOut): { text: string; attention: boolean } {
+  if (login.status === 'needs_reconnect') return { text: 'Needs you to sign in again', attention: true }
+  if (login.status === 'error') {
+    return {
+      text: login.status_detail ? `Could not be read: ${login.status_detail}` : 'Could not be read',
+      attention: true,
+    }
+  }
+  return { text: 'Reading daily', attention: false }
+}
+
+/** "Consent ends {date}" when the bank's consent ends within 30 days, else null. */
+export function consentWords(login: ConnectionOut): string | null {
+  const ends = localDateKey(login.consent_expires_at)
+  if (ends === null) return null
+  if (daysBetween(todayIso(), ends) > 30) return null
+  return `Consent ends ${formatInstantDate(login.consent_expires_at)}`
+}
+
+/** "+$75.00" / "−$50.00": a monthly change, signed with a real minus. */
+export function signedCurrency(amount: string): string {
+  const negative = amount.trim().startsWith('-')
+  const magnitude = formatCurrency(negative ? amount.trim().slice(1) : amount)
+  return `${negative ? '−' : '+'}${magnitude}`
+}
+
+export function ruleWords(rule: AccountRuleOut): string {
+  if (rule.kind === 'carry_forward' || rule.amount === null) return 'Stays the same'
+  return `Changes by ${signedCurrency(rule.amount)} each month`
+}
+
+/** How a dashboard account updates (§11.4). */
+export function mechanismWords(row: CoverageRowOut): string {
+  switch (row.mechanism) {
+    case 'synced':
+      return row.detail ?? 'Read from a linked account'
+    case 'estimated':
+      return row.detail ? `Estimated from ${row.detail}` : 'Estimated'
+    case 'rule':
+      return row.rule === null ? (row.detail ?? 'Follows a rule') : ruleWords(row.rule)
+    case 'derived':
+      return 'Sum of its components'
+    case 'manual':
+      return 'Typed each month'
+  }
+}
+
+/** What a new Plaid login costs, said before the reader commits to one (§11.3). */
+export function slotSentence(plaid: PlaidProviderOut): string {
+  const limit = plaid.items_limit ?? 10
+  const used = plaid.items_used ?? 0
+  if (used >= limit) return `All ${limit} lifetime Plaid logins are used.`
+  return `Uses 1 of your ${limit} lifetime Plaid logins. ${limit - used} left.`
+}
+
+/** True when no new Plaid login can be made. */
+export function plaidAtLimit(plaid: PlaidProviderOut): boolean {
+  return (plaid.items_used ?? 0) >= (plaid.items_limit ?? 10)
+}
+
+/** The toast after **Read balances now** (§11.1). `logins` is the overview read after the run, so a
+ *  failure can say whether the login now needs the reader. */
+export function syncResult(run: SyncRunOut, logins: readonly ConnectionOut[]): { ok: boolean; text: string } {
+  if (run.error) return { ok: false, text: run.error }
+  const attempted = run.connections
+  if (attempted.length === 0) return { ok: true, text: 'No logins to read yet' }
+  const read = attempted.filter((entry) => entry.ok).length
+  const total = attempted.length
+  if (read === total) return { ok: true, text: `Read ${total} login${total === 1 ? '' : 's'}` }
+  const failures = attempted
+    .filter((entry) => !entry.ok)
+    .map((entry) => {
+      const now = logins.find((candidate) => candidate.id === entry.connection_id)
+      return now?.status === 'needs_reconnect'
+        ? `${entry.institution_name} needs you to sign in again`
+        : `${entry.institution_name} could not be read`
+    })
+  return { ok: false, text: `Read ${read} of ${total} logins: ${failures.join('; ')}` }
+}
