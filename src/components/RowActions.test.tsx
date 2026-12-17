@@ -126,6 +126,22 @@ describe('RowActions — structure (spec §3.2)', () => {
     expect(within(menu()).getAllByRole('button')).toHaveLength(1)
   })
 
+  // A row whose every action is in its menu (2026-12-17 account connections spec §11.2, §11.4: a login
+  // that reads fine, a coverage row): the group is the kebab alone.
+  it('draws the kebab alone when there is no primary', () => {
+    render(
+      <RowActions name="Groceries">
+        <BusyButton type="button" className="button" aria-label="Retire Groceries">Retire</BusyButton>
+      </RowActions>,
+    )
+    const group = document.querySelector('.row-actions-group')!
+    expect([...group.children].map((child) => classesOf(child)[1] ?? classesOf(child)[0])).toEqual([
+      'row-action-more',
+      'row-action-menu',
+    ])
+    expect(document.querySelector('.row-action-primary')).toBeNull()
+  })
+
   it('draws no kebab and no menu when the row has nothing but its primary', () => {
     render(<Row withItem={false} withDanger={false} />)
     expect(screen.queryByRole('button', { name: 'More actions for Groceries' })).toBeNull()

@@ -73,8 +73,9 @@ import './rowActions.css'
 export interface RowActionsProps {
   /** The row's name, as its buttons say it: "More actions for {name}". */
   name: string
-  /** The row's primary action, shown on hover / focus within. */
-  primary: ReactElement
+  /** The row's primary action, shown on hover / focus within. Left out where every action of the row is
+   *  in its menu: the group is then the kebab alone. */
+  primary?: ReactElement
   /** The menu's ordinary items, in order. */
   children?: ReactNode
   /** The destructive action, last in the menu after a separator, in --negative ink. `null` / `false`:
