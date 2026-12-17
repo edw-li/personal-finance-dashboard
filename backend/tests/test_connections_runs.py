@@ -2,19 +2,23 @@
 §4.8, §7 step 9): the last run under one app_settings key, the newest ten under another, and
 the preference defaulting to on. Invented figures only."""
 
+from app.lifecycle.restore import RESTORE_PRESERVED_SETTINGS
 from app.models import AppSetting
 from app.services.connections.keys import (
     AUTO_RECORD_KEY,
+    AUTO_RECORD_SPENDING_KEY,
     LAST_SYNC_KEY,
     SYNC_RUNS_KEEP,
     SYNC_RUNS_KEY,
 )
 from app.services.connections.runs import (
     read_auto_record,
+    read_auto_record_spending,
     read_last_run,
     read_runs,
     record_run,
     write_auto_record,
+    write_auto_record_spending,
 )
 
 
@@ -80,3 +84,37 @@ async def test_a_malformed_auto_record_reads_as_on(db):
     db.add(AppSetting(key=AUTO_RECORD_KEY, value={"value": "no"}))
     await db.commit()
     assert await read_auto_record(db) is True
+
+
+# The spending preference (2026-12-17 spending from transactions spec §4.8), beside the first.
+
+
+def test_the_spending_preference_has_its_own_key_and_is_restored_like_the_first():
+    assert AUTO_RECORD_SPENDING_KEY == "connections_auto_record_spending"
+    # A preference: exported and restored, never kept as this server's.
+    assert AUTO_RECORD_SPENDING_KEY not in RESTORE_PRESERVED_SETTINGS
+
+
+async def test_auto_record_spending_defaults_to_on_and_round_trips(db):
+    assert await read_auto_record_spending(db) is True
+    await write_auto_record_spending(db, False)
+    await db.commit()
+    assert await read_auto_record_spending(db) is False
+    assert (await db.get(AppSetting, AUTO_RECORD_SPENDING_KEY)).value == {"value": False}
+    # The two switches are separate.
+    assert await read_auto_record(db) is True
+    await write_auto_record_spending(db, True)
+    await db.commit()
+    assert await read_auto_record_spending(db) is True
+
+
+async def test_the_balances_switch_leaves_the_spending_switch_alone(db):
+    await write_auto_record(db, False)
+    await db.commit()
+    assert await read_auto_record_spending(db) is True
+
+
+async def test_a_malformed_auto_record_spending_reads_as_on(db):
+    db.add(AppSetting(key=AUTO_RECORD_SPENDING_KEY, value={"value": 0}))
+    await db.commit()
+    assert await read_auto_record_spending(db) is True

@@ -1,10 +1,12 @@
 """The names and limits account connections share (2026-12-17 account connections spec §1, §4).
 
-The three app_settings keys of §4.8: the auto-record preference is exported and restored like
-any preference; the two run records describe what THIS server's job did, so the restore keeps
-this server's (lifecycle/restore.py's RESTORE_PRESERVED_SETTINGS)."""
+The app_settings keys of §4.8, and the spending preference beside them (2026-12-17 spending from
+transactions spec §4.8): the two auto-record preferences are exported and restored like any
+preference; the two run records describe what THIS server's job did, so the restore keeps this
+server's (lifecycle/restore.py's RESTORE_PRESERVED_SETTINGS)."""
 
 AUTO_RECORD_KEY = "connections_auto_record"
+AUTO_RECORD_SPENDING_KEY = "connections_auto_record_spending"
 LAST_SYNC_KEY = "connections_last_sync"
 SYNC_RUNS_KEY = "connections_sync_runs"
 

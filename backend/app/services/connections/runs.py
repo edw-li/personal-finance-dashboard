@@ -1,5 +1,5 @@
-"""The sync's run records and the auto-record preference (2026-12-17 account connections spec
-§4.8, §7 step 9).
+"""The sync's run records and the two auto-record preferences (2026-12-17 account connections
+spec §4.8, §7 step 9; 2026-12-17 spending from transactions spec §4.8).
 
 The price refresh's pair of app_settings rows, repeated: the last run whole under
 LAST_SYNC_KEY, and the newest SYNC_RUNS_KEEP runs, newest first, under SYNC_RUNS_KEY, both in
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import AppSetting
 from app.services.connections.keys import (
     AUTO_RECORD_KEY,
+    AUTO_RECORD_SPENDING_KEY,
     LAST_SYNC_KEY,
     SYNC_RUNS_KEEP,
     SYNC_RUNS_KEY,
@@ -64,3 +65,14 @@ async def read_auto_record(db: AsyncSession) -> bool:
 
 async def write_auto_record(db: AsyncSession, value: bool) -> None:
     await _write(db, AUTO_RECORD_KEY, value)
+
+
+async def read_auto_record_spending(db: AsyncSession) -> bool:
+    """Whether the job records each month's spending from its transactions on the 5th: on
+    unless set off."""
+    value = await _read(db, AUTO_RECORD_SPENDING_KEY)
+    return value if isinstance(value, bool) else True
+
+
+async def write_auto_record_spending(db: AsyncSession, value: bool) -> None:
+    await _write(db, AUTO_RECORD_SPENDING_KEY, value)
