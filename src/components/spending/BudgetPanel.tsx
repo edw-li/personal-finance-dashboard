@@ -31,7 +31,6 @@ import { canonicalAmount, isAmount } from '../../utils/amount'
 import { formatCurrency, formatMonth } from '../../utils/format'
 import { currentMonthIso, todayIso } from '../../utils/months'
 import { dueByName } from '../../utils/timeWords'
-import { budgetProgress } from '../../utils/spending'
 import AmountInput from '../AmountInput'
 import InfoHint from '../InfoHint'
 import { windowWords } from '../overview/ytd'
@@ -40,13 +39,15 @@ import Disclosure from '../Disclosure'
 import { revealInBox } from '../tableScrollDom'
 import { useScrollEdges } from '../useScrollEdges'
 import BudgetSuggestions from './BudgetSuggestions'
-import { isPartialMonth } from '../../charts/partial'
+import { budgetsElsewhere, type BudgetsElsewhere } from './budgetMonth'
 import {
-  budgetSinceIndex,
-  budgetsElsewhere,
-  budgetsOpeningIndex,
-  type BudgetsElsewhere,
-} from './budgetMonth'
+  activeBudgetBook,
+  budgetEntryState,
+  budgetMonthRows,
+  budgetsOpeningMonthIndex,
+  budgetsOver,
+  type BudgetsOver,
+} from './budgetOver'
 import { MIN_SEED_MONTHS, seedCounts, skipSummary } from './budgetSeed'
 import '../panels.css'
 import './budgets.css'
@@ -163,6 +164,7 @@ export default function BudgetPanel({
   onBudgetsChanged,
   flowsDue,
   onDefaultMonth,
+  onBudgetsOver,
   onHistory,
   selectedCategory,
 }: {
@@ -182,6 +184,9 @@ export default function BudgetPanel({
    *  view's default month for the scope row's Back and Edit (2026-09-23 spec §T8). Never the
    *  picked month: with a pick on screen, Back must still know where "latest" is. */
   onDefaultMonth?: (month: string | null) => void
+  /** Hears the card's over-count for the month on screen (null with no month), whenever it
+   *  changes — the page's Budgets tab badge (2026-12-16 secondary tabs §5). */
+  onBudgetsOver?: (over: BudgetsOver | null) => void
   selectedCategory?: number
   onHistory?: (id: number, month: string) => void
 }) {
@@ -267,24 +272,19 @@ export default function BudgetPanel({
     }
   }, [])
 
-  // The meters show ACTIVE categories only, so the month rules read the same set: an archived
-  // category's budget neither opens a month nor keeps the seed away.
-  const activeIds = new Set(matrix.categories.filter((c) => c.is_active).map((c) => c.id))
-  const activeBook = {
-    months: matrix.months,
-    series: matrix.series.filter((s) => activeIds.has(s.category_id)),
-  }
+  // The month rules, rows and count live in budgetOver.ts, shared with the page's Budgets tab.
+  const activeBook = activeBudgetBook(matrix)
   // The URL's month, else the pinned month, else where the budgets are (today's month when one
   // is in force there, else the latest month with one), else the page's own focus month.
-  const pinnedIndex = pinned === null ? -1 : matrix.months.indexOf(pinned)
-  // Where the card opens with nothing picked: the pin after a write (it lives only while nothing
-  // is picked — a pick drops it, and so does Back), else where the budgets are, else the page's
-  // focus month.
-  const openingIndex =
-    monthIndex === null && pinnedIndex >= 0
-      ? pinnedIndex
-      : (budgetsOpeningIndex(activeBook, currentMonthIso()) ?? defaultIndex)
+  const openingIndex = budgetsOpeningMonthIndex(matrix, { monthIndex, pinned, defaultIndex, currentMonth: currentMonthIso() })
   const monthIndexShown = monthIndex ?? openingIndex
+  // What the page's Budgets tab says (2026-12-16 secondary tabs §5): this card's own count for the
+  // month on screen, a pin included, reported whenever it changes.
+  const shownOver = budgetsOver(matrix, { monthIndex: monthIndexShown, defaultIndex, flowsDue, currentMonth: currentMonthIso(), today: todayIso() })
+  const [reportOver, reportMonth, reportEntered] = [shownOver?.over ?? 0, shownOver?.month ?? null, shownOver?.entered ?? false]
+  useEffect(() => {
+    onBudgetsOver?.(reportMonth === null ? null : { over: reportOver, month: reportMonth, entered: reportEntered })
+  }, [onBudgetsOver, reportOver, reportMonth, reportEntered])
   const monthAt = (index: number) => (index >= 0 && index < matrix.months.length ? matrix.months[index] : null)
 
   const shownMonth = monthAt(monthIndexShown)
@@ -301,13 +301,8 @@ export default function BudgetPanel({
   }
 
   const month = shownMonth
-  // Rent entered on the 1st and nothing else yet must read as partial, not as under budget.
-  const inProgress = isPartialMonth(month, todayIso())
-  // …and after the month has ended too, while its spending is only partly entered or not entered
-  // at all (2026-09-23 spec §T12): September's rent saved on Sep 7 read "0 of 13 over" on Oct 3.
-  const flows = inProgress ? undefined : flowsDue?.find((part) => part.month === `${month.slice(0, 7)}-01`)
-  const partlyEntered = flows?.spending === 'partial'
-  const notEntered = flows?.spending === 'missing'
+  // A month in progress, or an ended one only partly entered or not entered (spec §T12).
+  const { inProgress, flows, partlyEntered, notEntered } = budgetEntryState(month, todayIso(), flowsDue)
   // "due by Oct 15" while the date is ahead, "was due Oct 15" once it has passed (spec §K3's copy,
   // the ribbon's and Needs attention's words for the same month).
   const due = flows === undefined ? '' : flows.overdue ? `was due ${dueByName(flows)}` : `due by ${dueByName(flows)}`
@@ -322,21 +317,7 @@ export default function BudgetPanel({
     if (monthIndex === null) setPinned(month)
   }
 
-  const seriesById = new Map(matrix.series.map((s) => [s.category_id, s]))
-  const rows = matrix.categories
-    .filter((c) => c.is_active)
-    .map((category) => {
-      const series = seriesById.get(category.id)
-      const spent = series?.values[monthIndexShown] ?? null
-      const budget = series?.budgets[monthIndexShown] ?? null
-      const since = series === undefined ? null : budgetSinceIndex(series.budgets, monthIndexShown)
-      return {
-        category,
-        budget,
-        since: since === null ? null : matrix.months[since],
-        spent, progress: budgetProgress(spent, budget),
-      }
-    })
+  const rows = budgetMonthRows(matrix, monthIndexShown)
   const budgeted = rows.flatMap((row) =>
     row.progress === null ? [] : [{ ...row, progress: row.progress }],
   )

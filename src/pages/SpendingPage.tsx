@@ -33,6 +33,7 @@ import { useArrivalValue } from '../components/useArrivalParam'
 import { useChartDecals } from '../components/useChartDecals'
 import Segmented from '../components/shell/Segmented'
 import BudgetPanel from '../components/spending/BudgetPanel'
+import { budgetsOver, type BudgetsOver } from '../components/spending/budgetOver'
 import {
   HEATMAP_MODES,
   categorySmallMultiplesOption,
@@ -63,7 +64,7 @@ import { resolvedWindow } from '../charts/timeZoom'
 import type { RangeState, ZoomWindow } from '../charts/timeZoom'
 import type { SpendingMatrix, SpendingYearly } from '../types/api'
 import { formatCurrency, formatCurrencyWhole, formatMonth, formatPct, formatPoints, outflowsLine } from '../utils/format'
-import { addMonths, todayIso } from '../utils/months'
+import { addMonths, currentMonthIso, todayIso } from '../utils/months'
 import { categoryDeltas, hasVsBudget, monthMovers } from '../utils/spending'
 import '../components/panels.css'
 import '../theme/refined.css'
@@ -346,6 +347,8 @@ export default function SpendingPage() {
   // included): the scope row's default month on the Budgets view (2026-09-23 spec §T8).
   // undefined until the card has said (the scope row stands in its newest covered month).
   const [budgetsMonth, setBudgetsMonth] = useState<string | null | undefined>(undefined)
+  // The Budget card's over-count for the month it shows, once it has mounted (undefined until then).
+  const [budgetsReported, setBudgetsReported] = useState<BudgetsOver | null | undefined>(undefined)
   // Their '*' on that month, said in words under each card (the 2026-09-23 code review, 13) —
   // in progress, partly entered, or both.
   const footnote = matrix === null ? null : partialFootnote(matrix.months, today, partlyEnteredMonths(flowsDue))
@@ -611,11 +614,26 @@ export default function SpendingPage() {
   </Link>
   const defaultMonth = views.section === 'budgets' ? budgetsMonth : matrix === null ? undefined : (matrix.default_month ?? null)
   const editMonth = detailMonth ?? defaultMonth
+  // The Budgets tab's "N over" (2026-12-16 secondary tabs §5): the card's own count once it has
+  // mounted and said it (a pin after a write included), else the same rule read from the matrix.
+  // Silent while the matrix loads and for a month whose spending is not entered.
+  const over = matrix === null
+    ? null
+    : budgetsReported !== undefined
+      ? budgetsReported
+      : budgetsOver(matrix, { monthIndex: activeDetail ? detailIndex : null, defaultIndex: restingIndex, flowsDue, currentMonth: currentMonthIso(), today })
+  const tabBadges = over !== null && over.entered && over.over > 0 ? {
+    budgets: {
+      text: `${over.over} over`,
+      tone: 'warn' as const,
+      description: `${over.over} budgeted ${over.over === 1 ? 'category' : 'categories'} over in ${formatMonth(over.month)}`,
+    },
+  } : undefined
   return (
     <div className="page spending-page refined-page">
       <PageFrame
         title="Spending"
-        sections={<LocalSectionNav state={views} label="Spending views" />}
+        sections={<LocalSectionNav state={views} label="Spending views" badges={tabBadges} />}
         actions={
           <Link className="button button-primary" to={editMonth ? `/update?month=${editMonth}&step=spending` : '/update?step=spending'}>
             <PencilLine size={15} aria-hidden="true" /> {editMonth ? `Enter ${formatMonth(editMonth)} spending` : 'Enter month'}
@@ -894,6 +912,7 @@ export default function SpendingPage() {
               // budget (2026-09-23 spec §T12).
               flowsDue={flowsDue}
               onDefaultMonth={setBudgetsMonth}
+              onBudgetsOver={setBudgetsReported}
             />
           )}
         </LocalSectionPanel>
