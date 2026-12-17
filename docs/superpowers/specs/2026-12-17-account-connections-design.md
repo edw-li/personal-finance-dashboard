@@ -379,7 +379,10 @@ Errors: body `{detail, status_code, code}`. 401/403 → `ProviderError` ("SnapTr
 5. *Apply* a `ProviderLogin`: update institution, consent expiry, status (`active`, or `needs_reconnect` when
    the provider says so), `last_synced_at`; upsert each account (a new one arrives `unmapped`, with its default
    `invert_sign`); mark accounts the provider no longer lists `is_gone` and clear the mark when they return;
-   write today's reading for every account with a balance; refresh `last_balance`.
+   write today's reading for every account with a balance; refresh `last_balance`. A login the provider says
+   needs signing in again is listed but not read: its accounts are upserted, but no reading is written and
+   `last_synced_at` does not move, because the balances a provider still answers for it are from before it
+   lost access. Its line in the run record is not ok and carries the sentence.
 6. Each login commits on its own, so one failure loses nothing already read.
 7. Delete readings older than 730 days.
 8. Automatic recording (§9), when enabled.
@@ -480,7 +483,9 @@ last month's value (or that has no stored value) and whose proposal is now synce
 value is written, labelled `Filled 3 late balances for Jan 2027 from linked accounts`, and `filled_at` is set.
 
 **Never**: when a snapshot exists that the job did not write; when the month's marker exists but the snapshot is
-gone (deleted or undone); for any month but the current one; for a future month.
+gone (deleted or undone); for any month but the current one; for a future month. The month's review row is
+read as well as the change log: a closed month is never recorded, and a month with any review row is never
+filled.
 
 `scheduler` joins `changelog.UNDOABLE_SOURCES`, so an automatic recording can be undone from Activity like a
 typed save. The undo is a non-scheduler write to M, so the job leaves the month alone afterwards.
