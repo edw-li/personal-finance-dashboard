@@ -1540,3 +1540,45 @@ describe('PortfolioPage — the value tile’s trend', () => {
     expect(tile.querySelector('.stat-trend')).toBeNull()
   })
 })
+
+// 2026-12-16 secondary tabs spec §5: Holdings says how many are held; Allocation says how many
+// securities still need an asset class, from the page's one classifications read.
+describe('PortfolioPage — tab badges (2026-12-16 secondary tabs §5)', () => {
+  const classification = (security_id: number, asset_class: string | null) => ({
+    security_id, ticker: `T${security_id}`, name: `Test security ${security_id}`, holding_type: 'stock',
+    asset_class, industry: null, geography: null, source: 'manual', note: null, reviewed_at: null, industry_available: false,
+  })
+
+  it('shows the holding count and the securities to classify, heard as the tabs’ descriptions', async () => {
+    vi.mocked(fetchClassifications).mockResolvedValue([classification(1, null), classification(2, null), classification(3, 'us_equity')])
+    renderPage()
+    const count = holdingsOut().holdings.length
+    const holdings = await screen.findByRole('tab', { name: 'Holdings', description: `${count} ${count === 1 ? 'holding' : 'holdings'}` })
+    expect(holdings.querySelector('.local-section-badge')?.textContent).toBe(String(count))
+    expect(holdings.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('info')
+    const allocation = await screen.findByRole('tab', { name: 'Allocation', description: '2 securities have no asset class' })
+    expect(allocation.querySelector('.local-section-badge')?.textContent).toBe('2 to classify')
+    expect(allocation.querySelector('.local-section-badge')?.getAttribute('data-tone')).toBe('warn')
+  })
+
+  it('shows no Allocation badge when every security is classified or the read fails, and none at all while loading', async () => {
+    vi.mocked(fetchClassifications).mockResolvedValue([classification(1, 'us_equity')])
+    renderPage()
+    await screen.findByRole('tab', { name: 'Holdings', description: /holding/ })
+    await waitFor(() => expect(vi.mocked(fetchClassifications)).toHaveBeenCalled())
+    expect(screen.getByRole('tab', { name: 'Allocation' }).querySelector('.local-section-badge')).toBeNull()
+    cleanup()
+    clearSnapshots()
+    vi.mocked(fetchClassifications).mockRejectedValue(new ApiError('down', 500))
+    renderPage()
+    await screen.findByRole('tab', { name: 'Holdings', description: /holding/ })
+    await waitFor(() => expect(vi.mocked(fetchClassifications)).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('tab', { name: 'Allocation' }).querySelector('.local-section-badge')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    cleanup()
+    clearSnapshots()
+    vi.mocked(fetchHoldings).mockReturnValue(new Promise(() => {}))
+    renderPage()
+    expect(document.querySelector('.local-section-badge')).toBeNull()
+  })
+})
