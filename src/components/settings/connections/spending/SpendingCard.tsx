@@ -29,10 +29,20 @@ interface Loaded {
  *
  * It reads `GET /connections/spending` (and the categories it names) itself: on mount, after each of
  * its own writes, and whenever `refreshKey` changes — the page bumps it each time its own overview is
- * read again. A failed read is this card's own banner with a Retry, never the page's: the logins,
+ * read again; after each write it also tells the page (`onChanged`), whose list of what needs the
+ * reader a write can move. A failed read is this card's own banner with a Retry, never the page's: the logins,
  * coverage and recording cards go on working. Like the page, it computes no money the books keep.
  */
-export default function SpendingCard({ people, refreshKey }: { people: PersonOut[]; refreshKey: number }) {
+export default function SpendingCard({
+  people,
+  refreshKey,
+  onChanged,
+}: {
+  people: PersonOut[]
+  refreshKey: number
+  /** After each of the card's own writes: the page reads what needs the reader again. */
+  onChanged?: () => void
+}) {
   const [data, setData] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(true)
@@ -87,6 +97,7 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
           },
     )
     setWrites((count) => count + 1)
+    onChanged?.()
     void load()
   }
   const withRow = (saved: CategoryMapRow) => {
@@ -99,11 +110,13 @@ export default function SpendingCard({ people, refreshKey }: { people: PersonOut
           },
     )
     setWrites((count) => count + 1)
+    onChanged?.()
     void load()
   }
   /** A rule went, or may have (a refusal still reads again). */
   const afterRuleRemoval = () => {
     setWrites((count) => count + 1)
+    onChanged?.()
     return load()
   }
 

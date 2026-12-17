@@ -97,6 +97,8 @@ export default function ConnectionsPage() {
   // Bumped by every overview read that lands: the Spending card reads itself again with the page.
   const [overviewReads, setOverviewReads] = useState(0)
   const seqRef = useRef(0)
+  // An overview read is out that should have the Spending card read itself again too.
+  const spendingOwed = useRef(false)
   // Each recording switch's last saved answer, and the last read that had started when it came.
   const recordSaved = useRef<Partial<Record<RecordingSetting, { through: number; value: boolean }>>>({})
   const addRef = useRef<HTMLButtonElement>(null)
@@ -109,9 +111,13 @@ export default function ConnectionsPage() {
 
   // A plain function over stable setters, called from the effect, Retry and every write (the house
   // idiom: a useCallback here trips preserve-manual-memoization). It RETURNS its promise, so a write
-  // can wait for the figures it moved.
-  const load = (): Promise<ConnectionsOverviewOut | null> => {
+  // can wait for the figures it moved. The Spending card is read again with it, except when the card
+  // itself asked (`readOverview(false)`): it has just read itself after its own write. A read that
+  // owes the card a re-read keeps owing it until some overview read lands, even if a newer read
+  // that does not owe one supersedes it.
+  const readOverview = (withSpending: boolean): Promise<ConnectionsOverviewOut | null> => {
     const seq = ++seqRef.current
+    if (withSpending) spendingOwed.current = true
     return Promise.all([fetchConnections(), fetchAccounts(), fetchHousehold()])
       .then(([read, roster, household]) => {
         if (seq !== seqRef.current) return null
@@ -122,7 +128,10 @@ export default function ConnectionsPage() {
         setAccounts(roster)
         setPeople(household.people)
         setLoadError(null)
-        setOverviewReads((count) => count + 1)
+        if (spendingOwed.current) {
+          spendingOwed.current = false
+          setOverviewReads((count) => count + 1)
+        }
         // The sidebar's count is this list's length (shell/navTasks): written from every overview, so
         // the mark beside the page and the notice on it are one answer.
         setSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT, { count: current.attention.length })
@@ -133,6 +142,7 @@ export default function ConnectionsPage() {
         return null
       })
   }
+  const load = () => readOverview(true)
   const reload = () => load().then(() => undefined)
   const latestOverview = useLatest(overview)
   const linking = useLinking(load, () => latestOverview.current?.connections ?? [])
@@ -146,14 +156,14 @@ export default function ConnectionsPage() {
     const was = wasPending.current
     wasPending.current = pending !== null
     if (!was || pending !== null) return
-    void load()
+    void readOverview(true)
     const active = document.activeElement
     if (active === null || active === document.body) addRef.current?.focus()
-    // `load` is a plain function over stable setters (house idiom): the clearing is the trigger.
+    // `readOverview` is a plain function over stable setters (house idiom): the clearing is the trigger.
   }, [pending])
 
   useEffect(() => {
-    void load()
+    void readOverview(true)
     // mount-only: a plain function over stable setters (house idiom)
   }, [])
 
@@ -328,7 +338,13 @@ export default function ConnectionsPage() {
                   )}
                 </section>
                 <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
-                <SpendingCard people={people} refreshKey={overviewReads} />
+                <SpendingCard
+                  people={people}
+                  refreshKey={overviewReads}
+                  // A card write can move what needs the reader (attention): the page's list and the
+                  // sidebar's count follow. The card stays mounted, its disclosures as they were.
+                  onChanged={() => void readOverview(false)}
+                />
                 <section className="card span-12" id="recording" aria-labelledby="connections-recording-title">
                   <h2 className="eyebrow" id="connections-recording-title">Recording</h2>
                   {RECORDING_SWITCHES.map((recording) => (

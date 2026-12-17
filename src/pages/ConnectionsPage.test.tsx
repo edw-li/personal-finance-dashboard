@@ -26,6 +26,7 @@ vi.mock('../api/netWorth', async (importOriginal) => ({
 vi.mock('../api/spendingFeed', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/spendingFeed')>()),
   fetchSpendingFeed: vi.fn(),
+  putSpendingAccount: vi.fn(),
 }))
 vi.mock('../api/spending', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/spending')>()),
@@ -47,14 +48,14 @@ import {
 } from '../api/connections'
 import { fetchHousehold } from '../api/household'
 import { fetchCategories } from '../api/spending'
-import { fetchSpendingFeed } from '../api/spendingFeed'
+import { fetchSpendingFeed, putSpendingAccount } from '../api/spendingFeed'
 import { fetchAccounts } from '../api/netWorth'
 import { clearSnapshots, getSnapshot } from '../api/snapshotCache'
 import DetailPanelProvider from '../components/details/DetailPanelProvider'
 import { ConfirmProvider } from '../components/feedback/confirm'
 import { ACCOUNTS, COVERAGE, PEOPLE, external, login, overview } from '../components/settings/connections/fixtures.testing'
 import { markReturning } from '../components/settings/connections/returning'
-import { CATEGORIES, spending } from '../components/settings/connections/spending/spendingFixtures.testing'
+import { CATEGORIES, feedAccount, spending } from '../components/settings/connections/spending/spendingFixtures.testing'
 import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
 import ToastProvider from '../components/ToastProvider'
 import { setServerToday } from '../utils/productToday'
@@ -795,6 +796,36 @@ describe('ConnectionsPage — the Spending card', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle.checked).toBe(false))
     expect(screen.getByRole('combobox', { name: 'What Everyday Checking ··1234 fills' })).toBeTruthy()
+  })
+
+  // Review finding 6: a write on the card can move what needs the reader (an account that counts
+  // whose feed has stalled is on the list; switched off, it is not). The page reads its overview
+  // again, without remounting the card: an open disclosure stays open.
+  it('reads the page’s overview again after a card write, so the attention list follows, keeping the card as it is', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      attention: ['Example Bank’s transactions were last read 4 days ago'],
+    }))
+    mount()
+    const notice = await screen.findByRole('region', { name: 'Needs attention' })
+    expect(within(notice).getByText('Example Bank’s transactions were last read 4 days ago.')).toBeTruthy()
+    await screen.findByRole('table', { name: 'Which accounts count as spending' })
+    const rules = document.querySelector('#spending details:not(.connections-compare)') as HTMLDetailsElement
+    rules.open = true
+    fireEvent(rules, new Event('toggle'))
+    const card = document.getElementById('spending')
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ attention: [] }))
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(7, { counts: false, by_default: false }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Everyday Checking ··1234 counts as spending' }))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull())
+    expect(getSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT)).toEqual({ count: 0 })
+    // The same card, its disclosure still open; and the card read itself once for its write, not
+    // again for the page's re-read.
+    expect(document.getElementById('spending')).toBe(card)
+    expect(rules.open).toBe(true)
+    await waitFor(() => expect(fetchSpendingFeed).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetchSpendingFeed).toHaveBeenCalledTimes(2)
   })
 
   it('names a rule’s person from the household the page already read', async () => {

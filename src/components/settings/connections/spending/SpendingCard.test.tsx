@@ -358,3 +358,32 @@ describe('SpendingCard — the comparison after the card’s own writes', () => 
     expect(fetchSpendingCompare).not.toHaveBeenCalled()
   })
 })
+
+describe('SpendingCard — telling the page', () => {
+  it('tells the page after each of its writes: a switch, a list row and a removed rule', async () => {
+    const onChanged = vi.fn()
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <ConfirmProvider>
+            <SpendingCard people={PEOPLE} refreshKey={1} onChanged={onChanged} />
+          </ConfirmProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('table', { name: 'Which accounts count as spending' })
+    expect(onChanged).not.toHaveBeenCalled()
+    vi.mocked(putSpendingAccount).mockResolvedValue(feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', subtype: 'savings', counts: true, by_default: false }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Example Bank · Rainy Day Savings ··5555 counts as spending' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+    vi.mocked(putCategoryMap).mockResolvedValue(mapRow({ category_id: 6, chosen_by: 'you' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Where Plaid’s Food and drink · Groceries goes' }), {
+      target: { value: 'category:6' },
+    })
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
+    vi.mocked(deleteSpendingRule).mockResolvedValue(undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the rule for Example Market' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove rule' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(3))
+  })
+})
