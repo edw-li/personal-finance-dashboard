@@ -179,12 +179,12 @@ describe('the list around the rows', () => {
 
   it('labels the filter with the server’s counts', () => {
     expect(filterOptions({ all: 143, unplaced: 4, not_counted: 21, counted: 118 })).toEqual([
-      { value: 'all', label: 'All', badge: '143' },
-      { value: 'unplaced', label: 'To place', badge: '4' },
-      { value: 'counted', label: 'Counted', badge: '118' },
-      { value: 'not_counted', label: 'Not counted', badge: '21' },
+      { value: 'all', label: 'All', badge: ' 143' },
+      { value: 'unplaced', label: 'To place', badge: ' 4' },
+      { value: 'counted', label: 'Counted', badge: ' 118' },
+      { value: 'not_counted', label: 'Not counted', badge: ' 21' },
     ])
-    expect(filterOptions({ all: 2140, unplaced: 0, not_counted: 0, counted: 2140 })[0].badge).toBe('2,140')
+    expect(filterOptions({ all: 2140, unplaced: 0, not_counted: 0, counted: 2140 })[0].badge).toBe(' 2,140')
     expect(filterOptions(null).map((o) => o.badge)).toEqual([undefined, undefined, undefined, undefined])
   })
 

@@ -216,12 +216,13 @@ const STATES: { value: TransactionState; label: string }[] = [
 ]
 
 /** The segmented filter's entries with the server's counts ("All 143", "To place 4"); no counts before
- *  the first answer. */
+ *  the first answer. The count's leading space parts it from the label in the button's accessible name
+ *  ("To place 4", not "To place4"); the pill, a flex item, drops it on screen. */
 export function filterOptions(
   counts: Record<TransactionState, number> | null,
 ): { value: TransactionState; label: string; badge?: string }[] {
   return STATES.map((state) =>
-    counts === null ? { ...state } : { ...state, badge: counts[state.value].toLocaleString('en-US') },
+    counts === null ? { ...state } : { ...state, badge: ` ${counts[state.value].toLocaleString('en-US')}` },
   )
 }
 
