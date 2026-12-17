@@ -234,7 +234,18 @@ describe('the Will I owe? card (taxes.css)', () => {
     expect(CSS).toContain('.wio > * { min-width: 0; }')
     expect(CSS).toContain('.wio-answer > * { min-width: 0; }')
     expect(CSS).toContain('.wio-recon { min-width: 0;')
-    expect(CSS).toContain('.recon-scroll { overflow-x: auto; }')
+    expect(CSS).toContain('.recon-scroll { position: relative; overflow-x: auto; }')
+  })
+
+  // Browser re-measure: the action column's visually hidden header name is position: absolute; with a
+  // static .recon-scroll its containing block lay outside the scroll box, so it was not clipped and
+  // widened the page (11px of sideways scroll at 1024, 408px at 390).
+  it('contains and clips what is absolutely positioned inside the scrolled table', () => {
+    expect(CSS).toContain('.recon-scroll { position: relative; overflow-x: auto; }')
+  })
+
+  it('keeps the head’s matched figure whole on one line, its label free to wrap', () => {
+    expect(CSS).toMatch(/\.wio-matched b \{[^}]*white-space: nowrap;/)
   })
 
   it('stacks the split’s legs on the verdict column’s own width, not the page’s', () => {

@@ -893,7 +893,7 @@ form.bracket-person {
 .wio-recon-head { display: flex; align-items: baseline; gap: .4rem 1rem; flex-wrap: wrap; }
 .wio-recon-head .eyebrow { margin: 0; }
 .wio-matched { margin-left: auto; display: flex; align-items: baseline; gap: .5rem; font-size: .825rem; color: var(--muted); }
-.wio-matched b { font-family: var(--font-amount, ui-monospace, monospace); font-size: .95rem; font-weight: 600; color: var(--text); }
+.wio-matched b { font-family: var(--font-amount, ui-monospace, monospace); font-size: .95rem; font-weight: 600; color: var(--text); white-space: nowrap; }
 .wio-matched b.delta-positive { color: var(--positive); }
 .wio-matched b.delta-negative { color: var(--negative); }
 
@@ -901,7 +901,8 @@ form.bracket-person {
 .recon-lead.is-flagged { border-left: 3px solid var(--warn); padding-left: 8px; }
 
 /* At 1280 the seven columns fit; anything narrower scrolls inside the section, never the card. */
-.recon-scroll { overflow-x: auto; }
+/* Relative, so a visually hidden header name inside the scrolled table is clipped here and cannot widen the page. */
+.recon-scroll { position: relative; overflow-x: auto; }
 .recon-table { width: 100%; }
 .recon-table td { vertical-align: middle; }
 .recon-table td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
