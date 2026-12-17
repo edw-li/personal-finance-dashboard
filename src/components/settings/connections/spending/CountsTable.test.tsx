@@ -1,0 +1,174 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../../../api/client'
+
+vi.mock('../../../../api/spendingFeed', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../api/spendingFeed')>()),
+  putSpendingAccount: vi.fn(),
+}))
+import { putSpendingAccount, type SpendingFeedAccount } from '../../../../api/spendingFeed'
+import CountsTable from './CountsTable'
+import { feed, feedAccount, spending } from './spendingFixtures.testing'
+
+// Which accounts count as spending (spending-from-transactions spec §10.2). Invented names only.
+
+function mount(card = spending(), onSaved = vi.fn()) {
+  const view = render(<CountsTable accounts={card.accounts} feeds={card.feeds} onSaved={onSaved} />)
+  return { ...view, onSaved }
+}
+
+const box = (name: string) => screen.getByRole('checkbox', { name: `${name} counts as spending` }) as HTMLInputElement
+const rowOf = (id: number) => document.querySelector(`[data-spending-account="${id}"]`) as HTMLElement
+
+afterEach(() => {
+  cleanup()
+  vi.resetAllMocks()
+})
+
+describe('CountsTable — what each account is and has read', () => {
+  it('lists every account with its login, mask, type, switch and what has been read', () => {
+    mount()
+    const table = screen.getByRole('table', { name: 'Which accounts count as spending' })
+    const cells = (row: Element) => [...row.querySelectorAll('td')].map((cell) => cell.textContent)
+    expect([...table.querySelectorAll('[data-spending-account]')].map(cells)).toEqual([
+      ['Example Bank · Everyday Checking ··1234', 'checking', '', '412 since Jan 3, 2025'],
+      ['Example Bank · Example Card ··9876', 'credit card', '', '230 since Feb 11, 2025'],
+      ['Example Bank · Rainy Day Savings ··5555', 'savings', '', '12 since Dec 30, 2024'],
+    ])
+    expect(box('Example Bank · Everyday Checking ··1234').checked).toBe(true)
+    expect(box('Example Bank · Rainy Day Savings ··5555').checked).toBe(false)
+  })
+
+  it('names the account in the switch’s accessible name, the visible column header in it too', () => {
+    mount()
+    const checkbox = box('Example Bank · Example Card ··9876')
+    expect(checkbox.getAttribute('aria-label')).toBe('Example Bank · Example Card ··9876 counts as spending')
+    expect(screen.getByRole('columnheader', { name: 'Counts as spending' })).toBeTruthy()
+  })
+
+  it('says a login does not share transactions, and that history is still arriving', () => {
+    mount(spending({
+      accounts: [
+        feedAccount(7, { connection_id: 2, transactions: 0, oldest_on: null }),
+        feedAccount(8, { connection_id: 3, institution_name: 'Example Card Co', name: 'Card', mask: '2222', transactions: 0, oldest_on: null }),
+        feedAccount(9, { connection_id: 4, institution_name: 'Example Credit Union', name: 'Share Draft', mask: '3333', transactions: 0, oldest_on: null }),
+      ],
+      feeds: [
+        feed({ connection_id: 2, status: 'none' }),
+        feed({ connection_id: 3, institution_name: 'Example Card Co', status: 'waiting' }),
+      ],
+    }))
+    expect(rowOf(7).lastElementChild?.textContent).toBe('This login does not share transactions')
+    expect(rowOf(8).lastElementChild?.textContent).toBe('History still arriving')
+    // Linked and not read yet: no feed row at all.
+    expect(rowOf(9).lastElementChild?.textContent).toBe('None yet')
+  })
+
+  it('says a feed’s failure once, under that login’s accounts', () => {
+    mount(spending({
+      accounts: [
+        feedAccount(7, { connection_id: 2 }),
+        feedAccount(8, { connection_id: 2, name: 'Example Card', mask: '9876' }),
+        feedAccount(11, { connection_id: 5, institution_name: 'Example Card Co', name: 'Card', mask: '2222' }),
+      ],
+      feeds: [
+        feed({ connection_id: 2, detail: 'Example Bank could not be reached.' }),
+        feed({ connection_id: 5, institution_name: 'Example Card Co' }),
+      ],
+    }))
+    const notes = screen.getAllByText('Example Bank could not be reached.')
+    expect(notes).toHaveLength(1)
+    const group = notes[0].closest('tbody') as HTMLElement
+    // The last row of Example Bank's group, after both of its accounts.
+    expect(group.lastElementChild).toBe(notes[0].closest('tr'))
+    expect(within(group).getAllByRole('checkbox')).toHaveLength(2)
+    expect(notes[0].closest('td')?.getAttribute('colspan')).toBe('4')
+  })
+
+  it('draws nothing under a login whose feed is well', () => {
+    mount()
+    expect(document.querySelectorAll('.connections-note-row')).toHaveLength(0)
+  })
+})
+
+describe('CountsTable — the switch saves on change', () => {
+  it('saves the account’s new setting and hands the answer back', async () => {
+    const answer: SpendingFeedAccount = feedAccount(9, { name: 'Rainy Day Savings', mask: '5555', counts: true, by_default: false })
+    vi.mocked(putSpendingAccount).mockResolvedValue(answer)
+    const { onSaved } = mount()
+    const checkbox = box('Example Bank · Rainy Day Savings ··5555')
+    fireEvent.click(checkbox)
+    expect(checkbox.checked).toBe(true)
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledWith(9, true))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(answer))
+  })
+
+  it('keeps one save in flight, the latest choice winning, and never drops the caret', async () => {
+    let answer: (saved: SpendingFeedAccount) => void = () => {}
+    vi.mocked(putSpendingAccount)
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      .mockResolvedValueOnce(feedAccount(7, { counts: true }))
+    const { onSaved } = mount()
+    const checkbox = box('Example Bank · Everyday Checking ··1234')
+    checkbox.focus()
+    fireEvent.click(checkbox) // off
+    fireEvent.click(checkbox) // on again, while the first is on the wire
+    fireEvent.click(checkbox) // off once more: the latest
+    expect(putSpendingAccount).toHaveBeenCalledTimes(1)
+    expect(checkbox.checked).toBe(false)
+    expect(checkbox.disabled).toBe(false)
+    expect(document.activeElement).toBe(checkbox)
+    expect(checkbox.getAttribute('aria-busy')).toBe('true')
+    // The first answer is what the reader last asked for: nothing more is sent.
+    answer(feedAccount(7, { counts: false }))
+    await waitFor(() => expect(checkbox.getAttribute('aria-busy')).toBeNull())
+    expect(putSpendingAccount).toHaveBeenCalledTimes(1)
+    expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the latest choice once the first answer is in, when it differs', async () => {
+    let answer: (saved: SpendingFeedAccount) => void = () => {}
+    vi.mocked(putSpendingAccount)
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      .mockResolvedValueOnce(feedAccount(7, { counts: true }))
+    mount()
+    const checkbox = box('Example Bank · Everyday Checking ··1234')
+    fireEvent.click(checkbox) // off
+    fireEvent.click(checkbox) // on again
+    answer(feedAccount(7, { counts: false }))
+    await waitFor(() => expect(putSpendingAccount).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(putSpendingAccount).mock.calls[1]).toEqual([7, true])
+  })
+
+  it('puts the box back on a refusal and says why beside it', async () => {
+    vi.mocked(putSpendingAccount).mockRejectedValue(new ApiError('That account is no longer read.', 404))
+    const { onSaved } = mount()
+    const checkbox = box('Example Bank · Everyday Checking ··1234')
+    fireEvent.click(checkbox)
+    const refusal = await screen.findByRole('alert')
+    expect(refusal.textContent).toBe('That account is no longer read.')
+    expect(checkbox.checked).toBe(true)
+    expect(checkbox.getAttribute('aria-invalid')).toBe('true')
+    expect(checkbox.getAttribute('aria-describedby')).toBe(refusal.id)
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('clears the refusal on the next choice', async () => {
+    vi.mocked(putSpendingAccount)
+      .mockRejectedValueOnce(new ApiError('That account is no longer read.', 404))
+      .mockResolvedValueOnce(feedAccount(7, { counts: false }))
+    mount()
+    const checkbox = box('Example Bank · Everyday Checking ··1234')
+    fireEvent.click(checkbox)
+    await screen.findByRole('alert')
+    fireEvent.click(checkbox)
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('says the server’s own words for a save that failed on the way', async () => {
+    vi.mocked(putSpendingAccount).mockRejectedValue(new ApiError('Request timed out', 0))
+    mount()
+    fireEvent.click(box('Example Bank · Everyday Checking ··1234'))
+    expect((await screen.findByRole('alert')).textContent).toBe('the request timed out')
+  })
+})
