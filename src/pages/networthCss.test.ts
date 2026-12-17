@@ -57,6 +57,11 @@ describe('NetWorthPage.css — Accounts: one way to pick, one inspector (spec §
     expect(block).toContain('.networth-page .page-skeleton > p + .card-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: stretch; }')
     expect(block).toContain('.networth-page .page-skeleton > p + .card-grid > :first-child { grid-column: 2; grid-row: 1; }')
     expect(block).toContain('.networth-page .page-skeleton > p + .card-grid > :last-child { grid-column: 1; grid-row: 1; }')
+    // Both ghosts at the accounts card's wide height: the list's own cap plus the card's 158px of chrome
+    // (718 at 1600×1000, measured round 3). The same cap expression as the list's, so the two cannot drift.
+    const cap = 'clamp(420px, calc(100dvh - 440px), 720px)'
+    expect(block).toContain(`.networth-accounts-tab .networth-accounts .table-scroll { max-height: ${cap}; }`)
+    expect(block).toContain(`.networth-page .page-skeleton > p + .card-grid > * { min-height: calc(${cap} + 158px); }`)
   })
 
   it('leads the toolbar with the search, which takes the room the selects leave', () => {
