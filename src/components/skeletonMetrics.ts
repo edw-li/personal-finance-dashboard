@@ -43,6 +43,12 @@ export const HEADER_MARGIN = 12
  *  130): the rows follow the card's width and the series the data holds, neither of which a ghost
  *  knows, so it reserves the middle case. */
 export const READOUT_BLOCK = 86
+/** Net worth › Accounts' comparison read-out, the drill card's footer (2026-12-16 secondary tabs spec
+ *  §2), at rest with the one account the page seeds: its 0.9rem margin, 1px rule and 0.8rem padding
+ *  (28.2), the head row (the Clear selection chip, 24.4), the table's 0.35rem margin (5.6), its head
+ *  wrapped to two 0.72rem lines at 1.2 (27.6 + 14.4 padding + 1 rule = 43) and one TABLE_ROW. Worked
+ *  out from the stylesheets (NetWorthPage.css, panels.css); not yet measured in a browser. */
+export const COMPARE_READOUT = 134
 /** ms — mirrors `--t-xfade` (M2's token, written here as the fallback panels.css carries); only a
  *  timer can say when the fade ends and the veil goes. The test pins the two together. */
 export const XFADE_MS = 180

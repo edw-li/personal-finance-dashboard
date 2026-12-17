@@ -183,9 +183,11 @@ export const TRACKING_CARDS: GuideCard[] = [
         title: 'Compare accounts over time',
         where: 'Net worth → Accounts → Account drill-down',
         steps: [
-          'Search by account, owner or group, or select rows in the accounts table. Use **View comparison** to return to the chart.',
+          'Search by account, owner or group in the accounts table’s toolbar, or select rows in the table.',
+          'On a wide screen the chart stays beside the table. On a narrower one, use **View comparison** to return to it.',
           'Order by balance or change to find outliers. Component accounts stay with their parent.',
-          'At the comparison limit, choose which account to replace. Use **Clear selection** to start over.',
+          'At the comparison limit, choose which account to replace.',
+          '**Accounts to compare**, under the chart, lists each pick with its balance and change. Remove one there, or use **Clear selection** to start over.',
           'Each account keeps its colour, so removing one never repaints the survivors.',
         ],
         to: '/net-worth?section=accounts',

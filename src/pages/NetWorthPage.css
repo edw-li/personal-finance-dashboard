@@ -53,7 +53,12 @@
 
 .account-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block: .8rem; }
 .account-tools .field-input { width: auto; max-width: 100%; font-family: var(--font-ui); }
-.account-tools button { margin-inline-start: auto; }
+/* The toolbar leads with the search (2026-12-16 secondary tabs spec §2): it takes the room the two
+   selects leave, and wraps onto its own line before it gets too narrow to read a name. */
+.account-tools > .comparison-picker-bare { flex: 1 1 14rem; width: auto; }
+.account-tools > .networth-jump { margin-inline-start: auto; }
+/* A column head that wraps keeps its date together: "Change / since Jul 1". */
+.networth-keep { white-space: nowrap; }
 .account-trend { color: var(--link-ink); line-height: 0; }
 .networth-accounts .account-band { background: var(--surface-2); font-weight: 600; }
 @container page (max-width: 620px) {
@@ -88,4 +93,83 @@
   }
   .networth-accounts .data-table tfoot tr td { background: var(--surface-2); }
   .networth-accounts .data-table tfoot { position: static; }
+}
+
+/* ── Accounts: one way to pick, one inspector (2026-12-16 secondary tabs spec §2) ────────────── */
+/* The selection, read out in the drill card's footer: a head row (count, Clear selection), then one
+   row per account with the table's own figures and a Remove. The swatch hangs left of a name that
+   wraps, so every line of it starts at the same edge. */
+.networth-compare { margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--rule); }
+.networth-compare-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
+.networth-compare-head .eyebrow { margin: 0; }
+.networth-compare-head [role='status'] { font-size: .8rem; color: var(--muted); }
+.networth-compare-clear { margin-inline-start: auto; }
+.networth-compare .drill-hint { margin: .5rem 0 0; }
+.networth-compare .data-table { margin-top: .35rem; table-layout: fixed; }
+.networth-compare :is(th, td) { padding-inline: .3rem; }
+.networth-compare :is(th, td):first-child { padding-inline-start: 0; }
+.networth-compare th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+.networth-compare th:nth-child(2), .networth-compare th:nth-child(3) { width: 98px; }
+.networth-compare th:nth-child(4) { width: 78px; }
+.networth-compare th:nth-child(5) { width: 22px; }
+.networth-compare .num { white-space: nowrap; }
+.networth-compare td.networth-compare-name { font-weight: 500; padding-inline-start: 17px; text-indent: -17px; overflow-wrap: anywhere; }
+.networth-compare-name .networth-drill-swatch { width: 9px; height: 9px; margin-right: 8px; text-indent: 0; }
+.networth-compare td.networth-compare-remove { padding-inline: 0; text-align: right; }
+.networth-compare-remove button {
+  display: inline-grid; place-items: center; width: 22px; height: 24px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer;
+}
+.networth-compare-remove button:is(:hover, :focus-visible) { color: var(--text); background: var(--surface-2); }
+@media (pointer: coarse) {
+  .networth-compare th:nth-child(5) { width: 44px; }
+  .networth-compare-remove button { width: 44px; height: 44px; }
+}
+@container page (max-width: 620px) {
+  /* A phone reads each account in two lines: its name and Remove, then its three figures. */
+  .networth-compare .data-table, .networth-compare tbody { display: block; }
+  .networth-compare thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .networth-compare tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end;
+    column-gap: .4rem; padding: .35rem 0; border-bottom: 1px solid var(--border);
+  }
+  .networth-compare tr td { border: 0; padding: .1rem 0; }
+  .networth-compare tbody td.num { text-align: left; }
+  .networth-compare tr td.networth-compare-name { grid-column: 1 / 4; align-self: center; }
+  .networth-compare tr td.networth-compare-remove { grid-area: 1 / 4; align-self: center; }
+  .networth-compare td[data-caption]::before {
+    content: attr(data-caption); display: block; color: var(--ink-secondary); font: 400 .73rem var(--font-ui);
+  }
+}
+
+/* Wide: the accounts card is the picker on the left, the drill card the inspector on the right,
+   held under the page's sticky header. The DOM keeps the chart first (the narrow order). The list
+   scrolls inside its card so the tab reads in one screen at 1600×1000: TableScroll's own cap,
+   lowered by what the page and the card take around it (≈440px), never below TableScroll's floor.
+   With the chart always in view there is nothing for "View comparison ↑" to go back to. */
+@container page (min-width: 1100px) {
+  .networth-page .networth-accounts-tab { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  .networth-page .networth-accounts-tab > .networth-accounts { grid-column: 1; grid-row: 1; }
+  .networth-page .networth-accounts-tab > .chart-card-slot {
+    grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--sticky-inset, 0px) + .8rem);
+  }
+  .networth-accounts-tab .networth-jump { display: none; }
+  .networth-accounts-tab .account-tools { flex-wrap: nowrap; }
+  .networth-accounts-tab .account-tools > .comparison-picker-bare { flex: 1 1 0; min-width: 0; }
+  .networth-accounts-tab .networth-accounts .table-scroll { max-height: clamp(420px, calc(100dvh - 440px), 720px); }
+  /* No sideways scroll: fixed columns, numeric heads that wrap, the name column takes the rest. */
+  .networth-accounts-tab .networth-accounts .data-table { table-layout: fixed; }
+  .networth-accounts-tab .networth-accounts .data-table :is(th, td) { padding-inline: .4rem; }
+  .networth-accounts-tab .networth-accounts .data-table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(2),
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(3) { width: 101px; }
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(4) { width: 91px; }
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(5) { width: 66px; }
+  .networth-accounts-tab .networth-accounts .data-table thead th:nth-child(6) { width: 82px; }
+  .networth-accounts-tab .networth-accounts .col-identity { width: auto; max-width: none; white-space: normal; }
+  .networth-accounts-tab .networth-accounts .account-trend svg { width: 68px; }
+  /* The Accounts skeleton stands in the same two columns: its first ghost is the chart's. */
+  .networth-page .page-skeleton > p + .card-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  .networth-page .page-skeleton > p + .card-grid > :first-child { grid-column: 2; grid-row: 1; }
+  .networth-page .page-skeleton > p + .card-grid > :last-child { grid-column: 1; grid-row: 1; }
 }
