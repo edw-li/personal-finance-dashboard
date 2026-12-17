@@ -21,6 +21,7 @@ import AddLoginDialog from './connections/AddLoginDialog'
 import CoverageTable from './connections/CoverageTable'
 import LoginsTable from './connections/LoginsTable'
 import { usePendingSignIn } from './connections/pendingSignIn'
+import type { Returning } from './connections/returning'
 import PendingSignInNotice from './connections/PendingSignInNotice'
 import RecentReads from './connections/RecentReads'
 import RecordingSwitch from './connections/RecordingSwitch'
@@ -51,10 +52,11 @@ function withAccount(overview: ConnectionsOverviewOut, saved: ConnectionAccountO
  * that the roster or the household moved elsewhere on the page.
  */
 export default function ConnectionsCard({
-  returning = false,
+  returning = null,
   revision = 0,
 }: {
-  returning?: boolean
+  /** Back from SnapTrade's portal, and what for (returning.ts); null on an ordinary visit. */
+  returning?: Returning | null
   /** The page's word that the roster or the household moved elsewhere on it (an account or a person
    *  added, a restore, an import): the card stays mounted while hidden, so it reads everything again. */
   revision?: number
@@ -131,9 +133,9 @@ export default function ConnectionsCard({
   // Back from SnapTrade's portal (spec §11.3): ask what arrived, once — the ref outlives StrictMode's
   // second effect run and every later render (`reconcile` is a new function each time).
   useEffect(() => {
-    if (!returning || reconciled.current) return
+    if (returning === null || reconciled.current) return
     reconciled.current = true
-    reconcile()
+    reconcile(returning)
   }, [returning, reconcile])
 
   const readNow = () => {
@@ -227,7 +229,7 @@ export default function ConnectionsCard({
               </BusyButton>
               {providers?.snaptrade.configured && (
                 <RowActions name="Account connections" locked={linkBusy} busy={linking.linking === 'reconcile'}>
-                  <BusyButton type="button" className="button" inert={linkBusy} onClick={linking.reconcile}>
+                  <BusyButton type="button" className="button" inert={linkBusy} onClick={() => linking.reconcile()}>
                     Check for new logins
                   </BusyButton>
                 </RowActions>

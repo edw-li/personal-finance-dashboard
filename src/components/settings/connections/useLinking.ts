@@ -19,7 +19,7 @@ import {
   updatePendingSignIn,
   type PendingSignIn,
 } from './pendingSignIn'
-import { markReturning, snaptradeReturnUrl } from './returning'
+import { markReturning, snaptradeReturnUrl, type Returning } from './returning'
 import { asSentence, failureWords, statusWords } from './words'
 
 /** What the Add a login dialog hands over: which of its three choices, and whose login it is. */
@@ -27,6 +27,16 @@ export type LoginChoice = 'bank' | 'investment' | 'snaptrade'
 
 /** Which link is running: a new login, or the reconnect of login `id`. */
 export type Linking = 'add' | 'reconcile' | number | null
+
+const INSECURE_PORTAL = 'SnapTrade’s page did not have a secure address, so the dashboard did not go there.'
+
+function isHttps(address: string): boolean {
+  try {
+    return new URL(address).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
 
 const linkedSentence = (institution: string) => `Linked ${institution}. Choose what each account fills.`
 
@@ -66,7 +76,9 @@ export function useLinking(
       ? { return_url: snaptradeReturnUrl() }
       : { return_url: snaptradeReturnUrl(), connection_id: connectionId }
     const { redirect_uri } = await snaptradePortal(body)
-    markReturning()
+    // Only ever to a secure page: anything else is refused before the flag is set or the page leaves.
+    if (!isHttps(redirect_uri)) throw new Error(INSECURE_PORTAL)
+    markReturning(connectionId)
     window.location.assign(redirect_uri)
   }
 
@@ -184,14 +196,27 @@ export function useLinking(
     }, again)
   }
 
-  /** "Check for new logins", and the arrival back from SnapTrade's portal: what arrived, in words. */
-  const reconcile = () => {
+  /** "Check for new logins", and the arrival back from SnapTrade's portal: what arrived, in words. Back
+   *  from a reconnect, nothing new is expected: the login that was checked is said as it now stands. */
+  const reconcile = (from: Returning | null = null) => {
     run('reconcile', async () => {
       const { added } = await reconcileSnaptrade()
+      const fresh = await reload()
+      const arrived = `${added} new login${added === 1 ? '' : 's'} arrived from SnapTrade. Choose what each account fills.`
+      if (from?.kind === 'reconnect') {
+        const checked = fresh?.connections.find((login) => login.id === from.connectionId)
+        if (checked === undefined) toast.info('Checked your SnapTrade logins.')
+        else {
+          const said = `Checked the ${checked.institution_name} login. ${asSentence(statusWords(checked).text)}`
+          if (checked.status === 'active') toast.success(said)
+          else toast.error(said)
+        }
+        if (added > 0) toast.success(arrived)
+        return
+      }
       if (added === 0) toast.info('No new logins arrived from SnapTrade')
-      else toast.success(`${added} new login${added === 1 ? '' : 's'} arrived from SnapTrade. Choose what each account fills.`)
-      await reload()
-    }, () => reconcile())
+      else toast.success(arrived)
+    }, () => reconcile(from))
   }
 
   return {

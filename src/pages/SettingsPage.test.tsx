@@ -1063,7 +1063,7 @@ describe('SettingsPage — assistant card', () => {
 
 describe('SettingsPage — back from SnapTrade (2026-12-17 account connections spec §11.3)', () => {
   it('takes the flag once, shows Integrations › Account connections and reconciles once', async () => {
-    sessionStorage.setItem('connections:returning', 'snaptrade')
+    sessionStorage.setItem('connections:returning', JSON.stringify({ kind: 'add', at: Date.now() }))
     render(
       <MemoryRouter initialEntries={['/settings']}>
         <ConfirmProvider><SettingsPage /></ConfirmProvider>

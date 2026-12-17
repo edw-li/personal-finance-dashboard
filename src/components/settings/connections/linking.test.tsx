@@ -38,7 +38,7 @@ import { resetWarmForTests } from '../settingsPrefetch'
 import { ACCOUNTS, PEOPLE, login, overview } from './fixtures.testing'
 import { getPendingSignIn, resetPendingSignInForTests } from './pendingSignIn'
 import { PLAID_SCRIPT_URL, resetPlaidLinkForTests } from './plaidLink'
-import { RETURNING_KEY } from './returning'
+import { RETURNING_KEY, type Returning } from './returning'
 
 // Linking (2026-12-17 account connections spec §11.3) with `window.Plaid` stubbed and SnapTrade's
 // redirect caught at `location.assign`: nothing here reaches a network.
@@ -58,7 +58,7 @@ function stubPlaid() {
   }
 }
 
-function mount(returning = false) {
+function mount(returning: Returning | null = null) {
   return render(
     <MemoryRouter>
       <ToastProvider>
@@ -468,15 +468,46 @@ describe('Add a login — SnapTrade (§11.3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://portal.example.test/connect'))
     expect(snaptradePortal).toHaveBeenCalledWith({ return_url: 'http://localhost:3000/settings' })
-    expect(sessionStorage.getItem(RETURNING_KEY)).toBe('snaptrade')
+    expect(JSON.parse(sessionStorage.getItem(RETURNING_KEY) as string)).toMatchObject({ kind: 'add' })
+  })
+
+  it('refuses a portal address that is not https, and stays', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, origin: 'http://localhost:3000', assign })
+    vi.mocked(snaptradePortal).mockResolvedValue({ redirect_uri: 'http://portal.example.test/connect' })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a login' }))
+    fireEvent.click(screen.getByRole('radio', { name: /A brokerage or retirement plan/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('SnapTrade’s page did not have a secure address, so the dashboard did not go there.')).toBeTruthy()
+    expect(assign).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(RETURNING_KEY)).toBeNull()
   })
 
   it('reconciles once on the way back and says what arrived', async () => {
     vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 1, connections: [] })
-    mount(true)
+    mount({ kind: 'add' })
     expect(await screen.findByText('1 new login arrived from SnapTrade. Choose what each account fills.')).toBeTruthy()
     expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+  })
+
+  it.each([
+    ['reading again', login({ id: 4, provider: 'snaptrade', institution_name: 'Example Brokerage' }), 'Checked the Example Brokerage login. Reading daily.'],
+    ['still needing a sign-in', login({ id: 4, provider: 'snaptrade', institution_name: 'Example Brokerage', status: 'needs_reconnect' }), 'Checked the Example Brokerage login. Needs you to sign in again.'],
+  ])('back from a reconnect, says what the login now says (%s), never that nothing arrived', async (_what, after, said) => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [after] }))
+    mount({ kind: 'reconnect', connectionId: 4 })
+    expect(await screen.findByText(said)).toBeTruthy()
+    expect(screen.queryByText('No new logins arrived from SnapTrade')).toBeNull()
+  })
+
+  it('back from a reconnect of a login it cannot find, says a neutral sentence', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    mount({ kind: 'reconnect', connectionId: 99 })
+    expect(await screen.findByText('Checked your SnapTrade logins.')).toBeTruthy()
+    expect(screen.queryByText('No new logins arrived from SnapTrade')).toBeNull()
   })
 
   it('checks for new logins by hand from the card’s kebab', async () => {
@@ -544,6 +575,6 @@ describe('Reconnect (§11.3)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Example Brokerage' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://portal.example.test/reconnect'))
     expect(snaptradePortal).toHaveBeenCalledWith({ return_url: 'http://localhost:3000/settings', connection_id: 4 })
-    expect(sessionStorage.getItem(RETURNING_KEY)).toBe('snaptrade')
+    expect(JSON.parse(sessionStorage.getItem(RETURNING_KEY) as string)).toMatchObject({ kind: 'reconnect', connection_id: 4 })
   })
 })

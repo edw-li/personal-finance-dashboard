@@ -130,7 +130,7 @@ export default function SettingsPage() {
   const [returning] = useState(takeReturning)
   const landedRef = useRef(false)
   useEffect(() => {
-    if (!returning || landedRef.current) return
+    if (returning === null || landedRef.current) return
     landedRef.current = true
     navigate('/settings?section=integrations#connections', { replace: true })
   }, [returning, navigate])
