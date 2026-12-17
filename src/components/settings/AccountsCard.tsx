@@ -17,6 +17,7 @@ import type {
   PersonOut,
 } from '../../types/api'
 import InfoHint from '../InfoHint'
+import RowActions from '../RowActions'
 import BusyButton from '../feedback/BusyButton'
 import { SaveButton } from '../feedback/SaveButton'
 import { SaveStatus } from '../feedback/SaveStatus'
@@ -74,7 +75,8 @@ const COMPONENT_NEEDS_PARENT =
 const PARENT_NEEDS_COMPONENT =
   'parent_account_id needs is_component — a linked account must be a component'
 
-// grip · Account · Owner · Roll-up · Status · actions — a group heading spans all six.
+// grip · Account · Owner · Roll-up · Status · actions — a group heading spans all six, or five while the
+// Status column is not drawn (2026-12-16 secondary tabs UX spec §3.4).
 const ROSTER_COLUMNS = 6
 
 /**
@@ -332,12 +334,13 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
         if (latest.current.editingId === account.id) latest.current.cancelEdit()
         await latest.current.load()
       },
-      // Today's fallbacks (2026-12-08 manage tabs spec §1.2): the neighbour's Delete; else, while the
-      // form's dialog is open, the form's first field; else the "+ New account" slot — an emptied roster
-      // shows the slot, never the form (dialog surfaces spec D10), and the form is hidden whenever its
-      // dialog is closed; never a hidden box.
+      // The neighbour's kebab — Delete sits in the row's menu now, which a browser cannot focus while it
+      // is closed (2026-12-16 secondary tabs UX spec §3.2); else, while the form's dialog is open, the
+      // form's first field; else the "+ New account" slot — an emptied roster shows the slot, never the
+      // form (dialog surfaces spec D10), and the form is hidden whenever its dialog is closed; never a
+      // hidden box (2026-12-08 manage tabs spec §1.2).
       focusAfter: () => {
-        if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-delete]')
+        if (neighbour?.isConnected) return neighbour.querySelector<HTMLButtonElement>('[data-row-more]')
         const editor = formRef.current
         if (editor === null) return null
         return editor.hidden ? slotRef.current : editor.querySelector<HTMLInputElement>('input')
@@ -498,6 +501,10 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
   // A lifted row holds the roster: the row buttons wait for the drop, as they wait for a request
   // (spec §2.3) — an Edit or a Delete must not land on a row that is in the air.
   const locked = (busy && Object.keys(rowUpdates).length === 0) || reorder.active
+  // The status pill speaks only for the exception (2026-12-16 secondary tabs UX spec §3.1, §3.4): "Active"
+  // is never printed, and the Status column stands only while a listed account is retired.
+  const anyRetired = shown.some((account) => !account.is_active)
+  const columns = anyRetired ? ROSTER_COLUMNS : ROSTER_COLUMNS - 1
 
   /** One roster row. `nested` rows are components drawn under their parent: panels.css's
    *  `.component-row` register, with the indent moved to the Account cell (settings.css). */
@@ -527,40 +534,50 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
           {account.person_id === null ? 'Joint' : (ownerName.get(account.person_id) ?? '—')}
         </td>
         <td>{rollUpNote(account)}</td>
-        <td>
-          <span className="badge">{account.is_active ? 'Active' : 'Retired'}</span>
-        </td>
+        {anyRetired && <td>{!account.is_active && <span className="badge">Retired</span>}</td>}
+        {/* Edit on hover / focus, Retire or Restore and Delete in the row's menu (spec §3.4). The one
+            row write in flight here is a Retire / Restore, so a pending row's kebab spins. */}
         <td className="row-actions">
-          <BusyButton
-            type="button"
-            className="button"
-            data-edit
-            aria-label={`Edit ${account.name}`}
-            aria-haspopup="dialog"
-            inert={rowLocked}
-            onClick={() => startEdit(account)}
+          <RowActions
+            name={account.name}
+            locked={rowLocked}
+            busy={rowUpdates[account.id] !== undefined}
+            primary={
+              <BusyButton
+                type="button"
+                className="button"
+                data-edit
+                aria-label={`Edit ${account.name}`}
+                aria-haspopup="dialog"
+                inert={rowLocked}
+                onClick={() => startEdit(account)}
+              >
+                Edit
+              </BusyButton>
+            }
+            danger={
+              <BusyButton
+                type="button"
+                className="button"
+                data-delete
+                aria-label={`Delete ${account.name}`}
+                inert={rowLocked}
+                onClick={() => remove(account)}
+              >
+                Delete
+              </BusyButton>
+            }
           >
-            Edit
-          </BusyButton>
-          <BusyButton
-            type="button"
-            className="button"
-            aria-label={account.is_active ? `Retire ${account.name}` : `Restore ${account.name}`}
-            inert={rowLocked}
-            onClick={() => toggleActive(account)}
-          >
-            {account.is_active ? 'Retire' : 'Restore'}
-          </BusyButton>
-          <BusyButton
-            type="button"
-            className="button"
-            data-delete
-            aria-label={`Delete ${account.name}`}
-            inert={rowLocked}
-            onClick={() => remove(account)}
-          >
-            Delete
-          </BusyButton>
+            <BusyButton
+              type="button"
+              className="button"
+              aria-label={account.is_active ? `Retire ${account.name}` : `Restore ${account.name}`}
+              inert={rowLocked}
+              onClick={() => toggleActive(account)}
+            >
+              {account.is_active ? 'Retire' : 'Restore'}
+            </BusyButton>
+          </RowActions>
         </td>
       </tr>
     )
@@ -605,7 +622,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                       <th className="col-identity">Account</th>
                       <th>Owner</th>
                       <th>Roll-up</th>
-                      <th>Status</th>
+                      {anyRetired && <th>Status</th>}
                       <th />
                     </tr>
                   </thead>
@@ -616,7 +633,7 @@ export default function AccountsCard({ people }: { people: PersonOut[] }) {
                   {groups.map(({ group, units }) => (
                     <tbody key={group}>
                       <tr className="accounts-group-row">
-                        <th scope="rowgroup" colSpan={ROSTER_COLUMNS}>
+                        <th scope="rowgroup" colSpan={columns}>
                           {GROUP_LABELS[group]}
                         </th>
                       </tr>

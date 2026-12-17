@@ -65,7 +65,8 @@ describe('settings.css', () => {
 
   // Quiet rows (2026-12-16 secondary tabs UX spec §3.1): a flex td stepped the hairlines of its row. The
   // actions cell is a real table cell; RowActions' own sheet lays its buttons out.
-  it('leaves the Spending categories’ actions cell a table cell', () => {
+  it('leaves the Accounts’ and the Spending categories’ actions cells table cells', () => {
+    expect(() => declarationsFor(settings, '.accounts-table .row-actions')).toThrow()
     expect(() => declarationsFor(settings, '.category-table .row-actions')).toThrow()
     expect(declarationsFor(settings, '.category-table .row-actions .button')).toContain('padding: 0.3rem 0.6rem;')
   })

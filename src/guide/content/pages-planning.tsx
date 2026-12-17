@@ -385,7 +385,7 @@ export const PLANNING_CARDS: GuideCard[] = [
         title: 'Retire or delete an account',
         where: 'Settings → Household → Accounts',
         steps: [
-          'Press **Retire**; **Restore** brings it back.',
+          'Open the row’s ⋯ menu and press **Retire**; **Restore**, in the same menu, brings it back.',
           'Press **Delete** for a row entered by mistake — retire it instead when the server refuses.',
         ],
         to: '/settings?section=household#accounts',
