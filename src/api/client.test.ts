@@ -239,6 +239,31 @@ describe('api — snapshot invalidation', () => {
     expect(getSnapshot('taxes:years')).toBe(1)
   })
 
+  // spending-from-transactions spec §9.8: a placement changes no stored figure, so the other
+  // pages keep their instant paint; the rest of /connections is still an unknown path.
+  it.each(['/connections/transactions/7', '/connections/spending/rules'])(
+    'a write to %s drops the spending family only',
+    async (path) => {
+      setSnapshot('spending:overview', 1)
+      setSnapshot('overview', 1)
+      setSnapshot('net-worth:monthly:all', 1)
+      mockFetchOk()
+      await api(path, { method: 'POST', body: '{}' })
+      expect(getSnapshot('spending:overview')).toBeUndefined()
+      expect(getSnapshot('overview')).toBe(1)
+      expect(getSnapshot('net-worth:monthly:all')).toBe(1)
+    },
+  )
+
+  it('a write to another /connections path still wipes everything', async () => {
+    setSnapshot('spending:overview', 1)
+    setSnapshot('overview', 1)
+    mockFetchOk()
+    await api('/connections/settings', { method: 'PUT', body: '{}' })
+    expect(getSnapshot('spending:overview')).toBeUndefined()
+    expect(getSnapshot('overview')).toBeUndefined()
+  })
+
   it('an unknown mutation path still wipes everything', async () => {
     setSnapshot('portfolio:all', 1)
     setSnapshot('overview', 1)

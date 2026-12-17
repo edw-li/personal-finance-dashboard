@@ -139,6 +139,11 @@ const MUTATION_FAMILIES: [prefix: string, families: string[]][] = [
   // Preferences (2026-09-03 data-lifecycle spec §10): the shell caches its prefs GET under
   // shell:prefs; a PATCH must not cost every page its instant paint.
   ['/prefs', ['shell']],
+  // Placing a transaction, a rule, the category list and the "counts as spending" switch move
+  // no stored dashboard figure (spending-from-transactions spec §9.8), and the reader may place
+  // twenty in a row: only the spending family goes. Every OTHER /connections write still wipes.
+  ['/connections/transactions', ['spending']],
+  ['/connections/spending', ['spending']],
 ]
 
 /** Targeted invalidation for a mutation's path. A path NOT in the map above — /household,

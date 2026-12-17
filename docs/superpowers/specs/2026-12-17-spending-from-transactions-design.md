@@ -159,6 +159,7 @@ the default for the account's type (§6.1).
 | `id` | int PK | |
 | `match` | String(8) | `merchant` (the transaction's merchant, normalised, equals `pattern`) or `text` (its description, normalised, contains `pattern`) |
 | `pattern` | String(160) | Normalised (§6.3) |
+| `label` | String(160), null | The merchant or description as it was written when the rule was made, for the screen; the pattern stands in when null |
 | `target` | String(12) | One of `TARGETS` |
 | `category_id` | int, null | Soft reference; set with `category` only |
 | `person_id` | int, null | Soft reference; allowed with `take_home` only |
@@ -559,7 +560,6 @@ The Connections page's Spending card in one read.
 ```json
 {
   "active": true,
-  "auto_record": true,
   "accounts": [
     {"connection_account_id": 7, "connection_id": 2, "institution_name": "Example Bank",
      "name": "Everyday Checking", "mask": "1234", "kind": "depository", "subtype": "checking",
@@ -571,12 +571,13 @@ The Connections page's Spending card in one read.
      "read_at": "2026-12-17T14:00:00+00:00", "detail": null}
   ],
   "category_map": [
-    {"pfc": "FOOD_AND_DRINK_GROCERIES", "primary": "FOOD_AND_DRINK", "label": "Food and drink · Groceries",
-     "target": "category", "category_id": 4, "chosen_by": "suggested", "transactions": 96}
+    {"pfc": "FOOD_AND_DRINK_GROCERIES", "primary": "FOOD_AND_DRINK", "primary_label": "Food and drink",
+     "label": "Food and drink · Groceries", "target": "category", "category_id": 4,
+     "chosen_by": "suggested", "transactions": 96}
   ],
   "rules": [
-    {"id": 3, "match": "merchant", "pattern": "example market", "target": "category", "category_id": 4,
-     "person_id": null, "transactions": 31}
+    {"id": 3, "match": "merchant", "pattern": "example market", "label": "Example Market",
+     "target": "category", "category_id": 4, "person_id": null, "transactions": 31}
   ],
   "counts": {"transactions": 2140, "unplaced": 12, "unplaced_months": ["2026-11-01", "2026-10-01"]}
 }
@@ -586,7 +587,9 @@ The Connections page's Spending card in one read.
 - `accounts`: every external account of every Plaid login of this environment that is not removed, in the
   logins' order. `by_default` is true when no row overrides the type's default.
 - `label` is the code in words: the primary, then the detailed code without the primary's prefix, underscores
-  as spaces, sentence case ("Rent and utilities · Gas and electricity").
+  as spaces, sentence case ("Rent and utilities · Gas and electricity"); `primary_label` is the first half.
+  The list is ordered by primary, then by detailed code.
+- A rule's `label` is the stored one, or its pattern when none was stored.
 - `transactions` on a list row or a rule is how many stored transactions it currently places.
 - `counts.unplaced` is over all stored transactions; `unplaced_months` names the months that hold them,
   newest first, at most 24.
@@ -604,8 +607,9 @@ Plaid account of a live login.
   null, "category_id": int | null}` sets the row and `chosen_by: "you"`; answers the row. 404 for a code with
   no row; 422 `category_required` / `category_unknown` / `category_not_allowed` (a category id with another
   target).
-- `POST /connections/spending/rules` body `{"match", "pattern", "target", "category_id", "person_id"}` creates
-  a rule, or replaces the one with the same `(match, pattern)`; the pattern is normalised on the way in and
+- `POST /connections/spending/rules` body `{"match", "pattern", "label", "target", "category_id",
+  "person_id"}` (`label` optional) creates a rule, or replaces the one with the same `(match, pattern)` and
+  answers it as in §9.1; the pattern is normalised on the way in and
   must be at least three characters after that (422 `pattern_too_short`). 422 `person_unknown`,
   `person_not_allowed` (a person with a target other than `take_home`).
 - `DELETE /connections/spending/rules/{id}` → 204.
@@ -651,7 +655,7 @@ placements. Newest first, then by id. `limit` is 1 to 500.
 `PATCH /connections/transactions/{id}` body
 `{"target": "category" | "take_home" | "not_counted" | null, "category_id", "person_id", "remember": bool}`:
 sets the reader's decision (null target clears it). With `remember` true and a non-null target it also
-creates or replaces the rule in `rule_offer` with the same target. Answers
+creates or replaces the rule in `rule_offer` (its `label` stored with it) with the same target. Answers
 `{"transaction": {…as above}, "also_placed": n}`, where `also_placed` is how many *other* stored transactions
 that rule now places. 422 with the §9.3 codes; 422 `nothing_to_remember` when `remember` is true and the
 transaction offers no rule; 409 `not_placeable` for a transaction whose account does not count or that is not
@@ -711,8 +715,9 @@ begins before it is still listed, because the gap is the point. Read-only.
 
 ### 9.7 What else changes
 
-- `GET /connections` (phase 1): each run in `runs` and `last_run` carries `spending` (the recorder's result or
-  null) and, per login entry, `transactions` (`{"added", "changed", "removed", "error"}` or null).
+- `GET /connections` (phase 1): `auto_record_spending` beside `auto_record`; each run in `runs` and
+  `last_run` carries `spending` (the recorder's result or null) and, per login entry, `transactions`
+  (`{"added", "changed", "removed", "error"}` or null).
 - `attention` (phase 1 spec §11.1, §13.1) gains, for each live Plaid login with a counting account whose feed
   has a `detail` and was not read for three days: "{Institution}'s transactions were last read {N} days ago"
   (or "have not been read since it was linked").
@@ -776,7 +781,8 @@ trusting a filled month, and it writes nothing.
 ### 10.6 Recording
 
 The Recording card gains a second switch under the first: **Record each month's spending on the 5th**
-(`auto_record_spending`), with: "On the 5th the dashboard fills in last month's spending and take-home from
+(the overview's `auto_record_spending`, saved through `PUT /connections/settings`; its saved answer wins over
+an overview read that started before it, as the first switch's does), with: "On the 5th the dashboard fills in last month's spending and take-home from
 your transactions. You still confirm the month. It never changes a month you have typed in or closed." Recent
 reads shows the recorder's `spending.detail` on its own line under the month's.
 
