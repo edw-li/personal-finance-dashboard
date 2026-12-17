@@ -5,8 +5,9 @@ import type {
 } from '../../api/spendingProposal'
 import { canonicalAmount, isAmount } from '../../utils/amount'
 import { dayOf, monthNameOf } from './monthlyCopy'
-import { flowsKey } from './parts'
+import { amountKey, flowsKey } from './parts'
 import { sameCents } from './sources'
+import { takeHomeStatus } from './takeHome'
 
 // Where each spending figure came from (2026-12-17 spending from transactions spec §11): the pure
 // half of the Spending step's seed, its marks, the lines above its table and "Use the transactions".
@@ -23,14 +24,28 @@ export interface FlowsBoxes {
 /** The proposal worth showing, or null: an inactive one, or anything that is not the §9.5 shape
  *  (an older backend, a proxy's error page), changes nothing on the page (§3.12). */
 export function usableSpendingProposal(answer: unknown): SpendingProposal | null {
-  if (typeof answer !== 'object' || answer === null) return null
-  const candidate = answer as Partial<SpendingProposal>
-  if (candidate.active !== true || !Array.isArray(candidate.lines) || !Array.isArray(candidate.waiting)) return null
-  if (typeof candidate.summary !== 'object' || candidate.summary === null) return null
-  const pay = candidate.take_home
-  if (typeof pay !== 'object' || pay === null || !Array.isArray(pay.by_person)) return null
-  return candidate as SpendingProposal
+  if (!isObject(answer) || answer.active !== true || typeof answer.recorded_automatically !== 'boolean') return null
+  // Every part the step reads as it draws, so a half answer is no answer rather than a failed render.
+  if (!Array.isArray(answer.lines) || !answer.lines.every(isLine)) return null
+  if (!Array.isArray(answer.waiting) || !answer.waiting.every((entry) => typeof entry === 'string')) return null
+  const summary = answer.summary
+  if (!isObject(summary) || !['transactions', 'accounts', 'unplaced', 'differs'].every((key) => typeof summary[key] === 'number')) {
+    return null
+  }
+  const pay = answer.take_home
+  if (!isObject(pay) || typeof pay.value !== 'string' || typeof pay.count !== 'number') return null
+  if (typeof pay.unassigned_count !== 'number' || !Array.isArray(pay.by_person) || !pay.by_person.every(isPersonValue)) return null
+  if (answer.recorded_on !== null && answer.recorded_on !== undefined && typeof answer.recorded_on !== 'string') return null
+  return answer as unknown as SpendingProposal
 }
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+const isLine = (entry: unknown) =>
+  isObject(entry) && typeof entry.category_id === 'number' && typeof entry.value === 'string' && typeof entry.count === 'number'
+
+const isPersonValue = (entry: unknown) =>
+  isObject(entry) && typeof entry.person_id === 'number' && typeof entry.value === 'string'
 
 /** §11.1's three cases: a month with nothing stored (the proposal seeds it), one the job recorded
  *  and nobody has saved since (the stored figures are the base, the boxes show the proposal's), and
@@ -46,8 +61,8 @@ const negative = (value: string) => isAmount(value) && Number(canonicalAmount(va
 
 /** The take-home the proposal fills (§11.1, the recorder's rule in §8): the household figure for a
  *  household of fewer than two, each person's when every pay deposit has one; else nothing. Never a
- *  negative figure, which the books refuse. A person no deposit names stays blank, as the job
- *  leaves them out: the transactions do not know that pay. */
+ *  negative figure, which the books refuse. A person no deposit names is blank here — the
+ *  transactions do not know that pay — and proposalBoxes gives them what is stored for them. */
 export function takeHomeSeed(
   proposal: SpendingProposal,
   personIds: readonly number[],
@@ -74,12 +89,19 @@ export function proposalBoxes(
   stored: FlowsBoxes,
 ): FlowsBoxes {
   const lines = new Map(proposal.lines.map((entry) => [entry.category_id, entry.value]))
-  const pay = takeHomeSeed(proposal, personIds) ?? { netPay: stored.netPay, netPayByPerson: stored.netPayByPerson }
-  return {
-    amounts: Object.fromEntries(categoryIds.map((id) => [id, lines.get(id) ?? '0.00'])),
-    netPay: pay.netPay,
-    netPayByPerson: pay.netPayByPerson,
-  }
+  const amounts = Object.fromEntries(categoryIds.map((id) => [id, lines.get(id) ?? '0.00']))
+  const seed = takeHomeSeed(proposal, personIds)
+  if (seed === null) return { amounts, netPay: stored.netPay, netPayByPerson: stored.netPayByPerson }
+  if (seed.netPayByPerson === undefined) return { amounts, netPay: seed.netPay, netPayByPerson: undefined }
+  // A person no deposit names keeps what is stored for them — the job writes 0.00 for a member with
+  // no pay — so a month it recorded opens valid and unchanged; the household total is the boxes' sum.
+  const byPerson = Object.fromEntries(
+    personIds.map((id) => {
+      const seeded = seed.netPayByPerson?.[id] ?? ''
+      return [id, seeded === '' ? (stored.netPayByPerson?.[id] ?? '') : seeded]
+    }),
+  )
+  return { amounts, netPay: takeHomeStatus(byPerson, personIds).total || seed.netPay, netPayByPerson: byPerson }
 }
 
 /** Does a seed put in a box anything a save would write — an amount that is not zero, or a take-home?
@@ -184,15 +206,18 @@ export function takeHomeMark(
   } else {
     const typed = boxes.netPayByPerson
     if (typed === undefined) return null
+    // A person no deposit names reads alike blank or zero: the form needs a figure for everyone, and a
+    // 0 typed to complete it is still a take-home that comes from these deposits alone.
     const same = personIds.every((id) => {
       const want = seed.netPayByPerson?.[id] ?? ''
       const have = typed[id] ?? ''
-      return want === '' ? have.trim() === '' : sameCents(have, want)
+      return want === '' ? have.trim() === '' || sameCents(have, '0.00') : sameCents(have, want)
     })
     if (!same) return null
   }
-  const deposits = depositsWord(proposal.take_home.count)
-  return { text: `From ${deposits}`, label: `${monthNameOf(month)} take-home: ${deposits}, show them` }
+  const text = `From ${depositsWord(proposal.take_home.count)}`
+  // The name begins with the words on screen, so a reader who says what they see reaches it.
+  return { text, label: `${text}: ${monthNameOf(month)} take-home, show them` }
 }
 
 /** "From 143 transactions on 6 accounts." (§11.3); null when the month has none to describe. */
@@ -212,8 +237,38 @@ export function unassignedSentence(count: number): string {
 
 /** The job's note on a month it recorded (§11.3), in place of the "saved during {Month}" banner,
  *  which would be untrue of it. The reader still saves or confirms: the machine never certifies. */
-export function recordedSpendingSentence(day: string): string {
-  return `Recorded automatically on ${dayOf(day)} from your transactions. Add anything they miss and save, or confirm it's complete.`
+export function recordedSpendingSentence(day: string | null): string {
+  const on = day === null ? '' : ` on ${dayOf(day)}`
+  return `Recorded automatically${on} from your transactions. Add anything they miss and save, or confirm it's complete.`
+}
+
+/** Review over a seed nobody saved (review I3), as Balances treats pre-filled balances never recorded:
+ *  the figures stand in the boxes but no Review save writes them, so the close waits for the Spending
+ *  step's own Save. */
+export function unsavedSeedSentence(month: string): string {
+  return `${monthNameOf(month)}'s spending is filled in from your transactions but not saved yet — save it on the Spending step.`
+}
+
+/** The proposal's lines for categories not on screen — retired since the transactions were placed in
+ *  them (§11.3): counted in "From … transactions", filling no box, so they are said. */
+export function retiredLines(
+  proposal: SpendingProposal,
+  categoryIds: readonly number[],
+): { count: number; categoryIds: number[] } {
+  const onScreen = new Set(categoryIds)
+  const retired = proposal.lines.filter((entry) => !onScreen.has(entry.category_id))
+  return { count: retired.reduce((sum, entry) => sum + entry.count, 0), categoryIds: retired.map((entry) => entry.category_id) }
+}
+
+export function retiredSentence(count: number): string {
+  return count === 1
+    ? '1 transaction is in a category that is no longer active.'
+    : `${count} transactions are in a category that is no longer active.`
+}
+
+/** The waiting sentences, each once: two logins at one bank give the same one twice. */
+export function uniqueSentences(sentences: readonly string[]): string[] {
+  return [...new Set(sentences)]
 }
 
 export function categoriesDifferSentence(count: number): string {
@@ -224,10 +279,12 @@ export function categoriesDifferSentence(count: number): string {
 
 /** What **Use the transactions** fills (§11.3) on a month with the reader's own figures: each
  *  category on screen whose stored amount is not its line's value — a line with no stored row counts
- *  as stored 0.00 — and whose box does not hold that value already. */
+ *  as stored 0.00 — and whose box still holds its stored figure. A box the reader typed in this visit
+ *  is left as typed: the press never replaces work it does not name. */
 export function transactionsToUse(
   proposal: SpendingProposal,
   boxes: Record<number, string>,
+  stored: Record<number, string>,
   categoryIds: readonly number[],
 ): Record<number, string> {
   const onScreen = new Set(categoryIds)
@@ -235,7 +292,7 @@ export function transactionsToUse(
     proposal.lines
       .filter((entry) => onScreen.has(entry.category_id))
       .filter((entry) => !sameCents(entry.stored ?? '0.00', entry.value))
-      .filter((entry) => !sameCents(boxes[entry.category_id] ?? '', entry.value))
+      .filter((entry) => amountKey(boxes[entry.category_id]) === amountKey(stored[entry.category_id] ?? '0.00'))
       .map((entry) => [entry.category_id, entry.value]),
   )
 }

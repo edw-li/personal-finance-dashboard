@@ -10,6 +10,10 @@ import {
   landProposal,
   proposalBoxes,
   recordedSpendingSentence,
+  retiredLines,
+  retiredSentence,
+  uniqueSentences,
+  unsavedSeedSentence,
   seedFills,
   spendingCase,
   takeHomeMark,
@@ -71,6 +75,21 @@ describe('usableSpendingProposal (spec §11: a failed or inactive proposal chang
     expect(usableSpendingProposal({ ...proposal(), waiting: undefined })).toBeNull()
     expect(usableSpendingProposal({ ...proposal(), take_home: { ...proposal().take_home, by_person: null } })).toBeNull()
   })
+
+  it('drops an active answer missing a part the step reads, rather than failing as it draws', () => {
+    const { value: _value, ...noValue } = proposal().take_home
+    void _value
+    expect(usableSpendingProposal({ ...proposal(), take_home: noValue })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), take_home: { ...proposal().take_home, count: '4' } })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), take_home: { ...proposal().take_home, unassigned_count: undefined } })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), take_home: { ...proposal().take_home, by_person: [{ person_id: 1 }] } })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), lines: [{ category_id: 4, value: 612.4, count: 31, stored: null }] })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), lines: [{ category_id: 4, value: '612.40' }] })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), summary: { ...proposal().summary, transactions: undefined } })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), summary: { ...proposal().summary, differs: '0' } })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), waiting: [1] })).toBeNull()
+    expect(usableSpendingProposal({ ...proposal(), recorded_automatically: 'yes' })).toBeNull()
+  })
 })
 
 describe('spendingCase (spec §11.1)', () => {
@@ -104,7 +123,7 @@ describe('takeHomeSeed (spec §11.1)', () => {
     })
   })
 
-  it('leaves blank a person no deposit names, as the job writes it', () => {
+  it('leaves blank a person no deposit names: the transactions do not know their pay', () => {
     const p = proposal({ take_home: takeHome({ value: '5200.00', by_person: [{ person_id: 1, value: '5200.00' }] }) })
     expect(takeHomeSeed(p, [1, 2])).toEqual({ netPay: '5200.00', netPayByPerson: { 1: '5200.00', 2: '' } })
   })
@@ -147,6 +166,18 @@ describe('proposalBoxes (spec §11.1)', () => {
     const boxes = proposalBoxes(p, [4], [1, 2], stored)
     expect(boxes.netPay).toBe('8000.00')
     expect(boxes.netPayByPerson).toEqual({ 1: '5000.00', 2: '3000.00' })
+  })
+
+  it('keeps the stored figure of a person no deposit names, and totals the boxes', () => {
+    // The job names every member, with 0.00 for one with no pay; the proposal names only the paid.
+    const stored: FlowsBoxes = { amounts: { 4: '612.40' }, netPay: '5200.00', netPayByPerson: { 1: '5200.00', 2: '0.00' } }
+    const p = proposal({ take_home: takeHome({ value: '5300.00', by_person: [{ person_id: 1, value: '5300.00' }] }) })
+    expect(proposalBoxes(p, [4], [1, 2], stored)).toMatchObject({ netPay: '5300.00', netPayByPerson: { 1: '5300.00', 2: '0.00' } })
+    // A stored figure for that person is part of the household total.
+    const paid: FlowsBoxes = { ...stored, netPayByPerson: { 1: '5200.00', 2: '300.00' } }
+    expect(proposalBoxes(p, [4], [1, 2], paid)).toMatchObject({ netPay: '5600.00', netPayByPerson: { 1: '5300.00', 2: '300.00' } })
+    // With nothing stored the box stays blank.
+    expect(proposalBoxes(p, [4], [1, 2], blank([4]))).toMatchObject({ netPay: '5300.00', netPayByPerson: { 1: '5300.00', 2: '' } })
   })
 
   it('leaves out a line whose category is not on screen', () => {
@@ -220,7 +251,7 @@ describe('takeHomeMark (spec §11.2)', () => {
   it('counts the pay deposits while the household box holds the proposal’s figure', () => {
     const p = proposal()
     expect(takeHomeMark(p, { netPay: '8400', netPayByPerson: undefined }, [1], '2026-11-01')).toEqual({
-      text: 'From 4 pay deposits', label: 'November take-home: 4 pay deposits, show them',
+      text: 'From 4 pay deposits', label: 'From 4 pay deposits: November take-home, show them',
     })
     expect(takeHomeMark(p, { netPay: '8400.01', netPayByPerson: undefined }, [1], '2026-11-01')).toBeNull()
     expect(takeHomeMark(p, { netPay: '', netPayByPerson: undefined }, [1], '2026-11-01')).toBeNull()
@@ -237,6 +268,15 @@ describe('takeHomeMark (spec §11.2)', () => {
     expect(takeHomeMark(p, both, [1, 2], '2026-11-01')).not.toBeNull()
     expect(takeHomeMark(p, { ...both, netPayByPerson: { 1: '5200.00', 2: '3100.00' } }, [1, 2], '2026-11-01')).toBeNull()
     expect(takeHomeMark(p, { ...both, netPayByPerson: undefined }, [1, 2], '2026-11-01')).toBeNull()
+  })
+
+  it('reads a person no deposit names alike blank or zero, and not with a figure', () => {
+    const p = proposal({ take_home: takeHome({ value: '5200.00', count: 2, by_person: [{ person_id: 1, value: '5200.00' }] }) })
+    const at = (sam: string) => takeHomeMark(p, { netPay: '5200.00', netPayByPerson: { 1: '5200.00', 2: sam } }, [1, 2], '2026-11-01')
+    expect(at('')?.text).toBe('From 2 pay deposits')
+    expect(at('0')?.text).toBe('From 2 pay deposits')
+    expect(at('0.00')).not.toBeNull()
+    expect(at('300.00')).toBeNull()
   })
 
   it('is never there when the proposal cannot fill the take-home', () => {
@@ -266,6 +306,25 @@ describe('the lines above the table (spec §11.3)', () => {
       "Recorded automatically on Dec 5 from your transactions. Add anything they miss and save, or confirm it's complete.",
     )
     expect(recordedSpendingSentence('2025-12-05')).toMatch(/^Recorded automatically on Dec 5, 2025 from/)
+    // Without the day the job wrote, no other day stands in.
+    expect(recordedSpendingSentence(null)).toBe(
+      "Recorded automatically from your transactions. Add anything they miss and save, or confirm it's complete.",
+    )
+  })
+
+  it('names transactions in a category no longer on screen', () => {
+    const p = proposal({ lines: [line(4, '10.00', 3), line(9, '20.00', 2), line(8, '5.00', 1)] })
+    expect(retiredLines(p, [4, 5])).toEqual({ count: 3, categoryIds: [9, 8] })
+    expect(retiredLines(p, [4, 8, 9])).toEqual({ count: 0, categoryIds: [] })
+    expect(retiredSentence(2)).toBe('2 transactions are in a category that is no longer active.')
+    expect(retiredSentence(1)).toBe('1 transaction is in a category that is no longer active.')
+  })
+
+  it('says a repeated waiting sentence once', () => {
+    expect(uniqueSentences(['Example Bank’s transactions are still arriving.', 'September has not ended.',
+      'Example Bank’s transactions are still arriving.'])).toEqual([
+      'Example Bank’s transactions are still arriving.', 'September has not ended.',
+    ])
   })
 
   it('counts the categories that differ', () => {
@@ -279,18 +338,28 @@ describe('transactionsToUse (spec §11.3)', () => {
     const p = proposal({
       lines: [line(4, '612.40', 31, '600.00'), line(5, '88.10', 3, '88.10'), line(6, '20.00', 1, null), line(7, '5.00', 1, '4.00')],
     })
+    const stored = { 4: '600.00', 5: '88.10', 6: '0.00', 7: '4.00' }
     const boxes = { 4: '600.00', 5: '88.10', 6: '0.00', 7: '5.00' }
-    expect(transactionsToUse(p, boxes, [4, 5, 6, 7])).toEqual({ 4: '612.40', 6: '20.00' })
+    expect(transactionsToUse(p, boxes, stored, [4, 5, 6, 7])).toEqual({ 4: '612.40', 6: '20.00' })
+  })
+
+  it('leaves a box the reader typed in this visit as typed', () => {
+    const p = proposal({ lines: [line(4, '612.40', 31, '600.00'), line(6, '1450.00', 2, '1500.00')] })
+    const stored = { 4: '600.00', 6: '1500.00' }
+    expect(transactionsToUse(p, { 4: '700', 6: '1500.00' }, stored, [4, 6])).toEqual({ 6: '1450.00' })
+    // The stored figure written another way is still the stored figure.
+    expect(transactionsToUse(p, { 4: '$600', 6: '1500' }, stored, [4, 6])).toEqual({ 4: '612.40', 6: '1450.00' })
+    expect(transactionsToUse(p, { 4: '700', 6: '1400' }, stored, [4, 6])).toEqual({})
   })
 
   it('never fills a category that is not on screen', () => {
     const p = proposal({ lines: [line(9, '10.00', 1, '4.00')] })
-    expect(transactionsToUse(p, { 4: '1.00' }, [4])).toEqual({})
+    expect(transactionsToUse(p, { 4: '1.00' }, { 4: '1.00' }, [4])).toEqual({})
   })
 
   it('reads a line with no stored row and a value of zero as nothing to fill', () => {
     const p = proposal({ lines: [line(4, '0.00', 2, null)] })
-    expect(transactionsToUse(p, { 4: '0.00' }, [4])).toEqual({})
+    expect(transactionsToUse(p, { 4: '0.00' }, { 4: '0.00' }, [4])).toEqual({})
   })
 })
 
@@ -340,5 +409,13 @@ describe('landProposal (spec §11.1: what an answer moves)', () => {
   it('moves nothing on a month with the reader’s own figures', () => {
     const landing = landProposal(input({ spendingStored: true, stored, current: stored, shown: stored }))
     expect(landing).toEqual({ boxes: null, base: null, shown: stored, prefilled: false })
+  })
+})
+
+describe('unsavedSeedSentence', () => {
+  it('says the seed is filled in, not saved, and where it is saved', () => {
+    expect(unsavedSeedSentence('2026-09-01')).toBe(
+      "September's spending is filled in from your transactions but not saved yet — save it on the Spending step.",
+    )
   })
 })

@@ -196,6 +196,11 @@ const quiet = (button: HTMLElement) => button.getAttribute('aria-disabled') === 
 const DRAFT = `finance-update-draft:flows:${MONTH}`
 const sentSpending = () => vi.mocked(monthReviewApi.saveMonthReview).mock.calls.at(-1)![1].spending
 const nameCell = (name: string) => box(name).closest('tr')!.querySelector('td') as HTMLElement
+// The dialog is handed a ref to the control the caret goes back to, read as it closes (review I5).
+const returnOf = (props: TransactionsDialogProps) => {
+  const target = props.returnTo
+  return target !== null && typeof target === 'object' && 'current' in target ? target.current : target
+}
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
 /** The spending card as it settles: no busy flag, every pending answer in. */
@@ -218,34 +223,41 @@ function requests() {
 }
 
 describe('a proposal that adds nothing (spec §3.12, §11.5)', () => {
-  it('leaves the step exactly as it is today when inactive, failed (an older backend’s 404), malformed or still loading', async () => {
+  it('leaves the step as it is without linked transactions — still loading, inactive, failed or malformed — before and after a figure is typed', async () => {
+    // What "today" means here, pinned rather than compared only among the variants: nothing new on the
+    // card, a Save that is quiet on an untouched empty month and on the moment a figure is typed — even
+    // while the request is still out — and the same markup, untouched and typed, whatever the answer.
+    const answers: [string, () => Promise<SpendingProposal>][] = [
+      ['still loading', () => new Promise<SpendingProposal>(() => {})],
+      ['a 404 from an older backend', () => Promise.reject(new ApiError('Not Found', 404))],
+      ['a 500', () => Promise.reject(new ApiError('Internal Server Error', 500))],
+      ['a network failure', () => Promise.reject(new ApiError('Network error — is the server reachable?', 0))],
+      ['inactive', async () => proposal({ active: false })],
+      ['malformed', async () => ({}) as SpendingProposal],
+    ]
     for (const stored of [false, true]) {
-      if (stored) storedSeptember({ 4: '600.00' }, '8000.00')
-      vi.mocked(getSpendingProposal).mockReturnValue(new Promise(() => {}))
-      let page = renderPage()
-      const loadingDom = await settledCard()
-      const loadingRequests = requests()
-      expect(card().querySelector('.entry-source, .entry-feed')).toBeNull()
-      page.unmount()
-      vi.clearAllMocks()
-      sessionStorage.clear()
-      if (stored) storedSeptember({ 4: '600.00' }, '8000.00')
-
-      for (const answer of [
-        () => Promise.reject(new ApiError('Not Found', 404)),
-        () => Promise.reject(new ApiError('Network error — is the server reachable?', 0)),
-        async () => proposal({ active: false }),
-        async () => ({}) as SpendingProposal,
-      ]) {
+      let reference: { untouched: string; typed: string; requests: ReturnType<typeof requests> } | null = null
+      for (const [what, answer] of answers) {
+        if (stored) storedSeptember({ 4: '600.00' }, '8000.00')
         vi.mocked(getSpendingProposal).mockImplementation(answer)
-        page = renderPage()
-        expect(await settledCard()).toBe(loadingDom)
-        expect(requests()).toEqual(loadingRequests)
-        expect(sessionStorage.getItem(DRAFT)).toBeNull()
-        expect(screen.queryByRole('button', { name: /transactions/i })).toBeNull()
+        const page = renderPage()
+        const untouched = await settledCard()
+        expect(card().querySelector('.entry-source, .entry-feed, .entry-take-home-source, .entry-readings'), what).toBeNull()
+        expect(screen.queryByRole('button', { name: /transactions/i }), what).toBeNull()
+        expect(quiet(save()), what).toBe(true)
+        fireEvent.change(box('Dining'), { target: { value: '40.00' } })
+        expect(quiet(save()), what).toBe(false)
+        const typed = card().innerHTML
+        const seen = requests()
+        if (reference === null) reference = { untouched, typed, requests: seen }
+        else {
+          expect(untouched, what).toBe(reference.untouched)
+          expect(typed, what).toBe(reference.typed)
+          expect(seen, what).toEqual(reference.requests)
+        }
         page.unmount()
         vi.clearAllMocks()
-        if (stored) storedSeptember({ 4: '600.00' }, '8000.00')
+        sessionStorage.clear()
       }
     }
   })
@@ -319,31 +331,62 @@ describe('a month with nothing stored (spec §11.1, first case)', () => {
     })
   })
 
-  it('keeps Save waiting while the first proposal is on its way, and lets it go when it lands', async () => {
+  it('never makes Save wait for the proposal: a typed figure saves today’s body while the request is out, and the late answer moves nothing', async () => {
     const answer = deferred<SpendingProposal>()
     vi.mocked(getSpendingProposal).mockReturnValue(answer.promise)
     renderPage()
     await settledCard()
-    expect(quiet(save())).toBe(true)
-    // Quiet, not disabled: it keeps its place in the tab order.
-    expect(save().hasAttribute('disabled')).toBe(false)
     fireEvent.change(box('Rent'), { target: { value: '1500.00' } })
-    expect(quiet(save())).toBe(true)
-    fireEvent.click(save())
-    await settle()
-    expect(monthReviewApi.saveMonthReview).not.toHaveBeenCalled()
-    await act(async () => { answer.resolve(proposal()) })
     expect(quiet(save())).toBe(false)
+    fireEvent.click(save())
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    expect(sentSpending()).toEqual({ amounts: [{ category_id: 6, amount: '1500.00' }] })
+    await waitFor(() => expect(quiet(save())).toBe(true))
+    // The first answer, and the read after the save, both land now: the month is the reader's.
+    await act(async () => { answer.resolve(proposal()) })
+    await settle()
+    expect(amount('Groceries')).toBe('0.00')
+    expect(amount('Rent')).toBe('1500.00')
+    expect(box('Household take-home').value).toBe('')
+    expect(sessionStorage.getItem(DRAFT)).toBeNull()
   })
 
-  it('lets Save go the moment the proposal fails, as today', async () => {
-    const answer = deferred<SpendingProposal>()
-    vi.mocked(getSpendingProposal).mockReturnValue(answer.promise)
-    renderPage()
+  it('saves a restored draft at once while the request is out', async () => {
+    vi.mocked(getSpendingProposal).mockRejectedValue(new ApiError('Not Found', 404))
+    const page = renderPage()
     await settledCard()
     fireEvent.change(box('Rent'), { target: { value: '1500.00' } })
-    await act(async () => { answer.reject(new ApiError('Request timed out', 0)) })
+    page.unmount()
+    vi.mocked(getSpendingProposal).mockReturnValue(new Promise(() => {}))
+    renderPage()
+    await screen.findByText(/Restored unsaved September spending/)
     expect(quiet(save())).toBe(false)
+    // Ctrl+S, the step's own key, saves it too.
+    fireEvent.keyDown(box('Rent'), { key: 's', ctrlKey: true })
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    expect(sentSpending()).toEqual({ amounts: [{ category_id: 6, amount: '1500.00' }] })
+  })
+
+  it('saves a typed figure as today after the proposal failed with a 500', async () => {
+    vi.mocked(getSpendingProposal).mockRejectedValue(new ApiError('Internal Server Error', 500))
+    renderPage()
+    await settledCard()
+    expect(quiet(save())).toBe(true)
+    fireEvent.change(box('Rent'), { target: { value: '1500.00' } })
+    expect(quiet(save())).toBe(false)
+    fireEvent.click(save())
+    await waitFor(() => expect(sentSpending()).toEqual({ amounts: [{ category_id: 6, amount: '1500.00' }] }))
+  })
+
+  it('saves a seeded, untouched step with Ctrl+S', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    fireEvent.keyDown(box('Rent'), { key: 's', ctrlKey: true })
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    expect(sentSpending()).toEqual({
+      amounts: [{ category_id: 4, amount: '612.40' }, { category_id: 5, amount: '88.10' }],
+      net_pay: '8400.00',
+    })
   })
 
   it('seeds only the boxes the reader has not typed in before it landed', async () => {
@@ -411,7 +454,7 @@ describe('a month with nothing stored (spec §11.1, first case)', () => {
     await settle()
     expect(quiet(save())).toBe(true)
     expect(within(nameCell('Groceries')).getByRole('button', { name: 'September Groceries: 31 transactions, show them' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'September take-home: 4 pay deposits, show them' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'From 4 pay deposits: September take-home, show them' })).toBeTruthy()
     // The month is the reader's now: the lines that described the seed are gone.
     expect(screen.queryByText('From 143 transactions on 6 accounts.')).toBeNull()
   })
@@ -445,7 +488,7 @@ describe('the take-home (spec §11.1)', () => {
     renderPage()
     await waitFor(() => expect(amount('Alex take-home')).toBe('5200.00'))
     expect(amount('Sam take-home')).toBe('3200.00')
-    expect(screen.getByRole('button', { name: 'September take-home: 4 pay deposits, show them' }).textContent).toBe('From 4 pay deposits')
+    expect(screen.getByRole('button', { name: 'From 4 pay deposits: September take-home, show them' }).textContent).toBe('From 4 pay deposits')
     expect(sessionStorage.getItem(DRAFT)).toBeNull()
     fireEvent.click(save())
     await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
@@ -462,7 +505,7 @@ describe('the take-home (spec §11.1)', () => {
     expect(amount('Groceries')).toBe('612.40')
     expect(box('Alex take-home').value).toBe('')
     expect(box('Sam take-home').value).toBe('')
-    expect(screen.queryByRole('button', { name: /take-home: .*show them/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /take-home, show them/ })).toBeNull()
   })
 
   it('never says a household of one has deposits without a person', async () => {
@@ -494,9 +537,9 @@ describe('the marks (spec §11.2)', () => {
     fireEvent.change(box('Groceries'), { target: { value: '$612.4' } })
     expect(within(nameCell('Groceries')).getByRole('button', { name: /31 transactions/ })).toBeTruthy()
     fireEvent.change(box('Household take-home'), { target: { value: '8000' } })
-    expect(screen.queryByRole('button', { name: /take-home: .*show them/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /take-home, show them/ })).toBeNull()
     fireEvent.change(box('Household take-home'), { target: { value: '8400' } })
-    expect(screen.getByRole('button', { name: 'September take-home: 4 pay deposits, show them' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'From 4 pay deposits: September take-home, show them' })).toBeTruthy()
   })
 
   it('opens the dialog on the category, or on take-home, and hands it the mark to return to', async () => {
@@ -509,16 +552,16 @@ describe('the marks (spec §11.2)', () => {
     expect(props).toMatchObject({ open: true, month: MONTH, initial: { categoryId: 4 } })
     expect(props.categories.map((c) => c.name)).toEqual(['Groceries', 'Dining', 'Rent'])
     expect(props.people).toEqual([ALEX])
-    expect(props.returnTo).toBe(mark)
+    expect(returnOf(props)).toBe(mark)
     fireEvent.click(screen.getByRole('button', { name: 'Close unchanged' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     // Nothing changed: nothing is read again.
     expect(getSpendingProposal).toHaveBeenCalledTimes(1)
-    const payMark = screen.getByRole('button', { name: 'September take-home: 4 pay deposits, show them' })
+    const payMark = screen.getByRole('button', { name: 'From 4 pay deposits: September take-home, show them' })
     fireEvent.click(payMark)
     props = dialog.props.at(-1)!
     expect(props.initial).toEqual({ takeHome: true })
-    expect(props.returnTo).toBe(payMark)
+    expect(returnOf(props)).toBe(payMark)
   })
 
   it('marks a stored month’s boxes that hold their line, filling nothing', async () => {
@@ -548,7 +591,7 @@ describe('the lines above the table (spec §11.3)', () => {
     const review = screen.getByRole('button', { name: 'Review transactions' })
     fireEvent.click(review)
     expect(dialog.props.at(-1)).toMatchObject({ open: true, initial: { state: 'unplaced' } })
-    expect(dialog.props.at(-1)!.returnTo).toBe(review)
+    expect(returnOf(dialog.props.at(-1)!)).toBe(review)
   })
 
   it('opens Review transactions on the whole list when nothing needs placing', async () => {
@@ -558,7 +601,7 @@ describe('the lines above the table (spec §11.3)', () => {
     expect(screen.queryByText(/still need/)).toBeNull()
   })
 
-  it('says nothing about where figures came from over a month the reader typed', async () => {
+  it('says nothing about where figures came from over a month the reader typed — only what still needs a category', async () => {
     storedSeptember({ 4: '612.40' }, '8000.00')
     vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
       summary: { ...proposal().summary, unplaced: 4 }, waiting: ['Example Bank’s transactions are still arriving.'],
@@ -566,9 +609,10 @@ describe('the lines above the table (spec §11.3)', () => {
     renderPage()
     await screen.findByRole('button', { name: /31 transactions/ })
     expect(screen.queryByText(/From 143 transactions/)).toBeNull()
-    expect(screen.queryByText(/still need a category/)).toBeNull()
     expect(screen.queryByText(/still arriving/)).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Review transactions' })).toBeNull()
+    expect(card().querySelector('.entry-feed')).toBeNull()
+    // The doors to the list over the reader's own figures (review M10) are tested below.
+    expect(screen.getByText('4 transactions still need a category.').closest('.entry-readings')).toBeTruthy()
   })
 
   it('reads the proposal again after the dialog changed something: untouched boxes follow it, typed ones keep the reader’s figure', async () => {
@@ -718,5 +762,344 @@ describe('Use the transactions (spec §11.3)', () => {
     await screen.findByText('2 categories differ from your transactions.')
     fireEvent.change(box('Groceries'), { target: { value: '612.40' } })
     expect(screen.getByText('1 category differs from your transactions.')).toBeTruthy()
+  })
+})
+
+// ── The fresh-eyes review's findings (2026-12-17) ─────────────────────────────────────────────────
+
+const recordedProposal = (over: Partial<SpendingProposal> = {}) => proposal({
+  recorded_automatically: true,
+  recorded_on: '2026-10-05',
+  lines: [line(4, '612.40', 31, '612.40'), line(5, '88.10', 3, '88.10')],
+  take_home: takeHome({ stored: '8400.00' }),
+  ...over,
+})
+const confirmButton = () => screen.queryByRole('button', { name: 'Confirm September spending is complete' })
+
+describe('a recorded month where the job wrote 0.00 for a member (I1)', () => {
+  beforeEach(() => {
+    vi.mocked(fetchCoverage).mockResolvedValue(coverage(true))
+    vi.mocked(householdApi.fetchHousehold).mockResolvedValue({ people: [ALEX, SAM], marriage_date: null })
+    storedSeptember({ 4: '612.40', 5: '88.10' }, '5200.00', { 1: '5200.00', 2: '0.00' })
+  })
+
+  it('opens on the stored figures, valid, with its Confirm and its mark', async () => {
+    vi.mocked(getSpendingProposal).mockResolvedValue(recordedProposal({
+      take_home: takeHome({ value: '5200.00', count: 2, by_person: [{ person_id: 1, value: '5200.00' }], stored: '5200.00' }),
+    }))
+    renderPage()
+    await screen.findByText(/^Recorded automatically on Oct 5/)
+    expect(amount('Alex take-home')).toBe('5200.00')
+    expect(amount('Sam take-home')).toBe('0.00')
+    expect(screen.queryByText(/Enter a non-negative amount for each person/)).toBeNull()
+    expect(confirmButton()).toBeTruthy()
+    expect(quiet(save())).toBe(true)
+    expect(screen.getByRole('button', { name: 'From 2 pay deposits: September take-home, show them' })).toBeTruthy()
+    expect(sessionStorage.getItem(DRAFT)).toBeNull()
+  })
+})
+
+describe('a re-read whose proposal can no longer fill the take-home (I2)', () => {
+  it('empties the untouched take-home of a month with nothing stored, so a press never saves the old figure', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Household take-home')).toBe('8400.00'))
+    // The reader moves the pay deposits to Not counted in the list.
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({ take_home: takeHome({ value: '0.00', count: 0, by_person: [] }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close changed' }))
+    await waitFor(() => expect(box('Household take-home').value).toBe(''))
+    expect(screen.queryByRole('button', { name: /take-home, show them/ })).toBeNull()
+    expect(amount('Groceries')).toBe('612.40')
+    expect(sessionStorage.getItem(DRAFT)).toBeNull()
+    expect(quiet(save())).toBe(false)
+    fireEvent.click(save())
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    expect(sentSpending()).toEqual({ amounts: [{ category_id: 4, amount: '612.40' }, { category_id: 5, amount: '88.10' }] })
+  })
+
+  it('empties a household of two’s boxes when a deposit loses its person', async () => {
+    vi.mocked(householdApi.fetchHousehold).mockResolvedValue({ people: [ALEX, SAM], marriage_date: null })
+    renderPage()
+    await waitFor(() => expect(amount('Alex take-home')).toBe('5200.00'))
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      take_home: takeHome({ unassigned_count: 1, unassigned_value: '3200.00', by_person: [{ person_id: 1, value: '5200.00' }] }),
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close changed' }))
+    await waitFor(() => expect(box('Alex take-home').value).toBe(''))
+    expect(box('Sam take-home').value).toBe('')
+    expect(screen.getByText('1 pay deposit has no person yet.')).toBeTruthy()
+    fireEvent.click(save())
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    expect(sentSpending()).not.toHaveProperty('net_pay')
+  })
+})
+
+describe('Review over a seed that is not saved (I3)', () => {
+  const UNSAVED = "September's spending is filled in from your transactions but not saved yet — save it on the Spending step."
+  const spendingTick = () => screen.getByLabelText('I checked September spending, tax and transfers.') as HTMLInputElement
+  const payTick = () => screen.getByLabelText('I checked September household take-home.') as HTMLInputElement
+
+  it('says the seed is not saved, blocks the close with that reason, and takes no tick over it', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    fireEvent.click(screen.getByRole('button', { name: 'Next: review' }))
+    const close = await screen.findByRole('button', { name: 'Save and close September' })
+    expect(screen.getByText(UNSAVED)).toBeTruthy()
+    expect(quiet(close)).toBe(true)
+    expect(close.getAttribute('aria-describedby')).toBe(screen.getByText(UNSAVED).id)
+    expect(spendingTick().disabled).toBe(true)
+    expect(payTick().disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText(/^I checked every Sep 1 account balance\.$/))
+    fireEvent.click(screen.getByRole('button', { name: 'Save progress' }))
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    const body = vi.mocked(monthReviewApi.saveMonthReview).mock.calls[0][1]
+    expect(body).not.toHaveProperty('spending')
+    expect(body.reviewed).toEqual({ balances: true, spending: false, take_home: false })
+    expect(body.close).toBe(false)
+  })
+
+  it('treats a seed the reader has typed in as entered, as today', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    fireEvent.change(box('Rent'), { target: { value: '1500.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next: review' }))
+    await screen.findByRole('button', { name: 'Save and close September' })
+    expect(screen.queryByText(UNSAVED)).toBeNull()
+    expect(spendingTick().disabled).toBe(false)
+  })
+
+  it('says nothing of the kind once the seed is saved', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    fireEvent.click(save())
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(quiet(save())).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Next: review' }))
+    await screen.findByRole('button', { name: 'Save and close September' })
+    expect(screen.queryByText(UNSAVED)).toBeNull()
+    expect(spendingTick().disabled).toBe(false)
+  })
+})
+
+describe('failures around the reads (M2, M3)', () => {
+  it('asks again when a save fails while the first answer is out, and that answer seeds the untouched boxes', async () => {
+    const first = deferred<SpendingProposal>()
+    vi.mocked(getSpendingProposal).mockReturnValueOnce(first.promise).mockResolvedValue(proposal())
+    vi.mocked(monthReviewApi.saveMonthReview).mockRejectedValue(new ApiError('Service Unavailable', 503))
+    renderPage()
+    await settledCard()
+    fireEvent.change(box('Rent'), { target: { value: '1500.00' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(getSpendingProposal).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    expect(amount('Rent')).toBe('1500.00')
+    // The first answer, older, lands after and moves nothing.
+    await act(async () => { first.resolve(proposal({ lines: [line(4, '1.00', 1)] })) })
+    expect(amount('Groceries')).toBe('612.40')
+  })
+
+  it('asks again when a save fails while a dialog’s re-read is out', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    const reread = deferred<SpendingProposal>()
+    vi.mocked(getSpendingProposal).mockReturnValueOnce(reread.promise).mockResolvedValue(proposal({ lines: [line(4, '650.00', 33)] }))
+    vi.mocked(monthReviewApi.saveMonthReview).mockRejectedValue(new ApiError('Service Unavailable', 503))
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close changed' }))
+    fireEvent.change(box('Rent'), { target: { value: '1500.00' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(getSpendingProposal).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(amount('Groceries')).toBe('650.00'))
+    await act(async () => { reread.resolve(proposal({ lines: [line(4, '1.00', 1)] })) })
+    expect(amount('Groceries')).toBe('650.00')
+  })
+
+  it('drops the job’s note once the reader saved by hand, even when the read after fails', async () => {
+    vi.mocked(fetchCoverage).mockResolvedValue(coverage(true))
+    storedSeptember({ 4: '612.40', 5: '88.10' }, '8400.00')
+    vi.mocked(getSpendingProposal).mockResolvedValueOnce(recordedProposal()).mockRejectedValue(new ApiError('Bad Gateway', 502))
+    renderPage()
+    await screen.findByText(/^Recorded automatically on Oct 5/)
+    fireEvent.change(box('Rent'), { target: { value: '20.00' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(getSpendingProposal).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(screen.queryByText(/^Recorded automatically/)).toBeNull()
+  })
+
+  it('drops it after the Confirm too', async () => {
+    vi.mocked(fetchCoverage).mockResolvedValue(coverage(true))
+    storedSeptember({ 4: '612.40', 5: '88.10' }, '8400.00')
+    vi.mocked(getSpendingProposal).mockResolvedValueOnce(recordedProposal()).mockRejectedValue(new ApiError('Bad Gateway', 502))
+    renderPage()
+    await screen.findByText(/^Recorded automatically on Oct 5/)
+    fireEvent.click(confirmButton()!)
+    await waitFor(() => expect(getSpendingProposal).toHaveBeenCalledTimes(2))
+    await settle()
+    expect(screen.queryByText(/^Recorded automatically/)).toBeNull()
+  })
+
+  it('says a recorded month without the day it was written with no day at all', async () => {
+    vi.mocked(fetchCoverage).mockResolvedValue(coverage(true))
+    storedSeptember({ 4: '612.40', 5: '88.10' }, '8400.00')
+    vi.mocked(getSpendingProposal).mockResolvedValue(recordedProposal({ recorded_on: null }))
+    renderPage()
+    expect(await screen.findByText(
+      "Recorded automatically from your transactions. Add anything they miss and save, or confirm it's complete.",
+    )).toBeTruthy()
+  })
+
+  it('drops a re-read for a month the reader has left', async () => {
+    renderPage()
+    await waitFor(() => expect(amount('Groceries')).toBe('612.40'))
+    const reread = deferred<SpendingProposal>()
+    vi.mocked(getSpendingProposal).mockImplementation(async (month) => month === MONTH ? reread.promise : proposal({ month, active: false }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close changed' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Aug 2026/ }))
+    await waitFor(() => expect(getSpendingProposal).toHaveBeenCalledWith('2026-08-01'))
+    await settledCard()
+    await act(async () => { reread.resolve(proposal({ lines: [line(4, '650.00', 33)] })) })
+    expect(amount('Groceries')).toBe('0.00')
+    expect(card().querySelector('.entry-source, .entry-feed')).toBeNull()
+  })
+})
+
+describe('Use the transactions over a typed figure (I6)', () => {
+  beforeEach(() => {
+    storedSeptember({ 4: '600.00', 6: '1500.00' }, '8000.00')
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      lines: [line(4, '612.40', 31, '600.00'), line(6, '1450.00', 2, '1500.00')],
+      take_home: takeHome({ stored: '8000.00' }),
+      summary: { ...proposal().summary, differs: 2 },
+    }))
+  })
+
+  it('fills the differing boxes still holding their stored figure and leaves the typed one as typed', async () => {
+    renderPage()
+    await screen.findByText('2 categories differ from your transactions.')
+    fireEvent.change(box('Groceries'), { target: { value: '700.00' } })
+    expect(screen.getByText('1 category differs from your transactions.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Use the transactions' }))
+    expect(amount('Groceries')).toBe('700.00')
+    expect(amount('Rent')).toBe('1450.00')
+    expect(JSON.parse(sessionStorage.getItem(DRAFT)!).amounts).toMatchObject({ 4: '700.00', 6: '1450.00' })
+  })
+
+  it('offers nothing to fill once every differing box was typed in', async () => {
+    renderPage()
+    await screen.findByText('2 categories differ from your transactions.')
+    fireEvent.change(box('Groceries'), { target: { value: '700.00' } })
+    fireEvent.change(box('Rent'), { target: { value: '1400.00' } })
+    expect(screen.queryByRole('button', { name: 'Use the transactions' })).toBeNull()
+    expect(screen.queryByText(/differ from your transactions/)).toBeNull()
+  })
+})
+
+describe('doors to the list on a month with the reader’s own figures (M10)', () => {
+  beforeEach(() => storedSeptember({ 4: '612.40', 5: '88.10' }, '8400.00'))
+
+  it('offers Review transactions beside Use the transactions', async () => {
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      lines: [line(4, '650.00', 33, '612.40'), line(5, '88.10', 3, '88.10')],
+      summary: { ...proposal().summary, differs: 1 },
+    }))
+    renderPage()
+    await screen.findByText('1 category differs from your transactions.')
+    const review = screen.getByRole('button', { name: 'Review transactions' })
+    expect(review.closest('.entry-readings')).toBe(screen.getByRole('button', { name: 'Use the transactions' }).closest('.entry-readings'))
+    fireEvent.click(review)
+    expect(dialog.props.at(-1)!.initial).toEqual({})
+  })
+
+  it('says what still needs a category, whether or not anything differs, and opens on them', async () => {
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      lines: [line(4, '612.40', 31, '612.40'), line(5, '88.10', 3, '88.10')],
+      summary: { ...proposal().summary, unplaced: 4, unplaced_value: '210.55' },
+    }))
+    renderPage()
+    const line4 = await screen.findByText('4 transactions still need a category.')
+    expect(line4.className).toBe('entry-feed-attention')
+    expect(screen.queryByRole('button', { name: 'Use the transactions' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    expect(dialog.props.at(-1)!.initial).toEqual({ state: 'unplaced' })
+  })
+
+  it('shows nothing when nothing differs and nothing needs a category, as today', async () => {
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      lines: [line(4, '612.40', 31, '612.40'), line(5, '88.10', 3, '88.10')],
+    }))
+    renderPage()
+    await screen.findByRole('button', { name: 'September Groceries: 31 transactions, show them' })
+    expect(screen.queryByRole('button', { name: 'Review transactions' })).toBeNull()
+    expect(card().querySelector('.entry-readings, .entry-feed')).toBeNull()
+  })
+
+  it('offers nothing on a closed month', async () => {
+    vi.mocked(monthReviewApi.fetchMonthReview).mockImplementation(async month => ({ ...reviewFixture(month), state: 'closed' }))
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      lines: [line(4, '650.00', 33, '612.40')], summary: { ...proposal().summary, unplaced: 4, differs: 1 },
+    }))
+    renderPage()
+    await settledCard()
+    expect(screen.queryByRole('button', { name: 'Review transactions' })).toBeNull()
+    expect(screen.queryByText(/still need a category/)).toBeNull()
+  })
+
+  it('opens on take-home in a seeded month when only pay deposits lack a person', async () => {
+    vi.mocked(spendingApi.fetchSpendingMonth).mockImplementation(async (month) => ({ month, exists: false, net_pay: null, amounts: [], budgets: [] }))
+    vi.mocked(householdApi.fetchHousehold).mockResolvedValue({ people: [ALEX, SAM], marriage_date: null })
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({ take_home: takeHome({ unassigned_count: 1, unassigned_value: '3200.00' }) }))
+    renderPage()
+    await screen.findByText('1 pay deposit has no person yet.')
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    expect(dialog.props.at(-1)!.initial).toEqual({ takeHome: true })
+  })
+})
+
+describe('small things (M1, M4, M5, M6)', () => {
+  it('says a repeated waiting sentence once, with no key clash', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      waiting: ['Example Bank’s transactions are still arriving.', 'Example Bank’s transactions are still arriving.'],
+    }))
+    renderPage()
+    expect(await screen.findAllByText('Example Bank’s transactions are still arriving.')).toHaveLength(1)
+    expect(errors.mock.calls.some((call) => String(call[0]).includes('same key'))).toBe(false)
+    errors.mockRestore()
+  })
+
+  it('names transactions in a retired category, opens the list on it, and hands the dialog every category', async () => {
+    const hobbies = { ...cat(9, 'Hobbies', 4), is_active: false }
+    vi.mocked(spendingApi.fetchCategories).mockResolvedValue([groceries, dining, rent, hobbies])
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({ lines: [line(4, '612.40', 31), line(9, '40.00', 2)] }))
+    renderPage()
+    expect(await screen.findByText('2 transactions are in a category that is no longer active.')).toBeTruthy()
+    // No box for it: the step's categories are the active ones.
+    expect(screen.queryByLabelText('Hobbies')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Review transactions' }))
+    const props = dialog.props.at(-1)!
+    expect(props.initial).toEqual({ categoryId: 9 })
+    expect(props.categories.map((c) => c.name)).toEqual(['Groceries', 'Dining', 'Rent', 'Hobbies'])
+  })
+
+  it('lets a household of two save with a 0 for the person no deposit names, keeping the mark', async () => {
+    vi.mocked(householdApi.fetchHousehold).mockResolvedValue({ people: [ALEX, SAM], marriage_date: null })
+    vi.mocked(getSpendingProposal).mockResolvedValue(proposal({
+      take_home: takeHome({ value: '5200.00', count: 2, by_person: [{ person_id: 1, value: '5200.00' }] }),
+    }))
+    renderPage()
+    await waitFor(() => expect(amount('Alex take-home')).toBe('5200.00'))
+    expect(box('Sam take-home').value).toBe('')
+    // The form asks for everyone's figure, so the seed alone cannot be saved.
+    expect(quiet(save())).toBe(true)
+    expect(screen.getByRole('button', { name: 'From 2 pay deposits: September take-home, show them' })).toBeTruthy()
+    fireEvent.change(box('Sam take-home'), { target: { value: '0' } })
+    expect(quiet(save())).toBe(false)
+    expect(screen.getByRole('button', { name: 'From 2 pay deposits: September take-home, show them' })).toBeTruthy()
+    fireEvent.click(save())
+    await waitFor(() => expect(monthReviewApi.saveMonthReview).toHaveBeenCalledTimes(1))
+    expect(sentSpending()).toMatchObject({ net_pay: '5200.00', net_pay_by_person: { 1: '5200.00', 2: '0.00' } })
   })
 })
