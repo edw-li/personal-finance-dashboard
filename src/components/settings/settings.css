@@ -960,8 +960,11 @@
    the card and a long institution or account name breaks rather than pushing the card wider. */
 .connections-spending-body { display: grid; gap: 0.9rem; min-width: 0; }
 .connections-spending-head { margin: 0; overflow-wrap: anywhere; }
-/* Each table scrolls inside its own box, sideways too on a narrow screen: never the page. */
-.connections-spending .settings-scroll { overflow-x: auto; max-width: 100%; }
+/* Each table scrolls inside its own box, sideways too on a narrow screen: never the page. The box is
+   also the containing block of what scrolls in it: a visually hidden phrase in a cell (the comparison's
+   ", differs by …") is absolutely positioned and would otherwise hang off an outer wrapper, unclipped,
+   stretching the page by the rows the box hides. */
+.connections-spending .settings-scroll { overflow-x: auto; max-width: 100%; position: relative; }
 .connections-spending select.field-input { width: auto; max-width: min(16rem, 100%); }
 /* The switch box in the accent, as the Recording switches are. */
 .connections-counts-table input[type='checkbox'] { accent-color: var(--accent); width: 1rem; height: 1rem; }

@@ -21,6 +21,14 @@
   margin-bottom: 0.5rem;
 }
 
+/* The capped box is the containing block of what scrolls inside it. A visually hidden word in a row
+   ("in" after money coming in) is absolutely positioned; with no positioned ancestor inside the box it
+   hangs off an outer wrapper instead, is not clipped with its row, and stretches the page by the height
+   of every row the box hides (a month of 39 rows scrolled 2,500px of nothing under the card). */
+.txn-scroll {
+  position: relative;
+}
+
 .txn-table {
   table-layout: auto;
 }

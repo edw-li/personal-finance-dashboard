@@ -40,6 +40,8 @@ describe('settings.css — the Spending card', () => {
     const box = declarationsFor(section, '.connections-spending .settings-scroll')
     expect(box).toContain('overflow-x: auto;')
     expect(box).toContain('max-width: 100%;')
+    // …and a cell's visually hidden words are clipped with their row, not hung off the page.
+    expect(box).toContain('position: relative;')
     // The shared box keeps its own cap and its vertical scroll.
     const shared = declarationsFor(settings, '.settings-scroll')
     expect(shared).toContain('max-height: 420px;')

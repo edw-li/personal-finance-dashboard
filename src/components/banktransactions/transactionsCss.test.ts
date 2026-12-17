@@ -40,6 +40,10 @@ describe('the transactions list’s look (transactions.css)', () => {
     expect(rule('.txn-tools')).toContain('flex-wrap: wrap')
   })
 
+  it('clips a row’s visually hidden words with the row, so hidden rows never stretch the page', () => {
+    expect(rule('.txn-scroll')).toContain('position: relative')
+  })
+
   it('keeps the amount and the date on one line each', () => {
     expect(rule('.txn-amount')).toContain('white-space: nowrap')
     expect(rule('.txn-date')).toContain('white-space: nowrap')
