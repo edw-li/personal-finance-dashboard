@@ -116,17 +116,23 @@ describe('prefetchSection — a VISITED writer disqualifies its key', () => {
   })
 
   // Account connections (2026-12-17 spec §11.7) reads its overview, the roster and the household.
-  it('primes Account connections’ three reads for Integrations, the roster and household only while Household is unopened', () => {
+  it('primes Account connections’ three reads for Integrations only while Household and Data are unopened', () => {
     prefetchSection('integrations', NONE)
     expect(fetchConnections).toHaveBeenCalledTimes(1)
     expect(fetchAccounts).toHaveBeenCalledTimes(1)
     expect(fetchHousehold).toHaveBeenCalledTimes(1)
     resetWarmForTests()
     vi.clearAllMocks()
+    // The overview's coverage follows the roster: an account added on Household moves it too.
     prefetchSection('integrations', visited('household'))
-    expect(fetchConnections).toHaveBeenCalledTimes(1)
+    expect(fetchConnections).not.toHaveBeenCalled()
     expect(fetchAccounts).not.toHaveBeenCalled()
     expect(fetchHousehold).not.toHaveBeenCalled()
+    resetWarmForTests()
+    vi.clearAllMocks()
+    // A restore or an import rewrites it all.
+    prefetchSection('integrations', visited('data'))
+    expect(fetchConnections).not.toHaveBeenCalled()
   })
 
   it('leaves /system unprimed for Data once Integrations has been open', () => {

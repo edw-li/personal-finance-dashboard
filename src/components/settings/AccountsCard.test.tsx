@@ -15,11 +15,11 @@ import { installRealisticFocus } from '../../testing/realisticFocus'
  *  dialog layer holds the roster's form (2026-12-09 dialog surfaces spec #6), under the confirm provider
  *  that asks before an unsaved edit is put away (2026-12-09 dialog polish D35). Toasts stand outside it,
  *  as in the app. */
-function AccountsCard({ people }: { people: PersonOut[] }) {
+function AccountsCard({ people, onRosterChange }: { people: PersonOut[]; onRosterChange?: () => void }) {
   return (
     <ConfirmProvider>
       <DetailPanelProvider>
-        <NetWorthAccountsCard people={people} />
+        <NetWorthAccountsCard people={people} onRosterChange={onRosterChange} />
         <PortfolioAccountsCard people={people} />
       </DetailPanelProvider>
     </ConfirmProvider>
@@ -384,6 +384,20 @@ it('renders the roster with owner names, joint spelled out', async () => {
   // The group is said ONCE, by the heading row over its accounts — no per-row Group column
   // (reorder spec §4.2).
   expect(table.getByText('Pre-tax').closest('tr')?.className).toBe('accounts-group-row')
+})
+
+it('tells the page the roster moved after a write, and not on its first read', async () => {
+  const onRosterChange = vi.fn()
+  render(<AccountsCard people={[ME, PARTNER]} onRosterChange={onRosterChange} />)
+  await screen.findByRole('table', { name: 'Net-worth accounts' })
+  expect(onRosterChange).not.toHaveBeenCalled()
+  openForm()
+  fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Partner 401(k)' } })
+  fireEvent.change(screen.getByLabelText('Group'), { target: { value: 'pre_tax' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add account' }))
+  await waitFor(() => expect(vi.mocked(createAccount)).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(vi.mocked(fetchAccounts)).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(onRosterChange).toHaveBeenCalledTimes(1))
 })
 
 it('creates an account with owner, parent and the component flag', async () => {

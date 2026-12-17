@@ -112,7 +112,8 @@ export const WRITERS: Record<string, SettingsSection[]> = {
   [WARM.systemStatus]: ['integrations', 'data'],
   [WARM.assistant]: ['integrations'],
   [WARM.feedTokens]: ['integrations'],
-  [WARM.connections]: ['integrations'],
+  // Its coverage follows the roster (Household) and a restore or an import (Data).
+  [WARM.connections]: ['integrations', 'household', 'data'],
   [WARM.snapshots]: ['data'],
   [WARM.restorePoints]: ['data'],
   [WARM.health]: ['data'],

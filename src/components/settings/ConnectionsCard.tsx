@@ -47,9 +47,18 @@ function withAccount(overview: ConnectionsOverviewOut, saved: ConnectionAccountO
  * external account is pointed at the dashboard account it fills, and every dashboard account's way of
  * updating is listed. The card computes no money — every figure on it is one the server sent — and
  * nothing secret passes through it. `returning` is the page's word that the reader has just come back
- * from SnapTrade's portal: the card then asks the server what arrived, once.
+ * from SnapTrade's portal: the card then asks the server what arrived, once. `revision` is its word
+ * that the roster or the household moved elsewhere on the page.
  */
-export default function ConnectionsCard({ returning = false }: { returning?: boolean }) {
+export default function ConnectionsCard({
+  returning = false,
+  revision = 0,
+}: {
+  returning?: boolean
+  /** The page's word that the roster or the household moved elsewhere on it (an account or a person
+   *  added, a restore, an import): the card stays mounted while hidden, so it reads everything again. */
+  revision?: number
+}) {
   const [overview, setOverview] = useState<ConnectionsOverviewOut | null>(null)
   const [accounts, setAccounts] = useState<AccountOut[]>([])
   const [people, setPeople] = useState<PersonOut[]>([])
@@ -108,6 +117,16 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
     void load(true)
     // mount-only: a plain function over stable setters (house idiom)
   }, [])
+
+  // The mount load is the first reading, so the revision it mounted with is not fetched twice
+  // (BackupsCard's pattern); every later one is a change made elsewhere on the page.
+  const readRevision = useRef(revision)
+  useEffect(() => {
+    if (revision === readRevision.current) return
+    readRevision.current = revision
+    void load()
+    // `load` is a plain function over stable setters (house idiom): the revision is the trigger.
+  }, [revision])
 
   // Back from SnapTrade's portal (spec §11.3): ask what arrived, once — the ref outlives StrictMode's
   // second effect run and every later render (`reconcile` is a new function each time).

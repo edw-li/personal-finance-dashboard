@@ -107,7 +107,22 @@ export default function SettingsPage() {
   // and Restore cards each hold their own reading of the volume, and both are stale the moment an
   // import or a restore writes one. The cards re-read on every change.
   const [storedRevision, setStoredRevision] = useState(0)
-  const storedChanged = () => setStoredRevision((revision) => revision + 1)
+  // Bumped whenever the roster or the household may have moved: Account connections stays mounted
+  // while hidden and reads both for its targets and owners, so it reads again on every change. An
+  // import or a restore moves them too.
+  const [rosterRevision, setRosterRevision] = useState(0)
+  const rosterMoved = () => setRosterRevision((revision) => revision + 1)
+  const storedChanged = () => {
+    setStoredRevision((revision) => revision + 1)
+    rosterMoved()
+  }
+  // HouseholdCard reports every read, its first included; only a later one is a change.
+  const peopleSeen = useRef(false)
+  const peopleChanged = (next: PersonOut[]) => {
+    setPeople(next)
+    if (peopleSeen.current) rosterMoved()
+    peopleSeen.current = true
+  }
   // Back from SnapTrade's portal (2026-12-17 account connections spec §11.3): the session flag is taken
   // (and cleared) as the page mounts, so the card mounts already knowing. React keeps the first call's
   // answer when StrictMode runs an initializer twice, and the second finds the flag gone. The page then
@@ -389,10 +404,10 @@ export default function SettingsPage() {
         <div className="card-grid">
 <LocalSectionPanel state={views} section="household" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-household">Household</h2>
-<HouseholdCard onPeopleChange={setPeople} />
+<HouseholdCard onPeopleChange={peopleChanged} />
 <PortfolioAccountsCard people={people} />
 <CategoriesCard />
-<AccountsCard people={people} /></>}
+<AccountsCard people={people} onRosterChange={rosterMoved} /></>}
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="planning" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-planning">Planning</h2>
@@ -470,7 +485,7 @@ export default function SettingsPage() {
 <LocalSectionPanel state={views} section="integrations" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-integrations">Integrations</h2>
 <SettingsSummary label="Integration status" activeId={integration}>
-  <div className="span-12" hidden={integration !== 'connections'}><ConnectionsCard returning={returning} /></div>
+  <div className="span-12" hidden={integration !== 'connections'}><ConnectionsCard returning={returning} revision={rosterRevision} /></div>
   <div className="span-12" hidden={integration !== 'price-refresh'}><PriceRefreshCard /></div>
   <div className="span-12" hidden={integration !== 'assistant'}><AssistantCard /></div>
   <div className="span-12" hidden={integration !== 'calendar'}><CalendarFeedCard /></div>

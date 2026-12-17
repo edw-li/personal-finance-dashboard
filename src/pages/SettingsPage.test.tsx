@@ -134,7 +134,7 @@ vi.mock('../api/connections', async (importOriginal) => ({
 import { fetchAssistantSettings } from '../api/assistant'
 import { fetchConnections, reconcileSnaptrade } from '../api/connections'
 import { changePassword } from '../api/auth'
-import { fetchHousehold } from '../api/household'
+import { createPerson, fetchHousehold } from '../api/household'
 import { importXlsx } from '../api/importer'
 import { fetchActivity, fetchHealth } from '../api/lifecycle'
 import { fetchLimits } from '../api/limits'
@@ -1081,6 +1081,21 @@ describe('SettingsPage — back from SnapTrade (2026-12-17 account connections s
     await screen.findByRole('region', { name: 'Account connections' })
     await waitFor(() => expect(vi.mocked(fetchConnections)).toHaveBeenCalled())
     expect(vi.mocked(reconcileSnaptrade)).not.toHaveBeenCalled()
+  })
+})
+
+describe('SettingsPage — Account connections follows the roster (2026-12-17 spec §11)', () => {
+  it('re-reads the connections card after a household member is added on another tab', async () => {
+    vi.mocked(createPerson).mockResolvedValue({ id: 9, name: 'Partner', is_primary: false })
+    renderPage('integrations')
+    await screen.findByRole('region', { name: 'Account connections' })
+    await waitFor(() => expect(vi.mocked(fetchConnections)).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('tab', { name: 'Household' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^\+ New member/ }))
+    fireEvent.change(screen.getByLabelText('Add a household member'), { target: { value: 'Partner' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
+    await waitFor(() => expect(vi.mocked(createPerson)).toHaveBeenCalledWith('Partner'))
+    await waitFor(() => expect(vi.mocked(fetchConnections)).toHaveBeenCalledTimes(2))
   })
 })
 

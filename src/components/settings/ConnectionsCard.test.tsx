@@ -151,6 +151,26 @@ describe('ConnectionsCard — the head (§11.1)', () => {
     await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
   })
 
+  it('reads everything again when the page says the roster moved elsewhere, and not on its first read', async () => {
+    const page = (revision: number) => (
+      <MemoryRouter>
+        <ToastProvider>
+          <ConfirmProvider>
+            <ConnectionsCard revision={revision} />
+          </ConfirmProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    )
+    const { rerender } = render(page(3))
+    await screen.findByRole('button', { name: 'Read balances now' })
+    expect(fetchConnections).toHaveBeenCalledTimes(1)
+    vi.mocked(fetchAccounts).mockResolvedValue([...ACCOUNTS, { ...ACCOUNTS[0], id: 99, name: 'New Example Savings', slug: 'new-example-savings' }])
+    rerender(page(4))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    expect(fetchAccounts).toHaveBeenCalledTimes(2)
+    expect(fetchHousehold).toHaveBeenCalledTimes(2)
+  })
+
   it('banners a failed load and reads again on Retry', async () => {
     vi.mocked(fetchConnections).mockRejectedValue(new ApiError('Not available', 503))
     mount()
