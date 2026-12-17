@@ -51,6 +51,6 @@ describe('the SnapTrade return flag', () => {
   )
 
   it('returns to this server’s own Settings page', () => {
-    expect(snaptradeReturnUrl()).toBe(`${window.location.origin}/settings`)
+    expect(snaptradeReturnUrl()).toBe(`${window.location.origin}/connections`)
   })
 })

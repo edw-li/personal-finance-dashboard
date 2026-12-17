@@ -54,19 +54,19 @@ function savedAfterAll(held: PendingSignIn, logins: readonly ConnectionOut[]): b
 }
 
 /**
- * The card's three ways to a provider (2026-12-17 account connections spec §11.3): Plaid Link in a
+ * The Connections page's three ways to a provider (2026-12-17 account connections spec §11.3): Plaid Link in a
  * popup, SnapTrade's portal by a full-page redirect and back, and the reconcile that asks the server
  * what arrived. Plaid lifetime logins are scarce and counted when the server saves one, so nothing is
  * posted unless Link succeeded, and a second login at one institution waits for the reader's word.
  * A sign-in Link reported is held (pendingSignIn.ts) until it is saved or discarded. `reload` re-reads
- * the overview and answers it; `knownLogins` is the overview's logins as the card holds them now.
+ * the overview and answers it; `knownLogins` is the overview's logins as the page holds them now.
  */
 export function useLinking(
   reload: () => Promise<ConnectionsOverviewOut | null>,
   knownLogins: () => readonly ConnectionOut[],
 ) {
   const [linking, setLinking] = useState<Linking>(null)
-  // A script that would not load says so in the card and offers Retry, which runs the same link again.
+  // A script that would not load says so on the page and offers Retry, which runs the same link again.
   const [scriptFailed, setScriptFailed] = useState<(() => void) | null>(null)
   const ask = useConfirm()
   const toast = useToast()
@@ -111,7 +111,7 @@ export function useLinking(
     updatePendingSignIn({ state: 'saving', reason: null, confirmDuplicate: confirm })
     try {
       const created = await exchangePlaidToken({ ...held.body, confirm_duplicate: confirm })
-      // The card reads the overview again as the held sign-in clears (whichever card is mounted then).
+      // The page reads the overview again as the held sign-in clears (if it is the page on screen then).
       clearPendingSignIn()
       toast.success(linkedSentence(created.institution_name))
     } catch (err) {
@@ -201,7 +201,7 @@ export function useLinking(
         if (read.status === 'active') toast.success(`${read.institution_name} is reading again`)
         else toast.error(`${read.institution_name} still needs attention: ${asSentence(statusWords(read).text)}`)
       } finally {
-        // Whatever happened, the card shows the login as the server has it now.
+        // Whatever happened, the page shows the login as the server has it now.
         await reload()
       }
     }, again)

@@ -41,7 +41,7 @@ function exitWords(error: unknown): string | null {
 
 export const PLAID_SCRIPT_FAILED = "Plaid's sign-in window could not be loaded. Check the connection and try again."
 
-/** The script did not arrive (blocked, offline, or it defined no Plaid): the card offers Retry. */
+/** The script did not arrive (blocked, offline, or it defined no Plaid): the page offers Retry. */
 export class PlaidScriptError extends Error {
   constructor() {
     super(PLAID_SCRIPT_FAILED)

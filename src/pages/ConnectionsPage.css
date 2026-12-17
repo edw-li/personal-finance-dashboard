@@ -1,0 +1,30 @@
+/* Page-scoped rules ONLY (SettingsPage.css's structure). What the page's parts render lives in
+   components/settings/settings.css, under "Account connections": they were Settings cards', and the
+   sheet travels with them. The first four rules are twins of SettingsPage.css's, which is scoped to
+   that page's root and so does not reach this one. */
+
+/* Free text and choices, not figures: the shared class is right-aligned for numbers. */
+.connections-page .field-input {
+  text-align: left;
+}
+.refined-page.connections-page .card > h2.eyebrow { margin-bottom: 0.8rem; }
+.refined-page.connections-page .settings-note { line-height: 1.5; max-width: 80ch; }
+.refined-page.connections-page .settings-scroll { scrollbar-width: thin; }
+
+/* The one sentence under the title: where everything stands. */
+.connections-page .page-frame-subheader .connections-sentence { color: var(--ink-secondary); }
+
+/* What needs the reader: the sidebar's count, in words. Amber on the edge and in the title; the
+   sentences carry it, the colour only repeats it. */
+.connections-attention { border-left: 3px solid var(--warn); }
+.connections-attention > h2.eyebrow { color: var(--warn); }
+.connections-attention > ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
+
+/* The way on, under the cards: the month these balances fill, and the guide's walk-through. */
+.connections-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  margin: 0;
+  font-size: 0.85rem;
+}

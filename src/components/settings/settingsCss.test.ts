@@ -275,7 +275,7 @@ describe('settings.css — Account connections', () => {
     const start = settings.indexOf('/* --- Account connections')
     expect(start).toBeGreaterThan(0)
     const section = stripComments(settings.slice(start))
-    expect(section).toContain('.connections-head')
+    expect(section).toContain('.connections-sentence')
     expect(section).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i)
   })
 })

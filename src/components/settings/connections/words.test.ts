@@ -65,6 +65,7 @@ describe('headSentence', () => {
     runs: [],
     next_run_at: at(2027, 1, 2),
     scheduler_running: true,
+    attention: [],
     ...overrides,
   })
 

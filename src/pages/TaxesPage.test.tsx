@@ -4293,7 +4293,7 @@ describe('TaxesPage — a status’ tables, asked for by address (2026-12-07 fil
 describe('TaxesPage — the Inputs tab’s badge (2026-12-16 secondary tabs §5)', () => {
   const year = currentYear()
   const row = (y: number): TaxYearOut => ({ year: y, notes: null, input_count: 21, bracket_count: 42, filing_status: 'single' })
-  const counts = (taxInputsDiffer: number | null) => ({ monthsToReview: null, taxInputsDiffer })
+  const counts = (taxInputsDiffer: number | null) => ({ monthsToReview: null, taxInputsDiffer, connectionsNeedYou: null })
   const renderWithCounts = (entry: string, taxInputsDiffer: number | null) => render(
     <MemoryRouter initialEntries={[entry]}>
       <ConfirmProvider>

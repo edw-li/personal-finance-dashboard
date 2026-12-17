@@ -1,9 +1,10 @@
-"""The Settings card's one read (2026-12-17 account connections spec §10.1, §11).
+"""The Connections page's one read (2026-12-17 account connections spec §10.1, §11).
 
-What the card needs to say where everything stands: which providers this server has keys for
+What the page needs to say where everything stands: which providers this server has keys for
 (and which variables are missing), how many lifetime Plaid logins are spent, the logins with
 their accounts and what each fills, how every active dashboard account updates (`coverage`,
-which answers "is everything covered"), the runs, and when the next read is.
+which answers "is everything covered"), the runs, when the next read is, and what needs the
+reader (`attention`, attention.py's list).
 
 `coverage` describes the arrangement, not one month's figures (that is the month proposal's
 job, §8): an account is `synced` when an external account on a login that is read fills it
@@ -16,6 +17,7 @@ prune_dangling runs first and is committed, so no reference to a deleted account
 """
 
 from collections import defaultdict
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
@@ -43,6 +45,7 @@ from app.schemas.connections import (
     SplitMemberOut,
     SyncRunOut,
 )
+from app.services.connections.attention import attention_sentences
 from app.services.connections.books import prune_dangling
 from app.services.connections.keys import PLAID_ITEM_LIMIT
 from app.services.connections.proposal import RuleFact, derived_parent_ids, rule_label
@@ -254,7 +257,9 @@ def _run(raw: object) -> SyncRunOut | None:
         return None
 
 
-async def load_overview(db: AsyncSession) -> ConnectionsOverviewOut:
+async def load_overview(db: AsyncSession, *, now: datetime | None = None) -> ConnectionsOverviewOut:
+    """`now` is the instant the attention list is judged at (a stale read, a consent about to
+    end); the caller's clock in tests, this moment otherwise."""
     await prune_dangling(db)
     await db.commit()
     coverage, counts = await _coverage(db)
@@ -280,4 +285,5 @@ async def load_overview(db: AsyncSession) -> ConnectionsOverviewOut:
         runs=runs,
         next_run_at=get_connections_next_run_time(),
         scheduler_running=is_scheduler_running(),
+        attention=await attention_sentences(db, now=now or datetime.now(UTC)),
     )

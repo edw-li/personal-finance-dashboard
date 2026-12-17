@@ -20,6 +20,7 @@ export const ROUTE_CHUNKS: Record<string, RouteChunk> = {
   '/comp': () => import('../pages/CompPage'),
   '/calendar': () => import('../pages/CalendarPage'),
   '/projection': () => import('../pages/ProjectionPage'),
+  '/connections': () => import('../pages/ConnectionsPage'),
   '/settings': () => import('../pages/SettingsPage'),
   '/guide': () => import('../pages/GuidePage'),
 }

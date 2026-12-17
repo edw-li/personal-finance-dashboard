@@ -31,14 +31,14 @@ import {
 } from '../../../api/connections'
 import { fetchHousehold } from '../../../api/household'
 import { fetchAccounts } from '../../../api/netWorth'
+import { clearSnapshots } from '../../../api/snapshotCache'
+import ConnectionsPage from '../../../pages/ConnectionsPage'
 import { ConfirmProvider } from '../../feedback/confirm'
 import ToastProvider from '../../ToastProvider'
-import ConnectionsCard from '../ConnectionsCard'
-import { resetWarmForTests } from '../settingsPrefetch'
 import { ACCOUNTS, PEOPLE, login, overview } from './fixtures.testing'
 import { getPendingSignIn, resetPendingSignInForTests } from './pendingSignIn'
 import { PLAID_SCRIPT_URL, resetPlaidLinkForTests } from './plaidLink'
-import { RETURNING_KEY, type Returning } from './returning'
+import { RETURNING_KEY, markReturning, type Returning } from './returning'
 
 // Linking (2026-12-17 account connections spec §11.3) with `window.Plaid` stubbed and SnapTrade's
 // redirect caught at `location.assign`: nothing here reaches a network.
@@ -58,12 +58,15 @@ function stubPlaid() {
   }
 }
 
+/** The Connections page. `returning` is the trip to SnapTrade it comes back from: the flag the page
+ *  takes as it mounts, set the way the leaving page set it. */
 function mount(returning: Returning | null = null) {
+  if (returning !== null) markReturning(returning.kind === 'reconnect' ? returning.connectionId : undefined)
   return render(
     <MemoryRouter>
       <ToastProvider>
         <ConfirmProvider>
-          <ConnectionsCard returning={returning} />
+          <ConnectionsPage />
         </ConfirmProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -74,9 +77,9 @@ function Host() {
   const [shown, setShown] = useState(true)
   return (
     <>
-      <button type="button" onClick={() => setShown(false)}>Hide the card</button>
-      <button type="button" onClick={() => setShown(true)}>Show the card</button>
-      {shown && <ConnectionsCard />}
+      <button type="button" onClick={() => setShown(false)}>Leave the page</button>
+      <button type="button" onClick={() => setShown(true)}>Come back to the page</button>
+      {shown && <ConnectionsPage />}
     </>
   )
 }
@@ -98,7 +101,7 @@ async function signIn(person?: string) {
 }
 
 beforeEach(() => {
-  resetWarmForTests()
+  clearSnapshots()
   resetPendingSignInForTests()
   opened = []
   // A queue of one-time answers a failed test left behind must not answer the next test.
@@ -239,7 +242,7 @@ describe('Add a login — Plaid (§11.3)', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Sign-in not saved yet' })).toBeNull())
   })
 
-  it('keeps the sign-in through Escape, a press outside, and the card leaving and coming back', async () => {
+  it('keeps the sign-in through Escape, a press outside, and the page leaving and coming back', async () => {
     stubPlaid()
     vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Request timed out', 0))
     const page = render(
@@ -258,9 +261,9 @@ describe('Add a login — Plaid (§11.3)', () => {
     fireEvent.pointerDown(document.body)
     fireEvent.mouseDown(document.body)
     expect(screen.getByText(notSaved)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Hide the card' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Leave the page' }))
     expect(screen.queryByText(notSaved)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show the card' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Come back to the page' }))
     expect(await screen.findByText(notSaved)).toBeTruthy()
     expect(getPendingSignIn()?.state).toBe('failed')
     // Held in memory only: nothing is written where a later visitor could read it.
@@ -476,7 +479,7 @@ describe('Add a login — Plaid (§11.3)', () => {
 })
 
 describe('Add a login — SnapTrade (§11.3)', () => {
-  it('asks for the portal with this server’s Settings page, sets the flag and leaves', async () => {
+  it('asks for the portal with this server’s Connections page, sets the flag and leaves', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { ...window.location, origin: 'http://localhost:3000', assign })
     vi.mocked(snaptradePortal).mockResolvedValue({ redirect_uri: 'https://portal.example.test/connect' })
@@ -487,7 +490,7 @@ describe('Add a login — SnapTrade (§11.3)', () => {
     expect(screen.queryByLabelText('Whose login')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://portal.example.test/connect'))
-    expect(snaptradePortal).toHaveBeenCalledWith({ return_url: 'http://localhost:3000/settings' })
+    expect(snaptradePortal).toHaveBeenCalledWith({ return_url: 'http://localhost:3000/connections' })
     expect(JSON.parse(sessionStorage.getItem(RETURNING_KEY) as string)).toMatchObject({ kind: 'add' })
   })
 
@@ -530,10 +533,10 @@ describe('Add a login — SnapTrade (§11.3)', () => {
     expect(screen.queryByText('No new logins arrived from SnapTrade')).toBeNull()
   })
 
-  it('checks for new logins by hand from the card’s kebab', async () => {
+  it('checks for new logins by hand from the title row’s kebab', async () => {
     vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
     mount()
-    const menu = await screen.findByRole('group', { name: 'More actions for Account connections' })
+    const menu = await screen.findByRole('group', { name: 'More actions for Connections' })
     fireEvent.click(within(menu).getByRole('button', { name: 'Check for new logins' }))
     expect(await screen.findByText('No new logins arrived from SnapTrade')).toBeTruthy()
     expect(reconcileSnaptrade).toHaveBeenCalledTimes(1)
@@ -594,7 +597,7 @@ describe('Reconnect (§11.3)', () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Example Brokerage' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://portal.example.test/reconnect'))
-    expect(snaptradePortal).toHaveBeenCalledWith({ return_url: 'http://localhost:3000/settings', connection_id: 4 })
+    expect(snaptradePortal).toHaveBeenCalledWith({ return_url: 'http://localhost:3000/connections', connection_id: 4 })
     expect(JSON.parse(sessionStorage.getItem(RETURNING_KEY) as string)).toMatchObject({ kind: 'reconnect', connection_id: 4 })
   })
 })

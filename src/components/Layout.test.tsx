@@ -3,6 +3,7 @@ import { lazy, useContext, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invalidateForMutation } from '../api/client'
+import { fetchConnectionsAttention } from '../api/connections'
 import { fetchCoverage } from '../api/coverage'
 import { clearSnapshots } from '../api/snapshotCache'
 import { fetchWithholding } from '../api/taxes'
@@ -70,6 +71,8 @@ vi.mock('../api/system', () => ({ fetchSystemStatus: vi.fn() }))
 // rule. Partial mocks: other shell residents import these modules for other reads.
 vi.mock('../api/coverage', async (importOriginal) => ({ ...(await importOriginal<object>()), fetchCoverage: vi.fn() }))
 vi.mock('../api/taxes', async (importOriginal) => ({ ...(await importOriginal<object>()), fetchWithholding: vi.fn() }))
+// …and, since 2026-12-17, how many things on the Connections page need the reader.
+vi.mock('../api/connections', async (importOriginal) => ({ ...(await importOriginal<object>()), fetchConnectionsAttention: vi.fn() }))
 
 function renderShell(initialPath = '/') {
   return render(
@@ -202,6 +205,7 @@ beforeEach(() => {
   clearSnapshots()
   vi.mocked(fetchCoverage).mockResolvedValue({ review_months: [], time: null } as never)
   vi.mocked(fetchWithholding).mockRejectedValue(new Error('Not found'))
+  vi.mocked(fetchConnectionsAttention).mockResolvedValue({ count: 0 })
 })
 
 afterEach(async () => {
@@ -236,7 +240,7 @@ describe('Layout — sidebar v2', () => {
     expect(within(nav).getByText('Income')).toBeTruthy()
     expect(within(nav).getByText('Planning')).toBeTruthy()
     // The full order IS the contract: ungrouped pair, three groups, then the utility tail —
-    // Guide, then Settings last (2026-09-14 guide spec §2.1).
+    // Guide, then Connections (2026-12-17), then Settings last (2026-09-14 guide spec §2.1).
     expect(Array.from(nav.querySelectorAll('a')).map((a) => a.textContent)).toEqual([
       'Overview',
       'Monthly update',
@@ -251,13 +255,15 @@ describe('Layout — sidebar v2', () => {
       'Projection',
       'Calendar',
       'Guide',
+      'Connections',
       'Settings',
     ])
-    // The utility tail is the one section under a hairline (user request, 2026-09-15): Guide and
-    // Settings are the app's own pages, not a fourth money group. Exactly one section wears it.
+    // The utility tail is the one section under a hairline (user request, 2026-09-15): Guide,
+    // Connections and Settings are the app's own pages, not a fourth money group. Exactly one
+    // section wears it.
     const tails = Array.from(nav.querySelectorAll('.nav-section-tail'))
     expect(tails).toHaveLength(1)
-    expect(Array.from(tails[0].querySelectorAll('a')).map((a) => a.textContent)).toEqual(['Guide', 'Settings'])
+    expect(Array.from(tails[0].querySelectorAll('a')).map((a) => a.textContent)).toEqual(['Guide', 'Connections', 'Settings'])
     // The footer closes the sidebar — it carries the old separator's border, the identity
     // block and Log out.
     expect(document.querySelector('.sidebar-footer')).not.toBeNull()
@@ -689,6 +695,26 @@ describe('Layout — task marks in the sidebar', () => {
     expect(screen.getByRole('link', { name: 'Taxes, 1 input differs from your records' })).toBeTruthy()
   })
 
+  // 2026-12-17: a login that needs a new sign-in is said where the reader already looks.
+  it('counts what needs the reader on the Connections page, in the link name', async () => {
+    vi.mocked(fetchConnectionsAttention).mockResolvedValue({ count: 2 })
+    renderShell('/spending')
+    await act(async () => {})
+    const connections = screen.getByRole('link', { name: 'Connections, 2 need attention' })
+    const mark = connections.querySelector('.nav-task')
+    expect(mark?.textContent).toBe('2')
+    expect(mark?.getAttribute('aria-hidden')).toBe('true')
+    expect(mark?.className).toContain('nav-task-differs')
+    expect(document.querySelectorAll('.nav-task')).toHaveLength(1)
+    cleanup()
+
+    clearSnapshots()
+    vi.mocked(fetchConnectionsAttention).mockResolvedValue({ count: 1 })
+    renderShell()
+    await act(async () => {})
+    expect(screen.getByRole('link', { name: 'Connections, 1 needs attention' })).toBeTruthy()
+  })
+
   // 2026-12-16 secondary tabs spec §5: the page under the outlet reads the very counts the marks
   // show (Taxes' Inputs tab), so the two hold and clear together.
   it('hands the page the count the mark shows, held through a re-read and cleared when it fails', async () => {
@@ -739,9 +765,11 @@ describe('Layout — task marks in the sidebar', () => {
     clearSnapshots()
     vi.mocked(fetchCoverage).mockRejectedValue(new Error('offline'))
     vi.mocked(fetchWithholding).mockRejectedValue(new Error('offline'))
+    vi.mocked(fetchConnectionsAttention).mockRejectedValue(new Error('offline'))
     renderShell()
     await act(async () => {})
     expect(document.querySelector('.nav-task')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Connections' })).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })

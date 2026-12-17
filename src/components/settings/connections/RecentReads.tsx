@@ -1,8 +1,8 @@
 import type { SyncRunOut } from '../../../api/connections'
 import { formatDateTime } from '../../../utils/format'
 
-// What started a run. The scheduler's daily read and the card's button have names of their own; a
-// trigger this card does not know yet is shown as the server wrote it.
+// What started a run. The scheduler's daily read and the page's button have names of their own; a
+// trigger this page does not know yet is shown as the server wrote it.
 const TRIGGERS: Record<string, string> = {
   scheduled: 'Daily read',
   scheduler: 'Daily read',
@@ -14,7 +14,7 @@ const TRIGGERS: Record<string, string> = {
 /**
  * Recent reads (2026-12-17 account connections spec §11.6): the stored runs, newest first — when, what
  * started it, how many logins read, what failed and why, and what it did to the month. Folded away:
- * the head already says the last read.
+ * the sentence under the page's title already says the last read.
  */
 export default function RecentReads({ runs }: { runs: SyncRunOut[] }) {
   return (

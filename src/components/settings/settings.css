@@ -851,18 +851,12 @@
 
 /* --- Account connections (2026-12-17 account connections spec §11) --- */
 
-/* The head: the one sentence and its actions on a line, wrapping under it on a narrow card. */
-.connections-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem 1rem;
-  margin-bottom: 0.9rem;
-}
-.connections-sentence { margin: 0; flex: 1 1 24rem; color: var(--text); }
-.connections-head .settings-card-actions { margin: 0; }
-.connections-unset > p { margin: 0 0 0.5rem; }
+/* The parts of the Connections page (pages/ConnectionsPage.tsx), which were one Settings card's for
+   a release: the page's own few rules are in pages/ConnectionsPage.css. */
+
+/* The one sentence that says where everything stands, under the page's title. */
+.connections-sentence { margin: 0; color: var(--text); }
+.connections-unset > p { margin: 0; }
 /* A Plaid sign-in not saved yet: a standing region above the logins, never a popover. */
 .connections-pending {
   display: grid;
@@ -904,9 +898,8 @@
 .connections-invert { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--muted); }
 .connections-members { flex-basis: 100%; }
 
-/* How each account updates: grouped like the roster, a heading row per group, its count in the title. */
-.connections-coverage { margin-top: 1.5rem; }
-.connections-coverage-count { margin-left: 0.6rem; font-weight: 400; color: var(--muted); }
+/* How each account updates: grouped like the roster, a heading row per group, its count under the title. */
+.connections-coverage-count { margin: 0 0 0.75rem; }
 .data-table.connections-coverage-table tbody > tr.accounts-group-row > th {
   position: static;
   box-shadow: none;
@@ -915,7 +908,7 @@
 .connections-mechanism.is-manual { color: var(--muted); }
 
 /* Recording: the switch reads left to right, the box then its words. */
-.connections-recording { margin-top: 1.5rem; display: grid; gap: 0.35rem; }
+.connections-recording { display: grid; gap: 0.35rem; }
 .connections-switch { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; font-weight: 600; }
 .connections-switch input { accent-color: var(--accent); width: 1rem; height: 1rem; }
 

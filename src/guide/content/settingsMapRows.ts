@@ -9,7 +9,6 @@ export const SETTINGS_MAP_ROWS: { task: string; to: string; place: string }[] = 
   { task: 'Withdrawal rate, Plan until (year), ESPP ticker and discount', to: '/settings?section=planning#plan-assumptions', place: 'Planning → Plan assumptions' },
   { task: 'Theme, density, chart patterns, landing page', to: '/settings?section=account#appearance', place: 'Account → Appearance' },
   { task: 'Change the password (signs out other devices)', to: '/settings?section=account#password', place: 'Account → Password' },
-  { task: 'Link banks and brokerages, choose what each account fills, see how every account updates', to: '/settings?section=integrations#connections', place: 'Integrations → Account connections' },
   { task: 'The price refresh schedule, and refreshing now', to: '/settings?section=integrations#price-refresh', place: 'Integrations → Price refresh' },
   { task: 'The assistant\u2019s key, its default model, a key test', to: '/settings?section=integrations#assistant', place: 'Integrations → Assistant' },
   { task: 'Calendar subscription links and the monthly reminder day', to: '/settings?section=integrations#calendar', place: 'Integrations → Calendar feed' },

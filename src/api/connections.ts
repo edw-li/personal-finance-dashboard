@@ -134,6 +134,8 @@ export interface ConnectionsOverviewOut {
   runs: SyncRunOut[]
   next_run_at: string | null
   scheduler_running: boolean
+  /** What needs the reader, one sentence each without its full stop: the list Data health says too. */
+  attention: string[]
 }
 
 export type PlaidLinkMode = 'bank' | 'investment' | 'update'
@@ -156,6 +158,12 @@ export type AccountRuleIn = { kind: 'carry_forward' } | { kind: 'monthly_step'; 
 
 export function fetchConnections(): Promise<ConnectionsOverviewOut> {
   return api<ConnectionsOverviewOut>('/connections')
+}
+
+/** How many things on the Connections page need the reader: the length of the overview's
+ *  `attention`, without the rest of it. The sidebar's read, made from every page. */
+export function fetchConnectionsAttention(): Promise<{ count: number }> {
+  return api<{ count: number }>('/connections/attention')
 }
 
 /** 409 `plaid_not_configured`, 409 `plaid_limit_reached` for a new login at the limit. */

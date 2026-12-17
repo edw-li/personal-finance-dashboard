@@ -22,7 +22,7 @@ export const DATA_REFERENCE_CARDS: GuideCard[] = [
     tasks: [],
     searchText: SOURCES.map((row) => Object.values(row).join(' ')).join(' '),
     body: <>
-      <p className="guide-body">Linked accounts can fill each month’s balances for you (Settings → Integrations → Account connections); you supply everything else below, and the dashboard combines it into charts and estimates. A figure’s <b className="guide-label">About this number</b> receipt explains its calculation.</p>
+      <p className="guide-body">Linked accounts can fill each month’s balances for you (the Connections page); you supply everything else below, and the dashboard combines it into charts and estimates. A figure’s <b className="guide-label">About this number</b> receipt explains its calculation.</p>
       <div className="guide-source-table"><table className="data-table guide-map">
         <thead><tr><th>Information</th><th>Source</th><th>Update here</th><th>When / what to check</th></tr></thead>
         <tbody>{SOURCES.map((row) => <tr key={row.number}><th scope="row">{row.number}</th><td>{row.source}</td><td><Link to={row.to}>{row.place}</Link></td><td>{row.when}</td></tr>)}</tbody>

@@ -1,7 +1,7 @@
 """Account connections over HTTP (2026-12-17 account connections spec §10).
 
 Every route sits behind the session. Errors are `{"detail": "<sentence>"}`, or
-`{"detail": {"code", "message"}}` where the Settings card acts on a code: the provider not set
+`{"detail": {"code", "message"}}` where the Connections page acts on a code: the provider not set
 up, the Plaid lifetime limit, a second login at one institution, a read already running, and a
 provider's own failure (502 `provider_unavailable` when it could not be reached, 502
 `provider_error` when it refused). A provider's failure reaches the reader only as the
@@ -41,6 +41,7 @@ from app.schemas.connections import (
     ConnectionAccountOut,
     ConnectionOut,
     ConnectionPatchIn,
+    ConnectionsAttentionOut,
     ConnectionSettingsIn,
     ConnectionSettingsOut,
     ConnectionsOverviewOut,
@@ -57,6 +58,7 @@ from app.schemas.connections import (
 )
 from app.services import clock
 from app.services.connections import factory, mapping, sync
+from app.services.connections.attention import attention_sentences
 from app.services.connections.crypto import SecretUnreadable, decrypt, encrypt
 from app.services.connections.keys import PLAID_ITEM_LIMIT
 from app.services.connections.overview import (
@@ -259,6 +261,13 @@ def _own_origin(url: str) -> bool:
 @router.get("", response_model=ConnectionsOverviewOut)
 async def get_connections(db: AsyncSession = Depends(get_db)) -> ConnectionsOverviewOut:
     return await load_overview(db)
+
+
+@router.get("/attention", response_model=ConnectionsAttentionOut)
+async def get_attention(db: AsyncSession = Depends(get_db)) -> ConnectionsAttentionOut:
+    """How many things on the Connections page need the reader: the count the sidebar shows
+    beside the page, from every other page. The overview's `attention` is the same list."""
+    return ConnectionsAttentionOut(count=len(await attention_sentences(db, now=datetime.now(UTC))))
 
 
 @router.get("/months/{month}", response_model=MonthProposalOut)

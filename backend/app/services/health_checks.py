@@ -8,24 +8,21 @@ Thresholds are twins of src/utils/staleness.ts; test_health_checks pins them."""
 
 import asyncio
 from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     AccountBalance,
     AppSetting,
     Connection,
-    ConnectionAccount,
     LatestPrice,
     MonthlySpending,
     Security,
 )
 from app.schemas.lifecycle import HealthCheckOut, HealthFixOut
 from app.schemas.system import BackupStatusOut
-from app.services.clock import PRODUCT_TIMEZONE
-from app.services.connections.runs import read_last_run
+from app.services.connections.attention import attention_sentences
 from app.services.coverage import Coverage, load_coverage
 from app.services.month_review import day_label, month_shift
 from app.services.month_status import MonthStatus, overdue_through
@@ -37,10 +34,6 @@ BACKUP_ERROR_DAYS = 7  # staleness.ts BACKUP_OVERDUE_DAYS
 SNAPSHOT_WARN_HOURS = 36
 COVERAGE_WINDOW_MONTHS = 12
 BACKUP_STATUS_KEY = "backup_status"  # app/api/system.py's key, read here without the router
-# Account connections (2026-12-17 account connections spec §13.1): the job reads daily, so three
-# days without a read is two missed runs and a third under way; consent is said two weeks out.
-CONNECTION_STALE_HOURS = 72
-CONSENT_WARN_DAYS = 14
 
 
 def _ok(check_id: str, title: str) -> HealthCheckOut:
@@ -419,78 +412,23 @@ def check_snapshot(*, now: datetime, snapshot_enabled: bool) -> HealthCheckOut:
 
 
 async def check_connections(db: AsyncSession, *, now: datetime) -> HealthCheckOut:
-    """Linked logins that need the reader (spec §13.1): one that needs signing in again or could
-    not be read, one whose consent ends within CONSENT_WARN_DAYS, and one whose newest
-    successful read is older than CONNECTION_STALE_HOURS (counted from when it was linked if it
-    was never read). One sentence per login, the most pressing first. A removed login never
-    warns: it is kept only as the record of a spent Plaid slot.
-
-    Two more that no login's own state shows: an external account that fills a dashboard
-    account and that its (working) login has stopped listing, so the row has quietly gone back
-    to being carried; and a newest read that did not finish, which leaves every login looking
-    as it did the day before."""
-    logins = list(
-        (
-            await db.execute(
-                select(Connection).where(Connection.status != "removed").order_by(Connection.id)
-            )
-        ).scalars()
-    )
-    if not logins:
-        return _ok("connections", "No linked logins")
-    stale_before = now - timedelta(hours=CONNECTION_STALE_HOURS)
-    zone = ZoneInfo(PRODUCT_TIMEZONE)
-    sentences = []
-    for login in logins:
-        name = login.institution_name
-        last = login.last_synced_at
-        if login.status == "needs_reconnect":
-            sentences.append(f"{name} needs you to sign in again")
-        elif login.status == "error":
-            sentences.append(f"{name} could not be read")
-        elif (last or login.created_at) < stale_before:
-            sentences.append(
-                f"{name} was last read {int((now - last).total_seconds() // 86400)} days ago"
-                if last is not None
-                else f"{name} has not been read since it was linked"
-            )
-        elif login.consent_expires_at is not None and login.consent_expires_at <= now + timedelta(
-            days=CONSENT_WARN_DAYS
-        ):
-            ends = login.consent_expires_at.astimezone(zone)
-            sentences.append(
-                f"{name}'s consent ends {ends:%b} {ends.day}; sign in again to renew it"
-            )
-    gone = await db.execute(
-        select(Connection.institution_name, ConnectionAccount.name)
-        .join(Connection, Connection.id == ConnectionAccount.connection_id)
-        .where(
-            Connection.status == "active",
-            ConnectionAccount.is_gone.is_(True),
-            ConnectionAccount.mapping_mode.in_(("direct", "split")),
-        )
-        .order_by(Connection.id, ConnectionAccount.id)
-    )
-    sentences += [
-        f"{institution} no longer lists {name}, which fills a dashboard account"
-        for institution, name in gone
-    ]
-    last_run = await read_last_run(db)
-    if last_run is not None and last_run.get("error"):
-        sentences.append("The last read did not finish")
+    """Linked logins that need the reader (spec §13.1). The sentences are attention.py's, the
+    list the Connections page and the sidebar's count say too: a login that needs signing in
+    again or could not be read, one not read for three days, one whose consent is about to end,
+    a mapped account its login stopped listing, and a newest read that did not finish."""
+    sentences = await attention_sentences(db, now=now)
     if not sentences:
-        return _ok("connections", "Linked logins are reading")
+        logins = await db.scalar(
+            select(func.count()).select_from(Connection).where(Connection.status != "removed")
+        )
+        return _ok("connections", "Linked logins are reading" if logins else "No linked logins")
     return HealthCheckOut(
         id="connections",
         severity="warn",
         title="Linked logins need attention",
         detail="; ".join(sentences) + ".",
         count=len(sentences),
-        fix=HealthFixOut(
-            kind="link",
-            to="/settings?section=integrations#connections",
-            label="Open Account connections",
-        ),
+        fix=HealthFixOut(kind="link", to="/connections", label="Open Connections"),
     )
 
 

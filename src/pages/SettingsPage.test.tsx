@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, useNavigate } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import type {
@@ -124,17 +124,9 @@ vi.mock('../api/calendarFeed', () => ({
   revokeFeedToken: vi.fn(),
   feedUrl: (token: string) => `http://localhost/api/v1/calendar/feed.ics?token=${token}`,
 }))
-// The Account connections card (2026-12-17 spec §11) owns a mount fetch too; unmocked it would reach
-// the network from every Integrations test here. Its own behaviour is pinned in ConnectionsCard.test.tsx.
-vi.mock('../api/connections', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../api/connections')>()),
-  fetchConnections: vi.fn(),
-  reconcileSnaptrade: vi.fn(),
-}))
 import { fetchAssistantSettings } from '../api/assistant'
-import { fetchConnections, reconcileSnaptrade } from '../api/connections'
 import { changePassword } from '../api/auth'
-import { createPerson, fetchHousehold } from '../api/household'
+import { fetchHousehold } from '../api/household'
 import { importXlsx } from '../api/importer'
 import { fetchActivity, fetchHealth } from '../api/lifecycle'
 import { fetchLimits } from '../api/limits'
@@ -347,14 +339,6 @@ beforeEach(() => {
   // Empty answers: neither card adds a row, a banner or a button to this file's queries.
   vi.mocked(fetchActivity).mockResolvedValue({ entries: [], next_before: null })
   vi.mocked(fetchHealth).mockResolvedValue({ checked_at: '2026-09-04T09:00:00+00:00', checks: [] })
-  // Not set up on this server: the card settles into its one paragraph without a button or a banner.
-  vi.mocked(fetchConnections).mockResolvedValue({
-    providers: { plaid: { configured: false, environment: 'production', items_used: 0, items_limit: 10, missing: ['PLAID_CLIENT_ID'] }, snaptrade: { configured: false, missing: [] } },
-    auto_record: true, connections: [], coverage: [],
-    counts: { accounts: 0, synced: 0, estimated: 0, rule: 0, manual: 0 },
-    last_run: null, runs: [], next_run_at: null, scheduler_running: false,
-  })
-  vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
 })
 
 afterEach(() => {
@@ -385,8 +369,7 @@ describe('SettingsPage — lifecycle', () => {
     await screen.findByRole('region', { name: 'Plan assumptions' })
     await waitFor(() => expect(vi.mocked(fetchAppSettings)).toHaveBeenCalledTimes(2))
     fireEvent.click(screen.getByRole('tab', { name: 'Integrations' }))
-    // Account connections leads the Integrations list (2026-12-17 spec §11), so it is the one shown.
-    await screen.findByRole('region', { name: 'Account connections' })
+    await screen.findByRole('region', { name: 'Price refresh' })
     await waitFor(() => expect(vi.mocked(fetchAppSettings)).toHaveBeenCalledTimes(4))
     fireEvent.click(screen.getByRole('tab', { name: 'Planning' }))
     expect(screen.getByRole('region', { name: 'Plan assumptions' })).toBeTruthy()
@@ -1031,8 +1014,7 @@ describe('SettingsPage — assistant card', () => {
   it('shows one service, remembers unsaved edits and keeps all status links after collapsing details', async () => {
     renderPage('integrations')
     const summary = within(await screen.findByRole('group', { name: 'Integration status' }))
-    expect(await screen.findByRole('region', { name: 'Account connections' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Price refresh' })).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Price refresh' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Assistant' })).toBeNull()
     const calendar = await summary.findByRole('link', { name: /^Calendar feed/ })
     fireEvent.click(calendar)
@@ -1044,7 +1026,7 @@ describe('SettingsPage — assistant card', () => {
     expect(screen.getByRole('region', { name: 'Assistant' })).toBeTruthy()
     fireEvent.click(screen.getByRole('link', { name: /Hide details/ }))
     expect(screen.queryByRole('region', { name: 'Assistant' })).toBeNull()
-    expect(summary.getAllByRole('link')).toHaveLength(4)
+    expect(summary.getAllByRole('link')).toHaveLength(3)
     fireEvent.click(calendar)
     expect(calendar.getAttribute('aria-current')).toBe('location')
     expect(screen.getByDisplayValue('Tablet')).toBe(field)
@@ -1058,44 +1040,6 @@ describe('SettingsPage — assistant card', () => {
     expect(await screen.findByText(/Couldn't load settings/)).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Assistant' })).toBeNull()
     expect(vi.mocked(fetchAssistantSettings)).not.toHaveBeenCalled()
-  })
-})
-
-describe('SettingsPage — back from SnapTrade (2026-12-17 account connections spec §11.3)', () => {
-  it('takes the flag once, shows Integrations › Account connections and reconciles once', async () => {
-    sessionStorage.setItem('connections:returning', JSON.stringify({ kind: 'add', at: Date.now() }))
-    render(
-      <MemoryRouter initialEntries={['/settings']}>
-        <ConfirmProvider><SettingsPage /></ConfirmProvider>
-      </MemoryRouter>,
-    )
-    const card = await screen.findByRole('region', { name: 'Account connections' })
-    expect(card.closest('[role="tabpanel"]')?.getAttribute('hidden')).toBeNull()
-    expect(screen.getByRole('tab', { name: 'Integrations' }).getAttribute('aria-selected')).toBe('true')
-    expect(sessionStorage.getItem('connections:returning')).toBeNull()
-    await waitFor(() => expect(vi.mocked(reconcileSnaptrade)).toHaveBeenCalledTimes(1))
-  })
-
-  it('asks nothing of SnapTrade on an ordinary visit', async () => {
-    renderPage('integrations')
-    await screen.findByRole('region', { name: 'Account connections' })
-    await waitFor(() => expect(vi.mocked(fetchConnections)).toHaveBeenCalled())
-    expect(vi.mocked(reconcileSnaptrade)).not.toHaveBeenCalled()
-  })
-})
-
-describe('SettingsPage — Account connections follows the roster (2026-12-17 spec §11)', () => {
-  it('re-reads the connections card after a household member is added on another tab', async () => {
-    vi.mocked(createPerson).mockResolvedValue({ id: 9, name: 'Partner', is_primary: false })
-    renderPage('integrations')
-    await screen.findByRole('region', { name: 'Account connections' })
-    await waitFor(() => expect(vi.mocked(fetchConnections)).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('tab', { name: 'Household' }))
-    fireEvent.click(await screen.findByRole('button', { name: /^\+ New member/ }))
-    fireEvent.change(screen.getByLabelText('Add a household member'), { target: { value: 'Partner' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
-    await waitFor(() => expect(vi.mocked(createPerson)).toHaveBeenCalledWith('Partner'))
-    await waitFor(() => expect(vi.mocked(fetchConnections)).toHaveBeenCalledTimes(2))
   })
 })
 
@@ -1119,7 +1063,7 @@ describe('SettingsPage — task views', () => {
       ['Household', 'sec-household', 'household', 'categories', 'accounts'],
       ['Planning', 'sec-planning', 'limits', 'plan-assumptions'],
       ['Account', 'sec-account', 'appearance', 'password'],
-      ['Integrations', 'sec-integrations', 'connections', 'price-refresh', 'assistant', 'calendar'],
+      ['Integrations', 'sec-integrations', 'price-refresh', 'assistant', 'calendar'],
       ['Data', 'sec-data', 'health', 'activity', 'backups', 'system', 'import', 'restore'],
     ]
     for (const [label, heading, ...cards] of tasks) {
@@ -1560,7 +1504,39 @@ it('keeps partial refresh, configured key and missing feed distinct', async () =
   expect(await overview.findByText('Partial refresh')).toBeTruthy()
   expect(await overview.findByText('Configured')).toBeTruthy()
   expect(overview.queryByText('Key verified')).toBeNull()
-  // The calendar feed and account connections are both not set up here, each saying so.
-  expect(await overview.findAllByText('Not set up')).toHaveLength(2)
-  expect(overview.getAllByRole('link')).toHaveLength(4)
+  expect(await overview.findByText('Not set up')).toBeTruthy()
+  expect(overview.getAllByRole('link')).toHaveLength(3)
+})
+
+// Account connections was a card here for one release before it became the Connections page: a
+// bookmark or a history entry to its old address is sent on, before Settings reads anything.
+describe('SettingsPage — the old Account connections address (2026-12-17)', () => {
+  it.each(['/settings#connections', '/settings?section=integrations#connections'])(
+    'sends %s to the Connections page',
+    async (entry) => {
+      render(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/settings" element={<ConfirmProvider><SettingsPage /></ConfirmProvider>} />
+            <Route path="/connections" element={<p>The Connections page</p>} />
+          </Routes>
+        </MemoryRouter>,
+      )
+      expect(await screen.findByText('The Connections page')).toBeTruthy()
+      expect(vi.mocked(fetchAppSettings)).not.toHaveBeenCalled()
+    },
+  )
+
+  it('leaves every other Integrations anchor on Settings', async () => {
+    render(
+      <MemoryRouter initialEntries={['/settings?section=integrations#assistant']}>
+        <Routes>
+          <Route path="/settings" element={<ConfirmProvider><SettingsPage /></ConfirmProvider>} />
+          <Route path="/connections" element={<p>The Connections page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('group', { name: 'Integration status' })).toBeTruthy()
+    expect(screen.queryByText('The Connections page')).toBeNull()
+  })
 })

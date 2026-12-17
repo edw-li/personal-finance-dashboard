@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { describeError } from '../api/client'
+import {
+  fetchConnections,
+  syncConnections,
+  type ConnectionAccountOut,
+  type ConnectionsOverviewOut,
+} from '../api/connections'
+import { fetchHousehold } from '../api/household'
+import { fetchAccounts } from '../api/netWorth'
+import { setSnapshot } from '../api/snapshotCache'
+import InfoHint from '../components/InfoHint'
+import RowActions from '../components/RowActions'
+import BusyButton from '../components/feedback/BusyButton'
+import { useLatest } from '../components/reorder/useLatest'
+import AddLoginDialog from '../components/settings/connections/AddLoginDialog'
+import CoverageTable from '../components/settings/connections/CoverageTable'
+import LoginsTable from '../components/settings/connections/LoginsTable'
+import { usePendingSignIn } from '../components/settings/connections/pendingSignIn'
+import PendingSignInNotice from '../components/settings/connections/PendingSignInNotice'
+import RecentReads from '../components/settings/connections/RecentReads'
+import RecordingSwitch from '../components/settings/connections/RecordingSwitch'
+import { takeReturning } from '../components/settings/connections/returning'
+import { useLinking } from '../components/settings/connections/useLinking'
+import { asSentence, failureWords, headSentence, syncResult } from '../components/settings/connections/words'
+import { FeedBanner } from '../components/shell/Feed'
+import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
+import PageFrame from '../components/shell/PageFrame'
+import { useToast } from '../components/ToastProvider'
+import type { AccountOut, PersonOut } from '../types/api'
+import '../components/panels.css'
+import '../theme/refined.css'
+// The settings family sheet: the page's parts were Settings cards' and keep that grammar
+// (.settings-note, .settings-scroll, .settings-card-actions and the connections block).
+import '../components/settings/settings.css'
+import './ConnectionsPage.css'
+
+/** The overview with one external account replaced by the server's answer for it. */
+function withAccount(overview: ConnectionsOverviewOut, saved: ConnectionAccountOut): ConnectionsOverviewOut {
+  return {
+    ...overview,
+    connections: overview.connections.map((login) => ({
+      ...login,
+      accounts: login.accounts.map((external) => (external.id === saved.id ? saved : external)),
+    })),
+  }
+}
+
+/**
+ * Connections (2026-12-17 account connections spec §11): where logins at banks and brokerages are
+ * linked, each external account is pointed at the dashboard account it fills, and every dashboard
+ * account's way of updating is listed. A page of its own beside Settings, not a card inside it (user
+ * request, 2026-12-17): a login needs the reader back every few weeks, and the sidebar counts what
+ * needs them from every page (shell/navTasks).
+ *
+ * The page computes no money — every figure on it is one the server sent — and nothing secret passes
+ * through it. It mounts fresh on every visit, so the roster and the household it reads for its targets
+ * and its owners are always the current ones. Back from SnapTrade's portal (a full-page redirect to
+ * this address), it asks the server what arrived, once.
+ */
+export default function ConnectionsPage() {
+  const [overview, setOverview] = useState<ConnectionsOverviewOut | null>(null)
+  const [accounts, setAccounts] = useState<AccountOut[]>([])
+  const [people, setPeople] = useState<PersonOut[]>([])
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const seqRef = useRef(0)
+  // The recording switch's last saved answer, and the last read that had started when it came.
+  const recordSaved = useRef<{ through: number; value: boolean } | null>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const reconciled = useRef(false)
+  const toast = useToast()
+  // Back from SnapTrade's portal (spec §11.3): the session flag is taken (and cleared) as the page
+  // mounts. React keeps the first call's answer when StrictMode runs an initializer twice, and the
+  // second finds the flag gone.
+  const [returning] = useState(takeReturning)
+
+  // A plain function over stable setters, called from the effect, Retry and every write (the house
+  // idiom: a useCallback here trips preserve-manual-memoization). It RETURNS its promise, so a write
+  // can wait for the figures it moved.
+  const load = (): Promise<ConnectionsOverviewOut | null> => {
+    const seq = ++seqRef.current
+    return Promise.all([fetchConnections(), fetchAccounts(), fetchHousehold()])
+      .then(([read, roster, household]) => {
+        if (seq !== seqRef.current) return null
+        // A read that started before the recording switch's save was answered may carry the old
+        // setting: the switch's own saved answer wins over it.
+        const kept = recordSaved.current
+        const current = kept !== null && seq <= kept.through ? { ...read, auto_record: kept.value } : read
+        setOverview(current)
+        setAccounts(roster)
+        setPeople(household.people)
+        setLoadError(null)
+        // The sidebar's count is this list's length (shell/navTasks): written from every overview, so
+        // the mark beside the page and the notice on it are one answer.
+        setSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT, { count: current.attention.length })
+        return current
+      })
+      .catch((err: unknown) => {
+        if (seq === seqRef.current) setLoadError(describeError(err, 'the account connections'))
+        return null
+      })
+  }
+  const reload = () => load().then(() => undefined)
+  const latestOverview = useLatest(overview)
+  const linking = useLinking(load, () => latestOverview.current?.connections ?? [])
+  const { reconcile } = linking
+  const pending = usePendingSignIn()
+
+  // A held sign-in that clears — saved, or discarded — changes the logins: read them again. The caret,
+  // if it was in the region that just went, goes to Add a login.
+  const wasPending = useRef(pending !== null)
+  useEffect(() => {
+    const was = wasPending.current
+    wasPending.current = pending !== null
+    if (!was || pending !== null) return
+    void load()
+    const active = document.activeElement
+    if (active === null || active === document.body) addRef.current?.focus()
+    // `load` is a plain function over stable setters (house idiom): the clearing is the trigger.
+  }, [pending])
+
+  useEffect(() => {
+    void load()
+    // mount-only: a plain function over stable setters (house idiom)
+  }, [])
+
+  // Back from SnapTrade's portal (spec §11.3): ask what arrived, once — the ref outlives StrictMode's
+  // second effect run and every later render (`reconcile` is a new function each time).
+  useEffect(() => {
+    if (returning === null || reconciled.current) return
+    reconciled.current = true
+    reconcile(returning)
+  }, [returning, reconcile])
+
+  const readNow = () => {
+    if (syncing) return
+    setSyncing(true)
+    syncConnections()
+      .then(async (run) => {
+        // Said once the overview after the run is in: it knows which failed logins now need the reader.
+        const after = await load()
+        const result = syncResult(run, after?.connections ?? overview?.connections ?? [])
+        if (result.ok) toast.success(result.text)
+        else toast.error(result.text)
+      })
+      .catch((err: unknown) => {
+        toast.error(failureWords(err))
+        // A read that failed or timed out may still have finished on the server: show what it has.
+        void load()
+      })
+      .finally(() => setSyncing(false))
+  }
+
+  const providers = overview?.providers
+  const nothingConfigured = providers !== undefined && !providers.plaid.configured && !providers.snaptrade.configured
+  const missing = providers === undefined ? [] : [...providers.plaid.missing, ...providers.snaptrade.missing]
+  const linkBusy = linking.linking !== null
+  const loginsTable = (current: ConnectionsOverviewOut) => (
+    <LoginsTable
+      logins={current.connections}
+      people={people}
+      accounts={accounts}
+      coverage={current.coverage}
+      busyLogin={typeof linking.linking === 'number' ? linking.linking : null}
+      onReconnect={linking.reconnect}
+      onAccountSaved={(saved) => {
+        setOverview((now) => (now === null ? now : withAccount(now, saved)))
+        void load()
+      }}
+      onChanged={reload}
+    />
+  )
+  const loginsTitle = (
+    <h2 className="eyebrow" id="connections-logins-title">
+      Logins
+      <InfoHint text="Reads each linked account's balance once a day through Plaid (banks and cards) and SnapTrade (brokerages), and records the 1st's balances for you to review. Bank passwords go into the providers' own windows; the dashboard never sees them." />
+    </h2>
+  )
+
+  return (
+    <div className="page connections-page refined-page">
+      <PageFrame
+        title="Connections"
+        // The page's actions sit in the title row, as every page's do. They need the overview (what is
+        // set up, which logins exist), so they arrive with it.
+        actions={
+          overview !== null && !nothingConfigured ? (
+            <>
+              <BusyButton type="button" className="button button-primary" busy={syncing} onClick={readNow}>
+                Read balances now
+              </BusyButton>
+              <BusyButton
+                ref={addRef}
+                type="button"
+                className="button"
+                aria-haspopup="dialog"
+                busy={linking.linking === 'add'}
+                // A held sign-in is saved or discarded first: a second sign-in would replace it.
+                inert={(linkBusy && linking.linking !== 'add') || (pending !== null && linking.linking !== 'add')}
+                onClick={() => setAdding(true)}
+              >
+                Add a login
+              </BusyButton>
+              {providers?.snaptrade.configured && (
+                <RowActions name="Connections" locked={linkBusy} busy={linking.linking === 'reconcile'}>
+                  <BusyButton type="button" className="button" inert={linkBusy} onClick={() => linking.reconcile()}>
+                    Check for new logins
+                  </BusyButton>
+                </RowActions>
+              )}
+            </>
+          ) : undefined
+        }
+        // The one sentence that says where everything stands (§11.1), under the title on every scroll
+        // position's first screen.
+        subheader={
+          overview !== null && !nothingConfigured ? (
+            <p className="connections-sentence">{headSentence(overview)}</p>
+          ) : undefined
+        }
+        resource={{
+          status: overview !== null ? 'ready' : loadError !== null ? 'error' : 'loading',
+          error: loadError,
+          retry: () => void load(),
+        }}
+        // The page's own shape: logins, how each account updates, recording.
+        skeleton={{
+          tiles: 0,
+          cards: [
+            { span: 12, height: 300 },
+            { span: 12, height: 420 },
+            { span: 12, height: 110 },
+          ],
+        }}
+      >
+        {overview !== null && (
+          <div className="card-grid">
+            {/* What the sidebar's count is counting, said first and in words: Data health's own list. */}
+            {overview.attention.length > 0 && (
+              <section className="card span-12 connections-attention" aria-labelledby="connections-attention-title">
+                <h2 className="eyebrow" id="connections-attention-title">Needs attention</h2>
+                <ul>
+                  {overview.attention.map((sentence) => (
+                    <li key={sentence}>{asSentence(sentence)}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {nothingConfigured && (
+              <section className="card span-12 connections-unset" id="setup" aria-labelledby="connections-setup-title">
+                <h2 className="eyebrow" id="connections-setup-title">Not set up on this server</h2>
+                <p className="settings-note">
+                  Add these to the server’s environment and restart it:{' '}
+                  {missing.map((name, index) => (
+                    <span key={name}>
+                      {index > 0 && ', '}
+                      <code>{name}</code>
+                    </span>
+                  ))}
+                  .
+                </p>
+              </section>
+            )}
+            {/* Logins made before a key was taken out of the server's settings are still the reader's:
+                listed, under the card that says why nothing can read them now. */}
+            {nothingConfigured && overview.connections.length > 0 && (
+              <section className="card span-12" id="logins" aria-labelledby="connections-logins-title">
+                {loginsTitle}
+                {loginsTable(overview)}
+              </section>
+            )}
+            {!nothingConfigured && (
+              <>
+                <section className="card span-12" id="logins" aria-labelledby="connections-logins-title">
+                  {loginsTitle}
+                  <FeedBanner
+                    error={linking.scriptFailed === null ? null : "Plaid's sign-in window could not be loaded. Check the connection and try again."}
+                    retry={linking.scriptFailed ?? undefined}
+                    retryLabel="Retry opening Plaid"
+                  />
+                  {pending !== null && (
+                    <PendingSignInNotice
+                      pending={pending}
+                      limit={overview.providers.plaid.items_limit}
+                      onRetry={linking.retryPending}
+                      onSaveAnother={linking.saveAnother}
+                      onDiscard={(anchor) => void linking.discardPending(anchor)}
+                    />
+                  )}
+                  {overview.connections.length === 0 ? (
+                    <p className="empty-note">No logins yet. Add one to start reading balances.</p>
+                  ) : (
+                    loginsTable(overview)
+                  )}
+                </section>
+                <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
+                <section className="card span-12" id="recording" aria-labelledby="connections-recording-title">
+                  <h2 className="eyebrow" id="connections-recording-title">Recording</h2>
+                  <RecordingSwitch
+                    autoRecord={overview.auto_record}
+                    onSaved={(autoRecord) => {
+                      recordSaved.current = { through: seqRef.current, value: autoRecord }
+                      setOverview((current) => (current === null ? current : { ...current, auto_record: autoRecord }))
+                    }}
+                  />
+                  <RecentReads runs={overview.runs} />
+                </section>
+                <AddLoginDialog
+                  open={adding}
+                  providers={overview.providers}
+                  logins={overview.connections}
+                  people={people}
+                  returnTo={addRef}
+                  onClose={() => setAdding(false)}
+                  onContinue={(choice, personId) => linking.addLogin(choice, personId)}
+                />
+              </>
+            )}
+            <p className="connections-links span-12">
+              <Link to="/update">Open the Monthly update →</Link>
+              <Link to="/guide#page-connections">How connections work →</Link>
+            </p>
+          </div>
+        )}
+      </PageFrame>
+    </div>
+  )
+}

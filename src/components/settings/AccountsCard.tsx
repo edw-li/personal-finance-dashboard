@@ -92,15 +92,7 @@ const ROSTER_COLUMNS = 6
  * dragged by its grip within its group, a parent brings its components, and the drop saves the
  * WHOLE order in one PUT with the change log's Undo behind it.
  */
-export default function AccountsCard({
-  people,
-  onRosterChange,
-}: {
-  people: PersonOut[]
-  /** Every read after the first: the roster may have moved, and other cards on the page that read it
-   *  (Account connections) read again. */
-  onRosterChange?: (accounts: AccountOut[]) => void
-}) {
+export default function AccountsCard({ people }: { people: PersonOut[] }) {
   const [accounts, setAccounts] = useState<AccountOut[]>([])
   const [loaded, setLoaded] = useState(false)
   // Two slots, because they have two different answers (2026-09-05 motion spec §9): a load
@@ -188,7 +180,6 @@ export default function AccountsCard({
         setAccounts(rows)
         setLoadError(null)
         setLoaded(true)
-        if (!initial) onRosterChange?.(rows)
       })
       .catch((err: unknown) => {
         if (seq !== seqRef.current) return

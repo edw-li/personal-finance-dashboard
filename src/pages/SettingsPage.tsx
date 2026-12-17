@@ -1,6 +1,6 @@
 import { LocalSectionNav, LocalSectionPanel, useLocalSections } from '../components/shell/LocalSections'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { changePassword } from '../api/auth'
 import { ApiError, describeError } from '../api/client'
 import { importXlsx } from '../api/importer'
@@ -20,8 +20,6 @@ import AssistantCard from '../components/settings/AssistantCard'
 import BackupsCard from '../components/settings/BackupsCard'
 import CalendarFeedCard from '../components/settings/CalendarFeedCard'
 import CategoriesCard from '../components/settings/CategoriesCard'
-import ConnectionsCard from '../components/settings/ConnectionsCard'
-import { takeReturning } from '../components/settings/connections/returning'
 import HealthCard from '../components/settings/HealthCard'
 import HouseholdCard from '../components/settings/HouseholdCard'
 import ImportReportView from '../components/settings/ImportReportView'
@@ -53,17 +51,23 @@ const SETTINGS_TARGETS: Record<SettingsSection, [id: string, label: string][]> =
   ],
   planning: [['limits', 'Contribution limits'], ['plan-assumptions', 'Plan assumptions']],
   account: [['appearance', 'Appearance'], ['password', 'Password']],
-  integrations: [
-    ['connections', 'Account connections'], ['price-refresh', 'Price refresh'], ['assistant', 'Assistant'],
-    ['calendar', 'Calendar feed'],
-  ],
+  integrations: [['price-refresh', 'Price refresh'], ['assistant', 'Assistant'], ['calendar', 'Calendar feed']],
   data: [
     ['health', 'Data health'], ['activity', 'Activity'], ['backups', 'Backups'],
     ['system', 'System'], ['import', 'Import workbook'], ['restore', 'Restore'],
   ],
 }
 
+/** Account connections was a card under Integrations for one release (2026-12-17) before it became
+ *  the Connections page. Its old address still answers. Decided here, before the page's own hooks run:
+ *  useLocalSections would read the anchor it no longer knows as a Household one and rewrite the address. */
 export default function SettingsPage() {
+  const { hash } = useLocation()
+  if (hash === '#connections') return <Navigate to="/connections" replace />
+  return <SettingsBody />
+}
+
+function SettingsBody() {
   const views = useLocalSections(PAGE_SECTIONS, 'household', {
     resolveLegacy: ({ hash, searchParams }) => {
       if (searchParams.has('restore')) return { section: 'data', targetId: 'restore' }
@@ -107,33 +111,7 @@ export default function SettingsPage() {
   // and Restore cards each hold their own reading of the volume, and both are stale the moment an
   // import or a restore writes one. The cards re-read on every change.
   const [storedRevision, setStoredRevision] = useState(0)
-  // Bumped whenever the roster or the household may have moved: Account connections stays mounted
-  // while hidden and reads both for its targets and owners, so it reads again on every change. An
-  // import or a restore moves them too.
-  const [rosterRevision, setRosterRevision] = useState(0)
-  const rosterMoved = () => setRosterRevision((revision) => revision + 1)
-  const storedChanged = () => {
-    setStoredRevision((revision) => revision + 1)
-    rosterMoved()
-  }
-  // HouseholdCard reports every read, its first included; only a later one is a change.
-  const peopleSeen = useRef(false)
-  const peopleChanged = (next: PersonOut[]) => {
-    setPeople(next)
-    if (peopleSeen.current) rosterMoved()
-    peopleSeen.current = true
-  }
-  // Back from SnapTrade's portal (2026-12-17 account connections spec §11.3): the session flag is taken
-  // (and cleared) as the page mounts, so the card mounts already knowing. React keeps the first call's
-  // answer when StrictMode runs an initializer twice, and the second finds the flag gone. The page then
-  // turns to Integrations › Account connections, once.
-  const [returning] = useState(takeReturning)
-  const landedRef = useRef(false)
-  useEffect(() => {
-    if (returning === null || landedRef.current) return
-    landedRef.current = true
-    navigate('/settings?section=integrations#connections', { replace: true })
-  }, [returning, navigate])
+  const storedChanged = () => setStoredRevision((revision) => revision + 1)
 
   // Warm a task's data on tab hover or focus (2026-09-13 spec §9), so the click lands on filled
   // cards. Delegated NATIVE listeners on the page root, not props on the tabs: the strip is the
@@ -215,7 +193,7 @@ export default function SettingsPage() {
   const { hash } = useLocation()
   // Keep each form mounted so changing the service retains drafts and one-time feed links.
   const integration = hash === '#sec-integrations' ? undefined
-    : SETTINGS_TARGETS.integrations.find(([id]) => hash === '#' + id)?.[0] ?? SETTINGS_TARGETS.integrations[0][0]
+    : SETTINGS_TARGETS.integrations.find(([id]) => hash === '#' + id)?.[0] ?? 'price-refresh'
   useEffect(() => {
     if (!hash || loading) return
     const el = document.getElementById(hash.slice(1))
@@ -404,10 +382,10 @@ export default function SettingsPage() {
         <div className="card-grid">
 <LocalSectionPanel state={views} section="household" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-household">Household</h2>
-<HouseholdCard onPeopleChange={peopleChanged} />
+<HouseholdCard onPeopleChange={setPeople} />
 <PortfolioAccountsCard people={people} />
 <CategoriesCard />
-<AccountsCard people={people} onRosterChange={rosterMoved} /></>}
+<AccountsCard people={people} /></>}
 </LocalSectionPanel>
 <LocalSectionPanel state={views} section="planning" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-planning">Planning</h2>
@@ -485,13 +463,11 @@ export default function SettingsPage() {
 <LocalSectionPanel state={views} section="integrations" className="span-12 card-grid">
 {loadedOnce && <><h2 className="settings-section visually-hidden" id="sec-integrations">Integrations</h2>
 <SettingsSummary label="Integration status" activeId={integration}>
-  <div className="span-12" hidden={integration !== 'connections'}><ConnectionsCard returning={returning} revision={rosterRevision} /></div>
   <div className="span-12" hidden={integration !== 'price-refresh'}><PriceRefreshCard /></div>
   <div className="span-12" hidden={integration !== 'assistant'}><AssistantCard /></div>
   <div className="span-12" hidden={integration !== 'calendar'}><CalendarFeedCard /></div>
   {integration && <div className="integration-actions span-12">
     {integration === 'price-refresh' ? <Link to="/portfolio?section=holdings">Review holdings →</Link>
-      : integration === 'connections' ? <Link to="/update">Open the Monthly update →</Link>
       : <span className="settings-note">Select a service above to switch settings.</span>}
     <Link to="?section=integrations#sec-integrations" preventScrollReset>Hide details ↑</Link>
   </div>}

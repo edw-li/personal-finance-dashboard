@@ -65,6 +65,7 @@ OVERVIEW_KEYS = {
     "runs",
     "next_run_at",
     "scheduler_running",
+    "attention",
 }
 LOGIN_KEYS = {
     "id",
@@ -199,6 +200,7 @@ def exchange_body(**overrides) -> dict:
 
 ROUTES = [
     ("GET", "", None),
+    ("GET", "/attention", None),
     ("GET", "/months/2027-01-01", None),
     ("POST", "/plaid/link-token", {"mode": "bank"}),
     ("POST", "/plaid/exchange", {"public_token": "x"}),
@@ -254,6 +256,50 @@ async def test_the_overview_answers_the_contract_keys(auth_client, db, monkeypat
     assert set(body["coverage"][0]) == {"account_id", "mechanism", "detail", "rule"}
     assert set(body["counts"]) == {"accounts", "synced", "estimated", "rule", "manual"}
     assert body["counts"]["synced"] == 1
+    assert body["attention"] == []
+
+
+# --- GET /connections/attention ------------------------------------------------------------
+
+
+async def test_attention_counts_what_needs_the_reader(auth_client, db):
+    # Nothing linked: nothing to count, and the sidebar draws no mark.
+    assert (await auth_client.get(f"{BASE}/attention")).json() == {"count": 0}
+
+    bank = await login(db, "item-1", institution="Example Bank")
+    await login(db, "item-2", institution="Sample Bank")
+    bank.status = "needs_reconnect"
+    await external(
+        db,
+        await login(db, "item-3", institution="Third Bank"),
+        "a-9",
+        mode="direct",
+        target=await account(db, "Everyday Checking"),
+        name="Savings",
+        is_gone=True,
+    )
+    await db.commit()
+
+    resp = await auth_client.get(f"{BASE}/attention")
+    assert resp.status_code == 200, resp.text
+    # One login to sign in to again and one mapped account that is no longer listed. The count is
+    # the length of the list the overview carries, so the page explains every one of them.
+    assert resp.json() == {"count": 2}
+    overview = (await auth_client.get(BASE)).json()
+    assert overview["attention"] == [
+        "Example Bank needs you to sign in again",
+        "Third Bank no longer lists Savings, which fills a dashboard account",
+    ]
+
+
+async def test_attention_forgets_a_removed_login(auth_client, db):
+    bank = await login(db, "item-1")
+    bank.status = "error"
+    await db.commit()
+    assert (await auth_client.get(f"{BASE}/attention")).json() == {"count": 1}
+    bank.status = "removed"
+    await db.commit()
+    assert (await auth_client.get(f"{BASE}/attention")).json() == {"count": 0}
 
 
 # --- GET /connections/months/{month} -------------------------------------------------------

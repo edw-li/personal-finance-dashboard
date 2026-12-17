@@ -2,7 +2,7 @@
 logins and their accounts, how every dashboard account updates, the counts and the runs.
 Invented names and figures only."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -12,6 +12,7 @@ from app.models import AccountRule, AppSetting, ConnectionAccount
 from app.services.connections.keys import LAST_SYNC_KEY, SYNC_RUNS_KEY
 from app.services.connections.overview import load_overview
 from app.services.connections.runs import record_run, write_auto_record
+from app.services.health_checks import check_connections
 from tests.connections_factories import (
     account,
     configure_plaid,
@@ -57,6 +58,7 @@ async def test_with_nothing_set_up_the_providers_name_what_is_missing(db):
     }
     assert (overview.last_run, overview.runs) == (None, [])
     assert (overview.next_run_at, overview.scheduler_running) == (None, False)
+    assert overview.attention == []
 
 
 async def test_configured_providers_have_nothing_missing(db, monkeypatch):
@@ -300,3 +302,43 @@ async def test_the_overview_prunes_dangling_references_first_and_commits_it(db, 
         stored = await other.get(ConnectionAccount, row.id)
         assert (stored.mapping_mode, stored.account_id) == ("unmapped", None)
         assert list((await other.execute(select(AccountRule))).scalars()) == []
+
+
+async def test_attention_is_the_health_checks_list_at_the_callers_instant(db):
+    """The page's notice, the sidebar's count and Data health say one list (attention.py)."""
+    now = datetime(2027, 3, 10, 18, 0, tzinfo=UTC)
+    read = await login(db, "item-1", institution="Example Bank")
+    read.created_at = now - timedelta(days=40)
+    read.last_synced_at = now - timedelta(hours=2)
+    lapsing = await login(db, "item-2", institution="Sample Bank")
+    lapsing.created_at = now - timedelta(days=40)
+    lapsing.last_synced_at = now - timedelta(hours=2)
+    lapsing.consent_expires_at = now + timedelta(days=3)
+    stale = await login(db, "item-3", institution="Third Bank")
+    stale.created_at = now - timedelta(days=40)
+    stale.last_synced_at = now - timedelta(days=5)
+    await db.commit()
+
+    overview = await load_overview(db, now=now)
+    assert overview.attention == [
+        "Sample Bank's consent ends Mar 13; sign in again to renew it",
+        "Third Bank was last read 5 days ago",
+    ]
+    check = await check_connections(db, now=now)
+    assert check.count == len(overview.attention)
+    assert check.detail == "; ".join(overview.attention) + "."
+
+    # An instant at which nothing is stale or lapsing has nothing to say.
+    earlier = now - timedelta(days=4)
+    stale.last_synced_at = earlier - timedelta(hours=1)
+    lapsing.consent_expires_at = earlier + timedelta(days=30)
+    read.last_synced_at = earlier - timedelta(hours=1)
+    lapsing.last_synced_at = earlier - timedelta(hours=1)
+    await db.commit()
+    assert (await load_overview(db, now=earlier)).attention == []
+
+
+async def test_attention_is_empty_with_no_logins_whatever_the_last_run_says(db):
+    await record_run(db, {**run("2027-01-02T14:00:00+00:00"), "ok": False, "error": "It stopped."})
+    await db.commit()
+    assert (await load_overview(db)).attention == []

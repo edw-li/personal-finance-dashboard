@@ -87,6 +87,7 @@ export function overview(overrides: Partial<ConnectionsOverviewOut> = {}): Conne
     runs: [],
     next_run_at: null,
     scheduler_running: true,
+    attention: [],
     ...overrides,
   }
 }

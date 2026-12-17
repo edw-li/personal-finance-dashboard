@@ -66,11 +66,6 @@ export const SETTINGS_SECTIONS: { id: string; label: string; keywords: string[] 
     keywords: ['withdrawal rate', 'swr', 'espp ticker', 'espp discount', 'employer match'],
   },
   {
-    id: 'connections',
-    label: 'Account connections',
-    keywords: ['plaid', 'snaptrade', 'link bank', 'bank login', 'sync balances', 'reconnect'],
-  },
-  {
     id: 'price-refresh',
     label: 'Price refresh',
     keywords: ['cron', 'schedule', 'refresh prices', 'scheduler'],

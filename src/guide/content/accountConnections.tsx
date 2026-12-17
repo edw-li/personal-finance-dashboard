@@ -1,20 +1,34 @@
 import { Link } from 'react-router-dom'
 import type { GuideCard } from '../types'
 
-// Reference card: Account connections (2026-12-17 account connections spec §11.7) — what it does, how
-// to add a login, what the Monthly update's marks mean and what stays typed. Read off the card itself
-// (src/components/settings/ConnectionsCard.tsx and connections/): every **label** is its on-screen text.
+// Page card: Connections (2026-12-17 account connections spec §11.7) — what it does, how to add a
+// login, what the Monthly update's marks mean and what stays typed. Read off the page itself
+// (src/pages/ConnectionsPage.tsx and components/settings/connections/): every **label** is its
+// on-screen text. It sits in the Pages chapter between Calendar and Settings, the sidebar's order.
 
-const WHERE = 'Settings → Integrations → Account connections'
-const TO = '/settings?section=integrations#connections'
+const WHERE = 'Connections'
+const TO = '/connections'
 
-export const CONNECTIONS_REFERENCE_CARD: GuideCard = {
-  id: 'ref-account-connections',
-  title: 'Account connections',
+export const CONNECTIONS_PAGE_CARD: GuideCard = {
+  id: 'page-connections',
+  title: 'Connections',
   purpose:
     'Links the dashboard to your banks and brokerages, so the 1st of each month arrives filled in for you to review instead of typed.',
-  keywords: ['plaid', 'snaptrade', 'link bank', 'bank sync', 'automatic balances', 'connections', 'linked accounts'],
+  to: TO,
+  keywords: ['plaid', 'snaptrade', 'link bank', 'bank sync', 'automatic balances', 'account connections', 'linked accounts'],
   tasks: [
+    {
+      id: 'connections-attention',
+      title: 'See what needs you',
+      where: WHERE,
+      steps: [
+        'A count beside **Connections** in the sidebar says how many things need you on this page.',
+        '**Needs attention**, first on the page, lists each: a login to sign in to again, one that could not be read, a consent about to end.',
+        'Deal with each on its login’s row; the count goes when the list is empty.',
+      ],
+      to: TO,
+      keywords: ['needs attention', 'sidebar count', 'stale login'],
+    },
     {
       id: 'connections-add-login',
       title: 'Add a login',
@@ -66,7 +80,7 @@ export const CONNECTIONS_REFERENCE_CARD: GuideCard = {
       steps: [
         'A login that needs you to sign in again says so and shows **Reconnect** on its row.',
         'Reconnecting never spends a Plaid login.',
-        'Back from SnapTrade the card looks for new logins itself; **Check for new logins** does it by hand.',
+        'Back from SnapTrade the page looks for new logins itself; **Check for new logins**, in the title row’s menu, does it by hand.',
       ],
       to: TO,
       watch: ['SnapTrade logins lapse every few weeks; bank consents end about once a year.'],
@@ -88,7 +102,7 @@ export const CONNECTIONS_REFERENCE_CARD: GuideCard = {
   ],
   watch: [
     'The dashboard never sees a bank password: you type it into Plaid’s or SnapTrade’s own page.',
-    'Each figure on the card is the provider’s, as read; none is worked out in the browser.',
+    'Each figure on the page is the provider’s, as read; none is worked out in the browser.',
   ],
   body: (
     <>
@@ -104,8 +118,8 @@ export const CONNECTIONS_REFERENCE_CARD: GuideCard = {
       </p>
       <p className="guide-body">
         What stays typed: a card no free service can read, an account a provider does not list, and anything you
-        ignore. The card’s table lists every account and how it updates — open it from{' '}
-        <Link to={TO}>Settings → Integrations → Account connections</Link>.
+        ignore. The page’s second card lists every account and how it updates — open{' '}
+        <Link to={TO}>Connections</Link>, between Guide and Settings in the sidebar.
       </p>
       <p className="guide-body">
         Not set up on this server? Plaid needs PLAID_CLIENT_ID and PLAID_SECRET in the server’s environment, and
@@ -114,5 +128,5 @@ export const CONNECTIONS_REFERENCE_CARD: GuideCard = {
     </>
   ),
   searchText:
-    'Read from a linked account Estimated By rule marks Monthly update stays typed Plaid SnapTrade lifetime logins reconnect',
+    'Read from a linked account Estimated By rule marks Monthly update stays typed Plaid SnapTrade lifetime logins reconnect needs attention',
 }

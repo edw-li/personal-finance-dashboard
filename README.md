@@ -105,20 +105,21 @@ every linked login's balances, and on the 1st it records the month itself, marki
 where it came from. You still review and confirm the month; the job never certifies, never closes,
 and never changes a month you typed in or closed. Design record:
 [`docs/superpowers/specs/2026-12-17-account-connections-design.md`](docs/superpowers/specs/2026-12-17-account-connections-design.md).
-Everything is in Settings › Integrations › **Account connections**.
+Everything is on the **Connections** page, between Guide and Settings in the sidebar; a count beside
+it says how many things there need you (a login to sign in to again, one that could not be read).
 
 **Two free services, each with its limit:**
 
 - **Plaid (Trial plan)** — banks and credit cards, and an investment account SnapTrade lacks. **10
   Production logins for the life of the Plaid account; removing a login never gives its slot back.**
-  The card counts the slots used here (removed logins included) and says so before each new Plaid
+  The page counts the slots used here (removed logins included) and says so before each new Plaid
   login; at ten, Plaid linking is switched off. Reconnecting a login never spends a slot.
 - **SnapTrade (Personal plan)** — brokerages and retirement plans, so they do not spend Plaid slots.
-  Free and read-only. Its connections lapse every few weeks; the card then shows **Needs you to sign in
+  Free and read-only. Its connections lapse every few weeks; the page then shows **Needs you to sign in
   again** and **Reconnect** takes you back through SnapTrade's portal.
 
 **Environment variables** (`.env`, passed through `docker-compose.prod.yml`; a blank value is unset,
-and a provider without its values is simply absent — the card names what is missing):
+and a provider without its values is simply absent — the page names what is missing):
 
 | Variable | Meaning |
 |---|---|
@@ -132,8 +133,8 @@ and a provider without its values is simply absent — the card names what is mi
 
 **Linking.** **Add a login** asks what kind of login it is and whose. Plaid opens its own window (the
 bank's sign-in happens there; the dashboard never sees the password); SnapTrade's portal is a
-full-page visit that returns to Settings, which then asks SnapTrade what arrived (**Check for new
-logins** in the card's menu does the same by hand). Link from a **desktop browser**: Plaid's sign-in
+full-page visit that returns to the Connections page, which then asks SnapTrade what arrived (**Check
+for new logins** in the title row's menu does the same by hand). Link from a **desktop browser**: Plaid's sign-in
 runs in a popup, and phone browsers are not supported in this version. A new login's accounts start
 on **Nothing yet**; choose what each one fills (one dashboard account, a split of a 401(k) total
 across its source accounts, or ignore it).
@@ -154,7 +155,7 @@ login in again — no new Plaid slot — and reads it straight after.
 (**Keep it the same each month**, **Change it by an amount each month**): a card Plaid can read only
 from a phone app, and anything a linked login does not list. 401(k) balances by contribution
 source are never reported by any aggregator: they are **estimated** from the plan total and the
-paycheck, and marked as estimates. The card's **How each account updates** table lists every active
+paycheck, and marked as estimates. The page's **How each account updates** table lists every active
 account with its mechanism, so "is everything covered" has one answer. Spending stays typed (a later
 phase).
 
@@ -964,10 +965,10 @@ spot-check **/** (Overview), **/taxes** and **/settings**.
 > slot to re-issue: `pg_dump -Fc -h localhost -U finance finance >
 > ~/backups/pre-connections-$(date +%Y%m%d-%H%M).dump`. Add the provider keys to `.env` (Account
 > connections above) before the `up -d --build`; without them the app boots exactly as before and
-> the card says what is missing. Verify after the health check:
+> the Connections page says what is missing. Verify after the health check:
 > `docker compose -f docker-compose.prod.yml exec backend alembic current` names `f12026121701`; the six tables exist (`\dt` in psql); the backend log has
-> `account read scheduled: '0 6 * * *' (America/Los_Angeles)`; Settings › Integrations › Account
-> connections shows both providers as set up; Data health lists a `connections` check; the
+> `account read scheduled: '0 6 * * *' (America/Los_Angeles)`; the Connections page shows both
+> providers as set up; Data health lists a `connections` check; the
 > existing pages open as before. The daily read runs at 06:00 PT; a restart that spans it catches
 > up a few seconds after boot. Rollback: step the revision back first, because boot runs
 > `alembic upgrade head` and the old code stops on a revision it does not know. With **no login

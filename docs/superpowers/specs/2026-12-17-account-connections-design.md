@@ -10,7 +10,7 @@ free services; whatever cannot be free stays a manual entry; all design decision
 
 Sections: §1 outcome and limits, §2 providers, §3 rules that hold everywhere, §4 data model, §5 configuration
 and secrets, §6 provider clients, §7 sync, §8 the month proposal, §9 automatic recording, §10 HTTP contract,
-§11 Settings card, §12 Monthly update, §13 operations, §14 tests, §15 out of scope.
+§11 the Connections page, §12 Monthly update, §13 operations, §14 tests, §15 out of scope.
 
 ## 1. Outcome and limits
 
@@ -21,8 +21,8 @@ After this ships and the logins are linked:
   401(k) source rows, a rule for accounts that follow one, last month's value for the rest.
 - The Monthly update opens on those values with a mark on each row saying where it came from. The reader
   reviews, corrects what is wrong, and confirms. Nothing is reviewed or closed by the machine.
-- Settings › Integrations › Account connections is where logins are linked, external accounts are pointed at
-  dashboard accounts, and every dashboard account's mechanism is listed.
+- The Connections page (in the sidebar, between Guide and Settings) is where logins are linked, external
+  accounts are pointed at dashboard accounts, and every dashboard account's mechanism is listed.
 
 What stays manual, and why:
 
@@ -223,7 +223,7 @@ A blank value is unset (compose passes `${NAME:-}`). The validator refuses to st
 `SNAPTRADE_CONSUMER_KEY`, `CONNECTIONS_KEY` and `PUBLIC_URL`, each `${NAME:-}`: the app boots without them.
 
 Plaid is *configured* when the client id and the secret for the resolved environment are set; SnapTrade when
-both of its values are. An unconfigured provider is simply absent: no job work, no errors, and the card says
+both of its values are. An unconfigured provider is simply absent: no job work, no errors, and the page says
 which variables to add.
 
 ### 5.2 Token encryption (`services/connections/crypto.py`)
@@ -317,7 +317,7 @@ Link token bodies (all with `client_name: "Finance Dashboard"`, `language: "en"`
 
 No `redirect_uri` and no `webhook`: desktop web runs OAuth in a popup (Plaid docs: "OAuth flows will function
 properly on web even if you don't set up a redirect URI"), and the daily read stands in for webhooks. Linking
-from a phone browser is not supported in this version; the card says to use a desktop browser.
+from a phone browser is not supported in this version; the page says to use a desktop browser.
 
 `fetch` mapping: `balance` is `balances.current`; when that is null a *depository* account falls back to
 `balances.available`, and every other kind has no balance (a card's `available` is its unused credit and a
@@ -568,7 +568,8 @@ a code is named, in which case `{"detail": {"code": "...", "message": "..."}}`.
   "last_run": null,
   "runs": [],
   "next_run_at": "2027-01-02T14:00:00+00:00",
-  "scheduler_running": true
+  "scheduler_running": true,
+  "attention": ["Example Bank needs you to sign in again"]
 }
 ```
 
@@ -578,6 +579,11 @@ a code is named, in which case `{"detail": {"code": "...", "message": "..."}}`.
   `mechanism` is `synced` \| `estimated` \| `rule` \| `manual` \| `derived`. `counts.accounts` leaves derived
   parents out.
 - `last_run` and `runs` are §7's run records, newest first.
+- `attention` is what needs the reader, one sentence each (§13.1's list, built by
+  `services/connections/attention.py`); empty when nothing does.
+
+`GET /connections/attention` answers `{"count": n}`, the length of that list, for the sidebar's mark (§11.7):
+one small read on every page instead of the whole overview.
 
 ### 10.2 Linking and logins
 
@@ -684,20 +690,30 @@ a derived parent, a step of zero or without an amount, or an amount on `carry_fo
   stored value is not `value`.
 - 422 for a day that is not a 1st. Read-only.
 
-## 11. Settings card
+## 11. The Connections page
 
-Settings › Integrations gains a fourth item, **Account connections** (`connections`), listed first. Component
-`src/components/settings/ConnectionsCard.tsx` with its parts under `src/components/settings/connections/`;
-client `src/api/connections.ts`. It follows the Integrations cards' existing grammar (PriceRefreshCard,
-AssistantCard): card head, status sentence, sections, dialogs from the shared dialog primitives, row actions in
-the row kebab.
+A page of its own, **Connections** (`/connections`), in the sidebar between Guide and Settings. Component
+`src/pages/ConnectionsPage.tsx` with its parts under `src/components/settings/connections/`; client
+`src/api/connections.ts`. It stands in the shared page frame: a title row that holds the page's actions, one
+sentence under it, then three cards in a column — **Logins**, **How each account updates**, **Recording** —
+with dialogs from the shared dialog primitives and row actions in the row kebab.
 
-### 11.1 Head
+> It first shipped as a card under Settings › Integrations and moved here the same day: a thing looked at
+> every month, and the place a login that needs a new sign-in is fixed, was two levels down among
+> set-and-forget settings. The old addresses (`/settings#connections`,
+> `/settings?section=integrations#connections`) redirect to the page.
 
-One sentence and one action: "36 of 38 accounts update on their own. Last read today at 6:00 AM; next read
-tomorrow at 6:00 AM." (the count is synced + estimated + rule, of `counts.accounts`) and **Read balances now** (`POST /connections/sync`; busy state; the result as a toast:
-"Read 9 logins" or "Read 8 of 9 logins: Example Bank needs you to sign in again"). With nothing configured:
-"Not set up on this server" and the variable names from `providers.*.missing`, with a link to the guide.
+### 11.1 Title row
+
+The title row holds **Read balances now** (`POST /connections/sync`; busy state; the result as a toast: "Read 9
+logins" or "Read 8 of 9 logins: Example Bank needs you to sign in again"), **Add a login**, and a kebab with
+**Check for new logins** when SnapTrade is set up. Under it, one sentence: "36 of 38 accounts update on their
+own. Last read today at 6:00 AM; next read tomorrow at 6:00 AM." (the count is synced + estimated + rule, of
+`counts.accounts`). With nothing configured there are no actions, and a card says "Not set up on this server"
+with the variable names from `providers.*.missing` and a link to the guide.
+
+When `attention` is not empty, a **Needs attention** notice comes first on the page and lists each sentence.
+It is the same list Data health reads (§13.1) and the sidebar counts (§11.7), so the three never disagree.
 
 ### 11.2 Logins
 
@@ -745,7 +761,7 @@ so and offers Retry.
 
 **A held sign-in** (`pendingSignIn.ts`, `PendingSignInNotice.tsx`). From Link's success until the server has
 saved it, the public token is the only way to save that sign-in, so it is kept in a module-level store (it
-outlives the card being hidden or another page being opened; never in storage, the URL or a log; a
+outlives the page being left and another being opened; never in storage, the URL or a log; a
 `beforeunload` guard stands while it is held) and shown in a standing region above the logins, "Sign-in not
 saved yet". Nothing but the reader's explicit **Discard this sign-in** (confirmed: "Plaid counts a login only
 once it is saved, so discarding uses nothing. To link it later you would sign in again.") lets it go: not
@@ -762,24 +778,24 @@ After every failed post the overview is read again: a new Plaid login at that in
 sign-in is this sign-in, saved after all (the answer was lost, not the save), and the region clears. **Add a
 login** is quiet while a sign-in is held. The calls that wait on a provider (exchange, reconcile, refresh,
 remove, read now) are given 120 s, not the client's 15 s, and nginx waits 130 s on the API; a read or a remove
-that fails or times out re-reads the card, since the server may have finished the work.
+that fails or times out re-reads the page, since the server may have finished the work.
 
-SnapTrade flow: ask for the portal URL with `return_url` `${window.location.origin}/settings`; the address
+SnapTrade flow: ask for the portal URL with `return_url` `${window.location.origin}/connections`; the address
 that comes back must be `https:` or the page does not go there; set `sessionStorage["connections:returning"]`
 to `{kind: "add" | "reconnect", connection_id?, at}` (a word, a login's id and a time; no token, no address);
-`window.location.assign(redirect_uri)`. Back on Settings, the page takes the flag (one older than 30 minutes,
-or in a shape it does not know, is cleared and ignored), shows Integrations › Account connections, and the
-card calls `POST /connections/snaptrade/reconcile` and says what arrived; back from a reconnect it says how
-that login now stands. **Check for new logins** in the card's kebab does the same by hand, for a portal closed
+`window.location.assign(redirect_uri)`. Back on the Connections page, the page takes the flag as it mounts (one
+older than 30 minutes, or in a shape it does not know, is cleared and ignored), calls
+`POST /connections/snaptrade/reconcile` and says what arrived; back from a reconnect it says how that login
+now stands. **Check for new logins** in the title row's kebab does the same by hand, for a portal closed
 without returning.
 
 Reconnect: Plaid → a link token in `update` mode, Link, then `POST /connections/{id}/refresh`; SnapTrade → the
 portal with `connection_id`, then reconcile. "{name} is reading again" is said only when the read after the
-sign-in comes back `active`; otherwise what still needs attention is said, and the card is re-read on every
+sign-in comes back `active`; otherwise what still needs attention is said, and the page is re-read on every
 path.
 
-The card reads everything again when the roster or the household changes elsewhere in Settings (an account or
-a person added, an import, a restore): it stays mounted while hidden, and its targets and owners are theirs.
+The page reads the overview, the roster and the household afresh on every visit, so an account or a person
+added in Settings (or an import, or a restore) is a target or an owner the next time it opens.
 
 ### 11.4 How each account updates
 
@@ -801,11 +817,17 @@ you have typed in or closed."
 A disclosure listing `runs`: when, what started it, how many logins read, what failed and why, and what it did
 to the month.
 
-### 11.7 Elsewhere on the page
+### 11.7 Elsewhere in the app
 
-The Settings summary, section targets, command palette entries, prefetch list and skeleton metrics gain the
-new item wherever the three existing Integrations items appear. The guide gains an "Account connections" entry
-(what it does, how to add a login, what the marks mean, what stays manual).
+- **The sidebar.** Connections is a nav item (and so a command palette entry and a route the preferences
+  accept). It carries the sidebar's existing count mark, in the tone Taxes uses for "differs": the number of
+  `attention` sentences, plus one for a Plaid sign-in this tab holds unsaved (§11.3). The shell reads
+  `GET /connections/attention` after first paint and again after any write to a login; the page writes the
+  count from every overview it reads, so the mark and the notice are one answer. Zero draws nothing.
+- **Settings.** Integrations is back to its three items. The page's old addresses redirect (§11).
+- **The guide.** The Pages chapter has a **Connections** card between Calendar and Settings: what needs you,
+  how to add a login, what each account fills, rules, reconnecting, recording, what the marks mean and what
+  stays manual.
 
 ## 12. Monthly update
 
@@ -866,7 +888,9 @@ reconnect or could not be read, when consent ends within 14 days, or when the ne
 login is older than 72 hours. Two more that no login's own state shows: an external account that fills a
 dashboard account (`direct` or `split`) and that its working login has stopped listing ("{institution} no
 longer lists {account}, which fills a dashboard account"), and a newest run record that carries an `error`
-("The last read did not finish"). Its fix links to Settings › Integrations › Account connections.
+("The last read did not finish"). Its fix links to the Connections page. The sentences are built in one
+place, `services/connections/attention.py`, which the overview's `attention` and `GET /connections/attention`
+also read.
 
 ### 13.2 Deploy
 
@@ -925,7 +949,7 @@ provider setting so a developer's `.env` can never reach a provider from a test)
 Live checks, by hand and never in the suite: Plaid sandbox from the dev box end to end (create a sandbox public
 token, exchange, read, reset the login, read again and see `ReconnectRequired`); SnapTrade read-only listing.
 
-Frontend (vitest, Testing Library): the client's requests; the card in each state (not configured, empty, each
+Frontend (vitest, Testing Library): the client's requests; the page in each state (not configured, empty, each
 status, the limit); linking with a stubbed `window.Plaid` (success, duplicate, exit, script failure); the
 SnapTrade return; mapping, split and rule dialogs with their refusals; the wizard's prefill, marks coming and
 going with typing, the summary line, **Use the readings**, and that a failed proposal leaves the wizard as it

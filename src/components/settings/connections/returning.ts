@@ -1,8 +1,8 @@
 // The SnapTrade round trip (2026-12-17 account connections spec §11.3): its portal is a full-page
 // redirect, so the page that comes back is a fresh load that remembers nothing. One session flag says
-// "we went to SnapTrade", for a new login or to reconnect login N, and when; Settings takes it on
-// arrival, shows the card, and the card asks the server what arrived. The flag holds no token and no
-// address: a word, a login's id and a time.
+// "we went to SnapTrade", for a new login or to reconnect login N, and when; the Connections page
+// takes it on arrival and asks the server what arrived. The flag holds no token and no address: a
+// word, a login's id and a time.
 
 export const RETURNING_KEY = 'connections:returning'
 
@@ -54,7 +54,7 @@ export function takeReturning(): Returning | null {
   return readFlag(value)
 }
 
-/** Where SnapTrade sends the reader back to: this server's own Settings page. */
+/** Where SnapTrade sends the reader back to: this server's own Connections page. */
 export function snaptradeReturnUrl(): string {
-  return `${window.location.origin}/settings`
+  return `${window.location.origin}/connections`
 }

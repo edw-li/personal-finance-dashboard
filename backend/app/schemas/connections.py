@@ -148,6 +148,14 @@ class ConnectionsOverviewOut(BaseModel):
     runs: list[SyncRunOut]
     next_run_at: datetime | None
     scheduler_running: bool
+    # What needs the reader, one sentence each (attention.py): the page's notice.
+    attention: list[str]
+
+
+class ConnectionsAttentionOut(BaseModel):
+    """How many things on the Connections page need the reader: the sidebar's count."""
+
+    count: int
 
 
 # ── Linking and logins (§10.2) ────────────────────────────────────────────────────────────

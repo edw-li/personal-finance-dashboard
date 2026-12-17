@@ -10,7 +10,7 @@ import { ApiError, errorDetail } from '../../../api/client'
 import { formatCurrency, formatInstantDate, localDateKey } from '../../../utils/format'
 import { todayIso } from '../../../utils/months'
 
-// The Account connections card's sentences (2026-12-17 spec §11), pure so each one is pinned alone.
+// The Connections page's sentences (2026-12-17 spec §11), pure so each one is pinned alone.
 // Nothing here works out money: every figure is the server's, only worded.
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -45,7 +45,7 @@ export function whenWords(iso: string): string {
   return `on ${date} at ${time}`
 }
 
-/** The card head's one sentence (§11.1): accounts that update on their own, of every account that is
+/** The page's one sentence under its title (§11.1): accounts that update on their own, of every account that is
  *  not a derived parent; then the last read and the next. */
 export function headSentence(overview: ConnectionsOverviewOut): string {
   const { counts } = overview

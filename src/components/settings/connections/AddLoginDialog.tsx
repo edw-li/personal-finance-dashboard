@@ -35,7 +35,7 @@ function choicesFor(providers: ConnectionsOverviewOut['providers']): Choice[] {
 /**
  * Add a login (2026-12-17 account connections spec §11.3): three choices, each with what it costs said
  * before anything is spent, and whose login it is. Nothing is chosen for the reader — a Plaid login is
- * one of ten for good. Continue closes the dialog and hands the choice to the card, which opens Plaid
+ * one of ten for good. Continue closes the dialog and hands the choice to the page, which opens Plaid
  * or leaves for SnapTrade: Plaid's own window must not open under a dialog that makes the page inert.
  */
 export default function AddLoginDialog({

@@ -18,7 +18,8 @@ import { mechanismWords, ruleWords } from './words'
  * How each account updates (2026-12-17 account connections spec §11.4): every active dashboard account
  * in the roster's order and grouping, and its mechanism in words — the answer to "is everything
  * covered". A typed or rule account's kebab sets its rule: the same each month, a monthly step, or
- * typed by hand again. Each change re-reads the overview, so the count in the head follows.
+ * typed by hand again. Each change re-reads the overview, so the count under the title follows. A card
+ * of the Connections page.
  */
 export default function CoverageTable({
   overview,
@@ -77,13 +78,11 @@ export default function CoverageTable({
   }
 
   return (
-    <section className="connections-coverage" aria-labelledby="connections-coverage-title">
-      <h3 className="form-section-title" id="connections-coverage-title">
-        How each account updates
-        <span className="connections-coverage-count">
-          {own} of {counts.accounts} update on their own
-        </span>
-      </h3>
+    <section className="card span-12 connections-coverage" id="coverage" aria-labelledby="connections-coverage-title">
+      <h2 className="eyebrow" id="connections-coverage-title">How each account updates</h2>
+      <p className="settings-note connections-coverage-count">
+        {own} of {counts.accounts} update on their own
+      </p>
       <div className="settings-scroll" role="region" aria-label="How each account updates" tabIndex={0}>
         <table className="data-table connections-coverage-table" aria-label="How each account updates">
           <thead>

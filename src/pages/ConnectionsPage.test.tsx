@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../../api/client'
+import { ApiError } from '../api/client'
 
-vi.mock('../../api/connections', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../api/connections')>()),
+vi.mock('../api/connections', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/connections')>()),
   fetchConnections: vi.fn(),
   syncConnections: vi.fn(),
   putConnectionSettings: vi.fn(),
@@ -19,12 +19,12 @@ vi.mock('../../api/connections', async (importOriginal) => ({
   reconcileSnaptrade: vi.fn(),
   refreshConnection: vi.fn(),
 }))
-vi.mock('../../api/netWorth', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../api/netWorth')>()),
+vi.mock('../api/netWorth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/netWorth')>()),
   fetchAccounts: vi.fn(),
 }))
-vi.mock('../../api/household', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../api/household')>()),
+vi.mock('../api/household', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/household')>()),
   fetchHousehold: vi.fn(),
 }))
 import {
@@ -33,20 +33,23 @@ import {
   patchConnection,
   putAccountRule,
   putConnectionSettings,
+  reconcileSnaptrade,
   removeConnection,
   syncConnections,
-} from '../../api/connections'
-import { fetchHousehold } from '../../api/household'
-import { fetchAccounts } from '../../api/netWorth'
-import { setServerToday } from '../../utils/productToday'
-import DetailPanelProvider from '../details/DetailPanelProvider'
-import { ConfirmProvider } from '../feedback/confirm'
-import ToastProvider from '../ToastProvider'
-import ConnectionsCard from './ConnectionsCard'
-import { ACCOUNTS, PEOPLE, external, login, overview } from './connections/fixtures.testing'
-import { resetWarmForTests } from './settingsPrefetch'
+} from '../api/connections'
+import { fetchHousehold } from '../api/household'
+import { fetchAccounts } from '../api/netWorth'
+import { clearSnapshots, getSnapshot } from '../api/snapshotCache'
+import DetailPanelProvider from '../components/details/DetailPanelProvider'
+import { ConfirmProvider } from '../components/feedback/confirm'
+import { ACCOUNTS, COVERAGE, PEOPLE, external, login, overview } from '../components/settings/connections/fixtures.testing'
+import { markReturning } from '../components/settings/connections/returning'
+import { CONNECTIONS_ATTENTION_SNAPSHOT } from '../components/shell/navTasks'
+import ToastProvider from '../components/ToastProvider'
+import { setServerToday } from '../utils/productToday'
+import ConnectionsPage from './ConnectionsPage'
 
-// The Account connections card (2026-12-17 spec §11) in each state, from a stubbed GET /connections.
+// The Connections page (2026-12-17 spec §11) in each state, from a stubbed GET /connections.
 // Invented institutions and figures only.
 
 const at = (y: number, m: number, d: number, h = 6, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
@@ -57,7 +60,7 @@ function mount() {
       <ToastProvider>
         <ConfirmProvider>
           <DetailPanelProvider>
-            <ConnectionsCard />
+            <ConnectionsPage />
           </DetailPanelProvider>
         </ConfirmProvider>
       </ToastProvider>
@@ -65,10 +68,11 @@ function mount() {
   )
 }
 
-const card = () => screen.getByRole('region', { name: 'Account connections' })
+const page = () => document.querySelector('.connections-page') as HTMLElement
 
 beforeEach(() => {
-  resetWarmForTests()
+  clearSnapshots()
+  sessionStorage.clear()
   vi.mocked(fetchConnections).mockResolvedValue(overview())
   vi.mocked(fetchAccounts).mockResolvedValue(ACCOUNTS)
   vi.mocked(fetchHousehold).mockResolvedValue({ people: PEOPLE, marriage_date: null })
@@ -77,9 +81,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  clearSnapshots()
 })
 
-describe('ConnectionsCard — the head (§11.1)', () => {
+describe('ConnectionsPage — the title row and the sentence under it (§11.1)', () => {
   it('says how many accounts update on their own, and when the last and next reads are', async () => {
     setServerToday('2027-01-01')
     vi.mocked(fetchConnections).mockResolvedValue(overview({
@@ -87,10 +92,46 @@ describe('ConnectionsCard — the head (§11.1)', () => {
       next_run_at: at(2027, 1, 2),
     }))
     mount()
-    expect(await screen.findByText(
+    const sentence = await screen.findByText(
       '4 of 6 accounts update on their own. Last read today at 6:00 AM; next read tomorrow at 6:00 AM.',
-    )).toBeTruthy()
-    expect(document.getElementById('connections')).not.toBeNull()
+    )
+    // Under the page's title, not inside a card.
+    expect(sentence.closest('.page-frame-subheader')).not.toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeTruthy()
+  })
+
+  it('keeps the page’s actions in the title row: read now, add a login, and the check for new logins', async () => {
+    mount()
+    const read = await screen.findByRole('button', { name: 'Read balances now' })
+    const actions = read.closest('.page-frame-actions') as HTMLElement
+    expect(actions).not.toBeNull()
+    expect(within(actions).getByRole('button', { name: 'Add a login' })).toBeTruthy()
+    expect(within(actions).getByRole('button', { name: 'Check for new logins' })).toBeTruthy()
+    expect(read.className).toContain('button-primary')
+  })
+
+  it('offers no check for new logins when SnapTrade is not set up', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      providers: {
+        plaid: { configured: true, environment: 'production', items_used: 3, items_limit: 10, missing: [] },
+        snaptrade: { configured: false, missing: ['SNAPTRADE_CLIENT_ID'] },
+      },
+    }))
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    expect(screen.queryByRole('button', { name: 'Check for new logins' })).toBeNull()
+  })
+
+  it('stands as three cards: the logins, how each account updates, and recording', async () => {
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    const cards = [...page().querySelectorAll('.card-grid > section.card')]
+    expect(cards.map((card) => card.id)).toEqual(['logins', 'coverage', 'recording'])
+    expect(cards.map((card) => card.querySelector('h2')?.textContent)).toEqual([
+      'Logins', 'How each account updates', 'Recording',
+    ])
+    expect(screen.getByRole('link', { name: /Open the Monthly update/ }).getAttribute('href')).toBe('/update')
+    expect(screen.getByRole('link', { name: /How connections work/ }).getAttribute('href')).toBe('/guide#page-connections')
   })
 
   it('names the missing variables and links to the guide when nothing is configured', async () => {
@@ -102,14 +143,16 @@ describe('ConnectionsCard — the head (§11.1)', () => {
       connections: [],
     }))
     mount()
-    expect(await screen.findByText('Not set up on this server.')).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Not set up on this server' })).toBeTruthy()
     for (const name of ['PLAID_CLIENT_ID', 'PLAID_SECRET', 'SNAPTRADE_CLIENT_ID', 'SNAPTRADE_CONSUMER_KEY']) {
-      expect(within(card()).getByText(name).tagName).toBe('CODE')
+      expect(within(page()).getByText(name).tagName).toBe('CODE')
     }
-    expect(within(card()).getByRole('link', { name: /How account connections work/ }).getAttribute('href')).toBe(
-      '/guide#ref-account-connections',
+    expect(within(page()).getByRole('link', { name: /How connections work/ }).getAttribute('href')).toBe(
+      '/guide#page-connections',
     )
     expect(screen.queryByRole('button', { name: /Read balances now/ })).toBeNull()
+    // Nothing is set up, so there is no sentence about reads under the title either.
+    expect(page().querySelector('.connections-sentence')).toBeNull()
   })
 
   it('still lists the logins that exist when neither provider is set up any more', async () => {
@@ -121,11 +164,11 @@ describe('ConnectionsCard — the head (§11.1)', () => {
       connections: [login({ institution_name: 'Example Bank' })],
     }))
     mount()
-    expect(await screen.findByText('Not set up on this server.')).toBeTruthy()
-    expect(within(card()).getByText('PLAID_SECRET').tagName).toBe('CODE')
+    expect(await screen.findByRole('heading', { name: 'Not set up on this server' })).toBeTruthy()
+    expect(within(page()).getByText('PLAID_SECRET').tagName).toBe('CODE')
     const table = screen.getByRole('table', { name: 'Logins and their accounts' })
     expect(within(table).getByRole('rowheader', { name: /^Example Bank/ })).toBeTruthy()
-    // Nothing that would call a provider is offered from the head.
+    // Nothing that would call a provider is offered from the title row.
     expect(screen.queryByRole('button', { name: 'Read balances now' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add a login' })).toBeNull()
   })
@@ -164,7 +207,7 @@ describe('ConnectionsCard — the head (§11.1)', () => {
     expect(await screen.findByText('A read is already running.')).toBeTruthy()
   })
 
-  it('reads the card again after a read that failed or timed out: the server may have finished it', async () => {
+  it('reads the page again after a read that failed or timed out: the server may have finished it', async () => {
     vi.mocked(syncConnections).mockRejectedValue(new ApiError('Request timed out', 0))
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Read balances now' }))
@@ -172,37 +215,117 @@ describe('ConnectionsCard — the head (§11.1)', () => {
     await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
   })
 
-  it('reads everything again when the page says the roster moved elsewhere, and not on its first read', async () => {
-    const page = (revision: number) => (
-      <MemoryRouter>
-        <ToastProvider>
-          <ConfirmProvider>
-            <ConnectionsCard revision={revision} />
-          </ConfirmProvider>
-        </ToastProvider>
-      </MemoryRouter>
-    )
-    const { rerender } = render(page(3))
+  it('reads the roster and the household afresh on every visit, so an account added in Settings is a target', async () => {
+    const first = mount()
     await screen.findByRole('button', { name: 'Read balances now' })
     expect(fetchConnections).toHaveBeenCalledTimes(1)
+    first.unmount()
+    // Added in Settings meanwhile: the roster names it and the server's coverage lists it.
     vi.mocked(fetchAccounts).mockResolvedValue([...ACCOUNTS, { ...ACCOUNTS[0], id: 99, name: 'New Example Savings', slug: 'new-example-savings' }])
-    rerender(page(4))
-    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    vi.mocked(fetchConnections).mockResolvedValue(
+      overview({ coverage: [...COVERAGE, { account_id: 99, mechanism: 'manual', detail: null, rule: null }] }),
+    )
+    mount()
+    const select = await screen.findByRole('combobox', { name: 'What Everyday Checking ··1234 fills' })
+    expect(within(select).getByRole('option', { name: 'New Example Savings' })).toBeTruthy()
+    expect(fetchConnections).toHaveBeenCalledTimes(2)
     expect(fetchAccounts).toHaveBeenCalledTimes(2)
     expect(fetchHousehold).toHaveBeenCalledTimes(2)
   })
 
-  it('banners a failed load and reads again on Retry', async () => {
+  it('says a failed first load in the page’s frame and reads again on Retry', async () => {
     vi.mocked(fetchConnections).mockRejectedValue(new ApiError('Not available', 503))
     mount()
-    expect(await screen.findByText(/Couldn't load the account connections/)).toBeTruthy()
+    // The frame's own banner (a toast region is an alert too).
+    const alert = await waitFor(() => {
+      const banner = page().querySelector<HTMLElement>('.error-banner[role="alert"]')
+      if (banner === null) throw new Error('no banner yet')
+      return banner
+    })
+    expect(alert.textContent).toMatch(/Couldn't load the account connections/)
+    // No actions without an overview to say what is set up.
+    expect(screen.queryByRole('button', { name: 'Read balances now' })).toBeNull()
     vi.mocked(fetchConnections).mockResolvedValue(overview())
-    fireEvent.click(screen.getByRole('button', { name: 'Retry loading the account connections' }))
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('button', { name: 'Read balances now' })).toBeTruthy()
+  })
+
+  it('keeps what it had on screen when a later read fails, and says so', async () => {
+    mount()
+    await screen.findByRole('table', { name: 'Logins and their accounts' })
+    vi.mocked(fetchConnections).mockRejectedValue(new ApiError('Not available', 503))
+    vi.mocked(syncConnections).mockRejectedValue(new ApiError('A read is already running.', 409, 'sync_busy'))
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    expect(await screen.findByText(/Showing earlier data/)).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Logins and their accounts' })).toBeTruthy()
   })
 })
 
-describe('ConnectionsCard — the logins (§11.2)', () => {
+// The list Data health and the sidebar's count say, in words, at the top of the page (attention.py).
+describe('ConnectionsPage — what needs the reader', () => {
+  it('lists each thing that needs the reader as a sentence, first on the page', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({
+      attention: [
+        'Example Bank needs you to sign in again',
+        'Example Plan no longer lists Old Account, which fills a dashboard account',
+      ],
+    }))
+    mount()
+    const notice = await screen.findByRole('region', { name: 'Needs attention' })
+    expect(within(notice).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Example Bank needs you to sign in again.',
+      'Example Plan no longer lists Old Account, which fills a dashboard account.',
+    ])
+    expect(page().querySelector('.card-grid')?.firstElementChild).toBe(notice)
+  })
+
+  it('draws no notice when nothing needs the reader', async () => {
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull()
+  })
+
+  it('writes the count the sidebar shows from every overview it reads, so the two are one answer', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ attention: ['Example Bank could not be read'] }))
+    mount()
+    await screen.findByRole('region', { name: 'Needs attention' })
+    expect(getSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT)).toEqual({ count: 1 })
+    // The reader mends it; the next overview clears the mark without a read of its own.
+    vi.mocked(removeConnection).mockResolvedValue(undefined)
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [], attention: [] }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Example Bank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove login' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull())
+    expect(getSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT)).toEqual({ count: 0 })
+  })
+
+  it('leaves the sidebar’s count alone when the overview could not be read', async () => {
+    vi.mocked(fetchConnections).mockRejectedValue(new ApiError('Not available', 503))
+    mount()
+    await screen.findByRole('alert')
+    expect(getSnapshot(CONNECTIONS_ATTENTION_SNAPSHOT)).toBeUndefined()
+  })
+})
+
+// SnapTrade's portal is a full-page redirect back to this page's own address (returning.ts).
+describe('ConnectionsPage — back from SnapTrade (§11.3)', () => {
+  it('takes the flag once as it mounts and asks the server what arrived, once', async () => {
+    vi.mocked(reconcileSnaptrade).mockResolvedValue({ added: 0, connections: [] })
+    markReturning()
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    await waitFor(() => expect(reconcileSnaptrade).toHaveBeenCalledTimes(1))
+    expect(sessionStorage.getItem('connections:returning')).toBeNull()
+  })
+
+  it('asks nothing of SnapTrade on an ordinary visit', async () => {
+    mount()
+    await screen.findByRole('button', { name: 'Read balances now' })
+    expect(reconcileSnaptrade).not.toHaveBeenCalled()
+  })
+})
+
+describe('ConnectionsPage — the logins (§11.2)', () => {
   it('says there are no logins yet when the server is set up but nothing is linked', async () => {
     vi.mocked(fetchConnections).mockResolvedValue(overview({ connections: [] }))
     mount()
@@ -317,7 +440,7 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
     expect(await screen.findByText('No logins yet. Add one to start reading balances.')).toBeTruthy()
   })
 
-  it('keeps the login and says why when the provider cannot be reached, then reads the card again', async () => {
+  it('keeps the login and says why when the provider cannot be reached, then reads the page again', async () => {
     // The server's real answer: a coded 502 (spec §10.2).
     vi.mocked(removeConnection).mockRejectedValue(
       new ApiError('Plaid could not be reached. The login was kept.', 502, 'provider_unavailable'),
@@ -330,7 +453,7 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
     await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
   })
 
-  it('reads the card again after a remove that timed out: the server may have removed it', async () => {
+  it('reads the page again after a remove that timed out: the server may have removed it', async () => {
     vi.mocked(removeConnection).mockRejectedValue(new ApiError('Request timed out', 0))
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Example Bank' }))
@@ -355,7 +478,7 @@ describe('ConnectionsCard — the logins (§11.2)', () => {
   })
 })
 
-describe('ConnectionsCard — how each account updates (§11.4)', () => {
+describe('ConnectionsPage — how each account updates (§11.4)', () => {
   const table = () => screen.findByRole('table', { name: 'How each account updates' })
   const rowOf = (id: number) => document.querySelector(`[data-coverage="${id}"]`) as HTMLElement
 
@@ -382,7 +505,7 @@ describe('ConnectionsCard — how each account updates (§11.4)', () => {
     expect(within(rowOf(13)).getByRole('button', { name: 'More actions for Rainy Day Savings' })).toBeTruthy()
   })
 
-  it('keeps a typed account the same each month, and the count in the head follows', async () => {
+  it('keeps a typed account the same each month, and both counts follow', async () => {
     vi.mocked(putAccountRule).mockResolvedValue({ account_id: 13, kind: 'carry_forward', amount: null })
     mount()
     await table()
@@ -461,7 +584,7 @@ describe('ConnectionsCard — how each account updates (§11.4)', () => {
   })
 })
 
-describe('ConnectionsCard — recording and recent reads (§11.5, §11.6)', () => {
+describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () => {
   it('saves the recording switch and says what it does', async () => {
     vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: false })
     mount()
@@ -522,12 +645,12 @@ describe('ConnectionsCard — recording and recent reads (§11.5, §11.6)', () =
   })
 })
 
-describe('ConnectionsCard — nothing computed, nothing secret', () => {
+describe('ConnectionsPage — nothing computed, nothing secret', () => {
   it('shows only figures the server sent and keeps nothing in storage', async () => {
     mount()
     await screen.findByRole('table', { name: 'Logins and their accounts' })
     // The one figure in this overview, as sent.
-    expect(card().textContent).toContain('$1,500.25')
+    expect(page().textContent).toContain('$1,500.25')
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
   })

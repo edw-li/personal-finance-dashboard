@@ -1,6 +1,7 @@
 import type { GuideCard } from '../types'
 import { SettingsMapTable } from './settingsMap'
 import { SETTINGS_MAP_ROWS } from './settingsMapRows'
+import { CONNECTIONS_PAGE_CARD } from './accountConnections'
 
 // Chapter: Pages — Projection, Calendar, Settings (two cards) (2026-09-14 guide spec §5.1).
 // Written by lane G4 from research §5.3 P10–P12; every bold label and every `where` segment
@@ -264,6 +265,8 @@ export const PLANNING_CARDS: GuideCard[] = [
       'Hidden events are reachable only from the list view — that is where **Unhide** lives.',
     ],
   },
+  // Connections sits between Calendar and Settings, as in the sidebar (its card is its own file).
+  CONNECTIONS_PAGE_CARD,
   {
     id: 'page-settings',
     title: 'Settings — Household & Planning',
@@ -409,7 +412,7 @@ export const PLANNING_CARDS: GuideCard[] = [
     id: 'page-settings-data',
     title: 'Settings — Account, Integrations & Data',
     purpose:
-      'Your password and appearance, the integrations — account connections, prices, assistant, calendar feed — and the data lifecycle: import, snapshots, restore, health, activity.',
+      'Your password and appearance, the integrations — prices, assistant, calendar feed — and the data lifecycle: import, snapshots, restore, health, activity.',
     to: '/settings',
     views: ['Household', 'Planning', 'Account', 'Integrations', 'Data'],
     keywords: ['settings', 'backup', 'restore', 'import', 'api key', 'theme', 'password'],
@@ -525,13 +528,6 @@ export const PLANNING_CARDS: GuideCard[] = [
         ],
         to: '/settings?section=data#health',
         keywords: ['health', 'zero month', 'checks', 'data health'],
-      },
-      {
-        id: 'account-connections-pointer',
-        title: 'Link a bank or brokerage',
-        where: 'Settings → Integrations → Account connections',
-        steps: ['The **Account connections** card links logins and fills the 1st — the Reference card of that name walks it.'],
-        to: '/settings?section=integrations#connections',
       },
       {
         id: 'calendar-feed-pointer',

@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LineChart,
   PiggyBank,
+  Plug,
   Receipt,
   Settings,
   Telescope,
@@ -25,7 +26,7 @@ export interface NavItem {
 }
 
 export interface NavSection {
-  /** null = ungrouped (the top pair, and the utility tail at the bottom: Guide, then Settings). */
+  /** null = ungrouped (the top pair, and the utility tail at the bottom: Guide, Connections, Settings). */
   heading: string | null
   items: NavItem[]
 }
@@ -141,6 +142,15 @@ export const NAV_SECTIONS: NavSection[] = [
         label: 'Guide',
         icon: BookOpen,
         keywords: ['help', 'how to', 'how do i', 'tutorial', 'manual', 'onboarding', 'docs', 'getting started', 'shortcuts', 'keyboard'],
+      },
+      // Connections sits beside Settings, not inside it (2026-12-17, user request): linked logins
+      // need the reader back every few weeks, where everything on Settings is set once, and the
+      // sidebar's mark says so from every page (shell/navTasks). Settings stays last.
+      {
+        to: '/connections',
+        label: 'Connections',
+        icon: Plug,
+        keywords: ['account connections', 'plaid', 'snaptrade', 'link bank', 'bank login', 'sync balances', 'reconnect'],
       },
       { to: '/settings', label: 'Settings', icon: Settings, keywords: ['preferences', 'options'] },
     ],

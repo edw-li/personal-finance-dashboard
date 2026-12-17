@@ -32,6 +32,7 @@ NAV_PATHS: tuple[str, ...] = (
     "/calendar",
     "/settings",
     "/guide",
+    "/connections",
 )
 THEMES = ("system", "dark", "light")
 DENSITIES = ("comfortable", "compact")

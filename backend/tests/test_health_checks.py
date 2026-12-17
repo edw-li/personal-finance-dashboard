@@ -547,7 +547,7 @@ async def test_net_pay_without_spending_refuses_to_read_as_a_frugal_month(db):
 
 # --- account connections (2026-12-17 account connections spec §13.1) ------------------------
 
-CONNECTIONS_FIX = "/settings?section=integrations#connections"
+CONNECTIONS_FIX = "/connections"
 
 
 async def linked(db, external_id: str, **values):
@@ -582,7 +582,7 @@ async def test_connections_warn_for_a_login_that_needs_the_reader(db):
     )
     assert check.fix is not None
     assert (check.fix.kind, check.fix.to) == ("link", CONNECTIONS_FIX)
-    assert check.fix.label == "Open Account connections"
+    assert check.fix.label == "Open Connections"
 
 
 async def test_connections_warn_when_consent_ends_within_fourteen_days(db):

@@ -19,11 +19,11 @@ vi.mock('../../../api/household', async (importOriginal) => ({
 import { fetchConnections, putAccountMapping } from '../../../api/connections'
 import { fetchHousehold } from '../../../api/household'
 import { fetchAccounts } from '../../../api/netWorth'
+import { clearSnapshots } from '../../../api/snapshotCache'
+import ConnectionsPage from '../../../pages/ConnectionsPage'
 import DetailPanelProvider from '../../details/DetailPanelProvider'
 import { ConfirmProvider } from '../../feedback/confirm'
 import ToastProvider from '../../ToastProvider'
-import ConnectionsCard from '../ConnectionsCard'
-import { resetWarmForTests } from '../settingsPrefetch'
 import { ACCOUNTS, PEOPLE, external, login, overview } from './fixtures.testing'
 
 // "Fills" and the split dialog (2026-12-17 account connections spec §11.2, §10.3).
@@ -34,7 +34,7 @@ function mount() {
       <ToastProvider>
         <ConfirmProvider>
           <DetailPanelProvider>
-            <ConnectionsCard />
+            <ConnectionsPage />
           </DetailPanelProvider>
         </ConfirmProvider>
       </ToastProvider>
@@ -64,7 +64,7 @@ function followSaves() {
 const fills = (name: string) => screen.findByRole('combobox', { name: `What ${name} fills` }) as Promise<HTMLSelectElement>
 
 beforeEach(() => {
-  resetWarmForTests()
+  clearSnapshots()
   vi.mocked(fetchConnections).mockResolvedValue(overview({
     connections: [login({ accounts: [external(7), plan] })],
   }))

@@ -7,8 +7,8 @@ import type { PlaidExchangeIn } from '../../../api/connections'
 // held sign-in uses nothing — but the server may have saved it before its answer was lost, which is why
 // every failed attempt is followed by a fresh read of the overview.
 //
-// Held at module level, so it outlives the card unmounting (another Settings tab, another page in the
-// app). Never written to localStorage, sessionStorage, the URL or a log (spec §3.5): a page reload
+// Held at module level, so it outlives the Connections page unmounting (another page in the app), and
+// the sidebar counts it beside that page meanwhile (shell/navTasks). Never written to localStorage, sessionStorage, the URL or a log (spec §3.5): a page reload
 // loses it, so a `beforeunload` guard stands while one is held. At most one at a time.
 
 /** saving: a post is in flight. failed: the last post did not save it. duplicate: the server asked
@@ -18,7 +18,7 @@ export type PendingSignInState = 'saving' | 'failed' | 'duplicate'
 export interface PendingSignIn {
   /** The exchange body, less the duplicate answer (that is `confirmDuplicate`). */
   body: Omit<PlaidExchangeIn, 'confirm_duplicate'>
-  /** The institution as the card names it. */
+  /** The institution as the page names it. */
   institution: string
   state: PendingSignInState
   /** Whether the reader has said to save it as another login: every later post repeats that. */
@@ -54,7 +54,7 @@ export function getPendingSignIn(): PendingSignIn | null {
   return current
 }
 
-/** Hold a new sign-in, replacing nothing: the card never starts a second while one is held. */
+/** Hold a new sign-in, replacing nothing: the page never starts a second while one is held. */
 export function holdPendingSignIn(signIn: PendingSignIn): void {
   publish(signIn)
 }
