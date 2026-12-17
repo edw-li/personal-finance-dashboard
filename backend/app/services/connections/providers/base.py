@@ -6,7 +6,7 @@ request detail or a balance, because the sync stores them as a login's status se
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 CENTS = Decimal("0.01")
@@ -48,6 +48,37 @@ class ProviderLogin:
     refreshed_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class ProviderTransaction:
+    """One bank transaction as the provider reports it (spending-from-transactions spec §5.1)."""
+
+    external_id: str
+    account_external_id: str
+    posted_on: date
+    authorized_on: date | None
+    amount: Decimal  # Plaid's sign: positive = money out
+    currency: str | None
+    description: str
+    merchant: str | None
+    pending: bool
+    pfc_primary: str | None
+    pfc_detailed: str | None
+
+
+@dataclass(frozen=True)
+class TransactionsUpdate:
+    """Everything one transaction read found since the cursor it was given, every page of it."""
+
+    added: list[ProviderTransaction]
+    modified: list[ProviderTransaction]
+    removed: list[str]  # external ids
+    # The cursor to store. None only when history is not ready on a login never read before:
+    # there is nothing to resume from yet, and the next read starts from the beginning again.
+    cursor: str | None
+    status: str  # "waiting" | "recent" | "complete"
+    skipped: int  # entries that could not be parsed
+
+
 class ProviderError(Exception):
     """A provider refused or failed. `message` is safe to show the reader and to store."""
 
@@ -64,6 +95,10 @@ class ReconnectRequired(ProviderError):
 
 class ProviderUnavailable(ProviderError):
     """Network, timeout, 5xx or rate limit: nothing is wrong with the login; try again later."""
+
+
+class NoTransactions(ProviderError):
+    """The login will never share transactions as it is linked: a fact about it, not a fault."""
 
 
 def parse_money(value: object) -> Decimal | None:

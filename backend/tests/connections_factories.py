@@ -196,6 +196,67 @@ def plaid_error(code: str, *, status: int = 400, display: str | None = None) -> 
     )
 
 
+def plaid_transaction(
+    transaction_id: str | None,
+    account_id: str | None,
+    amount: float | str | None,
+    *,
+    date: str | None = "2026-11-12",
+    authorized_date: str | None = None,
+    name: str | None = "EXAMPLE MARKET 0042",
+    merchant_name: str | None = "Example Market",
+    pending: bool = False,
+    primary: str | None = "FOOD_AND_DRINK",
+    detailed: str | None = "FOOD_AND_DRINK_GROCERIES",
+    currency: str | None = "USD",
+    **extra,
+) -> dict:
+    """One entry of /transactions/sync's `added` or `modified`, as Plaid writes it. `extra`
+    replaces or adds any field (a null `personal_finance_category`, an unofficial currency)."""
+    category = None
+    if primary is not None or detailed is not None:
+        category = {"primary": primary, "detailed": detailed, "confidence_level": "HIGH"}
+    return {
+        "transaction_id": transaction_id,
+        "account_id": account_id,
+        "amount": amount,
+        "iso_currency_code": currency,
+        "unofficial_currency_code": None,
+        "date": date,
+        "authorized_date": authorized_date,
+        "name": name,
+        "merchant_name": merchant_name,
+        "pending": pending,
+        "pending_transaction_id": None,
+        "personal_finance_category": category,
+        **extra,
+    }
+
+
+def plaid_sync_page(
+    *,
+    added: list[dict] | tuple = (),
+    modified: list[dict] | tuple = (),
+    removed: list[str | dict] | tuple = (),
+    next_cursor: str = "cursor-1",
+    has_more: bool = False,
+    status: str = "HISTORICAL_UPDATE_COMPLETE",
+) -> dict:
+    """One /transactions/sync answer. A removed entry given as a string is its transaction id."""
+    return {
+        "added": list(added),
+        "modified": list(modified),
+        "removed": [
+            {"transaction_id": item} if isinstance(item, str) else item for item in removed
+        ],
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "transactions_update_status": status,
+        "accounts": [],
+        "request_id": "req-1",
+    }
+
+
 Answer = dict | httpx.Response | Callable[[], Any]
 
 
@@ -204,11 +265,20 @@ class FakeProviders:
     access token (a dict is a 200 body, a Response is sent as is, a callable is called and may
     raise); `plaid_refreshed[token]` is when Plaid says it last refreshed that login (an ISO
     string; absent = Plaid does not say); `authorizations` and `snaptrade_accounts` answer
-    SnapTrade's two listing calls."""
+    SnapTrade's two listing calls.
+
+    /transactions/sync serves `transaction_pages[token]` in order, one answer per request, and
+    keeps the cursor each request sent in `sync_cursors[token]` (None when it sent none). With
+    nothing queued for a token it answers one empty, complete page: a login whose transactions a
+    test does not care about reads as caught up with nothing new. /sandbox/transactions/create
+    keeps each call's list in `created_transactions[token]`."""
 
     def __init__(self) -> None:
         self.plaid: dict[str, Answer] = {}
         self.plaid_refreshed: dict[str, str] = {}
+        self.transaction_pages: dict[str, list[Answer]] = {}
+        self.sync_cursors: dict[str, list[str | None]] = {}
+        self.created_transactions: dict[str, list[list[dict]]] = {}
         self.authorizations: list[dict] | httpx.Response = []
         self.snaptrade_accounts: list[dict] = []
         self.requests: list[httpx.Request] = []
@@ -232,6 +302,15 @@ class FakeProviders:
                     else {"transactions": {"last_successful_update": refreshed}}
                 )
                 return httpx.Response(200, json={"item": {}, "status": status})
+            if request.url.path == "/transactions/sync":
+                self.sync_cursors.setdefault(token, []).append(body.get("cursor"))
+                queue = self.transaction_pages.get(token)
+                if not queue:
+                    return httpx.Response(200, json=plaid_sync_page(next_cursor="cursor-empty"))
+                return _respond(queue.pop(0))
+            if request.url.path == "/sandbox/transactions/create":
+                self.created_transactions.setdefault(token, []).append(body["transactions"])
+                return httpx.Response(200, json={"request_id": "req-1"})
             answer = self.plaid.get(token)
             if answer is None:
                 return plaid_error("ITEM_NOT_FOUND")

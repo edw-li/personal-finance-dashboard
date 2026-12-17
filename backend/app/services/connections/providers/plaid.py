@@ -1,4 +1,5 @@
-"""Plaid over plain httpx (spec §6.2): link tokens, the exchange, the balance read and removal.
+"""Plaid over plain httpx (spec §6.2): link tokens, the exchange, the balance read, removal and
+(spending-from-transactions spec §5.1) the transaction read.
 
 Every call is a JSON POST with the client id and secret in the body, so no key ever sits in a URL
 (and so in an access log or httpx's request line). The client reads no global settings:
@@ -9,17 +10,21 @@ reaches a message, a log line or the reader; only `display_message` (written by 
 users) or a sentence of ours built from the code does.
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 import httpx
 
 from app.services.connections.providers.base import (
+    NoTransactions,
     ProviderAccount,
     ProviderError,
     ProviderLogin,
+    ProviderTransaction,
     ProviderUnavailable,
     ReconnectRequired,
+    TransactionsUpdate,
     optional_str,
     parse_money,
     parse_timestamp,
@@ -90,6 +95,40 @@ CODE_SENTENCES = {
     "INTERNAL_SERVER_ERROR": "Plaid had an internal error; the next read will try again.",
 }
 UNREACHABLE = "Plaid could not be reached; the next read will try again."
+
+# /transactions/sync (spending-from-transactions spec §5.1). The largest page Plaid serves.
+SYNC_PAGE = 500
+# A guard, not a limit anyone should meet: 400 full pages is 200,000 transactions in one update.
+SYNC_MAX_PAGES = 400
+# Plaid's advice when the history moves mid-update is to start that update over.
+SYNC_RESTARTS = 3
+MUTATION_CODE = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"
+# The login, as linked, will never give transactions: a fact about it, not a fault.
+NO_FEED_CODES = frozenset(
+    {
+        "PRODUCTS_NOT_SUPPORTED",
+        "PRODUCT_NOT_ENABLED",
+        "NO_ACCOUNTS",
+        "ADDITIONAL_CONSENT_REQUIRED",
+        "INVALID_PRODUCT",
+    }
+)
+NO_FEED = "This login does not share transactions."
+SYNC_STATUSES = {
+    "NOT_READY": "waiting",
+    "INITIAL_UPDATE_COMPLETE": "recent",
+    "HISTORICAL_UPDATE_COMPLETE": "complete",
+}
+# bank_transactions' column lengths (spending-from-transactions spec §4.1): text is cut to fit.
+DESCRIPTION_LENGTH = 255
+MERCHANT_LENGTH = 160
+PFC_PRIMARY_LENGTH = 64
+PFC_DETAILED_LENGTH = 96
+CURRENCY_LENGTH = 8
+# bank_transactions.amount is Numeric(12, 2): an amount from 10^10 up cannot be stored, and no
+# real transaction carries one, so it is a malformed entry rather than a purchase.
+MAX_ABS_AMOUNT = Decimal("1e10")
+SANDBOX_CREATE_LIMIT = 10
 
 
 class PlaidClient:
@@ -210,6 +249,68 @@ class PlaidClient:
     async def remove(self, access_token: str) -> None:
         await self._post("/item/remove", {"access_token": access_token})
 
+    async def transactions(self, access_token: str, cursor: str | None) -> TransactionsUpdate:
+        """Everything that changed since `cursor` (`/transactions/sync`; None = from the start).
+
+        Every page is read before anything is returned, so the caller stores a whole update or
+        none of it. When Plaid's history moves mid-update the pages already read are dropped and
+        the update starts over from `cursor`, as Plaid asks.
+        """
+        for _ in range(SYNC_RESTARTS + 1):
+            try:
+                return await self._sync_pages(access_token, cursor)
+            except ProviderError as error:
+                if error.code in NO_FEED_CODES:
+                    raise NoTransactions(error.code, NO_FEED, status=error.status) from None
+                if error.code != MUTATION_CODE:
+                    raise
+        raise ProviderUnavailable(
+            "transactions_moving",
+            "The transactions kept changing while they were read; the next read will try again.",
+        )
+
+    async def _sync_pages(self, access_token: str, cursor: str | None) -> TransactionsUpdate:
+        added: list[ProviderTransaction] = []
+        modified: list[ProviderTransaction] = []
+        removed: list[str] = []
+        skipped = 0
+        page_cursor = cursor
+        for _ in range(SYNC_MAX_PAGES):
+            body: dict[str, Any] = {"access_token": access_token, "count": SYNC_PAGE}
+            if page_cursor:
+                body["cursor"] = page_cursor
+            answer = await self._post("/transactions/sync", body)
+            for key, into in (("added", added), ("modified", modified)):
+                for raw in _list_of(answer, key):
+                    parsed = _parse_transaction(raw)
+                    if parsed is None:
+                        skipped += 1
+                    else:
+                        into.append(parsed)
+            for raw in _list_of(answer, "removed"):
+                removed_id = (
+                    optional_str(raw.get("transaction_id")) if isinstance(raw, dict) else None
+                )
+                if removed_id is None:
+                    skipped += 1
+                else:
+                    removed.append(removed_id)
+
+            next_cursor = optional_str(answer.get("next_cursor"))
+            if next_cursor is None:
+                # History is not ready (NOT_READY answers an empty cursor). Following it would
+                # start the history over from nothing, so the cursor given is kept for next time.
+                return TransactionsUpdate(added, modified, removed, cursor, "waiting", skipped)
+            if answer.get("has_more") is not True:
+                plaid_status = optional_str(answer.get("transactions_update_status"))
+                status = SYNC_STATUSES.get(plaid_status or "", "recent")
+                return TransactionsUpdate(added, modified, removed, next_cursor, status, skipped)
+            page_cursor = next_cursor
+        raise ProviderError(
+            "transactions_too_many",
+            "Plaid sent more transactions in one update than the dashboard reads at once.",
+        )
+
     async def sandbox_public_token(self, institution_id: str, products: list[str]) -> str:
         """A public token for a test institution without Link (sandbox; the live check uses it)."""
         self._require_sandbox()
@@ -223,6 +324,19 @@ class PlaidClient:
         """Put a sandbox Item into ITEM_LOGIN_REQUIRED, to see the reconnect path end to end."""
         self._require_sandbox()
         await self._post("/sandbox/item/reset_login", {"access_token": access_token})
+
+    async def sandbox_create_transactions(
+        self, access_token: str, transactions: list[dict]
+    ) -> None:
+        """Add made-up transactions to a sandbox Item (the live checks' refund, card payment, pay
+        deposit and unknown merchant). Plaid takes at most ten in one call."""
+        self._require_sandbox()
+        if len(transactions) > SANDBOX_CREATE_LIMIT:
+            raise ValueError("Plaid creates at most ten sandbox transactions in one call.")
+        await self._post(
+            "/sandbox/transactions/create",
+            {"access_token": access_token, "transactions": transactions},
+        )
 
     def _require_sandbox(self) -> None:
         if self.environment != "sandbox":
@@ -283,6 +397,68 @@ def _parse_account(raw: object) -> ProviderAccount | None:
         balance=balance,
         as_of=parse_timestamp(balances.get("last_updated_datetime")),
     )
+
+
+def _list_of(answer: dict[str, Any], key: str) -> list[Any]:
+    """One of /transactions/sync's lists; missing reads as empty, anything else is malformed."""
+    value = answer.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise _bad_answer()
+    return value
+
+
+def _parse_transaction(raw: object) -> ProviderTransaction | None:
+    """One entry of `added` or `modified`, or None when it lacks a usable id, account, date or
+    amount: such an entry cannot be stored or placed, so the caller counts it and moves on."""
+    if not isinstance(raw, dict):
+        return None
+    external_id = optional_str(raw.get("transaction_id"))
+    account_id = optional_str(raw.get("account_id"))
+    posted_on = _parse_date(raw.get("date"))
+    amount = parse_money(raw.get("amount"))
+    if external_id is None or account_id is None or posted_on is None or amount is None:
+        return None
+    if abs(amount) >= MAX_ABS_AMOUNT:
+        return None
+    category = raw.get("personal_finance_category")
+    if not isinstance(category, dict):
+        category = {}
+    merchant = _text(raw.get("merchant_name"), MERCHANT_LENGTH)
+    return ProviderTransaction(
+        external_id=external_id,
+        account_external_id=account_id,
+        posted_on=posted_on,
+        authorized_on=_parse_date(raw.get("authorized_date")),
+        amount=amount,
+        currency=_text(raw.get("iso_currency_code"), CURRENCY_LENGTH)
+        or _text(raw.get("unofficial_currency_code"), CURRENCY_LENGTH),
+        description=_text(raw.get("name"), DESCRIPTION_LENGTH)
+        or _text(merchant, DESCRIPTION_LENGTH)
+        or "Transaction",
+        merchant=merchant,
+        pending=raw.get("pending") is True,
+        pfc_primary=_text(category.get("primary"), PFC_PRIMARY_LENGTH),
+        pfc_detailed=_text(category.get("detailed"), PFC_DETAILED_LENGTH),
+    )
+
+
+def _text(value: object, length: int) -> str | None:
+    """Trimmed text cut to a column's length (trimmed again, so a cut ends on a character)."""
+    text = optional_str(value)
+    if text is None:
+        return None
+    return text[:length].rstrip() or None
+
+
+def _parse_date(value: object) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        return None
 
 
 def _error_from(response: httpx.Response) -> ProviderError:
