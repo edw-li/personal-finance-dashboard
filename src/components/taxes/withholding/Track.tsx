@@ -12,7 +12,7 @@ const at = (pct: number) => ({ '--at': `${pct}%` }) as CSSProperties
  * accent = the rest of the projection, an outlined red segment = what filing settles, green = the
  * withholding past the liability on a refund. A tick marks the safe harbor. The bar and its ticks
  * are pictures (aria-hidden); the legend carries every figure, and each is the server's string.
- * Nothing is drawn when the engine refused the year.
+ * Nothing is drawn when the engine refused the year; only the legend when there is nothing to scale.
  */
 export default function Track({
   label,
@@ -40,17 +40,22 @@ export default function Track({
   taxHint?: string
   projectedHint?: string
 }) {
+  // A refused year has no tax to draw against: nothing at all. A year with nothing on either side
+  // yet (a fresh year, a zero leg) has no bar to draw, but its legend and hints still stand.
+  if (liability === null) return null
   const geometry = trackGeometry({ liability, ytd, projected, harbor: harbor?.effective_threshold ?? null })
-  if (geometry === null) return null
   // The display-only sign/abs on the server's own balance, as the verdict reads it.
   const face = balanceFace(balance)
   const amount = face.amount === null ? null : formatCurrency(Math.abs(face.amount))
+  const tick = harbor === null || geometry === null ? null : geometry.harbor
   return (
-    <figure className="wio-track" aria-label={label} data-harbor={harbor === null ? undefined : ''}>
-      <div className="wio-barbox">
-        {harbor !== null && geometry.harbor !== null && (
-          <>
-            <span className={`wio-tick-label is-${geometry.harbor.side}`} style={at(geometry.harbor.pct)}>
+    <figure className="wio-track" aria-label={label}>
+      {geometry !== null && (
+        <>
+          {/* In flow above the bar, so a label that wraps pushes the bar down instead of running
+              into the lines above it; bounded to its side of the tick (taxes.css). */}
+          {harbor !== null && tick !== null && (
+            <span className={`wio-tick-label is-${tick.side}`} style={at(tick.pct)}>
               {`${harborLead} ${formatCurrency(harbor.effective_threshold)} · `}
               {harbor.met ? (
                 <b className="is-met">
@@ -61,18 +66,20 @@ export default function Track({
                 <b className="is-unmet">not covered</b>
               )}
             </span>
-            <span className="wio-tick" aria-hidden="true" style={at(geometry.harbor.pct)} />
-          </>
-        )}
-        {geometry.liabilityTick !== null && (
-          <span className="wio-tick is-liability" aria-hidden="true" style={at(geometry.liabilityTick)} />
-        )}
-        <div className="tax-breakdown-bar wio-bar" aria-hidden="true">
-          {geometry.segments.map((segment) => (
-            <span key={segment.kind} className={`wio-seg is-${segment.kind}`} style={{ flexGrow: segment.grow }} />
-          ))}
-        </div>
-      </div>
+          )}
+          <div className="wio-barline">
+            {tick !== null && <span className="wio-tick" aria-hidden="true" style={at(tick.pct)} />}
+            {geometry.liabilityTick !== null && (
+              <span className="wio-tick is-liability" aria-hidden="true" style={at(geometry.liabilityTick)} />
+            )}
+            <div className="tax-breakdown-bar wio-bar" aria-hidden="true">
+              {geometry.segments.map((segment) => (
+                <span key={segment.kind} className={`wio-seg is-${segment.kind}`} style={{ flexGrow: segment.grow }} />
+              ))}
+            </div>
+          </div>
+        </>
+      )}
       <figcaption className="wio-legend">
         <span className="wio-key is-sofar">Withheld so far · {formatCurrency(ytd)}</span>
         <span className="wio-key is-tocome">

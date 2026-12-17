@@ -13,7 +13,11 @@ import { BALANCE_HINT, PAYROLL_HINT, TAX_HINT, WITHHOLDING_HINT } from './words'
  * (RollingFigure's quiet marks), then the words in the balance's tone with its glyph. "—" with
  * "no liability to compare" in neutral ink when the engine refused the year.
  */
-export function VerdictLine({ balance }: { balance: string | null }) {
+export function VerdictLine({ balance, hint }: {
+  balance: string | null
+  /** A hint after the words: the tax total's, on a refused year, where no legend carries it. */
+  hint?: string
+}) {
   const face = balanceFace(balance)
   const text = formatCurrency(face.amount === null ? null : Math.abs(face.amount))
   const figure = parseFigure(text)
@@ -29,6 +33,7 @@ export function VerdictLine({ balance }: { balance: string | null }) {
           </span>
         )}
         {face.words}
+        {hint !== undefined && <InfoHint text={hint} />}
       </span>
     </p>
   )
@@ -57,7 +62,7 @@ export function CombinedAnswer({
         Projected balance
         <InfoHint text={BALANCE_HINT} />
       </p>
-      <VerdictLine balance={withholding.balance_projected} />
+      <VerdictLine balance={withholding.balance_projected} hint={liability === null ? TAX_HINT : undefined} />
       {liability === null ? (
         // Refused (spec §1.3): no tax to subtract from, so the withholding alone, with its hint.
         <p className="wio-sub">
@@ -201,8 +206,8 @@ export function Facts({
           two write paths racing over one row. Simulated mode shows the leg the server computed. */}
       {withholding.partner_wages !== null && (
         <p className="wio-facts wio-facts-partner">
-          Includes {partnerGrid?.name ?? 'your partner'}
-          <span className="badge">{simulated ? 'simulated' : 'entered, not simulated'}</span>
+          Includes {partnerGrid?.name ?? 'your partner'}{' '}
+          <span className="badge">{simulated ? 'simulated' : 'entered, not simulated'}</span>{' '}
           <span className="wio-fact">
             W-2 wages <b>{formatCurrency(withholding.partner_wages)}</b>
           </span>

@@ -7,7 +7,6 @@ import {
   effectText,
   flagDetail,
   leadLine,
-  matchedFace,
   matchedParts,
   projectedDetail,
   projectsWord,
@@ -186,27 +185,6 @@ describe('reconciliation copy (2026-09-23 spec §W4)', () => {
     expect(leadLine(rec({ flagged_count: 0, rows: [row({ flagged: false })] }))).toBe(
       'Every input is within $250 of tax of your records',
     )
-  })
-
-  it('words the balance if matched the way the headline tile does', () => {
-    expect(matchedFace('-5004.21')).toEqual({
-      text: 'Balance if they matched your records: refund ≈ $5,004',
-      tone: 'positive',
-    })
-    expect(matchedFace('1200.50')).toEqual({
-      text: 'Balance if they matched your records: owe ≈ $1,201',
-      tone: 'negative',
-    })
-    expect(matchedFace('0.00')).toEqual({
-      text: 'Balance if they matched your records: even',
-      tone: 'neutral',
-    })
-    // Under half a dollar is even, never "refund ≈ $0".
-    expect(matchedFace('-0.30')).toEqual({
-      text: 'Balance if they matched your records: even',
-      tone: 'neutral',
-    })
-    expect(matchedFace(null)).toBeNull()
   })
 
   // 2026-12-16 secondary tabs spec §1.6: the head row sets the label and the value apart, the

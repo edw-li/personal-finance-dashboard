@@ -786,7 +786,7 @@ describe('WithholdingPanel', () => {
   it('says nothing about a partner on a single year', async () => {
     render(<WithholdingPanel year={2026} />)
     await loaded()
-    expect(document.querySelector('.wio-facts-partner')).toBeNull()
+    expect(screen.queryByText(/^Includes/)).toBeNull()
     expect(screen.queryByText(/your partner/)).toBeNull()
     expect(screen.queryByText(/Additional Medicare gap/)).toBeNull()
   })
@@ -796,9 +796,9 @@ describe('WithholdingPanel', () => {
     render(<WithholdingPanel year={2026} />)
     await loaded()
 
-    const line = part('.wio-facts-partner')
+    const line = screen.getByText(/^Includes/)
     expect(line.textContent).toBe(
-      'Includes your partnerentered, not simulatedW-2 wages $150,000.00 · Federal withheld $18,000.00 · State withheld $6,000.00',
+      'Includes your partner entered, not simulated W-2 wages $150,000.00 · Federal withheld $18,000.00 · State withheld $6,000.00',
     )
     expect(part('.badge', line).textContent).toBe('entered, not simulated')
     // The card is read-only: the inputs form owns these three rows (they are seeded per-person
@@ -819,7 +819,7 @@ describe('WithholdingPanel', () => {
     render(<WithholdingPanel year={2026} />)
     await loaded()
     // Blank and zero say very different things about a withholding figure.
-    expect(within(part('.wio-facts-partner')).getAllByText('not entered')).toHaveLength(2)
+    expect(within(screen.getByText(/^Includes/)).getAllByText('not entered')).toHaveLength(2)
   })
 
   // Spec §1.7: the trap is the first side finding, in the accent register, with its hint.
@@ -898,6 +898,33 @@ describe('WithholdingPanel', () => {
     expect(sub().textContent).toBe('$104,586.58 projected withholding · $69,276 so far')
     expect(within(sub()).getByRole('button', { name: 'About Salary checks at your…' })).toBeTruthy()
     expect(facts()[0]).toBe('16 of 24 checks · vest income so far $31,500.00')
+    // Nothing of the old tiles is lost (spec §0.2): the tax total's hint rides on the words.
+    expect(within(words()).getByRole('button', { name: 'About The tax engine’s total…' })).toBeTruthy()
+  })
+
+  // A fresh year — no tax and nothing withheld yet — has no bar to draw, but its legend and both
+  // hints still stand (review I2); only a refused year (no liability at all) drops them.
+  it('keeps the legend and its hints when there is nothing to draw the bar on', async () => {
+    vi.mocked(fetchWithholding).mockResolvedValue(
+      fixture({
+        liability_total: '0.00',
+        total: { ytd: '0.00', projected: '0.00' },
+        balance_projected: '0.00',
+        safe_harbor: null,
+      }),
+    )
+    render(<WithholdingPanel year={2026} />)
+    await loaded()
+    const figure = track()
+    expect(legend(figure)).toEqual([
+      'Withheld so far · $0.00',
+      'Projected for the year · $0.00',
+      'Projected tax $0.00',
+    ])
+    expect(within(figure).getByRole('button', { name: 'About Salary checks at your…' })).toBeTruthy()
+    expect(within(figure).getByRole('button', { name: 'About The tax engine’s total…' })).toBeTruthy()
+    expect(figure.querySelector('.wio-bar')).toBeNull()
+    expect(figure.querySelector('.wio-tick')).toBeNull()
   })
 
   it('renders the safe-harbor multiplier the server applied, not a hardcoded 110%', async () => {
@@ -966,8 +993,8 @@ describe('WithholdingPanel', () => {
     render(<WithholdingPanel year={2026} />)
     await loaded()
 
-    const line = part('.wio-facts-partner')
-    expect(part('.badge', line).textContent).toBe('simulated')
+    const line = screen.getByText(/^Includes/)
+    expect(within(line).getByText('simulated').className).toBe('badge')
     // No grid names them: "your partner".
     expect(line.textContent).toMatch(/^Includes your partner/)
     // Their wages still come from the W-2 inputs — only the WITHHOLDING side moved.
@@ -1004,8 +1031,8 @@ describe('WithholdingPanel', () => {
     render(<WithholdingPanel year={2026} />)
     await loaded()
 
-    const line = part('.wio-facts-partner')
-    expect(part('.badge', line).textContent).toBe('entered, not simulated')
+    const line = screen.getByText(/^Includes/)
+    expect(within(line).getByText('entered, not simulated').className).toBe('badge')
     expect(within(line).getByText('Federal withheld')).toBeTruthy()
     expect(within(line).getByText('State withheld')).toBeTruthy()
     expect(within(line).queryByText('Withheld so far')).toBeNull()
@@ -1537,6 +1564,92 @@ describe('WithholdingPanel — your inputs vs your records (2026-09-23 spec §W4
     expect(goTo).not.toHaveBeenCalled()
   })
 
+  // Review I1: the reload after an Apply usually brings the RSU row back matching; with the
+  // toggle closed it would vanish under the focused chevron. A row just applied stays shown.
+  it('keeps a just-applied row on screen, focus on its door, until the toggle is pressed', async () => {
+    const applied = reconciled()
+    const rows = applied.reconciliation!.rows.map((row) =>
+      row.key === 'rsu'
+        ? { ...row, typed: '171235.24', difference: '0.00', tax_effect: '0.00', flagged: false, apply: null }
+        : row,
+    )
+    vi.mocked(fetchWithholding)
+      .mockResolvedValueOnce(reconciled())
+      .mockResolvedValue({ ...applied, reconciliation: { ...applied.reconciliation!, rows, flagged_count: 4 } })
+    vi.mocked(putTaxInputs).mockResolvedValue({ year: 2026, filing_status: 'married_joint', people: [], sections: [] })
+    render(<WithholdingPanel year={2026} onVestApplied={vi.fn()} goTo={vi.fn()} />)
+    await screen.findByText('Your inputs vs your records')
+    const chip = within(recon()).getByRole('button', { name: 'Apply vest income to W-2 inputs' })
+    act(() => chip.focus())
+    fireEvent.click(chip)
+    await waitFor(() => expect(vi.mocked(fetchWithholding)).toHaveBeenCalledTimes(2))
+    await within(recon()).findByText('4 inputs differ from your records by more than $250 of tax')
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+
+    const rsu = reconRow('Edward', 'RSU income')
+    expect(rsu.className).toContain('is-quiet')
+    expect(document.activeElement).toBe(within(rsu).getByRole('button', { name: 'Open Inputs — RSU income, Edward' }))
+    // The count names only the matching lines that are hidden: the kept one is not among them.
+    expect(toggle().textContent).toBe('Show 2 matching lines')
+
+    // The toggle then behaves as ever: everything, then the differing lines alone.
+    fireEvent.click(toggle())
+    expect(toggle().textContent).toBe('Hide 3 matching lines')
+    expect(reconRow('Grace', 'HSA (paycheck)')).toBeTruthy()
+    fireEvent.click(toggle())
+    expect(toggle().textContent).toBe('Show 3 matching lines')
+    expect(within(recon()).queryByRole('row', { name: /^RSU income — Edward/ })).toBeNull()
+  })
+
+  // Review M2: a drag or double-click that selects a figure ends in a click; it is not a door.
+  it('does not open Inputs from a row click that selected text or began on a control', async () => {
+    vi.mocked(fetchWithholding).mockResolvedValue(reconciled())
+    const goTo = vi.fn()
+    render(<WithholdingPanel year={2026} goTo={goTo} />)
+    await screen.findByText('Your inputs vs your records')
+    const figure = within(reconRow('Edward', 'Salary wages')).getByText('$184,441.67')
+    const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => '$184,441.67' } as Selection)
+    try {
+      fireEvent.click(figure)
+    } finally {
+      selection.mockRestore()
+    }
+    expect(goTo).not.toHaveBeenCalled()
+    // A control the row might hold — a role=button, a label — keeps its click to itself.
+    const salary = reconRow('Edward', 'Salary wages')
+    for (const markup of ['<span role="button">x</span>', '<label>x</label>']) {
+      const cell = salary.querySelector('td')!
+      cell.insertAdjacentHTML('beforeend', markup)
+      fireEvent.click(cell.lastElementChild!)
+      cell.lastElementChild!.remove()
+    }
+    expect(goTo).not.toHaveBeenCalled()
+    fireEvent.click(figure)
+    expect(goTo).toHaveBeenCalledTimes(1)
+  })
+
+  // Review M5: the header names a paycheck projection only above a paycheck row it can describe.
+  it('keeps the paycheck detail off a header whose paycheck rows are all hidden', async () => {
+    const base = reconciled()
+    const rows = base.reconciliation!.rows
+    // Grace: a flagged Comp row, her paycheck rows matching (hidden) — the header is her name alone.
+    const comp = { ...rows[3], person_id: 2, person_name: 'Grace', flagged: true, apply: null }
+    const grace = [comp, ...rows.filter((row) => row.person_id === 2).map((row) => ({ ...row, flagged: false }))]
+    vi.mocked(fetchWithholding).mockResolvedValue({
+      ...base,
+      reconciliation: { ...base.reconciliation!, rows: [...rows.filter((row) => row.person_id === 1), ...grace], flagged_count: 4 },
+    })
+    render(<WithholdingPanel year={2026} />)
+    await screen.findByText('Your inputs vs your records')
+    expect(within(recon()).getByRole('rowheader', { name: 'Grace' })).toBeTruthy()
+    // Shown, her paycheck rows bring the shared detail back to the header, and print it once there.
+    fireEvent.click(toggle())
+    expect(
+      within(recon()).getByRole('rowheader', { name: 'Grace Paycheck projects 8 checks from Sep 16' }),
+    ).toBeTruthy()
+    expect(reconRow('Grace', 'Salary wages').textContent).not.toContain('8 checks from Sep 16')
+  })
+
   it('titles the Apply for "you" when the row names nobody (a roster-less book)', async () => {
     const payload = reconciled()
     const rows = payload.reconciliation!.rows.map((row) =>
@@ -1602,7 +1715,6 @@ describe('WithholdingPanel — your inputs vs your records (2026-09-23 spec §W4
     const row = reconRow('Edward', 'Salary wages')
     expect(row.className).not.toContain('is-door')
     expect(within(recon()).queryByRole('button', { name: /^Open Inputs/ })).toBeNull()
-    fireEvent.click(row)
   })
 
   it('keys its notes by position, so two identical notes both render without a key clash (code-quality nit)', async () => {
@@ -1639,7 +1751,7 @@ describe('WithholdingPanel — your inputs vs your records (2026-09-23 spec §W4
     vi.mocked(fetchWithholding).mockResolvedValue(reconciled())
     render(<WithholdingPanel year={2026} />)
     await screen.findByText('Your inputs vs your records')
-    expect(part('.wio-facts-partner').textContent).toMatch(/^Includes Gracesimulated/)
+    expect(screen.getByText(/^Includes/).textContent).toMatch(/^Includes Grace simulated W-2 wages/)
 
     const finding = notes().find((item) => item.textContent?.startsWith(GRACE_NOTE))!
     expect(finding.className).toContain('is-warn')

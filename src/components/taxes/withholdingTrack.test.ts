@@ -11,7 +11,6 @@ const kinds = (geometry: ReturnType<typeof trackGeometry>) =>
 describe('trackGeometry (spec §1.2)', () => {
   it('draws an owing year as so far, to come, and the outlined gap, on the liability’s scale', () => {
     const geometry = trackGeometry({ liability: '1000.00', ytd: '600.00', projected: '800.00', harbor: '900.00' })
-    expect(geometry?.scale).toBe(1000)
     expect(kinds(geometry)).toEqual([['sofar', 600], ['tocome', 200], ['gap', 200]])
     // Only a refund marks the liability inside the bar: an owing bar ends at it.
     expect(geometry?.liabilityTick).toBeNull()
@@ -21,7 +20,6 @@ describe('trackGeometry (spec §1.2)', () => {
   it('draws a refund past the liability in green, solid where withheld and dim where to come', () => {
     // Withheld so far is still under the liability: the green part is all still to come.
     const under = trackGeometry({ liability: '800.00', ytd: '500.00', projected: '1000.00', harbor: null })
-    expect(under?.scale).toBe(1000)
     expect(kinds(under)).toEqual([['sofar', 500], ['tocome', 300], ['over-tocome', 200]])
     expect(under?.liabilityTick).toBe(80)
     expect(under?.harbor).toBeNull()

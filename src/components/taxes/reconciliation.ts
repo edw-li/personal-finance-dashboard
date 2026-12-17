@@ -26,6 +26,12 @@ export function dayLabel(iso: string, year?: number): string {
   return year !== undefined && Number(iso.slice(0, 4)) !== year ? full : full.replace(/, \d{4}$/, '')
 }
 
+/** A row's identity across reloads ("rsu:1"): the Apply's busy and error keys, and the rows the
+ *  card keeps on screen after an Apply. */
+export function rowKeyOf(row: Pick<ReconciliationRow, 'key' | 'person_id'>): string {
+  return `${row.key}:${row.person_id}`
+}
+
 /** The typed side: the stored figure, or "not entered" when none of its inputs is stored. */
 export function typedText(row: ReconciliationRow): string {
   return row.typed === null ? 'not entered' : formatCurrency(row.typed)
@@ -120,18 +126,11 @@ export function leadLine(rec: Reconciliation): string {
 }
 
 /**
- * "Balance if they matched your records: refund ≈ $5,004". The words and the tone follow the
- * headline tile's rules — a positive balance is owed (the bad direction), a negative one is a
- * refund — so the two can never disagree about what a sign means. Null when there is nothing
- * to compare against.
+ * "Balance if they matched your records" and "refund ≈ $5,004", apart: the head row sets the value
+ * in bold in its tone (2026-12-16 secondary tabs spec §1.6). The words and the tone follow the
+ * verdict's rules — a positive balance is owed (the bad direction), a negative one is a refund — so
+ * the two can never disagree about what a sign means. Null when there is nothing to compare against.
  */
-export function matchedFace(value: string | null): { text: string; tone: Tone } | null {
-  const parts = matchedParts(value)
-  return parts === null ? null : { text: `${parts.label}: ${parts.value}`, tone: parts.tone }
-}
-
-/** matchedFace's two halves apart — the label, and the value the head row sets in bold in its
- *  tone (2026-12-16 secondary tabs spec §1.6). */
 export function matchedParts(value: string | null): { label: string; value: string; tone: Tone } | null {
   if (value === null) return null
   const amount = Number(value)

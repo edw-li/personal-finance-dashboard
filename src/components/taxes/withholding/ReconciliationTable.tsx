@@ -13,11 +13,14 @@ import {
   matchedParts,
   projectedDetail,
   projectsWord,
+  rowKeyOf,
   typedDetail,
   typedText,
 } from '../reconciliation'
 import type { TaxNavigate } from '../taxSections'
 import { effectBar, effectScale, sharedPaycheckDetail } from '../withholdingTrack'
+
+const NONE: readonly string[] = []
 
 /** The rows of one person, in the server's order (which is already person by person). */
 function byPerson(rows: ReconciliationRow[]): { name: string; rows: ReconciliationRow[] }[] {
@@ -45,6 +48,8 @@ export default function ReconciliationTable({
   applyError,
   onApply,
   goTo,
+  kept = NONE,
+  onToggle,
 }: {
   rec: Reconciliation
   year: number
@@ -53,6 +58,11 @@ export default function ReconciliationTable({
   /** Present only when the page can complete an Apply (it remounts the inputs form). */
   onApply?: (row: ReconciliationRow, anchor: HTMLElement) => void
   goTo?: TaxNavigate
+  /** Rows the reader just applied (`key:person_id`): shown even once they match, so the focus the
+   *  Apply handed to the row's door has a row to stay in — until the toggle is pressed. */
+  kept?: readonly string[]
+  /** The toggle was pressed: the panel lets go of `kept`. */
+  onToggle?: () => void
 }) {
   const headingId = useId()
   const tableId = useId()
@@ -61,8 +71,10 @@ export default function ReconciliationTable({
   const matched = rec.rows.length > 0 ? matchedParts(rec.balance_if_matched) : null
   const groups = byPerson(rec.rows)
   const named = groups.length > 1 || (groups[0]?.name ?? 'You') !== 'You'
-  const quiet = rec.rows.filter((row) => !row.flagged).length
-  const visible = (row: ReconciliationRow) => row.flagged || showAll
+  const isKept = (row: ReconciliationRow) => kept.includes(rowKeyOf(row))
+  // The matching lines the toggle hides or shows — a kept row is on screen either way.
+  const quiet = rec.rows.filter((row) => !row.flagged && !isKept(row)).length
+  const visible = (row: ReconciliationRow) => row.flagged || showAll || isKept(row)
   const anyVisible = rec.rows.some(visible)
   const scale = effectScale(rec.rows)
   const columns = goTo === undefined ? 6 : 7
@@ -116,14 +128,21 @@ export default function ReconciliationTable({
                 {groups.map((group) => {
                   const shown = group.rows.filter(visible)
                   if (shown.length === 0) return null
+                  // Shared by the whole group, but printed only above a paycheck row it describes.
                   const shared = sharedPaycheckDetail(group.rows, year)
+                  const headed = shared !== null && shown.some((row) => row.source === 'paycheck') ? shared : null
                   return (
                     <Fragment key={group.name}>
-                      {(named || shared !== null) && (
+                      {(named || headed !== null) && (
                         <tr className="recon-person">
                           <th scope="row" colSpan={columns}>
                             {group.name}
-                            {shared !== null && <span className="recon-person-detail">Paycheck projects {shared}</span>}
+                            {headed !== null && (
+                              <>
+                                {' '}
+                                <span className="recon-person-detail">Paycheck projects {headed}</span>
+                              </>
+                            )}
                           </th>
                         </tr>
                       )}
@@ -132,7 +151,7 @@ export default function ReconciliationTable({
                           key={`${row.person_id ?? 'you'}:${row.key}`}
                           row={row}
                           year={year}
-                          shared={row.source === 'paycheck' ? shared : null}
+                          shared={row.source === 'paycheck' ? headed : null}
                           scale={scale}
                           applying={applying}
                           applyError={applyError}
@@ -165,7 +184,10 @@ export default function ReconciliationTable({
               className="wio-more"
               aria-expanded={showAll}
               aria-controls={tableId}
-              onClick={() => setShowAll((open) => !open)}
+              onClick={() => {
+                setShowAll((open) => !open)
+                onToggle?.()
+              }}
             >
               {`${showAll ? 'Hide' : 'Show'} ${quiet} matching ${quiet === 1 ? 'line' : 'lines'}`}
             </button>
@@ -203,7 +225,7 @@ function Row({
   const flagNote = flagDetail(row, year)
   const whose = row.person_name ?? 'you'
   const bar = effectBar(row.tax_effect, scale)
-  const rowKey = `${row.key}:${row.person_id}`
+  const rowKey = rowKeyOf(row)
   const open = goTo === undefined ? undefined : () => goTo('inputs', { key: row.typed_keys[0], personId: row.person_id })
   // The row is a pointer target for the chevron's action; a click that began on a control inside
   // it (Apply, the chevron itself) is that control's alone.
@@ -211,7 +233,9 @@ function Row({
     open === undefined
       ? undefined
       : (event: MouseEvent<HTMLTableRowElement>) => {
-          if ((event.target as Element).closest('button, a, input, select, textarea') !== null) return
+          // A drag or double-click that selected a figure ends in a click: it was not a door.
+          if (window.getSelection()?.toString()) return
+          if ((event.target as Element).closest('button, a, input, select, textarea, label, summary, [role="button"]') !== null) return
           open()
         }
   const className = [row.flagged ? 'is-flagged' : 'is-quiet', open === undefined ? '' : 'is-door'].filter(Boolean).join(' ')

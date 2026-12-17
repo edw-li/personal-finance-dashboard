@@ -43,8 +43,6 @@ export function balanceFace(raw: string | null): {
 export type SegmentKind = 'sofar' | 'tocome' | 'gap' | 'over-sofar' | 'over-tocome'
 
 export interface TrackGeometry {
-  /** max(liability, projected withholding): the bar's full length. */
-  scale: number
   /** In order, left to right, as flex-grow weights; empty segments are left out. */
   segments: { kind: SegmentKind; grow: number }[]
   /** A refund's liability, as a percentage of the track; null otherwise (an owing bar ends at it). */
@@ -58,7 +56,7 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 /**
  * One bar for the year (spec §1.2): projected tax against projected withholding on the scale
  * max(liability, projected). Inputs are the server's decimal strings. Null when the engine refused
- * the year (no liability) or there is nothing to scale.
+ * the year (no liability) or there is nothing to scale (both zero): the legend still stands then.
  */
 export function trackGeometry({ liability, ytd, projected, harbor }: {
   liability: string | null
@@ -94,7 +92,6 @@ export function trackGeometry({ liability, ytd, projected, harbor }: {
   const pct = (value: number) => clamp((value / scale) * 100, 0, 100)
   const harborPct = harbor === null ? null : pct(Number(harbor))
   return {
-    scale,
     segments: raw.filter((segment) => segment.grow > 0),
     liabilityTick: withheld > tax ? pct(tax) : null,
     // Under 40% of the track the label would run off its left edge: it sits right of the tick.

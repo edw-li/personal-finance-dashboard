@@ -13,7 +13,7 @@ import type {
   WithholdingSafeHarbor,
 } from '../../types/api'
 import { formatCurrency, formatCurrencyWhole, formatPct } from '../../utils/format'
-import { dayLabel } from './reconciliation'
+import { dayLabel, rowKeyOf } from './reconciliation'
 import type { TaxNavigate } from './taxSections'
 import { balanceFace } from './withholdingTrack'
 import ActionCard from './withholding/ActionCard'
@@ -135,6 +135,10 @@ export default function WithholdingPanel({
   // failed says nothing about the estimate already on screen, so it never touches `error`.
   const [applying, setApplying] = useState<string | null>(null)
   const [applyError, setApplyError] = useState<{ key: string; message: string } | null>(null)
+  // The rows an Apply landed on, for the year it landed in: the reload usually brings such a row
+  // back matching, and the reconciliation hides matching rows at rest — which would unmount the
+  // door the Apply just handed focus to. They stay shown until the toggle is pressed (review I1).
+  const [kept, setKept] = useState<{ year: number; keys: string[] }>({ year, keys: [] })
   const confirm = useConfirm()
   const latest = useLatest({ year, onVestApplied })
   const applyFlight = useRef(false)
@@ -227,6 +231,7 @@ export default function WithholdingPanel({
       if (alive.current && latest.current.year === year) {
         // The matched row will lose Apply when this read lands; its Inputs door stays.
         if (document.activeElement === anchor) anchor.closest('tr')?.querySelector<HTMLElement>('[aria-label^="Open Inputs"]')?.focus({ preventScroll: true })
+        setKept((was) => ({ year, keys: was.year === year ? [...was.keys, rowKey] : [rowKey] }))
         // This card's own liability just moved with the input it wrote.
         setReload({})
       }
@@ -414,10 +419,12 @@ export default function WithholdingPanel({
                   onVestApplied === undefined
                     ? undefined
                     : (row, anchor) => {
-                        if (row.apply !== null) void writeVestIncome(row.apply, `${row.key}:${row.person_id}`, anchor)
+                        if (row.apply !== null) void writeVestIncome(row.apply, rowKeyOf(row), anchor)
                       }
                 }
                 goTo={goTo}
+                kept={kept.year === year ? kept.keys : undefined}
+                onToggle={() => setKept({ year, keys: [] })}
               />
             )}
 
