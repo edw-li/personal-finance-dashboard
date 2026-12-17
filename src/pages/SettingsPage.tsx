@@ -109,15 +109,16 @@ export default function SettingsPage() {
   const [storedRevision, setStoredRevision] = useState(0)
   const storedChanged = () => setStoredRevision((revision) => revision + 1)
   // Back from SnapTrade's portal (2026-12-17 account connections spec §11.3): the session flag is taken
-  // (and cleared) once, the page turns to Integrations › Account connections, and the card asks what
-  // arrived. State, not a ref, so the card mounts already knowing.
-  const [returning, setReturning] = useState(false)
+  // (and cleared) as the page mounts, so the card mounts already knowing. React keeps the first call's
+  // answer when StrictMode runs an initializer twice, and the second finds the flag gone. The page then
+  // turns to Integrations › Account connections, once.
+  const [returning] = useState(takeReturning)
+  const landedRef = useRef(false)
   useEffect(() => {
-    if (!takeReturning()) return
-    setReturning(true)
+    if (!returning || landedRef.current) return
+    landedRef.current = true
     navigate('/settings?section=integrations#connections', { replace: true })
-    // mount-only: the flag is read once per arrival
-  }, [])
+  }, [returning, navigate])
 
   // Warm a task's data on tab hover or focus (2026-09-13 spec §9), so the click lands on filled
   // cards. Delegated NATIVE listeners on the page root, not props on the tabs: the strip is the

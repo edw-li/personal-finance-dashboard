@@ -84,6 +84,7 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
   }
   const reload = () => load().then(() => undefined)
   const linking = useLinking(reload)
+  const { reconcile } = linking
 
   useEffect(() => {
     void load(true)
@@ -91,13 +92,12 @@ export default function ConnectionsCard({ returning = false }: { returning?: boo
   }, [])
 
   // Back from SnapTrade's portal (spec §11.3): ask what arrived, once — the ref outlives StrictMode's
-  // second effect run.
+  // second effect run and every later render (`reconcile` is a new function each time).
   useEffect(() => {
     if (!returning || reconciled.current) return
     reconciled.current = true
-    linking.reconcile()
-    // once per arrival: `returning` is the page's flag, taken from the session as it read it
-  }, [returning])
+    reconcile()
+  }, [returning, reconcile])
 
   const readNow = () => {
     if (syncing) return
