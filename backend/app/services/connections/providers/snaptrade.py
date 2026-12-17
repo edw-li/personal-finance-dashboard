@@ -1,0 +1,266 @@
+"""SnapTrade over plain httpx (spec §6.3): the connection portal, the listing and removal.
+
+A personal key pair has one implicit user, so there is no user id or user secret: every request is
+signed with the consumer key alone. The signing below was verified against the live service on
+2026-12-17; the tests pin it with fixed vectors.
+
+The documentation of /accounts/all leaves some shapes open (whether `currency` is a code or an
+object, what `sync_status.balances` holds), so parsing takes every field as optional, and the
+first live account's key names are logged once so a field named differently can be found.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from app.services.connections.providers.base import (
+    ProviderAccount,
+    ProviderError,
+    ProviderLogin,
+    ProviderUnavailable,
+    optional_str,
+    parse_money,
+    parse_timestamp,
+)
+
+logger = logging.getLogger(__name__)
+
+BASE_URL = "https://api.snaptrade.com"
+HOST = "api.snaptrade.com"
+
+REFUSED_KEY = "SnapTrade refused the API key."
+UNREACHABLE = "SnapTrade could not be reached; the next read will try again."
+DISABLED = "SnapTrade disabled this connection; reconnect it to keep it updating."
+
+# The key names of the first account object, logged once per process (names, never values).
+_account_keys_logged = False
+
+
+class _HideSnapTradeQuery(logging.Filter):
+    """httpx logs each request's full URL at INFO, and main.py sends INFO to the log. A SnapTrade
+    URL carries the client id and the signed timestamp in its query, which spec §5.3 keeps out of
+    the log, so the line keeps its method, path and status and loses the query."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and any(
+            isinstance(arg, httpx.URL) and arg.host == HOST for arg in record.args
+        ):
+            record.args = tuple(
+                arg.copy_with(query=None)
+                if isinstance(arg, httpx.URL) and arg.host == HOST
+                else arg
+                for arg in record.args
+            )
+        return True
+
+
+logging.getLogger("httpx").addFilter(_HideSnapTradeQuery())
+
+
+def signature(consumer_key: str, path: str, query: str, body: dict | None) -> str:
+    """HMAC-SHA256 over the compact, key-sorted JSON of {content, path, query}, base64-encoded."""
+    payload = {"content": body, "path": path, "query": query}
+    message = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    digest = hmac.new(consumer_key.encode(), message.encode(), hashlib.sha256).digest()
+    return base64.b64encode(digest).decode()
+
+
+class SnapTradeClient:
+    def __init__(
+        self,
+        client_id: str,
+        consumer_key: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        verify: str | bool = True,
+        timeout: float = 30.0,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._client_id = client_id
+        self._consumer_key = consumer_key
+        self._transport = transport
+        self._verify = verify
+        self._timeout = timeout
+        self._clock = clock
+
+    async def portal_url(self, custom_redirect: str, *, reconnect: str | None = None) -> str:
+        """The connection portal's address (valid five minutes); the reader comes back to
+        `custom_redirect`. `reconnect` names a connection to sign in to again."""
+        body: dict[str, Any] = {
+            "connectionType": "read",
+            "immediateRedirect": True,
+            "customRedirect": custom_redirect,
+            "connectionPortalVersion": "v4",
+        }
+        if reconnect is not None:
+            body["reconnect"] = reconnect
+        answer = await self._request("POST", "/snapTrade/login", body)
+        url = optional_str(answer.get("redirectURI")) if isinstance(answer, dict) else None
+        if url is None:
+            raise _bad_answer()
+        return url
+
+    async def logins(self) -> list[ProviderLogin]:
+        """Every connection with its accounts and their values."""
+        authorizations = await self._request("GET", "/authorizations")
+        if not isinstance(authorizations, list):
+            raise _bad_answer()
+        listing = await self._request("GET", "/accounts/all")
+        results = listing.get("results") if isinstance(listing, dict) else None
+        if not isinstance(results, list):
+            raise _bad_answer()
+        _log_account_keys(results)
+
+        accounts_by_login: dict[str, list[ProviderAccount]] = {}
+        for raw in results:
+            if not isinstance(raw, dict):
+                continue
+            login_id = optional_str(raw.get("connection_id"))
+            account = _parse_account(raw)
+            if login_id is not None and account is not None:
+                accounts_by_login.setdefault(login_id, []).append(account)
+
+        logins = []
+        for raw in authorizations:
+            if not isinstance(raw, dict):
+                continue
+            login_id = optional_str(raw.get("id"))
+            if login_id is None:
+                continue
+            brokerage = raw.get("brokerage")
+            if not isinstance(brokerage, dict):
+                brokerage = {}
+            # `disabled` is how SnapTrade says the reader must sign in again; it is not an error.
+            disabled = raw.get("disabled") is True
+            logins.append(
+                ProviderLogin(
+                    external_id=login_id,
+                    institution_id=optional_str(brokerage.get("slug")),
+                    institution_name=optional_str(brokerage.get("name")) or "Unknown brokerage",
+                    needs_reconnect=disabled,
+                    detail=DISABLED if disabled else None,
+                    consent_expires_at=None,
+                    # An account whose login is not listed is dropped with it: it cannot be
+                    # attached to anything the reader can see or reconnect.
+                    accounts=tuple(accounts_by_login.get(login_id, ())),
+                )
+            )
+        return logins
+
+    async def remove(self, connection_id: str) -> None:
+        await self._request("DELETE", f"/connection/{quote(connection_id, safe='')}")
+
+    async def _request(self, method: str, path: str, body: dict | None = None) -> Any:
+        # Signed and sent from the same string: the server checks the query it receives.
+        query = f"clientId={self._client_id}&timestamp={int(self._clock())}"
+        headers = {"Signature": signature(self._consumer_key, path, query, body)}
+        content = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            content = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport, verify=self._verify, timeout=self._timeout
+            ) as client:
+                response = await client.request(
+                    method, f"{BASE_URL}{path}?{query}", headers=headers, content=content
+                )
+        except httpx.TransportError:
+            # `from None`: the httpx exception names the request URL, query included.
+            raise ProviderUnavailable("unreachable", UNREACHABLE) from None
+
+        status = response.status_code
+        if response.is_success:
+            if not response.content:
+                return None
+            try:
+                return response.json()
+            except ValueError:
+                raise _bad_answer() from None
+        # The body's `detail` is not shown: nothing says it is written for the reader.
+        if status in (401, 403):
+            raise ProviderError("unauthorized", REFUSED_KEY, status=status)
+        code = _error_code(response) or f"http_{status}"
+        if status == 429 or status >= 500:
+            raise ProviderUnavailable(code, UNREACHABLE, status=status)
+        raise ProviderError(code, f"SnapTrade refused the request ({code}).", status=status)
+
+
+def _parse_account(raw: dict[str, Any]) -> ProviderAccount | None:
+    external_id = optional_str(raw.get("id"))
+    if external_id is None:
+        return None
+    net_value = raw.get("net_value")
+    if not isinstance(net_value, dict):
+        net_value = {}
+    currency = net_value.get("currency")
+    if isinstance(currency, dict):
+        currency = currency.get("code")
+    sync_status = raw.get("sync_status")
+    balances_sync = sync_status.get("balances") if isinstance(sync_status, dict) else None
+    raw_type = optional_str(raw.get("raw_type"))
+    return ProviderAccount(
+        external_id=external_id,
+        name=optional_str(raw.get("display_name")) or raw_type or "Account",
+        official_name=None,
+        mask=optional_str(raw.get("masked_account_number")),
+        kind=(optional_str(raw.get("kind")) or "other").lower(),
+        subtype=raw_type,
+        currency=optional_str(currency) if isinstance(currency, str) else None,
+        balance=parse_money(net_value.get("amount")),
+        as_of=max(_timestamps(balances_sync), default=None),
+    )
+
+
+def _timestamps(value: object) -> Iterator[datetime]:
+    """Every timestamp anywhere under `value`: the inner shape of the balance sync is not known."""
+    if isinstance(value, dict):
+        for inner in value.values():
+            yield from _timestamps(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _timestamps(inner)
+    elif (parsed := parse_timestamp(value)) is not None:
+        yield parsed
+
+
+def _log_account_keys(results: list) -> None:
+    global _account_keys_logged
+    if _account_keys_logged:
+        return
+    first = next((raw for raw in results if isinstance(raw, dict)), None)
+    if first is None:
+        return
+    _account_keys_logged = True
+    sync_status = first.get("sync_status")
+    balances_sync = sync_status.get("balances") if isinstance(sync_status, dict) else None
+    net_value = first.get("net_value")
+    logger.info(
+        "SnapTrade account fields: %s; net_value fields: %s; sync_status.balances fields: %s",
+        sorted(map(str, first)),
+        sorted(map(str, net_value)) if isinstance(net_value, dict) else type(net_value).__name__,
+        sorted(map(str, balances_sync))
+        if isinstance(balances_sync, dict)
+        else type(balances_sync).__name__,
+    )
+
+
+def _error_code(response: httpx.Response) -> str | None:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return optional_str(body.get("code")) if isinstance(body, dict) else None
+
+
+def _bad_answer() -> ProviderError:
+    return ProviderError("bad_response", "SnapTrade sent an answer the dashboard could not read.")
