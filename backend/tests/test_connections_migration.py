@@ -31,6 +31,7 @@ SIX = (
     "account_rules",
     "sync_months",
 )
+LATER = ("bank_transactions", "bank_transaction_feeds", "spending_feed_accounts")
 
 
 def _migration():
@@ -69,7 +70,9 @@ def test_the_downgrade_says_what_is_lost():
 
 def _prove(sync_conn) -> dict[str, object]:
     migration = _migration()
-    tables = [Base.metadata.tables[name] for name in SIX]
+    # The spending-from-transactions tables (f12026121702) hold foreign keys into these six,
+    # so they go too, as a downgrade past that revision would drop them first.
+    tables = [Base.metadata.tables[name] for name in (*SIX, *LATER)]
     Base.metadata.drop_all(sync_conn, tables=tables)
     before = set(inspect(sync_conn).get_table_names())
     context = MigrationContext.configure(sync_conn, opts={"target_metadata": Base.metadata})
