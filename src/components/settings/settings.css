@@ -911,6 +911,8 @@
 .connections-recording { display: grid; gap: 0.35rem; }
 .connections-switch { display: inline-flex; flex-direction: row; align-items: center; gap: 0.5rem; font-weight: 600; }
 .connections-switch input { accent-color: var(--accent); width: 1rem; height: 1rem; }
+/* The spending switch under the balances one: two settings, a breath between them. */
+.connections-recording + .connections-recording { margin-top: 0.9rem; }
 
 /* Recent reads: folded; each run a few lines, what failed in the negative ink and in words. */
 .connections-runs { margin-top: 1.25rem; }

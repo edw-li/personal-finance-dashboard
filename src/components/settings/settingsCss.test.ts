@@ -249,6 +249,10 @@ describe('settings.css — Account connections', () => {
     expect(declarationsFor(settings, '.connections-runs > summary:focus-visible')).toContain('outline: 2px solid var(--accent);')
   })
 
+  it('puts a breath between the balances switch and the spending switch under it', () => {
+    expect(declarationsFor(settings, '.connections-recording + .connections-recording')).toContain('margin-top: 0.9rem;')
+  })
+
   it('leaves the account cell a table cell, stacking its lines in an inner element', () => {
     // A flex td steps its row's hairlines (the house rule): the column is the inner element's.
     expect(() => declarationsFor(settings, '.connections-account')).toThrow()

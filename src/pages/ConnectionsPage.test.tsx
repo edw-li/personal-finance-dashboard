@@ -590,7 +590,7 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
     mount()
     const toggle = await screen.findByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
     expect(toggle.checked).toBe(true)
-    expect(screen.getByText(/It never changes a month you have typed in or closed\./)).toBeTruthy()
+    expect(screen.getByText(/^The dashboard fills in what it read.*It never changes a month you have typed in or closed\.$/)).toBeTruthy()
     fireEvent.click(toggle)
     await waitFor(() => expect(putConnectionSettings).toHaveBeenCalledWith({ auto_record: false }))
     await waitFor(() => expect(toggle.checked).toBe(false))
@@ -619,7 +619,95 @@ describe('ConnectionsPage — recording and recent reads (§11.5, §11.6)', () =
   it('puts the switch back when the save is refused', async () => {
     vi.mocked(putConnectionSettings).mockRejectedValue(new ApiError('Could not save the setting.', 422))
     mount()
-    const toggle = await screen.findByRole('switch') as HTMLInputElement
+    const toggle = await screen.findByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
+    fireEvent.click(toggle)
+    expect(await screen.findByText('Could not save the setting.')).toBeTruthy()
+    expect(toggle.checked).toBe(true)
+  })
+
+  // The second switch (spending-from-transactions spec §10.6): the same control, its own setting.
+  const spendingSwitch = () =>
+    screen.findByRole('switch', { name: 'Record each month’s spending on the 5th' }) as Promise<HTMLInputElement>
+
+  it('puts the spending switch under the first, with its own sentence', async () => {
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ auto_record_spending: false }))
+    mount()
+    const toggle = await spendingSwitch()
+    expect(toggle.checked).toBe(false)
+    const balances = screen.getByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
+    expect(balances.checked).toBe(true)
+    const card = document.getElementById('recording') as HTMLElement
+    const switches = within(card).getAllByRole('switch')
+    expect(switches).toEqual([balances, toggle])
+    // Each switch is described by its own sentence, never the other's.
+    const note = document.getElementById(toggle.getAttribute('aria-describedby') as string) as HTMLElement
+    expect(note.textContent).toBe(
+      'On the 5th the dashboard fills in last month’s spending and take-home from your transactions. You still confirm the month. It never changes a month you have typed in or closed.',
+    )
+    expect(balances.getAttribute('aria-describedby')).not.toBe(toggle.getAttribute('aria-describedby'))
+    expect(document.getElementById(balances.getAttribute('aria-describedby') as string)?.textContent).toMatch(
+      /^The dashboard fills in what it read/,
+    )
+  })
+
+  it('saves the spending switch alone, leaving the balances switch as it is', async () => {
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: true, auto_record_spending: false })
+    mount()
+    const toggle = await spendingSwitch()
+    expect(toggle.checked).toBe(true)
+    fireEvent.click(toggle)
+    await waitFor(() => expect(putConnectionSettings).toHaveBeenCalledWith({ auto_record_spending: false }))
+    await waitFor(() => expect(toggle.checked).toBe(false))
+    expect((screen.getByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('keeps the spending switch’s saved answer over an overview read that started before the save', async () => {
+    vi.mocked(syncConnections).mockResolvedValue({
+      at: '2027-01-01T14:00:00+00:00', trigger: 'manual', ok: true, duration_ms: 900, month: null, spending: null, error: null, connections: [],
+    })
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: true, auto_record_spending: false })
+    mount()
+    const toggle = await spendingSwitch()
+    let late: (value: ReturnType<typeof overview>) => void = () => {}
+    vi.mocked(fetchConnections).mockImplementationOnce(() => new Promise((resolve) => { late = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.checked).toBe(false))
+    late(overview({ auto_record: true, auto_record_spending: true }))
+    expect(await screen.findByText('No logins to read yet')).toBeTruthy()
+    expect(toggle.checked).toBe(false)
+    // A read that starts after the save carries the server's own answer again.
+    vi.mocked(fetchConnections).mockResolvedValue(overview({ auto_record_spending: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    await waitFor(() => expect(toggle.checked).toBe(true))
+  })
+
+  it('keeps one switch’s saved answer without pinning the other', async () => {
+    vi.mocked(syncConnections).mockResolvedValue({
+      at: '2027-01-01T14:00:00+00:00', trigger: 'manual', ok: true, duration_ms: 900, month: null, spending: null, error: null, connections: [],
+    })
+    vi.mocked(putConnectionSettings).mockResolvedValue({ auto_record: true, auto_record_spending: false })
+    mount()
+    const toggle = await spendingSwitch()
+    const balances = screen.getByRole('switch', { name: 'Record each month’s balances on the 1st' }) as HTMLInputElement
+    let late: (value: ReturnType<typeof overview>) => void = () => {}
+    vi.mocked(fetchConnections).mockImplementationOnce(() => new Promise((resolve) => { late = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read balances now' }))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle.checked).toBe(false))
+    // The late read says the balances switch went off elsewhere: that part of it stands.
+    late(overview({ auto_record: false, auto_record_spending: true }))
+    expect(await screen.findByText('No logins to read yet')).toBeTruthy()
+    expect(toggle.checked).toBe(false)
+    expect(balances.checked).toBe(false)
+  })
+
+  it('puts the spending switch back when its save is refused', async () => {
+    vi.mocked(putConnectionSettings).mockRejectedValue(new ApiError('Could not save the setting.', 422))
+    mount()
+    const toggle = await spendingSwitch()
     fireEvent.click(toggle)
     expect(await screen.findByText('Could not save the setting.')).toBeTruthy()
     expect(toggle.checked).toBe(true)

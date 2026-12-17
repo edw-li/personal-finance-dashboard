@@ -20,7 +20,7 @@ import LoginsTable from '../components/settings/connections/LoginsTable'
 import { usePendingSignIn } from '../components/settings/connections/pendingSignIn'
 import PendingSignInNotice from '../components/settings/connections/PendingSignInNotice'
 import RecentReads from '../components/settings/connections/RecentReads'
-import RecordingSwitch from '../components/settings/connections/RecordingSwitch'
+import RecordingSwitch, { type RecordingSetting } from '../components/settings/connections/RecordingSwitch'
 import { takeReturning } from '../components/settings/connections/returning'
 import { useLinking } from '../components/settings/connections/useLinking'
 import { asSentence, failureWords, headSentence, syncResult } from '../components/settings/connections/words'
@@ -47,6 +47,33 @@ function withAccount(overview: ConnectionsOverviewOut, saved: ConnectionAccountO
   }
 }
 
+// The Recording card's two switches (spec §11.5; spending-from-transactions spec §10.6), in order.
+const RECORDING_SWITCHES: { setting: RecordingSetting; label: string; note: string }[] = [
+  {
+    setting: 'auto_record',
+    label: 'Record each month’s balances on the 1st',
+    note: 'The dashboard fills in what it read and carries the rest forward. You still review and confirm the month. It never changes a month you have typed in or closed.',
+  },
+  {
+    setting: 'auto_record_spending',
+    label: 'Record each month’s spending on the 5th',
+    note: 'On the 5th the dashboard fills in last month’s spending and take-home from your transactions. You still confirm the month. It never changes a month you have typed in or closed.',
+  },
+]
+
+/** The overview with each switch whose save was answered after read `seq` began kept as saved. */
+function keepSavedSwitches(
+  read: ConnectionsOverviewOut,
+  saved: Partial<Record<RecordingSetting, { through: number; value: boolean }>>,
+  seq: number,
+): ConnectionsOverviewOut {
+  let current = read
+  for (const [setting, kept] of Object.entries(saved) as [RecordingSetting, { through: number; value: boolean }][]) {
+    if (seq <= kept.through) current = { ...current, [setting]: kept.value }
+  }
+  return current
+}
+
 /**
  * Connections (2026-12-17 account connections spec §11): where logins at banks and brokerages are
  * linked, each external account is pointed at the dashboard account it fills, and every dashboard
@@ -67,8 +94,8 @@ export default function ConnectionsPage() {
   const [syncing, setSyncing] = useState(false)
   const [adding, setAdding] = useState(false)
   const seqRef = useRef(0)
-  // The recording switch's last saved answer, and the last read that had started when it came.
-  const recordSaved = useRef<{ through: number; value: boolean } | null>(null)
+  // Each recording switch's last saved answer, and the last read that had started when it came.
+  const recordSaved = useRef<Partial<Record<RecordingSetting, { through: number; value: boolean }>>>({})
   const addRef = useRef<HTMLButtonElement>(null)
   const reconciled = useRef(false)
   const toast = useToast()
@@ -85,10 +112,9 @@ export default function ConnectionsPage() {
     return Promise.all([fetchConnections(), fetchAccounts(), fetchHousehold()])
       .then(([read, roster, household]) => {
         if (seq !== seqRef.current) return null
-        // A read that started before the recording switch's save was answered may carry the old
-        // setting: the switch's own saved answer wins over it.
-        const kept = recordSaved.current
-        const current = kept !== null && seq <= kept.through ? { ...read, auto_record: kept.value } : read
+        // A read that started before a recording switch's save was answered may carry the old
+        // setting: that switch's own saved answer wins over it, and only over its own key.
+        const current = keepSavedSwitches(read, recordSaved.current, seq)
         setOverview(current)
         setAccounts(roster)
         setPeople(household.people)
@@ -299,13 +325,19 @@ export default function ConnectionsPage() {
                 <CoverageTable overview={overview} accounts={accounts} onChanged={reload} />
                 <section className="card span-12" id="recording" aria-labelledby="connections-recording-title">
                   <h2 className="eyebrow" id="connections-recording-title">Recording</h2>
-                  <RecordingSwitch
-                    autoRecord={overview.auto_record}
-                    onSaved={(autoRecord) => {
-                      recordSaved.current = { through: seqRef.current, value: autoRecord }
-                      setOverview((current) => (current === null ? current : { ...current, auto_record: autoRecord }))
-                    }}
-                  />
+                  {RECORDING_SWITCHES.map((recording) => (
+                    <RecordingSwitch
+                      key={recording.setting}
+                      setting={recording.setting}
+                      value={overview[recording.setting]}
+                      label={recording.label}
+                      note={recording.note}
+                      onSaved={(value) => {
+                        recordSaved.current = { ...recordSaved.current, [recording.setting]: { through: seqRef.current, value } }
+                        setOverview((current) => (current === null ? current : { ...current, [recording.setting]: value }))
+                      }}
+                    />
+                  ))}
                   <RecentReads runs={overview.runs} />
                 </section>
                 <AddLoginDialog
