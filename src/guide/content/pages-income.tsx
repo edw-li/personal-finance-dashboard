@@ -368,7 +368,7 @@ export const INCOME_CARDS: GuideCard[] = [
         title: 'Model selling a lot',
         where: 'ESPP → Lots',
         steps: [
-          'Press **Model sale** on an unsold row.',
+          'Open an unsold row’s ⋯ menu and press **Model sale**.',
           'Taxes opens in **What-if** with the whole lot as one leg, sold today — or on Jan 1 of a later what-if year.',
           'Type fewer shares or another sale date for a slice or a later day; press **Add ESPP sale** again to sell the lot in parts. Nothing is written.',
         ],
@@ -424,7 +424,7 @@ export const INCOME_CARDS: GuideCard[] = [
         id: 'espp-offering-edit',
         title: 'Edit or delete an offering',
         where: 'ESPP → Lots → Subscription offerings',
-        steps: ['Press **Edit** or **Delete** on a row — every purchase it covers re-prices. A flagged row is listed above the form with its fix.'],
+        steps: ['Press **Edit** on a row, or **Delete** in its ⋯ menu — every purchase it covers re-prices. A flagged row is listed above the form with its fix.'],
         to: '/espp?section=lots',
       },
       {

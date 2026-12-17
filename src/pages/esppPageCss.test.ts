@@ -49,10 +49,15 @@ describe('EsppPage.css — the tables’ rows move (2026-12-09 dialog polish spe
     expect(declarationsFor('.espp-scroll .data-table:has(td.row-actions) th:last-child')).toContain(
       'box-shadow: -1px 0 0 transparent;',
     )
-    // The actions cells are flex boxes, not table cells: their own hairline (panels.css) was always
-    // drawn, and nothing here reaches it.
-    expect(declarationsFor('.espp-page .row-actions')).toContain('display: flex;')
+    // The actions cells are real table cells now (2026-12-16 secondary tabs UX spec §3.1): no rule sets
+    // them to flex — RowActions' group lays the lots' and offerings' buttons out — and their own hairline
+    // (panels.css), which separate borders paint, is still drawn: nothing here reaches it.
+    expect(() => declarationsFor('.espp-page .row-actions')).toThrow()
     expect(declarationsFor('.espp-scroll .data-table td.row-actions')).toContain('position: static;')
+    // A purchase period's card puts its lone Reset at the card's end without a flex cell.
+    const card = declarationsFor('.period-cards .data-table td.row-actions')
+    expect(card).toContain('text-align: end;')
+    expect(card).not.toContain('justify-content: end;')
   })
 
   it('leaves one rule over a totals row, where the collapsed table merged two', () => {
