@@ -80,6 +80,8 @@ async function startAdd(choice: RegExp, person?: string) {
 beforeEach(() => {
   resetWarmForTests()
   opened = []
+  // A queue of one-time answers a failed test left behind must not answer the next test.
+  vi.mocked(exchangePlaidToken).mockReset()
   vi.mocked(fetchConnections).mockResolvedValue(overview())
   vi.mocked(fetchAccounts).mockResolvedValue(ACCOUNTS)
   vi.mocked(fetchHousehold).mockResolvedValue({ people: PEOPLE, marriage_date: null })
@@ -193,6 +195,60 @@ describe('Add a login — Plaid (§11.3)', () => {
     opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add a login' }).getAttribute('aria-busy')).not.toBe('true'))
+    expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to save again when the sign-in worked but the save failed, without a second sign-in', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken)
+      .mockRejectedValueOnce(new ApiError('Bad gateway', 502))
+      .mockRejectedValueOnce(new ApiError('Request failed', 0))
+      .mockResolvedValueOnce(login({ id: 7, institution_name: 'Example Bank' }))
+    mount()
+    await startAdd(/A bank or credit card/, '2')
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
+    expect(await screen.findByText('You signed in, but the login was not saved')).toBeTruthy()
+    expect(screen.getByText(/Starting over may use another Plaid login/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
+    await waitFor(() => expect(exchangePlaidToken).toHaveBeenCalledTimes(2))
+    // A second failure asks again: the reader decides when to stop, never the card.
+    fireEvent.click(await screen.findByRole('button', { name: 'Try saving again' }))
+    await waitFor(() => expect(exchangePlaidToken).toHaveBeenCalledTimes(3))
+    const calls = vi.mocked(exchangePlaidToken).mock.calls
+    expect(calls[1][0]).toEqual(calls[0][0])
+    expect(calls[2][0]).toEqual(calls[0][0])
+    expect(await screen.findByText('Linked Example Bank. Choose what each account fills.')).toBeTruthy()
+    // One sign-in, one link token: only the save was repeated.
+    expect(opened).toHaveLength(1)
+    expect(createPlaidLinkToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the card again when the reader gives up on saving, in case the server did save it', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken).mockRejectedValue(new ApiError('Bad gateway', 502))
+    mount()
+    await startAdd(/A bank or credit card/)
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
+    await screen.findByText('You signed in, but the login was not saved')
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(fetchConnections).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('the server had a problem (HTTP 502)')).toBeTruthy()
+    expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not offer to save again after a refusal that trying again cannot change', async () => {
+    stubPlaid()
+    vi.mocked(exchangePlaidToken).mockRejectedValue(
+      new ApiError('All 10 lifetime Plaid logins are used.', 409, 'plaid_limit_reached'),
+    )
+    mount()
+    await startAdd(/A bank or credit card/)
+    await waitFor(() => expect(opened).toHaveLength(1))
+    opened[0].onSuccess('public-test', { institution: { institution_id: 'ins_1', name: 'Example Bank' } })
+    expect(await screen.findByText('All 10 lifetime Plaid logins are used.')).toBeTruthy()
+    expect(screen.queryByText('You signed in, but the login was not saved')).toBeNull()
     expect(exchangePlaidToken).toHaveBeenCalledTimes(1)
   })
 

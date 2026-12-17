@@ -66,21 +66,45 @@ export function useLinking(reload: () => Promise<void>) {
       person_id: personId,
       confirm_duplicate: false,
     }
-    let created: ConnectionOut
-    try {
-      created = await exchangePlaidToken(body)
-    } catch (err) {
-      if (!(err instanceof ApiError) || err.code !== 'duplicate_institution') throw err
-      const institution = outcome.institution?.name ?? 'this institution'
-      const again = await ask({
-        anchor,
-        title: `You already have a login at ${institution}. Link another one?`,
-        body: 'It uses another Plaid login.',
-        confirmLabel: 'Link another login',
-        tone: 'default',
-      })
-      if (!again) return
-      created = await exchangePlaidToken({ ...body, confirm_duplicate: true })
+    // The sign-in is done and cannot be undone, so the save is the part that may be repeated: a
+    // second question for a second login at one institution, and the same post again when the server
+    // or the network failed. Starting over would mean signing in again, perhaps on another of the ten.
+    let confirmDuplicate = false
+    let created: ConnectionOut | null = null
+    while (created === null) {
+      try {
+        created = await exchangePlaidToken({ ...body, confirm_duplicate: confirmDuplicate })
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'duplicate_institution' && !confirmDuplicate) {
+          const institution = outcome.institution?.name ?? 'this institution'
+          const another = await ask({
+            anchor,
+            title: `You already have a login at ${institution}. Link another one?`,
+            body: 'It uses another Plaid login.',
+            confirmLabel: 'Link another login',
+            tone: 'default',
+          })
+          if (!another) return
+          confirmDuplicate = true
+          continue
+        }
+        // A refusal says the same thing however often it is asked; only a failure is worth repeating.
+        const failed = !(err instanceof ApiError) || err.status === 0 || err.status === 429 || err.status >= 500
+        if (!failed) throw err
+        const retry = await ask({
+          anchor,
+          title: 'You signed in, but the login was not saved',
+          body: `Reason: ${errorDetail(err)}. Starting over may use another Plaid login, so try saving again first.`,
+          confirmLabel: 'Try saving again',
+          cancelLabel: 'Stop',
+          tone: 'default',
+        })
+        if (!retry) {
+          // The server may have saved it before the answer was lost: show what it has.
+          await reload()
+          throw err
+        }
+      }
     }
     toast.success(`Linked ${created.institution_name}. Choose what each account fills.`)
     await reload()
