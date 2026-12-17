@@ -461,6 +461,30 @@ async def test_unplaced_months_are_newest_first_and_at_most_24(auth_client, db, 
     assert counted["unplaced_months"][-1] == "2024-03-01"
 
 
+async def test_what_no_longer_exists_is_still_listed_and_places_nothing(auth_client, db, plaid):
+    """An account the provider stopped listing keeps counting for what it holds (§6.1), so
+    it keeps its switch; a rule whose category is gone applies to nothing (§6.3) until the
+    next read's prune removes it."""
+    bank = await login(db, "item-1")
+    gone = await external(db, bank, "a-1", kind="credit", name="Old Card", is_gone=True)
+    await feed(db, bank)
+    orphan = await rule(
+        db, match="merchant", pattern="example market", target="category", category_id=999_999
+    )
+    await bank_txn(db, gone, spent_on=date(2026, 12, 1), amount="10.00", pfc_detailed=None)
+    await db.commit()
+
+    body = (await auth_client.get(BASE)).json()
+    assert [(row["name"], row["counts"], row["transactions"]) for row in body["accounts"]] == [
+        ("Old Card", True, 1)
+    ]
+    assert [(row["id"], row["transactions"]) for row in body["rules"]] == [(orphan.id, 0)]
+    assert body["counts"]["unplaced"] == 1
+    resp = await auth_client.put(f"{BASE}/accounts/{gone.id}", json={"counts": False})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["counts"] is False
+
+
 # --- PUT /connections/spending/accounts/{id} -----------------------------------------------
 
 
