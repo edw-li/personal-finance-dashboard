@@ -10,7 +10,7 @@ interface Choice {
   color?: string
 }
 
-export default function ComparisonPicker({ noun, options, selected, limit, onChange, replacement, onCancel }: {
+export default function ComparisonPicker({ noun, options, selected, limit, onChange, replacement, onCancel, chips = true }: {
   noun: 'account' | 'category'
   options: Choice[]
   selected: number[]
@@ -18,6 +18,10 @@ export default function ComparisonPicker({ noun, options, selected, limit, onCha
   onChange: (ids: number[]) => void
   replacement?: number | null
   onCancel?: () => void
+  /** false: the finder and the replace dialog only — no chip row, count or Clear. For a page that
+   *  reads its selection out elsewhere (Net worth's Accounts to compare, 2026-12-16 secondary tabs
+   *  spec §2); it is then no group of its own, the read-out is. */
+  chips?: boolean
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
@@ -36,7 +40,8 @@ export default function ComparisonPicker({ noun, options, selected, limit, onCha
     else onChange([...selected, id])
   }
   const label = noun === 'account' ? 'Accounts to compare' : 'Categories to compare'
-  return <div className="comparison-picker" role="group" aria-label={label}
+  return <div className={chips ? 'comparison-picker' : 'comparison-picker comparison-picker-bare'}
+    {...(chips ? { role: 'group', 'aria-label': label } : {})}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
     onKeyDown={event => {
       if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); input.current?.focus() }
@@ -57,6 +62,7 @@ export default function ComparisonPicker({ noun, options, selected, limit, onCha
         </button>)}
       </div>}
     </div>
+    {chips && <>
     <span role="status">{picked.length} of {limit} selected</span>
     {picked.map(o => <button className="button comparison-pick" type="button" key={o.id} aria-label={o.name} aria-pressed="true"
       onClick={() => { onChange(selected.filter(id => id !== o.id)); input.current?.focus() }}>
@@ -64,6 +70,7 @@ export default function ComparisonPicker({ noun, options, selected, limit, onCha
       {o.name}<X size={13} aria-hidden="true" />
     </button>)}
     {picked.length > 0 && <button type="button" className="button" onClick={() => { onChange([]); input.current?.focus() }}>Clear selection</button>}
+    </>}
     <Dialog id={`replace-${noun}`} open={!!next} title={`Replace a ${noun}`} size="s" onClose={close}
       subtitle={`All ${limit} slots are in use. Choose which ${noun} to replace with ${next?.name ?? ''}.`}>
       <div className="comparison-picker">{picked.map(o => <button type="button" className="button" key={o.id}

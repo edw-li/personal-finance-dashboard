@@ -3,6 +3,8 @@
   color: var(--muted); font-size: .83rem; width: 100%; min-width: 0;
 }
 .comparison-finder { width: min(14rem, 100%); position: relative; }
+/* A picker without chips is its finder alone: it fills whatever room its host gives it. */
+.comparison-picker-bare .comparison-finder { width: 100%; }
 .comparison-finder input.field-input { width: 100%; min-width: 0; }
 .comparison-matches {
   position: absolute; z-index: 12; top: calc(100% + .25rem); left: 0;
